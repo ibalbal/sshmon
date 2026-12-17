@@ -3,6 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/go/bin:$PATH"
+# shellcheck source=lib/go-toolchain.sh
+source "$PWD/scripts/lib/go-toolchain.sh"
+sshmon_use_go_toolchain "$PWD"
 
 ARCH="${GOARCH:-amd64}"
 out_dir="$PWD/build/sshmon-backend-linux-${ARCH}"
@@ -14,7 +17,6 @@ echo "==> [1/2] Cross-compiling sshmon-server (linux/${ARCH}, CGO_ENABLED=0, bac
 (
   cd "$PWD/mesh"
   export GOSUMDB="${GOSUMDB:-off}"
-  export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
   export GOPROXY="${GOPROXY:-https://mirrors.aliyun.com/goproxy/,https://goproxy.cn,direct}"
   export GOCACHE="$OLDPWD/.build/gocache"
   if [[ -d "$OLDPWD/.build/gopath/pkg/mod" ]]; then

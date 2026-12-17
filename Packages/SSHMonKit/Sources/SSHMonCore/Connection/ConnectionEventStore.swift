@@ -1,110 +1,10 @@
 import Foundation
 
-public struct AirTTYSessionSnapshot: Sendable, Equatable {
-    public var route: AirTTYRoute?
-    public var state: AirTTYSessionState
-    /// Local order in this event stream, independent of remote clocks and state changes.
-    public fileprivate(set) var routeSequence: UInt64 = 0
-    public fileprivate(set) var reconnectingSince: Date?
-
-    public init(route: AirTTYRoute? = nil, state: AirTTYSessionState) {
-        self.route = route
-        self.state = state
-    }
-}
-
-public enum AirTTYDaemonLink: Sendable, Equatable {
-    case down
-    case up(epoch: String)
-}
-
-public struct ConnectionEventState: Sendable, Equatable {
-    public var link: AirTTYDaemonLink
-    public var protocolError: AirTTYConnError?
-    /// Latest daemon status invalidation revision in the current event view.
-    public var daemonStatusRevision: UInt64?
-    public var prompts: [String: AirTTYPrompt]
-    public var ptySessions: [String: AirTTYPTYSessionInfo]
-    public var sessions: [String: AirTTYSessionSnapshot]
-    var promptRequests: [String: AirTTYPromptRequest]
-
-    public init(
-        prompts: [String: AirTTYPrompt] = [:],
-        ptySessions: [String: AirTTYPTYSessionInfo] = [:],
-        sessions: [String: AirTTYSessionSnapshot] = [:],
-        link: AirTTYDaemonLink = .down,
-        promptRequests: [String: AirTTYPromptRequest] = [:],
-        daemonStatusRevision: UInt64? = nil
-    ) {
-        self.link = link
-        self.daemonStatusRevision = daemonStatusRevision
-        self.prompts = prompts
-        self.ptySessions = ptySessions
-        self.sessions = sessions
-        self.promptRequests = promptRequests
-    }
-
-    fileprivate mutating func apply(_ payload: AirTTYSSEEventPayload, routeSequence: inout UInt64) {
-        switch payload {
-        case .prompt(let prompt):
-            removePromptNotices(for: prompt.sessionID)
-            prompts[prompt.id] = prompt
-        case .promptClosed(let closed):
-            prompts.removeValue(forKey: closed.promptID)
-        case .route(let event):
-            routeSequence += 1
-            sessions[event.sessionID, default: .init(state: .connecting)].route = event.route
-            sessions[event.sessionID]?.routeSequence = routeSequence
-        case .state(let event):
-            let phase = event.state
-            if phase == .connected || phase == .failed || phase == .closed {
-                removePromptNotices(for: event.sessionID)
-            }
-            var state = event.sessionState
-            if state.phase == .closed, state.error == nil,
-               let previous = sessions[event.sessionID]?.state, previous.phase == .failed || previous.phase == .closed {
-                state.error = previous.error
-            }
-            var session = sessions[event.sessionID] ?? .init(state: .connecting)
-            session.state = state
-            session.reconnectingSince = phase == .reconnecting ? (session.reconnectingSince ?? .now) : nil
-            sessions[event.sessionID] = session
-        case .ptySession(let info):
-            ptySessions[info.ptySessionID] = info
-        case .ptySessionRemoved(let removed):
-            ptySessions.removeValue(forKey: removed.ptySessionID)
-        case .daemonStatus(let event):
-            daemonStatusRevision = event.revision
-        case .snapshot, .snapshotEnd:
-            break
-        }
-    }
-
-    private mutating func removePromptNotices(for sessionID: String) {
-        prompts = prompts.filter { $0.value.sessionID != sessionID || $0.value.requiresAnswer }
-    }
-}
-
-struct AirTTYSessionObservation: Sendable {
-    let revision: UInt64
-    let snapshot: AirTTYSessionSnapshot?
-}
-
-struct AirTTYSFTPEventCheckpoint: Sendable {
-    let subscription: UInt64
-    let snapshot: UInt64
-}
-
 public actor ConnectionEventStore {
     private struct PendingSnapshot {
         let epoch: String
         var state = ConnectionEventState()
-    }
-
-    private struct SFTPWaiter {
-        let sessionID: String
-        let checkpoint: AirTTYSFTPEventCheckpoint
-        let completion: AsyncStream<Result<Void, AirTTYConnError>>.Continuation
+        var stateIDs: Set<String> = []
     }
 
     private static let initialRetryDelay: Duration = .milliseconds(250)
@@ -116,10 +16,12 @@ public actor ConnectionEventStore {
     private var pending: PendingSnapshot?
     private var latestSnapshotSubscription: UInt64 = 0
     private var snapshotVersion: UInt64 = 0
+    private var providerWaiters: [UUID: AsyncStream<String>.Continuation] = [:]
+    var provider = AirTTYProviderRegistry()
     private var eventResponse: AirTTYHTTPResponse?
     private var refreshSnapshot = false
     private var sessionsMissingFromSnapshot: Set<String> = []
-    private var sftpWaiters: [UUID: SFTPWaiter] = [:]
+    private var sftpWaiters: [UUID: AirTTYSFTPWaiter] = [:]
     private var revision: UInt64 = 0
     private var routeSequence: UInt64 = 0
     private let http: AirTTYConnectionHTTP?
@@ -128,10 +30,10 @@ public actor ConnectionEventStore {
     private var reader: Task<Void, Never>?
     private var protocolObserver: Task<Void, Never>?
     private var stopped = false
-    private var listeners: [UUID: AsyncStream<ConnectionEventState>.Continuation] = [:]
+    var listeners: [UUID: AsyncStream<ConnectionEventState>.Continuation] = [:]
     private var linkEdgeSubscribers: [UUID: AirTTYLinkEdgeLatch] = [:]
     private var observers: [String: [UUID: AsyncStream<AirTTYSessionObservation>.Continuation]] = [:]
-    private var sessionListeners: [String: [UUID: AsyncStream<AirTTYSessionSnapshot?>.Continuation]] = [:]
+    var sessionListeners: [String: [UUID: AsyncStream<AirTTYSessionSnapshot?>.Continuation]] = [:]
     private var appliedEventObserver: (@Sendable (AirTTYSSEEventEnvelope) -> Void)?
 
     public init() {
@@ -148,6 +50,8 @@ public actor ConnectionEventStore {
     }
 
     deinit {
+        provider.disconnect()
+        providerWaiters.values.forEach { $0.finish() }
         protocolObserver?.cancel()
         reader?.cancel()
         eventResponse?.close()
@@ -155,27 +59,7 @@ public actor ConnectionEventStore {
         listeners.values.forEach { $0.finish() }
         linkEdgeSubscribers.values.forEach { $0.cancel(notifyStore: false) }
         sessionListeners.values.forEach { group in group.values.forEach { $0.finish() } }
-        sftpWaiters.values.forEach { $0.completion.finish() }
-    }
-
-    public func updates() -> AsyncStream<ConnectionEventState> {
-        let id = UUID()
-        let (stream, continuation) = AsyncStream.makeStream(of: ConnectionEventState.self, bufferingPolicy: .bufferingNewest(16))
-        listeners[id] = continuation
-        continuation.onTermination = { [weak self] _ in Task { await self?.removeListener(id) } }
-        continuation.yield(current)
-        return stream
-    }
-
-    public func session(_ id: String) -> AsyncStream<AirTTYSessionSnapshot?> { sessionStream(id, bufferingPolicy: .bufferingNewest(16)) }
-    func latestSession(_ id: String) -> AsyncStream<AirTTYSessionSnapshot?> { sessionStream(id, bufferingPolicy: .bufferingNewest(1)) }
-    private func sessionStream(_ id: String, bufferingPolicy: AsyncStream<AirTTYSessionSnapshot?>.Continuation.BufferingPolicy) -> AsyncStream<AirTTYSessionSnapshot?> {
-        let subscription = UUID()
-        let (stream, continuation) = AsyncStream.makeStream(of: AirTTYSessionSnapshot?.self, bufferingPolicy: bufferingPolicy)
-        sessionListeners[id, default: [:]][subscription] = continuation
-        continuation.onTermination = { [weak self] _ in Task { await self?.removeListener(subscription, sessionID: id) } }
-        continuation.yield(current.sessions[id])
-        return stream
+        sftpWaiters.values.forEach { $0.finish() }
     }
 
     func observeAppliedEvents(_ observer: (@Sendable (AirTTYSSEEventEnvelope) -> Void)?) { appliedEventObserver = observer }
@@ -209,12 +93,6 @@ public actor ConnectionEventStore {
         observers[sessionID]?.removeValue(forKey: id)
         if observers[sessionID]?.isEmpty == true { observers.removeValue(forKey: sessionID) }
     }
-    private func removeListener(_ id: UUID) { listeners.removeValue(forKey: id) }
-    private func removeListener(_ id: UUID, sessionID: String) {
-        sessionListeners[sessionID]?.removeValue(forKey: id)
-        if sessionListeners[sessionID]?.isEmpty == true { sessionListeners.removeValue(forKey: sessionID) }
-    }
-
     func start() async {
         guard !stopped, protocolObserver == nil, let http else { return }
         let updates = await http.negotiator.updates()
@@ -229,6 +107,9 @@ public actor ConnectionEventStore {
 
     func stop() {
         stopped = true
+        invalidateProviderRequests()
+        sftpWaiters.values.forEach { $0.finish() }
+        sftpWaiters.removeAll()
         protocolObserver?.cancel()
         protocolObserver = nil
         clearReader()
@@ -239,7 +120,11 @@ public actor ConnectionEventStore {
         switch state {
         case .upgradeRequired(let error):
             stopForUpgrade(error)
-        case .compatible, .degraded:
+        case .compatible(let hello), .degraded(let hello):
+            for (key, waiter) in sftpWaiters where waiter.checkpoint.epoch != hello.instanceId {
+                waiter.fail(AirTTYSFTPWaiter.disconnected)
+                sftpWaiters.removeValue(forKey: key)
+            }
             if current.protocolError != nil {
                 var next = current
                 next.protocolError = nil
@@ -269,12 +154,17 @@ public actor ConnectionEventStore {
                     } receive: { [weak self] event in
                         guard let self else { throw CancellationError() }
                         try await self.apply(event)
+                    } directed: { [weak self] event, epoch in
+                        guard let self else { throw CancellationError() }
+                        try await self.receive(event, epoch: epoch)
                     }
                 } catch is CancellationError {
                     return
                 } catch let error as AirTTYConnError where error.code == .upgradeRequired {
                     await self?.stopForUpgrade(error)
                     return
+                } catch let invalid as AirTTYInvalidStateEvent {
+                    await self?.failSFTP(sessionID: invalid.sessionID)
                 } catch {
                     // The last committed cursor remains usable after a transport or decoding failure.
                 }
@@ -292,6 +182,9 @@ public actor ConnectionEventStore {
     }
 
     private func clearReader() {
+        closeProvider()
+        current.prompts.removeAll()
+        current.directedRequests.removeAll()
         reader?.cancel(); reader = nil
         eventResponse?.close(); eventResponse = nil
         pending = nil
@@ -310,7 +203,10 @@ public actor ConnectionEventStore {
 
     private func connected(_ response: AirTTYHTTPResponse, epoch: String) {
         guard !Task.isCancelled else { response.close(); return }
+        removeProviderPrompts(provider.changeEpoch(to: epoch))
         eventResponse = response
+        for waiter in providerWaiters.values { waiter.yield(epoch); waiter.finish() }
+        providerWaiters.removeAll()
         retryDelay = Self.initialRetryDelay
         if cursor?.epoch == epoch { updateLink(.up(epoch: epoch)) } else { cursor = nil }
     }
@@ -359,6 +255,9 @@ public actor ConnectionEventStore {
                 guard incoming.epoch == epoch, incoming.sequence == 0 else {
                     throw AirTTYConnectionHTTP.protocolError("Invalid SSE snapshot entry")
                 }
+                if case .state(let state) = event.payload, pending?.stateIDs.insert(state.sessionID).inserted == false {
+                    throw AirTTYInvalidStateEvent(sessionID: state.sessionID)
+                }
                 pending?.state.apply(event.payload, routeSequence: &routeSequence)
                 appliedEventObserver?(event)
                 return
@@ -375,6 +274,11 @@ public actor ConnectionEventStore {
     }
 
     func disconnected() {
+        // Drop work owned by this stream. New requests waiting for registration
+        // keep their original deadline across retries until connected or stopped.
+        provider.disconnect()
+        current.prompts.removeAll()
+        current.directedRequests.removeAll()
         if pending != nil {
             pending = nil
             cursor = nil
@@ -389,6 +293,9 @@ public actor ConnectionEventStore {
     }
 
     func apply(_ payload: AirTTYSSEEventPayload) {
+        if case .ptySessionRemoved(let removed) = payload {
+            bindProvider(.pty(removed.ptySessionID), to: nil)
+        }
         var state = current
         if case .state(let event) = payload {
             sessionsMissingFromSnapshot.remove(event.sessionID)
@@ -397,12 +304,18 @@ public actor ConnectionEventStore {
         replace(with: state)
     }
 
-    func registerPromptRequest(_ id: String, target: AirTTYTarget?, context: AirTTYConnectionRequestContext) {
-        current.promptRequests[id] = .init(context: context, target: target)
+    @discardableResult
+    func registerPromptRequest(
+        _ id: String, target: AirTTYConnectionTarget?, snapshot: AirTTYAuthSnapshot? = nil, context: AirTTYConnectionRequestContext
+    ) -> AirTTYPromptRequest? {
+        let previous = current.promptRequests[id]
+        current.promptRequests[id] = .init(context: context, target: target, snapshot: snapshot)
+        return previous
     }
 
-    func finishPromptRequest(_ id: String) {
-        current.promptRequests.removeValue(forKey: id)
+    func finishPromptRequest(_ id: String, restoring previous: AirTTYPromptRequest? = nil) {
+        if let previous { current.promptRequests[id] = previous }
+        else { current.promptRequests.removeValue(forKey: id) }
     }
 
     func replace(with replacement: ConnectionEventState) {
@@ -413,9 +326,10 @@ public actor ConnectionEventStore {
             case .closed, .failed:
                 state.promptRequests.removeValue(forKey: id)
             case .reconnecting, .connected:
-                guard request.context.source == .foreground else { continue }
+                guard request.context.source == .foreground || request.context.confirmation != nil else { continue }
                 state.promptRequests[id] = .init(
-                    context: .init(source: .background, owner: request.context.owner), target: request.target
+                    context: .init(source: .background, owner: request.context.owner),
+                    target: request.target, snapshot: request.snapshot
                 )
             default:
                 break
@@ -433,49 +347,44 @@ public actor ConnectionEventStore {
         for (id, group) in sessionListeners where state.sessions[id] != previous.sessions[id] {
             for continuation in group.values { continuation.yield(state.sessions[id]) }
         }
-        for (id, waiter) in sftpWaiters {
-            if let result = sftpEnd(waiter.sessionID, checkpoint: waiter.checkpoint) {
-                waiter.completion.yield(result)
-                waiter.completion.finish()
-                sftpWaiters.removeValue(forKey: id)
-            }
-        }
-        refreshAmbiguousSFTPSnapshot()
+        updateSFTPWaiters()
     }
 
-    var sftpCheckpoint: AirTTYSFTPEventCheckpoint {
-        AirTTYSFTPEventCheckpoint(subscription: subscription, snapshot: snapshotVersion)
+    func registerSFTP(_ id: String, epoch: String) -> AirTTYSFTPWaiter {
+        let checkpoint = AirTTYSFTPEventCheckpoint(epoch: epoch, subscription: subscription, snapshot: snapshotVersion)
+        let waiter = AirTTYSFTPWaiter(sessionID: id, checkpoint: checkpoint, boundary: .ready)
+        sftpWaiters[waiter.key] = waiter
+        updateSFTPWaiters()
+        return waiter
     }
+
+    func unregisterSFTP(_ key: UUID) { sftpWaiters.removeValue(forKey: key)?.finish() }
 
     func waitForSFTPEnd(_ id: String, checkpoint: AirTTYSFTPEventCheckpoint) async throws {
         try Task.checkCancellation()
-        if let result = sftpEnd(id, checkpoint: checkpoint) {
-            return try result.get()
-        }
-        let key = UUID()
-        let (stream, completion) = AsyncStream.makeStream(
-            of: Result<Void, AirTTYConnError>.self, bufferingPolicy: .bufferingNewest(1)
-        )
-        sftpWaiters[key] = SFTPWaiter(sessionID: id, checkpoint: checkpoint, completion: completion)
-        refreshAmbiguousSFTPSnapshot()
-        defer { sftpWaiters.removeValue(forKey: key) }
-        for await result in stream {
-            return try result.get()
-        }
-        throw CancellationError()
+        let waiter = AirTTYSFTPWaiter(sessionID: id, checkpoint: checkpoint, boundary: .end)
+        sftpWaiters[waiter.key] = waiter
+        defer { unregisterSFTP(waiter.key) }
+        updateSFTPWaiters()
+        _ = try await waiter.wait()
     }
 
-    private func sftpEnd(_ id: String, checkpoint: AirTTYSFTPEventCheckpoint) -> Result<Void, AirTTYConnError>? {
-        if let error = current.protocolError { return .failure(error) }
-        let state = current.sessions[id]?.state
-        // A snapshot from the subscription already in flight at upgrade may predate the ticket.
-        let missingSession = sessionsMissingFromSnapshot.contains(id) ||
-            (state == nil && latestSnapshotSubscription > checkpoint.subscription)
-        let disconnected = AirTTYConnError(code: .daemonUnavailable, message: "SFTP connection ended", stage: .channel)
-        if missingSession { return .failure(disconnected) }
-        if state?.phase == .failed { return .failure(state?.error ?? disconnected) }
-        guard state?.phase == .closed else { return nil }
-        return state?.error.map { .failure($0) } ?? .success(())
+    private func failSFTP(sessionID: String) {
+        for (key, waiter) in sftpWaiters where waiter.sessionID == sessionID {
+            waiter.fail(AirTTYConnectionHTTP.protocolError("Invalid SFTP state"))
+            sftpWaiters.removeValue(forKey: key)
+        }
+    }
+
+    private func updateSFTPWaiters() {
+        for (key, waiter) in sftpWaiters {
+            let id = waiter.sessionID
+            // A snapshot from a subscription already in flight at upgrade may predate the ticket.
+            let missing = sessionsMissingFromSnapshot.contains(id) ||
+                (current.sessions[id] == nil && latestSnapshotSubscription > waiter.checkpoint.subscription)
+            if waiter.observe(current, missing: missing) { sftpWaiters.removeValue(forKey: key) }
+        }
+        refreshAmbiguousSFTPSnapshot()
     }
 
     private func refreshAmbiguousSFTPSnapshot() {
@@ -484,13 +393,70 @@ public actor ConnectionEventStore {
             current.sessions[waiter.sessionID] == nil && snapshotVersion > waiter.checkpoint.snapshot
         }
         guard ambiguous else { return }
-        // This snapshot may have been captured before the ticket or after its terminal
-        // event aged out of the snapshot. Request a snapshot taken after the fd ended.
+        // Recapture after registration since the overlapping snapshot may predate the ticket.
         if let eventResponse {
             refreshSnapshot = true
             eventResponse.close()
         } else {
             cursor = nil
+        }
+    }
+}
+
+extension ConnectionEventStore {
+    private func closeProvider() {
+        provider.disconnect()
+        providerWaiters.values.forEach { $0.finish() }
+        providerWaiters.removeAll()
+    }
+
+    var activeProviderEpoch: String? {
+        stopped ? nil : eventResponse?.headers["airtty-event-epoch"]
+    }
+
+    /// The HTTP headers commit registration. Public snapshot replay need not finish before the POST.
+    func providerEpoch() async throws -> String {
+        if let error = current.protocolError { throw error }
+        guard !stopped else { throw CancellationError() }
+        if let epoch = activeProviderEpoch { return epoch }
+        let key = UUID()
+        let (stream, continuation) = AsyncStream<String>.makeStream()
+        providerWaiters[key] = continuation
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            continuation.finish()
+        }
+        defer { timeout.cancel(); providerWaiters[key] = nil }
+        for await epoch in stream { return epoch }
+        try Task.checkCancellation()
+        if let error = current.protocolError { throw error }
+        throw AirTTYConnError.authRequired(.transportUnavailable, message: "Provider event stream unavailable")
+    }
+
+    private func receive(_ event: AirTTYProviderEvent, epoch: String) throws {
+        try Task.checkCancellation()
+        guard pending == nil, current.link == .up(epoch: epoch), let http else {
+            throw AirTTYConnectionHTTP.protocolError("Directed event outside live provider stream")
+        }
+        switch event {
+        case .credential(let prompt):
+            provider.pull(prompt, epoch: epoch, http: http)
+        case .interactive(let prompt, let selection):
+            guard let request = provider.select(prompt, selection: selection, epoch: epoch) else { return }
+            current.directedRequests[prompt.id] = .init(
+                context: .init(source: request.context.source, owner: request.context.owner,
+                               confirmation: provider.confirmation(prompt.id)),
+                target: request.target, snapshot: request.snapshot
+            )
+            apply(.prompt(prompt))
+        case .closed(let event):
+            provider.closed(event)
+            // Recovery has no authResult. Bound answered candidates independently
+            // of the business, including when the initial result arrives late.
+            if provider.retainedCandidate(event.promptID) { scheduleExpiry(event.promptID) }
+            if current.prompts[event.promptID] != nil { apply(.promptClosed(event)) }
+        case .result(let result):
+            provider.confirm(result, epoch: epoch)
         }
     }
 }

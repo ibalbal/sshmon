@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -76,8 +75,8 @@ func TestHTTPMaintenanceGoldens(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := plan.ConnectionRequest(plan.Candidates[0])
-		active, err := s.pool.Acquire(ctx, req, s.dialOptions(req, ""))
+		req := conn.BuildConnectionRequest(plan, plan.Candidates[0])
+		active, err := s.pool.Authenticate(ctx, req, s.dialOptions(req, ""))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,11 +149,10 @@ func TestHTTPAgentsGolden(t *testing.T) {
 	}
 }
 
-func TestHTTPEvictIdleLeavesActiveConnection(t *testing.T) {
+func TestHTTPEvictInvalidatesEveryRevision(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("SSH_AUTH_SOCK", "")
 	target := httpGolden[conn.TestRequest](t, "test.request").Target
-	target.Password = "mock-ssh-password"
 	mock := startHTTPContractSSHServer(t, "", "")
 	s := newHTTPContractService(t, Hooks{DialTCP: mock.dial})
 	if err := s.trust.Accept(target.Host, target.Port, mock.key, true); err != nil {
@@ -166,14 +164,15 @@ func TestHTTPEvictIdleLeavesActiveConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := plan.ConnectionRequest(plan.Candidates[0])
-	active, err := s.pool.Acquire(ctx, req, s.dialOptions(req, ""))
+	req := conn.BuildConnectionRequest(plan, plan.Candidates[0])
+	req.CredentialRevision = "ac473e0a-b63c-4f92-a62d-ad45309f741f"
+	active, err := s.pool.Authenticate(ctx, req, s.dialOptions(req, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer active.Release()
-	req.Password = "different-mock-ssh-password"
-	idle, err := s.pool.Acquire(ctx, req, s.dialOptions(req, ""))
+	req.CredentialRevision = "7e4cc243-fd77-4819-9b83-328ab803e124"
+	idle, err := s.pool.Authenticate(ctx, req, s.dialOptions(req, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,28 +181,20 @@ func TestHTTPEvictIdleLeavesActiveConnection(t *testing.T) {
 	path := "servers/" + url.PathEscape(target.ServerID) + "/evict"
 	res := requestHTTPGolden(t, s, http.MethodPost, path, "servers.evict")
 	evicted := assertHTTPGolden[conn.EvictResponse](t, res, http.StatusOK, "servers.evict")
-	if !evicted.OK || evicted.ServerID != target.ServerID || evicted.Evicted != 1 || !active.IsAlive() || s.pool.ActiveCount() != 1 {
-		t.Fatalf("idle eviction = %+v, active channel still alive = %v, pool count = %d", evicted, active.IsAlive(), s.pool.ActiveCount())
+	if !evicted.OK || evicted.ServerID != target.ServerID || evicted.Evicted != 2 || active.IsAlive() || s.pool.ActiveCount() != 0 {
+		t.Fatalf("record invalidation = %+v, active channel still alive = %v, pool count = %d", evicted, active.IsAlive(), s.pool.ActiveCount())
 	}
 }
 
-func TestHTTPDiagnosticMessagesRedactCredentials(t *testing.T) {
-	const password = "fixture-session-password"
-	const passphrase = "fixture-key-passphrase"
-	const privateKey = "fixture-private-key-material"
+func TestHTTPMaintenanceRejectsInlineMaterials(t *testing.T) {
 	s := newHTTPContractService(t, Hooks{DialTCP: func(context.Context, string, string, bypass.DialOptions) (net.Conn, bypass.Bound, error) {
-		return nil, bypass.Bound{}, errors.New("test dial rejected " + password + " " + passphrase + " " + privateKey)
+		t.Error("dialed before rejecting inline credentials")
+		return nil, bypass.Bound{}, errors.New("unexpected dial")
 	}})
-	req := httpGolden[conn.TestRequest](t, "test.request")
-	req.Target.Password, req.Target.Passphrase, req.Target.PrivateKeyPEM = password, passphrase, privateKey
-	res := requestHTTP(t, s, http.MethodPost, "test", marshalHTTPFixture(t, req))
-	report := assertHTTPGolden[conn.TestResponse](t, res, http.StatusOK, "test")
-	if report.OK || !strings.Contains(report.Error, "[REDACTED]") {
-		t.Fatalf("failed diagnostic was not sanitized: HTTP %d", res.Code)
-	}
-	for _, secret := range []string{password, passphrase, privateKey} {
-		if strings.Contains(res.Body.String(), secret) {
-			t.Fatal("credential leaked in response")
+	for _, path := range []string{"test", "deploy-key", "forwards/sync"} {
+		res := requestHTTPWithHeader(t, s, http.MethodPost, path, []byte(`{"credentials":{"target":{"password":"credential-canary"}}}`), nil)
+		if res.Code != http.StatusBadRequest || strings.Contains(res.Body.String(), "credential-canary") {
+			t.Fatalf("%s: invalid material rejection %d", path, res.Code)
 		}
 	}
 }
@@ -211,51 +202,16 @@ func TestHTTPDiagnosticMessagesRedactCredentials(t *testing.T) {
 func TestHTTPMaintenanceHostKeyPrompt(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("SSH_AUTH_SOCK", "")
-	const password = "fixture-password"
-	mock := startHTTPContractSSHServer(t, "", password)
+	mock := startHTTPContractSSHServer(t, "", maintenanceFixturePassword)
 	s := newHTTPContractService(t, Hooks{DialTCP: mock.dial})
-	events := subscribeStreamEvents(t, s)
-	req := httpGolden[conn.TestRequest](t, "test.request")
-	req.Target.Password = password
-	probeBody := marshalHTTPFixture(t, req)
-	res := make(chan *httptest.ResponseRecorder, 1)
-	go func() { res <- requestHTTP(t, s, http.MethodPost, "test", probeBody) }()
-
-	waitStreamState(t, events, req.SessionID, conn.SessionStateConnecting)
-	event := events.next(t)
-	prompt := decodeHTTPContract[conn.Prompt](t, event.data)
-	if event.kind != conn.SSEEventPrompt || prompt.Kind != sshcore.PromptHostKeyUnknown ||
-		prompt.SessionID != req.SessionID || prompt.Fingerprint != ssh.FingerprintSHA256(mock.key) {
-		t.Fatalf("unexpected host key prompt: %s %+v", event.kind, prompt)
-	}
-	answerBody := marshalHTTPFixture(t, conn.PromptRespondRequest{Accepted: true, Remember: true})
-	answer := requestHTTP(t, s, http.MethodPost, "prompts/"+prompt.PromptID, answerBody)
-	if answer.Code != http.StatusNoContent {
-		t.Fatalf("answer returned HTTP %d: %s", answer.Code, answer.Body)
-	}
-	event = events.next(t)
-	closed := decodeHTTPContract[conn.PromptClosedEvent](t, event.data)
-	if event.kind != conn.SSEEventPromptClosed || closed.PromptID != prompt.PromptID ||
-		closed.SessionID != req.SessionID || closed.Reason != conn.PromptClosedAnswered {
-		t.Fatalf("unexpected prompt closure: %s %+v", event.kind, closed)
-	}
-
-	select {
-	case got := <-res:
-		report := assertHTTPGolden[conn.TestResponse](t, got, http.StatusOK, "test")
-		if !report.Authenticated || !report.OK {
-			t.Fatalf("accepted trust did not unblock the test: %+v", report)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("connection test remained blocked after answering the host key prompt")
-	}
+	verifySSHCoreMaintenanceAuthentication(t, s, mock.key, "test", conn.PromptRespondRequest{Result: sshcore.CredentialAvailable, Password: maintenanceFixturePassword}, true, true)
 	list := requestHTTP(t, s, http.MethodGet, "trust", nil)
 	if list.Code != http.StatusOK {
 		t.Fatalf("trust returned HTTP %d: %s", list.Code, list.Body)
 	}
 	entries := decodeHTTPContract[[]conn.TrustEntry](t, list.Body.Bytes())
-	if len(entries) != 1 || entries[0].FingerprintSHA256 != prompt.Fingerprint {
-		t.Fatalf("accepted host key missing from trust: %+v", entries)
+	if len(entries) != 1 || entries[0].FingerprintSHA256 != ssh.FingerprintSHA256(mock.key) {
+		t.Fatal("accepted host key missing from trust")
 	}
 }
 
@@ -268,7 +224,7 @@ func TestHTTPNonInteractiveSSH(t *testing.T) {
 	interactive := false
 	req.Interactive = &interactive
 	body := marshalHTTPFixture(t, req)
-	pending, unsubscribe := subscribeTestPrompts(s.prompts)
+	pending, unsubscribe := subscribeTestPrompts(t, s)
 	defer unsubscribe()
 
 	unknownHost := requestHTTP(t, s, http.MethodPost, "test", body)
@@ -276,12 +232,26 @@ func TestHTTPNonInteractiveSSH(t *testing.T) {
 	if err := s.trust.Accept(req.Target.Host, req.Target.Port, mock.key, false); err != nil {
 		t.Fatal(err)
 	}
-	authRequired := requestHTTP(t, s, http.MethodPost, "test", body)
-	assertHTTPAPIError(t, authRequired, http.StatusBadRequest, conn.ErrCodeAuthRequired)
+	unsubscribe()
 	select {
 	case p := <-pending:
 		t.Fatalf("noninteractive SSH published prompt %q", p.Kind)
 	default:
+	}
+	authRequired := requestHTTP(t, s, http.MethodPost, "test", body)
+	api := assertHTTPAPIError(t, authRequired, http.StatusBadRequest, conn.ErrCodeAuthRequired)
+	if string(api.Reason) != string(conn.AuthRequiredCredentialsRequired) {
+		t.Fatalf("no provider: %+v", api)
+	}
+	// Silent lookups remain available without interactive prompting.
+	installPullProvider(t, s, &providerFixture{Target: &conn.EndpointCredentials{Password: "mock-required-password"}}, func(p conn.Prompt) conn.PromptRespondRequest {
+		t.Errorf("unexpected interactive prompt %s", p.Kind)
+		return conn.PromptRespondRequest{Reason: conn.PromptReasonCancelled}
+	})
+	response := requestHTTP(t, s, http.MethodPost, "test", body)
+	report := assertHTTPGolden[conn.TestResponse](t, response, http.StatusOK, "test")
+	if !report.Authenticated {
+		t.Fatal("silent password not supplied")
 	}
 }
 

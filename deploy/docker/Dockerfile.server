@@ -15,7 +15,7 @@
 #   - Listening directly on 443 as nonroot requires CAP_NET_BIND_SERVICE and TLS cert/key files
 #     (SSHMON_TLS_CERT / SSHMON_TLS_KEY), or terminate TLS at a reverse proxy (e.g. Caddy on 443).
 
-FROM --platform=$BUILDPLATFORM golang:1.24 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.25 AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64

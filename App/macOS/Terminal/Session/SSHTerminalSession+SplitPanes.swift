@@ -177,6 +177,7 @@ extension SSHTerminalSession {
                 appearanceStore: appearanceStore
             )
         }
+        if crossServerSessionFactory == nil && resolvedServer.id == server.id { companion.originalBinding = originalBinding }
         companion.splitPaneSlot = max(1, paneSlot)
         companion.metalDeviceAvailableOverrideForTesting = metalDeviceAvailableOverrideForTesting
         if let explicitDark = lastExplicitIsDarkAppearance {

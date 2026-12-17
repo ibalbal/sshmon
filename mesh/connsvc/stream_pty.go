@@ -16,7 +16,7 @@ import (
 
 type sshPTYLeg struct {
 	pc             *sshcore.PooledClient
-	session        *ssh.Session
+	session        *sshcore.Session
 	input          io.WriteCloser
 	stdout, stderr io.Reader
 	size           uint32
@@ -59,7 +59,10 @@ func openSSHPTYLeg(ctx context.Context, pc *sshcore.PooledClient, opts conn.PTYT
 	if err != nil {
 		return nil, err
 	}
-	if err := sshcore.StartInteractiveSession(ctx, pc, session, pc.LastRequest()); err != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := sshcore.StartInteractiveSession(ctx, pc, session, pc.Meta()); err != nil {
 		return nil, fmt.Errorf("start remote shell: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -112,6 +115,7 @@ func writePTYStart(
 	accessScope proto.PTYAccessScope,
 	route proto.RouteInfo,
 ) error {
+	// A subsequent route failure cannot undo a delivered session frame.
 	err := fw.WriteControlJSON(conn.PTYSessionControlMessage{
 		Type:            conn.PTYControlTypeSession,
 		PTYSessionID:    sessionID,

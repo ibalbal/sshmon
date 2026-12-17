@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 // RemoteLocalePlan describes a negotiated UTF-8 locale on a remote SSH host.
@@ -151,7 +149,7 @@ func NegotiateUTF8Locale(ctx context.Context, pc *PooledClient, preferred string
 		pc.entry.localeMu.Unlock()
 	}
 
-	var client *ssh.Client
+	var client SSHChannels
 	if pc != nil {
 		client = pc.Client()
 	}
@@ -261,8 +259,8 @@ func sanitizeLocaleToken(raw string) string {
 
 // StartInteractiveSession negotiates UTF-8 environment variables (`LANG`, `LC_CTYPE`, `COLORTERM`)
 // and starts either `sess.Shell()` or a persistent `tmux`/`zellij` wrapped interactive shell on sess.
-func StartInteractiveSession(ctx context.Context, pc *PooledClient, sess *ssh.Session, req ConnectionRequest) error {
-	locale := NegotiateUTF8Locale(ctx, pc, req.PreferredLocale)
+func StartInteractiveSession(ctx context.Context, pc *PooledClient, sess *Session, meta PooledClientMeta) error {
+	locale := NegotiateUTF8Locale(ctx, pc, meta.PreferredLocale)
 
 	envAccepted := true
 	if locale.Lang != "" {
@@ -277,7 +275,7 @@ func StartInteractiveSession(ctx context.Context, pc *PooledClient, sess *ssh.Se
 	}
 	_ = sess.Setenv("COLORTERM", "truecolor")
 
-	cmd := BuildInteractiveShellCommand(locale, envAccepted, req.PersistentSessionMode, req.PersistentSessionName)
+	cmd := BuildInteractiveShellCommand(locale, envAccepted, meta.PersistentSessionMode, meta.PersistentSessionName)
 	if cmd == "" {
 		return sess.Shell()
 	}

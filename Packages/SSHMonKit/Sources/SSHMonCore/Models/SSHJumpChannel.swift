@@ -19,6 +19,10 @@ public struct SSHJumpChannel: Identifiable, Codable, Equatable, Sendable {
     public var certificateBookmarkBase64: String?
     /// Optional upstream jump channel (`parent -> self`), enabling arbitrary multi-hop bastion topologies.
     public var parentJumpChannelID: UUID?
+    /// Immutable credential revision referenced by this committed jump record (P2-11 B.16).
+    /// Local Keychain field → immutable storage revision. Empty values are explicit deletions.
+    public var credentialFields: [String: String]?
+    public var credentialRevision: String?
 
     public init(
         id: UUID = UUID(),
@@ -34,7 +38,8 @@ public struct SSHJumpChannel: Identifiable, Codable, Equatable, Sendable {
         identityID: UUID? = nil,
         privateKeyBookmarkBase64: String? = nil,
         certificateBookmarkBase64: String? = nil,
-        parentJumpChannelID: UUID? = nil
+        parentJumpChannelID: UUID? = nil,
+        credentialRevision: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -50,12 +55,13 @@ public struct SSHJumpChannel: Identifiable, Codable, Equatable, Sendable {
         self.privateKeyBookmarkBase64 = (privateKeyBookmarkBase64?.isEmpty == false) ? privateKeyBookmarkBase64 : nil
         self.certificateBookmarkBase64 = (certificateBookmarkBase64?.isEmpty == false) ? certificateBookmarkBase64 : nil
         self.parentJumpChannelID = parentJumpChannelID
+        self.credentialRevision = credentialRevision
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, host, port, username, authentication, identityFile, identityFiles
         case certificatePath, identityAgent, identityID
-        case privateKeyBookmarkBase64, certificateBookmarkBase64, parentJumpChannelID
+        case privateKeyBookmarkBase64, certificateBookmarkBase64, parentJumpChannelID, credentialRevision, credentialFields
     }
 
     public init(from decoder: Decoder) throws {
@@ -78,6 +84,8 @@ public struct SSHJumpChannel: Identifiable, Codable, Equatable, Sendable {
         let decodedCertBookmark = try c.decodeIfPresent(String.self, forKey: .certificateBookmarkBase64)
         certificateBookmarkBase64 = (decodedCertBookmark?.isEmpty == false) ? decodedCertBookmark : nil
         parentJumpChannelID = try c.decodeIfPresent(UUID.self, forKey: .parentJumpChannelID)
+        credentialFields = try c.decodeIfPresent([String: String].self, forKey: .credentialFields)
+        credentialRevision = try c.decodeIfPresent(String.self, forKey: .credentialRevision)
     }
 
     public static func keychainPrivateKeyPath(for channelID: UUID) -> String {
@@ -187,6 +195,7 @@ public struct SSHJumpChannel: Identifiable, Codable, Equatable, Sendable {
             identityProfile: resolvedIdentity,
             jumpChain: upstreamChain
         )
+        cfg.credentialFields = credentialFields
         cfg.credentialRef = .jump(id)
         return cfg
     }

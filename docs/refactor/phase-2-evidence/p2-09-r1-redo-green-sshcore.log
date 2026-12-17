@@ -1,0 +1,79 @@
+$ go test -race -count=1 -v -run 'TestP209R1' ./sshcore/   (GREEN, final tree)
+=== RUN   TestP209R1S3AuthCallbacksRevokedAfterCleanupAndWhileLive
+--- PASS: TestP209R1S3AuthCallbacksRevokedAfterCleanupAndWhileLive (3.79s)
+=== RUN   TestP209R1S3HandshakeCancelWaitsForWorkerCompletion
+--- PASS: TestP209R1S3HandshakeCancelWaitsForWorkerCompletion (0.10s)
+=== RUN   TestP209R1D1PooledClientHoldsNoConnectionRequestType
+--- PASS: TestP209R1D1PooledClientHoldsNoConnectionRequestType (0.00s)
+=== RUN   TestP209R1B1CredentialFreeReconnectIdentityIsolation
+--- PASS: TestP209R1B1CredentialFreeReconnectIdentityIsolation (0.09s)
+=== RUN   TestP209R1B1TargetOnlyDisconnectReusesLiveJumpHop
+--- PASS: TestP209R1B1TargetOnlyDisconnectReusesLiveJumpHop (0.04s)
+=== RUN   TestP209R1B3SinglePasswordPromptAcrossPasswordAndKbdInt
+--- PASS: TestP209R1B3SinglePasswordPromptAcrossPasswordAndKbdInt (0.01s)
+=== RUN   TestP209R1B2AgentAuthPromptsPasswordWhenServerRequiresPassword
+--- PASS: TestP209R1B2AgentAuthPromptsPasswordWhenServerRequiresPassword (0.01s)
+=== RUN   TestP209R1B5DeletedKeyFileAndCertFileLockForwardAuthRequired
+--- PASS: TestP209R1B5DeletedKeyFileAndCertFileLockForwardAuthRequired (0.17s)
+=== RUN   TestP209R1B3IndependentOTPPreservedAfterPubkey
+--- PASS: TestP209R1B3IndependentOTPPreservedAfterPubkey (0.01s)
+=== RUN   TestP209R1B5DeletedCertFileAndBackgroundHostKeyCallback
+--- PASS: TestP209R1B5DeletedCertFileAndBackgroundHostKeyCallback (0.21s)
+=== RUN   TestP209R1B1ConcurrentReconnectsAndDistinctHopCredentials
+--- PASS: TestP209R1B1ConcurrentReconnectsAndDistinctHopCredentials (0.03s)
+=== RUN   TestP209R1PromptItemExternalSignJSONContract
+--- PASS: TestP209R1PromptItemExternalSignJSONContract (0.00s)
+=== RUN   TestP209R1ExternalSignCertStructuredRequestAndBadSig
+--- PASS: TestP209R1ExternalSignCertStructuredRequestAndBadSig (0.01s)
+=== RUN   TestP209R1ExternalKeyRejectsEmbeddedCertInPublicKey
+--- PASS: TestP209R1ExternalKeyRejectsEmbeddedCertInPublicKey (0.00s)
+=== RUN   TestP209R1NativeAgentRefusalStopsPasswordFallback
+=== RUN   TestP209R1NativeAgentRefusalStopsPasswordFallback/automatic
+2026/12/15 07:09:49 agent 13: agent refused to sign
+=== RUN   TestP209R1NativeAgentRefusalStopsPasswordFallback/agent
+2026/12/15 07:09:49 agent 13: agent refused to sign
+--- PASS: TestP209R1NativeAgentRefusalStopsPasswordFallback (0.01s)
+    --- PASS: TestP209R1NativeAgentRefusalStopsPasswordFallback/automatic (0.01s)
+    --- PASS: TestP209R1NativeAgentRefusalStopsPasswordFallback/agent (0.01s)
+=== RUN   TestP209R1HungAgentSignTimeoutAbortsAttempt
+2026/12/15 07:09:51 agent 13: released
+--- PASS: TestP209R1HungAgentSignTimeoutAbortsAttempt (1.50s)
+=== RUN   TestP209R1BadOrEmptyExternalSignatureIsTerminal
+=== RUN   TestP209R1BadOrEmptyExternalSignatureIsTerminal/empty
+=== RUN   TestP209R1BadOrEmptyExternalSignatureIsTerminal/forged
+--- PASS: TestP209R1BadOrEmptyExternalSignatureIsTerminal (0.01s)
+    --- PASS: TestP209R1BadOrEmptyExternalSignatureIsTerminal/empty (0.00s)
+    --- PASS: TestP209R1BadOrEmptyExternalSignatureIsTerminal/forged (0.00s)
+=== RUN   TestP209R1PasswordCancelSendsNoKeyboardInteractivePacket
+--- PASS: TestP209R1PasswordCancelSendsNoKeyboardInteractivePacket (0.01s)
+=== RUN   TestP209R1HopAbortStopsDownstreamAuthentication
+--- PASS: TestP209R1HopAbortStopsDownstreamAuthentication (0.01s)
+=== RUN   TestP209R1IdentityFieldSensitivity
+--- PASS: TestP209R1IdentityFieldSensitivity (0.00s)
+=== RUN   TestP209R1PasswordTagScopeAndSeparation
+--- PASS: TestP209R1PasswordTagScopeAndSeparation (0.00s)
+=== RUN   TestP209R1AbortAfterHandshakeBeforePublish
+--- PASS: TestP209R1AbortAfterHandshakeBeforePublish (0.01s)
+=== RUN   TestP209R1LiveTransportRetainsNoAuthCallbacksOrKeys
+--- PASS: TestP209R1LiveTransportRetainsNoAuthCallbacksOrKeys (0.01s)
+=== RUN   TestP209R1IdentitySeparatesServerIDs
+--- PASS: TestP209R1IdentitySeparatesServerIDs (0.01s)
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/anonymousForwardWaiter
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/sameSessionID
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/otherSessionSameServerID
+--- PASS: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing (0.05s)
+    --- PASS: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/anonymousForwardWaiter (0.02s)
+    --- PASS: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/sameSessionID (0.02s)
+    --- PASS: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/otherSessionSameServerID (0.02s)
+=== RUN   TestP209R1AnonymousForwardWaiterCannotFollowB
+--- PASS: TestP209R1AnonymousForwardWaiterCannotFollowB (0.02s)
+=== RUN   TestP209R1WaiterAKeepsIdentityWhenRecoveryReceivesB
+--- PASS: TestP209R1WaiterAKeepsIdentityWhenRecoveryReceivesB (0.02s)
+=== RUN   TestP209R1UnresolvedRequestsNeverCoalesce
+--- PASS: TestP209R1UnresolvedRequestsNeverCoalesce (0.01s)
+=== RUN   TestP209R1TransitPrefixBorrowedOnlyForSameInstanceGrant
+--- PASS: TestP209R1TransitPrefixBorrowedOnlyForSameInstanceGrant (0.03s)
+PASS
+ok  	sshmon/mesh/sshcore	7.466s
+exit=0

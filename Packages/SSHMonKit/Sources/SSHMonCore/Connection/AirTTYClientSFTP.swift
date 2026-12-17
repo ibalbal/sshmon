@@ -60,3 +60,39 @@ actor AirTTYClientSFTP: SFTPHandle {
         endingReads.values.forEach { $0.cancel() }
     }
 }
+
+extension ConnectionClient {
+    /// HTTP 101 only upgrades the socket. Register first so a fast SSH handshake
+    /// or failure cannot race the upgrade.
+    func startSFTP(
+        _ request: AirTTYTicketRequest, ticket: AirTTYTicketResponse, route: AirTTYRoute
+    ) async throws -> any SFTPHandle {
+        let id = ticket.sessionID
+        guard let epoch = await protocolState.hello?.instanceId else {
+            await revokeUnconsumedTicket(sessionID: id)
+            throw AirTTYSFTPWaiter.disconnected
+        }
+        let waiter = await events.registerSFTP(id, epoch: epoch)
+        let wire: AirTTYHTTPResponse
+        do {
+            wire = try await upgrade(request, ticket: ticket)
+        } catch {
+            await events.unregisterSFTP(waiter.key)
+            throw error
+        }
+        do {
+            guard wire.headers["airtty-instance"] == epoch else { throw AirTTYSFTPWaiter.disconnected }
+            // Include the broker's prompt budget in the dial deadline. EOF after readiness has no timeout.
+            let timeout = Duration.seconds(max(request.target.timeoutSeconds, 15)) + (request.interactive == true ? .seconds(120) : .zero)
+            try await waiter.wait(timeout: timeout)
+            guard await protocolState.hello?.instanceId == epoch else { throw AirTTYSFTPWaiter.disconnected }
+            try Task.checkCancellation()
+            return AirTTYClientSFTP(wire: wire, sessionID: id, route: route, events: events, checkpoint: waiter.checkpoint)
+        } catch {
+            wire.close()
+            await events.unregisterSFTP(waiter.key)
+            await revokeUnconsumedTicket(sessionID: id)
+            throw AirTTYConnectionHTTP.connectionError(error)
+        }
+    }
+}

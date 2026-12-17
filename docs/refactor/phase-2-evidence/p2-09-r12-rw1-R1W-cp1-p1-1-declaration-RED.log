@@ -1,0 +1,11 @@
+# RED (pre-change code snapshot; same test files) 2026-12-15T08:18:23Z
+$ go test -race ./connsvc -run TestP209RW1Declaration -count=1 -v
+=== RUN   TestP209RW1DeclarationCoversProxyAndProxyJump
+    p2_09_rw1_p11_test.go:72: effective ProxyCommand changed: request constraint unchanged
+    p2_09_rw1_p11_test.go:76: ProxyJump alias changed (same host, port, user): request constraint unchanged
+    p2_09_rw1_p11_test.go:85: ProxyJump hop identity file replaced: request constraint unchanged
+    p2_09_rw1_p11_test.go:90: Go-resolved ProxyJump hops = [{ID:proxyjump-1 Host:198.51.100.9 Port:22 Username:jump AuthMethod: PrivateKeyPath: IdentityFiles:[/var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestP209RW1DeclarationCoversProxyAndProxyJump2628949850/002/id_jump] CertificatePath: IdentityAgent: ExternalKeys:[] InlineIdentity:<nil>}], want a stable source identity
+--- FAIL: TestP209RW1DeclarationCoversProxyAndProxyJump (0.02s)
+FAIL
+FAIL	sshmon/mesh/connsvc	0.920s
+FAIL

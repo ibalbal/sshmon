@@ -8,12 +8,17 @@ import (
 )
 
 const (
-	ControlProtocolVersion    = "1.0"
-	ControlMinProtocolVersion = "1.0"
-	ControlProtocolHeader     = "AirTTY-Protocol"
-	ControlInstanceHeader     = "AirTTY-Instance"
-	ControlClientHeader       = "AirTTY-Client"
-	ControlHelloPath          = "/v1/conn/hello"
+	// The authenticated mesh stream is versioned independently of the local API.
+	PeerControlProtocolVersion = "1.0"
+
+	ControlProtocolVersion       = "2.0"
+	ControlMinProtocolVersion    = "2.0"
+	ControlProtocolHeader        = "AirTTY-Protocol"
+	ControlInstanceHeader        = "AirTTY-Instance"
+	ControlClientHeader          = "AirTTY-Client"
+	ControlHelloPath             = "/v1/conn/hello"
+	CapabilityCredentialSplit    = "conn.credentialSplit"
+	CapabilityCredentialProvider = "conn.credentialProvider"
 )
 
 func ControlProtocolHandshake(clientKind, clientVersion string, capabilities ...string) ProtocolHandshake {
@@ -22,6 +27,12 @@ func ControlProtocolHandshake(clientKind, clientVersion string, capabilities ...
 		ClientKind: strings.TrimSpace(clientKind), ClientVersion: strings.TrimSpace(clientVersion),
 		Capabilities: append([]string(nil), capabilities...),
 	}
+}
+
+func PeerControlProtocolHandshake(clientKind, clientVersion string, capabilities ...string) ProtocolHandshake {
+	p := ControlProtocolHandshake(clientKind, clientVersion, capabilities...)
+	p.ProtocolVersion, p.MinProtocolVersion = PeerControlProtocolVersion, PeerControlProtocolVersion
+	return p
 }
 
 func SetControlRequestHeaders(header http.Header, clientKind, clientVersion string) {
@@ -83,9 +94,13 @@ type Upgrade struct {
 }
 
 func ControlCapabilities() []string {
+	return append(PeerControlCapabilities(), CapabilityCredentialProvider)
+}
+
+func PeerControlCapabilities() []string {
 	return []string{
 		"pty.hosted", "pty.sessions", "pty.shellGeneration", "pty.inputDropped",
 		"pty.replayFrom", "events.ptySession", "pty.replayUntil", "pty.outputGeneration",
-		"pty.resumeIntent", "pty.closeRequest",
+		"pty.resumeIntent", "pty.closeRequest", CapabilityCredentialSplit,
 	}
 }

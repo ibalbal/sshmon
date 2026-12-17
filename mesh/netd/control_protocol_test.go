@@ -47,6 +47,7 @@ func TestControlProtocolAfterAuthentication(t *testing.T) {
 		}
 		if versioned {
 			req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
+			req.Header.Set(proto.ControlClientHeader, "app")
 		}
 		resp, err := server.Client().Do(req)
 		if err != nil {

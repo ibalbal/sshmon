@@ -1,0 +1,14 @@
+$ go test -count=1 -v -run 'TestP209R1(TransitPrefix|SameInstanceBorrowsBastion|OfferOnPeerRoute|ConfigVersionMismatch)' ./sshcore/ ./connsvc/   (GREEN, B.18)
+=== RUN   TestP209R1TransitPrefixBorrowedOnlyForSameInstanceGrant
+--- PASS: TestP209R1TransitPrefixBorrowedOnlyForSameInstanceGrant (0.01s)
+PASS
+ok  	sshmon/mesh/sshcore	0.402s
+=== RUN   TestP209R1SameInstanceBorrowsBastionTransitAcrossTargets
+--- PASS: TestP209R1SameInstanceBorrowsBastionTransitAcrossTargets (0.04s)
+=== RUN   TestP209R1OfferOnPeerRouteIsVoidedNotRejected
+--- PASS: TestP209R1OfferOnPeerRouteIsVoidedNotRejected (0.01s)
+=== RUN   TestP209R1ConfigVersionMismatchBorrowIsAuthRequired
+--- PASS: TestP209R1ConfigVersionMismatchBorrowIsAuthRequired (0.01s)
+PASS
+ok  	sshmon/mesh/connsvc	0.430s
+exit=0

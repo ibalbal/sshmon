@@ -10,6 +10,7 @@ type SSEEventType string
 const (
 	SSEEventPTYSession        SSEEventType = "ptySession"
 	SSEEventPTYSessionRemoved SSEEventType = "ptySessionRemoved"
+	SSEEventAuthResult        SSEEventType = "authResult"
 	SSEEventPrompt            SSEEventType = "prompt"
 	SSEEventRoute             SSEEventType = "route"
 	SSEEventState             SSEEventType = "state"
@@ -22,7 +23,7 @@ const (
 // Valid reports whether t is a connection SSE event type.
 func (t SSEEventType) Valid() bool {
 	switch t {
-	case SSEEventPTYSession, SSEEventPTYSessionRemoved, SSEEventPrompt, SSEEventRoute, SSEEventState, SSEEventPromptClosed, SSEEventSnapshot, SSEEventSnapshotEnd, SSEEventDaemonStatus:
+	case SSEEventAuthResult, SSEEventPTYSession, SSEEventPTYSessionRemoved, SSEEventPrompt, SSEEventRoute, SSEEventState, SSEEventPromptClosed, SSEEventSnapshot, SSEEventSnapshotEnd, SSEEventDaemonStatus:
 		return true
 	default:
 		return false
@@ -107,4 +108,18 @@ type StateEvent struct {
 	RetryInSeconds int `json:"retryInSeconds,omitempty"`
 	// ExitCode is set on closed when the remote process exited (0 = no reconnect).
 	ExitCode *int `json:"exitCode,omitempty"`
+}
+
+// CredentialPrompt is private to the selected provider. The requesting
+// records and revision let it check its own active authentication snapshot.
+type CredentialPrompt struct {
+	PromptID           string           `json:"promptId"`
+	Kind               string           `json:"kind"`
+	FlightID           string           `json:"flightId"`
+	AttemptID          string           `json:"attemptId"`
+	RequestIDs         []string         `json:"requestIds"`
+	ServerID           string           `json:"serverId"`
+	Endpoint           ProviderEndpoint `json:"endpoint"`
+	CredentialRevision string           `json:"credentialRevision"`
+	Need               []string         `json:"need"`
 }

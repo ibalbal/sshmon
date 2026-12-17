@@ -5,15 +5,15 @@ struct AirTTYServerEngineSection: View {
     enum Request: Equatable {
         case incomplete
         case invalid(String)
-        case ready(AirTTYTarget)
+        case ready(AirTTYConnectionTarget)
     }
 
     @Binding var selection: AirTTYEnginePreference
     let request: Request
 
-    @State private var inspection: (target: AirTTYTarget, result: Result<AirTTYEngineOptions, any Error>)?
+    @State private var inspection: (target: AirTTYConnectionTarget, result: Result<AirTTYEngineOptions, any Error>)?
 
-    private var target: AirTTYTarget? {
+    private var target: AirTTYConnectionTarget? {
         guard case .ready(let target) = request else { return nil }
         return target
     }

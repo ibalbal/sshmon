@@ -108,7 +108,7 @@ func (c *peerControlCache) ensure(ctx context.Context, node string, l PeerContro
 
 func peerUpgrade(missing ...string) conn.APIError {
 	return conn.APIError{Code: conn.ErrCodeUpgradeRequired, Stage: conn.StagePeer, Message: "peer control protocol upgrade required",
-		Upgrade: &proto.Upgrade{Target: "peerNetd", RequiredVersion: proto.ControlProtocolVersion, MissingCapabilities: missing}}
+		Upgrade: &proto.Upgrade{Target: "peerNetd", RequiredVersion: proto.PeerControlProtocolVersion, MissingCapabilities: missing}}
 }
 
 func peerOpenError(kind proto.StreamKind, resp proto.StreamOpenResponse, err error) error {
@@ -139,7 +139,7 @@ func readPeerHello(ctx context.Context, l PeerControlLink) (proto.ControlHello, 
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	var hello proto.ControlHello
-	wire, response, err := l.Open(ctx, proto.StreamOpenRequest{Kind: proto.StreamPeerHello, ControlProtocol: proto.ControlProtocolVersion})
+	wire, response, err := l.Open(ctx, proto.StreamOpenRequest{Kind: proto.StreamPeerHello, ControlProtocol: proto.PeerControlProtocolVersion})
 	if wire != nil {
 		defer wire.Close()
 	}
@@ -160,7 +160,7 @@ func readPeerHello(ctx context.Context, l PeerControlLink) (proto.ControlHello, 
 	if hello.InstanceID == "" {
 		return hello, invalidRequest("missing peer instance ID")
 	}
-	local := proto.ControlProtocolHandshake("netd", "")
+	local := proto.PeerControlProtocolHandshake("netd", "")
 	if proto.EvaluateHandshake(local, hello.Protocol) == proto.UpgradeRequired {
 		failure := peerUpgrade()
 		if order, err := proto.CompareProtocolVersions(hello.Protocol.ProtocolVersion, local.ProtocolVersion); err == nil && order > 0 {
@@ -177,7 +177,7 @@ func (s *Service) openPeerControl(ctx context.Context, node string, req proto.St
 	if s.hooks.BindPeerControl == nil {
 		return nil, empty, conn.ErrRouteUnavailable
 	}
-	req.ControlProtocol = proto.ControlProtocolVersion
+	req.ControlProtocol = proto.PeerControlProtocolVersion
 	link, err := s.hooks.BindPeerControl(ctx, node, req)
 	if err != nil {
 		return nil, empty, err

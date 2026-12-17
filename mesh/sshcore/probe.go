@@ -29,6 +29,7 @@ type connectionProbe struct {
 	rawConn     net.Conn
 	jumpConns   []net.Conn
 	jumpClients []*ssh.Client
+	attempt     *authAttempt
 }
 
 // TestConnection performs a fresh multi-stage diagnostic probe against req and returns
@@ -61,6 +62,14 @@ func ProbeConnection(ctx context.Context, req ConnectionRequest, opts DialOption
 		})
 		return finish("tcp", err)
 	}
+	// Unsatisfiable policies (K7-5 password versus a required certificate)
+	// are refused before any dial, as in the declaration constructor.
+	if err := validateAuthPolicies(req, hops); err != nil {
+		report.Stages = append(report.Stages, ProbeStage{
+			Name: "auth", Label: "身份认证", Status: "failed", Detail: err.Error(),
+		})
+		return finish("auth", err)
+	}
 
 	displayHost, khHost, khPort := resolveTargetHostKeyIdentity(req)
 	port := normalizePort(req.Port)
@@ -71,6 +80,15 @@ func ProbeConnection(ctx context.Context, req ConnectionRequest, opts DialOption
 		khHost: khHost, khPort: khPort, user: strings.TrimSpace(req.Username), port: port,
 	}
 	defer p.close()
+	// All endpoint pulls and prompts consume one probe budget.
+	budget := p.timeout
+	if opts.Broker != nil {
+		budget = 3 * time.Minute
+	}
+	ctx, cancelProbe := context.WithTimeout(ctx, budget)
+	defer cancelProbe()
+	p.attempt = newAuthAttempt(ctx)
+	defer p.attempt.release(nil)
 
 	dialCtx, cancelDial := context.WithTimeout(ctx, p.timeout)
 	defer cancelDial()
@@ -79,26 +97,39 @@ func ProbeConnection(ctx context.Context, req ConnectionRequest, opts DialOption
 		return finish(stage, err)
 	}
 
+	hsCtx, cancelHS := p.handshakeContext(ctx)
+	defer cancelHS()
+
 	obs := newAuthObserver()
-	auth, cleanupAuth, err := buildAuthMethods(ctx,
+	auth, authState, err := newEndpointScheduler(p.attempt,
 		authSpecFromRequest(req, req.ServerID, nil, p.displayHost, p.port, opts),
-		opts.Broker, opts.PromptSessionID, obs, true)
+		opts.Broker, opts.PromptSessionID, obs)
 	if err != nil {
 		report.Stages = append(report.Stages, ProbeStage{
 			Name: "auth", Label: "身份认证", Status: "failed", Detail: err.Error(),
 		})
 		return finish("auth", err)
 	}
-	defer cleanupAuth()
+	defer authState.revoke()
 
-	client, stage, err := p.handshakeTarget(ctx, auth, obs)
+	client, stage, err := p.handshakeTarget(hsCtx, auth, authState, obs)
+	authState.revoke()
+	if err == nil {
+		if err = p.attempt.advance(attemptAuthenticated); err == nil {
+			err = p.attempt.commit(nil)
+		}
+		if err != nil {
+			_ = client.Close()
+			stage = "auth"
+		}
+	}
 	if err != nil {
 		return finish(stage, err)
 	}
 	defer client.Close()
 	p.rawConn = nil // The SSH client owns the target connection after handshake.
 
-	return finish("probe", p.probeSystem(ctx, client))
+	return finish("probe", p.probeSystem(ctx, standaloneProbe{client}))
 }
 
 func probeJumpChain(req ConnectionRequest) ([]JumpConfig, error) {
@@ -120,7 +151,7 @@ func (p *connectionProbe) close() {
 	}
 }
 
-func (p *connectionProbe) probeSystem(ctx context.Context, client *ssh.Client) error {
+func (p *connectionProbe) probeSystem(ctx context.Context, client SSHChannels) error {
 	start := time.Now()
 	probeCtx, cancel := context.WithTimeout(ctx, minDuration(p.timeout, 10*time.Second))
 	summary, err := runShortProbeCommand(probeCtx, client, "uname -srm")
@@ -137,7 +168,7 @@ func (p *connectionProbe) probeSystem(ctx context.Context, client *ssh.Client) e
 	return err
 }
 
-func runShortProbeCommand(ctx context.Context, client *ssh.Client, cmd string) (string, error) {
+func runShortProbeCommand(ctx context.Context, client SSHChannels, cmd string) (string, error) {
 	sess, err := client.NewSession()
 	if err != nil {
 		return "", err
@@ -179,4 +210,15 @@ func minDuration(a, b time.Duration) time.Duration {
 		return a
 	}
 	return b
+}
+
+// A standalone probe owns the entire transport, without a pooled lease.
+type standaloneProbe struct{ *ssh.Client }
+
+func (c standaloneProbe) NewSession() (*Session, error) {
+	s, err := c.Client.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	return &Session{Session: s, release: func() {}}, nil
 }

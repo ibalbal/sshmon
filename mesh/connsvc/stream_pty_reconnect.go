@@ -100,7 +100,7 @@ type sshCorePTY struct {
 	plan    conn.RoutePlan
 	term    string
 	ctx     context.Context
-	cancel  context.CancelFunc
+	cancel  context.CancelCauseFunc
 	pipe    *sshGenPipe
 	done    chan struct{}
 	started chan struct{}
@@ -115,6 +115,8 @@ type sshCorePTY struct {
 	changed  chan struct{}
 	current  proto.RouteInfo
 	state    conn.StateEvent
+	// The hosted PTY owns the original business across stream attachments.
+	business *sshBusiness
 }
 
 var (
@@ -181,12 +183,19 @@ func (h *sshCorePTY) RefreshSize(cols, rows uint16) error {
 	}
 	return nil
 }
-func (h *sshCorePTY) Wait() int           { <-h.done; return h.code }
-func (h *sshCorePTY) Terminate()          { h.cancel(); h.pipe.close() }
-func (h *sshCorePTY) Close() error        { h.cancel(); h.pipe.close(); return nil }
+func (h *sshCorePTY) Wait() int  { <-h.done; return h.code }
+func (h *sshCorePTY) Terminate() { h.cancel(nil); h.pipe.close() }
+func (h *sshCorePTY) Close() error {
+	h.cancel(nil)
+	h.business.Close()
+	h.pipe.close()
+	return nil
+}
 func (h *sshCorePTY) exitError(int) error { <-h.done; return h.failure }
 
-func (h *sshCorePTY) bind(entry *session) {
+func (h *sshCorePTY) bind(entry *session) { h.bindAttachment(entry, false) }
+
+func (h *sshCorePTY) bindAttachment(entry *session, owner bool) {
 	s := h.service
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -194,7 +203,7 @@ func (h *sshCorePTY) bind(entry *session) {
 		return
 	}
 	entry.hosted = h
-	h.attached[entry] = true
+	h.attached[entry] = owner
 	close(h.changed)
 	h.changed = make(chan struct{})
 	s.lifecycle.PublishRoute(entry.id, h.current)
@@ -250,8 +259,9 @@ func (h *sshCorePTY) onState(ev conn.StateEvent) {
 // One lifecycle registration and one probe loop per shell, even with no clients.
 func (h *sshCorePTY) run(ready <-chan *ptyhost.Session) {
 	defer close(h.done)
+	defer h.business.Close()
 	defer h.pipe.close()
-	defer h.cancel()
+	defer h.cancel(nil)
 	stop := context.AfterFunc(h.ctx, func() { h.pipe.close() })
 	defer stop()
 	select {
@@ -264,6 +274,15 @@ func (h *sshCorePTY) run(ready <-chan *ptyhost.Session) {
 	unsubscribe := life.ObserveSessionEvents(h.onRoute, h.onState, func(string) {})
 	defer unsubscribe()
 	defer life.UnregisterSession(h.id)
+	// Owner invalidation cancels even a detached PTY waiting for a provider.
+	// Preserve its policy error when RunReconnect observes that cancellation.
+	defer func() {
+		if errors.Is(context.Cause(h.ctx), sshcore.ErrScopeInvalidated) {
+			api := streamAPIError(nil, sshcore.ErrScopeInvalidated)
+			h.code, h.failure = 1, api
+			life.FailSession(h.id, api)
+		}
+	}()
 	life.RegisterSession(h.id, conn.SessionHooks{
 		Reconnect: h.reconnect, OnNeedReconnect: invalidateProbedSSH,
 		Probe: func(ctx context.Context) (int, error) {
@@ -294,7 +313,7 @@ func (h *sshCorePTY) run(ready <-chan *ptyhost.Session) {
 			h.code, h.failure = code, err
 			return
 		}
-		if err = life.RunReconnect(h.ctx, h.id, conn.ToAPIError(err, "", targetSecrets(h.plan.Target)...), nil); err != nil {
+		if err = life.RunReconnect(h.ctx, h.id, conn.ToAPIError(err, ""), nil); err != nil {
 			if pending := h.leg.Swap(nil); pending != nil {
 				pending.close()
 			}

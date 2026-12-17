@@ -1,0 +1,9 @@
+=== RUN   TestP209RealSSHDIdentity
+    p2_09_rw1_cp4_sshd_test.go:243: PTY + monitor sample + SFTP stat: 3 concurrent participants, 1 TCP dial, 1 accepted public key A
+    p2_09_rw1_cp4_sshd_test.go:263: transport loss: hosted PTY recovered once with equal AuthIdentity and accepted key A
+    p2_09_rw1_cp4_sshd_test.go:283: configuration edit: old PTY echoed on A; two new exec requests shared one connection authenticated with B
+    p2_09_rw1_cp4_sshd_test.go:312: recovery rejected substituted key A for B, no replacement published
+    p2_09_rw1_cp4_sshd_test.go:333: explicit disconnect: PTY stopped, pending ticket and recovery rejected, 0 redials, 0 active transports
+--- PASS: TestP209RealSSHDIdentity (0.27s)
+PASS
+ok  	sshmon/mesh/connsvc	1.593s

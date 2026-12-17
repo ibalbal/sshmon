@@ -1,0 +1,5 @@
+{
+  "code": "sessionTerminated",
+  "message": "session terminated",
+  "retryable": false
+}

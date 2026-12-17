@@ -1,0 +1,12 @@
+# P2-09 返工1 R2-W cp1 P1-7 RED — vault skeleton keeps the old behaviour (editBasis = try? → empty; save re-reads strictly at save time and ignores the basis; migration = one commit per record)
+# date: 2026-12-15T09:09:10Z
+# cmd: AIRTTY_R2_PHASES=edit AIRTTY_R2_PRODUCTS=.build/rw1-r2w-dd/Build/Products/Debug-iphonesimulator App/Tests/Prototypes/run-ios-p209-r2.sh BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 <scratch>
+# exit=1
+# BASELINE GREEN: testP17UntouchedSaveWritesNoRevision, testP17ExplicitClearRemovesTheFields (old code already kept these)
+AIRTTY-R2 FAIL testP17LockedAtOpenNeverOverwritesSavedMaterial: a failed read must open as unreadable, not as empty material | saving an unreadable basis must be refused | the refused save committed a manifest | saved material was overwritten
+AIRTTY-R2 PASS testP17UntouchedSaveWritesNoRevision
+AIRTTY-R2 PASS testP17ExplicitClearRemovesTheFields
+AIRTTY-R2 FAIL testP17SaveAgainstAnOutdatedBasisIsRefused: a save against an outdated basis must be refused | the newer material was overwritten by the editor's basis
+AIRTTY-R2 FAIL testP17MigrationCommitsHostAndJumpInOneTransaction: a partial migration was committed (1 commits) | the configuration left the legacy state after a failed migration | a record was migrated alone | host and jump must be one commit, got 2
+AIRTTY-R2 DONE edit
+AIRTTY-R2 DONE cleanup

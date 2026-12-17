@@ -1,0 +1,73 @@
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/rw1-r2w-mac-dd -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeSourcePackages -packageCachePath /Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-package-cache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon-wt/p2-09/.build/rw1-r2w-mac-module-cache "-only-testing:SSHMonAppTests/P209Rework1MacCallerTests" "-only-testing:SSHMonAppTests/P209R2MacCallerTests" "-only-testing:SSHMonAppTests/P209Rework1MacAuthTests" "-only-testing:SSHMonAppTests/P209Closure1AppTests" "-only-testing:SSHMonAppTests/AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce" test
+    export KASAN_CFLAGS_CLASSIC="-DKASAN=1 -DKASAN_CLASSIC=1 -fsanitize=address -mllvm -asan-globals-live-support -mllvm -asan-force-dynamic-shadow"
+    export KASAN_DEFAULT_CFLAGS="-DKASAN=1 -DKASAN_CLASSIC=1 -fsanitize=address -mllvm -asan-globals-live-support -mllvm -asan-force-dynamic-shadow"
+    export OPENCL_COMPILER_VERSION=CL1.1
+    export SSHMON_SKIP_PREACTION_SYNC=1
+PhaseScriptExecution Build\ Go\ SSHMonCoreMac /Users/y/data/ios/sshmon-wt/p2-09/.build/rw1-r2w-mac-dd/Build/Intermediates.noindex/SSHMon.build/Debug/SSHMonApp.build/Script-4B91D0F7A63E2C815D0F9B24.sh (in target 'SSHMonApp' from project 'SSHMon')
+    /bin/sh -c /Users/y/data/ios/sshmon-wt/p2-09/.build/rw1-r2w-mac-dd/Build/Intermediates.noindex/SSHMon.build/Debug/SSHMonApp.build/Script-4B91D0F7A63E2C815D0F9B24.sh
+2026-12-16 08:52:35.396933+0800 SSHMonApp[54295:50533069] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 08:52:35.397884+0800 SSHMonApp[54295:50533127] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 08:52:35.397908+0800 SSHMonApp[54295:50533127] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 08:52:35.398798+0800 SSHMonApp[54295:50533149] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 08:52:35.398813+0800 SSHMonApp[54295:50533149] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 08:52:35.399713+0800 SSHMonApp[54295:50533127] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 08:52:35.399733+0800 SSHMonApp[54295:50533127] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' started.
+2026-12-16 08:52:36.141907+0800 SSHMonApp[54295:50532824] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/AirTTYConcurrentAuthenticationScenario.swift:142: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce] : failed: caught error: "Timed out waiting for write confirmed fixture password to Keychain after 3.041987458 seconds"
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' failed (4.765 seconds).
+	 Executed 1 test, with 1 failure (1 unexpected) in 4.765 (4.766) seconds
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' started.
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' started.
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.003 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.006 (0.007) seconds
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacCertificateMetadataPreservesFullFingerprint]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacCertificateMetadataPreservesFullFingerprint]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacIdentityRotationInvalidatesPendingSave]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacIdentityRotationInvalidatesPendingSave]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorStartsForwardWithoutCredentialReread]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorStartsForwardWithoutCredentialReread]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorThenPTYUsesSameAuthorization]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorThenPTYUsesSameAuthorization]' passed (0.148 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacOneTimeOverrideIsConsumedAndReleased]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacOneTimeOverrideIsConsumedAndReleased]' passed (0.019 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacSFTPAndExecDoNotInferAuthorityFromSessionID]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacSFTPAndExecDoNotInferAuthorityFromSessionID]' passed (0.001 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.173 (0.174) seconds
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePartialWriteStillRetires]' started.
+2026-12-16 08:52:40.866227+0800 SSHMonApp[54295:50532824] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePartialWriteStillRetires]' passed (0.452 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePasswordReplaceRetiresBoundSnapshot]' started.
+2026-12-16 08:52:41.302628+0800 SSHMonApp[54295:50532824] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePasswordReplaceRetiresBoundSnapshot]' passed (0.435 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot]' started.
+2026-12-16 08:52:41.765609+0800 SSHMonApp[54295:50532824] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot]' passed (0.463 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSecretClearRetiresBoundSnapshot]' started.
+2026-12-16 08:52:42.226408+0800 SSHMonApp[54295:50532824] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSecretClearRetiresBoundSnapshot]' passed (0.460 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK98_PromptAfterSameURIReplaceDoesNotOverwriteNewPassword]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK98_PromptAfterSameURIReplaceDoesNotOverwriteNewPassword]' passed (0.105 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 1.914 (1.915) seconds
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK76ConnectedWithoutPasswordAcceptanceNeverSaves]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK76ConnectedWithoutPasswordAcceptanceNeverSaves]' passed (0.102 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97EveryManualJumpPasswordForcesNewAuthorization]' started.
+2026-12-16 08:52:42.781048+0800 SSHMonApp[54295:50532824] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97EveryManualJumpPasswordForcesNewAuthorization]' passed (0.349 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97SavedTestAndDeployShareBoundGrant]' started.
+2026-12-16 08:52:43.121857+0800 SSHMonApp[54295:50532824] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97SavedTestAndDeployShareBoundGrant]' passed (0.339 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK99OldSFTPAfterSameAddressRotationCannotAcquireNewRevision]' started.
+2026-12-16 08:52:43.453910+0800 SSHMonApp[54295:50532824] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK99OldSFTPAfterSameAddressRotationCannotAcquireNewRevision]' passed (0.437 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.226 (1.227) seconds
+	 Executed 18 tests, with 1 failure (1 unexpected) in 8.085 (8.091) seconds
+	 Executed 18 tests, with 1 failure (1 unexpected) in 8.085 (8.091) seconds
+** TEST FAILED **

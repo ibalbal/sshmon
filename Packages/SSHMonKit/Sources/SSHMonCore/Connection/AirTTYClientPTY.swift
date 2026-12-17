@@ -118,6 +118,8 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
         }
     }
 
+    private let finishProvider: @Sendable () async -> Void
+
     init(
         wire: AirTTYHTTPResponse,
         ticket: AirTTYTicketResponse,
@@ -126,8 +128,13 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
         events: ConnectionEventStore,
         negotiator: AirTTYControlNegotiator,
         deliveryMode: AirTTYPTYDeliveryMode = .directP1,
-        readHooks: AirTTYPTYReadHooks? = nil
+        readHooks: AirTTYPTYReadHooks? = nil,
+        providerID: String? = nil
     ) throws {
+        let finishProvider: @Sendable () async -> Void = {
+            if let providerID { await events.finishProviderRequest(providerID) }
+        }
+        self.finishProvider = finishProvider
         self.wire = wire
         let sessionID = ticket.sessionID
         self.sessionID = sessionID
@@ -178,6 +185,9 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
             )
             buffer.finish()
             wire.close()
+            // EOF on a hosted attachment is resumable. Only a host exit or
+            // the end of a non-hosted stream ends its provider activity here.
+            if session.ptySessionId == nil || (try? result.get()) != nil { await finishProvider() }
             return try result.get()
         }
     }
@@ -192,35 +202,6 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
         Task {
             await activity.release()
         }
-    }
-
-    static func start(
-        on wire: AirTTYHTTPResponse, negotiator: AirTTYControlNegotiator
-    ) async throws -> (AirTTYPTYSessionControlMessage, AirTTYRoute) {
-        let first = try await readControl(on: wire, negotiator: negotiator)
-        guard case .session(let session) = first else {
-            throw AirTTYConnectionHTTP.protocolError("PTY stream did not start with session metadata")
-        }
-        let second = try await readControl(on: wire, negotiator: negotiator)
-        guard case .route(let route) = second else {
-            throw AirTTYConnectionHTTP.protocolError("PTY session metadata was not followed by a route")
-        }
-        return (session, route.route)
-    }
-
-    private static func readControl(
-        on wire: AirTTYHTTPResponse, negotiator: AirTTYControlNegotiator
-    ) async throws -> AirTTYPTYControlMessage {
-        let frame = try await AirTTYStreamFrame.read(on: wire)
-        guard frame.type == AirTTYPTYFrame.control else {
-            throw AirTTYConnectionHTTP.protocolError("Expected PTY control frame")
-        }
-        try frame.validateControlPayloadBudget()
-        let control = try frame.decode(AirTTYPTYControlMessage.self)
-        if case .error(let terminal) = control { throw terminal.error }
-        // A different request might have observed a daemon restart during the read.
-        try await control.validate(capabilities: negotiator.capabilities(for: wire))
-        return control
     }
 
     private static func readOutput(
@@ -465,7 +446,10 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
     }
 
     func detachForTermination() async { await end(AirTTYPTYFrame.detach) }
-    func close() async { await end(AirTTYPTYFrame.close) }
+    func close() async {
+        await finishProvider()
+        await end(AirTTYPTYFrame.close)
+    }
 
     private func end(_ frame: UInt8, preservePending: Bool = false) async {
         let isDetach = frame == AirTTYPTYFrame.detach

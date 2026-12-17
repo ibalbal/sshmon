@@ -74,15 +74,16 @@ func TestSSHUserCertificateCustomIdentityAgent(t *testing.T) {
 	req.Username = "bob"
 	req.AuthMethod = "agent"
 	req.IdentityAgent = agentSock
-	req.CertificatePEM = explicitCert
-	pc2, err := pool.Acquire(context.Background(), req, opts)
+	req.RequireInlineCertificate = true
+	req.ExpectedCertificateFingerprint = authorizedKeyFP(explicitCert)
+	pc2, err := pool.Authenticate(context.Background(), req, fixtureCredentials(opts, CredentialResult{CertificatePEM: explicitCert}))
 	if err != nil {
 		t.Fatalf("custom IdentityAgent + explicit CertificatePEM failed: %v", err)
 	}
 	pc2.Release()
 
 	// Verify IdentityAgent="none" strictly disables agent access
-	if signers, _, ok := collectAgentSignersWithConfig("none"); ok || len(signers) != 0 {
+	if signers, _, ok := collectAgentSignersWithConfig(context.Background(), "none"); ok || len(signers) != 0 {
 		t.Fatalf("expected IdentityAgent=none to return zero signers, got %d", len(signers))
 	}
 }

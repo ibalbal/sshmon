@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import SSHMonCore
 import SwiftTerm
@@ -297,14 +296,14 @@ extension MobileTerminalSessionController {
     public static func makePreviewSession(
         title: String,
         subtitle: String = "deploy@prod-01:22",
-        target: AirTTYTarget? = nil,
+        target: AirTTYConnectionTarget? = nil,
         route: AirTTYRoute? = nil,
         phase: ConnectionPhase = .connected,
         cols: Int = 120,
         rows: Int = 40,
         sampleOutput: String? = nil
     ) -> MobileTerminalSessionController {
-        let target = target ?? AirTTYTarget(serverID: UUID().uuidString, host: title, port: 22, username: "deploy")
+        let target = target ?? AirTTYConnectionTarget(serverID: UUID().uuidString, host: title, port: 22, username: "deploy")
         let ctrl = MobileTerminalSessionController(
             title: title, subtitle: subtitle, serverID: UUID(uuidString: target.serverID), target: target
         )
@@ -317,29 +316,3 @@ extension MobileTerminalSessionController {
     }
 }
 #endif
-
-/// Deterministic UUIDv5 (SHA-1 OID namespace) matching server-alerts for non-UUID node IDs.
-enum DeterministicNodeUUID {
-    private static let oidNamespaceBytes: [UInt8] = [
-        0x6b, 0xa7, 0xb8, 0x12, 0x9d, 0xad, 0x11, 0xd1,
-        0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8,
-    ]
-
-    static func uuid(forNodeID nodeID: String) -> UUID {
-        if let direct = UUID(uuidString: nodeID) {
-            return direct
-        }
-        var input = oidNamespaceBytes
-        input.append(contentsOf: ("sshmon-node:" + nodeID).utf8)
-        let digest = Array(Insecure.SHA1.hash(data: Data(input)))
-        var bytes = Array(digest.prefix(16))
-        bytes[6] = (bytes[6] & 0x0F) | 0x50
-        bytes[8] = (bytes[8] & 0x3F) | 0x80
-        return UUID(uuid: (
-            bytes[0], bytes[1], bytes[2], bytes[3],
-            bytes[4], bytes[5], bytes[6], bytes[7],
-            bytes[8], bytes[9], bytes[10], bytes[11],
-            bytes[12], bytes[13], bytes[14], bytes[15]
-        ))
-    }
-}

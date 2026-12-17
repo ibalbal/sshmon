@@ -1,0 +1,35 @@
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/XcodeDerivedData -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeSourcePackages -packageCachePath /Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-package-cache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_SKIP_PREACTION_SYNC=1 CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-module-cache SSHMON_MAS_BUILD=NO "-only-testing:SSHMonAppTests/AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce" "-only-testing:SSHMonAppTests/AirTTYNetdKillTests/testRealQuickConnectAcrossChannelsAndEpoch" "-only-testing:SSHMonAppTests/AirTTYNetdKillTests/testRealSavedCredentialsAcrossEpoch" "-only-testing:SSHMonAppTests/P209Rework1MacCallerTests/testK2AutomaticHostSSHBackgroundOffloadsOrWaitsWithoutReading" test
+    export KASAN_CFLAGS_CLASSIC="-DKASAN=1 -DKASAN_CLASSIC=1 -fsanitize=address -mllvm -asan-globals-live-support -mllvm -asan-force-dynamic-shadow"
+    export KASAN_DEFAULT_CFLAGS="-DKASAN=1 -DKASAN_CLASSIC=1 -fsanitize=address -mllvm -asan-globals-live-support -mllvm -asan-force-dynamic-shadow"
+    export OPENCL_COMPILER_VERSION=CL1.1
+    export SSHMON_SKIP_PREACTION_SYNC=1
+PhaseScriptExecution Build\ Go\ SSHMonCoreMac /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeDerivedData/Build/Intermediates.noindex/SSHMon.build/Debug/SSHMonApp.build/Script-4B91D0F7A63E2C815D0F9B24.sh (in target 'SSHMonApp' from project 'SSHMon')
+    /bin/sh -c /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeDerivedData/Build/Intermediates.noindex/SSHMon.build/Debug/SSHMonApp.build/Script-4B91D0F7A63E2C815D0F9B24.sh
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' started.
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+C.1 pending entries=3 leaders=1 waiters=2 tickets=1 passwordReads=1 trace=S
+C.1 cancel=true entries=3 leaders=1 borrows=0 passwordReads=1
+C.1 pending entries=3 leaders=1 waiters=2 tickets=1 passwordReads=1 trace=S
+C.1 cancel=false entries=3 leaders=1 borrows=2 passwordReads=1
+C.1 independent macOS monitor/PTY/SFTP plus forward, one cancelled round then one accepted password
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (2.491 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealQuickConnectAcrossChannelsAndEpoch]' started.
+C.1 temporary SFTP/monitor/PTY authenticated once, new epoch prompted once then borrowed
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealQuickConnectAcrossChannelsAndEpoch]' passed (1.284 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealSavedCredentialsAcrossEpoch]' started.
+C.1 saved round=1 passwordReads=1 borrows=2 trace=SA
+C.1 saved round=2 passwordReads=2 borrows=2 trace=SASA
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealSavedCredentialsAcrossEpoch]' passed (1.156 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 4.931 (4.933) seconds
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK2AutomaticHostSSHBackgroundOffloadsOrWaitsWithoutReading]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK2AutomaticHostSSHBackgroundOffloadsOrWaitsWithoutReading]' passed (0.009 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.009 (0.009) seconds
+	 Executed 4 tests, with 0 failures (0 unexpected) in 4.940 (4.943) seconds
+	 Executed 4 tests, with 0 failures (0 unexpected) in 4.940 (4.944) seconds
+** TEST SUCCEEDED **

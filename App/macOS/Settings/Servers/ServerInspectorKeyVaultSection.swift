@@ -3,6 +3,8 @@ import SwiftUI
 import SSHMonCore
 
 struct ServerInspectorKeyVaultSection: View {
+    @Environment(\.sshKeyWriteEditor) private var keyEditor
+    @Environment(\.serverEditorBinding) private var editor
     var model: AppModel
     @Binding var draft: ServerDefinition
     let password: String
@@ -215,7 +217,7 @@ struct ServerInspectorKeyVaultSection: View {
         Task {
             defer { isGenerating = false }
             do {
-                let info = try await model.generateEd25519SSHKey(for: targetDraft)
+                let info = try await model.generateEd25519SSHKey(for: targetDraft, editor: keyEditor)
                 generatedKey = info
                 draft.privateKeyPath = info.privateKeyPath
                 draft.privateKeyBookmarkBase64 = nil
@@ -232,7 +234,7 @@ struct ServerInspectorKeyVaultSection: View {
         feedback = nil
         defer { isGenerating = false }
         do {
-            let info = try model.generateSecureEnclaveSSHKey(for: draft.id, displayName: draft.displayName)
+            let info = try model.generateSecureEnclaveSSHKey(for: draft.id, displayName: draft.displayName, editor: keyEditor)
             generatedKey = info
             draft.privateKeyPath = info.privateKeyPath
             draft.privateKeyBookmarkBase64 = nil
@@ -255,7 +257,7 @@ struct ServerInspectorKeyVaultSection: View {
                 let result = try await model.deploySSHPublicKey(
                     draft: targetDraft,
                     publicKey: publicKey,
-                    password: currentPassword
+                    password: currentPassword, editor: editor
                 )
                 let defaultText = result.alreadyInstalled
                     ? "公钥已存在于远端 ~/.ssh/authorized_keys，无需重复写入。"

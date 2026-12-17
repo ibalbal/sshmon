@@ -1,0 +1,64 @@
+Another instance of SwiftPM (PID: 61930) is already running using '/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/.build', waiting until that process has finished execution...Building for debugging...
+[Computing dependencies]
+[1 / 1]
+[1 / 15] SSHMonCore
+[2 / 8] SSHMonCoreTests-product
+[4 / 10] SSHMonCoreTests-product
+[10 / 12] SSHMonCoreTests-product
+[12 / 14] SSHMonCoreTests-product
+Build complete! (3.25秒)
+Test Suite 'Selected tests' started at 2026-12-16 09:00:41.066.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 09:00:41.067.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 09:00:41.067.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 09:00:41.067.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 09:00:41.130.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 09:00:41.131.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 09:00:41.131.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 09:00:41.131.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 09:00:41.195.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 09:00:41.196.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-16 09:00:41.196.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 09:00:41.196.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 09:00:41.258.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 09:00:41.258.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 09:00:41.258.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 09:00:41.258.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 09:00:41.306.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 09:00:41.307.
+Test Suite 'AirTTYCheckpoint3Tests' started at 2026-12-16 09:00:41.307.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundProbeWaitsWithoutReading]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundProbeWaitsWithoutReading]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundUsesActiveHandleBeforeProbe]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundUsesActiveHandleBeforeProbe]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testLateExecOutcomeInvalidatesOnlyItsGrant]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testLateExecOutcomeInvalidatesOnlyItsGrant]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMaintenanceNeedsOutcome]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMaintenanceNeedsOutcome]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testNoBackgroundRetryWithoutSilentMaterial]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:187: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testNoBackgroundRetryWithoutSilentMaterial] : XCTAssertEqual failed: ("2") is not equal to ("1")
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testNoBackgroundRetryWithoutSilentMaterial]' failed (0.627 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testVoidEndsCurrentRound]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:164: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testVoidEndsCurrentRound] : failed - A void Offer restarted the same round
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testVoidEndsCurrentRound]' failed (0.001 seconds).
+Test Suite 'AirTTYCheckpoint3Tests' failed at 2026-12-16 09:00:41.954.
+	 Executed 9 tests, with 2 failures (0 unexpected) in 0.646 (0.648) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-16 09:00:41.954.
+	 Executed 9 tests, with 2 failures (0 unexpected) in 0.646 (0.648) seconds
+Test Suite 'Selected tests' failed at 2026-12-16 09:00:41.954.
+	 Executed 9 tests, with 2 failures (0 unexpected) in 0.646 (0.648) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

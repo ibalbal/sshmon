@@ -14,7 +14,7 @@
 #   - Mount /var/lib/airtty to persist identity.json, revocations.json, and PTY session metadata.
 #   - Outbound connectivity reaches airtty-server over 443/tcp (HTTPS/WSS) and 3478/3479/udp (STUN).
 
-FROM --platform=$BUILDPLATFORM golang:1.24 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.25 AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64

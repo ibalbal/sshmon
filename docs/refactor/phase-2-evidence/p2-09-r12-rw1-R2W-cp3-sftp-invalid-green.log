@@ -1,0 +1,152 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 1]
+[2 / 19] SSHMonCore
+[5 / 22] SSHMonCore
+[15 / 32] SSHMonCore
+[20 / 37] SSHMonCore
+[28 / 43] SSHMonCore
+[30 / 43] SSHMonSSHMac
+[42 / 56] SSHMonSSHMac
+[43 / 56] SSHMonSSHMac
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:36:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 34 |             kSecReturnAttributes as String: true,
+ 35 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 36 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 37 |         ]
+ 38 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:70:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 68 |                 // of UI; actual desktop authorization remains an integration test.
+ 69 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 70 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 71 |             }
+ 72 |         }
+
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:106:52: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+104 |         query[kSecReturnAttributes as String] = true
+105 |         query[kSecMatchLimit as String] = kSecMatchLimitOne
+106 |         query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                    `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+107 |         var item: CFTypeRef?
+108 |         let status = SecItemCopyMatching(query as CFDictionary, &item)
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[43 / 56] SSHMonCoreTests-product
+[50 / 69] SSHMonCoreTests-product
+[53 / 69] SSHMonSSHMac
+[56 / 71] SSHMonCoreTests-product
+[56 / 71] SSHMonSSHMac
+[57 / 71] SSHMonCoreTests-product
+[59 / 71]
+[61 / 69] SSHMonSSHMac-product
+[65 / 82] SSHMonSSHMacTests-product
+[68 / 82] SSHMonSSHMacTests-product
+[71 / 82] SSHMonSSHMacTests-product
+[73 / 82] SSHMonSSHMacTests-product
+[74 / 82] SSHMonSSHMacTests-product
+[74 / 82] SSHMonCoreTests-product
+[74 / 82] SSHMonSSHMacTests-product
+[74 / 82] SSHMonCoreTests-product
+[76 / 82] SSHMonCoreTests-product
+[80 / 85] SSHMonSSHMacTests-product
+[82 / 85] SSHMonSSHMacTests-product
+[84 / 85] SSHMonSSHMacTests-product
+Build complete! (10.44秒)
+Test Suite 'Selected tests' started at 2026-12-16 08:20:25.949.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 08:20:25.951.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 08:20:25.951.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:20:25.952.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:20:26.040.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 08:20:26.042.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 08:20:26.042.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:20:26.042.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:20:26.165.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 08:20:26.168.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-16 08:20:26.168.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:20:26.168.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:20:26.259.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 08:20:26.262.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 08:20:26.262.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:20:26.262.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.003) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:20:26.340.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 08:20:26.346.
+Test Suite 'ConnectionClientSocketTests' started at 2026-12-16 08:20:26.347.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testUpgradePreservesSFTPRemainderAndCloseWakesActualSocketRead]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testUpgradePreservesSFTPRemainderAndCloseWakesActualSocketRead]' passed (0.013 seconds).
+Test Suite 'ConnectionClientSocketTests' passed at 2026-12-16 08:20:26.361.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.013 (0.014) seconds
+Test Suite 'ConnectionControlNegotiationTests' started at 2026-12-16 08:20:26.361.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testFirstSSEAndConcurrentJSONShareOneHelloAndVersionAllRequests]' started.
+ConnectionClient GET /v1/conn/hello airtty-protocol: 1.0 upgrade: -
+ConnectionClient GET /v1/conn/events airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/ticket airtty-protocol: 1.0 upgrade: -
+ConnectionClient GET /v1/conn/stream/sftp airtty-protocol: 1.0 upgrade: sshmon-bridge
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testFirstSSEAndConcurrentJSONShareOneHelloAndVersionAllRequests]' passed (0.016 seconds).
+Test Suite 'ConnectionControlNegotiationTests' passed at 2026-12-16 08:20:26.377.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.016 (0.016) seconds
+Test Suite 'ConnectionEventSocketTests' started at 2026-12-16 08:20:26.377.
+Test Case '-[SSHMonCoreTests.ConnectionEventSocketTests testSameEpochSSEReconnectBuriedUnderStatusFloodLatchesRecoveryBeforeLossyCoalescing]' started.
+Test Case '-[SSHMonCoreTests.ConnectionEventSocketTests testSameEpochSSEReconnectBuriedUnderStatusFloodLatchesRecoveryBeforeLossyCoalescing]' passed (0.264 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionEventSocketTests testSSERejectsMissingEpochHeaderAndMismatchedEventID]' started.
+Test Case '-[SSHMonCoreTests.ConnectionEventSocketTests testSSERejectsMissingEpochHeaderAndMismatchedEventID]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionEventSocketTests testSubscriptionReplaysAndReplacesStateAtomically]' started.
+Test Case '-[SSHMonCoreTests.ConnectionEventSocketTests testSubscriptionReplaysAndReplacesStateAtomically]' passed (2.168 seconds).
+Test Suite 'ConnectionEventSocketTests' passed at 2026-12-16 08:20:28.812.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 2.434 (2.435) seconds
+Test Suite 'ConnectionSFTPEndTests' started at 2026-12-16 08:20:28.812.
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testClosedEventAndLocalCloseBothReleaseEOF]' started.
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testClosedEventAndLocalCloseBothReleaseEOF]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testEOFAwaitsReplayedFailureAndRetainsItsDetailAfterClosed]' started.
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testEOFAwaitsReplayedFailureAndRetainsItsDetailAfterClosed]' passed (0.269 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testEOFMissingFromReconnectSnapshotIsConnectionError]' started.
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testEOFMissingFromReconnectSnapshotIsConnectionError]' passed (0.526 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testInitialSnapshotOverlappingTicketIsRecapturedWhenEOFMakesAbsenceAmbiguous]' started.
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testInitialSnapshotOverlappingTicketIsRecapturedWhenEOFMakesAbsenceAmbiguous]' passed (0.280 seconds).
+Test Suite 'ConnectionSFTPEndTests' passed at 2026-12-16 08:20:29.890.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.077 (1.078) seconds
+Test Suite 'P209Rework1K9AuthorizationTests' started at 2026-12-16 08:20:29.890.
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9_1_SFTPHandleAwaitingFirstByteRetainsNoMaterial]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9_1_SFTPHandleAwaitingFirstByteRetainsNoMaterial]' passed (0.013 seconds).
+Test Suite 'P209Rework1K9AuthorizationTests' passed at 2026-12-16 08:20:29.903.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.013 (0.013) seconds
+Test Suite 'P209SFTPReadinessTests' started at 2026-12-16 08:20:29.903.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testBorrowFailureAfter101NeverReplaysOrReadsMaterial]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testBorrowFailureAfter101NeverReplaysOrReadsMaterial]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testMalformedResultCannotBeReplacedByLaterValidReplay]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testMalformedResultCannotBeReplacedByLaterValidReplay]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testNoOfferRequiresReadinessAndForbidsOutcome]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testNoOfferRequiresReadinessAndForbidsOutcome]' passed (0.024 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferActiveAtConnectedAndBorrowRequiresNoOutcomeOrMaterial]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferActiveAtConnectedAndBorrowRequiresNoOutcomeOrMaterial]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testRetirementWhileWaitingEndsWithoutFurtherSSE]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testRetirementWhileWaitingEndsWithoutFurtherSSE]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer]' passed (0.532 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotCannotPublishTwoDifferentResultsForOneSession]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotCannotPublishTwoDifferentResultsForOneSession]' passed (0.266 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSSEReconnectSupportsReplayAndCommitsOnlyCompleteSnapshot]' started.

@@ -1,0 +1,12 @@
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testCommandPaletteSnippetsCrossServerSplitsBroadcastInputAndPersistentSessionModes]' passed (0.177 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testMetalDefaultFallbackLigaturesScrollbackOSC52PolicyAndVisualBell]' passed (0.217 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testOSC133PromptJumpCopyOutputGutterStickyBannerAndZeroInvasionShellHooks]' passed (0.019 seconds).
+/tmp/claude-501/s/352434035451/scratchpad/macbuild/App/Tests/SSHMonAppTests/TerminalArchitectureUpgradeTests.swift:266: error: -[SSHMonAppTests.TerminalArchitectureUpgradeTests testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward] : failed: caught error: "Error Domain=NSCocoaErrorDomain Code=4 "未能移除“82BBAAE4-2348-424D-9904-6D893376A5BE”。" UserInfo={NSUserStringVariant=(
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward]' failed (0.638 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testWaitingApprovalFirstClassStateNotificationsAndExactPaneFocusRouting]' passed (0.607 seconds).
+	 Executed 5 tests, with 1 failure (1 unexpected) in 1.658 (1.660) seconds
+Test Case '-[SSHMonAppTests.TerminalInputLatencyAndCoalescingTests testCoreGraphicsPlainRowSkipsDefaultBackgroundFillsWhileStyledRowPreservesThem]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalInputLatencyAndCoalescingTests testManagedPTYKeepsInputResponsiveAndReportsItsOwnRoute]' passed (0.021 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.026 (0.026) seconds
+	 Executed 7 tests, with 1 failure (1 unexpected) in 1.684 (1.687) seconds
+	 Executed 7 tests, with 1 failure (1 unexpected) in 1.684 (1.687) seconds

@@ -2,6 +2,8 @@ package connsvc
 
 import (
 	"context"
+	"sshmon/mesh/sshcore"
+	"strconv"
 	"sync"
 
 	"sshmon/mesh/conn"
@@ -43,7 +45,18 @@ func (s *Service) reserveOpenSSH(entry *session) error {
 	return nil
 }
 
-func (s *Service) prepareOpenSSH(ctx context.Context, entry *session, mode openssh.Mode, command string) (_ openssh.Invocation, _ *helperGrant, err error) {
+func (s *Service) prepareOpenSSH(ctx context.Context, entry *session, lookupFP string, mode openssh.Mode, command string) (openssh.Invocation, *helperGrant, error) {
+	return s.prepareScopedOpenSSH(ctx, entry, entry.business, lookupFP, mode, command)
+}
+
+func (s *Service) prepareScopedOpenSSH(ctx context.Context, entry *session, b *sshBusiness, lookupFP string, mode openssh.Mode, command string) (_ openssh.Invocation, _ *helperGrant, err error) {
+	if b == nil {
+		return openssh.Invocation{}, nil, sshcore.ErrScopeInvalidated
+	}
+	scope, generation, err := b.owner.ExternalScope()
+	if err != nil {
+		return openssh.Invocation{}, nil, err
+	}
 	if err := s.openSSHAvailable(entry.kind); err != nil {
 		return openssh.Invocation{}, nil, err
 	}
@@ -56,16 +69,29 @@ func (s *Service) prepareOpenSSH(ctx context.Context, entry *session, mode opens
 			cleanup()
 		}
 	}()
-	grant, token, err := newHelperGrant(s.ctx, entry)
+	grant, token, err := newHelperGrant(scope, entry)
 	if err != nil {
 		return openssh.Invocation{}, nil, err
 	}
 	cleanup = func() {
+		grant.clearAuthAll()
 		grant.cancel()
 		s.sshWork.Done()
 	}
-	inv, err := s.masters.Prepare(ctx, openssh.Options{
-		Target: entry.target, Mode: mode, Command: command, Trust: s.trust,
+	unlink, err := b.owner.Track(ticketCancellation(grant.cancel))
+	if err != nil {
+		return openssh.Invocation{}, nil, err
+	}
+	previous := cleanup
+	cleanup = func() { unlink(); previous() }
+	grant.flight, grant.leave = s.joinAttempt(grant.ctx, b)
+	grant.auth = &authMaterial{}
+	prep, cancel := grant.requestContext(ctx)
+	defer cancel()
+	inv, err := s.masters.Prepare(prep, openssh.Options{
+		Target: entry.target, Scope: scope, ScopeKey: strconv.FormatUint(generation, 10),
+		Identity: func(hop int) (conn.EndpointCredentials, error) { return grant.identity(prep, hop) }, Fingerprint: lookupFP,
+		Mode: mode, Command: command, Trust: s.trust,
 		JumpAliases: entry.plan.OpenSSHJumpAliases(),
 		Helper: openssh.HelperEnv{
 			Executable: s.hooks.Executable, Socket: s.hooks.ControlSocket, Token: token,
@@ -74,8 +100,25 @@ func (s *Service) prepareOpenSSH(ctx context.Context, entry *session, mode opens
 	if err != nil {
 		return openssh.Invocation{}, nil, err
 	}
+	if inv.Reused {
+		grant.clearAuthAll()
+	} else {
+		grant.auth.setCleanup(inv.CleanupAuth)
+		if len(inv.StagedInlineKeys) > 0 {
+			grant.stagedInlineKeys = make(map[int]string, len(inv.StagedInlineKeys))
+			for k, v := range inv.StagedInlineKeys {
+				grant.stagedInlineKeys[k] = v
+			}
+		}
+	}
+	if inv.Fingerprint != "" {
+		s.mu.Lock()
+		entry.opensshMaster = inv.Fingerprint
+		s.mu.Unlock()
+	}
 	releaseInvocation := inv.Cleanup
 	cleanup = sync.OnceFunc(func() {
+		unlink()
 		s.revokeHelper(grant)
 		releaseInvocation()
 		s.sshWork.Done()
@@ -84,34 +127,38 @@ func (s *Service) prepareOpenSSH(ctx context.Context, entry *session, mode opens
 	if err := s.registerHelper(entry, grant); err != nil {
 		return openssh.Invocation{}, nil, err
 	}
+	inv.Owner = b.owner
 	inv.Cleanup = cleanup
 	return inv, grant, nil
 }
 
-func (s *Service) startOpenSSHProcess(ctx context.Context, entry *session, subsystem bool) (*recordedOpenSSHProcess, error) {
+func (s *Service) startOpenSSHProcess(ctx context.Context, entry *session, lookupFP string, subsystem bool) (*recordedOpenSSHProcess, error) {
 	mode := openssh.Script
 	if subsystem {
 		mode = openssh.SFTP
 	}
-	return s.launchOpenSSH(ctx, entry, mode, "")
+	return s.launchOpenSSH(ctx, entry, lookupFP, mode, "")
 }
 
-func (s *Service) launchOpenSSH(ctx context.Context, entry *session, mode openssh.Mode, command string) (*recordedOpenSSHProcess, error) {
-	inv, grant, err := s.prepareOpenSSH(ctx, entry, mode, command)
+func (s *Service) launchOpenSSH(ctx context.Context, entry *session, lookupFP string, mode openssh.Mode, command string) (*recordedOpenSSHProcess, error) {
+	inv, grant, err := s.prepareOpenSSH(ctx, entry, lookupFP, mode, command)
 	if err != nil {
 		return nil, err
 	}
-	process, err := inv.Start(ctx, targetSecrets(entry.target)...)
+	process, err := inv.Start(ctx, grant.auth.secretsSnapshot)
 	if err != nil {
+		grant.clearAuthAll()
 		return nil, err
 	}
-	return &recordedOpenSSHProcess{Process: process, service: s, grant: grant}, nil
+	grant.watchAuth(inv.Master, process.FinishAuthPhase)
+	return &recordedOpenSSHProcess{Process: process, service: s, grant: grant, fingerprint: inv.Fingerprint}, nil
 }
 
 type recordedOpenSSHProcess struct {
 	*openssh.Process
-	service *Service
-	grant   *helperGrant
+	service     *Service
+	grant       *helperGrant
+	fingerprint string
 }
 
 func (p *recordedOpenSSHProcess) Wait() (int, error) {
@@ -125,12 +172,13 @@ func (p *recordedOpenSSHProcess) route(ctx context.Context) (proto.RouteInfo, bo
 
 func (s *Service) openSSHExitError(grant *helperGrant, code int, err error) error {
 	if code != 255 {
+		grant.clearAuthAll()
 		return err
 	}
-	secrets := targetSecrets(grant.target)
+	secrets := grant.auth.secretsSnapshot()
+	grant.clearAuthAll()
 	s.mu.Lock()
 	failure := grant.failure
-	secrets = append(secrets, grant.secrets...)
 	s.mu.Unlock()
 	if failure != nil {
 		err = failure

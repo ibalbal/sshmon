@@ -1,0 +1,103 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 472]
+[Planning deferred tasks]
+[1 / 1]
+[9 / 31] SSHMonPersistenceTests-product
+[12 / 34] SSHMonCore
+[23 / 45] SSHMonCore
+[27 / 57] SSHMonCore
+[29 / 58] SSHMonCore
+[30 / 69] SSHMonCore
+[34 / 69] SSHMonCore
+[36 / 69] SSHMonCore
+[38 / 69] SSHMonCore
+[40 / 69] SSHMonCore
+[41 / 69] SSHMonCore
+[43 / 69] SSHMonCore
+[45 / 69] SSHMonCore
+[46 / 69] SSHMonCore
+[47 / 69] SSHMonCore
+[53 / 72] SSHMonCore
+[53 / 73] SSHMonSSHMac
+[63 / 85] SSHMonCore
+[65 / 85] SSHMonSSHMac
+[68 / 85] SSHMonSSHMac
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:36:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 34 |             kSecReturnAttributes as String: true,
+ 35 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 36 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 37 |         ]
+ 38 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:70:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 68 |                 // of UI; actual desktop authorization remains an integration test.
+ 69 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 70 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 71 |             }
+ 72 |         }
+
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:106:52: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+104 |         query[kSecReturnAttributes as String] = true
+105 |         query[kSecMatchLimit as String] = kSecMatchLimitOne
+106 |         query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                    `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+107 |         var item: CFTypeRef?
+108 |         let status = SecItemCopyMatching(query as CFDictionary, &item)
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[71 / 84] SSHMonCore-product
+[71 / 84] SSHMonSSHMac
+[74 / 88] SSHMonSSHMac
+[88 / 101] SSHMonSSHMac
+[89 / 101]
+[90 / 100] SSHMonCoreTests-product
+[92 / 100] SSHMonCoreTests-product
+[99 / 113] SSHMonSSHMacTests-product
+[100 / 113] SSHMonSSHMacTests-product
+[105 / 113] SSHMonSSHMacTests-product
+[105 / 113] SSHMonCoreTests-product
+[105 / 113] SSHMonSSHMacTests-product
+[105 / 113] SSHMonCoreTests-product
+[111 / 118] SSHMonCoreTests-product
+[113 / 118] SSHMonSSHMacTests-product
+[115 / 118] SSHMonSSHMacTests-product
+[117 / 118] SSHMonSSHMacTests-product
+Build complete! (12.42秒)
+Test Suite 'Selected tests' started at 2026-12-16 08:49:47.868.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 08:49:47.869.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 08:49:47.869.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:49:47.869.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:49:47.928.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 08:49:47.929.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 08:49:47.929.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:49:47.929.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:49:47.989.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 08:49:47.990.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-16 08:49:47.990.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:49:47.990.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:49:48.048.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 08:49:48.049.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 08:49:48.049.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:49:48.049.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:49:48.096.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 08:49:48.096.
+Test Suite 'P209SFTPReadinessTests' started at 2026-12-16 08:49:48.096.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testAutomaticHostSSHOffloadAndRouteChangeToVoid]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testAutomaticHostSSHOffloadAndRouteChangeToVoid]' passed (0.008 seconds).
+Test Suite 'P209SFTPReadinessTests' passed at 2026-12-16 08:49:48.105.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-16 08:49:48.105.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:49:48.105.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds

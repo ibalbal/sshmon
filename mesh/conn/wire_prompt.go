@@ -3,7 +3,10 @@ package conn
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
+
+	"sshmon/mesh/sshcore"
 )
 
 // PromptClosedReason says why a pending prompt went away.
@@ -67,12 +70,18 @@ func (r *PromptReason) UnmarshalJSON(data []byte) error {
 // The path {id} is authoritative: promptId may be omitted from the body, and if
 // present with a different value handlers must return HTTP 400.
 type PromptRespondRequest struct {
-	PromptID string       `json:"promptId,omitempty"`
-	Accepted bool         `json:"accepted"`
-	Secret   string       `json:"secret,omitempty"`
-	Remember bool         `json:"remember,omitempty"`
-	Answers  []string     `json:"answers,omitempty"`
-	Reason   PromptReason `json:"reason,omitempty"`
+	Result                  sshcore.CredentialStatus `json:"result,omitempty"`
+	Password                string                   `json:"password,omitempty"`
+	PrivateKeyPEM           string                   `json:"privateKey,omitempty"`
+	Passphrase              string                   `json:"passphrase,omitempty"`
+	CertificatePEM          string                   `json:"certificatePEM,omitempty"`
+	ExternalKeyCertificates map[string]string        `json:"externalKeyCertificates,omitempty"`
+	PromptID                string                   `json:"promptId,omitempty"`
+	Accepted                bool                     `json:"accepted"`
+	Secret                  string                   `json:"secret,omitempty"`
+	Remember                bool                     `json:"remember,omitempty"`
+	Answers                 []string                 `json:"answers,omitempty"`
+	Reason                  PromptReason             `json:"reason,omitempty"`
 }
 
 // ToPromptAnswer resolves the authoritative pathID against the optional body PromptID.
@@ -101,4 +110,61 @@ func (r PromptRespondRequest) ToPromptAnswer(pathID string) (PromptAnswer, error
 		Answers:  answers,
 		Reason:   string(reason),
 	}, nil
+}
+
+type ProviderEndpoint struct {
+	Index    int    `json:"index"`
+	Role     string `json:"role"`
+	RecordID string `json:"recordId"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Username string `json:"username"`
+}
+
+type AuthResult struct {
+	FlightID  string               `json:"flightId"`
+	AttemptID string               `json:"attemptId"`
+	Endpoints []AuthResultEndpoint `json:"endpoints"`
+}
+type AuthResultEndpoint struct {
+	Index            int    `json:"index"`
+	PromptID         string `json:"promptId"`
+	PasswordAccepted bool   `json:"passwordAccepted"`
+}
+
+func (r PromptRespondRequest) credential(need sshcore.CredentialNeed) (sshcore.CredentialResult, error) {
+	out := sshcore.CredentialResult{Status: r.Result}
+	fields := map[sshcore.CredentialNeed]bool{
+		sshcore.NeedPassword: r.Password != "", sshcore.NeedPrivateKey: r.PrivateKeyPEM != "",
+		sshcore.NeedPassphrase: r.Passphrase != "", sshcore.NeedCertificate: r.CertificatePEM != "",
+		sshcore.NeedExternalCertificates: len(r.ExternalKeyCertificates) > 0,
+	}
+	for k, present := range fields {
+		if present && (k != need || r.Result != sshcore.CredentialAvailable) {
+			return out, sshcore.ErrInvalidRequest
+		}
+	}
+	if r.Reason != "" && (r.Accepted || r.Result == sshcore.CredentialAvailable) {
+		return out, sshcore.ErrInvalidRequest
+	}
+	if need == "" && r.Result == "" {
+		return out, nil
+	}
+	switch r.Result {
+	case sshcore.CredentialAvailable:
+		if need != "" && !fields[need] {
+			return out, sshcore.ErrInvalidRequest
+		}
+	case sshcore.CredentialMissing, sshcore.CredentialStale, sshcore.CredentialCancelled, sshcore.CredentialUnavailable:
+		if r.Secret != "" || len(r.Answers) > 0 || r.Accepted {
+			return out, sshcore.ErrInvalidRequest
+		}
+	default:
+		return out, sshcore.ErrInvalidRequest
+	}
+	if need != "" && (r.Secret != "" || len(r.Answers) > 0 || r.Reason != "") {
+		return out, sshcore.ErrInvalidRequest
+	}
+	out.Password, out.PrivateKeyPEM, out.Passphrase, out.CertificatePEM, out.ExternalKeyCertificates = r.Password, r.PrivateKeyPEM, r.Passphrase, r.CertificatePEM, maps.Clone(r.ExternalKeyCertificates)
+	return out, nil
 }

@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 
 struct ServerConnectionTestSection: View {
-    let makeTarget: () throws -> AirTTYTarget
+    let makeTarget: () throws -> (target: AirTTYConnectionTarget, credentialSource: any AirTTYCredentialSource)
 
     private var isTesting: Bool { testTask != nil }
     @Environment(\.airttyConnectionPromptOwner) private var connectionPromptOwner
@@ -249,11 +249,12 @@ struct ServerConnectionTestSection: View {
         testTask = Task {
             defer { if !Task.isCancelled { testTask = nil } }
             do {
-                let target = try makeTarget()
+                let (target, credentialSource) = try makeTarget()
                 let result: AirTTYProbeReport
                 do {
                     result = try await MobileBridgeClient.connectionClient().maintenance.test(
                         target, timeoutSeconds: target.timeoutSeconds,
+                        credentialSource: credentialSource,
                         requestContext: .init(source: .foreground, owner: connectionPromptOwner)
                     )
                 } catch let error as AirTTYConnError {

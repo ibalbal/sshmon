@@ -1,0 +1,52 @@
+# P2-09 返工1 R2-W cp1 K1-1/2 GREEN
+# date: 2026-12-15T09:05:01Z
+# cmd: bash -c 'source scripts/lib/go-toolchain.sh && sshmon_use_go_toolchain $PWD && swift test --package-path Packages/SSHMonKit'  (Go go version go1.25.14 darwin/arm64)
+# exit=0
+## K1 / golden / netd tests
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAirTTYControlMatrix]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAllGoldenContractFilesAreRegisteredAndRoundTrip]' passed (0.060 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testContractDirectoryURLResolvesRepoRootWithoutPackagesSegment]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testContractJSONValueDistinguishesBoolIntAndDouble]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testOptionalOmitEmptyBooleansRoundTripFaithfully]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testPTYControlsUseTypeDiscriminator]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ36DenialReasonAndDetail]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ38SnapshotUsesStringCursorWatermark]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ41ExecExitFieldCombinations]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ51DaemonStatusRevisionUsesUInt64]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testReconnectPolicyAndConnErrorRoundTrip]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testRFC3339DateParsingFractionalAndWholeSeconds]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testSection8NewGoldenFixturesAreAllPresentAndRoundTrip]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.915 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testAllTypedGoldenFixturesRejectTopLevelUnknownFields]' passed (0.028 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testGoldenFixturesRejectNestedUnknownFields]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testRemovedLegacyFieldsRejectedOnGoldenFixtures]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testStrictJSONSchemaValidatorCatchesNestedUnknownKeys]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2ConcurrentChannelsResolveCredentialsOnce]' passed (0.106 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2EpochAccountAndColdStartInvalidateProofs]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2FakeAndActorRetainNoCredentialsOrProofs]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2HandleAndCredentialsCannotBeEncodedTogether]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2HostSSHStillAllowsAuthorizedAuthentication]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2IdenticalEndpointsWithDifferentServerIDsNeverShareGrant]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MissingGrantCapabilityFailsBeforeReadingSecrets]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MonitorTaskRetainsNoSecretOverrides]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MonitorThenPTYUsesActivatedHandle]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectConsumedSourceCanBorrowSFTP]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectSeparatesConsumedTargetAndSavedHop]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2RevokeCancelsPendingAndLateOperations]' passed (0.105 seconds).
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testEditedAliasRetiresTheOldSnapshot]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testEmptyAndPaddedUsernamesMatchTheWireUsername]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testIdentityProfileUsernameFallbackIsCurrent]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testJumpHopUsernameFallbackIsCurrent]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testSSHConfigAliasServerWithDefaultPortIsCurrent]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testSSHConfigAliasServerWithExplicitPortIsCurrent]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR11_GoldenRegistryCoversEveryP209GoldenOnDisk]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1GoldenTargetDecodesAndEncodesEveryEndpointRevision]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1GoResolvedProxyJumpHopsAreAcceptedAndNeverRewritten]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1ProofRequestGoldensCarryTheTargetRevision]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1ProofRequestsDeclareTheSnapshotRevisionsAndPlainRequestsDoNot]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1RegistryRevisionsAreStableAndFollowTheChangeTable]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1ReverseGoldensAreViolationsOfTheSameCanonicalRule]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1TemporaryActionsEachGetTheirOwnRevisionStableAcrossBusinesses]' passed (0.000 seconds).
+## errors
+## totals
+	 Executed 591 tests, with 0 failures (0 unexpected) in 56.575 (56.679) seconds

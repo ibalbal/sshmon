@@ -198,7 +198,7 @@ final class ConnectionInvariantTests: XCTestCase {
     // MARK: - §8 Target, Ticket, Prompt, State, Error & Operations Invariants
 
     func testSection8LocalTargetAndTicketInvariants() throws {
-        let localTarget = try decodeFixture(AirTTYTarget.self, named: "plan.local.request.json")
+        let localTarget = try decodeFixture(AirTTYConnectionTarget.self, named: "plan.local.request.json")
         XCTAssertTrue(localTarget.local)
         XCTAssertEqual(localTarget.host, "")
         XCTAssertEqual(localTarget.port, 0)
@@ -207,7 +207,7 @@ final class ConnectionInvariantTests: XCTestCase {
         XCTAssertEqual(localTarget.timeoutSeconds, 0)
         XCTAssertEqual(localTarget.bypassOverride, .inherit)
 
-        let remoteTarget = try decodeFixture(AirTTYTarget.self, named: "plan.request.json")
+        let remoteTarget = try decodeFixture(AirTTYConnectionTarget.self, named: "plan.request.json")
         XCTAssertFalse(remoteTarget.local)
         XCTAssertEqual(remoteTarget.sshConfigAlias, "prod-app")
 
@@ -244,7 +244,7 @@ final class ConnectionInvariantTests: XCTestCase {
         XCTAssertFalse(ticketResp.sessionID.isEmpty)
 
         assertDecodingError(
-            AirTTYTarget.self,
+            AirTTYConnectionTarget.self,
             json: #"{"serverId":"airtty-example","local":null,"host":"192.0.2.10","port":22,"username":"example","authMethod":"automatic","timeoutSeconds":15,"bypassOverride":"inherit"}"#
         )
         assertDecodingError(
@@ -257,13 +257,27 @@ final class ConnectionInvariantTests: XCTestCase {
         let prompt = try decodeFixture(AirTTYPrompt.self, named: "events.prompt.json")
         XCTAssertEqual(prompt.kind, .externalSign)
         XCTAssertFalse(prompt.sessionID.isEmpty)
-        XCTAssertNotNil(Data(base64Encoded: prompt.promptText))
+        XCTAssertEqual(prompt.promptText, "")
+        let signRequest = try XCTUnwrap(prompt.signRequest)
+        XCTAssertTrue(signRequest.isValid)
+        XCTAssertNotNil(signRequest.decodedSessionIdentifier)
+        XCTAssertEqual(signRequest.keyRef, prompt.keyRef)
+        XCTAssertEqual(signRequest.algorithm, prompt.algorithm)
+        XCTAssertEqual(signRequest.fingerprint, prompt.fingerprint)
         XCTAssertNil(prompt.serverID)
         XCTAssertNil(prompt.jumpHop)
         XCTAssertNil(prompt.publicKey)
         XCTAssertNil(prompt.previousAlgorithm)
         XCTAssertNil(prompt.previousFingerprint)
         XCTAssertNil(prompt.questions)
+
+        let certPrompt = try decodeFixture(AirTTYPrompt.self, named: "p2-09/prompt.externalSign.cert.json")
+        XCTAssertEqual(certPrompt.kind, .externalSign)
+        XCTAssertEqual(certPrompt.promptText, "")
+        let certSignReq = try XCTUnwrap(certPrompt.signRequest)
+        XCTAssertTrue(certSignReq.isValid)
+        XCTAssertTrue(certSignReq.algorithm.hasSuffix("-cert-v01@openssh.com"))
+        XCTAssertEqual(certSignReq.fingerprint, certPrompt.fingerprint)
 
         let hostKeyPrompt = try decodeFixture(AirTTYPrompt.self, named: "events.prompt.hostKeyChanged.json")
         XCTAssertEqual(hostKeyPrompt.kind, .hostKeyChanged)
@@ -315,7 +329,7 @@ final class ConnectionInvariantTests: XCTestCase {
         )
         XCTAssertEqual(
             AirTTYSSEEventType.allCases,
-            [.prompt, .route, .state, .promptClosed, .snapshot, .snapshotEnd, .daemonStatus, .ptySession, .ptySessionRemoved]
+            [.prompt, .route, .state, .promptClosed, .authResult, .snapshot, .snapshotEnd, .daemonStatus, .ptySession, .ptySessionRemoved]
         )
         XCTAssertEqual(AirTTYPromptClosedReason.allCases, [.answered, .timedOut, .cancelled])
     }
@@ -357,22 +371,23 @@ final class ConnectionInvariantTests: XCTestCase {
             "authRequired", "authFailed", "hostKeyUnknown", "hostKeyChanged", "hostKeyRevoked",
             "cancelled", "timedOut", "unreachable", "routeUnavailable", "upgradeRequired", "policyDenied",
             "maxSessions", "opensshRequired", "opensshUnsupported", "outputLimitExceeded",
-            "scriptTooLarge", "sessionNotFound", "trustReadOnly", "invalidRequest", "internal",
+            "scriptTooLarge", "sessionNotFound", "sessionTerminated", "trustReadOnly", "invalidRequest", "internal",
             "daemonUnavailable", "daemonRejected",
         ]
-        XCTAssertEqual(AirTTYConnectionErrorCode.allCases.count, 22)
+        XCTAssertEqual(AirTTYConnectionErrorCode.allCases.count, 23)
         XCTAssertEqual(AirTTYConnectionErrorCode.allCases.map(\.rawValue), expectedCodes)
         XCTAssertEqual(AirTTYConnectionErrorStage.allCases.map(\.rawValue), ["route", "tcp", "handshake", "hostIdentity", "auth", "channel", "peer"])
 
         let nonRetryable: Set<AirTTYConnectionErrorCode> = [
             .authRequired, .authFailed, .hostKeyUnknown, .hostKeyChanged, .hostKeyRevoked,
             .invalidRequest, .opensshRequired, .opensshUnsupported, .scriptTooLarge,
-            .outputLimitExceeded, .cancelled, .sessionNotFound, .trustReadOnly, .policyDenied, .upgradeRequired, .daemonRejected,
+            .outputLimitExceeded, .cancelled, .sessionNotFound, .sessionTerminated, .trustReadOnly, .policyDenied,
+            .upgradeRequired, .daemonRejected,
         ]
         let retryable: Set<AirTTYConnectionErrorCode> = [
             .timedOut, .unreachable, .routeUnavailable, .maxSessions, .internal, .daemonUnavailable,
         ]
-        XCTAssertEqual(nonRetryable.count, 16)
+        XCTAssertEqual(nonRetryable.count, 17)
         XCTAssertEqual(retryable.count, 6)
         XCTAssertTrue(nonRetryable.isDisjoint(with: retryable))
         XCTAssertEqual(nonRetryable.union(retryable), Set(AirTTYConnectionErrorCode.allCases))
@@ -388,6 +403,16 @@ final class ConnectionInvariantTests: XCTestCase {
         XCTAssertFalse(AirTTYConnError(code: .sessionNotFound, message: "x").retryable)
         XCTAssertTrue(AirTTYConnError(code: .timedOut, message: "x").retryable)
         assertRejectsLiterals(AirTTYConnectionErrorCode.self, [#""invalid_request""#, #""auth_failed""#, #""host_key_changed""#, #""trust_readonly""#])
+    }
+
+    func testProviderAuthRequiredReasonsMatchGo() throws {
+        XCTAssertEqual(AirTTYAuthRequiredReason.allCases, [.credentialsRequired, .configChanged, .transportUnavailable])
+        for reason in AirTTYAuthRequiredReason.allCases {
+            let error = try decodeFixture(AirTTYConnError.self, named: "p2-09/error.authRequired.\(reason.rawValue).json")
+            XCTAssertEqual(error.authRequiredReason, reason)
+            XCTAssertEqual(error, .authRequired(reason, message: error.message))
+            XCTAssertNil(error.reason)
+        }
     }
 
     func testQ45DaemonChannelErrorsAreClientOnly() throws {

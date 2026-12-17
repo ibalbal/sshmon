@@ -446,9 +446,9 @@ func TestTrustStoreHostKeyCallback(t *testing.T) {
 	dir := t.TempDir()
 	appPath := filepath.Join(dir, "app_kh")
 	s, _ := NewFileTrustStore(appPath, WithUserKnownHostsPath(""))
-	target := Target{
+	target := ConnectionTarget{
 		ServerID: "srv-1", Host: "10.0.0.5", Port: 22, Username: "alice",
-		JumpChain: []sshcore.JumpConfig{{Host: "bastion.example.com", Port: 22, Username: "jumpuser"}},
+		JumpChain: []ConnectionHop{{ID: "hop-1", Host: "bastion.example.com", Port: 22, Username: "jumpuser"}},
 	}
 
 	// Non-interactive fails closed without calling broker.
@@ -506,7 +506,7 @@ func TestTrustStoreHostKeyCallback(t *testing.T) {
 	}
 
 	// TOCTOU: competing pin recorded while hostKeyUnknown prompt is open must fail with ErrTrustHostChanged.
-	toctouTarget := Target{ServerID: "srv-race", Host: "race.example.com", Port: 22}
+	toctouTarget := ConnectionTarget{ServerID: "srv-race", Host: "race.example.com", Port: 22}
 	broker.reply = func(Prompt) (PromptAnswer, error) {
 		_ = s.Accept("race.example.com", 22, k2, false)
 		return PromptAnswer{Accepted: true}, nil

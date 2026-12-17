@@ -45,7 +45,7 @@ func airttyRouteKinds() []proto.RouteKind {
 
 func airttyGoldenTypes() map[string]func() any {
 	types := map[string]func() any{
-		"plan.request.json":                    airttyJSONType[conn.Target],
+		"plan.request.json":                    airttyJSONType[conn.ConnectionTarget],
 		"plan.response.json":                   airttyJSONType[conn.RoutePlan],
 		"ticket.pty.request.json":              airttyJSONType[conn.TicketRequest],
 		"ticket.exec.request.json":             airttyJSONType[conn.TicketRequest],
@@ -101,7 +101,7 @@ func airttyGoldenTypes() map[string]func() any {
 		"error.response.json":                  airttyJSONType[conn.APIError],
 		"reconnect-policy.json":                airttyJSONType[conn.ReconnectPolicy],
 		// P1-00 §8 additions.
-		"plan.local.request.json":           airttyJSONType[conn.Target],
+		"plan.local.request.json":           airttyJSONType[conn.ConnectionTarget],
 		"route-info.meshDirect.peer.json":   airttyJSONType[proto.RouteInfo],
 		"events.prompt.hostKeyChanged.json": airttyJSONType[conn.PromptEvent],
 		"events.prompt.challenge.json":      airttyJSONType[conn.PromptEvent],
@@ -115,6 +115,8 @@ func airttyGoldenTypes() map[string]func() any {
 		"sessions.reconnect.response.json":  airttyJSONType[*airttyNoBody],
 		"servers.evict.request.json":        airttyJSONType[*airttyNoBody],
 		"servers.evict.response.json":       airttyJSONType[conn.EvictResponse],
+		"servers.retire.request.json":       airttyJSONType[conn.RetireRequest],
+		"servers.retire.response.json":      airttyJSONType[*airttyNoBody],
 		// P1-00 §9 additions.
 		"pty-session-control.json": airttyJSONType[conn.PTYSessionControlMessage],
 	}
@@ -189,7 +191,7 @@ func airttyParseAuthorizedKey(t *testing.T, raw string) ssh.PublicKey {
 
 func TestAirTTYContractGoldens(t *testing.T) {
 	types := airttyGoldenTypes()
-	airttyMustf(t, len(types) == 76, "expected 76 registered golden decoders, got %d", len(types))
+	airttyMustf(t, len(types) == 78, "expected 78 registered golden decoders, got %d", len(types))
 	files, err := filepath.Glob("testdata/contract/*.json")
 	airttyMustf(t, err == nil, "glob goldens: %v", err)
 	for _, path := range files {
@@ -199,6 +201,7 @@ func TestAirTTYContractGoldens(t *testing.T) {
 	airttyMustf(t, len(files) == len(types), "golden count mismatch: %d files vs %d decoders", len(files), len(types))
 
 	registerControlGoldens(t, types)
+	registerCredentialSplitGoldens(t, types)
 	names := make([]string, 0, len(types))
 	for name := range types {
 		names = append(names, name)
@@ -211,9 +214,9 @@ func TestAirTTYContractGoldens(t *testing.T) {
 			value := makeType()
 			err := airttyDecodeStrict(raw, value)
 			airttyMustf(t, err == nil, "strict decode failed: %v", err)
+			original := airttySemanticJSON(t, raw)
 			encoded, err := json.Marshal(value)
 			airttyMustf(t, err == nil, "marshal failed: %v", err)
-			original := airttySemanticJSON(t, raw)
 			airttyMustf(t, reflect.DeepEqual(original, airttySemanticJSON(t, encoded)), "round trip changed semantics:\noriginal: %s\nencoded: %s", raw, encoded)
 
 			var mutated any = map[string]any{"airttyUnknownField": true}
@@ -228,9 +231,9 @@ func TestAirTTYContractGoldens(t *testing.T) {
 				elem["airttyUnknownField"] = true
 				mutated = v
 			}
-			encoded, err = json.Marshal(mutated)
+			mutatedBytes, err := json.Marshal(mutated)
 			airttyMustf(t, err == nil, "marshal mutated: %v", err)
-			airttyExpectUnknownField(t, encoded, makeType())
+			airttyExpectUnknownField(t, mutatedBytes, makeType())
 		})
 	}
 }
@@ -249,10 +252,10 @@ func TestAirTTYDaemonStatusContract(t *testing.T) {
 
 func TestAirTTYRejectsInvalidBypassOverride(t *testing.T) {
 	for _, tok := range []string{`"always"`, `"true"`, `"auto"`, `"ON"`, `"invalid"`, `true`, `123`, `null`, `{}`} {
-		airttyExpectErr(t, `{"bypassOverride":`+tok+`}`, new(conn.Target))
+		airttyExpectErr(t, `{"bypassOverride":`+tok+`}`, new(conn.ConnectionTarget))
 		airttyExpectErr(t, `{"perHost":{"srv":`+tok+`}}`, new(conn.Preferences))
 	}
-	var target conn.Target
+	var target conn.ConnectionTarget
 	err := airttyDecodeStrict([]byte(`{"bypassOverride":""}`), &target)
 	airttyMustf(t, err == nil && target.BypassOverride == proto.BypassInherit, "target empty bypassOverride: val=%q err=%v", target.BypassOverride, err)
 	var prefs conn.Preferences
@@ -262,9 +265,16 @@ func TestAirTTYRejectsInvalidBypassOverride(t *testing.T) {
 }
 
 func TestAirTTYRejectsLegacyFieldsAndHostSSHKind(t *testing.T) {
-	for _, removed := range []string{"jump", "peerRoute", "bypassTUN", "poolLane", "meshControlSocket", "knownHostsPath"} {
-		airttyExpectUnknownField(t, []byte(fmt.Sprintf(`{%q:null}`, removed)), new(conn.Target))
+	for _, removed := range []string{
+		"jump", "peerRoute", "bypassTUN", "poolLane", "meshControlSocket", "knownHostsPath",
+		"password", "privateKeyPEM", "passphrase", "certificatePEM",
+	} {
+		airttyExpectUnknownField(t, []byte(fmt.Sprintf(`{%q:null}`, removed)), new(conn.ConnectionTarget))
 	}
+	for _, removed := range []string{"password", "privateKeyPEM", "passphrase", "certificatePEM"} {
+		airttyExpectUnknownField(t, []byte(fmt.Sprintf(`{%q:null}`, removed)), new(conn.ConnectionHop))
+	}
+	airttyExpectUnknownField(t, []byte(`{"keyRef":"k","publicKey":"p","certificate":"c"}`), new(conn.ExternalKey))
 	airttyMustf(t, !proto.RouteKind("hostSSH").Valid(), "RouteKind(\"hostSSH\") must be invalid")
 	airttyExpectErr(t, `{"kind":"hostSSH"}`, new(proto.RouteInfo))
 	airttyExpectErr(t, `{"kind":"hostSSH"}`, new(proto.RouteStep))
@@ -274,7 +284,7 @@ func TestAirTTYRejectsLegacyFieldsAndHostSSHKind(t *testing.T) {
 
 	nonStrings := []string{`true`, `123`, `null`, `{}`}
 	for _, tok := range append([]string{`"HOST_SSH"`, `"SUBNET_TCP"`, `"unknown"`}, nonStrings...) {
-		airttyExpectErr(t, `{"peerService":`+tok+`}`, new(conn.Target))
+		airttyExpectErr(t, `{"peerService":`+tok+`}`, new(conn.ConnectionTarget))
 		airttyExpectErr(t, `{"kind":"meshDirect","engine":"sshcore","peerService":`+tok+`}`, new(proto.RouteStep))
 		airttyExpectErr(t, `{"kind":"meshDirect","engine":"sshcore","peerService":`+tok+`}`, new(proto.RouteInfo))
 	}
@@ -309,8 +319,12 @@ func TestAirTTYContractRejectsNestedUnknownFields(t *testing.T) {
 	}{
 		{`{"target":{"peerRoute":"HOST_SSH"}}`, new(conn.RoutePlan)},
 		{`{"candidates":[{"unexpected":true}]}`, new(conn.RoutePlan)},
-		{`{"jumpChain":[{"unexpected":true}]}`, new(conn.Target)},
-		{`{"externalKeys":[{"unexpected":true}]}`, new(conn.Target)},
+		{`{"jumpChain":[{"unexpected":true}]}`, new(conn.ConnectionTarget)},
+		{`{"externalKeys":[{"unexpected":true}]}`, new(conn.ConnectionTarget)},
+		{`{"inlineIdentity":{"unexpected":true}}`, new(conn.ConnectionTarget)},
+		{`{"credentials":{"unexpected":true}}`, new(conn.TicketRequest)},
+		{`{"credentials":{"target":{"unexpected":true}}}`, new(conn.TicketRequest)},
+		{`{"credentials":{"hops":{"hop-1":{"unexpected":true}}}}`, new(conn.TicketRequest)},
 		{`{"target":{"poolLane":"bulk"}}`, new(conn.TicketRequest)},
 		{`{"pty":{"unexpected":true}}`, new(conn.TicketRequest)},
 		{`{"pty":{"resume":{"unexpected":true}}}`, new(conn.TicketRequest)},
@@ -328,7 +342,7 @@ func TestAirTTYContractRejectsNestedUnknownFields(t *testing.T) {
 	} {
 		airttyExpectUnknownField(t, []byte(tc.raw), tc.dst)
 	}
-	airttyExpectErr(t, `{} {}`, new(conn.Target))
+	airttyExpectErr(t, `{} {}`, new(conn.ConnectionTarget))
 	airttyExpectErr(t, `null null`, new(*airttyNoBody))
 }
 
@@ -400,8 +414,9 @@ func TestAirTTYGoldenSemanticInvariants(t *testing.T) {
 	airttyMustf(t, ticketResp.SessionID != "" && ticketResp.Ticket != "" && !ticketResp.ExpiresAt.IsZero(), "invalid ticket.response.json: %+v", ticketResp)
 
 	promptEv := airttyDecodeGolden[conn.PromptEvent](t, "events.prompt.json")
-	_, b64Err := base64.StdEncoding.DecodeString(promptEv.PromptText)
-	airttyMustf(t, promptEv.SessionID != "" && promptEv.PromptText != "" && b64Err == nil, "invalid events.prompt.json: session=%q err=%v", promptEv.SessionID, b64Err)
+	airttyMustf(t, promptEv.SessionID != "" && promptEv.Kind == sshcore.PromptExternalSign && promptEv.PromptText == "" &&
+		promptEv.SignRequest != nil && promptEv.SignRequest.Validate() == nil,
+		"invalid events.prompt.json: %+v", promptEv)
 	routeEv := airttyDecodeGolden[conn.RouteEvent](t, "events.route.json")
 	airttyMustf(t, routeEv.SessionID != "" && routeEv.Route.Validate() == nil, "invalid events.route.json: %+v", routeEv)
 	stateEv := airttyDecodeGolden[conn.StateEvent](t, "events.state.json")
@@ -474,11 +489,21 @@ func TestAirTTYGoldenSemanticInvariants(t *testing.T) {
 	airttyMustf(t, caps.OpenSSH && caps.BypassTUN, "PlatformCaps must preserve OpenSSH and BypassTUN")
 }
 
-func TestAirTTYTargetToConnectionRequest(t *testing.T) {
-	target := airttyDecodeGolden[conn.Target](t, "plan.request.json")
+func TestConnectionBuilderDoesNotAcceptCredentials(t *testing.T) {
+	if got := reflect.TypeOf(conn.BuildConnectionRequest).NumIn(); got != 2 {
+		t.Fatalf("builder accepts %d arguments, want only plan and step", got)
+	}
+}
+
+func TestAirTTYBuildConnectionRequest(t *testing.T) {
+	target := airttyDecodeGolden[conn.ConnectionTarget](t, "plan.request.json")
 	airttyMustf(t, target.SSHConfigAlias != "", "plan.request.json must set sshConfigAlias")
 	if target.PeerNodeID == "" {
 		target.PeerNodeID = "peer-example"
+	}
+	target.InlineIdentity = nil
+	for i := range target.ExternalKeys {
+		target.ExternalKeys[i].CertificateFingerprint = "SHA256:G9JfxCPOV9zQC7tEptSlk8KtEMP1bSYGBOoYJ1ORKNo"
 	}
 	before, err := json.Marshal(target)
 	airttyMustf(t, err == nil, "marshal target: %v", err)
@@ -497,16 +522,21 @@ func TestAirTTYTargetToConnectionRequest(t *testing.T) {
 						input := target
 						input.PeerService, input.BypassOverride = targetSvc, override
 						input.Engine = conn.EnginePreferSSHCore
-						r := input.ToConnectionRequest(conn.RouteStep{Kind: kind, Engine: eng, BypassTUN: bypass, PeerService: stepSvc})
-						src, dst := reflect.ValueOf(input), reflect.ValueOf(r)
-						for i := 0; i < src.NumField(); i++ {
-							name := src.Type().Field(i).Name
-							if name == "BypassOverride" || name == "PeerService" || name == "Local" || name == "Engine" {
-								continue
-							}
-							field := dst.FieldByName(name)
-							airttyMustf(t, field.IsValid() && reflect.DeepEqual(src.Field(i).Interface(), field.Interface()), "field lost: %s", name)
-						}
+						step := conn.RouteStep{Kind: kind, Engine: eng, BypassTUN: bypass, PeerService: stepSvc}
+						r := conn.BuildConnectionRequest(conn.RoutePlan{Target: input}, step)
+						airttyMustf(t, r.ServerID == input.ServerID && r.Host == input.Host && r.Port == input.Port &&
+							r.Username == input.Username && r.SSHConfigAlias == input.SSHConfigAlias && r.AuthMethod == input.AuthMethod &&
+							r.PrivateKeyPath == input.PrivateKeyPath && reflect.DeepEqual(r.IdentityFiles, input.IdentityFiles) &&
+							r.CertificatePath == input.CertificatePath && r.IdentityAgent == input.IdentityAgent &&
+							r.TimeoutSeconds == input.TimeoutSeconds && r.PeerNodeID == input.PeerNodeID &&
+							r.PreferredLocale == input.PreferredLocale && r.PersistentSessionMode == input.PersistentSessionMode &&
+							r.PersistentSessionName == input.PersistentSessionName && r.DialCommand == input.DialCommand,
+							"non-secret field lost: %+v", r)
+						airttyMustf(t, len(r.ExternalKeys) == 1 && r.ExternalKeys[0].CertificateFingerprint == input.ExternalKeys[0].CertificateFingerprint &&
+							len(r.JumpChain) == 2 && r.JumpChain[0].ID == "bastion-outer", "lost endpoint declaration: %+v", r)
+						reconn := conn.BuildReconnectRequest(conn.RoutePlan{Target: input}, step)
+						airttyMustf(t, reflect.DeepEqual(reconn, r), "reconnect changed declaration")
+
 						wantRoute := ""
 						switch stepSvc {
 						case proto.PeerServiceHostSSH:
@@ -521,7 +551,7 @@ func TestAirTTYTargetToConnectionRequest(t *testing.T) {
 								}
 							}
 						}
-						airttyMustf(t, r.PeerRoute == wantRoute && r.BypassTUN == bypass && r.Jump == nil,
+						airttyMustf(t, r.PeerRoute == wantRoute && r.BypassTUN == bypass && r.Jump == nil && reconn.PeerRoute == wantRoute && reconn.BypassTUN == bypass,
 							"step(%s,%q,%t)/target=%q: route=%q want=%q bypass=%t jump=%v", kind, stepSvc, bypass, targetSvc, r.PeerRoute, wantRoute, r.BypassTUN, r.Jump)
 						airttyMustf(t, r.KnownHostsPath == "", "host-owned trust path must remain empty")
 					}

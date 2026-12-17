@@ -7,6 +7,7 @@ extension MobilePortForwardSheet {
         guard enabled else { return MobilePalette.muted }
         switch status?.state {
         case .active: return MobilePalette.pulse
+        case .authRequired: return MobilePalette.amber
         case .error: return MobilePalette.coral
         default: return MobilePalette.secondary
         }
@@ -92,14 +93,22 @@ extension MobilePortForwardSheet {
         }
     }
 
-    private func sync(
-        _ updated: [SSHPortForwardRule], using service: ConnectionClient, source: AirTTYPromptPresenter.Source
+    func sync(
+        _ updated: [SSHPortForwardRule], using service: any ConnectionService, source: AirTTYPromptPresenter.Source
     ) async throws {
         let data = try JSONEncoder().encode(updated)
+        let hasEnabledRules = updated.contains(where: \.enabled)
+        let context = AirTTYConnectionRequestContext(source: source, owner: promptOwner)
         do {
+            // Declare the bound revision. Only a directed credential prompt may read Keychain material.
             statuses = try await service.syncForwards(
-                serverID: target.serverID, target: target, rules: updated.map(ForwardSpec.init(rule:)),
-                requestContext: .init(source: source, owner: promptOwner)
+                serverID: target.serverID,
+                target: hasEnabledRules ? target : nil,
+                rules: updated.map(ForwardSpec.init(rule:)),
+                interactive: true,
+                credentialSource: hasEnabledRules ? credentialSource : nil,
+                mayAuthenticate: true,
+                requestContext: context
             )
         } catch let error as AirTTYConnError {
             if source == .foreground {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -43,7 +44,12 @@ type HelperEnv struct {
 }
 
 type Options struct {
-	Target      conn.Target
+	Target   conn.ConnectionTarget
+	Scope    context.Context
+	ScopeKey string
+	// Identity pulls inline keys only after winning the startup slot.
+	Identity    func(index int) (conn.EndpointCredentials, error)
+	Fingerprint string
 	Helper      HelperEnv
 	Mode        Mode
 	Command     string
@@ -52,13 +58,22 @@ type Options struct {
 }
 
 type Invocation struct {
-	Executable    string
-	Args          []string
-	Env           map[string]string
-	ControlSocket string
-	Master        *Master
-	Reused        bool
-	Cleanup       func()
+	Owner              *sshcore.BusinessOwner
+	Executable         string
+	Args               []string
+	Env                map[string]string
+	ControlSocket      string
+	Fingerprint        string
+	Master             *Master
+	Reused             bool
+	passwordRequired   bool
+	jumpStderr         map[int]*os.File
+	TempIdentityFiles  []string
+	StagedInlineKeys   map[int]string // -1 = target, 0..n-1 = jump hop index (non-secret staged paths)
+	CleanupAuth        func()
+	CleanupAuthErr     func() error
+	TempFilesRemaining func() []string
+	Cleanup            func()
 }
 
 func (m *MasterManager) Prepare(ctx context.Context, opts Options) (_ Invocation, err error) {
@@ -74,10 +89,16 @@ func (m *MasterManager) Prepare(ctx context.Context, opts Options) (_ Invocation
 		return Invocation{}, errors.New("OpenSSH jump aliases do not match the route")
 	}
 	opts.Target = resolveIdentityAgents(opts.Target)
-	socket := m.controlPath(opts)
+	if opts.Scope == nil || opts.ScopeKey == "" {
+		return Invocation{}, sshcore.ErrScopeInvalidated
+	}
+	key, fp, err := masterKey(opts)
+	if err != nil {
+		return Invocation{}, err
+	}
 	// A preceding startup can pin a host while this invocation waits.
 	// Select known_hosts files only after taking the startup slot.
-	master, release, err := m.acquire(ctx, socket, opts.Target.ServerID, targetTrustEndpoints(opts.Target))
+	master, release, err := m.acquire(ctx, opts.Scope, key, opts.Target.ServerID, targetTrustEndpoints(opts.Target))
 	if err != nil {
 		return Invocation{}, err
 	}
@@ -86,38 +107,96 @@ func (m *MasterManager) Prepare(ctx context.Context, opts Options) (_ Invocation
 			release()
 		}
 	}()
+	socket := master.ControlSocket()
 	if master.Authenticated() {
 		args := append(controlArguments(socket, ""), "-o", "ProxyCommand=/usr/bin/false")
 		args, err = commandArguments(args, opts)
 		if err != nil {
 			return Invocation{}, err
 		}
-		return Invocation{Executable: m.executable, Args: args, Env: opts.Helper.env(), ControlSocket: socket,
-			Master: master, Reused: true, Cleanup: release}, nil
+		return Invocation{
+			Executable: m.executable, Args: args, Env: opts.Helper.env(),
+			ControlSocket: socket, Fingerprint: fp, Master: master, Reused: true,
+			CleanupAuth: func() {}, CleanupAuthErr: func() error { return nil },
+			TempFilesRemaining: func() []string { return nil },
+			Cleanup:            release,
+		}, nil
+	}
+	// A saved fingerprint is a request to borrow a specific
+	// transport. Never start a fresh authentication on a miss.
+	if opts.Fingerprint != "" {
+		return Invocation{}, sshcore.ErrNotConnected
 	}
 	stage, err := os.MkdirTemp(m.dir, "stage-")
 	if err != nil {
 		return Invocation{}, err
 	}
-	cleanup := func() { _ = os.RemoveAll(stage) }
+	removeStage := func() error {
+		if err := os.RemoveAll(stage); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	jumpStderr := make(map[int]*os.File)
+	closeJumpStderr := func() {
+		for _, pipe := range jumpStderr {
+			_ = pipe.Close()
+		}
+	}
 	defer func() {
 		if err != nil {
-			cleanup()
+			closeJumpStderr()
+			_ = removeStage()
 		}
 	}()
-	args, err := m.prepareArguments(opts, socket, stage)
+	args, tempFiles, stagedKeys, err := m.prepareArguments(opts, socket, stage, jumpStderr)
 	if err != nil {
 		return Invocation{}, err
 	}
-	return Invocation{Executable: m.executable, Args: args, Env: opts.Helper.env(), ControlSocket: socket, Master: master,
-		Cleanup: sync.OnceFunc(func() {
-			release()
-			cleanup()
-		}),
+	if err := opts.Scope.Err(); err != nil {
+		return Invocation{}, sshcore.ErrScopeInvalidated
+	}
+	cleaner := newTempFileCleaner(tempFiles, m.removeFile)
+	m.trackCleaner(cleaner)
+	cleanupAuthErr := func() error {
+		cleanErr := cleaner.CleanWithRetries(defaultRemoveRetries, defaultRemoveDelay)
+		if cleanErr == nil {
+			m.untrackCleaner(cleaner)
+		} else {
+			slog.Error("OpenSSH temporary identity file cleanup failed after bounded retries",
+				"remaining", len(cleaner.Remaining()),
+				"error", conn.SanitizeErrorMessage(cleanErr.Error()))
+		}
+		return cleanErr
+	}
+	cleanupAuth := func() { _ = cleanupAuthErr() }
+	// Immediately delete temporary identity/certificate files once authentication finishes (success or failure),
+	// without waiting for the long-running PTY/SFTP/monitor process to exit (P2-11-interface B.6 / S5).
+	// Performs bounded immediate retries and reports persistent non-NotExist errors explicitly.
+	master.OnAuthDone(cleanupAuth)
+	master.OnAuthDone(closeJumpStderr)
+	releaseOnce := sync.OnceFunc(release)
+	return Invocation{
+		Executable: m.executable, Args: args, Env: opts.Helper.env(),
+		ControlSocket: socket, Fingerprint: fp, Master: master,
+		passwordRequired:   strings.EqualFold(strings.TrimSpace(opts.Target.AuthMethod), "password"),
+		jumpStderr:         jumpStderr,
+		TempIdentityFiles:  append([]string(nil), tempFiles...),
+		StagedInlineKeys:   stagedKeys,
+		CleanupAuth:        cleanupAuth,
+		CleanupAuthErr:     cleanupAuthErr,
+		TempFilesRemaining: cleaner.Remaining,
+		Cleanup: func() {
+			_ = cleanupAuthErr()
+			releaseOnce()
+			if err := removeStage(); err != nil {
+				slog.Error("OpenSSH staging directory cleanup failed", "error", conn.SanitizeErrorMessage(err.Error()))
+			}
+		},
 	}, nil
 }
 
-func (m *MasterManager) prepareArguments(opts Options, socket, stage string) ([]string, error) {
+func (m *MasterManager) prepareArguments(opts Options, socket, stage string, jumpStderr map[int]*os.File) ([]string, []string, map[int]string, error) {
 	config := "/dev/null"
 	needsConfig := opts.Target.SSHConfigAlias != "" || slices.ContainsFunc(opts.JumpAliases, func(s string) bool { return s != "" })
 	if needsConfig {
@@ -126,25 +205,36 @@ func (m *MasterManager) prepareArguments(opts Options, socket, stage string) ([]
 		config = filepath.Join(stage, "config")
 		contents := "Include ~/.ssh/config /etc/ssh/ssh_config\nHost *\n  SendEnv -*\n  SendEnv COLORTERM\n"
 		if err := os.WriteFile(config, []byte(contents), 0o600); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 	}
-	proxy, err := m.jumpProxy(opts, config, stage)
+	stagedKeys := make(map[int]string)
+	proxy, jumpTempFiles, err := m.jumpProxy(opts, config, stage, stagedKeys, jumpStderr)
 	if err != nil {
-		return nil, err
+		return nil, jumpTempFiles, stagedKeys, err
 	}
 	host, port, scope := conn.TrustName(opts.Target)
 	knownHosts, trustAlias, err := endpointTrust(opts.Trust, host, port, scope)
 	if err != nil {
-		return nil, err
+		return nil, jumpTempFiles, stagedKeys, err
 	}
-	args, err := endpointArguments(opts.Target, config, knownHosts, trustAlias, proxy, stage, "target")
+	targetCreds, err := opts.pullIdentity(-1, opts.Target)
 	if err != nil {
-		return nil, err
+		return nil, jumpTempFiles, stagedKeys, err
 	}
-	args = append(args, "-o", "ControlMaster=auto", "-o", "ControlPersist=600",
+	defer targetCreds.Clear()
+	args, targetTempFiles, err := endpointArguments(opts.Target, targetCreds, config, knownHosts, trustAlias, proxy, stage, "target")
+	if targetCreds.PrivateKeyPEM != "" && len(targetTempFiles) > 0 {
+		stagedKeys[-1] = targetTempFiles[0]
+	}
+	tempFiles := append(jumpTempFiles, targetTempFiles...)
+	if err != nil {
+		return nil, tempFiles, stagedKeys, err
+	}
+	args = append(args, "-o", "ControlMaster=auto", "-o", "ControlPersist=60",
 		"-o", "ControlPath="+configLiteral(strings.ReplaceAll(socket, "%", "%%")))
-	return commandArguments(args, opts)
+	cmdArgs, err := commandArguments(args, opts)
+	return cmdArgs, tempFiles, stagedKeys, err
 }
 
 func (h HelperEnv) env() map[string]string {
@@ -186,10 +276,10 @@ func (i Invocation) Environment(term string) []string {
 	return env
 }
 
-func endpointArguments(target conn.Target, config, knownHosts, trustAlias, proxy, stage, filePrefix string) ([]string, error) {
+func endpointArguments(target conn.ConnectionTarget, ep conn.EndpointCredentials, config, knownHosts, trustAlias, proxy, stage, filePrefix string) ([]string, []string, error) {
 	host := effectiveHost(target)
 	if host == "" || !validProxyHost(host) || strings.ContainsAny(target.Username+target.SSHConfigAlias, "\x00\r\n") {
-		return nil, fmt.Errorf("%w: unsafe OpenSSH destination", conn.ErrInvalidTarget)
+		return nil, nil, fmt.Errorf("%w: unsafe OpenSSH destination", conn.ErrInvalidTarget)
 	}
 	if target.SSHConfigAlias == "" {
 		config = "/dev/null"
@@ -215,7 +305,7 @@ func endpointArguments(target conn.Target, config, knownHosts, trustAlias, proxy
 	if trustAlias != "" {
 		args = append(args, "-o", "HostKeyAlias="+configLiteral(trustAlias))
 	}
-	return identityArguments(args, target, stage, filePrefix)
+	return identityArguments(args, target, ep, stage, filePrefix)
 }
 
 func commandArguments(args []string, opts Options) ([]string, error) {
@@ -244,19 +334,39 @@ func commandArguments(args []string, opts Options) ([]string, error) {
 	}
 }
 
-func (m *MasterManager) jumpProxy(opts Options, config, stage string) (string, error) {
+func (m *MasterManager) jumpProxy(opts Options, config, stage string, stagedKeys map[int]string, jumpStderr map[int]*os.File) (string, []string, error) {
 	proxy := proxyWord(opts.Helper.Executable) + " direct-dial %h %p"
+	var tempFiles []string
 	for index, hop := range opts.Target.JumpChain {
 		target := targetForHop(opts, index, hop)
 		host, port, scope := conn.TrustNameForHop(opts.Target, index)
 		knownHosts, trustAlias, err := endpointTrust(opts.Trust, host, port, scope)
 		if err != nil {
-			return "", err
+			return "", tempFiles, err
+		}
+		hopCreds, err := opts.pullIdentity(index, target)
+		if err != nil {
+			return "", tempFiles, err
 		}
 		file := fmt.Sprintf("hop-%d", index)
-		args, err := endpointArguments(target, config, knownHosts, trustAlias, proxy, stage, file)
+		args, hopTempFiles, err := endpointArguments(target, hopCreds, config, knownHosts, trustAlias, proxy, stage, file)
+		if hopCreds.PrivateKeyPEM != "" && len(hopTempFiles) > 0 && stagedKeys != nil {
+			stagedKeys[index] = hopTempFiles[0]
+		}
+		hopCreds.Clear()
+		tempFiles = append(tempFiles, hopTempFiles...)
 		if err != nil {
-			return "", err
+			return "", tempFiles, err
+		}
+		// Nested ProxyCommands inherit stderr. Give each password ssh its
+		// own diagnostic stream so another endpoint cannot prove this hop.
+		if strings.EqualFold(strings.TrimSpace(target.AuthMethod), "password") {
+			pipe, err := openJumpStderr(filepath.Join(stage, file+".stderr"))
+			if err != nil {
+				return "", tempFiles, err
+			}
+			jumpStderr[index] = pipe
+			args = append(args, "-E", pipe.Name())
 		}
 		next := opts.Target
 		if index+1 < len(opts.Target.JumpChain) {
@@ -266,19 +376,20 @@ func (m *MasterManager) jumpProxy(opts Options, config, stage string) (string, e
 		args = append(args, "-T", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-W", forward, "--", sshDestination(target))
 		path := filepath.Join(stage, file+".sh")
 		if err := writeJumpScript(path, m.executable, index, args); err != nil {
-			return "", err
+			return "", tempFiles, err
 		}
 		proxy = "/bin/sh " + proxyWord(path)
 	}
-	return proxy, nil
+	return proxy, tempFiles, nil
 }
 
-func targetForHop(opts Options, index int, hop sshcore.JumpConfig) conn.Target {
-	target := conn.Target{
+func targetForHop(opts Options, index int, hop conn.ConnectionHop) conn.ConnectionTarget {
+	target := conn.ConnectionTarget{
 		Host: hop.Host, Port: hop.Port, Username: hop.Username, AuthMethod: hop.AuthMethod,
-		PrivateKeyPEM: hop.PrivateKeyPEM, PrivateKeyPath: hop.PrivateKeyPath, IdentityFiles: hop.IdentityFiles,
-		CertificatePEM: hop.CertificatePEM, CertificatePath: hop.CertificatePath, IdentityAgent: hop.IdentityAgent,
-		ExternalKeys: hop.ExternalKeys, TimeoutSeconds: opts.Target.TimeoutSeconds,
+		PrivateKeyPath: hop.PrivateKeyPath, IdentityFiles: hop.IdentityFiles,
+		CertificatePath: hop.CertificatePath, IdentityAgent: hop.IdentityAgent,
+		ExternalKeys: hop.ExternalKeys, InlineIdentity: hop.InlineIdentity,
+		TimeoutSeconds: opts.Target.TimeoutSeconds,
 	}
 	if len(opts.JumpAliases) > 0 {
 		target.SSHConfigAlias = opts.JumpAliases[index]
@@ -300,7 +411,7 @@ func writeJumpScript(path, executable string, index int, args []string) error {
 	return os.WriteFile(path, []byte(script.String()), 0o600)
 }
 
-func effectiveHost(t conn.Target) string {
+func effectiveHost(t conn.ConnectionTarget) string {
 	host := t.Host
 	if host == "" {
 		host, _, _ = conn.TrustName(t)
@@ -308,7 +419,7 @@ func effectiveHost(t conn.Target) string {
 	return strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 }
 
-func sshDestination(t conn.Target) string {
+func sshDestination(t conn.ConnectionTarget) string {
 	if t.SSHConfigAlias != "" {
 		return t.SSHConfigAlias
 	}
@@ -365,4 +476,14 @@ func controlArguments(path, action string) []string {
 
 func controlEnvironment() []string {
 	return []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "SSH_ASKPASS_REQUIRE=never"}
+}
+
+func (opts Options) pullIdentity(index int, target conn.ConnectionTarget) (conn.EndpointCredentials, error) {
+	if id := target.InlineIdentity; id == nil || !id.HasPrivateKey() && !id.HasCertificate {
+		return conn.EndpointCredentials{}, nil
+	}
+	if opts.Identity == nil {
+		return conn.EndpointCredentials{}, conn.ErrInvalidTarget
+	}
+	return opts.Identity(index)
 }

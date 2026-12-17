@@ -49,7 +49,10 @@ func (st *activeStream) openRemote(ctx context.Context, subsystem bool) (*remote
 	entry := st.ticket.session
 	s := st.service
 	if entry.plan.Candidates[0].Engine == proto.EngineOpenSSH {
-		proc, err := s.startOpenSSHProcess(ctx, entry, subsystem)
+		s.mu.Lock()
+		lookupFP := entry.opensshMaster
+		s.mu.Unlock()
+		proc, err := s.startOpenSSHProcess(ctx, entry, lookupFP, subsystem)
 		if err != nil {
 			return nil, conn.RouteInfo{}, err
 		}
@@ -58,8 +61,9 @@ func (st *activeStream) openRemote(ctx context.Context, subsystem bool) (*remote
 			_ = proc.Close()
 			return nil, conn.RouteInfo{}, err
 		}
+		savedFP := proc.fingerprint
 		open := func(ctx context.Context, subsystem bool) (remoteProcess, error) {
-			return s.startOpenSSHProcess(ctx, entry, subsystem)
+			return s.startOpenSSHProcess(ctx, entry, savedFP, subsystem)
 		}
 		return &remoteLeg{process: proc, open: open, ready: ready}, route, nil
 	}

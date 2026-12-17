@@ -8,18 +8,18 @@ final class ConnectionEngineTests: XCTestCase {
         let decoder = AirTTYConnectionJSON.makeDecoder()
         let encoder = AirTTYConnectionJSON.makeEncoder()
         let source = try wireFixture("plan.request.json")
-        let implicit = try decoder.decode(AirTTYTarget.self, from: source)
+        let implicit = try decoder.decode(AirTTYConnectionTarget.self, from: source)
         XCTAssertEqual(implicit.engine, .auto)
         XCTAssertEqual(try ContractJSONValue.parse(encoder.encode(implicit)), try ContractJSONValue.parse(source))
 
         for (value, preference) in [("", AirTTYEnginePreference.auto), ("auto", .auto), ("sshcore", .sshcore), ("openssh", .openssh)] {
             let data = try fixtureJSON("plan.request.json", replacing: ["engine": value])
-            let target = try decoder.decode(AirTTYTarget.self, from: data)
+            let target = try decoder.decode(AirTTYConnectionTarget.self, from: data)
             XCTAssertEqual(target.engine, preference)
         }
         for value: Any in ["futureEngine", NSNull(), 1] {
             let data = try fixtureJSON("plan.request.json", replacing: ["engine": value])
-            XCTAssertThrowsError(try decoder.decode(AirTTYTarget.self, from: data))
+            XCTAssertThrowsError(try decoder.decode(AirTTYConnectionTarget.self, from: data))
         }
     }
 
@@ -40,6 +40,8 @@ final class ConnectionEngineTests: XCTestCase {
 
     func testMaintenanceClientReplaysEngineOptionsAndStructuredErrors() async throws {
         let server = ConnectionSocketScript()
+        let epoch = "engine-epoch"
+        await server.enqueue(scriptEvents, .stream(epoch: epoch, try AttachmentWireFixture.sseSnapshot(epoch: epoch)))
         let route = "POST /v1/conn/engine-options"
         let request = try wireFixture("q48/engine-options.request.json")
         let options = try wireFixture("q48/engine-options.response.json")
@@ -69,11 +71,14 @@ final class ConnectionEngineTests: XCTestCase {
             XCTAssertTrue(error.engineReasons.contains(.gssapi))
             XCTAssertFalse(error.retryable)
         }
+        await client.events.stop()
         await server.stop()
     }
 
     func testMaintenanceClientDecodesProbeEngine() async throws {
         let server = ConnectionSocketScript()
+        let epoch = "engine-epoch"
+        await server.enqueue(scriptEvents, .stream(epoch: epoch, try AttachmentWireFixture.sseSnapshot(epoch: epoch)))
         let decoder = AirTTYConnectionJSON.makeDecoder()
         let request = try decoder.decode(AirTTYTestRequest.self, from: wireFixture("test.request.json"))
         let response = try wireFixture("test.response.json")
@@ -82,20 +87,20 @@ final class ConnectionEngineTests: XCTestCase {
 
         let report = try await client.maintenance.test(
             request.target,
-            sessionID: request.sessionID,
             timeoutSeconds: request.timeoutSeconds,
             interactive: request.interactive ?? true,
             requestContext: .init(source: .background)
         )
         XCTAssertEqual(report, try decoder.decode(AirTTYProbeReport.self, from: response))
         XCTAssertEqual(report.engine, .sshcore)
+        await client.events.stop()
         await server.stop()
     }
 
     #if DEBUG
     func testFakeMaintenanceScriptsAndRecordsEngineOptions() async throws {
         let service = FakeConnectionService()
-        let target = AirTTYTarget(serverID: "fixture", host: "example.test", username: "tester", engine: .openssh)
+        let target = AirTTYConnectionTarget(serverID: "fixture", host: "example.test", username: "tester", engine: .openssh)
         let expected = try AirTTYConnectionJSON.makeDecoder().decode(
             AirTTYEngineOptions.self, from: wireFixture("q48/engine-options.response.json")
         )

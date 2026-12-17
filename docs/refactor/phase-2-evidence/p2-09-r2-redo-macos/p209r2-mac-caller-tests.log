@@ -1,0 +1,12 @@
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.157 seconds).
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.310 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.467 (0.468) seconds
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacCertificateMetadataPreservesFullFingerprint]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacIdentityRotationInvalidatesPendingSave]' passed (0.159 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorStartsForwardWithoutCredentialReread]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorThenPTYUsesSameAuthorization]' passed (0.142 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacOneTimeOverrideIsConsumedAndReleased]' passed (0.124 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacSFTPAndExecDoNotInferAuthorityFromSessionID]' passed (0.001 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.435 (0.438) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.902 (0.906) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.902 (0.907) seconds

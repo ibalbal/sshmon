@@ -26,7 +26,7 @@ SSH Mon 采用清晰的跨平台分发策略（签名与双轨细节见 [Config/
 - **macOS（官网直发 Developer ID 版，默认 `SSHMON_MAS_BUILD=NO`）**：非沙盒完整版，内嵌已签名的 `Contents/Helpers/sshmon-netd`、`Contents/Helpers/SSHMonAskpass` 与进程内 Go 核心 `libSSHMonCoreMac.a`，完整支持零 SSHD 宿主 PTY（`PEER_PTY` / `PEER_SFTP`）、完整本机 macOS 指标、系统 OpenSSH（`~/.ssh/config` + `ssh-agent`）与通用二进制（`arm64` + `x86_64`）公证分发。保留 `--track mas` / `SSHMON_MAS_BUILD=YES` 作为可选 Mac App Store 沙盒构建轨道。
 - **iOS（App Store 独立分发）**：独立提供 iPhone / iPad 主应用与 iOS WidgetKit 小组件（`SSHMonIOSWidget`），不包含 Apple Watch 伴侣端。
 
-需要 Xcode 16+ / Swift 6、Go 1.24+ 与 macOS 15+。终端使用本地固定版本 SwiftTerm（MIT，见 `Packages/SwiftTerm/UPSTREAM.md`），构建不需要联网下载 Swift 依赖：
+需要 Xcode 16+ / Swift 6、Go 1.25（`brew install go@1.25`；构建脚本按 `mesh/go.mod` 自动选用，见 `scripts/lib/go-toolchain.sh`） 与 macOS 15+。终端使用本地固定版本 SwiftTerm（MIT，见 `Packages/SwiftTerm/UPSTREAM.md`），构建不需要联网下载 Swift 依赖：
 
 ```sh
 # 1. 本地构建 macOS 官网直发版（默认 SSHMON_MAS_BUILD=NO，当前主机架构）

@@ -90,28 +90,23 @@ func (st *activeStream) apiError(err error) conn.APIError {
 }
 
 func streamAPIError(entry *session, err error) conn.APIError {
-	target := entry.target
-	if nonInteractive := interactionError(err, &target, entry.interactive); nonInteractive != nil {
-		err = nonInteractive
-	}
+	err = sshBusinessError(err)
 	var channelErr *ssh.OpenChannelError
 	if errors.As(err, &channelErr) && channelErr.Reason == ssh.ResourceShortage {
-		err = conn.APIError{Code: conn.ErrCodeMaxSessions, Message: "SSH server has no available channels"}
+		return conn.APIError{Code: conn.ErrCodeMaxSessions, Message: "SSH server has no available channels"}
 	}
-	return conn.ToAPIError(err, "", targetSecrets(target)...)
+	return conn.ToAPIError(err, "")
 }
-
 func (st *activeStream) acquireSSH(ctx context.Context) (*sshcore.PooledClient, proto.RouteInfo, error) {
-	return st.service.acquireSSHFor(ctx, st.ticket.session)
+	e := st.ticket.session
+	return st.service.acquireSSHFor(ctx, e, e.business, e.interactive)
 }
-func (s *Service) acquireSSHFor(ctx context.Context, entry *session) (*sshcore.PooledClient, proto.RouteInfo, error) {
-	step := entry.plan.Candidates[0]
-	req := entry.plan.ConnectionRequest(step)
-	var promptID string
-	if entry.interactive {
-		promptID = entry.id
+func (s *Service) acquireSSHFor(ctx context.Context, entry *session, b *sshBusiness, interactive bool) (*sshcore.PooledClient, proto.RouteInfo, error) {
+	var sid string
+	if interactive {
+		sid = entry.id
 	}
-	pc, err := s.pool.Acquire(ctx, req, s.dialOptions(req, promptID))
+	pc, err := s.dialBusiness(ctx, b, sid)
 	if err != nil {
 		return nil, proto.RouteInfo{}, streamAPIError(entry, err)
 	}

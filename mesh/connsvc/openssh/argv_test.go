@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"sshmon/mesh/conn"
-	"sshmon/mesh/sshcore"
 )
 
 func TestControlDirectoryLengthAndOwner(t *testing.T) {
@@ -63,7 +62,8 @@ func prepareTestManager(t *testing.T, binary string) (*MasterManager, Options) {
 		t.Fatal(err)
 	}
 	opts := Options{
-		Target: conn.Target{ServerID: "fixture", Host: "EXAMPLE.com", Port: 2222, Username: "fixture"},
+		Scope: t.Context(), ScopeKey: "test",
+		Target: conn.ConnectionTarget{ServerID: "fixture", Host: "EXAMPLE.com", Port: 2222, Username: "fixture"},
 		Trust:  trust,
 		Helper: HelperEnv{Executable: "/tmp/test's % netd", Socket: "/tmp/test.sock", Token: "session-only"},
 	}
@@ -97,7 +97,7 @@ func TestBuildArgumentsAndEnvironment(t *testing.T) {
 			t.Fatalf("arguments end with %q, want %q", got, indiv.suffix)
 		}
 		if !slices.Contains(inv.Args, "-lnot-an-option") || !slices.Contains(inv.Args, "ControlMaster=auto") ||
-			!slices.Contains(inv.Args, "ControlPersist=600") ||
+			!slices.Contains(inv.Args, "ControlPersist=60") ||
 			!slices.Contains(inv.Args, "ProxyCommand='/tmp/test'\\''s %% netd' direct-dial %h %p") {
 			t.Fatalf("bad options: %q", inv.Args)
 		}
@@ -156,18 +156,18 @@ func TestControlPathSeparatesIdentityFiles(t *testing.T) {
 	first := prepare("/tmp/first.key")
 	second := prepare("/tmp/second.key")
 	repeated := prepare("/tmp/first.key")
-	if first.ControlSocket == second.ControlSocket || first.ControlSocket != repeated.ControlSocket {
+	if first.Fingerprint == second.Fingerprint || first.Fingerprint != repeated.Fingerprint || first.ControlSocket == repeated.ControlSocket {
 		t.Fatalf("control sockets: first %q, second %q, repeated %q",
 			first.ControlSocket, second.ControlSocket, repeated.ControlSocket)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	initial, release, err := m.acquire(ctx, first.ControlSocket, opts.Target.ServerID, nil)
+	initial, release, err := m.acquire(ctx, ctx, first.ControlSocket, opts.Target.ServerID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
-	other, releaseOther, err := m.acquire(ctx, second.ControlSocket, opts.Target.ServerID, nil)
+	other, releaseOther, err := m.acquire(ctx, ctx, second.ControlSocket, opts.Target.ServerID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,11 +177,37 @@ func TestControlPathSeparatesIdentityFiles(t *testing.T) {
 	}
 }
 
+func TestMissingJumpPasswordProof(t *testing.T) {
+	m, opts := prepareTestManager(t, "/usr/bin/ssh")
+	opts.Target.AuthMethod = "password"
+	opts.Target.JumpChain = []conn.ConnectionHop{
+		{ID: "jump", Host: "198.51.100.1", Username: "first", AuthMethod: "password"},
+	}
+	inv, err := m.Prepare(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inv.Cleanup()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	consumer := inv.StderrConsumer(reader, nil)
+	defer consumer.FinishOnExit()
+	if _, err := writer.WriteString("Authenticated to fixture (via proxy) using \"password\".\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if inv.Master.verifyPassword() || !consumer.passwordProven {
+		t.Fatal("target password proof must not cover a silent jump")
+	}
+}
+
 func TestPrepareJumpStartsNetdOnlyAtFirstHop(t *testing.T) {
 	m, opts := prepareTestManager(t, "/usr/bin/ssh")
-	opts.Target.JumpChain = []sshcore.JumpConfig{
-		{Host: "198.51.100.1", Port: 2223, Username: "first"},
-		{Host: "198.51.100.2", Username: "second"},
+	opts.Target.JumpChain = []conn.ConnectionHop{
+		{ID: "hop-0", Host: "198.51.100.1", Port: 2223, Username: "first"},
+		{ID: "hop-1", Host: "198.51.100.2", Username: "second"},
 	}
 	opts.JumpAliases = []string{"first-alias", "second-alias"}
 	inv, err := m.Prepare(context.Background(), opts)
@@ -209,6 +235,46 @@ func TestPrepareJumpStartsNetdOnlyAtFirstHop(t *testing.T) {
 	inv.Cleanup()
 	if _, err := os.Stat(stages[0]); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("staged jump files remain: %v", err)
+	}
+}
+
+func TestTempIdentityFilesDeletedImmediatelyOnMasterResolve(t *testing.T) {
+	m, opts := prepareTestManager(t, "/usr/bin/ssh")
+	targetPEM, targetPub, targetCert := generateTestKeyAndCert(t, "target-key")
+	hopPEM, hopPub, _ := generateTestKeyAndCert(t, "hop-key")
+	opts.Target.InlineIdentity = &conn.InlineIdentity{Kind: conn.InlineIdentityPrivateKey, KeyType: "ssh-ed25519", PublicKey: targetPub, HasCertificate: true, CertificateFingerprint: testCertificateFingerprint(t, targetCert)}
+	opts.Target.JumpChain = []conn.ConnectionHop{
+		{ID: "hop-0", Host: "198.51.100.1", Port: 2223, Username: "first", InlineIdentity: &conn.InlineIdentity{Kind: conn.InlineIdentityPrivateKey, KeyType: "ssh-ed25519", PublicKey: hopPub}},
+	}
+	opts.Identity = func(index int) (conn.EndpointCredentials, error) {
+		if index == 0 {
+			return conn.EndpointCredentials{PrivateKeyPEM: hopPEM}, nil
+		}
+		return conn.EndpointCredentials{PrivateKeyPEM: targetPEM, CertificatePEM: targetCert}, nil
+	}
+	inv, err := m.Prepare(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inv.Cleanup()
+	if len(inv.TempIdentityFiles) != 3 {
+		t.Fatalf("TempIdentityFiles = %v, want 3 files", inv.TempIdentityFiles)
+	}
+	for _, path := range inv.TempIdentityFiles {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("expected temp identity file %q before auth done: %v", path, err)
+		}
+	}
+	// Resolve master (auth finished) WITHOUT calling inv.Cleanup() (process still running).
+	fakeSocket, err := os.Stat(m.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Master.resolve(fakeSocket)
+	for _, path := range inv.TempIdentityFiles {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("temp identity file %q survived Master.resolve: %v", path, err)
+		}
 	}
 }
 

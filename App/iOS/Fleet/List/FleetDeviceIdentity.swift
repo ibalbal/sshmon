@@ -35,7 +35,7 @@ extension MobileAppModel {
     }
 }
 
-extension AirTTYTarget {
+extension AirTTYConnectionTarget {
     var destinationPeerID: String? {
         guard peerService == .peer || peerService == .hostSSH else { return nil }
         return peerNodeID

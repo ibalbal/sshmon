@@ -7,6 +7,10 @@ public enum AirTTYHTTPError: Error, Sendable {
     case responseTooLarge
 }
 
+/// Synchronous check run after the socket connected and immediately before the request bytes are written
+/// (B.21 K9-4 window 2). Throwing closes the socket with nothing sent.
+package typealias AirTTYWriteGate = @Sendable () throws -> Void
+
 /// One request per socket, including SSE subscriptions and upgraded streams.
 public struct AirTTYHTTPClient: Sendable {
     private let transport: any ConnectionTransport
@@ -23,10 +27,29 @@ public struct AirTTYHTTPClient: Sendable {
         timeout: TimeInterval? = nil,
         maximumWireBytes: Int? = nil
     ) async throws -> AirTTYHTTPResponse {
+        try await open(
+            method: method, path: path, headers: headers, body: body,
+            timeout: timeout, maximumWireBytes: maximumWireBytes, cancelDrain: nil
+        )
+    }
+
+    func open(
+        method: String,
+        path: String,
+        headers: [String: String] = [:],
+        body: Data? = nil,
+        timeout: TimeInterval? = nil,
+        maximumWireBytes: Int? = nil,
+        cancelDrain: AirTTYCancelDrainController?,
+        beforeWrite: AirTTYWriteGate? = nil
+    ) async throws -> AirTTYHTTPResponse {
         let socket = try await transport.connect()
         do {
+            if let cancelDrain { try cancelDrain.attachBeforeSend(socket) }
             if let timeout { try socket.setTimeout(timeout) }
             let request = try Self.request(method, path, headers, body, transportHeaders: socket.httpHeaders)
+            try beforeWrite?()
+            if let cancelDrain { try cancelDrain.markRequestSending() }
             try await socket.write(request)
             let input = AirTTYHTTPInput(socket: socket, maximumWireBytes: maximumWireBytes)
             let head = try await input.readResponseHead(method: method)
@@ -37,7 +60,9 @@ public struct AirTTYHTTPClient: Sendable {
                           $0.trimmingCharacters(in: .whitespaces).lowercased() == "upgrade"
                       }) == true else { throw AirTTYHTTPError.malformedResponse }
             }
-            try Task.checkCancellation()
+            if cancelDrain == nil {
+                try Task.checkCancellation()
+            }
             return AirTTYHTTPResponse(statusCode: head.statusCode, headers: head.headers, socket: socket, input: input)
         } catch {
             socket.close()

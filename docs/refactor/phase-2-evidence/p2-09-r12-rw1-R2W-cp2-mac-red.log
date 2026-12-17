@@ -1,0 +1,31 @@
+# P2-09 rework1 R2-W cp2 — macOS K9-6/K9-8 RED
+# method: behaviour substitution of the pre-K9 code paths (restored afterwards, md5 verified):
+#  - AppModel+Identities: performMaterialWrite -> plain write without revision rotation (pre-K9-6)
+#  - Presentation: save snapshot rebuilt from the CURRENT registry at answer time (pre-K9-8 capturePromptBindings)
+# cmd: mac-build.sh test-without-building -only-testing:SSHMonAppTests/P209Rework1MacAuthTests (DD .build/rw1-r2w-mac-dd)
+## run 1
+2026-12-16 03:20:27.226241+0800 SSHMonApp[85574:49336029] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 03:20:27.227078+0800 SSHMonApp[85574:49336100] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 03:20:27.227090+0800 SSHMonApp[85574:49336100] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 03:20:27.227967+0800 SSHMonApp[85574:49336028] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 03:20:27.227980+0800 SSHMonApp[85574:49336028] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 03:20:27.228851+0800 SSHMonApp[85574:49336118] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 03:20:27.228872+0800 SSHMonApp[85574:49336118] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209Rework1MacAuthTests.swift:100: error: -[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePartialWriteStillRetires] : XCTAssertFalse failed - a partial write still retires
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePartialWriteStillRetires]' failed (0.969 seconds).
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209Rework1MacAuthTests.swift:66: error: -[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePasswordReplaceRetiresBoundSnapshot] : XCTAssertFalse failed - password replace retires
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209Rework1MacAuthTests.swift:67: error: -[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePasswordReplaceRetiresBoundSnapshot] : XCTAssertTrue failed - observers revoke the old grants
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePasswordReplaceRetiresBoundSnapshot]' failed (0.297 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot]' passed (0.289 seconds).
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209Rework1MacAuthTests.swift:74: error: -[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSecretClearRetiresBoundSnapshot] : XCTAssertFalse failed - clearing secrets retires
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209Rework1MacAuthTests.swift:75: error: -[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSecretClearRetiresBoundSnapshot] : XCTAssertTrue failed
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSecretClearRetiresBoundSnapshot]' failed (0.299 seconds).
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209Rework1MacAuthTests.swift:145: error: -[SSHMonAppTests.P209Rework1MacAuthTests testK98_PromptAfterSameURIReplaceDoesNotOverwriteNewPassword] : XCTAssertEqual failed: ("Optional("tag:typed")") is not equal to ("Optional("tag:replaced")") - A prompt of the retired operation never saves
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK98_PromptAfterSameURIReplaceDoesNotOverwriteNewPassword]' failed (0.014 seconds).
+	 Executed 5 tests, with 6 failures (0 unexpected) in 1.868 (1.870) seconds
+	 Executed 5 tests, with 6 failures (0 unexpected) in 1.868 (1.870) seconds
+	 Executed 5 tests, with 6 failures (0 unexpected) in 1.868 (1.870) seconds
+## run 2 (same-URI fixture corrected: server bound with the profile's key path, as syncBoundTargets projects it; run 1 pass was a fixture artefact)
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209Rework1MacAuthTests.swift:88: error: -[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot] : XCTAssertFalse failed - same-URI key replace retires
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209Rework1MacAuthTests.swift:89: error: -[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot] : XCTAssertTrue failed
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot]' failed (1.605 seconds).

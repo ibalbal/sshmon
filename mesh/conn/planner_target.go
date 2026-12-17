@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"strings"
 
+	"golang.org/x/crypto/ssh"
+
 	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
 
-func validatePlanInput(t Target, kind StreamKind) error {
+func validatePlanInput(t ConnectionTarget, kind StreamKind) error {
 	if !t.Engine.Valid() {
 		return fmt.Errorf("%w: invalid engine preference %q", ErrInvalidTarget, t.Engine)
 	}
@@ -30,15 +32,47 @@ func validatePlanInput(t Target, kind StreamKind) error {
 	if t.Port < 0 || t.Port > 65535 {
 		return fmt.Errorf("%w: invalid port %d", ErrInvalidTarget, t.Port)
 	}
+	if err := t.InlineIdentity.Validate(); err != nil {
+		return err
+	}
+	if err := validateExternalKeys(t.ExternalKeys, "target"); err != nil {
+		return err
+	}
 	return checkTargetControlChars(t)
 }
 
-func (p *RoutePlanner) prepareTarget(t Target) (Target, string, error) {
+func validateExternalKeys(keys []ExternalKey, scope string) error {
+	for i, key := range keys {
+		if strings.ContainsAny(key.KeyRef, "\r\n\x00") || strings.ContainsAny(key.PublicKey, "\r\n\x00") {
+			return fmt.Errorf("%w: %s externalKey[%d] contains control characters", ErrInvalidTarget, scope, i)
+		}
+		if key.CertificateFingerprint != "" {
+			if err := ValidateCertificateFingerprint(key.CertificateFingerprint); err != nil {
+				return fmt.Errorf("%w: %s externalKey[%d].certificateFingerprint: %v", ErrInvalidTarget, scope, i, err)
+			}
+		}
+		pub := strings.TrimSpace(key.PublicKey)
+		if pub == "" {
+			continue
+		}
+		if strings.Contains(strings.ToLower(pub), "-cert-v01@openssh.com") {
+			return fmt.Errorf("%w: %s externalKey[%d].publicKey must not contain a certificate", ErrInvalidTarget, scope, i)
+		}
+		if parsed, _, _, _, err := ssh.ParseAuthorizedKey([]byte(pub)); err == nil {
+			if _, isCert := parsed.(*ssh.Certificate); isCert {
+				return fmt.Errorf("%w: %s externalKey[%d].publicKey must not contain a certificate", ErrInvalidTarget, scope, i)
+			}
+		}
+	}
+	return nil
+}
+
+func (p *RoutePlanner) prepareTarget(t ConnectionTarget) (ConnectionTarget, string, error) {
 	resolved := clonePlannerTarget(t)
 	var localReason string
 	if resolved.Local {
 		if resolved.Host != "" || resolved.PeerNodeID != "" || len(resolved.JumpChain) > 0 || resolved.PeerService != "" {
-			return Target{}, "", fmt.Errorf("%w: local target must not set host, peerNodeId, peerService, or jumpChain", ErrInvalidTarget)
+			return ConnectionTarget{}, "", fmt.Errorf("%w: local target must not set host, peerNodeId, peerService, or jumpChain", ErrInvalidTarget)
 		}
 		localReason = "local target"
 	} else if resolved.PeerNodeID != "" && p.cfg.SelfNodeID != nil {
@@ -47,13 +81,13 @@ func (p *RoutePlanner) prepareTarget(t Target) (Target, string, error) {
 		}
 	}
 	if localReason != "" && !t.Engine.automatic() {
-		return Target{}, "", fmt.Errorf("%w: local targets require automatic engine selection", ErrInvalidTarget)
+		return ConnectionTarget{}, "", fmt.Errorf("%w: local targets require automatic engine selection", ErrInvalidTarget)
 	}
 	return resolved, localReason, nil
 }
 
 // Resolve configuration only for an explicit alias (P1-00 §8 Q19).
-func resolveTarget(ctx context.Context, resolved *Target, lookup SSHConfigResolver) (SSHConfigResult, bool, error) {
+func resolveTarget(ctx context.Context, resolved *ConnectionTarget, lookup SSHConfigResolver) (SSHConfigResult, bool, error) {
 	var cfg SSHConfigResult
 	var merged bool
 	if resolved.SSHConfigAlias != "" && lookup != nil {
@@ -64,7 +98,7 @@ func resolveTarget(ctx context.Context, resolved *Target, lookup SSHConfigResolv
 		}
 		explicitKeyConfig := len(resolved.IdentityFiles) > 0 ||
 			strings.TrimSpace(resolved.PrivateKeyPath) != "" ||
-			strings.TrimSpace(resolved.PrivateKeyPEM) != ""
+			resolved.InlineIdentity.HasPrivateKey()
 		merged, err = mergeSSHConfig(resolved, cfg, explicitKeyConfig)
 		if err != nil {
 			return cfg, false, err
@@ -73,7 +107,7 @@ func resolveTarget(ctx context.Context, resolved *Target, lookup SSHConfigResolv
 	return cfg, merged, validateResolvedTarget(resolved)
 }
 
-func mergeSSHConfig(resolved *Target, sshCfg SSHConfigResult, explicitKeyConfig bool) (bool, error) {
+func mergeSSHConfig(resolved *ConnectionTarget, sshCfg SSHConfigResult, explicitKeyConfig bool) (bool, error) {
 	mergeField := func(dst *string, raw, name string) error {
 		if *dst != "" {
 			return nil
@@ -106,7 +140,7 @@ func mergeSSHConfig(resolved *Target, sshCfg SSHConfigResult, explicitKeyConfig 
 	return mergedIdentities, nil
 }
 
-func validateResolvedTarget(resolved *Target) error {
+func validateResolvedTarget(resolved *ConnectionTarget) error {
 	peerID, host, svc := resolved.PeerNodeID, resolved.Host, resolved.PeerService
 	if peerID == "" && svc != "" {
 		return fmt.Errorf("%w: peerService %q requires peerNodeId", ErrInvalidTarget, svc)
@@ -142,21 +176,21 @@ func validateResolvedTarget(resolved *Target) error {
 	return validateJumpChainForPlan(resolved.JumpChain, peerID, svc)
 }
 
-func checkTargetControlChars(t Target) error {
+func checkTargetControlChars(t ConnectionTarget) error {
 	for _, f := range [4][2]string{{"host", t.Host}, {"username", t.Username}, {"peerNodeId", t.PeerNodeID}, {"sshConfigAlias", t.SSHConfigAlias}} {
 		if strings.ContainsAny(f[1], "\r\n\x00") {
 			return fmt.Errorf("%w: %s contains control characters", ErrInvalidTarget, f[0])
 		}
 	}
 	for i, hop := range t.JumpChain {
-		if strings.ContainsAny(hop.Host, "\r\n\x00") || strings.ContainsAny(hop.Username, "\r\n\x00") {
+		if strings.ContainsAny(hop.ID, "\r\n\x00") || strings.ContainsAny(hop.Host, "\r\n\x00") || strings.ContainsAny(hop.Username, "\r\n\x00") {
 			return fmt.Errorf("%w: jump hop %d contains control characters", ErrInvalidTarget, i+1)
 		}
 	}
 	return nil
 }
 
-func clonePlannerTarget(t Target) Target {
+func clonePlannerTarget(t ConnectionTarget) ConnectionTarget {
 	out := t
 	out.DialCommand = ""
 	out.ServerID = strings.TrimSpace(t.ServerID)
@@ -165,22 +199,25 @@ func clonePlannerTarget(t Target) Target {
 	out.PeerNodeID = strings.TrimSpace(t.PeerNodeID)
 	out.SSHConfigAlias = strings.TrimSpace(t.SSHConfigAlias)
 	out.BypassOverride = t.BypassOverride.Effective()
+	out.InlineIdentity = t.InlineIdentity.Clone()
 	if t.IdentityFiles != nil {
 		out.IdentityFiles = append([]string(nil), t.IdentityFiles...)
 	}
 	if t.ExternalKeys != nil {
-		out.ExternalKeys = append([]sshcore.ExternalKeySpec(nil), t.ExternalKeys...)
+		out.ExternalKeys = append([]ExternalKey(nil), t.ExternalKeys...)
 	}
 	if t.JumpChain != nil {
-		out.JumpChain = make([]sshcore.JumpConfig, len(t.JumpChain))
+		out.JumpChain = make([]ConnectionHop, len(t.JumpChain))
 		for i, hop := range t.JumpChain {
+			hop.ID = strings.TrimSpace(hop.ID)
 			hop.Host = strings.TrimSpace(hop.Host)
 			hop.Username = strings.TrimSpace(hop.Username)
+			hop.InlineIdentity = hop.InlineIdentity.Clone()
 			if hop.IdentityFiles != nil {
 				hop.IdentityFiles = append([]string(nil), hop.IdentityFiles...)
 			}
 			if hop.ExternalKeys != nil {
-				hop.ExternalKeys = append([]sshcore.ExternalKeySpec(nil), hop.ExternalKeys...)
+				hop.ExternalKeys = append([]ExternalKey(nil), hop.ExternalKeys...)
 			}
 			out.JumpChain[i] = hop
 		}
@@ -188,11 +225,25 @@ func clonePlannerTarget(t Target) Target {
 	return out
 }
 
-func validateJumpChainForPlan(chain []sshcore.JumpConfig, peerID string, svc PeerService) error {
+func validateJumpChainForPlan(chain []ConnectionHop, peerID string, svc PeerService) error {
 	if len(chain) > sshcore.MaxJumpChainHops {
 		return fmt.Errorf("%w: jump chain exceeds %d hops", ErrInvalidTarget, sshcore.MaxJumpChainHops)
 	}
+	seenIDs := make(map[string]struct{}, len(chain))
 	for i, hop := range chain {
+		if hop.ID == "" {
+			return fmt.Errorf("%w: jump hop %d requires a non-empty id", ErrInvalidTarget, i+1)
+		}
+		if _, dup := seenIDs[hop.ID]; dup {
+			return fmt.Errorf("%w: duplicate jump hop id %q", ErrInvalidTarget, hop.ID)
+		}
+		seenIDs[hop.ID] = struct{}{}
+		if err := hop.InlineIdentity.Validate(); err != nil {
+			return err
+		}
+		if err := validateExternalKeys(hop.ExternalKeys, fmt.Sprintf("jump hop %d", i+1)); err != nil {
+			return err
+		}
 		if hop.Port < 0 || hop.Port > 65535 {
 			return fmt.Errorf("%w: jump hop %d has invalid port %d", ErrInvalidTarget, i+1, hop.Port)
 		}

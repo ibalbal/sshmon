@@ -2,13 +2,21 @@ import Foundation
 
 public extension ConnectionService {
     func exec(
-        _ target: AirTTYTarget,
+        _ target: AirTTYConnectionTarget,
         command: String,
         timeoutSeconds: Int,
         interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> SSHCommandResult {
-        let handle = try await openExec(target, command: command, timeoutSeconds: timeoutSeconds, interactive: interactive, requestContext: requestContext)
+        let handle = try await openExec(
+            target,
+            command: command,
+            timeoutSeconds: timeoutSeconds,
+            interactive: interactive,
+            credentialSource: credentialSource,
+            requestContext: requestContext
+        )
         return try await withTaskCancellationHandler {
             do {
                 async let stdout = Self.readExecOutput(handle.stdout)

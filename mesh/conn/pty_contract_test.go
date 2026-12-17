@@ -22,6 +22,7 @@ func TestPTYSessionContract(t *testing.T) {
 		"pty-sessions.patch.request.json":        airttyJSONType[conn.PTYSessionRename],
 		"pty-sessions.patch.response.json":       airttyJSONType[conn.PTYSessionInfo],
 		"pty-sessions.delete.error.json":         airttyJSONType[conn.APIError],
+		"pty-resume.terminated.error.json":       airttyJSONType[conn.APIError],
 		"events.ptySession.json":                 airttyJSONType[conn.PTYSessionInfo],
 		"events.ptySessionRemoved.json":          airttyJSONType[conn.PTYSessionRemoved],
 		"pty.control.session.replay.json":        airttyJSONType[conn.PTYSessionControlMessage],
@@ -34,8 +35,8 @@ func TestPTYSessionContract(t *testing.T) {
 		"pty.frame.close.request.json":           airttyJSONType[conn.PTYCloseRequestPayload],
 		"pty.control.closeDenied.json":           airttyJSONType[conn.PTYCloseDeniedControlMessage],
 	}
-	if len(types) != 18 {
-		t.Fatalf("expected 18 p2 goldens, got %d", len(types))
+	if len(types) != 19 {
+		t.Fatalf("expected 19 p2 goldens, got %d", len(types))
 	}
 	files, err := filepath.Glob("testdata/contract/p2/*.json")
 	if err != nil || len(files) != len(types) {
@@ -275,6 +276,9 @@ func TestAirTTYControlMatrix(t *testing.T) {
 		t.Fatalf("matrix rows: %d", len(rows))
 	}
 	for _, row := range rows {
+		if row.Name == "major" && (row.Local.ProtocolVersion != proto.ControlProtocolVersion || row.Local.MinProtocolVersion != proto.ControlMinProtocolVersion || row.Remote.ProtocolVersion != "1.0" || row.Remote.MinProtocolVersion != "1.0") {
+			t.Fatal("major case must exercise current local control against the retired 1.0 client")
+		}
 		got := proto.EvaluateHandshake(row.Local, row.Remote)
 		t.Logf("Go %s %s", row.Name, got)
 		if got != row.Result {
@@ -283,8 +287,15 @@ func TestAirTTYControlMatrix(t *testing.T) {
 	}
 	for _, fixture := range []string{"p2-11/hello.response.json", "p2-11/hello.response.degraded.json", "p2-11/peer.hello.response.json"} {
 		hello := airttyDecodeGolden[proto.ControlHello](t, fixture)
-		if !slices.Equal(hello.Protocol.Capabilities, proto.ControlCapabilities()) {
-			t.Fatalf("%s capabilities = %v, want %v", fixture, hello.Protocol.Capabilities, proto.ControlCapabilities())
+		want := proto.ControlCapabilities()
+		if fixture == "p2-11/peer.hello.response.json" {
+			want = proto.PeerControlCapabilities()
+			if hello.Protocol.ProtocolVersion != proto.PeerControlProtocolVersion {
+				t.Fatalf("peer protocol changed: %s", hello.Protocol.ProtocolVersion)
+			}
+		}
+		if !slices.Equal(hello.Protocol.Capabilities, want) {
+			t.Fatalf("%s capabilities = %v, want %v", fixture, hello.Protocol.Capabilities, want)
 		}
 	}
 	airttyExpectErr(t, `{"code":"policyDenied","upgrade":{"target":"app","requiredVersion":"1.0"}}`, new(conn.APIError))

@@ -1,0 +1,26 @@
+# RED (pre-change code) 2026-12-15T07:51:27Z
+$ go test -race ./conn -run TestP209RW1K1 -count=1 -v
+=== RUN   TestP209RW1K1CredentialRevisionWire
+    p2_09_rw1_k1_wire_test.go:15: decode p2-09/target.credentialRevision.json: json: unknown field "credentialRevision"
+--- FAIL: TestP209RW1K1CredentialRevisionWire (0.00s)
+FAIL
+FAIL	sshmon/mesh/conn	0.352s
+FAIL
+$ go test -race ./connsvc -run TestP209RW1K1 -count=1 -v
+=== RUN   TestP209RW1K1RevisionRequiredOnProofRequests
+    p2_09_rw1_k1_test.go:115: offer without revision: HTTP 200 {"ticket":"d51242585a3f49a8cd5669b568feae83ce874d3aa413743c0a5903dc9b26fbf9","sessionId":"d3ce6786-0fd7-48ba-bfee-60cf37f234b6","expiresAt":"2026-12-15T07:52:33.922814Z","plan":{"target":{"serverId":"srv-r1-grant","host":"198.51.100.231","port":22,"username":"ops","authMethod":"password","timeoutSeconds":0,"bypassOverride":"inherit"},"candidates":[{"kind":"direct","engine":"sshcore","bypassTUN":false}],"reason":"direct TCP"}}
+        , want 400
+    p2_09_rw1_k1_test.go:120: offer with non-v4 revision: error = invalidRequest: invalid JSON request or unknown field, want golden invalidRequest: credentialRevision must be a canonical random UUID on the target and every declared jump hop
+    p2_09_rw1_k1_test.go:122: handle with a hop lacking revision: error = invalidRequest: invalid JSON request or unknown field, want golden invalidRequest: credentialRevision must be a canonical random UUID on the target and every declared jump hop
+    p2_09_rw1_k1_test.go:126: offer revision not-a-uuid: error = invalidRequest: invalid JSON request or unknown field, want golden invalidRequest: credentialRevision must be a canonical random UUID on the target and every declared jump hop
+    p2_09_rw1_k1_test.go:126: offer revision 3f2c8a51-9d4e-1b7a-8c1f-2e6d5a9b0c13: error = invalidRequest: invalid JSON request or unknown field, want golden invalidRequest: credentialRevision must be a canonical random UUID on the target and every declared jump hop
+    p2_09_rw1_k1_test.go:126: offer revision {3f2c8a51-9d4e-4b7a-8c1f-2e6d5a9b0c13}: error = invalidRequest: invalid JSON request or unknown field, want golden invalidRequest: credentialRevision must be a canonical random UUID on the target and every declared jump hop
+    p2_09_rw1_k1_test.go:126: offer revision  3f2c8a51-9d4e-4b7a-8c1f-2e6d5a9b0c13: error = invalidRequest: invalid JSON request or unknown field, want golden invalidRequest: credentialRevision must be a canonical random UUID on the target and every declared jump hop
+    p2_09_rw1_k1_test.go:136: plan with an ignored revision: HTTP 400 {"code":"invalidRequest","message":"invalid JSON request or unknown field","retryable":false}
+--- FAIL: TestP209RW1K1RevisionRequiredOnProofRequests (0.04s)
+=== RUN   TestP209RW1K1RevisionBindsGrant
+    p2_09_rw1_k1_test.go:145: offer ticket: HTTP 400 {"code":"invalidRequest","message":"invalid JSON request or unknown field","retryable":false}
+--- FAIL: TestP209RW1K1RevisionBindsGrant (0.01s)
+FAIL
+FAIL	sshmon/mesh/connsvc	0.694s
+FAIL

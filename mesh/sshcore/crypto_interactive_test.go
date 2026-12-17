@@ -50,7 +50,10 @@ func TestExternalSignerSecureEnclaveP256AndBrokerBridge(t *testing.T) {
 			if item.KeyRef != "se://identity/test-se-p256" {
 				return PromptResponse{}, errors.New("unexpected keyRef: " + item.KeyRef)
 			}
-			challenge, derr := base64.StdEncoding.DecodeString(item.PromptText)
+			if item.PromptText != "" || item.SignRequest == nil {
+				return PromptResponse{}, errors.New("externalSign must supply structured signRequest without promptText")
+			}
+			challenge, derr := BuildRFC4252PublicKeySignPayload(*item.SignRequest, sshPub.Marshal())
 			if derr != nil {
 				return PromptResponse{}, derr
 			}
@@ -77,7 +80,7 @@ func TestExternalSignerSecureEnclaveP256AndBrokerBridge(t *testing.T) {
 	defer pool.Close()
 
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
-	pc, err := pool.Acquire(context.Background(), ConnectionRequest{
+	pc, err := pool.Authenticate(context.Background(), ConnectionRequest{
 		ServerID:       "se-server",
 		Host:           sHost,
 		Port:           sPort,
@@ -214,7 +217,7 @@ func TestSSHUserCertificateCompanion(t *testing.T) {
 	req.Username = "alice"
 	req.AuthMethod = "privateKey"
 	req.IdentityFiles = []string{filepath.Join(keyDir, "nonexistent_id_rsa"), keyPath1}
-	pc1, err := pool.Acquire(context.Background(), req, opts)
+	pc1, err := pool.Authenticate(context.Background(), req, opts)
 	if err != nil {
 		t.Fatalf("companion -cert.pub + multi-IdentityFile auth failed: %v", err)
 	}
@@ -385,10 +388,9 @@ func TestInteractiveUTF8NegotiationPersistentTmuxAndCWD(t *testing.T) {
 		Port:       sPort,
 		Username:   "dev",
 		AuthMethod: "password",
-		Password:   "pw",
 	}
 
-	pcInteractive, err := pool.Acquire(context.Background(), baseReq, opts)
+	pcInteractive, err := pool.Authenticate(context.Background(), baseReq, fixtureCredentials(opts, fixturePassword("pw")))
 	if err != nil {
 		t.Fatalf("Acquire interactive failed: %v", err)
 	}
@@ -398,10 +400,13 @@ func TestInteractiveUTF8NegotiationPersistentTmuxAndCWD(t *testing.T) {
 	otherReq.ServerID = "srv-alias"
 	otherReq.PersistentSessionMode = PersistentSessionTmux
 	otherReq.PersistentSessionName = "dev-main"
-	other := mustAcquire(t, pool, otherReq, opts)
+	other, err := borrowLease(context.Background(), pool, pcInteractive, otherReq)
+	if err != nil {
+		t.Fatalf("borrow of the authenticated identity: %v", err)
+	}
 	defer other.Release()
 
-	if pcInteractive.Client() != other.Client() || tcpConns.Load() != 1 {
+	if pcInteractive.entry != other.entry || tcpConns.Load() != 1 {
 		t.Fatalf("expected one shared transport, got %d TCP connections", tcpConns.Load())
 	}
 	// NegotiateUTF8Locale must cache on poolEntry across multiple interactive sessions

@@ -53,7 +53,7 @@ Host *
 		return out, err
 	}
 	planner := NewPlanner(PlannerConfig{Caps: PlatformCaps{OpenSSH: true}, SSHConfig: resolver})
-	options, err := planner.EngineOptions(context.Background(), Target{SSHConfigAlias: "enterprise"})
+	options, err := planner.EngineOptions(context.Background(), ConnectionTarget{SSHConfigAlias: "enterprise"})
 	if err != nil || options.Auto.Engine != proto.EngineOpenSSH ||
 		!reflect.DeepEqual(options.Auto.Reasons, []EngineReason{EngineReasonFIDO2}) {
 		t.Fatalf("options = %+v, %v", options, err)
@@ -81,7 +81,7 @@ func TestOfflineEngineOptionsRejectsExecBeforeSpawningSSH(t *testing.T) {
 		`"Match" originalhost enterprise "ex"ec="true"`,
 	} {
 		writeEngineConfig(t, leaf, line+"\n")
-		_, err := planner.EngineOptions(context.Background(), Target{SSHConfigAlias: "enterprise"})
+		_, err := planner.EngineOptions(context.Background(), ConnectionTarget{SSHConfigAlias: "enterprise"})
 		if !errors.Is(err, ErrInvalidTarget) {
 			t.Errorf("%q: got %v, want invalidRequest", line, err)
 		}

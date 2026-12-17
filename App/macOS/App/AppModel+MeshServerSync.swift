@@ -298,7 +298,7 @@ extension AppModel {
                         upgraded.isPeerSelfHost = true
                         upgraded.peerRouteMode = .subnet
                         servers[hostSSHIndex] = upgraded
-                        states[upgraded.id]?.server = upgraded
+                        states[upgraded.id]?.server = servers[hostSSHIndex]
                         let hasActiveTerminal = terminalSessions.contains {
                             $0.server.id == upgraded.id && ($0.status == .connected || $0.status == .connecting)
                         }

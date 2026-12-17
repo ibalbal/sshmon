@@ -50,7 +50,7 @@ func TestHTTPNativeMeshMaintenanceGoldens(t *testing.T) {
 			return nil
 		},
 	})
-	target := conn.Target{ServerID: "native-test-peer", PeerNodeID: "native-test-peer", PeerService: proto.PeerServicePeer}
+	target := conn.ConnectionTarget{ServerID: "native-test-peer", PeerNodeID: "native-test-peer", PeerService: proto.PeerServicePeer}
 	test := requestHTTP(t, s, http.MethodPost, "test", marshalHTTPFixture(t, conn.TestRequest{Target: target}))
 	got := assertHTTPGolden[conn.TestResponse](t, test, http.StatusOK, "test.mesh")
 	if !got.OK || got.Authenticated || got.Route == nil || got.Route.Engine != proto.EngineNetd ||

@@ -38,9 +38,12 @@ func (s *Service) handleEvict(w http.ResponseWriter, r *http.Request) {
 		writeError(w, invalidRequest("serverId is required"))
 		return
 	}
-	evicted := s.pool.EvictIdle(id)
-	if s.masters != nil {
-		count, err := s.masters.Evict(r.Context(), id)
+	var evicted int
+	disconnect := func() { evicted = s.pool.Disconnect(id) }
+	if s.masters == nil {
+		disconnect()
+	} else {
+		count, err := s.masters.EvictScoped(r.Context(), id, disconnect)
 		if err != nil {
 			writeError(w, err)
 			return

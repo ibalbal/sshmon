@@ -251,6 +251,10 @@ public final class MobileAppModel {
     public func logout() async {
         await cleanupCockpitBeforeLogout()
         await authStore.logout(apiClient: apiClient, pushCoordinator: pushCoordinator)
+        fleetStore.credentialBindingRegistry.switchAccount(scope: AirTTYCredentialBindingRegistry.localAccountScope)
+        if let client = try? MobileBridgeClient.connectionClient() {
+            await client.events.invalidateProviderRequests()
+        }
         fleetStore.clearCloudHosts()
         alertStore.clearEvents()
         if fleetStore.localServers.isEmpty {
@@ -317,8 +321,8 @@ public final class MobileAppModel {
         }
     }
 
-    public func deleteServer(id: UUID) {
-        fleetStore.deleteServer(id: id)
+    public func deleteServer(id: UUID) throws {
+        try fleetStore.deleteServer(id: id)
         if authStore.authBundle == nil && fleetStore.localServers.isEmpty {
             MobileAppGroupCache.clear()
         } else {
@@ -332,6 +336,7 @@ public final class MobileAppModel {
 
     @discardableResult
     public func openTerminalForHost(_ hostID: UUID, presentImmediately: Bool = true) -> Bool {
+        // Legacy keys migrate in the user-initiated leader's preparation (B.21 K9-9), not here.
         guard fleetStore.connectionConfigurationError(for: hostID) == nil else { return false }
         let opened = terminalStore.openSessionForHost(
             hostID,
@@ -344,11 +349,13 @@ public final class MobileAppModel {
 
     public func openCustomTerminal(
         title: String, subtitle: String, serverID: UUID? = nil,
-        target: AirTTYTarget, presentImmediately: Bool = true
+        target: AirTTYConnectionTarget,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
+        presentImmediately: Bool = true
     ) {
         terminalStore.openCustomSession(
             title: title, subtitle: subtitle, serverID: serverID,
-            target: target, presentImmediately: presentImmediately
+            target: target, credentialSource: credentialSource, presentImmediately: presentImmediately
         )
         updateFleetVisibility()
     }

@@ -3,6 +3,7 @@ package connsvc
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -12,32 +13,46 @@ import (
 )
 
 type maintenanceBackend struct {
+	business *sshBusiness
 	test     func(context.Context, string, bool) (sshcore.ProbeReport, *proto.RouteInfo, error)
 	deploy   func(context.Context, string, string, bool) (conn.DeployKeyResponse, error)
 	forwards func(string) forwardRoute
 }
 
-// maintenance selects the backend once for all maintenance operations.
-func (s *Service) maintenance(ctx context.Context, target conn.Target) (conn.RoutePlan, maintenanceBackend, error) {
+// maintenance resolves the route before admitting SSH business. Local peer
+// routes and status-only planning never enter the local SSH pool.
+func (s *Service) maintenance(ctx context.Context, target conn.ConnectionTarget, r *http.Request, requestID, actionID string) (conn.RoutePlan, maintenanceBackend, error) {
 	plan, err := s.planner.Plan(ctx, target)
 	if err != nil {
 		return plan, maintenanceBackend{}, err
 	}
-
-	step := plan.Candidates[0]
-	switch step.Engine {
+	switch plan.Candidates[0].Engine {
 	case proto.EngineSSHCore:
-		return plan, s.sshCoreMaintenance(plan), nil
+		var business *sshBusiness
+		if r != nil {
+			business, err = s.beginSSH(r, plan, requestID, actionID)
+			if err != nil {
+				return plan, maintenanceBackend{}, err
+			}
+		}
+		return plan, s.sshCoreMaintenance(plan, business), nil
 	case proto.EngineOpenSSH:
-		return plan, maintenanceBackend{
+		var business *sshBusiness
+		if r != nil {
+			business, err = s.beginSSH(r, plan, requestID, actionID)
+			if err != nil {
+				return plan, maintenanceBackend{}, err
+			}
+		}
+		return plan, maintenanceBackend{business: business,
 			test: func(ctx context.Context, sid string, interactive bool) (sshcore.ProbeReport, *proto.RouteInfo, error) {
-				return s.testOpenSSH(ctx, sid, plan, interactive)
+				return s.testOpenSSH(ctx, sid, plan, business, interactive)
 			},
 			deploy: func(ctx context.Context, sid, key string, interactive bool) (conn.DeployKeyResponse, error) {
-				return s.deployOpenSSH(ctx, sid, plan, key, interactive)
+				return s.deployOpenSSH(ctx, sid, plan, business, key, interactive)
 			},
 			forwards: func(serverID string) forwardRoute {
-				return s.openSSHForwardRoute(serverID, plan)
+				return s.openSSHForwardRoute(serverID, plan, business)
 			},
 		}, nil
 	case proto.EngineNetd:
@@ -57,57 +72,59 @@ func (s *Service) maintenance(ctx context.Context, target conn.Target) (conn.Rou
 	}
 }
 
-func (s *Service) sshCoreMaintenance(plan conn.RoutePlan) maintenanceBackend {
-	req := plan.ConnectionRequest(plan.Candidates[0])
+func (s *Service) sshCoreMaintenance(plan conn.RoutePlan, business *sshBusiness) maintenanceBackend {
 	return maintenanceBackend{
+		business: business,
 		test: func(ctx context.Context, sid string, interactive bool) (sshcore.ProbeReport, *proto.RouteInfo, error) {
-			report, err := runSSHCoreMaintenance(s, ctx, sid, plan, interactive, req,
-				func(ctx context.Context, entry *session, opts sshcore.DialOptions) (sshcore.ProbeReport, error) {
-					report, err := sshcore.ProbePooledConnection(ctx, s.pool, req, opts)
-					if report.Authenticated {
-						s.maintenanceConnected(entry, s.maintenancePlannedRoute(plan))
-					}
-					return report, err
+			report, err := runSSHCoreMaintenance(s, ctx, sid, plan, interactive, func(ctx context.Context, entry *session, promptID string) (sshcore.ProbeReport, error) {
+				report, err := sshcore.ProbePooledConnection(ctx, plan.Target.TimeoutSeconds, func(ctx context.Context) (*sshcore.PooledClient, error) {
+					return s.dialBusiness(ctx, business, promptID)
 				})
+				if report.Authenticated {
+					s.maintenanceConnected(entry, s.maintenancePlannedRoute(plan))
+				}
+				return report, err
+			})
 			return report, nil, err
 		},
 		deploy: func(ctx context.Context, sid, key string, interactive bool) (conn.DeployKeyResponse, error) {
 			deployment, err := sshcore.PreparePublicKeyDeployment(key)
 			if err != nil {
-				return conn.DeployKeyResponse{Message: err.Error()}, err
+				return conn.DeployKeyResponse{DeployKeyResult: sshcore.DeployKeyResult{Message: err.Error()}}, err
 			}
-			return runSSHCoreMaintenance(s, ctx, sid, plan, interactive, req,
-				func(ctx context.Context, entry *session, opts sshcore.DialOptions) (conn.DeployKeyResponse, error) {
-					pc, err := s.pool.Acquire(ctx, req, opts)
-					if err != nil {
-						return conn.DeployKeyResponse{Fingerprint: deployment.Fingerprint(), Message: err.Error()}, err
-					}
-					defer pc.Release()
-					observed, _ := pc.ObserveMeshRoute()
-					s.maintenanceConnected(entry, observedSSHRoute(s, entry, pc, observed))
-					return deployment.DeployOnClient(ctx, pc)
-				})
+			return runSSHCoreMaintenance(s, ctx, sid, plan, interactive, func(ctx context.Context, entry *session, promptID string) (conn.DeployKeyResponse, error) {
+				pc, err := s.dialBusiness(ctx, business, promptID)
+				if err != nil {
+					return conn.DeployKeyResponse{DeployKeyResult: sshcore.DeployKeyResult{
+						Fingerprint: deployment.Fingerprint(),
+						Message:     conn.ToAPIError(err, "").Message,
+					}}, err
+				}
+				defer pc.Release()
+				observed, _ := pc.ObserveMeshRoute()
+				s.maintenanceConnected(entry, observedSSHRoute(s, entry, pc, observed))
+				result, err := deployment.DeployOnClient(ctx, pc)
+				return conn.DeployKeyResponse{DeployKeyResult: result}, err
+			})
 		},
-		forwards: func(serverID string) forwardRoute {
-			return s.sshCoreForwardRoute(serverID, plan, req)
-		},
+		forwards: func(serverID string) forwardRoute { return s.sshCoreForwardRoute(serverID, plan, business) },
 	}
 }
 
 func runSSHCoreMaintenance[Result any](
-	s *Service, ctx context.Context, id string, plan conn.RoutePlan, interactive bool, req sshcore.ConnectionRequest,
-	run func(context.Context, *session, sshcore.DialOptions) (Result, error),
+	s *Service, ctx context.Context, id string, plan conn.RoutePlan, interactive bool,
+	run func(context.Context, *session, string) (Result, error),
 ) (result Result, cause error) {
 	ctx, entry, finish, err := s.registerMaintenance(ctx, id, plan, interactive)
 	if err != nil {
 		return result, err
 	}
-	defer func() { finish(nil, cause) }()
+	defer func() { finish(nil, sshBusinessError(cause)) }()
 	var promptID string
 	if interactive {
 		promptID = entry.id
 	}
-	return run(ctx, entry, s.dialOptions(req, promptID))
+	return run(ctx, entry, promptID)
 }
 
 func (s *Service) maintenancePlannedRoute(plan conn.RoutePlan) proto.RouteInfo {
@@ -149,7 +166,7 @@ func (s *Service) finishMaintenance(entry *session, code *int, err error) {
 	s.mu.Lock()
 	if s.sessions[entry.id] == entry {
 		if err != nil && !errors.Is(err, context.Canceled) {
-			s.lifecycle.FailSession(entry.id, conn.ToAPIError(err, "", targetSecrets(entry.target)...))
+			s.lifecycle.FailSession(entry.id, conn.ToAPIError(err, ""))
 		}
 		s.removeSessionLocked(entry.id, code)
 	}
@@ -165,28 +182,47 @@ func (s *Service) maintenanceConnected(entry *session, route proto.RouteInfo) {
 	}
 }
 
-func (s *Service) testTarget(ctx context.Context, sid string, target conn.Target, interactive bool) (conn.TestResponse, error) {
-	plan, backend, err := s.maintenance(ctx, target)
+// Keep diagnostics from a completed probe, but never turn authentication,
+// trust, cancellation or policy errors into a successful HTTP response.
+func maintenanceError(cause error) error {
+	if cause == nil {
+		return nil
+	}
+	api := conn.ToAPIError(sshBusinessError(cause), "")
+	switch api.Code {
+	case conn.ErrCodeAuthRequired, conn.ErrCodeAuthFailed, conn.ErrCodeCancelled, conn.ErrCodePolicyDenied,
+		conn.ErrCodeHostKeyUnknown, conn.ErrCodeHostKeyChanged, conn.ErrCodeHostKeyRevoked:
+		return api
+	}
+	return nil
+}
+
+func (s *Service) testTarget(r *http.Request, sid string, req conn.TestRequest, interactive bool) (conn.TestResponse, error) {
+	ctx := r.Context()
+	plan, backend, err := s.maintenance(ctx, req.Target, r, req.RequestID, req.QuickConnectActionID)
+	if backend.business != nil {
+		defer backend.business.Close()
+	}
 	result := conn.TestResponse{EngineReasons: append([]conn.EngineReason{}, plan.EngineReasons...)}
 	if errors.Is(err, conn.ErrRouteUnavailable) {
 		result.ProbeReport = failedProbe("route", "路由规划", err)
 		if slices.Contains(plan.EngineReasons, conn.EngineReasonMeshPeer) {
 			result.Engine = proto.EngineNetd
 		}
-		sanitizeProbe(&result.ProbeReport, targetSecrets(target))
+		sanitizeProbe(&result.ProbeReport, nil)
 		return result, nil
 	}
 	if err != nil {
-		return conn.TestResponse{}, err
+		return conn.TestResponse{}, sshBusinessError(err)
 	}
 	result.Engine = plan.Candidates[0].Engine
 	report, route, cause := backend.test(ctx, sid, interactive)
 	if cause != nil && report.Stages == nil {
-		return conn.TestResponse{}, cause
+		return conn.TestResponse{}, sshBusinessError(cause)
 	}
 	result.ProbeReport, result.Route = report, route
-	sanitizeProbe(&result.ProbeReport, targetSecrets(plan.Target))
-	return result, interactionError(cause, &plan.Target, interactive)
+	sanitizeProbe(&result.ProbeReport, nil)
+	return result, maintenanceError(cause)
 }
 
 func failedProbe(stage, label string, err error) sshcore.ProbeReport {
@@ -205,23 +241,27 @@ func sanitizeProbe(report *sshcore.ProbeReport, secrets []string) {
 	}
 }
 
-func (s *Service) deployTarget(ctx context.Context, sid string, target conn.Target, publicKey string, interactive bool) (conn.DeployKeyResponse, error) {
-	plan, backend, err := s.maintenance(ctx, target)
+func (s *Service) deployTarget(r *http.Request, sid string, req conn.DeployKeyRequest, interactive bool) (conn.DeployKeyResponse, error) {
+	ctx := r.Context()
+	plan, backend, err := s.maintenance(ctx, req.Target, r, req.RequestID, req.QuickConnectActionID)
+	if backend.business != nil {
+		defer backend.business.Close()
+	}
 	if errors.Is(err, conn.ErrRouteUnavailable) {
 		if slices.Contains(plan.EngineReasons, conn.EngineReasonMeshPeer) {
 			return conn.DeployKeyResponse{}, conn.MeshPeerKeyDeploymentError()
 		}
-		return conn.DeployKeyResponse{Message: conn.SanitizeErrorMessage(err.Error(), targetSecrets(target)...)}, nil
+		return conn.DeployKeyResponse{DeployKeyResult: sshcore.DeployKeyResult{Message: conn.SanitizeErrorMessage(err.Error())}}, nil
 	}
 	if err != nil {
-		return conn.DeployKeyResponse{}, err
+		return conn.DeployKeyResponse{}, sshBusinessError(err)
 	}
-	result, cause := backend.deploy(ctx, sid, publicKey, interactive)
-	result.Message = conn.SanitizeErrorMessage(result.Message, targetSecrets(plan.Target)...)
+	result, cause := backend.deploy(ctx, sid, req.PublicKey, interactive)
+	result.Message = conn.SanitizeErrorMessage(result.Message)
 	if cause != nil && result == (conn.DeployKeyResponse{}) {
-		return result, cause
+		return result, sshBusinessError(cause)
 	}
-	return result, interactionError(cause, &plan.Target, interactive)
+	return result, maintenanceError(cause)
 }
 
 func agentSockets() conn.AgentsResponse {

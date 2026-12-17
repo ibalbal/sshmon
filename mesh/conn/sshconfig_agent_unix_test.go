@@ -66,7 +66,7 @@ func TestPlannerSkKeyAlreadyInAgent(t *testing.T) {
 	}()
 	defer func() { _ = ln.Close(); <-done }()
 	planner := NewPlanner(PlannerConfig{Caps: PlatformCaps{OpenSSH: true}})
-	target := Target{Host: "192.0.2.8", Username: "guest", IdentityFiles: []string{keyPath}, IdentityAgent: sockPath}
+	target := ConnectionTarget{Host: "192.0.2.8", Username: "guest", IdentityFiles: []string{keyPath}, IdentityAgent: sockPath}
 	plan, err := planner.Plan(context.Background(), target)
 	if err != nil || plan.Candidates[0].Engine != proto.EngineSSHCore {
 		t.Fatalf("loaded security key fell back to OpenSSH: %+v, %v", plan, err)

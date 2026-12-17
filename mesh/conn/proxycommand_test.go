@@ -9,11 +9,10 @@ import (
 	"testing"
 
 	"sshmon/mesh/proto"
-	"sshmon/mesh/sshcore"
 )
 
 func TestProxyCommandExpansion(t *testing.T) {
-	target := Target{Host: "[2001:db8::8]", Port: 2201, Username: "alice", SSHConfigAlias: "origin"}
+	target := ConnectionTarget{Host: "[2001:db8::8]", Port: 2201, Username: "alice", SSHConfigAlias: "origin"}
 	got, err := expandProxyCommand("proxy %h %p %r %n %% %%h", target)
 	if err != nil || got != "proxy 2001:db8::8 2201 alice origin % %h" {
 		t.Fatalf("expanded %q, %v", got, err)
@@ -36,12 +35,12 @@ func TestPlanNativeProxyCommand(t *testing.T) {
 			}},
 			Preferences: func() Preferences { return Preferences{BypassTUN: true} },
 		})
-		plan, err := planner.Plan(context.Background(), Target{SSHConfigAlias: "alias"})
+		plan, err := planner.Plan(context.Background(), ConnectionTarget{SSHConfigAlias: "alias"})
 		if !caps.OpenSSH {
 			if !errors.Is(err, ErrOpenSSHUnsupported) || !slices.Equal(ToAPIError(err, "").EngineReasons(), []EngineReason{EngineReasonProxyCommand, EngineReasonPlatformUnsupported}) {
 				t.Errorf("unsupported platform: got %q, %v", plan.Reason, err)
 			}
-			options, err := planner.EngineOptions(context.Background(), Target{SSHConfigAlias: "alias"})
+			options, err := planner.EngineOptions(context.Background(), ConnectionTarget{SSHConfigAlias: "alias"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -51,7 +50,7 @@ func TestPlanNativeProxyCommand(t *testing.T) {
 			if options.OpenSSH.Available || !slices.Equal(options.OpenSSH.Reasons, []EngineReason{EngineReasonPlatformUnsupported}) {
 				t.Errorf("OpenSSH availability: %+v", options.OpenSSH)
 			}
-			_, err = planner.Plan(context.Background(), Target{SSHConfigAlias: "alias", Engine: EnginePreferSSHCore})
+			_, err = planner.Plan(context.Background(), ConnectionTarget{SSHConfigAlias: "alias", Engine: EnginePreferSSHCore})
 			if ToAPIError(err, "").Code != ErrCodeOpenSSHRequired || !slices.Equal(ToAPIError(err, "").EngineReasons(), []EngineReason{EngineReasonProxyCommand}) {
 				t.Errorf("forced sshcore: %v", err)
 			}
@@ -64,15 +63,12 @@ func TestPlanNativeProxyCommand(t *testing.T) {
 		if step.Kind != proto.RouteDirect || step.Engine != proto.EngineSSHCore || step.BypassTUN || len(step.Via) != 0 {
 			t.Fatalf("unexpected native proxy route %+v", step)
 		}
-		req := plan.Target.ToConnectionRequest(step)
+		req := BuildReconnectRequest(plan, step)
 		if req.DialCommand != "nc 10.5.5.5 2022" {
 			t.Fatalf("lost resolved command: %q", req.DialCommand)
 		}
-		fp := sshcore.ConnectionFingerprint(req)
-		req.DialCommand = ""
-		if fp == sshcore.ConnectionFingerprint(req) {
-			t.Fatal("direct and proxied connections share a pool fingerprint")
-		}
+		// Direct vs proxied identity separation (DialCommand) is asserted by
+		// sshcore TestP209R1IdentityFieldSensitivity.
 		wire, err := json.Marshal(plan)
 		if err != nil || strings.Contains(string(wire), "nc 10.5.5.5") || strings.Contains(string(wire), "DialCommand") {
 			t.Fatalf("local proxy command leaked into JSON: %s, %v", wire, err)
@@ -94,7 +90,7 @@ func TestPlannerNestedProxyJump(t *testing.T) {
 		"outer":       {Hostname: "192.0.2.4", User: "outer-user", ProxyCommand: "proxy %h %p %r %n"},
 	}
 	p := NewPlanner(PlannerConfig{Caps: PlatformCaps{OpenSSH: true, BypassTUN: true}, SSHConfig: config})
-	target := Target{SSHConfigAlias: "destination", Username: "dest", BypassOverride: proto.BypassOn}
+	target := ConnectionTarget{SSHConfigAlias: "destination", Username: "dest", BypassOverride: proto.BypassOn}
 	plan, err := p.Plan(context.Background(), target)
 	if err != nil {
 		t.Fatal(err)

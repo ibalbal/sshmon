@@ -339,7 +339,9 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
         let digest = Data(SHA256.hash(data: blob)).base64EncodedString().replacingOccurrences(of: "=", with: "")
         let fingerprint = "SHA256:" + digest
         let service = connectionService
-        let target = try server.sshConfiguration().connectionTarget { AirTTYConnectionCredentials.forEngineInspection($0) }
+        let configuration = server.sshConfiguration()
+        let target = try configuration.connectionTarget()
+        let source = configuration.credentialSource(target: target, registry: nil)
         let entriesBefore = Set(try await service.trust.list().map(\.id))
         addTeardownBlock {
             for entry in try await service.trust.list()
@@ -349,19 +351,18 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
                 try await service.trust.remove(id: entry.id)
             }
         }
-        let sessionID = UUID().uuidString
         let updates = await service.events.updates()
         let report = try await withThrowingTaskGroup(of: AirTTYProbeReport?.self) { group in
             group.addTask {
                 try await service.test(
-                    target, sessionID: sessionID, timeoutSeconds: 15,
-                    interactive: true, requestContext: .init(source: .foreground)
+                    target, timeoutSeconds: 15,
+                    interactive: true, credentialSource: source, requestContext: .init(source: .foreground)
                 )
             }
             group.addTask {
                 for await state in updates {
                     guard let prompt = state.prompts.values.first(where: {
-                        $0.sessionID == sessionID && $0.requiresAnswer
+                        $0.host == server.host && $0.port == server.port && $0.requiresAnswer
                     }) else { continue }
                     let accept = prompt.kind == .hostKeyUnknown && prompt.fingerprint == fingerprint
                     try await service.respond(promptID: prompt.id, .init(accepted: accept))

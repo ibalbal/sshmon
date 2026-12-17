@@ -254,7 +254,7 @@ public enum MobileIOSFeatureVerificationSuite {
                 throw TestFailure("Direct SSH inherited a previously selected exit node")
             }
             let server = try draft(" exit-01 ")
-            let target = try FleetStore().connectionTarget(for: server, credentials: .init())
+            let target = try FleetStore().configuration.connectionTarget(for: server, hasInlinePrivateKey: false)
             guard server.validationMessage == nil, server.peerRouteMode == .subnet,
                   server.peerNodeID == "exit-01", target.peerNodeID == "exit-01", target.peerService == .subnet,
                   target.host == "db.internal", target.port == 2222, target.persistentPeerID == nil else {
@@ -328,7 +328,7 @@ public enum MobileIOSFeatureVerificationSuite {
             }
             let terminalStore = TerminalStore()
             let incomplete = PersistentPTYSessionRecord(sessionID: UUID(), ptySessionID: "stale", hostID: direct.id)
-            guard !terminalStore.reattachPersistedPTY(incomplete, resolvedTarget: ("ssh", "", ssh)),
+            guard !terminalStore.reattachPersistedPTY(incomplete, resolvedTarget: ("ssh", "", ssh, nil)),
                   terminalStore.sessions.isEmpty else {
                 throw TestFailure("A missing node ID must never allow an SSH target to resume a native PTY")
             }
@@ -351,7 +351,7 @@ public enum MobileIOSFeatureVerificationSuite {
                   model.routeSource(for: peer).summary(languageCode: "zh") == "Mesh 中继" else {
                 throw TestFailure("Idle SSH hosts must not inherit a route from a peer or an endpoint")
             }
-            let target = AirTTYTarget(serverID: native.id.uuidString, peerNodeID: node.id, peerService: .peer)
+            let target = AirTTYConnectionTarget(serverID: native.id.uuidString, peerNodeID: node.id, peerService: .peer)
             let terminal = MobileTerminalSessionController.makePreviewSession(title: node.name, target: target)
             model.terminalStore.sessions = [terminal]
             guard model.routeSource(for: peer).summary(languageCode: "zh") == "等待路由" else {

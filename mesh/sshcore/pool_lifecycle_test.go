@@ -16,7 +16,7 @@ import (
 
 func mustAcquire(t *testing.T, pool *Pool, req ConnectionRequest, opts DialOptions) *PooledClient {
 	t.Helper()
-	pc, err := pool.Acquire(context.Background(), req, opts)
+	pc, err := pool.Authenticate(context.Background(), req, opts)
 	if err != nil {
 		t.Fatalf("Acquire(%s): %v", req.ServerID, err)
 	}
@@ -41,13 +41,13 @@ func TestPoolEvictIdleOnlyEvictsUnreferenced(t *testing.T) {
 	pool.SetIdleTTL(time.Hour)
 
 	opts := DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: acceptAnyHostKey}
-	base := ConnectionRequest{ServerID: "srv-evict", Host: host, Port: port, Username: "ops", AuthMethod: "password", Password: "pw"}
+	base := ConnectionRequest{ServerID: "srv-evict", Host: host, Port: port, Username: "ops", AuthMethod: "password"}
 	active, other := base, base
-	active.Passphrase, other.Passphrase, other.ServerID = "active", "other", "srv-other"
+	other.ServerID = "srv-other"
 
-	pcIdle := mustAcquire(t, pool, base, opts)
-	pcActive := mustAcquire(t, pool, active, opts)
-	pcOther := mustAcquire(t, pool, other, opts)
+	pcIdle := mustAcquire(t, pool, base, fixtureCredentials(opts, fixturePassword("pw")))
+	pcActive := mustAcquire(t, pool, active, fixtureCredentials(opts, CredentialResult{Password: "pw", Passphrase: "active"}))
+	pcOther := mustAcquire(t, pool, other, fixtureCredentials(opts, fixturePassword("pw")))
 	pcIdle.Release()
 	pcOther.Release()
 
@@ -66,32 +66,30 @@ func TestPoolEvictIdleOnlyEvictsUnreferenced(t *testing.T) {
 	}
 }
 
-func TestPoolActiveClientWithFingerprintUsesExactIdentity(t *testing.T) {
+func TestPoolBorrowUsesExactIdentity(t *testing.T) {
 	vnet := newMemNet()
 	host, port := startTestSSHServer(t, vnet, "ops", "pw", "", nil).addr()
 	pool := NewPool()
 	t.Cleanup(pool.Close)
 	opts := DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: acceptAnyHostKey}
-	base := ConnectionRequest{ServerID: "record", Host: host, Port: port, Username: "ops", Password: "pw"}
+	base := ConnectionRequest{ServerID: "record", Host: host, Port: port, Username: "ops"}
 	second := base
-	second.Passphrase = "distinct identity"
-	firstClient := mustAcquire(t, pool, base, opts)
+	second.ServerID = "record-2"
+	firstClient := mustAcquire(t, pool, base, fixtureCredentials(opts, fixturePassword("pw")))
 	defer firstClient.Release()
-	secondClient := mustAcquire(t, pool, second, opts)
+	secondClient := mustAcquire(t, pool, second, fixtureCredentials(opts, fixturePassword("pw")))
 	defer secondClient.Release()
 
-	if candidate, ok := pool.activeClientWithFingerprint(""); ok {
+	if candidate, err := borrowLease(context.Background(), pool, nil, base); err == nil {
 		candidate.Release()
-		t.Fatal("an absent fingerprint selected a connection")
+		t.Fatal("an absent identity selected a connection")
 	}
-
-	second.ServerID = "unindexed alias"
-	match, ok := pool.activeClientWithFingerprint(ConnectionFingerprint(second))
-	if !ok {
-		t.Fatal("the requested identity was not found")
+	match, err := borrowLease(context.Background(), pool, secondClient, second)
+	if err != nil {
+		t.Fatalf("the requested identity was not found: %v", err)
 	}
 	defer match.Release()
-	if match.Client() != secondClient.Client() || match.Client() == firstClient.Client() {
+	if match.entry != secondClient.entry || match.entry == firstClient.entry {
 		t.Fatal("lookup selected a connection with different credentials")
 	}
 }
@@ -119,9 +117,8 @@ func TestPoolMaxConcurrentHandshakesPerServer(t *testing.T) {
 	}
 	pool := NewPool()
 	defer pool.Close()
-	base := ConnectionRequest{ServerID: "srv-sem", Host: host, Port: port, Username: "ops", AuthMethod: "password", Password: "pw"}
+	base := ConnectionRequest{ServerID: "srv-sem", Host: host, Port: port, Username: "ops", AuthMethod: "password"}
 	rSecond, rAlt, rWait := base, base, base
-	rSecond.Passphrase, rAlt.Passphrase, rWait.Passphrase = "second", "third", "fourth"
 	reqs := []ConnectionRequest{base, rSecond, rAlt}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -133,7 +130,7 @@ func TestPoolMaxConcurrentHandshakesPerServer(t *testing.T) {
 		wg.Add(1)
 		go func(idx int, req ConnectionRequest) {
 			defer wg.Done()
-			pcs[idx], errs[idx] = pool.Acquire(ctx, req, opts)
+			pcs[idx], errs[idx] = pool.Authenticate(ctx, req, fixtureCredentials(opts, fixturePassword("pw")))
 		}(i, r)
 	}
 	for range maxConcurrentHandshakesPerServer {
@@ -150,7 +147,7 @@ func TestPoolMaxConcurrentHandshakesPerServer(t *testing.T) {
 	}
 	waitCtx, cancelWait := context.WithTimeout(ctx, 40*time.Millisecond)
 	defer cancelWait()
-	if _, err := pool.Acquire(waitCtx, rWait, opts); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := pool.Authenticate(waitCtx, rWait, fixtureCredentials(opts, fixturePassword("pw"))); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected DeadlineExceeded for queued waiter, got %v", err)
 	}
 	close(release)
@@ -173,19 +170,19 @@ func TestPoolHandshakeRTTmsAndKeepaliveControls(t *testing.T) {
 	vnet := newMemNet()
 	srv := startTestSSHServer(t, vnet, "ops", "pw", "", nil)
 	host, port := srv.addr()
-	req := ConnectionRequest{ServerID: "srv-rtt", Host: host, Port: port, Username: "ops", AuthMethod: "password", Password: "pw"}
+	req := ConnectionRequest{ServerID: "srv-rtt", Host: host, Port: port, Username: "ops", AuthMethod: "password"}
 
 	pool := NewPool()
 	defer pool.Close()
 	pool.SetKeepalivePolicy(10*time.Second, 2*time.Second, 2)
 	pool.SetKeepalivePaused(true)
-	pc := mustAcquire(t, pool, req, DialOptions{
+	pc := mustAcquire(t, pool, req, fixtureCredentials(DialOptions{
 		HostKeyCallback: acceptAnyHostKey,
 		Transport: tcpTransport(func(ctx context.Context, addr string) (net.Conn, error) {
 			time.Sleep(25 * time.Millisecond)
 			return vnet.Dial(ctx, addr)
 		}),
-	})
+	}, fixturePassword("pw")))
 	defer pc.Release()
 	if rtt := pc.HandshakeRTTms(); rtt < 20 {
 		t.Fatalf("HandshakeRTTms = %d, want >= 20", rtt)
@@ -205,9 +202,9 @@ func TestPoolHandshakeRTTmsAndKeepaliveControls(t *testing.T) {
 	defer pool2.Close()
 	pool2.SetKeepalivePolicy(25*time.Millisecond, time.Second, 2)
 	pool2.SetKeepalivePaused(true)
-	pc2 := mustAcquire(t, pool2, ConnectionRequest{ServerID: "srv-pause", Host: h2, Port: p2, Username: "ops", AuthMethod: "password", Password: "pw"}, DialOptions{
+	pc2 := mustAcquire(t, pool2, ConnectionRequest{ServerID: "srv-pause", Host: h2, Port: p2, Username: "ops", AuthMethod: "password"}, fixtureCredentials(DialOptions{
 		Transport: tcpTransport(vnet.Dial), HostKeyCallback: acceptAnyHostKey,
-	})
+	}, fixturePassword("pw")))
 	defer pc2.Release()
 	time.Sleep(75 * time.Millisecond)
 	if got := srv2.keepaliveCount.Load(); got != 0 {
@@ -269,9 +266,11 @@ func TestKeyboardInteractiveChallengeBatchingAndTrustGuards(t *testing.T) {
 	vnet := newMemNet()
 	var singleQ atomic.Bool
 	host, port := startChallengeSSHServer(t, vnet, &singleQ)
-	req := ConnectionRequest{ServerID: "srv-challenge", Host: host, Port: port, Username: "u", AuthMethod: "password"}
-	dial := func(hk HostKeyCallbackFunc, fn PromptFunc) (*dialedSSH, error) {
-		return dialSSHClient(context.Background(), req, DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: hk, Broker: fn})
+	req := ConnectionRequest{ServerID: "srv-challenge", Host: host, Port: port, Username: "u", AuthMethod: "automatic"}
+	dial := func(hk HostKeyCallbackFunc, fn PromptFunc) (*PooledClient, error) {
+		pool := NewPool()
+		t.Cleanup(pool.Close)
+		return pool.Authenticate(context.Background(), req, DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: hk, Broker: fn})
 	}
 	if _, err := dial(nil, func(context.Context, PromptItem) (PromptResponse, error) {
 		return PromptResponse{Accepted: true, Answers: []string{"tok-1", "4321"}}, nil
@@ -288,7 +287,7 @@ func TestKeyboardInteractiveChallengeBatchingAndTrustGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("batched challenge failed: %v", err)
 	}
-	d.closeAll()
+	d.Invalidate()
 	if calls.Load() != 1 || got.Kind != PromptChallenge || got.Title != "MFA Check" || got.Instruction != "Enter both" ||
 		got.ServerID != "srv-challenge" || got.JumpHop != nil || len(got.Questions) != 2 ||
 		got.Questions[0] != (PromptQuestion{Text: "Token A:", Echo: true}) ||
@@ -315,10 +314,18 @@ func TestKeyboardInteractiveChallengeBatchingAndTrustGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("single-question Answers[0] failed: %v", err)
 	}
-	d2.closeAll()
+	d2.Invalidate()
 	for _, sentinel := range []error{ErrHostKeyRevoked, ErrAuthFailed, ErrPassphraseRequired} {
-		if !isForwardTrustFailure(sentinel) {
-			t.Fatalf("expected isForwardTrustFailure(%v) == true", sentinel)
+		if !isForwardTerminalFailure(sentinel) {
+			t.Fatalf("expected isForwardTerminalFailure(%v) == true", sentinel)
+		}
+	}
+	if !isForwardHostKeyFailure(ErrHostKeyRevoked) || isForwardAuthFailure(ErrHostKeyRevoked) {
+		t.Fatal("ErrHostKeyRevoked should classify as host-key failure, not auth failure")
+	}
+	for _, sentinel := range []error{ErrAuthFailed, ErrPassphraseRequired} {
+		if !isForwardAuthFailure(sentinel) || isForwardHostKeyFailure(sentinel) {
+			t.Fatalf("%v should classify as auth failure, not host-key failure", sentinel)
 		}
 	}
 	if err := classifyHandshakeError(fmt.Errorf("wrap: %w", ErrHostKeyRevoked)); !errors.Is(err, ErrHostKeyRevoked) {

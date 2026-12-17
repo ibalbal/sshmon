@@ -23,6 +23,9 @@ func (e EnginePreference) Valid() bool {
 
 func (e EnginePreference) automatic() bool { return e == "" || e == EngineAuto }
 
+// Automatic reports an empty or "auto" engine preference.
+func (e EnginePreference) Automatic() bool { return e.automatic() }
+
 func (e *EnginePreference) UnmarshalJSON(data []byte) error {
 	raw, err := unmarshalStrictString(data, "engine preference")
 	if err != nil {
@@ -64,7 +67,7 @@ func (r *EngineReason) UnmarshalJSON(data []byte) error {
 }
 
 type EngineOptionsRequest struct {
-	Target Target `json:"target"`
+	Target ConnectionTarget `json:"target"`
 }
 
 type AutomaticEngine struct {
@@ -157,7 +160,7 @@ func MeshPeerKeyDeploymentError() APIError {
 	}
 }
 
-func detectOpenSSHFallback(ctx context.Context, t Target, sshCfg SSHConfigResult, mergedSSHConfigIdentities bool, jumpAliases []string, managed func(string) bool) []EngineReason {
+func detectOpenSSHFallback(ctx context.Context, t ConnectionTarget, sshCfg SSHConfigResult, mergedSSHConfigIdentities bool, jumpAliases []string, managed func(string) bool, fido2 *fido2Probe) []EngineReason {
 	reasons := []EngineReason{}
 	for _, alias := range jumpAliases {
 		if managed == nil || !managed(alias) {
@@ -165,7 +168,7 @@ func detectOpenSSHFallback(ctx context.Context, t Target, sshCfg SSHConfigResult
 			break
 		}
 	}
-	if requiresOpenSSHFIDO2(ctx, t, sshCfg, mergedSSHConfigIdentities) {
+	if fido2.requires(ctx, t, sshCfg, mergedSSHConfigIdentities) {
 		reasons = append(reasons, EngineReasonFIDO2)
 	}
 	if sshCfg.GSSAPIAuthentication {
@@ -179,7 +182,7 @@ func detectOpenSSHFallback(ctx context.Context, t Target, sshCfg SSHConfigResult
 
 // EngineOptions evaluates configuration and platform capabilities before route
 // discovery. The requested preference is validated but does not select an option.
-func (p *RoutePlanner) EngineOptions(ctx context.Context, t Target) (EngineOptions, error) {
+func (p *RoutePlanner) EngineOptions(ctx context.Context, t ConnectionTarget) (EngineOptions, error) {
 	if err := validatePlanInput(t, StreamKindPTY); err != nil {
 		return EngineOptions{}, err
 	}
@@ -202,11 +205,11 @@ func (p *RoutePlanner) EngineOptions(ctx context.Context, t Target) (EngineOptio
 		defer cleanup()
 		lookup = offline
 	}
-	options, _, err := p.resolveEngines(ctx, &resolved, lookup)
+	options, _, err := p.resolveEngines(ctx, &resolved, lookup, &fido2Probe{})
 	return options, err
 }
 
-func (p *RoutePlanner) resolveEngines(ctx context.Context, target *Target, lookup SSHConfigResolver) (EngineOptions, []string, error) {
+func (p *RoutePlanner) resolveEngines(ctx context.Context, target *ConnectionTarget, lookup SSHConfigResolver, fido2 *fido2Probe) (EngineOptions, []string, error) {
 	if target.PeerService == proto.PeerServicePeer {
 		return nativeEngineOptions(proto.EngineNetd, []EngineReason{EngineReasonMeshPeer}), nil, validateResolvedTarget(target)
 	}
@@ -218,6 +221,6 @@ func (p *RoutePlanner) resolveEngines(ctx context.Context, target *Target, looku
 	if err != nil && err != ErrOpenSSHUnsupported {
 		return EngineOptions{}, nil, err
 	}
-	required := detectOpenSSHFallback(ctx, *target, cfg, mergedIdentities, aliases, p.cfg.ManagedHosts)
+	required := detectOpenSSHFallback(ctx, *target, cfg, mergedIdentities, aliases, p.cfg.ManagedHosts, fido2)
 	return assessEngines(p.cfg.Caps, required, err == ErrOpenSSHUnsupported), aliases, nil
 }

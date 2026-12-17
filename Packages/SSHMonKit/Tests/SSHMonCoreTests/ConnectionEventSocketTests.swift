@@ -12,7 +12,6 @@ final class ConnectionEventSocketTests: XCTestCase {
         case expiredCursor
         case newEpoch
         case interruptedSnapshot
-        case snapshotClosesAbsentPrompt
         case snapshotClosesAbsentSession
     }
 
@@ -66,7 +65,6 @@ final class ConnectionEventSocketTests: XCTestCase {
         XCTAssertNil(first.headers["last-event-id"], scenario.rawValue)
         try await first.write(ConnectionScriptReply.chunk(Data(": keepalive\n\n".utf8)))
         try await first.sendSSE("snapshot", "\(epoch):0", wireFixture("q38/events.snapshot.json"))
-        try await first.sendSSE("prompt", "\(epoch):0", wireFixture("events.prompt.json"))
         try await first.sendSSE("route", "\(epoch):0", wireFixture("events.route.json"))
         try await first.sendSSE("state", "\(epoch):0", connectedState())
         try await first.sendSSE("snapshotEnd", "\(epoch):42", wireFixture("q38/events.snapshotEnd.json"))
@@ -78,7 +76,7 @@ final class ConnectionEventSocketTests: XCTestCase {
         XCTAssertEqual(initialUpdates, [ConnectionEventState(), baseline], scenario.rawValue)
         XCTAssertEqual(initialUpdates.first?.link, .down, scenario.rawValue)
         XCTAssertEqual(baseline.link, .up(epoch: epoch), scenario.rawValue)
-        XCTAssertEqual(baseline.prompts.keys.sorted(), ["prompt-example"], scenario.rawValue)
+        XCTAssertTrue(baseline.prompts.isEmpty, scenario.rawValue)
         XCTAssertEqual(baseline.sessions.keys.sorted(), ["session-example"], scenario.rawValue)
         XCTAssertEqual(baseline.sessions["session-example"]?.state.phase, .connected, scenario.rawValue)
         XCTAssertEqual(baseline.sessions["session-example"]?.route?.rttMs, 12, scenario.rawValue)
@@ -107,6 +105,7 @@ final class ConnectionEventSocketTests: XCTestCase {
         first.close()
         let next = try await server.request(scriptEvents, index: 1, timeout: .seconds(5))
         XCTAssertEqual(next.headers["last-event-id"], "\(epoch):42", scenario.rawValue)
+        XCTAssertEqual(next.headers["airtty-instance"], first.headers["airtty-instance"])
         var down = baseline
         down.link = .down
         let disconnected = try await recorder.waitForCount(3, "SSE link down")
@@ -118,19 +117,17 @@ final class ConnectionEventSocketTests: XCTestCase {
 
         switch scenario {
         case .replay:
-            try await next.sendSSE("promptClosed", "\(epoch):43", wireFixture("events.promptClosed.json"))
-            try await next.sendSSE("state", "\(epoch):44", wireFixture("events.state.closed.json"))
-            try await next.sendSSE("daemonStatus", "\(epoch):45", wireFixture("q51/daemon-status-event.json"))
-            let changes = try await recorder.waitForCount(7, "SSE replayed prompt, session close and invalidation")
+            try await next.sendSSE("state", "\(epoch):43", wireFixture("events.state.closed.json"))
+            try await next.sendSSE("daemonStatus", "\(epoch):44", wireFixture("q51/daemon-status-event.json"))
+            let changes = try await recorder.waitForCount(6, "SSE replayed session close and invalidation")
             XCTAssertEqual(changes[4].link, .up(epoch: epoch))
             XCTAssertTrue(changes[4].prompts.isEmpty)
-            XCTAssertEqual(changes[4].sessions["session-example"], baseline.sessions["session-example"])
-            XCTAssertEqual(changes[5].sessions["session-example"]?.state.exitCode, 0)
-            var invalidated = changes[5]
+            XCTAssertEqual(changes[4].sessions["session-example"]?.state.exitCode, 0)
+            var invalidated = changes[4]
             invalidated.daemonStatusRevision = 42
-            XCTAssertEqual(changes[6], invalidated)
+            XCTAssertEqual(changes[5], invalidated)
             let cursor = await client.events.lastEventID
-            XCTAssertEqual(cursor, "\(epoch):45")
+            XCTAssertEqual(cursor, "\(epoch):44")
         case .idleReplay:
             let current = await client.events.current
             XCTAssertEqual(current, baseline)
@@ -140,7 +137,7 @@ final class ConnectionEventSocketTests: XCTestCase {
             try await proveInterruptedSnapshotRestarts(
                 next, server: server, client: client, epoch: epoch, baseline: baseline, down: down, recorder: recorder
             )
-        case .expiredCursor, .newEpoch, .snapshotClosesAbsentPrompt, .snapshotClosesAbsentSession:
+        case .expiredCursor, .newEpoch, .snapshotClosesAbsentSession:
             try await proveReplacement(
                 scenario, request: next, client: client, epoch: nextEpoch,
                 beforeSnapshot: nextEpoch == epoch ? baseline : down, recorder: recorder
@@ -159,13 +156,12 @@ final class ConnectionEventSocketTests: XCTestCase {
         await client.events.observeAppliedEvents { notifyApplied.yield($0) }
         defer { notifyApplied.finish() }
         try await request.sendSSE("snapshot", "\(epoch):0", wireFixture("q38/events.snapshot.json"))
-        try await request.sendSSE("prompt", "\(epoch):0", fixtureJSON(
-            "events.prompt.json", replacing: ["promptId": "incomplete-prompt"]
+        try await request.sendSSE("state", "\(epoch):0", fixtureJSON(
+            "events.state.reconnecting.json", replacing: ["sessionId": "incomplete-session"]
         ))
-        // Wait deterministically until the snapshot start and staged prompt have been applied.
-        try await nextAirTTYTestEvent(applied, "Interrupted SSE snapshot staged prompt") { event in
+        try await nextAirTTYTestEvent(applied, "Interrupted SSE snapshot staged session") { event in
             guard event.cursor.epoch == epoch, event.cursor.sequence == 0 else { return false }
-            if case .prompt(let prompt) = event.payload { return prompt.id == "incomplete-prompt" }
+            if case .state(let state) = event.payload { return state.sessionID == "incomplete-session" }
             return false
         }
         await client.events.observeAppliedEvents(nil)
@@ -202,12 +198,6 @@ final class ConnectionEventSocketTests: XCTestCase {
         try await request.sendSSE("snapshot", "\(epoch):0", fixtureJSON(
             "q38/events.snapshot.json", replacing: ["epoch": epoch]
         ))
-        if scenario != .snapshotClosesAbsentPrompt {
-            let promptID = scenario == .newEpoch ? "new-process-prompt" : "prompt-example"
-            try await request.sendSSE("prompt", "\(epoch):0", fixtureJSON(
-                "events.prompt.json", replacing: ["promptId": promptID]
-            ))
-        }
         if scenario != .snapshotClosesAbsentSession {
             try await request.sendSSE("route", "\(epoch):0", wireFixture("events.route.json"))
             try await request.sendSSE("state", "\(epoch):0", wireFixture("events.state.reconnecting.json"))
@@ -216,7 +206,7 @@ final class ConnectionEventSocketTests: XCTestCase {
         try await nextAirTTYTestEvent(applied, "Replacement SSE snapshot staged (\(scenario.rawValue))") { event in
             guard event.cursor.epoch == epoch, event.cursor.sequence == 0 else { return false }
             if scenario == .snapshotClosesAbsentSession {
-                if case .prompt = event.payload { return true }
+                if case .snapshot = event.payload { return true }
                 return false
             }
             if case .state = event.payload { return true }
@@ -235,10 +225,7 @@ final class ConnectionEventSocketTests: XCTestCase {
         let changes = try await recorder.waitForCount(count, "Replacement SSE snapshot committed")
         let replacement = changes[count - 1]
         XCTAssertEqual(replacement.link, .up(epoch: epoch), scenario.rawValue)
-        XCTAssertEqual(replacement.prompts.isEmpty, scenario == .snapshotClosesAbsentPrompt, scenario.rawValue)
-        if scenario == .newEpoch {
-            XCTAssertEqual(replacement.prompts.keys.sorted(), ["new-process-prompt"])
-        }
+        XCTAssertTrue(replacement.prompts.isEmpty, scenario.rawValue)
         if scenario == .snapshotClosesAbsentSession {
             XCTAssertEqual(replacement.sessions["session-example"]?.state.phase, .closed)
             XCTAssertNil(replacement.sessions["session-example"]?.route)

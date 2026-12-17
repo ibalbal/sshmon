@@ -5,7 +5,7 @@
   "stage": "channel",
   "upgrade": {
     "target": "localNetd",
-    "requiredVersion": "1.0",
+    "requiredVersion": "2.0",
     "missingCapabilities": [
       "pty.shellGeneration"
     ]

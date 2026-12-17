@@ -194,7 +194,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             customMeshController: daemon,
             connectionService: connectionService
         )
-        AirTTYConnectionPresentation.shared.observe(connectionService)
+        AirTTYConnectionPresentation.shared.observe(
+            connectionService,
+            bindingRegistry: model.credentialBindingRegistry,
+            passwordCommitter: model
+        )
         daemon.startObservingDaemonLink { await connectionService.events.updates() }
         return model
     }

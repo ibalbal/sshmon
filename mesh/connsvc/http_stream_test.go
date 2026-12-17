@@ -120,7 +120,7 @@ func TestHTTPStreamTicketRequiresOpenSSH(t *testing.T) {
 	})
 	for _, kind := range []conn.StreamKind{conn.StreamKindPTY, conn.StreamKindExec, conn.StreamKindMonitor, conn.StreamKindSFTP} {
 		req := conn.TicketRequest{
-			Target: conn.Target{Host: "192.0.2.1", Username: "test", SSHConfigAlias: "test"},
+			Target: conn.ConnectionTarget{Host: "192.0.2.1", Username: "test", SSHConfigAlias: "test"},
 			Kind:   kind,
 		}
 		if kind == conn.StreamKindExec {
@@ -158,17 +158,21 @@ func testHTTPStreamTicketsShareSSHConnection(t *testing.T, trusted bool) {
 			return wire, bypass.Bound{Index: 1, Name: "en0"}, err
 		},
 	})
-	target := conn.Target{
+	target := conn.ConnectionTarget{
 		Host: "fixture.example", Port: 22, Username: "fixture", AuthMethod: "password", BypassOverride: proto.BypassOn,
 	}
-	promptKinds := []string{sshcore.PromptPassword}
+	target.ServerID = "shared"
 	if trusted {
 		if err := s.trust.Accept(target.Host, target.Port, key, false); err != nil {
 			t.Fatal(err)
 		}
-	} else {
-		promptKinds = []string{sshcore.PromptHostKeyUnknown, sshcore.PromptPassword}
 	}
+	installPullProvider(t, s, &providerFixture{Target: &conn.EndpointCredentials{Password: password}}, func(p conn.Prompt) conn.PromptRespondRequest {
+		if p.Kind != sshcore.PromptHostKeyUnknown || p.Fingerprint != ssh.FingerprintSHA256(key) {
+			t.Errorf("unexpected prompt: %s", p.Kind)
+		}
+		return conn.PromptRespondRequest{Accepted: true}
+	})
 	events := subscribeStreamEvents(t, s)
 	requests := []conn.TicketRequest{
 		{Kind: conn.StreamKindPTY, Target: target},
@@ -178,23 +182,26 @@ func testHTTPStreamTicketsShareSSHConnection(t *testing.T, trusted bool) {
 	}
 	streams := make(map[conn.StreamKind]net.Conn, len(requests))
 	sessions := make(map[string]conn.StreamKind, len(requests))
-	// Upgrade all streams before answering either authentication step. None can
-	// connect before the shared SSH handshake completes.
-	for _, req := range requests {
-		ticket := issueStreamTicket(t, s, req)
+	first := issuePullTicket(t, s, requests[0])
+	sessions[first.SessionID] = requests[0].Kind
+	streams[requests[0].Kind] = openTestStream(t, s, requests[0].Kind, first.Ticket)
+	awaitSharedSSHStreams(t, s, events, map[string]conn.StreamKind{first.SessionID: requests[0].Kind})
+	borrowed := make(map[string]conn.StreamKind, len(requests)-1)
+	for _, req := range requests[1:] {
+		ticket := issuePullTicket(t, s, req)
 		sessions[ticket.SessionID] = req.Kind
+		borrowed[ticket.SessionID] = req.Kind
 		streams[req.Kind] = openTestStream(t, s, req.Kind, ticket.Ticket)
 	}
+	awaitSharedSSHStreams(t, s, events, borrowed)
 
-	awaitSharedSSHStreams(t, s, events, sessions, promptKinds, ssh.FingerprintSHA256(key), password)
-
-	var shared *ssh.Client
+	var shared <-chan struct{}
 	for id, kind := range sessions {
 		_, pc := s.sessionSSH(id)
-		if pc == nil || pc.Client() == nil || shared != nil && shared != pc.Client() {
+		if pc == nil || pc.Client() == nil || shared != nil && shared != pc.Done() {
 			t.Fatalf("stream %s did not use the shared SSH client", kind)
 		}
-		shared = pc.Client()
+		shared = pc.Done()
 	}
 	if count := s.pool.ActiveCount(); count != 1 || dials.Load() != 1 || authentications.Load() != 1 {
 		t.Fatalf("pool entries=%d, dials=%d, authentications=%d, want one each", count, dials.Load(), authentications.Load())
@@ -217,51 +224,24 @@ func testHTTPStreamTicketsShareSSHConnection(t *testing.T, trusted bool) {
 	if got := string(readStreamFrame(t, exec, conn.ExecFrameStdout)); got != "exec held open\n" {
 		t.Fatalf("exec output = %q", got)
 	}
-	t.Logf("PTY, SFTP, monitor and exec shared one pooled SSH client (dials=%d, authentications=%d, prompt events=%v)", dials.Load(), authentications.Load(), promptKinds)
+	t.Logf("PTY, SFTP, monitor and exec shared one pooled SSH client (dials=%d, authentications=%d)", dials.Load(), authentications.Load())
 }
 
-func awaitSharedSSHStreams(t *testing.T, s *Service, events *eventTestStream, sessions map[string]conn.StreamKind, promptKinds []string, fingerprint, password string) {
+func awaitSharedSSHStreams(t *testing.T, s *Service, events *eventTestStream, sessions map[string]conn.StreamKind) {
 	t.Helper()
 	connected := make(map[string]bool, len(sessions))
-	var active conn.Prompt
+
 	for len(connected) < len(sessions) {
 		event := events.next(t)
 		switch event.kind {
-		case conn.SSEEventPrompt:
-			prompt := decodeHTTPContract[conn.Prompt](t, event.data)
-			if active.PromptID != "" || len(promptKinds) == 0 || prompt.Kind != promptKinds[0] || sessions[prompt.SessionID] == "" || prompt.JumpHop != nil {
-				t.Fatalf("unexpected SSH prompt %s for session %s (still active: %s, expected next: %v)", prompt.Kind, prompt.SessionID, active.Kind, promptKinds)
-			}
-			active = prompt
-			promptKinds = promptKinds[1:]
-			answer := conn.PromptRespondRequest{Accepted: true}
-			if prompt.Kind == sshcore.PromptHostKeyUnknown {
-				if prompt.Fingerprint != fingerprint {
-					t.Fatalf("prompt fingerprint = %q, want %q", prompt.Fingerprint, fingerprint)
-				}
-				answer.Remember = true
-			} else {
-				answer.Secret = password
-			}
-			response := requestHTTP(t, s, http.MethodPost, "prompts/"+url.PathEscape(prompt.PromptID), marshalHTTPFixture(t, answer))
-			if response.Code != http.StatusNoContent {
-				t.Fatalf("prompt response = HTTP %d: %s", response.Code, response.Body)
-			}
-		case conn.SSEEventPromptClosed:
-			closed := decodeHTTPContract[conn.PromptClosedEvent](t, event.data)
-			if active.PromptID == "" || closed.PromptID != active.PromptID || closed.SessionID != active.SessionID || closed.Reason != conn.PromptClosedAnswered {
-				t.Fatalf("unexpected prompt closure: %+v", closed)
-			}
-			active = conn.Prompt{}
+		case conn.SSEEventPrompt, conn.SSEEventPromptClosed:
+			t.Fatal("private prompt in public stream")
 		case conn.SSEEventState:
 			state := decodeHTTPContract[conn.StateEvent](t, event.data)
 			if state.State == conn.SessionStateFailed || state.State == conn.SessionStateClosed {
 				t.Fatalf("stream %s finished during shared open: %+v", sessions[state.SessionID], state)
 			}
 			if state.State == conn.SessionStateConnected && sessions[state.SessionID] != "" {
-				if active.PromptID != "" || len(promptKinds) != 0 {
-					t.Fatalf("stream %s connected before completing authentication", sessions[state.SessionID])
-				}
 				connected[state.SessionID] = true
 			}
 		}

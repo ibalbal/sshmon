@@ -1,0 +1,59 @@
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/XcodeDerivedData -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeSourcePackages -packageCachePath /Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-package-cache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_SKIP_PREACTION_SYNC=1 CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-module-cache SSHMON_MAS_BUILD=NO "-only-testing:SSHMonAppTests/P209MacMaterialWriteTests" "-only-testing:SSHMonAppTests/MacOSOptimizationRegressionTests" test
+    export KASAN_CFLAGS_CLASSIC="-DKASAN=1 -DKASAN_CLASSIC=1 -fsanitize=address -mllvm -asan-globals-live-support -mllvm -asan-force-dynamic-shadow"
+    export KASAN_DEFAULT_CFLAGS="-DKASAN=1 -DKASAN_CLASSIC=1 -fsanitize=address -mllvm -asan-globals-live-support -mllvm -asan-force-dynamic-shadow"
+    export OPENCL_COMPILER_VERSION=CL1.1
+    export SSHMON_SKIP_PREACTION_SYNC=1
+PhaseScriptExecution Build\ Go\ SSHMonCoreMac /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeDerivedData/Build/Intermediates.noindex/SSHMon.build/Debug/SSHMonApp.build/Script-4B91D0F7A63E2C815D0F9B24.sh (in target 'SSHMonApp' from project 'SSHMon')
+    /bin/sh -c /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeDerivedData/Build/Intermediates.noindex/SSHMon.build/Debug/SSHMonApp.build/Script-4B91D0F7A63E2C815D0F9B24.sh
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testClosingAndReopeningSettingsTracksMeshVisibility]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testClosingAndReopeningSettingsTracksMeshVisibility]' passed (0.592 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonLogCreationPermissionsRotationAndSymlinkProtection]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonLogCreationPermissionsRotationAndSymlinkProtection]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonStderrWritesOver64KBWithoutPipeDeadlockAndReadsFailureDiagnosticFromOffset]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonStderrWritesOver64KBWithoutPipeDeadlockAndReadsFailureDiagnosticFromOffset]' passed (1.062 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testMainMenuShortcutsAndSmartWorkspaceRouting]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testMainMenuShortcutsAndSmartWorkspaceRouting]' passed (0.222 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testNotificationUserInfoParsesUUIDAndAppModelBringsTargetHostFront]' started.
+	4   SSHMonApp                           0x0000000102794088 $s9SSHMonApp0B5ModelC31handleHostNotificationSelectionyy10Foundation4UUIDVF + 1324
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testNotificationUserInfoParsesUUIDAndAppModelBringsTargetHostFront]' passed (0.433 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testWorkspaceColumnWidthsAndMonitorCollapsePersistAcrossTabSwitchesAndUserDefaultsReload]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testWorkspaceColumnWidthsAndMonitorCollapsePersistAcrossTabSwitchesAndUserDefaultsReload]' passed (1.024 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 3.339 (3.341) seconds
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testConfigImportsNewServerAndJumpIntoInjectedStorage]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testConfigImportsNewServerAndJumpIntoInjectedStorage]' passed (0.335 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testForgetJumpCredentialsRetiresDependentGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testForgetJumpCredentialsRetiresDependentGrant]' passed (0.322 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpEd25519ReplacementRetiresDependentGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpEd25519ReplacementRetiresDependentGrant]' passed (0.318 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpPassphraseRetiresDependentGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpPassphraseRetiresDependentGrant]' passed (0.308 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpPasswordRetiresDependentGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpPasswordRetiresDependentGrant]' passed (0.303 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpSecureEnclaveReplacementRetiresDependentGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpSecureEnclaveReplacementRetiresDependentGrant]' passed (0.302 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileEd25519ReplacementRetiresGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileEd25519ReplacementRetiresGrant]' passed (0.304 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileKeyFileImportRetiresGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileKeyFileImportRetiresGrant]' passed (0.297 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileSecureEnclaveReplacementRetiresGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileSecureEnclaveReplacementRetiresGrant]' passed (0.296 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerEd25519ReplacementRetiresGrant]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:77: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerEd25519ReplacementRetiresGrant] : XCTAssertEqual failed: ("[]") is not equal to ("["cb4efa95-9e99-4c9f-b5c9-9a020db99ed0"]")
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:78: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerEd25519ReplacementRetiresGrant] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:81: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerEd25519ReplacementRetiresGrant] : XCTAssertNotEqual failed: ("cb4efa95-9e99-4c9f-b5c9-9a020db99ed0") is equal to ("cb4efa95-9e99-4c9f-b5c9-9a020db99ed0")
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:89: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerEd25519ReplacementRetiresGrant] : XCTAssertNotEqual failed: ("Optional("af0d175d-773d-41a2-8d91-660730a88bf1")") is equal to ("Optional("af0d175d-773d-41a2-8d91-660730a88bf1")")
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:93: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerEd25519ReplacementRetiresGrant] : failed - Retired source borrowed a grant
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:97: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerEd25519ReplacementRetiresGrant] : XCTAssertEqual failed: ("3") is not equal to ("2")
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerEd25519ReplacementRetiresGrant]' failed (0.431 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerSecureEnclaveReplacementRetiresGrant]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:77: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerSecureEnclaveReplacementRetiresGrant] : XCTAssertEqual failed: ("[]") is not equal to ("["38240533-ad32-458b-a2ff-911654bce5a2"]")
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:78: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerSecureEnclaveReplacementRetiresGrant] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:81: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerSecureEnclaveReplacementRetiresGrant] : XCTAssertNotEqual failed: ("38240533-ad32-458b-a2ff-911654bce5a2") is equal to ("38240533-ad32-458b-a2ff-911654bce5a2")
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:89: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerSecureEnclaveReplacementRetiresGrant] : XCTAssertNotEqual failed: ("Optional("ebc2cbc5-6497-4e3b-b9de-3d2a341236d1")") is equal to ("Optional("ebc2cbc5-6497-4e3b-b9de-3d2a341236d1")")
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:93: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerSecureEnclaveReplacementRetiresGrant] : failed - Retired source borrowed a grant
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:97: error: -[SSHMonAppTests.P209MacMaterialWriteTests testServerSecureEnclaveReplacementRetiresGrant] : XCTAssertEqual failed: ("3") is not equal to ("2")
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerSecureEnclaveReplacementRetiresGrant]' failed (0.298 seconds).
+	 Executed 11 tests, with 12 failures (0 unexpected) in 3.514 (3.516) seconds
+	 Executed 17 tests, with 12 failures (0 unexpected) in 6.852 (6.857) seconds
+	 Executed 17 tests, with 12 failures (0 unexpected) in 6.852 (6.858) seconds
+** TEST FAILED **

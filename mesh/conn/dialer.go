@@ -159,8 +159,8 @@ func (d *NetDialer) DialOpenSSH(ctx context.Context, p RoutePlan) (net.Conn, Rou
 	return d.dialPlanStep(ctx, p.Target, step)
 }
 
-func (d *NetDialer) dialPlanStep(ctx context.Context, target Target, step RouteStep) (net.Conn, RouteInfo, error) {
-	req := target.ToConnectionRequest(step)
+func (d *NetDialer) dialPlanStep(ctx context.Context, target ConnectionTarget, step RouteStep) (net.Conn, RouteInfo, error) {
+	req := BuildReconnectRequest(RoutePlan{Target: target}, step)
 	c, info, err := d.DialHop(ctx, firstHopAddr(target), sshcore.TransportHint{
 		BypassTUN:   step.BypassTUN,
 		PeerNodeID:  req.PeerNodeID,
@@ -208,7 +208,7 @@ func (d *NetDialer) withTimeout(ctx context.Context) (context.Context, context.C
 
 // firstHopAddr returns host:port of the first network hop: the outermost jump
 // host when there is a chain, else the target itself.
-func firstHopAddr(t Target) string {
+func firstHopAddr(t ConnectionTarget) string {
 	if len(t.JumpChain) > 0 {
 		j := t.JumpChain[0]
 		return net.JoinHostPort(stripIPv6Brackets(strings.TrimSpace(j.Host)), strconv.Itoa(normalizePort(j.Port)))

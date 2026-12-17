@@ -17,7 +17,10 @@ public struct AirTTYPromptPresenter: Sendable {
         public let prompt: AirTTYPrompt
         public let source: Source?
         public let owner: UUID?
-        public let target: AirTTYTarget?
+        public let target: AirTTYConnectionTarget?
+        /// K9-8: the issuing operation's immutable snapshot (see `AirTTYPromptRequest.snapshot`).
+        public let snapshot: AirTTYAuthSnapshot?
+        public let confirmation: AirTTYAuthorizationConfirmation?
 
         public var credentialRef: AirTTYCredentialRef? {
             guard let hop = prompt.jumpHop else { return target?.credentialRef }
@@ -71,13 +74,14 @@ public struct AirTTYPromptPresenter: Sendable {
         orderedPromptIDs.append(contentsOf: state.prompts.keys.filter { !existing.contains($0) }.sorted())
         let arrival = orderedPromptIDs.compactMap { key -> Item? in
             guard let prompt = state.prompts[key] else { return nil }
-            let request = state.promptRequests[prompt.sessionID]
+            let request = state.directedRequests[prompt.id] ?? state.promptRequests[prompt.sessionID]
             return Item(
                 id: .init(epoch: epoch, promptID: prompt.id),
                 prompt: prompt,
                 source: request?.context.source,
                 owner: request?.context.owner,
-                target: request?.target
+                target: request?.target,
+                snapshot: request?.snapshot, confirmation: request?.context.confirmation
             )
         }
         items = arrival.filter { $0.source == .foreground } + arrival.filter { $0.source != .foreground }
@@ -154,7 +158,8 @@ public extension AirTTYPromptPresenter {
     }
 
     /// Checks only the session and daemon epoch that issued the answered password challenge.
-    static func passwordConfirmation(for item: Item, in state: ConnectionEventState) -> PasswordConfirmation {
+    static func passwordConfirmation(for item: Item, in state: ConnectionEventState,
+                                     outcome: AirTTYAuthResult.Endpoint? = nil) -> PasswordConfirmation {
         guard case .up(let epoch) = state.link else { return .waiting }
         guard epoch == item.id.epoch else { return .discard }
         let prompt = item.prompt
@@ -163,17 +168,15 @@ public extension AirTTYPromptPresenter {
                 $0.jumpHop == prompt.jumpHop && $0.kind == .password
         }
         if replaced { return .discard }
-        if state.prompts[prompt.id] != nil,
-           state.sessions[prompt.sessionID]?.state.phase == .connected { return .waiting }
-        return passwordConfirmation(in: state.sessions[prompt.sessionID]?.state)
-    }
-
-    /// For a form-supplied password the stream is already scoped to its authenticated handle.
-    static func passwordConfirmation(in state: AirTTYSessionState?) -> PasswordConfirmation {
-        switch state?.phase {
-        case .connected: return .confirmed
+        switch state.sessions[prompt.sessionID]?.state.phase {
         case .failed, .closed: return .discard
-        default: return .waiting
+        default: break
         }
+        guard let outcome else { return .waiting }
+        guard let snapshot = item.snapshot, let target = item.target, snapshot.binding.matchesTarget(target),
+              outcome.promptID == prompt.id, outcome.index == (prompt.jumpHop ?? snapshot.binding.jumpHops.count)
+        else { return .discard }
+        if let index = prompt.jumpHop, !snapshot.binding.jumpHops.indices.contains(index) { return .discard }
+        return outcome.passwordAccepted ? .confirmed : .discard
     }
 }

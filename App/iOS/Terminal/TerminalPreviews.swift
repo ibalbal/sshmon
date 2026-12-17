@@ -28,7 +28,7 @@ private enum TerminalPreviewFixtures {
                 username: "deploy", authentication: .password, privateKeyPath: "",
                 usesSSHConfig: false, connectionTimeoutSeconds: 20
             )
-            try? m.fleetStore.upsertServer(srv, password: nil, privateKeyPEM: "", passphrase: "")
+            try? m.fleetStore.upsertServer(srv, basis: .unsaved, password: nil, privateKeyPEM: "", passphrase: "")
         }
         if hasSessions {
             let s1 = MobileTerminalSessionController.makePreviewSession(title: "prod-01", phase: .connected, cols: 120, rows: 40, sampleOutput: sampleANSI)

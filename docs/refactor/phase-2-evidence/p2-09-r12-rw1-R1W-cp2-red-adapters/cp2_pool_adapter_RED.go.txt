@@ -1,0 +1,23 @@
+package sshcore
+
+import "context"
+
+// P2-09 rework 1 · checkpoint 2 pool adapter (RED: pre-checkpoint-2 tree).
+// Borrow there takes a bare identity; nothing can revoke a pool lease.
+
+func cp2Authority(pc *PooledClient) any { return pc.Identity() }
+
+func cp2Borrow(ctx context.Context, pool *Pool, auth any, _ ConnectionRequest) (*PooledClient, error) {
+	return pool.Borrow(ctx, auth.(AuthIdentity))
+}
+
+func cp2Revoke(any) {}
+
+func cp2Recover(ctx context.Context, pool *Pool, pc *PooledClient, req ConnectionRequest, opts DialOptions) (*PooledClient, error) {
+	return pool.Recover(ctx, pc.Identity(), req, opts)
+}
+
+func cp2WithTransitProbe(opts DialOptions, _ *Pool, probe func()) DialOptions {
+	opts.AuthorizeTransit = func(AuthIdentity) bool { probe(); return true }
+	return opts
+}

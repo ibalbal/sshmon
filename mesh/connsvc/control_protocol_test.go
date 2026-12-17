@@ -10,6 +10,27 @@ import (
 	"sshmon/mesh/proto"
 )
 
+func TestHelloRequiresExplicitClientKind(t *testing.T) {
+	svc := newHTTPContractService(t, Hooks{})
+	for _, instance := range []string{"", "caller"} {
+		for _, kind := range []string{"", " ", "/1", "unknown", "app,cli"} {
+			req := httptest.NewRequest(http.MethodGet, "/v1/conn/hello", nil)
+			req.Header.Set(proto.ControlProtocolHeader, proto.ControlProtocolVersion)
+			if instance != "" {
+				req.Header.Set(proto.ControlInstanceHeader, instance)
+			}
+			if kind != "" {
+				req.Header.Set(proto.ControlClientHeader, kind)
+			}
+			res := httptest.NewRecorder()
+			svc.Handler().ServeHTTP(res, req)
+			if res.Code != http.StatusBadRequest || decodeHTTPContract[conn.APIError](t, res.Body.Bytes()).Code != conn.ErrCodeInvalidRequest {
+				t.Errorf("instance %q client %q: got %d, want invalidRequest", instance, kind, res.Code)
+			}
+		}
+	}
+}
+
 func TestControlProtocolHello(t *testing.T) {
 	svc := newHTTPContractService(t, Hooks{ClientVersion: "fixture", AgentCapabilities: func() []string { return []string{"pty.hosted", "test.agent"} }})
 	for _, tc := range []struct {
@@ -18,15 +39,15 @@ func TestControlProtocolHello(t *testing.T) {
 		status           int
 		target, required string
 	}{
-		{"absent", nil, 412, "app", "1.0"},
+		{"absent", nil, 412, "app", "2.0"},
 		{"empty", []string{""}, 400, "", ""},
 		{"bad", []string{"1.X"}, 400, "", ""},
-		{"multiple", []string{"1.0", "1.0"}, 400, "", ""},
-		{"old-client", []string{"0.9"}, 412, "app", "1.0"},
-		{"old-daemon", []string{"2.0"}, 412, "localNetd", "2.0"},
-		{"current", []string{"1.0"}, 200, "", ""},
-		{"patch", []string{"1.0.1"}, 200, "", ""},
-		{"degraded", []string{"1.2"}, 200, "", ""},
+		{"multiple", []string{"2.0", "2.0"}, 400, "", ""},
+		{"old-client", []string{"1.0"}, 412, "app", "2.0"},
+		{"old-daemon", []string{"3.0"}, 412, "localNetd", "3.0"},
+		{"current", []string{"2.0"}, 200, "", ""},
+		{"patch", []string{"2.0.1"}, 200, "", ""},
+		{"degraded", []string{"2.2"}, 200, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/v1/conn/hello", nil)

@@ -188,7 +188,8 @@ struct LocalServersSubpage: View {
             presenting: pendingDeleteServer
         ) { srv in
             Button("删除「\(srv.displayName)」及凭据", role: .destructive) {
-                model.deleteServer(id: srv.id)
+                do { try model.deleteServer(id: srv.id) }
+                catch { fleetStore.setPollError(error.localizedDescription) }
                 pendingDeleteServer = nil
             }
             Button("取消", role: .cancel) { pendingDeleteServer = nil }

@@ -132,6 +132,27 @@ final class AirTTYTerminalAttachmentTests: XCTestCase {
         await attachment.close()
     }
 
+    func testTerminatedManagedSessionDuringResumeEndsWithoutNewShell() async throws {
+        let service = FakeConnectionService()
+        await service.emitLink(.up(epoch: "same"))
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (old, _) = try await start(attachment, service, events: &events)
+        old.interruptTransport(unavailable)
+        await expect(.daemonRestarting, in: &events)
+
+        let terminated = try AirTTYConnectionJSON.makeDecoder().decode(
+            AirTTYConnError.self, from: wireFixture("p2/pty-resume.terminated.error.json")
+        )
+        XCTAssertTrue(terminated.endsPTYResume)
+        service.enqueueError(terminated, for: .openPTY)
+        await service.emitLink(.down)
+        await service.emitLink(.up(epoch: "same"))
+        await expect(.ended(exitCode: nil, error: nil), in: &events)
+        await expect(nil, in: &events)
+        XCTAssertEqual(service.openedPTYRequests.map { $0.resume?.ptySessionID }, [nil, old.ptySessionID])
+    }
+
     func testMissingManagedSessionDuringRunningResumeDiscardsInputAndOpensFreshShell() async throws {
         let service = FakeConnectionService()
         await service.emitLink(.up(epoch: "before"))

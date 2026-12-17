@@ -1,0 +1,24 @@
+# P2-09 R12 rework1 R1-W checkpoint 2 — planner-red
+# worktree: /Users/y/data/ios/sshmon-wt/p2-09 (RED = pre-checkpoint-2 snapshot of mesh/ + the same test bodies + RED adapter)
+
+=== RUN   TestP209RW1PlannerIgnoresPrivateAndCertificateBodies
+=== RUN   TestP209RW1PlannerIgnoresPrivateAndCertificateBodies/private_key_body
+    p2_09_rw1_cp2_planner_test.go:49: plan read a private/certificate body: engine=openssh reasons=[fido2]
+=== RUN   TestP209RW1PlannerIgnoresPrivateAndCertificateBodies/identity_file_body
+    p2_09_rw1_cp2_planner_test.go:49: plan read a private/certificate body: engine=openssh reasons=[fido2]
+=== RUN   TestP209RW1PlannerIgnoresPrivateAndCertificateBodies/certificate_body_only
+    p2_09_rw1_cp2_planner_test.go:49: plan read a private/certificate body: engine=openssh reasons=[fido2]
+--- FAIL: TestP209RW1PlannerIgnoresPrivateAndCertificateBodies (0.00s)
+    --- FAIL: TestP209RW1PlannerIgnoresPrivateAndCertificateBodies/private_key_body (0.00s)
+    --- FAIL: TestP209RW1PlannerIgnoresPrivateAndCertificateBodies/identity_file_body (0.00s)
+    --- FAIL: TestP209RW1PlannerIgnoresPrivateAndCertificateBodies/certificate_body_only (0.00s)
+=== RUN   TestP209RW1PlannerUsesPublicHalfForFIDO2
+=== RUN   TestP209RW1PlannerUsesPublicHalfForFIDO2/private_key_sidecar
+=== RUN   TestP209RW1PlannerUsesPublicHalfForFIDO2/certificate_sidecar
+    p2_09_rw1_cp2_planner_test.go:72: engine=sshcore reasons=[], want openssh/fido2
+--- FAIL: TestP209RW1PlannerUsesPublicHalfForFIDO2 (0.00s)
+    --- PASS: TestP209RW1PlannerUsesPublicHalfForFIDO2/private_key_sidecar (0.00s)
+    --- FAIL: TestP209RW1PlannerUsesPublicHalfForFIDO2/certificate_sidecar (0.00s)
+FAIL
+FAIL	sshmon/mesh/conn	0.288s
+FAIL

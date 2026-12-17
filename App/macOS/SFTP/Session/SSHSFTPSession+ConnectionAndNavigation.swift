@@ -102,16 +102,11 @@ extension SSHSFTPSession {
                         code: .daemonUnavailable, message: "连接服务不可用。", stage: .channel
                     )
                 }
-                let configuration = self.server.sshConfiguration(
-                    useSavedCredentials: self.useSavedCredentials(),
-                    jumpHost: self.jumpHost
-                )
-                let target = try configuration.connectionTarget(
-                    local: self.server.id == WorkbenchNodeItem.localMacNodeID,
-                    peerNodeID: self.isPeerDirect ? self.server.peerNodeID : nil
-                )
+                let (target, source) = try self.connectionParameters.get()
                 let context = AirTTYConnectionRequestContext(source: .foreground, owner: self.id)
-                let handle = try await service.openSFTP(target, requestContext: context)
+                let handle = try await service.openSFTP(
+                    target, credentialSource: source, requestContext: context
+                )
                 let connectedClient = SFTPStreamClient(handle: handle)
                 do {
                     try Task.checkCancellation()

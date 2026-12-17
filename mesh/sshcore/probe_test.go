@@ -36,7 +36,6 @@ func TestJumpProbeSplitsJumpAuthAndJumpForwardStages(t *testing.T) {
 		Port:           tPort,
 		Username:       "ubuntu",
 		AuthMethod:     "password",
-		Password:       "target-secret",
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 5,
 		Jump: &JumpConfig{
@@ -44,9 +43,8 @@ func TestJumpProbeSplitsJumpAuthAndJumpForwardStages(t *testing.T) {
 			Port:       59999,
 			Username:   "relay",
 			AuthMethod: "password",
-			Password:   "jump-secret",
 		},
-	}, opts)
+	}, fixtureCredentials(opts, fixturePassword("jump-secret"), fixturePassword("target-secret")))
 	if unreachableJump.OK || unreachableJump.FailedStage != "tcp" {
 		t.Fatalf("expected failedStage=tcp when jump TCP fails, got ok=%v stage=%q stages=%+v", unreachableJump.OK, unreachableJump.FailedStage, unreachableJump.Stages)
 	}
@@ -58,7 +56,6 @@ func TestJumpProbeSplitsJumpAuthAndJumpForwardStages(t *testing.T) {
 		Port:           tPort,
 		Username:       "ubuntu",
 		AuthMethod:     "password",
-		Password:       "target-secret",
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 5,
 		Jump: &JumpConfig{
@@ -66,9 +63,8 @@ func TestJumpProbeSplitsJumpAuthAndJumpForwardStages(t *testing.T) {
 			Port:       jPort,
 			Username:   "relay",
 			AuthMethod: "password",
-			Password:   "wrong-jump-password",
 		},
-	}, opts)
+	}, fixtureCredentials(opts, fixturePassword("wrong-jump-password"), fixturePassword("target-secret")))
 	if wrongJumpAuth.OK || wrongJumpAuth.FailedStage != "jumpAuth" {
 		t.Fatalf("expected failedStage=jumpAuth when jump password fails, got ok=%v stage=%q err=%q stages=%+v", wrongJumpAuth.OK, wrongJumpAuth.FailedStage, wrongJumpAuth.Error, wrongJumpAuth.Stages)
 	}
@@ -83,7 +79,6 @@ func TestJumpProbeSplitsJumpAuthAndJumpForwardStages(t *testing.T) {
 		Port:           59998,
 		Username:       "ubuntu",
 		AuthMethod:     "password",
-		Password:       "target-secret",
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 5,
 		Jump: &JumpConfig{
@@ -91,9 +86,8 @@ func TestJumpProbeSplitsJumpAuthAndJumpForwardStages(t *testing.T) {
 			Port:       jPort,
 			Username:   "relay",
 			AuthMethod: "password",
-			Password:   "jump-secret",
 		},
-	}, opts)
+	}, fixtureCredentials(opts, fixturePassword("jump-secret"), fixturePassword("target-secret")))
 	if unreachableInner.OK || unreachableInner.FailedStage != "jumpForward" {
 		t.Fatalf("expected failedStage=jumpForward when inner dial fails, got ok=%v stage=%q err=%q stages=%+v", unreachableInner.OK, unreachableInner.FailedStage, unreachableInner.Error, unreachableInner.Stages)
 	}
@@ -111,7 +105,6 @@ func TestJumpProbeSplitsJumpAuthAndJumpForwardStages(t *testing.T) {
 		Port:           tPort,
 		Username:       "ubuntu",
 		AuthMethod:     "password",
-		Password:       "target-secret",
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 10,
 		Jump: &JumpConfig{
@@ -119,9 +112,8 @@ func TestJumpProbeSplitsJumpAuthAndJumpForwardStages(t *testing.T) {
 			Port:       jPort,
 			Username:   "relay",
 			AuthMethod: "password",
-			Password:   "jump-secret",
 		},
-	}, opts)
+	}, fixtureCredentials(opts, fixturePassword("jump-secret"), fixturePassword("target-secret")))
 	if !fullOK.OK || !fullOK.Authenticated {
 		t.Fatalf("expected full jump probe OK, got stage=%q err=%q stages=%+v", fullOK.FailedStage, fullOK.Error, fullOK.Stages)
 	}

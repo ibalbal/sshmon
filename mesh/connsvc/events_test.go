@@ -18,6 +18,7 @@ import (
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/proto"
+	"sshmon/mesh/sshcore"
 )
 
 func TestSSEContract(t *testing.T) {
@@ -26,22 +27,6 @@ func TestSSEContract(t *testing.T) {
 	}
 	svc, server := newEventTestServer(t)
 	stream := openEventTestStream(t, server)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	expectEvent(t, stream, conn.SSEEventPrompt, "events.prompt.json", func(p conn.Prompt) {
-		go svc.prompts.Ask(ctx, p)
-	})
-	expectEvent(t, stream, conn.SSEEventPromptClosed, "events.promptClosed.json", func(ev conn.PromptClosedEvent) {
-		if err := svc.prompts.Respond(ev.PromptID, conn.PromptAnswer{Accepted: true}); err != nil {
-			t.Fatal(err)
-		}
-	})
-	for _, fixture := range []string{"events.prompt.challenge.json", "events.prompt.hostKeyChanged.json"} {
-		expectEvent(t, stream, conn.SSEEventPrompt, fixture, func(p conn.Prompt) {
-			go svc.prompts.Ask(ctx, p)
-		})
-	}
 	expectEvent(t, stream, conn.SSEEventRoute, "events.route.json", func(ev conn.RouteEvent) {
 		svc.lifecycle.PublishRoute(ev.SessionID, ev.Route)
 	})
@@ -130,20 +115,14 @@ func TestSSESameEpochResponseHeaderWithoutReplay(t *testing.T) {
 func TestSSEExpiredLastEventIDReplaysSnapshot(t *testing.T) {
 	svc, server := newEventTestServer(t)
 	initial := openEventTestStream(t, server)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	var stale conn.Prompt
 	decodeEvent(t, eventGolden(t, "events.prompt.json"), &stale)
-	go svc.prompts.Ask(ctx, stale)
-	assertSSEGolden(t, initial.next(t), conn.SSEEventPrompt, "events.prompt.json", new(conn.Prompt))
+
 	svc.lifecycle.PublishState(conn.StateEvent{SessionID: stale.SessionID, State: conn.SessionStateConnecting})
 	initial.next(t)
 	oldID := initial.cursor
 	initial.close()
-	if err := svc.prompts.Respond(stale.PromptID, conn.PromptAnswer{Accepted: true}); err != nil {
-		t.Fatal(err)
-	}
 	svc.lifecycle.CloseSession(stale.SessionID, nil)
 
 	var currentPrompt conn.Prompt
@@ -153,18 +132,13 @@ func TestSSEExpiredLastEventIDReplaysSnapshot(t *testing.T) {
 	decodeEvent(t, eventGolden(t, "events.route.json"), &route)
 	route.SessionID = currentPrompt.SessionID
 	svc.lifecycle.PublishRoute(route.SessionID, route.Route)
-	promptEvents := openEventTestStream(t, server)
-	go svc.prompts.Ask(ctx, currentPrompt)
-	if ev := promptEvents.next(t); ev.kind != conn.SSEEventPrompt {
-		t.Fatalf("expected new pending prompt, got %q", ev.kind)
-	}
-	promptEvents.close()
+	prepareHTTPPrompt(t, svc, currentPrompt)
 	for i := 0; i < conn.SSEReplayCapacity; i++ {
 		svc.lifecycle.PublishState(conn.StateEvent{SessionID: route.SessionID, State: conn.SessionStateConnected})
 	}
 	snapshot := openEventStreamWithCursor(t, server, oldID)
 	prompts, sessions := readTestSnapshot(t, snapshot)
-	if len(prompts) != 1 || !reflect.DeepEqual(prompts[currentPrompt.PromptID], currentPrompt) ||
+	if len(prompts) != 0 ||
 		len(sessions) != 1 || !reflect.DeepEqual(sessions[route.SessionID].route, route.Route) ||
 		sessions[route.SessionID].state != conn.SessionStateConnected {
 		t.Fatalf("replacement retained stale or omitted current state: prompts=%+v sessions=%+v", prompts, sessions)
@@ -294,10 +268,8 @@ func TestSSEServiceCloseEndsActiveStream(t *testing.T) {
 }
 
 func TestEventHubDisconnectsSlowSubscriberWithoutBlockingPublisher(t *testing.T) {
-	broker := conn.NewPromptBroker()
 	lifecycle := conn.NewLifecycle(conn.LifecycleConfig{})
-	hub := newEventHub(broker, lifecycle)
-	defer broker.Close()
+	hub := newEventHub(lifecycle)
 	defer lifecycle.Close()
 	defer hub.Close()
 
@@ -350,6 +322,7 @@ func newEventTestServer(t *testing.T) (*Service, *httptest.Server) {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
+	declareTestInstance(t, svc, "primary")
 	server := httptest.NewServer(svc.Handler())
 	t.Cleanup(server.Close)
 	return svc, server
@@ -362,13 +335,17 @@ func openEventTestStream(t *testing.T, server *httptest.Server) *eventTestStream
 	return stream
 }
 
-func openEventStreamWithCursor(t *testing.T, server *httptest.Server, cursor eventCursor) *eventTestStream {
+func openEventStreamWithCursor(t *testing.T, server *httptest.Server, cursor eventCursor, provider ...string) *eventTestStream {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/conn/events", nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(provider) > 0 {
+		req.URL.RawQuery = "provider=1"
+		req.Header.Set("AirTTY-Instance", provider[0])
 	}
 	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	if cursor.epoch != "" {
@@ -396,6 +373,15 @@ func (s *eventTestStream) next(t *testing.T) serviceEvent {
 		line := s.scanner.Text()
 		if line == "" || strings.HasPrefix(line, ":") {
 			continue
+		}
+		if name, ok := strings.CutPrefix(line, "event: "); ok {
+			kind := conn.SSEEventType(name)
+			if kind != conn.SSEEventPrompt && kind != conn.SSEEventPromptClosed && kind != conn.SSEEventAuthResult {
+				t.Fatalf("missing id for %s", kind)
+			}
+			data := s.field(t, "data: ")
+			s.field(t, "")
+			return serviceEvent{kind: kind, data: []byte(data)}
 		}
 		rawID, ok := strings.CutPrefix(line, "id: ")
 		if !ok {
@@ -481,5 +467,129 @@ func decodeEvent(t *testing.T, data []byte, v any) {
 	}
 	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
 		t.Fatalf("unexpected data after SSE payload: %v", err)
+	}
+}
+
+func TestSSEProviderAccountAdvance(t *testing.T) {
+	svc, server := newEventTestServer(t)
+	public := openEventTestStream(t, server)
+	open := func() *eventTestStream {
+		stream := openEventStreamWithCursor(t, server, eventCursor{}, "primary")
+		readTestSnapshot(t, stream)
+		return stream
+	}
+	pull := func(stream *eventTestStream) (string, <-chan error) {
+		flight := testProviderFlight(t, svc)
+		done := make(chan error, 1)
+		go func() {
+			result, err := flight.Credential(t.Context(), sshcore.CredentialRequest{Need: sshcore.NeedPassword})
+			if err == nil && (result.Status != sshcore.CredentialAvailable || result.Password != "canary") {
+				t.Error("missing password")
+			}
+			done <- err
+		}()
+		ev := stream.next(t)
+		var p struct{ PromptID, Kind string }
+		if json.Unmarshal(ev.data, &p) != nil || p.Kind != "credential" || p.PromptID == "" {
+			t.Fatal("missing credential prompt")
+		}
+		return p.PromptID, done
+	}
+
+	oldKey := testProviderKey(t, svc)
+	first, replacement := open(), open()
+	_, cancelled := pull(replacement)
+	// Even a same-scope advance must retire both streams, including the
+	// superseded one. Cleanup can race a new registration for this instance.
+	cleanup := svc.AdvanceAccount(oldKey.Account)
+	current := open()
+	cleanup()
+	select {
+	case err := <-cancelled:
+		if err != sshcore.ErrPromptCancelled {
+			t.Fatalf("old credential: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("old prompt still pending after account advance")
+	}
+	for _, stream := range []*eventTestStream{first, replacement} {
+		for stream.scanner.Scan() {
+		}
+		if err := stream.scanner.Err(); err != nil {
+			t.Fatalf("expected server EOF: %v", err)
+		}
+	}
+	key := testProviderKey(t, svc)
+	if key.Generation <= oldKey.Generation || svc.prompts.HasProvider(oldKey) || !svc.prompts.HasProvider(key) {
+		t.Fatal("incorrect provider generation after account advance")
+	}
+	id, supplied := pull(current)
+	header := make(http.Header)
+	header.Set("AirTTY-Instance", key.Instance)
+	res := requestHTTPWithHeader(t, svc, http.MethodPost, "prompts/"+id, []byte(`{"result":"available","password":"canary"}`), header)
+	if res.Code != http.StatusNoContent {
+		t.Fatalf("new provider reply: %d", res.Code)
+	}
+	if err := <-supplied; err != nil {
+		t.Fatal(err)
+	}
+	svc.lifecycle.PublishState(conn.StateEvent{SessionID: "barrier", State: conn.SessionStateConnecting})
+	if ev := public.next(t); ev.kind != conn.SSEEventState {
+		t.Fatal("public stream was affected")
+	}
+}
+
+func TestSSEProviderIsolation(t *testing.T) {
+	svc, server := newEventTestServer(t)
+	declareTestInstance(t, svc, "other")
+	public := openEventTestStream(t, server)
+	primary := openEventStreamWithCursor(t, server, eventCursor{}, "primary")
+	other := openEventStreamWithCursor(t, server, eventCursor{}, "other")
+	readTestSnapshot(t, primary)
+	readTestSnapshot(t, other)
+	f := testProviderFlight(t, svc)
+	for _, name := range []string{"events.prompt", "events.prompt.challenge", "events.prompt.hostKeyChanged"} {
+		p := httpGolden[conn.Prompt](t, name)
+		go f.Ask(t.Context(), p)
+		ev := primary.next(t)
+		if ev.kind != conn.SSEEventPrompt {
+			t.Fatalf("expected prompt, got %s", ev.kind)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(ev.data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []string{"flightId", "attemptId", "requestIds"} {
+			if fields[k] == nil {
+				t.Fatalf("missing %s", k)
+			}
+			delete(fields, k)
+		}
+		data, _ := json.Marshal(fields)
+		if !reflect.DeepEqual(decodeHTTPContract[conn.Prompt](t, data), p) {
+			t.Fatal("prompt fields changed")
+		}
+		for _, tc := range []struct {
+			instance string
+			status   int
+		}{{"", 403}, {"other", 403}, {"primary", 204}, {"primary", 409}} {
+			header := make(http.Header)
+			if tc.instance != "" {
+				header.Set("AirTTY-Instance", tc.instance)
+			}
+			res := requestHTTPWithHeader(t, svc, http.MethodPost, "prompts/"+p.PromptID, []byte(`{"accepted":true}`), header)
+			if res.Code != tc.status {
+				t.Fatalf("provider %q: got %d want %d", tc.instance, res.Code, tc.status)
+			}
+		}
+		if ev := primary.next(t); ev.kind != conn.SSEEventPromptClosed {
+			t.Fatalf("missing directed close: %s", ev.kind)
+		}
+	}
+	svc.lifecycle.PublishState(conn.StateEvent{SessionID: "barrier", State: conn.SessionStateConnecting})
+	for _, s := range []*eventTestStream{primary, other, public} {
+		if ev := s.next(t); ev.kind != conn.SSEEventState || ev.id != 1 {
+			t.Fatalf("private event in public sequence: %+v", ev)
+		}
 	}
 }

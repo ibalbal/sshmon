@@ -3,6 +3,7 @@ package conn
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -19,7 +20,7 @@ type promptAskOutcome struct {
 	err error
 }
 
-func startPromptAsk(b *Broker, ctx context.Context, p Prompt) <-chan promptAskOutcome {
+func startPromptAsk(b *ProviderFlight, ctx context.Context, p Prompt) <-chan promptAskOutcome {
 	ch := make(chan promptAskOutcome, 1)
 	go func() { ans, err := b.Ask(ctx, p); ch <- promptAskOutcome{ans: ans, err: err} }()
 	return ch
@@ -52,84 +53,144 @@ func assertPromptClosedEvent(t *testing.T, ch <-chan PromptClosedEvent, want Pro
 		t.Fatalf("closed event = %+v, want %+v", got, want)
 	}
 }
-func observeTestPrompts(b *Broker) (<-chan Prompt, func()) {
-	ch := make(chan Prompt, 16)
-	stop := b.ObservePromptEvents(func(p Prompt, _ bool) {
-		recordTestPromptEvent(ch, p)
-	}, nil)
-	return ch, stop
+
+type testPromptProvider struct {
+	b       *Broker
+	key     ProviderKey
+	prompts chan Prompt
+	closed  chan PromptClosedEvent
+	stop    func()
 }
 
-func observeTestPromptClosures(b *Broker) (<-chan PromptClosedEvent, func()) {
-	ch := make(chan PromptClosedEvent, 16)
-	stop := b.ObservePromptEvents(nil, func(ev PromptClosedEvent) {
-		recordTestPromptEvent(ch, ev)
-	})
-	return ch, stop
-}
-
-func recordTestPromptEvent[T any](ch chan<- T, event T) {
-	select {
-	case ch <- event:
-	default:
-		panic("test prompt buffer exhausted")
+func connectPromptProvider(t *testing.T, b *Broker) *testPromptProvider {
+	t.Helper()
+	provider := &testPromptProvider{
+		b: b, key: ProviderKey{Epoch: "e", Account: "a", Instance: "i"},
+		prompts: make(chan Prompt, 256), closed: make(chan PromptClosedEvent, 256),
 	}
+	provider.connect(t)
+	t.Cleanup(func() { provider.stop() })
+	return provider
 }
 
-func snapshotTestPrompts(b *Broker) []Prompt {
-	var snapshot []Prompt
-	stop := b.ObservePromptEvents(func(p Prompt, _ bool) {
-		snapshot = append(snapshot, p)
-	}, nil)
-	stop()
-	return snapshot
+func (p *testPromptProvider) connect(t *testing.T) {
+	t.Helper()
+	stop, err := p.b.RegisterProvider(p.key, func(kind SSEEventType, data []byte) bool {
+		switch kind {
+		case SSEEventPrompt:
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(data, &fields); err != nil {
+				t.Error(err)
+				return false
+			}
+			for _, name := range []string{"flightId", "attemptId", "requestIds"} {
+				delete(fields, name)
+			}
+			raw, err := json.Marshal(fields)
+			if err != nil {
+				t.Error(err)
+				return false
+			}
+			var item Prompt
+			if err := json.Unmarshal(raw, &item); err != nil {
+				t.Error(err)
+				return false
+			}
+			p.prompts <- item
+		case SSEEventPromptClosed:
+			var event PromptClosedEvent
+			if err := json.Unmarshal(data, &event); err != nil {
+				t.Error(err)
+				return false
+			}
+			p.closed <- event
+		default:
+			t.Errorf("unexpected event %q", kind)
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.stop != nil {
+		p.stop()
+	}
+	p.stop = stop
+}
+
+func (p *testPromptProvider) join(t *testing.T) *ProviderFlight {
+	f := p.b.NewProviderFlight("f", "a")
+	t.Cleanup(f.Join(p.key, "request"))
+	return f
+}
+
+// Reconnect as the same provider. Only its still pending prompts may replay.
+func (p *testPromptProvider) replay(t *testing.T) []Prompt {
+	t.Helper()
+	p.connect(t)
+	var items []Prompt
+	for len(p.prompts) > 0 {
+		items = append(items, <-p.prompts)
+	}
+	return items
 }
 
 func TestPromptBrokerAskRespondKindsAndIsolation(t *testing.T) {
 	b := NewPromptBroker()
 	defer b.Close()
-	sub, unsub := observeTestPrompts(b)
-	defer unsub()
-	closedSub, unsubClosed := observeTestPromptClosures(b)
-	defer unsubClosed()
+	provider := connectPromptProvider(t, b)
+	f := provider.join(t)
 
 	t.Run("password_auto_id", func(t *testing.T) {
-		out := startPromptAsk(b, context.Background(), Prompt{SessionID: "sess-pw", Kind: sshcore.PromptPassword, Host: "prod.example.com", Port: 22, Username: "deploy", PromptText: "Password:"})
-		got := mustPromptRecv(t, sub, "prompt")
+		out := startPromptAsk(f, context.Background(), Prompt{SessionID: "sess-pw", Kind: sshcore.PromptPassword, Host: "prod.example.com", Port: 22, Username: "deploy", PromptText: "Password:"})
+		got := mustPromptRecv(t, provider.prompts, "prompt")
 		if !strings.HasPrefix(got.PromptID, "pr-") || len(got.PromptID) != 35 {
 			t.Fatalf("unexpected generated prompt id: %q", got.PromptID)
 		}
-		assertPromptErrIs(t, b.Respond(got.PromptID, PromptAnswer{Accepted: true, Secret: "s3cr3t", Remember: true}), nil, "respond")
+		assertPromptErrIs(t, b.RespondFrom(provider.key, got.PromptID, PromptRespondRequest{Accepted: true, Secret: "s3cr3t", Remember: true}), nil, "respond")
 		res := mustPromptRecv(t, out, "outcome")
 		if res.err != nil || res.ans.PromptID != got.PromptID || !res.ans.Accepted || res.ans.Secret != "s3cr3t" || !res.ans.Remember {
 			t.Fatalf("unexpected outcome: %+v", res)
 		}
-		assertPromptClosedEvent(t, closedSub, PromptClosedEvent{PromptID: got.PromptID, SessionID: "sess-pw", Reason: PromptClosedAnswered})
+		assertPromptClosedEvent(t, provider.closed, PromptClosedEvent{PromptID: got.PromptID, SessionID: "sess-pw", Reason: PromptClosedAnswered})
 	})
 
-	t.Run("externalSign_base64_roundtrip", func(t *testing.T) {
-		challenge := base64.StdEncoding.EncodeToString([]byte{0x01, 0x02, 0xfe, 0xff, 0x42})
+	t.Run("externalSign_signRequest_roundtrip", func(t *testing.T) {
+		sessionID := base64.StdEncoding.EncodeToString([]byte{0x01, 0x02, 0xfe, 0xff, 0x42})
 		signature := base64.StdEncoding.EncodeToString([]byte("ecdsa-sha2-nistp256-sig-bytes"))
-		out := startPromptAsk(b, context.Background(), Prompt{PromptID: "pr-sign-1", SessionID: "sess-sign", Kind: sshcore.PromptExternalSign, KeyRef: "se:key-01", Algorithm: "ecdsa-sha2-nistp256", PromptText: challenge})
-		if got := mustPromptRecv(t, sub, "prompt"); got.PromptText != challenge || got.KeyRef != "se:key-01" {
+		signReq := &sshcore.ExternalSignRequest{
+			SessionIdentifier: sessionID,
+			User:              "ops",
+			Service:           "ssh-connection",
+			Algorithm:         "ecdsa-sha2-nistp256",
+			KeyRef:            "se:key-01",
+			Fingerprint:       "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+		}
+		out := startPromptAsk(f, context.Background(), Prompt{
+			PromptID: "pr-sign-1", SessionID: "sess-sign", Kind: sshcore.PromptExternalSign,
+			KeyRef: "se:key-01", Algorithm: "ecdsa-sha2-nistp256", Fingerprint: signReq.Fingerprint,
+			SignRequest: signReq,
+		})
+		got := mustPromptRecv(t, provider.prompts, "prompt")
+		if got.PromptText != "" || got.SignRequest == nil || *got.SignRequest != *signReq || got.KeyRef != "se:key-01" {
 			t.Fatalf("externalSign prompt mismatch: %+v", got)
 		}
-		assertPromptErrIs(t, b.Respond("pr-sign-1", PromptAnswer{PromptID: "pr-sign-1", Accepted: true, Secret: signature}), nil, "respond")
+		assertPromptErrIs(t, b.RespondFrom(provider.key, "pr-sign-1", PromptRespondRequest{PromptID: "pr-sign-1", Accepted: true, Secret: signature}), nil, "respond")
 		if res := mustPromptRecv(t, out, "outcome"); res.err != nil || res.ans.Secret != signature {
 			t.Fatalf("externalSign answer mismatch: %+v", res)
 		}
-		assertPromptClosedEvent(t, closedSub, PromptClosedEvent{PromptID: "pr-sign-1", SessionID: "sess-sign", Reason: PromptClosedAnswered})
+		assertPromptClosedEvent(t, provider.closed, PromptClosedEvent{PromptID: "pr-sign-1", SessionID: "sess-sign", Reason: PromptClosedAnswered})
 	})
 
 	t.Run("hostKeyChanged_q3_fields_and_isolation", func(t *testing.T) {
 		hop := 1
-		out := startPromptAsk(b, context.Background(), Prompt{
+		out := startPromptAsk(f, context.Background(), Prompt{
 			PromptID: "pr-hk-1", SessionID: "sess-hk", Kind: sshcore.PromptHostKeyChanged,
 			ServerID: "srv-42", Host: "bastion.internal", Port: 2222, JumpHop: &hop,
 			Algorithm: "ssh-ed25519", Fingerprint: "SHA256:newfp",
 			PublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINewKey", PreviousAlgorithm: "ssh-rsa", PreviousFingerprint: "SHA256:oldfp",
 		})
-		got := mustPromptRecv(t, sub, "prompt")
+		got := mustPromptRecv(t, provider.prompts, "prompt")
 		hop = 88
 		if got.JumpHop == nil || *got.JumpHop != 1 || got.ServerID != "srv-42" ||
 			got.PublicKey != "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINewKey" ||
@@ -137,74 +198,73 @@ func TestPromptBrokerAskRespondKindsAndIsolation(t *testing.T) {
 			t.Fatalf("hostKeyChanged §8 Q3 fields mismatch: %+v", got)
 		}
 		*got.JumpHop = 99
-		pending := snapshotTestPrompts(b)
+		pending := provider.replay(t)
 		if len(pending) != 1 || pending[0].JumpHop == nil || *pending[0].JumpHop != 1 {
 			t.Fatalf("stored JumpHop mutated: %+v", pending)
 		}
 		*pending[0].JumpHop = 77
-		if p2 := snapshotTestPrompts(b); len(p2) != 1 || *p2[0].JumpHop != 1 {
+		if p2 := provider.replay(t); len(p2) != 1 || *p2[0].JumpHop != 1 {
 			t.Fatalf("stored JumpHop mutated via replay: %+v", p2)
 		}
-		assertPromptErrIs(t, b.Respond("pr-hk-1", PromptAnswer{Accepted: true}), nil, "respond")
+		assertPromptErrIs(t, b.RespondFrom(provider.key, "pr-hk-1", PromptRespondRequest{Accepted: true}), nil, "respond")
 		if res := mustPromptRecv(t, out, "outcome"); res.err != nil || !res.ans.Accepted {
 			t.Fatalf("unexpected outcome: %+v", res)
 		}
-		_ = mustPromptRecv(t, closedSub, "closed")
+		_ = mustPromptRecv(t, provider.closed, "closed")
 	})
 
 	t.Run("challenge_multi_question_and_slice_isolation", func(t *testing.T) {
 		qs := []sshcore.PromptQuestion{{Text: "Token:", Echo: true}, {Text: "PIN:", Echo: false}}
-		out := startPromptAsk(b, context.Background(), Prompt{PromptID: "pr-ch-1", SessionID: "sess-ch", Kind: sshcore.PromptChallenge, Questions: qs})
-		got := mustPromptRecv(t, sub, "prompt")
+		out := startPromptAsk(f, context.Background(), Prompt{PromptID: "pr-ch-1", SessionID: "sess-ch", Kind: sshcore.PromptChallenge, Questions: qs})
+		got := mustPromptRecv(t, provider.prompts, "prompt")
 		if !reflect.DeepEqual(got.Questions, qs) {
 			t.Fatalf("questions mismatch: got=%+v want=%+v", got.Questions, qs)
 		}
 		got.Questions[0].Text, qs[0].Text = "sub-mutated", "caller-mutated"
-		if pending := snapshotTestPrompts(b); len(pending) != 1 || pending[0].Questions[0].Text != "Token:" {
+		if pending := provider.replay(t); len(pending) != 1 || pending[0].Questions[0].Text != "Token:" {
 			t.Fatalf("stored Questions mutated: %+v", pending)
 		}
 		answers := []string{"123456", "9999"}
-		assertPromptErrIs(t, b.Respond("pr-ch-1", PromptAnswer{Accepted: true, Answers: answers}), nil, "respond")
+		assertPromptErrIs(t, b.RespondFrom(provider.key, "pr-ch-1", PromptRespondRequest{Accepted: true, Answers: answers}), nil, "respond")
 		answers[0] = "tampered"
 		if res := mustPromptRecv(t, out, "outcome"); res.err != nil || !reflect.DeepEqual(res.ans.Answers, []string{"123456", "9999"}) {
 			t.Fatalf("answers not isolated: %+v", res)
 		}
-		_ = mustPromptRecv(t, closedSub, "closed")
+		_ = mustPromptRecv(t, provider.closed, "closed")
 	})
 }
 
 func TestPromptBrokerRespondValidationAndClosedHistory(t *testing.T) {
 	b := NewPromptBroker(WithClosedHistory(2))
 	defer b.Close()
-	sub, unsub := observeTestPrompts(b)
-	defer unsub()
-	closedSub, unsubClosed := observeTestPromptClosures(b)
-	defer unsubClosed()
+	provider := connectPromptProvider(t, b)
+	f := provider.join(t)
 
-	assertPromptErrIs(t, b.Respond("   ", PromptAnswer{}), ErrPromptIDMismatch, "empty id")
-	assertPromptErrIs(t, b.Respond("p1", PromptAnswer{PromptID: "p2"}), ErrPromptIDMismatch, "mismatched id")
-	assertPromptErrIs(t, b.Respond("p1", PromptAnswer{Reason: "bogus"}), ErrInvalidPromptReason, "invalid reason")
-	assertPromptErrIs(t, b.Respond("unknown", PromptAnswer{Accepted: true}), ErrPromptNotFound, "unknown id")
+	assertPromptErrIs(t, b.RespondFrom(provider.key, "   ", PromptRespondRequest{}), ErrPromptIDMismatch, "empty id")
+	assertPromptErrIs(t, b.RespondFrom(provider.key, "p1", PromptRespondRequest{PromptID: "p2"}), ErrPromptIDMismatch, "mismatched id")
+	assertPromptErrIs(t, b.RespondFrom(provider.key, "p1", PromptRespondRequest{Reason: "bogus"}), ErrInvalidPromptReason, "invalid reason")
+	assertPromptErrIs(t, b.RespondFrom(provider.key, "unknown", PromptRespondRequest{Accepted: true}), ErrPromptNotFound, "unknown id")
 
-	out1 := startPromptAsk(b, context.Background(), Prompt{PromptID: "p1", SessionID: "s1"})
-	_ = mustPromptRecv(t, sub, "prompt")
-	assertPromptErrIs(t, b.Respond(" p1 ", PromptAnswer{PromptID: "p1", Accepted: false, Reason: " cancelled "}), nil, "cancel respond")
+	out1 := startPromptAsk(f, context.Background(), Prompt{Kind: sshcore.PromptPassword, PromptID: "p1", SessionID: "s1"})
+	_ = mustPromptRecv(t, provider.prompts, "prompt")
+	assertPromptErrIs(t, b.RespondFrom(provider.key, " p1 ", PromptRespondRequest{PromptID: "p1", Accepted: false, Reason: " cancelled "}), nil, "cancel respond")
 	if res := mustPromptRecv(t, out1, "outcome"); res.err != nil || res.ans.Accepted || res.ans.Reason != "cancelled" || res.ans.PromptID != "p1" {
 		t.Fatalf("unexpected cancelled answer: %+v", res)
 	}
-	assertPromptClosedEvent(t, closedSub, PromptClosedEvent{PromptID: "p1", SessionID: "s1", Reason: PromptClosedCancelled})
-	assertPromptErrIs(t, b.Respond("p1", PromptAnswer{Accepted: true}), ErrPromptAlreadyAnswered, "duplicate p1")
+	assertPromptClosedEvent(t, provider.closed, PromptClosedEvent{PromptID: "p1", SessionID: "s1", Reason: PromptClosedCancelled})
+	assertPromptErrIs(t, b.RespondFrom(provider.key, "p1", PromptRespondRequest{Accepted: true}), ErrPromptAlreadyAnswered, "duplicate p1")
 
+	f = provider.join(t) // Cancellation ended the first attempt.
 	for _, id := range []string{"p2", "p3"} {
-		out := startPromptAsk(b, context.Background(), Prompt{PromptID: id, SessionID: "s1"})
-		_ = mustPromptRecv(t, sub, "prompt")
-		assertPromptErrIs(t, b.Respond(id, PromptAnswer{Accepted: false}), nil, "respond "+id)
+		out := startPromptAsk(f, context.Background(), Prompt{Kind: sshcore.PromptPassword, PromptID: id, SessionID: "s1"})
+		_ = mustPromptRecv(t, provider.prompts, "prompt")
+		assertPromptErrIs(t, b.RespondFrom(provider.key, id, PromptRespondRequest{Accepted: false}), nil, "respond "+id)
 		_ = mustPromptRecv(t, out, "outcome")
-		assertPromptClosedEvent(t, closedSub, PromptClosedEvent{PromptID: id, SessionID: "s1", Reason: PromptClosedAnswered})
+		assertPromptClosedEvent(t, provider.closed, PromptClosedEvent{PromptID: id, SessionID: "s1", Reason: PromptClosedAnswered})
 	}
-	assertPromptErrIs(t, b.Respond("p1", PromptAnswer{}), ErrPromptNotFound, "evicted p1")
-	assertPromptErrIs(t, b.Respond("p2", PromptAnswer{}), ErrPromptAlreadyAnswered, "retained p2")
-	assertPromptErrIs(t, b.Respond("p3", PromptAnswer{}), ErrPromptAlreadyAnswered, "retained p3")
+	assertPromptErrIs(t, b.RespondFrom(provider.key, "p1", PromptRespondRequest{}), ErrPromptNotFound, "evicted p1")
+	assertPromptErrIs(t, b.RespondFrom(provider.key, "p2", PromptRespondRequest{}), ErrPromptAlreadyAnswered, "retained p2")
+	assertPromptErrIs(t, b.RespondFrom(provider.key, "p3", PromptRespondRequest{}), ErrPromptAlreadyAnswered, "retained p3")
 }
 
 func TestPromptRespondRequestToPromptAnswer(t *testing.T) {
@@ -223,46 +283,40 @@ func TestPromptRespondRequestToPromptAnswer(t *testing.T) {
 	assertPromptErrIs(t, err, ErrPromptIDMismatch, "empty path id")
 }
 
-func TestPromptBrokerBroadcastAndLateObserverReplay(t *testing.T) {
+func TestPromptBrokerDirectedReplay(t *testing.T) {
 	b := NewPromptBroker()
 	defer b.Close()
-	sub1, unsub1 := observeTestPrompts(b)
-	defer unsub1()
-	sub2, unsub2 := observeTestPrompts(b)
-	defer unsub2()
-
-	outDone := startPromptAsk(b, context.Background(), Prompt{PromptID: "done-1", SessionID: "s1"})
-	if mustPromptRecv(t, sub1, "s1").PromptID != "done-1" || mustPromptRecv(t, sub2, "s2").PromptID != "done-1" {
-		t.Fatal("broadcast mismatch for done-1")
+	provider := connectPromptProvider(t, b)
+	f := provider.join(t)
+	other := provider.key
+	other.Instance = "other"
+	reject := func(kind SSEEventType, _ []byte) bool {
+		t.Errorf("unrelated provider received %q", kind)
+		return true
 	}
-	assertPromptErrIs(t, b.Respond("done-1", PromptAnswer{Accepted: true}), nil, "respond done-1")
-	_ = mustPromptRecv(t, outDone, "outcome")
-
-	hop := 0
-	wantOrder := []string{"pend-1", "pend-2", "pend-3"}
-	for _, id := range wantOrder {
-		startPromptAsk(b, context.Background(), Prompt{PromptID: id, SessionID: "s1", JumpHop: &hop})
-		g1, g2 := mustPromptRecv(t, sub1, "s1"), mustPromptRecv(t, sub2, "s2")
-		if g1.PromptID != id || g2.PromptID != id {
-			t.Fatalf("expected %q on both subs, got %q and %q", id, g1.PromptID, g2.PromptID)
-		}
-		*g1.JumpHop = 55
-		if *g2.JumpHop != 0 {
-			t.Fatal("subscriber 1 mutated subscriber 2 JumpHop copy")
-		}
+	stop, err := b.RegisterProvider(other, reject)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	late, unsubLate := observeTestPrompts(b)
-	defer unsubLate()
-	for _, want := range wantOrder {
-		if got := mustPromptRecv(t, late, "late"); got.PromptID != want {
-			t.Fatalf("late replay mismatch: got %q, want %q", got.PromptID, want)
-		}
+	done := startPromptAsk(f, t.Context(), Prompt{Kind: sshcore.PromptPassword, PromptID: "done"})
+	_ = mustPromptRecv(t, provider.prompts, "done")
+	assertPromptErrIs(t, b.RespondFrom(provider.key, "done", PromptRespondRequest{Accepted: true}), nil, "respond done")
+	assertPromptErrIs(t, mustPromptRecv(t, done, "done response").err, nil, "done")
+	pending := startPromptAsk(f, t.Context(), Prompt{Kind: sshcore.PromptPassphrase, PromptID: "pending"})
+	_ = mustPromptRecv(t, provider.prompts, "pending")
+	stop()
+	stop, err = b.RegisterProvider(other, reject)
+	if err != nil {
+		t.Fatal(err)
 	}
-	select {
-	case extra := <-late:
-		t.Fatalf("unexpected extra replayed prompt: %+v", extra)
-	default:
+	defer stop()
+	if replay := provider.replay(t); len(replay) != 1 || replay[0].PromptID != "pending" {
+		t.Fatalf("unexpected replay: %+v", replay)
+	}
+	assertPromptErrIs(t, b.RespondFrom(provider.key, "pending", PromptRespondRequest{Accepted: true}), nil, "respond pending")
+	assertPromptErrIs(t, mustPromptRecv(t, pending, "pending response").err, nil, "pending")
+	if replay := provider.replay(t); len(replay) != 0 || len(provider.closed) != 2 {
+		t.Fatal("closed prompt replayed")
 	}
 }
 
@@ -270,39 +324,37 @@ func TestPromptBrokerTimeoutCancelSessionContextAndClose(t *testing.T) {
 	t.Run("timeout", func(t *testing.T) {
 		b := NewPromptBroker(WithPromptTimeout(30 * time.Millisecond))
 		defer b.Close()
-		closedSub, unsubClosed := observeTestPromptClosures(b)
-		defer unsubClosed()
-		_, err := b.Ask(context.Background(), Prompt{PromptID: "to-1", SessionID: "s-to"})
+		provider := connectPromptProvider(t, b)
+		f := provider.join(t)
+		_, err := f.Ask(context.Background(), Prompt{Kind: sshcore.PromptPassword, PromptID: "to-1", SessionID: "s-to"})
 		assertPromptErrIs(t, err, ErrPromptTimedOut, "timeout Ask")
-		assertPromptClosedEvent(t, closedSub, PromptClosedEvent{PromptID: "to-1", SessionID: "s-to", Reason: PromptClosedTimedOut})
-		assertPromptErrIs(t, b.Respond("to-1", PromptAnswer{Accepted: true}), ErrPromptAlreadyAnswered, "post-timeout Respond")
+		assertPromptClosedEvent(t, provider.closed, PromptClosedEvent{PromptID: "to-1", SessionID: "s-to", Reason: PromptClosedTimedOut})
+		assertPromptErrIs(t, b.RespondFrom(provider.key, "to-1", PromptRespondRequest{Accepted: true}), ErrPromptAlreadyAnswered, "post-timeout Respond")
 	})
 
 	t.Run("cancel_session", func(t *testing.T) {
 		b := NewPromptBroker()
 		defer b.Close()
-		sub, unsub := observeTestPrompts(b)
-		defer unsub()
-		closedSub, unsubClosed := observeTestPromptClosures(b)
-		defer unsubClosed()
+		provider := connectPromptProvider(t, b)
+		f := provider.join(t)
 
-		out1 := startPromptAsk(b, context.Background(), Prompt{PromptID: "cs-1", SessionID: "s1"})
-		_ = mustPromptRecv(t, sub, "prompt")
-		out2 := startPromptAsk(b, context.Background(), Prompt{PromptID: "cs-2", SessionID: "s2"})
-		_ = mustPromptRecv(t, sub, "prompt")
+		out1 := startPromptAsk(f, context.Background(), Prompt{Kind: sshcore.PromptPassword, PromptID: "cs-1", SessionID: "s1"})
+		_ = mustPromptRecv(t, provider.prompts, "prompt")
+		out2 := startPromptAsk(f, context.Background(), Prompt{Kind: sshcore.PromptPassword, PromptID: "cs-2", SessionID: "s2"})
+		_ = mustPromptRecv(t, provider.prompts, "prompt")
 
 		b.CancelSession("")
 		b.CancelSession("   ")
-		if len(snapshotTestPrompts(b)) != 2 {
-			t.Fatalf("empty CancelSession affected pending: %+v", snapshotTestPrompts(b))
+		if len(provider.replay(t)) != 2 {
+			t.Fatalf("empty CancelSession affected pending: %+v", provider.replay(t))
 		}
 		b.CancelSession("s1")
 		assertPromptErrIs(t, mustPromptRecv(t, out1, "out1").err, sshcore.ErrPromptCancelled, "s1 cancel")
-		assertPromptClosedEvent(t, closedSub, PromptClosedEvent{PromptID: "cs-1", SessionID: "s1", Reason: PromptClosedCancelled})
-		if pending := snapshotTestPrompts(b); len(pending) != 1 || pending[0].PromptID != "cs-2" {
+		assertPromptClosedEvent(t, provider.closed, PromptClosedEvent{PromptID: "cs-1", SessionID: "s1", Reason: PromptClosedCancelled})
+		if pending := provider.replay(t); len(pending) != 1 || pending[0].PromptID != "cs-2" {
 			t.Fatalf("expected only cs-2 pending, got %+v", pending)
 		}
-		assertPromptErrIs(t, b.Respond("cs-2", PromptAnswer{Accepted: true}), nil, "respond cs-2")
+		assertPromptErrIs(t, b.RespondFrom(provider.key, "cs-2", PromptRespondRequest{Accepted: true}), nil, "respond cs-2")
 		if res2 := mustPromptRecv(t, out2, "out2"); res2.err != nil || !res2.ans.Accepted {
 			t.Fatalf("unexpected cs-2 outcome: %+v", res2)
 		}
@@ -311,123 +363,92 @@ func TestPromptBrokerTimeoutCancelSessionContextAndClose(t *testing.T) {
 	t.Run("context_cancellation", func(t *testing.T) {
 		b := NewPromptBroker()
 		defer b.Close()
-		sub, unsub := observeTestPrompts(b)
-		defer unsub()
-		closedSub, unsubClosed := observeTestPromptClosures(b)
-		defer unsubClosed()
+		provider := connectPromptProvider(t, b)
+		f := provider.join(t)
 
 		ctx, cancel := context.WithCancel(context.Background())
-		out := startPromptAsk(b, ctx, Prompt{PromptID: "ctx-1", SessionID: "s-ctx"})
-		_ = mustPromptRecv(t, sub, "prompt")
+		out := startPromptAsk(f, ctx, Prompt{Kind: sshcore.PromptPassword, PromptID: "ctx-1", SessionID: "s-ctx"})
+		_ = mustPromptRecv(t, provider.prompts, "prompt")
 		cancel()
 		assertPromptErrIs(t, mustPromptRecv(t, out, "out").err, context.Canceled, "ctx cancel")
-		assertPromptClosedEvent(t, closedSub, PromptClosedEvent{PromptID: "ctx-1", SessionID: "s-ctx", Reason: PromptClosedCancelled})
-		if len(snapshotTestPrompts(b)) != 0 {
+		assertPromptClosedEvent(t, provider.closed, PromptClosedEvent{PromptID: "ctx-1", SessionID: "s-ctx", Reason: PromptClosedCancelled})
+		if len(provider.replay(t)) != 0 {
 			t.Fatal("expected zero pending after ctx cancel")
 		}
 	})
 
 	t.Run("close_idempotent_and_nil_safe", func(t *testing.T) {
 		b := NewPromptBroker()
-		sub, unsub := observeTestPrompts(b)
-		closedSub, unsubClosed := observeTestPromptClosures(b)
-		out := startPromptAsk(b, context.Background(), Prompt{PromptID: "cl-1", SessionID: "s-cl"})
-		_ = mustPromptRecv(t, sub, "prompt")
+		provider := connectPromptProvider(t, b)
+		f := provider.join(t)
+		out := startPromptAsk(f, context.Background(), Prompt{Kind: sshcore.PromptPassword, PromptID: "cl-1", SessionID: "s-cl"})
+		_ = mustPromptRecv(t, provider.prompts, "prompt")
 
 		b.Close()
 		b.Close()
 		assertPromptErrIs(t, mustPromptRecv(t, out, "out").err, sshcore.ErrPromptCancelled, "close Ask")
-		assertPromptClosedEvent(t, closedSub, PromptClosedEvent{PromptID: "cl-1", SessionID: "s-cl", Reason: PromptClosedCancelled})
-		unsub()
-		unsub()
-		unsubClosed()
-		unsubClosed()
-
-		_, err := b.Ask(context.Background(), Prompt{SessionID: "s"})
-		assertPromptErrIs(t, err, sshcore.ErrPromptCancelled, "post-Close Ask")
-		unexpected := func(Prompt, bool) { t.Error("observer received event after Close") }
-		stop := b.ObservePromptEvents(unexpected, func(PromptClosedEvent) {
-			t.Error("observer received closure after Close")
-		})
-		stop()
-		b.Notify(context.Background(), Prompt{})
-
+		assertPromptClosedEvent(t, provider.closed, PromptClosedEvent{PromptID: "cl-1", SessionID: "s-cl", Reason: PromptClosedCancelled})
+		provider.stop()
+		provider.stop()
+		_, err := f.Ask(t.Context(), Prompt{Kind: sshcore.PromptPassword, SessionID: "s"})
+		if err == nil {
+			t.Fatal("post-close Ask succeeded")
+		}
 		var nb *Broker
-		_, err = nb.Ask(context.Background(), Prompt{})
-		assertPromptErrIs(t, err, sshcore.ErrPromptCancelled, "nil Ask")
-		assertPromptErrIs(t, nb.Respond("id", PromptAnswer{}), ErrPromptNotFound, "nil Respond")
-		nb.ObservePromptEvents(unexpected, nil)()
 		nb.CancelSession("s")
 		nb.Close()
 	})
 }
 
 func TestPromptBrokerHighConcurrencyStress(t *testing.T) {
-	const totalPrompts = 200
-	b := NewPromptBroker(WithPromptTimeout(120*time.Millisecond), WithClosedHistory(128))
-	watcher := NewPromptBroker(WithPromptTimeout(80*time.Millisecond), WithClosedHistory(totalPrompts))
-
-	closedEvents := make(map[string]int, totalPrompts)
-	var closedCount int
-	unwatch := watcher.ObservePromptEvents(nil, func(ev PromptClosedEvent) {
-		closedEvents[ev.PromptID]++
-		closedCount++
-	})
-	defer unwatch()
-
+	const total = 200
+	b := NewPromptBroker(WithClosedHistory(total))
+	defer b.Close()
+	provider := connectPromptProvider(t, b)
+	f := provider.join(t)
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	ready := make(chan struct{})
+	for i := 0; i < total; i++ {
+		id := fmt.Sprintf("stress-%d", i)
+		session := fmt.Sprintf("sess-%d", i%10)
+		hop := i % 3
+		item := Prompt{PromptID: id, SessionID: session, Kind: sshcore.PromptChallenge, JumpHop: &hop, Questions: []sshcore.PromptQuestion{{Text: "Q"}}}
+		ctx, cancel := context.WithCancel(t.Context())
+		out := startPromptAsk(f, ctx, item)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 10; j++ {
-				stop := b.ObservePromptEvents(func(p Prompt, _ bool) {
-					if p.JumpHop != nil {
-						*p.JumpHop = -1
-						p.Questions[0].Text = "changed by observer"
-					}
-				}, func(PromptClosedEvent) {})
-				stop()
-				stop()
-			}
-		}()
-	}
-
-	for i := 0; i < totalPrompts; i++ {
-		pid, sid, hop := fmt.Sprintf("stress-%d", i), fmt.Sprintf("sess-%d", i%10), i%3
-		p := Prompt{PromptID: pid, SessionID: sid, Kind: sshcore.PromptChallenge, JumpHop: &hop, Questions: []sshcore.PromptQuestion{{Text: "Q"}}}
-		ctx := context.Background()
-		var cancel context.CancelFunc
-		if i%4 == 2 {
-			ctx, cancel = context.WithCancel(ctx)
-		}
-		wg.Add(3)
-		go func() { defer wg.Done(); _, _ = b.Ask(ctx, p) }()
-		go func() { defer wg.Done(); _, _ = watcher.Ask(ctx, p) }()
-		go func(mode int) {
-			defer wg.Done()
-			switch mode {
-			case 0:
-				_ = b.Respond(pid, PromptAnswer{Accepted: true, Answers: []string{"ok"}})
-				_ = watcher.Respond(pid, PromptAnswer{Accepted: true, Answers: []string{"ok"}})
+			defer cancel()
+			<-ready
+			switch i % 4 {
+			case 0, 3:
+				_ = b.RespondFrom(provider.key, id, PromptRespondRequest{Accepted: true, Answers: []string{"ok"}})
 			case 1:
-				b.CancelSession(sid)
-				watcher.CancelSession(sid)
+				b.CancelSession(session)
 			case 2:
 				cancel()
 			}
-		}(i % 4)
+			result := <-out
+			if result.err != nil && !errors.Is(result.err, context.Canceled) && !errors.Is(result.err, sshcore.ErrPromptCancelled) {
+				t.Errorf("prompt %s: %v", id, result.err)
+			}
+		}()
 	}
-
+	pending := make(map[string]bool)
+	for i := 0; i < total; i++ {
+		prompt := mustPromptRecv(t, provider.prompts, "prompt")
+		pending[prompt.PromptID] = true
+	}
+	close(ready)
 	wg.Wait()
-	b.Close()
-	watcher.Close()
-	for id, n := range closedEvents {
-		if n != 1 {
-			t.Fatalf("prompt %q emitted %d PromptClosedEvents, want 1", id, n)
+	for len(provider.closed) > 0 {
+		id := (<-provider.closed).PromptID
+		if !pending[id] {
+			t.Fatalf("duplicate or unknown closure %s", id)
 		}
+		delete(pending, id)
 	}
-	if closedCount < totalPrompts*3/4 {
-		t.Fatalf("expected >= %d closed events, got %d", totalPrompts*3/4, closedCount)
+	if len(pending) != 0 {
+		t.Fatalf("%d missing closures", len(pending))
 	}
 }

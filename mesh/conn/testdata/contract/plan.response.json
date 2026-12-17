@@ -6,23 +6,25 @@
     "username": "example",
     "sshConfigAlias": "prod-app",
     "authMethod": "automatic",
-    "password": "example-password",
     "privateKeyPath": "/example/id_ed25519",
     "identityFiles": [
       "/example/id_ed25519"
     ],
-    "privateKeyPEM": "example-private-key-not-a-secret",
-    "passphrase": "example-passphrase",
     "certificatePath": "/example/id_ed25519-cert.pub",
-    "certificatePEM": "example-certificate",
     "identityAgent": "/example/agent.sock",
     "externalKeys": [
       {
         "keyRef": "example-hardware-key",
-        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
-        "certificate": "example-certificate"
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"
       }
     ],
+    "inlineIdentity": {
+      "kind": "privateKey",
+      "keyType": "ssh-ed25519",
+      "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
+      "hasCertificate": true,
+      "certificateFingerprint": "SHA256:GVOl36vdibt4iCp/DHr/WYKGBJCwSptJZcp31hzSlQw"
+    },
     "timeoutSeconds": 15,
     "bypassOverride": "inherit",
     "jumpChain": [

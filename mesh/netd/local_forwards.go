@@ -36,24 +36,20 @@ type managedLocalForward struct {
 	metaMu    sync.RWMutex
 	lastError string
 
-	connsMu sync.Mutex
-	conns   map[uint64]io.Closer
-	connSeq uint64
+	// Owned by manager.mu until removed from forwards. After removal stop
+	// has exclusive access and may close the sockets outside the lock.
+	draining bool
+	conns    map[uint64]io.Closer
+	connSeq  uint64
 }
 
 func (f *managedLocalForward) stop() {
 	f.cancel()
 	_ = f.ln.Close()
-	f.connsMu.Lock()
-	closers := make([]io.Closer, 0, len(f.conns))
-	for id, c := range f.conns {
-		closers = append(closers, c)
-		delete(f.conns, id)
-	}
-	f.connsMu.Unlock()
-	for _, c := range closers {
+	for _, c := range f.conns {
 		_ = c.Close()
 	}
+	f.conns = nil
 }
 
 func (f *managedLocalForward) status(d *Daemon) proto.LocalForwardStatus {
@@ -110,7 +106,7 @@ func (m *MeshForwardManager) notifyStatusChange(changed bool) {
 // updateForward reports changes only while this forward is still listed.
 func (m *MeshForwardManager) updateForward(f *managedLocalForward, update func() bool) {
 	m.mu.Lock()
-	changed := m.forwards[f.id] == f && update()
+	changed := m.forwards[f.id] == f && !f.draining && update()
 	m.mu.Unlock()
 	m.notifyStatusChange(changed)
 }
@@ -159,7 +155,7 @@ func (m *MeshForwardManager) List(peerNodeID string) []proto.LocalForwardStatus 
 	m.mu.Lock()
 	items := make([]*managedLocalForward, 0, len(m.forwards))
 	for _, f := range m.forwards {
-		if filterPeer == "" || f.peerNodeID == filterPeer {
+		if !f.draining && (filterPeer == "" || f.peerNodeID == filterPeer) {
 			items = append(items, f)
 		}
 	}
@@ -227,7 +223,7 @@ func (m *MeshForwardManager) start(ctx context.Context, peerNodeID string, remot
 	}
 	if standalone {
 		for _, existing := range m.forwards {
-			if existing.standalone && existing.peerNodeID == peerNodeID && existing.remotePort == remotePort && (localPort == 0 || existing.localPort == localPort) {
+			if !existing.draining && existing.standalone && existing.peerNodeID == peerNodeID && existing.remotePort == remotePort && (localPort == 0 || existing.localPort == localPort) {
 				return existing.status(m.daemon), nil
 			}
 		}
@@ -261,6 +257,33 @@ func (m *MeshForwardManager) start(ctx context.Context, peerNodeID string, remot
 	return fwd.status(m.daemon), nil
 }
 
+// Drain closes the listener synchronously so its port can be rebound. Keep
+// active streams reachable by explicit stop, peer revocation and logout.
+func (m *MeshForwardManager) Drain(id string) error {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	f := m.forwards[id]
+	if f == nil {
+		m.mu.Unlock()
+		return nil
+	}
+	changed := !f.draining
+	f.draining = true
+	empty := len(f.conns) == 0
+	if empty {
+		delete(m.forwards, id)
+	}
+	m.mu.Unlock()
+	_ = f.ln.Close()
+	if empty {
+		f.cancel()
+	}
+	m.notifyStatusChange(changed)
+	return nil
+}
+
 func (m *MeshForwardManager) Stop(id string, localPort int) error {
 	if m == nil {
 		return nil
@@ -277,7 +300,7 @@ func (m *MeshForwardManager) Stop(id string, localPort int) error {
 	}
 	if target == nil && localPort > 0 {
 		for fid, f := range m.forwards {
-			if f.localPort == localPort {
+			if !f.draining && f.localPort == localPort {
 				target = f
 				delete(m.forwards, fid)
 				break
@@ -298,7 +321,7 @@ func (m *MeshForwardManager) acceptLoop(fwd *managedLocalForward) {
 	for {
 		localConn, err := fwd.ln.AcceptTCP()
 		if err != nil {
-			if fwd.ctx.Err() != nil {
+			if errors.Is(err, net.ErrClosed) || fwd.ctx.Err() != nil {
 				return
 			}
 			continue
@@ -308,30 +331,37 @@ func (m *MeshForwardManager) acceptLoop(fwd *managedLocalForward) {
 }
 
 func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localConn *net.TCPConn) {
-	fwd.connsMu.Lock()
-	if fwd.ctx.Err() != nil {
-		fwd.connsMu.Unlock()
+	m.mu.Lock()
+	if m.forwards[fwd.id] != fwd || fwd.draining || fwd.ctx.Err() != nil {
+		m.mu.Unlock()
 		_ = localConn.Close()
 		return
 	}
 	fwd.connSeq++
 	cid := fwd.connSeq
 	fwd.conns[cid] = localConn
-	fwd.connsMu.Unlock()
-
-	m.updateForward(fwd, func() bool {
-		fwd.activeConns.Add(1)
-		return true
-	})
+	fwd.activeConns.Add(1)
+	m.mu.Unlock()
+	m.notifyStatusChange(true)
 	defer func() {
-		fwd.connsMu.Lock()
-		delete(fwd.conns, cid)
-		fwd.connsMu.Unlock()
 		_ = localConn.Close()
-		m.updateForward(fwd, func() bool {
-			fwd.activeConns.Add(-1)
-			return true
-		})
+		m.mu.Lock()
+		if m.forwards[fwd.id] != fwd {
+			m.mu.Unlock()
+			return
+		}
+		delete(fwd.conns, cid)
+		fwd.activeConns.Add(-1)
+		draining := fwd.draining
+		done := draining && len(fwd.conns) == 0
+		if done {
+			delete(m.forwards, fwd.id)
+		}
+		m.mu.Unlock()
+		if done {
+			fwd.cancel()
+		}
+		m.notifyStatusChange(!draining)
 	}()
 
 	qstream, _, err := m.daemon.OpenPeerStream(fwd.ctx, fwd.peerNodeID, proto.StreamOpenRequest{

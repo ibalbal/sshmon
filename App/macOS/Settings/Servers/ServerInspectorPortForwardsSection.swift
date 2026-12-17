@@ -2,6 +2,7 @@ import SwiftUI
 import SSHMonCore
 
 struct ServerInspectorPortForwardsSection: View {
+    @Environment(\.serverEditorBinding) private var editor
     var model: AppModel
     @Binding var draft: ServerDefinition
     let editingExisting: Bool
@@ -246,6 +247,8 @@ struct ServerInspectorPortForwardsSection: View {
                 SettingsTagPill(text: label, tint: MonitorColor.mint)
             case .reconnecting:
                 SettingsTagPill(text: "自愈重连中", tint: MonitorColor.copper)
+            case .authRequired:
+                SettingsTagPill(text: "需要认证", tint: MonitorColor.copper)
             case .error:
                 SettingsTagPill(text: "异常", tint: MonitorColor.coral)
             case .stopped:
@@ -296,6 +299,7 @@ struct ServerInspectorPortForwardsSection: View {
         Task {
             defer { isSyncing = false }
             do {
+                try editor?.validate(in: model.credentialBindingRegistry)
                 let statuses = try await model.syncPortForwards(for: targetDraft, source: .foreground)
                 let running = statuses.filter { $0.state == .active }.count
                 let failed = statuses.filter { $0.state == .error }.count

@@ -183,10 +183,11 @@ final class SettingsTokensAndSafeSaveTests: XCTestCase {
         model.save(server: readdressed, connect: false, reveal: true)
         try await waitUntilIdle(model)
 
-        XCTAssertNil(
-            model.terminalSessions.first(where: { $0.server.id == host.id }),
-            "Changing connection-defining host must discard stale terminal sessions"
-        )
+        let retained = try XCTUnwrap(model.existingTerminalSession(for: host.id))
+        XCTAssertEqual(retained.id, originalSessionID)
+        XCTAssertEqual(retained.server.host, host.host)
+        let next = try XCTUnwrap(model.createAdditionalTerminalSession(for: host.id))
+        XCTAssertEqual(next.server.host, readdressed.host)
         XCTAssertFalse(model.stripVisible)
         XCTAssertFalse(defaults.bool(forKey: "strip.visible.v1"))
 

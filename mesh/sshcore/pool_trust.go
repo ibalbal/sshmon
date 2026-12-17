@@ -14,17 +14,16 @@ func poolTrustAddress(req ConnectionRequest, opts DialOptions) (string, int) {
 // It matches the canonical address independently of aliases and credentials.
 func (p *Pool) DisconnectTrust(host string, port int) {
 	host = strings.Trim(host, "[]")
-	p.mu.Lock()
-	var retired []*poolEntry
-	for _, entry := range p.entries {
-		dialed := entry.dialed
-		if dialed != nil && dialed.trustPort == port && strings.EqualFold(strings.Trim(dialed.trustHost, "[]"), host) {
-			p.removeEntryLocked(entry)
-			retired = append(retired, entry)
+	matches := func(h string, n int) bool { return n == port && strings.EqualFold(strings.Trim(h, "[]"), host) }
+	p.invalidate(func(s *scopeEpoch) bool {
+		if matches(s.trustHost, s.trustPort) {
+			return true
 		}
-	}
-	p.mu.Unlock()
-	for _, entry := range retired {
-		entry.closeUnderlying()
-	}
+		for _, e := range s.decl.endpoints {
+			if matches(e.trust.Name, e.trust.Port) || matches(e.host, e.port) {
+				return true
+			}
+		}
+		return false
+	}, false)
 }

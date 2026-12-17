@@ -3,6 +3,7 @@ import SwiftUI
 import SSHMonCore
 
 struct ServerInspectorDiagnosticCard: View {
+    @Environment(\.serverEditorBinding) private var editor
     var model: AppModel
     let draft: ServerDefinition
     let password: String
@@ -217,7 +218,7 @@ struct ServerInspectorDiagnosticCard: View {
         let currentPassword = password.isEmpty ? nil : password
         probeTask = Task {
             do {
-                let result = try await model.testServerConnection(draft: targetDraft, password: currentPassword)
+                let result = try await model.testServerConnection(draft: targetDraft, password: currentPassword, editor: editor)
                 guard !Task.isCancelled else { return }
                 report = result
                 isTesting = false

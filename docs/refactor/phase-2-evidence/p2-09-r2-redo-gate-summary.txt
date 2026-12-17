@@ -1,0 +1,19 @@
+# P2-09-R2 gate summary (Swift 子代理，2026-12-15)
+
+| 命令 | 结果 | 证据 |
+|---|---|---|
+| swift test --filter 'P209R2|P209Closure1|P209Rework1|ConnectionCredentialSplit|ConnectionControlNegotiation|ConnectionGoldenRoundTrip|ConnectionInvariant|ConnectionUnknownField' | PASS: 85 tests, 0 failures | p2-09-r2-redo-green-swift.log |
+| swift test (SSHMonKit 全量) | PASS: SSHMonCoreTests 578/0, SSHMonSSHMacTests 84/0 (1 skipped), Persistence 30/0, Shared 31/0, TestSupport 3/0; EXIT 0 | p2-09-r2-redo-green-swift.log |
+| SSHMON_USE_PREBUILT_MOBILE_CORE=1 ./scripts/build-ios.sh | BUILD SUCCEEDED（预构建 pre-R1 libSSHMonMobileCore.a；Go 侧 mesh/** 在改，未用当前 Go 源码构建 mobile core）| 本表 |
+| bash App/Tests/Prototypes/run-ios-p209-r2.sh BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 docs/refactor/phase-2-evidence/p2-09-r2-redo-ios | PASS: 24 PASS / 0 FAIL（15 进程内 + 9 真实进程重启），EXIT 0 | p2-09-r2-redo-ios/console.log, -ios-transaction.log, -ios-restart.log |
+| macOS SSHMonAppTests: P209R2MacCallerTests + P209Closure1AppTests | PASS: 8 tests, 0 failures | p2-09-r2-redo-macos/p209r2-mac-caller-tests.log |
+| macOS SSHMonAppTests 全量（scratch 构建树，mesh 固定 pre-R1）| 380 tests, 6 skipped, 2 failures（见下）| p2-09-r2-redo-macos/sshmon-app-tests-full.log |
+| ./scripts/check-unwired-hooks.sh | PASS (140 scanned, 124 wired, 16 allowlisted) | 本表 |
+| SSHMON_TRACK=direct SSHMON_MAS_BUILD=NO bash scripts/check-apple-standards.sh | PASS (16 advisory warnings；最大 SSHMonKit 文件 500 行 ConnectionEventStore.swift；ConnectionClient.swift 499) | 本表 |
+
+## macOS 全量 2 个失败（与本卡改动无关的判断依据）
+- TerminalArchitectureUpgradeTests.testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward：isDemo 会话，无连接服务；失败点为 Quick Look 临时目录 airtty-ql-501/<uuid> 删除时 ENOENT（清理竞态），单独重跑仍复现；未触及本卡文件。
+- TerminalInputLatencyAndCoalescingTests.testManagedPTYKeepsInputResponsiveAndReportsItsOwnRoute：全量运行中 3 s PTY open 超时；单独重跑 PASS（p2-09-r2-redo-macos/rerun-two-failures.log），判为负载下的超时抖动。
+
+## 未运行
+- ./scripts/test-all.sh：按指令由主代理运行。

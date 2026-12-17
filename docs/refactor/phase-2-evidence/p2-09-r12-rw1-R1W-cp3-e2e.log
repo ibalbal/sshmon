@@ -1,0 +1,44 @@
+go version go1.25.14 darwin/arm64
+OpenSSH_10.3p1, LibreSSL 3.3.6
+=== RUN   TestConnScripts
+=== RUN   TestConnScripts/direct
+    conn_selftest_test.go:40: conn-direct.sh
+        {"kind":"direct","engine":"sshcore","rttMs":2,"bypassTUN":false,"observedAt":"2026-12-16T00:41:20.694324Z"}
+        airtty-e2e-733e02efc90944c6a58e585e8e70918e
+        PASS
+=== RUN   TestConnScripts/openssh
+    conn_selftest_test.go:46: conn-openssh.sh
+        Plan reason: direct TCP; openssh fallback: fido2
+        {"kind":"direct","engine":"openssh","rttMs":-1,"bypassTUN":false,"observedAt":"2026-12-16T00:41:21.392007Z"}
+        airtty-e2e-24a6054562ec40779f5da40f6c95a12f
+        PASS
+=== RUN   TestConnScripts/script-wire
+=== RUN   TestConnScripts/script-wire/upgradeRequired
+=== RUN   TestConnScripts/script-wire/accepted
+=== RUN   TestConnScripts/script-wire/missing
+=== RUN   TestConnScripts/script-wire/duplicate
+=== RUN   TestConnScripts/script-wire/late
+=== RUN   TestConnScripts/script-wire/duplicate-after-route
+=== RUN   TestConnScripts/shared-password-transport
+    conn_shared_transport_test.go:151: PTY Offer, concurrent SFTP, monitor, exec and forward via Handle on real netd on Unix socket: TCP dials=1, SSH password callbacks=1, SSE password prompts=1
+=== RUN   TestConnScripts/openssh-maintenance
+    conn_selftest_test.go:56: forced OpenSSH: terminal, probe, deploy, idempotent deploy, TCP forwarding, empty sync and master exit passed on one TCP dial, one password callback and one SSE prompt
+    conn_selftest_test.go:56: fresh OpenSSH login using only the deployed key succeeded on a second transport with no additional password authentication
+=== RUN   TestConnScripts/scoped-trust-reset
+    conn_selftest_test.go:59: private subnet fixture: real netd reset by target without a server ID removed only the scoped trust record; the next SSH connection requested the same host fingerprint again
+--- PASS: TestConnScripts (1.50s)
+    --- PASS: TestConnScripts/direct (0.11s)
+    --- PASS: TestConnScripts/openssh (0.70s)
+    --- PASS: TestConnScripts/script-wire (0.45s)
+        --- PASS: TestConnScripts/script-wire/upgradeRequired (0.08s)
+        --- PASS: TestConnScripts/script-wire/accepted (0.08s)
+        --- PASS: TestConnScripts/script-wire/missing (0.08s)
+        --- PASS: TestConnScripts/script-wire/duplicate (0.08s)
+        --- PASS: TestConnScripts/script-wire/late (0.07s)
+        --- PASS: TestConnScripts/script-wire/duplicate-after-route (0.07s)
+    --- PASS: TestConnScripts/shared-password-transport (0.02s)
+    --- PASS: TestConnScripts/openssh-maintenance (0.15s)
+    --- PASS: TestConnScripts/scoped-trust-reset (0.02s)
+PASS
+ok  	sshmon/mesh/internal/testkit/e2e	2.061s
+PASS

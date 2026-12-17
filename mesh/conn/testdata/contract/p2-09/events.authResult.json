@@ -1,0 +1,11 @@
+{
+  "flightId": "flight-1",
+  "attemptId": "attempt-1",
+  "endpoints": [
+    {
+      "index": 0,
+      "promptId": "pr-1",
+      "passwordAccepted": true
+    }
+  ]
+}

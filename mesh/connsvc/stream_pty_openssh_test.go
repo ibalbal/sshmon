@@ -4,6 +4,7 @@ package connsvc
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -17,17 +18,21 @@ import (
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/conn/bypass"
-	"sshmon/mesh/connsvc/openssh"
 	"sshmon/mesh/frame"
 	"sshmon/mesh/proto"
+	"sshmon/mesh/sshcore"
 )
 
 func TestHostedOpenSSHPTYAskpassDetachAndControlMaster(t *testing.T) {
 	const password = "fixture-password"
 	f := newPTYSSHFixture(t, password, nil)
 	s, _ := newOpenSSHIntegration(t, f.addr, Hooks{})
-	events := subscribeStreamEvents(t, s)
+	server := httptest.NewServer(s.Handler())
+	t.Cleanup(server.Close)
+	events := openEventStreamWithCursor(t, server, eventCursor{}, "primary")
+	readTestSnapshot(t, events)
 	target := sshFixtureTarget(f.addr)
+	target.AuthMethod = "password"
 	issue := func(resume *conn.PTYResumeOptions) conn.TicketResponse {
 		return issueStreamTicket(t, s, conn.TicketRequest{
 			Kind: conn.StreamKindPTY, Target: target,
@@ -48,7 +53,7 @@ func TestHostedOpenSSHPTYAskpassDetachAndControlMaster(t *testing.T) {
 	physical := s.hooks.PTYHost.Lookup(id)
 	metadata := physical.AttachmentMetadata().(*openSSHPTY)
 	token := metadata.token
-	socket := fixtureControlSocket(t, s, target, token)
+	socket := metadata.grant.master.ControlSocket()
 	if !fixtureSocketPresent(socket) {
 		t.Fatalf("ControlMaster did not create %s", socket)
 	}
@@ -98,19 +103,6 @@ func TestHostedOpenSSHPTYAskpassDetachAndControlMaster(t *testing.T) {
 	waitForOpenSSHState(t, events, resume.SessionID, conn.SessionStateClosed)
 	assertHelperHTTPRejected(t, s, token)
 	checkMasterReusedAndEvicted(t, s, target, socket)
-}
-
-func fixtureControlSocket(t *testing.T, s *Service, target conn.Target, token string) string {
-	t.Helper()
-	inv, err := s.masters.Prepare(t.Context(), openssh.Options{
-		Target: target, Trust: s.trust,
-		Helper: openssh.HelperEnv{Executable: s.hooks.Executable, Socket: s.hooks.ControlSocket, Token: token},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer inv.Cleanup()
-	return inv.ControlSocket
 }
 
 func fixtureSocketPresent(path string) bool {
@@ -166,7 +158,21 @@ func answerOpenSSHFixturePrompt(t *testing.T, s *Service, events *eventTestStrea
 		if ev.kind != conn.SSEEventPrompt {
 			continue
 		}
-		p := decodeHTTPContract[conn.Prompt](t, ev.data)
+		var p struct{ PromptID, Kind, SessionID string }
+		if err := json.Unmarshal(ev.data, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Kind == "credential" {
+			pull := decodeHTTPContract[conn.CredentialPrompt](t, ev.data)
+			if kind != "password" || len(pull.Need) != 1 || pull.Need[0] != "password" || len(pull.RequestIDs) != 1 {
+				t.Fatalf("unexpected OpenSSH credential prompt %+v", pull)
+			}
+			r := requestHTTP(t, s, http.MethodPost, "prompts/"+pull.PromptID, marshalHTTPFixture(t, conn.PromptRespondRequest{Result: sshcore.CredentialMissing}))
+			if r.Code != http.StatusNoContent {
+				t.Fatalf("answer credential: HTTP %d %s", r.Code, r.Body.String())
+			}
+			continue
+		}
 		if p.SessionID != id || p.Kind != kind {
 			t.Fatalf("OpenSSH prompt = %+v, want %s for %s", p, kind, id)
 		}
@@ -196,7 +202,7 @@ func waitForOpenSSHState(t *testing.T, events *eventTestStream, id string, want 
 	}
 }
 
-func checkMasterReusedAndEvicted(t *testing.T, s *Service, target conn.Target, socket string) {
+func checkMasterReusedAndEvicted(t *testing.T, s *Service, target conn.ConnectionTarget, socket string) {
 	t.Helper()
 	if !fixtureSocketPresent(socket) {
 		t.Fatal("PTY close exited the shared ControlMaster")
@@ -220,7 +226,8 @@ func checkMasterReusedAndEvicted(t *testing.T, s *Service, target conn.Target, s
 
 func readSuccessfulOpenSSHExec(t *testing.T, wire io.Reader) {
 	t.Helper()
-	assertOpenSSHStreamRoute(t, decodeHTTPContract[conn.RouteInfo](t, readHostedFrame(t, wire, conn.ExecFrameRoute)))
+	raw := readExecPreamble(t, wire)
+	assertOpenSSHStreamRoute(t, decodeHTTPContract[conn.RouteInfo](t, raw))
 	for {
 		kind, data, err := frame.Read(wire)
 		if err != nil {
@@ -257,7 +264,7 @@ func TestConcurrentOpenSSHStartupUsesOneTransport(t *testing.T) {
 	seedSSHFixtureTrust(t, s, target, f.key)
 	identityDir := t.TempDir()
 	target.IdentityFiles = []string{filepath.Join(identityDir, "identity-a")}
-	open := func(target conn.Target) net.Conn {
+	open := func(target conn.ConnectionTarget) net.Conn {
 		issued := issueStreamTicket(t, s, conn.TicketRequest{
 			Kind: conn.StreamKindExec, Target: target, Exec: &conn.ExecTicketOptions{Command: "fixture"},
 		})
@@ -299,7 +306,7 @@ func TestOpenSSHNonInteractiveReportsFailureAndExit(t *testing.T) {
 			Exec: &conn.ExecTicketOptions{Command: "fixture"},
 		})
 		wire := openTestStream(t, s, conn.StreamKindExec, issued.Ticket)
-		readHostedFrame(t, wire, conn.ExecFrameRoute)
+		readExecPreamble(t, wire)
 		for {
 			kind, data, err := frame.Read(wire)
 			if err != nil {

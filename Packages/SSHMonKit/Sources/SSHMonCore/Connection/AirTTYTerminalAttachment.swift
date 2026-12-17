@@ -5,7 +5,8 @@ public actor AirTTYTerminalAttachment {
     public nonisolated let events: AsyncStream<AirTTYTerminalEvent>
     let buffer: AirTTYStreamBuffer<AirTTYTerminalEvent>
     private let service: any ConnectionService
-    private let target: AirTTYTarget
+    private let target: AirTTYConnectionTarget
+    private let credentialSource: (any AirTTYCredentialSource)?
     private let term: String
     private let name: String?
     private let labels: [String: String]
@@ -34,15 +35,12 @@ public actor AirTTYTerminalAttachment {
     var handoffReleaseTask: Task<Void, Never>?
 
     public init(
-        service: any ConnectionService,
-        target: AirTTYTarget,
-        size: TerminalSize,
-        term: String,
-        name: String? = nil,
-        labels: [String: String] = [:],
+        service: any ConnectionService, target: AirTTYConnectionTarget, size: TerminalSize,
+        term: String, name: String? = nil, labels: [String: String] = [:],
+        credentialSource: (any AirTTYCredentialSource)? = nil,
         requestContext: AirTTYConnectionRequestContext
     ) {
-        self.service = service; self.target = target; self.size = size
+        self.service = service; self.target = target; self.credentialSource = credentialSource; self.size = size
         self.term = term; self.name = name; self.labels = labels
         self.requestContext = requestContext
         let buffer = AirTTYStreamBuffer<AirTTYTerminalEvent>(
@@ -450,20 +448,17 @@ public actor AirTTYTerminalAttachment {
         }
     }
 
-    private func openHandle(
-        size: TerminalSize,
-        resume: AirTTYPTYResume?,
-        context: AirTTYConnectionRequestContext
-    ) async throws -> any PTYHandle {
+    /// A cold resume needs a source for future recovery, without reading it on attach.
+    private func openHandle(size: TerminalSize, resume: AirTTYPTYResume?, context: AirTTYConnectionRequestContext) async throws -> any PTYHandle {
         if let deferred = service as? any AirTTYDeferredHandoffService {
             return try await deferred.openPTYForAttachment(
                 target, size: size, term: term, name: name, labels: labels,
-                resume: resume, interactive: true, requestContext: context
+                resume: resume, interactive: true, credentialSource: credentialSource, requestContext: context
             )
         }
         return try await service.openPTY(
             target, size: size, term: term, name: name, labels: labels,
-            resume: resume, interactive: true, requestContext: context
+            resume: resume, interactive: true, credentialSource: credentialSource, requestContext: context
         )
     }
 

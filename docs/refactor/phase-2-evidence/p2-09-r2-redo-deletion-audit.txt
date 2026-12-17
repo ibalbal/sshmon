@@ -1,0 +1,243 @@
+# P2-09-R2 删除审计（worktree refactor/p2-09，未提交工作区；git grep 覆盖 tracked+untracked：--untracked）
+# 判读：resolveDialCredentials 剩余命中均为 AirTTYMacCredentials.resolveDialCredentials（保留的 macOS 钥匙串读取原语，仅由 AirTTYBoundCredentialSource 在授权时调用），SSHConnectionConfiguration.resolveDialCredentials 已删除；activeSessionID 剩余命中为 Workbench Bots / SwiftTerm 渲染（无关），iOS MobileTerminalSessionController.activeSessionID 已删除；dialCredentials(for: 命中为 AirTTYCredentialSource 协议方法（新统一接口），FleetStore.dialCredentials(for:) 已删除。
+# 每个符号：git grep -n --untracked -w <sym> -- App Packages/SSHMonKit ；空 = 已删除且无调用方
+
+## validatedCredentialsForSend
+(matches: 0)
+
+## resolveDialRequest
+(matches: 0)
+
+## AirTTYClosureCredentialSource
+(matches: 0)
+
+## AirTTYOneTimeCredentialSource
+(matches: 0)
+
+## resolveDialCredentials
+App/Tests/SSHMonAppTests/AirTTYConcurrentAuthenticationScenario.swift:123:            let savedCredentials = AirTTYMacCredentials.resolveDialCredentials(for: configuration, credentialStore: store)
+Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/AirTTYConnectionCredentials.swift:242:    public static func resolveDialCredentials(
+Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/AirTTYConnectionCredentials.swift:297:            return resolveDialCredentials(
+Packages/SSHMonKit/Tests/SSHMonSSHMacTests/IdentityVaultResolutionTests.swift:66:        let credsA = AirTTYMacCredentials.resolveDialCredentials(for: cfgA, credentialStore: store)
+Packages/SSHMonKit/Tests/SSHMonSSHMacTests/IdentityVaultResolutionTests.swift:96:        let credsB = AirTTYMacCredentials.resolveDialCredentials(for: cfgB, credentialStore: store)
+(matches: 9)
+
+## openMonitorHandle
+(matches: 0)
+
+## identityBinding
+(matches: 0)
+
+## liveMonitorSessionID
+(matches: 0)
+
+## activeSessionID
+App/Tests/SSHMonAppTests/BotDomainAndPersistenceTests.swift:50:            activeSessionID: sessA,
+App/Tests/SSHMonAppTests/WorkbenchV3ScreenshotTests.swift:75:        if let activeSID = workingBot.activeSessionID, let term = model.session(byTabID: activeSID) {
+App/Tests/SSHMonAppTests/WorkbenchV3ScreenshotTests.swift:205:        let pausedSID = pausedBot.activeSessionID ?? pausedBot.id
+App/iOS/MobileTerminalSessionController.swift:106:    public var activeSessionID: String? {
+App/macOS/Workbench/Bots/AppModel+WorkbenchBots.swift:170:        case .conversation: wb.botSplitTerminalVisible ? (bot.activeSessionID ?? bot.sessionIDs.first) : nil
+(matches: 40)
+
+## missingSnapshot
+(matches: 0)
+
+## readVerifiedKeychainCredentials
+(matches: 0)
+
+## saveLocalConfigurations
+(matches: 0)
+
+## dialCredentials(for:
+App/Tests/Prototypes/AirTTYP209R2InProcessScenarios.swift:132:            let leaked = try await old.dialCredentials(for: target, context: ctx)
+App/Tests/Prototypes/AirTTYP209R2InProcessScenarios.swift:243:        let stale = try await old.dialCredentials(for: oldTarget, context: ctx)
+App/Tests/Prototypes/AirTTYP209R2InProcessScenarios.swift:244:        let rebuilt = try await source(vault, registry, oldTarget).dialCredentials(for: oldTarget, context: ctx)
+App/Tests/Prototypes/AirTTYP209R2InProcessScenarios.swift:262:        let creds = try await old.dialCredentials(for: oldTarget, context: ctx)
+App/Tests/Prototypes/AirTTYP209R2RestartScenarios.swift:96:                let leaked = try await old.dialCredentials(for: oldTarget, context: .init(source: .foreground))
+(matches: 38)
+
+## testPoint3_ConnectionControllerMonitorToForwardSyncPassesLiveSessionIDWithNilCredentials
+(matches: 0)
+
+## MobileIOSFeatureVerificationSuite+P209Closure1Tests
+(matches: 0)
+
+## inlineMetadataUnavailableMarker
+(matches: 0)
+
+## sessionID 参数（syncForwards / test / deployKey 授权语义）
+App/macOS/Settings/JumpChannels/SSHJumpChannelEditorSheet.swift:237:    private func test() {
+App/macOS/Settings/Servers/ServerInspectorKeyVaultSection.swift:246:    private func deployKey() {
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:309:    public func syncForwards(
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:434:    public func test(
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:462:    public func deployKey(
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift:43:    func syncForwards(
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift:132:    func syncForwards(
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift:163:    func test(
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift:175:    func deployKey(
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift:188:    func test(
+
+## FleetStore.readRevisionedCredentials（迁入 FleetCredentialVault）
+App/iOS/Stores/FleetCredentialSources.swift:15:            try readRevisionedCredentials(binding: binding, jumpOnly: jumpOnly, context: context)
+App/iOS/Stores/FleetCredentialSources.swift:19:    static func readRevisionedCredentials(
+
+## 旧 MobileKeychainStore 固定账号秘密 API（仅 legacyAccount 迁移读取保留）
+
+## git status --short（本卡改动面）
+ M App/Shared/InProcess/AirTTYConnectionPresentation.swift
+ M App/Shared/InProcess/AirTTYCredentials.swift
+ M App/Shared/InProcess/Prototypes/AirTTYConnectionPromptFixtures.swift
+ M App/Tests/Prototypes/AirTTYIPhoneAppHostedSnapshots.swift
+ M App/Tests/SSHMonAppTests/AirTTYConcurrentAuthenticationScenario.swift
+ M App/Tests/SSHMonAppTests/AirTTYMASRemoteProbe.swift
+ M App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift
+ M App/Tests/SSHMonAppTests/AirTTYWorkbenchPromptScreenshotTests.swift
+ M App/Tests/SSHMonAppTests/HybridSSHEngineAndOperationsTests.swift
+ M App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift
+ M App/Tests/SSHMonAppTests/TerminalPerformanceBaselineBench.swift
+ M App/iOS/Cockpit/TerminalSplitCompanionPanes.swift
+ M App/iOS/Fleet/FleetHostDetailView.swift
+ M App/iOS/Fleet/FleetListView.swift
+ M App/iOS/Fleet/List/FleetDeviceIdentity.swift
+ M App/iOS/MobileAppModel.swift
+ M App/iOS/MobileKeychainStore.swift
+ M App/iOS/MobileTerminalSessionController+BridgeAndPreview.swift
+ M App/iOS/MobileTerminalSessionController.swift
+ M App/iOS/PortForward/MobilePortForwardSheet+Operations.swift
+ M App/iOS/PortForward/MobilePortForwardSheet.swift
+ M App/iOS/SFTP/MobileSFTPBrowserSheet+Operations.swift
+ M App/iOS/SFTP/MobileSFTPBrowserSheet.swift
+ M App/iOS/SSHMonIOSApp.swift
+ M App/iOS/Settings/AirTTYServerEngineSection.swift
+ M App/iOS/Settings/JumpChannelsView.swift
+ M App/iOS/Settings/LocalServersView.swift
+ M App/iOS/Settings/ServerConnectionTestSection.swift
+ M App/iOS/Settings/ServerEditorView.swift
+ M App/iOS/Settings/ServerKeyVaultSection.swift
+ M App/iOS/Stores/FleetStore+Targets.swift
+ M App/iOS/Stores/FleetStore.swift
+ M App/iOS/Stores/TerminalStore.swift
+ M App/iOS/Terminal/NewSessionSheet.swift
+ M App/iOS/Terminal/TerminalSessionPage.swift
+ M App/iOS/Testing/MobileIOSFeatureVerificationSuite.swift
+ M App/macOS/App/AppModel+ConnectionMaintenance.swift
+ M App/macOS/App/AppModel+Identities.swift
+ M App/macOS/App/AppModel+ServerManagement.swift
+ M App/macOS/App/AppModel.swift
+ M App/macOS/App/ApplicationDelegate.swift
+ M App/macOS/Fleet/AirTTYPortForwardStore.swift
+ M App/macOS/Fleet/ConnectionController.swift
+ M App/macOS/SFTP/Session/SSHSFTPSession+ConnectionAndNavigation.swift
+ M App/macOS/Settings/Servers/ServerInspectorPortForwardsSection.swift
+ M App/macOS/Terminal/Session/AppModel+PortForwards.swift
+ M App/macOS/Terminal/Session/SSHTerminalSession+Connection.swift
+ M App/macOS/Terminal/Session/SSHTerminalSession+ConnectionTarget.swift
+ M App/macOS/Terminal/Session/TerminalConnectionDriver.swift
+ M App/macOS/Workbench/Bots/AppModel+WorkbenchBotIO.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYClientSFTP.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYConnectionErrors.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYConnectionHTTP.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYConnectionRequestContext.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYControlNegotiator.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYControlProtocol.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYEngineOptions.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYHTTPClient.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPTYHandshake.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPromptPresenter.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYRoute.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYTarget+Configuration.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYTerminalAttachment.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionDomainModels.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionEventStore.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionOperationsWireTypes.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionTargetModels.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionWireTypes.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Metrics/AirTTYMonitorStreamRunner.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Models/AirTTYExec.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Models/SSHConnectionConfiguration.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Models/SSHJumpChannel.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Models/ServerDefinition.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionHandlesAndServices.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionRequests.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionService.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakePTYSessionService.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/AirTTYConnectionCredentials.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore+IdentityVault.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore+SSHKeyVault.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/SSHConnectionConfiguration+Target.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/SecureEnclaveKeyManager.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/SSH/SSHCoordinator.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYAttachmentSocketTestHelpers.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionClientSocketTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionContractRegistry.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionControlNegotiationTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionEngineTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionGoldenRoundTripTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionInvariantTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionNetdIntegrationTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionPTYProtocolTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionScriptPrimitives.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionUnknownFieldTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/FakeConnectionServiceTests+Maintenance.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/FakeConnectionServiceTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/AirTTYSSHCoordinatorTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/HybridSSHEngineTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/IdentityVaultResolutionTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshCoreTests+DaemonIPC.swift
+?? App/Tests/Prototypes/AirTTYP209R2InProcessScenarios.swift
+?? App/Tests/Prototypes/AirTTYP209R2RestartScenarios.swift
+?? App/Tests/Prototypes/AirTTYP209R2TransactionSimulator.swift
+?? App/Tests/Prototypes/run-ios-p209-r2.sh
+?? App/Tests/SSHMonAppTests/P209Closure1AppTests.swift
+?? App/Tests/SSHMonAppTests/P209R2MacCallerTests.swift
+?? App/iOS/MobileKeychainStore+Revisions.swift
+?? App/iOS/Stores/FleetConfigurationManifest.swift
+?? App/iOS/Stores/FleetConfigurationStore.swift
+?? App/iOS/Stores/FleetCredentialSources.swift
+?? App/iOS/Stores/FleetCredentialVault.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYAuthGrant.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYCredentialBinding.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYCredentialIdentityBinding.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYDialCredentials.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYExternalSignPayload.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYLegacyEncryptedPEM.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYOpenSSHPublicKey.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient+Authorization.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionService+Forwards.swift
+?? Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/AirTTYExternalSignMac.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionCredentialSplitTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Closure1CoreTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2GrantLifecycleTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2KeyFixtures.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TestSupport.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TicketAndMetadataTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1CoreTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonSSHMacTests/P209Rework1MacTests.swift
+?? docs/refactor/phase-2-evidence/p2-09-c1-baseline.patch
+?? docs/refactor/phase-2-evidence/p2-09-c1-canary.log
+?? docs/refactor/phase-2-evidence/p2-09-c1-identity.log
+?? docs/refactor/phase-2-evidence/p2-09-c1-prefix-go.log
+?? docs/refactor/phase-2-evidence/p2-09-c1-prefix-swift.log
+?? docs/refactor/phase-2-evidence/p2-09-c1-reconnect.log
+?? docs/refactor/phase-2-evidence/p2-09-canary.log
+?? docs/refactor/phase-2-evidence/p2-09-identity.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-authorization.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-baseline.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-baseline.txt
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-binding.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-deletion-audit.txt
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-golden.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-green-swift.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-ios-restart.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-ios-transaction.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-ios/
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-legacy-pem.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-macos/
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-red-swift.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-ticket-cancel.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-zero-secret-reads.log
+?? docs/refactor/phase-2-evidence/p2-09-reconnect.log

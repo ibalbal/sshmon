@@ -58,11 +58,13 @@ type trustMeta struct {
 // FileTrustStore implements TrustStore backed by an app-owned OpenSSH known_hosts
 // file and an optional read-only user known_hosts file (~/.ssh/known_hosts).
 type FileTrustStore struct {
-	mu       sync.Mutex
-	appPath  string
-	userPath string
-	clock    func() time.Time
-	memRaw   []byte
+	mu        sync.Mutex
+	appPath   string
+	userPath  string
+	clock     func() time.Time
+	memRaw    []byte
+	revisions map[string]uint64 // trust revision per canonical name and port (K5-4)
+	observer  func(TrustRevisionChange)
 }
 
 var _ TrustStore = (*FileTrustStore)(nil)
@@ -264,6 +266,13 @@ func (s *FileTrustStore) Accept(host string, port int, key ssh.PublicKey, replac
 }
 
 func (s *FileTrustStore) AcceptWithScope(host string, port int, key ssh.PublicKey, replace bool, scope string) error {
+	return s.accept(nil, host, port, key, replace, scope)
+}
+
+// accept is the single host key write entry. Replacing a known key advances
+// the trust revision and reports initiator (the handshake whose user
+// confirmed it); accepting an unknown host does not.
+func (s *FileTrustStore) accept(initiator any, host string, port int, key ssh.PublicKey, replace bool, scope string) error {
 	if s == nil {
 		return fmt.Errorf("%w: trust store not configured", sshcore.ErrHostTrustRejected)
 	}
@@ -276,25 +285,35 @@ func (s *FileTrustStore) AcceptWithScope(host string, port int, key ssh.PublicKe
 	}
 	p := normalizePort(port)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	detail, err := s.checkDetailedLocked(h, p, key)
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	switch detail.Result {
 	case TrustRevoked:
+		s.mu.Unlock()
 		return ErrHostKeyRevoked
 	case TrustKnown:
+		s.mu.Unlock()
 		return nil
 	case TrustChanged:
 		if !replace {
+			s.mu.Unlock()
 			return ErrTrustHostChanged
 		}
 	}
 	if err := s.upsertAppPinLocked(h, p, key, replace, scope, s.nowUTC()); err != nil {
+		s.mu.Unlock()
 		return fmt.Errorf("%w: persist known_hosts %s: %w", sshcore.ErrHostTrustRejected, s.appPath, err)
 	}
+	var change TrustRevisionChange
+	var observer func(TrustRevisionChange)
+	if detail.Result == TrustChanged {
+		change, observer = s.advanceRevisionLocked(h, p, initiator)
+	}
+	s.mu.Unlock()
+	notifyTrustChange(change, observer)
 	return nil
 }
 
@@ -340,8 +359,18 @@ func (s *FileTrustStore) ResetWithCount(host string, port int) (int, error) {
 	}
 	targets := knownHostMatchTargets(h, normalizePort(port))
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	removed, err := s.resetLocked(h, port, targets)
+	var change TrustRevisionChange
+	var observer func(TrustRevisionChange)
+	if removed > 0 {
+		change, observer = s.advanceRevisionLocked(h, port, nil)
+	}
+	s.mu.Unlock()
+	notifyTrustChange(change, observer)
+	return removed, err
+}
 
+func (s *FileTrustStore) resetLocked(h string, port int, targets []string) (int, error) {
 	removed := 0
 	raw, exists, err := s.readAppRawLocked()
 	if err != nil {

@@ -36,6 +36,7 @@ func (f managedForward) stop(ctx context.Context) error {
 }
 
 type managedForwardSet struct {
+	master   *openssh.Master
 	identity string
 	rules    map[string]managedForward
 }
@@ -51,10 +52,14 @@ func listManagedForwards(state *forwardServerState) []sshcore.PortForwardStatus 
 	return out
 }
 
-func (set *managedForwardSet) clear(ctx context.Context) error {
+func (set *managedForwardSet) end(ctx context.Context, drain bool) error {
 	var failures []error
 	for id, forward := range set.rules {
-		if err := forward.stop(ctx); err != nil {
+		stop := forward.stop
+		if d, ok := forward.runningForward.(interface{ Drain(context.Context) error }); drain && ok {
+			stop = d.Drain
+		}
+		if err := stop(ctx); err != nil {
 			failures = append(failures, err)
 		} else {
 			delete(set.rules, id)
@@ -65,18 +70,18 @@ func (set *managedForwardSet) clear(ctx context.Context) error {
 
 func syncManagedForwards(
 	ctx context.Context, state *forwardServerState, identity string, rules []sshcore.PortForwardRule,
-	secrets []string, start func(context.Context, sshcore.PortForwardRule) (runningForward, error),
+	start func(context.Context, sshcore.PortForwardRule) (runningForward, error),
 ) ([]sshcore.PortForwardStatus, error) {
 	set := state.managed
 	if set != nil && set.identity != identity {
-		if err := set.clear(ctx); err != nil {
+		if err := set.end(context.WithoutCancel(ctx), true); err != nil {
 			return nil, err
 		}
 		set = nil
 	}
 	if set == nil {
 		set = &managedForwardSet{identity: identity, rules: make(map[string]managedForward)}
-		state.managed, state.close = set, set.clear
+		state.managed, state.close = set, set.end
 	}
 
 	desired := make(map[string]sshcore.PortForwardRule, len(rules))
@@ -124,7 +129,7 @@ func syncManagedForwards(
 			}
 			if err != nil {
 				forward.failed = sshcore.PortForwardStatus{
-					RuleID: rule.ID, State: sshcore.ForwardStateError, Error: conn.SanitizeErrorMessage(err.Error(), secrets...),
+					RuleID: rule.ID, State: sshcore.ForwardStateError, Error: conn.SanitizeErrorMessage(err.Error()),
 				}
 			}
 			set.rules[rule.ID] = forward
@@ -134,27 +139,49 @@ func syncManagedForwards(
 	return statuses, ctx.Err()
 }
 
-func (s *Service) openSSHForwardRoute(_ string, plan conn.RoutePlan) forwardRoute {
+func (st *forwardServerState) releaseManaged(drain bool) {
+	if st.business == nil {
+		return
+	}
+	if !drain || st.managed == nil || st.managed.master == nil || !st.managed.master.HoldDrainingOwner(st.business.Close) {
+		st.business.Close()
+	}
+	st.business = nil
+}
+
+func (s *Service) openSSHForwardRoute(_ string, plan conn.RoutePlan, business *sshBusiness) forwardRoute {
 	return forwardRoute{
 		sync: func(ctx context.Context, sid string, interactive bool, state *forwardServerState, rules []sshcore.PortForwardRule) ([]sshcore.PortForwardStatus, error) {
 			identity, err := s.openSSHForwardIdentity(plan)
 			if err != nil {
 				return nil, err
 			}
+			if state.business != nil && (state.business.owner.Context().Err() != nil ||
+				state.business.owner.Key() != business.owner.Key() || state.managed.identity != identity) {
+				if err := state.managed.end(context.WithoutCancel(ctx), true); err != nil {
+					return nil, err
+				}
+				state.releaseManaged(true)
+				state.managed = nil
+			}
+			if state.business == nil {
+				state.business = business
+			}
 			var master *openssh.Master
 			var acquireErr error
-			statuses, err := syncManagedForwards(ctx, state, identity, rules, targetSecrets(plan.Target),
+			statuses, err := syncManagedForwards(ctx, state, identity, rules,
 				func(ctx context.Context, rule sshcore.PortForwardRule) (runningForward, error) {
 					if master == nil && acquireErr == nil {
-						master, acquireErr = s.openSSHForwardMaster(ctx, sid, plan, interactive)
+						master, acquireErr = s.openSSHForwardMaster(ctx, sid, plan, business, interactive)
 					}
 					if acquireErr != nil {
 						return nil, acquireErr
 					}
-					forward, err := master.StartForward(ctx, rule)
+					forward, err := master.StartForward(ctx, state.business.owner, rule)
 					if err != nil {
 						return nil, err
 					}
+					state.managed.master = master
 					return forward, nil
 				})
 			return statuses, errors.Join(err, acquireErr)

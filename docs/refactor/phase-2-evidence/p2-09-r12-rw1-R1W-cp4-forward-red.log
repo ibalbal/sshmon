@@ -1,0 +1,6 @@
+=== RUN   TestP209RW1CP4ForwardUsesAcquiredGeneration
+    p2_09_rw1_cp4_forward_test.go:75: direct-tcpip authority checks after sync B: A=1 B=0, want only B
+--- FAIL: TestP209RW1CP4ForwardUsesAcquiredGeneration (0.03s)
+FAIL
+FAIL	sshmon/mesh/sshcore	0.240s
+FAIL

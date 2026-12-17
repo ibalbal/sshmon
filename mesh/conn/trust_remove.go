@@ -26,7 +26,18 @@ func trustEntryID(source TrustSource, name, algorithm, publicKey string) string 
 // Remove deletes the listed app-owned pin, including any duplicate copies of the same pin.
 func (s *FileTrustStore) Remove(id string) (TrustEntry, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	entry, err := s.removeLocked(id)
+	var change TrustRevisionChange
+	var observer func(TrustRevisionChange)
+	if err == nil && entry.ID != "" {
+		change, observer = s.advanceRevisionLocked(entry.Host, entry.Port, nil)
+	}
+	s.mu.Unlock()
+	notifyTrustChange(change, observer)
+	return entry, err
+}
+
+func (s *FileTrustStore) removeLocked(id string) (TrustEntry, error) {
 
 	raw, _, err := s.readAppRawLocked()
 	if err != nil {

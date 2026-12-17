@@ -26,8 +26,9 @@ public final class MobileTerminalSessionController: Identifiable {
     public var title: String
     public let subtitle: String
     public let serverID: UUID?
-    public let target: AirTTYTarget
+    public let target: AirTTYConnectionTarget
     public var peerNodeID: String? { target.peerNodeID }
+    @ObservationIgnored let credentialSource: (any AirTTYCredentialSource)?
 
     /// Persistent `MobileTerminalView` owned by the session so switching tabs/splits never recreates the emulator view.
     @ObservationIgnored public let terminalView: MobileTerminalView
@@ -117,12 +118,14 @@ public final class MobileTerminalSessionController: Identifiable {
         title: String,
         subtitle: String,
         serverID: UUID? = nil,
-        target: AirTTYTarget
+        target: AirTTYConnectionTarget,
+        credentialSource: (any AirTTYCredentialSource)? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
         self.serverID = serverID
         self.target = target
+        self.credentialSource = credentialSource
 
         let initialSize = MobileTerminalFontStore.currentSize
         self.fontSize = initialSize
@@ -188,6 +191,7 @@ public final class MobileTerminalSessionController: Identifiable {
         let attachment = AirTTYTerminalAttachment(
             service: service, target: target, size: .init(cols: currentCols, rows: currentRows),
             term: "xterm-256color",
+            credentialSource: credentialSource,
             requestContext: requestContext
         )
         self.attachment = attachment

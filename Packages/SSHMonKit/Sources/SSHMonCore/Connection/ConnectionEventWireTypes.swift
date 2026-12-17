@@ -28,6 +28,13 @@ struct AirTTYDaemonStatusEvent: Codable, Equatable, Sendable {
     let revision: UInt64
 }
 
+/// Preserve only the session identifier when a state (including its K4 outcome) fails strict decoding.
+/// A cursor replay must never turn a known protocol error into a successful authorization.
+struct AirTTYInvalidStateEvent: Error, Decodable {
+    let sessionID: String
+    private enum CodingKeys: String, CodingKey { case sessionID = "sessionId" }
+}
+
 enum AirTTYSSEEventPayload: Equatable, Sendable {
     case snapshot(AirTTYSnapshotBoundary)
     case snapshotEnd(AirTTYSnapshotBoundary)
@@ -44,10 +51,16 @@ enum AirTTYSSEEventPayload: Equatable, Sendable {
         switch type {
         case .snapshot: self = .snapshot(try decoder.decode(AirTTYSnapshotBoundary.self, from: data))
         case .snapshotEnd: self = .snapshotEnd(try decoder.decode(AirTTYSnapshotBoundary.self, from: data))
-        case .prompt: self = .prompt(try decoder.decode(AirTTYPrompt.self, from: data))
-        case .promptClosed: self = .promptClosed(try decoder.decode(AirTTYPromptClosedEvent.self, from: data))
+        case .prompt, .promptClosed, .authResult:
+            throw AirTTYConnectionHTTP.protocolError("Directed event on public cursor")
         case .route: self = .route(try decoder.decode(AirTTYRouteEvent.self, from: data))
-        case .state: self = .state(try decoder.decode(AirTTYStateEvent.self, from: data))
+        case .state:
+            do {
+                self = .state(try decoder.decode(AirTTYStateEvent.self, from: data))
+            } catch {
+                if let invalid = try? decoder.decode(AirTTYInvalidStateEvent.self, from: data) { throw invalid }
+                throw error
+            }
         case .ptySession: self = .ptySession(try decoder.decode(AirTTYPTYSessionInfo.self, from: data))
         case .ptySessionRemoved: self = .ptySessionRemoved(try decoder.decode(AirTTYPTYSessionRemoved.self, from: data))
         case .daemonStatus: self = .daemonStatus(try decoder.decode(AirTTYDaemonStatusEvent.self, from: data))

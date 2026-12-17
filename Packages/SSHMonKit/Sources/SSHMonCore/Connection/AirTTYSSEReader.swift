@@ -1,7 +1,7 @@
 import Foundation
 
 public struct AirTTYSSEMessage: Sendable {
-    public let id: String
+    public let id: String?
     public let event: String
     public let data: Data
 }
@@ -23,7 +23,7 @@ public actor AirTTYSSEReader {
         while let line = try await response.readLine(maxBytes: Self.maxEventBytes) {
             if line.isEmpty {
                 if hasData {
-                    guard let id, let event else { throw AirTTYHTTPError.malformedResponse }
+                    guard let event else { throw AirTTYHTTPError.malformedResponse }
                     return AirTTYSSEMessage(id: id, event: event, data: data)
                 }
                 id = nil
@@ -37,6 +37,7 @@ public actor AirTTYSSEReader {
             if value.first == 32 { value = value.dropFirst() }
             switch key {
             case "id":
+                guard id == nil else { throw AirTTYHTTPError.malformedResponse }
                 id = String(decoding: value, as: UTF8.self)
             case "event":
                 event = String(decoding: value, as: UTF8.self)

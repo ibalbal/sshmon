@@ -210,8 +210,11 @@ extension AppModel {
                 server.certificateBookmarkBase64 = try? CredentialsStore.makeSecurityScopedBookmarkBase64(for: certURL)
             }
 
-            createSession(server)
+            // Publishing consumes the pending Keychain revision. Give the live session
+            // exactly the record that will be loaded on the next launch.
+            let index = servers.endIndex
             servers.append(server)
+            createSession(servers[index])
             added += 1
         }
 
@@ -294,7 +297,7 @@ extension AppModel {
            let pem = readBoundedUTF8(at: candidateURL, maxBytes: Self.maxImportedKeyBytes),
            pem.contains("PRIVATE KEY") {
             do {
-                try CredentialsStore(allowInteraction: false).saveJumpPrivateKey(pem, for: channelID)
+                try storeSSHPrivateKey(pem, for: .jump(channelID), interactive: false)
                 let pubURL = URL(fileURLWithPath: candidateURL.path + ".pub")
                 if let pub = readBoundedUTF8(at: pubURL, maxBytes: 16 * 1024) {
                     cacheKeychainPublicKey(pub, fingerprint: "", for: channelID)
@@ -328,7 +331,7 @@ extension AppModel {
            let pem = readBoundedUTF8(at: candidateURL, maxBytes: Self.maxImportedKeyBytes),
            pem.contains("PRIVATE KEY") {
             do {
-                try CredentialsStore(allowInteraction: false).saveSSHPrivateKey(pem, for: serverID)
+                try storeSSHPrivateKey(pem, for: .server(serverID), interactive: false)
                 let pubURL = URL(fileURLWithPath: candidateURL.path + ".pub")
                 if let pub = readBoundedUTF8(at: pubURL, maxBytes: 16 * 1024) {
                     cacheKeychainPublicKey(pub, fingerprint: "", for: serverID)

@@ -1,0 +1,6 @@
+=== RUN   TestP209RW1CP3MaintenanceWriteFailed
+--- PASS: TestP209RW1CP3MaintenanceWriteFailed (0.03s)
+=== RUN   TestP209RW1CP3FIDO2OnOpenSSHPlatform
+--- PASS: TestP209RW1CP3FIDO2OnOpenSSHPlatform (0.01s)
+PASS
+ok  	sshmon/mesh/connsvc	2.071s

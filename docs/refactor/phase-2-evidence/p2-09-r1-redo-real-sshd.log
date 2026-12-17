@@ -1,0 +1,8 @@
+=== RUN   TestP209R1RealSSHDIdentityAndGrant
+    p2_09_rw1_cp4_sshd_test.go:158: Offer active, real sshd exec succeeded
+    p2_09_rw1_cp4_sshd_test.go:173: same endpoint, different ServerID: 403
+    p2_09_rw1_cp4_sshd_test.go:177: Handle reused original SSH_CONNECTION with client key removed
+    p2_09_rw1_cp4_sshd_test.go:189: revoke 204, revoked Handle 403; one dial and one accepted fixture key
+--- PASS: TestP209R1RealSSHDIdentityAndGrant (0.07s)
+PASS
+ok  	sshmon/mesh/connsvc	0.591s

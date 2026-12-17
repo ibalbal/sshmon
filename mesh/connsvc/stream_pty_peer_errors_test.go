@@ -296,7 +296,7 @@ func issuePeerPTYTicket(t *testing.T, s *Service) conn.TicketResponse {
 	t.Helper()
 	req := conn.TicketRequest{
 		Kind:   conn.StreamKindPTY,
-		Target: conn.Target{ServerID: "peer", PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
+		Target: conn.ConnectionTarget{ServerID: "peer", PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
 	}
 	res := requestHTTP(t, s, http.MethodPost, "ticket", marshalHTTPFixture(t, req))
 	if res.Code != http.StatusOK {

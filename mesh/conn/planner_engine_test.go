@@ -26,7 +26,7 @@ func testEngineSelection(t *testing.T, platform, needsOpenSSH, native bool) {
 	t.Helper()
 	resolver := &stubSSHConfigResolver{result: SSHConfigResult{GSSAPIAuthentication: needsOpenSSH}}
 	planner := NewPlanner(PlannerConfig{Caps: PlatformCaps{OpenSSH: platform}, SSHConfig: resolver})
-	target := Target{Host: "192.0.2.10", Username: "tester", SSHConfigAlias: "alias"}
+	target := ConnectionTarget{Host: "192.0.2.10", Username: "tester", SSHConfigAlias: "alias"}
 	want := map[EnginePreference]any{
 		EngineAuto: proto.EngineSSHCore, EnginePreferSSHCore: proto.EngineSSHCore,
 		EnginePreferOpenSSH: proto.EngineOpenSSH,
@@ -93,7 +93,7 @@ func TestEngineOptionsDoNotDiscoverRoutes(t *testing.T) {
 			return PeerRouteState{}, false
 		},
 	})
-	target := Target{Host: "outside.example", Username: "tester", SSHConfigAlias: "enterprise", Engine: EnginePreferSSHCore}
+	target := ConnectionTarget{Host: "outside.example", Username: "tester", SSHConfigAlias: "enterprise", Engine: EnginePreferSSHCore}
 	want := EngineOptions{
 		Auto:    AutomaticEngine{Engine: proto.EngineOpenSSH, Reasons: []EngineReason{EngineReasonGSSAPI}},
 		SSHCore: EngineAvailability{Reasons: []EngineReason{EngineReasonGSSAPI}},
@@ -115,7 +115,7 @@ func TestForcedSSHCoreKeepsHostSSHForNativeOffloadKinds(t *testing.T) {
 	}})
 	for _, kind := range []StreamKind{StreamKindMonitor, StreamKindSFTP} {
 		for _, engine := range []EnginePreference{EngineAuto, EnginePreferSSHCore} {
-			plan, err := planner.PlanFor(context.Background(), Target{
+			plan, err := planner.PlanFor(context.Background(), ConnectionTarget{
 				PeerNodeID: "peer", PeerService: proto.PeerServiceHostSSH, Username: "tester", Engine: engine,
 			}, kind)
 			want := proto.EngineNetd
@@ -130,8 +130,8 @@ func TestForcedSSHCoreKeepsHostSSHForNativeOffloadKinds(t *testing.T) {
 }
 
 func TestEngineReasonsAreOrderedAndDeduplicated(t *testing.T) {
-	reasons := detectOpenSSHFallback(context.Background(), Target{PrivateKeyPath: "id_ed25519_sk"},
-		SSHConfigResult{GSSAPIAuthentication: true, PKCS11Provider: "token.so"}, false, []string{"jump1", "jump2"}, nil)
+	reasons := detectOpenSSHFallback(context.Background(), ConnectionTarget{PrivateKeyPath: "id_ed25519_sk"},
+		SSHConfigResult{GSSAPIAuthentication: true, PKCS11Provider: "token.so"}, false, []string{"jump1", "jump2"}, nil, &fido2Probe{})
 	want := []EngineReason{EngineReasonProxyJump, EngineReasonFIDO2, EngineReasonGSSAPI, EngineReasonPKCS11}
 	if !reflect.DeepEqual(reasons, want) {
 		t.Fatalf("reasons = %v, want %v", reasons, want)

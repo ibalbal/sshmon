@@ -1,0 +1,31 @@
+# P2-09 rework1 R2-W cp2 — K9-9 controlled migration replacement — RED
+# scratch copy of the pre-cp2 SSHMonKit + shim P209K99OldShim.swift (pre-K9-9 behaviour: migration = ordinary publish; readers keep their own binding)
+# cmd: swift test --package-path Packages/SSHMonKit --filter P209Rework1K99MigrationTests
+# expected: the two positive tests RED; Unscoped / AnotherChange / RevisionToRevision / LaterMaterialWrite are BASELINE GREEN guards
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K99MigrationTests.swift:73: error: -[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_JumpMigrationKeepsDependentServerSnapshot] : XCTAssertTrue failed
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K99MigrationTests.swift:74: error: -[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_JumpMigrationKeepsDependentServerSnapshot] : XCTAssertTrue failed
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K99MigrationTests.swift:76: error: -[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_JumpMigrationKeepsDependentServerSnapshot] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("rev-s")")
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K99MigrationTests.swift:77: error: -[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_JumpMigrationKeepsDependentServerSnapshot] : XCTAssertEqual failed: ("[]") is not equal to ("["rev-j"]")
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K99MigrationTests.swift:78: error: -[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_JumpMigrationKeepsDependentServerSnapshot] : XCTAssertEqual failed: ("f3886bad-da54-4afe-8a2a-818206960516") is not equal to ("4e5fb6ef-43ac-468e-a154-ade4f4ab9722")
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_JumpMigrationKeepsDependentServerSnapshot]' failed (1.025 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_LaterMaterialWriteRetiresTheReplacedSnapshot]' passed (0.000 seconds).
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K99MigrationTests.swift:53: error: -[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_MigrationKeepsLegacySnapshotAndSharesItsVersion] : XCTAssertTrue failed - the migration keeps the legacy snapshot's grants
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K99MigrationTests.swift:54: error: -[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_MigrationKeepsLegacySnapshotAndSharesItsVersion] : XCTAssertTrue failed - nothing is revoked by the migration itself
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K99MigrationTests.swift:56: error: -[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_MigrationKeepsLegacySnapshotAndSharesItsVersion] : XCTAssertEqual failed: ("b6a5a91d-f4bb-4c4c-b81a-a49a86ee3bdf") is not equal to ("04bccdfc-84c4-40b3-adea-ad8cd8732b2f") - new operations share the existing authorization
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K99MigrationTests.swift:57: error: -[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_MigrationKeepsLegacySnapshotAndSharesItsVersion] : XCTAssertEqual failed: ("AirTTYSourceRevisions(target: Optional("a44c5ae4-2043-4c65-b8b4-a849d244a311"), hops: ["3aa69c78-e6bf-4a5b-ad6e-ee0637870b56": "eb80f297-ef3a-4aec-a212-5d5d982dd68a"])") is not equal
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K99MigrationTests.swift:59: error: -[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_MigrationKeepsLegacySnapshotAndSharesItsVersion] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("rev-1")") - a legacy snapshot reads the migrated revision, never the legacy keys
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_MigrationKeepsLegacySnapshotAndSharesItsVersion]' failed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_MigrationWithAnotherChangeRetires]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_RevisionToRevisionIsNotAMigration]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_UnscopedRevisionChangeRetires]' passed (0.000 seconds).
+	 Executed 6 tests, with 10 failures (0 unexpected) in 1.027 (1.028) seconds
+	 Executed 6 tests, with 10 failures (0 unexpected) in 1.027 (1.028) seconds
+	 Executed 6 tests, with 10 failures (0 unexpected) in 1.027 (1.029) seconds

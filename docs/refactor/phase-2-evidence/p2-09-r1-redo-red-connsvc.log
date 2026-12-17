@@ -1,0 +1,11 @@
+=== RUN   TestP209R1GrantRejectsPublicIdentifiersOnly
+    p2_09_r1_redo_grant_test.go:66: SFTP ticket with only public identifiers: HTTP 200 {"ticket":"59051ec46406e32f9b6f5f41fed36359ddb0efceded97712e6e75e0e6e8e5d34","sessionId":"ff1236c1-e39c-4904-b98e-43a96689efc1","expiresAt":"2026-12-14T11:04:47.778092Z","plan":{"target":{"serverId":"srv-r1-grant","host":"198.51.100.231","port":22,"username":"ops","authMethod":"password","timeoutSeconds":0,"bypassOverride":"inherit"},"candidates":[{"kind":"direct","engine":"sshcore","bypassTUN":false}],"reason":"direct TCP"}}
+        , want 400
+--- FAIL: TestP209R1GrantRejectsPublicIdentifiersOnly (0.02s)
+=== RUN   TestP209R1PendingOfferHasNoAuthority
+    p2_09_r1_redo_grant_test.go:98: pending offer used as handle: HTTP 200 {"ticket":"1af6288feda9bedfd4f1366476c775ed12859748c07b0efcc008a1e42cac24b4","sessionId":"c9f8b298-934d-40cd-a005-525f6b25c3e9","expiresAt":"2026-12-14T11:04:47.784766Z","plan":{"target":{"serverId":"srv-r1-grant","host":"198.51.100.231","port":22,"username":"ops","authMethod":"password","timeoutSeconds":0,"bypassOverride":"inherit"},"candidates":[{"kind":"direct","engine":"sshcore","bypassTUN":false}],"reason":"direct TCP"}}
+        , want 403
+--- FAIL: TestP209R1PendingOfferHasNoAuthority (0.01s)
+FAIL
+FAIL	sshmon/mesh/connsvc	3.322s
+FAIL

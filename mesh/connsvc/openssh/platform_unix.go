@@ -11,6 +11,20 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Keep a writer open until the proof gate closes the FIFO. This avoids EOF
+// before ssh opens -E and lets the consumer use deadlines even on Darwin,
+// where kqueue doesn't signal the last FIFO writer closing.
+func openJumpStderr(path string) (*os.File, error) {
+	if err := unix.Mkfifo(path, 0o600); err != nil {
+		return nil, err
+	}
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
 func lockDirectory(dir string) (*os.File, error) {
 	path := filepath.Join(dir, ".lock")
 	fd, err := unix.Open(path, unix.O_CREAT|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_RDWR, 0o600)

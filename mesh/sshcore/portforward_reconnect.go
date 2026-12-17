@@ -3,6 +3,7 @@ package sshcore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -46,11 +47,20 @@ func (m *ForwardManager) resetReconnectAttemptIfStableLocked(sf *serverForwards,
 	}
 }
 
-func sanitizeBackgroundDialOptions(opts DialOptions) DialOptions {
+// BackgroundDialOptions removes interactive prompts and the original
+// business owner, and uses the background host key callback for recovery.
+func BackgroundDialOptions(opts DialOptions) DialOptions {
 	out := opts
-	// A background reconnect has no active UI prompt session.
 	out.Broker = nil
 	out.PromptSessionID = ""
+	out.Owner = nil
+	out.OnAuthDone = nil
+	if out.BackgroundHostKeyCallback != nil {
+		out.HostKeyCallback = out.BackgroundHostKeyCallback
+		out.BackgroundHostKeyCallback = nil
+	} else if opts.Broker != nil || opts.PromptSessionID != "" {
+		out.HostKeyCallback = nil
+	}
 	return out
 }
 
@@ -118,10 +128,9 @@ func (m *ForwardManager) watchServerConnection(sf *serverForwards, watched *Pool
 			return
 		}
 
-		reconnCtx, cancel := context.WithTimeout(sf.ctx, 15*time.Second)
-		_, err := m.ensureLiveClient(reconnCtx, sf)
-		cancel()
-		if err == nil || isForwardTrustFailure(err) {
+		// The route owns the provider wait. Each actual SSH dial has its own budget.
+		_, err := m.ensureLiveClient(sf.ctx, sf)
+		if err == nil || isForwardTerminalFailure(err) {
 			return
 		}
 	}
@@ -181,16 +190,26 @@ func stopForwardTimer(t *time.Timer) {
 	}
 }
 
-func isForwardTrustFailure(err error) bool {
+func isForwardAuthFailure(err error) bool {
+	if errors.Is(err, ErrAuthFailed) || errors.Is(err, ErrAuthRequired) || errors.Is(err, ErrPassphraseRequired) {
+		return true
+	}
+	var pmErr *ssh.PassphraseMissingError
+	return errors.As(err, &pmErr)
+}
+
+func isForwardHostKeyFailure(err error) bool {
 	return errors.Is(err, ErrHostTrustRejected) ||
 		errors.Is(err, ErrHostKeyChanged) ||
 		errors.Is(err, ErrHostKeyUnknown) ||
-		errors.Is(err, ErrHostKeyRevoked) ||
-		errors.Is(err, ErrAuthFailed) ||
-		errors.Is(err, ErrPassphraseRequired)
+		errors.Is(err, ErrHostKeyRevoked)
 }
 
-func (m *ForwardManager) ensureLiveClient(ctx context.Context, sf *serverForwards) (*ssh.Client, error) {
+func isForwardTerminalFailure(err error) bool {
+	return isForwardAuthFailure(err) || isForwardHostKeyFailure(err)
+}
+
+func (m *ForwardManager) ensureLiveClient(ctx context.Context, sf *serverForwards) (SSHChannels, error) {
 	m.mu.Lock()
 	if !m.ownsRoute(sf) || ctx.Err() != nil {
 		m.mu.Unlock()
@@ -211,13 +230,15 @@ func (m *ForwardManager) ensureLiveClient(ctx context.Context, sf *serverForward
 		return nil, ErrNotConnected
 	}
 	sf.reconnecting = true
-	connReq := sf.connReq
-	dialOpts := sf.dialOpts
-	fingerprint := sf.fingerprint
+	recoverRoute := sf.recover
 	startedGen := sf.watchGen
 	m.mu.Unlock()
 
-	newPooled, err := m.acquireClient(ctx, sf.serverID, connReq, fingerprint, dialOpts)
+	var newPooled *PooledClient
+	err := fmt.Errorf("%w: the forward route has no recovery right", ErrAuthRequired)
+	if recoverRoute != nil {
+		newPooled, err = recoverRoute(ctx)
+	}
 
 	m.mu.Lock()
 	if !m.ownsRoute(sf) {
@@ -243,7 +264,13 @@ func (m *ForwardManager) ensureLiveClient(ctx context.Context, sf *serverForward
 		return nil, ErrNotConnected
 	}
 	if err != nil {
-		if isForwardTrustFailure(err) {
+		switch {
+		case isForwardAuthFailure(err):
+			sf.reconnectErr = err
+			for _, af := range sf.entries {
+				af.setState(ForwardStateAuthRequired, err.Error())
+			}
+		case isForwardHostKeyFailure(err):
 			sf.reconnectErr = err
 			for _, af := range sf.entries {
 				af.setState(ForwardStateError, err.Error())

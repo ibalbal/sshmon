@@ -1,0 +1,12 @@
+$ go test -race -count=1 ./conn/... ./connsvc/... ./sshcore/... ./netd/... ./mobile/...
+ok  	sshmon/mesh/conn	3.935s
+ok  	sshmon/mesh/conn/bypass	10.569s
+ok  	sshmon/mesh/conn/sockopt	2.617s
+ok  	sshmon/mesh/connsvc	32.660s
+ok  	sshmon/mesh/connsvc/openssh	2.943s
+ok  	sshmon/mesh/sshcore	11.310s
+ok  	sshmon/mesh/netd	56.000s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.003s
+ok  	sshmon/mesh/mobile	11.352s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+exit=0

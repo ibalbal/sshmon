@@ -287,11 +287,19 @@ enum AttachmentWireFixture {
     }
 
     static func ssePrompt(promptID: String, sessionID: String, kind: String = "password") throws -> Data {
-        try fixtureJSON("events.prompt.json", replacing: [
-            "promptId": promptID,
-            "sessionId": sessionID,
-            "kind": kind
-        ])
+        var value = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: wireFixture("events.prompt.json")) as? [String: Any]
+        )
+        value["promptId"] = promptID
+        value["sessionId"] = sessionID
+        value["kind"] = kind
+        if kind == "externalSign" {
+            value.removeValue(forKey: "promptText")
+        } else {
+            value.removeValue(forKey: "signRequest")
+            value["promptText"] = ""
+        }
+        return try JSONSerialization.data(withJSONObject: value)
     }
 
     static func ssePromptClosed(promptID: String, sessionID: String, reason: String = "answered") throws -> Data {
@@ -309,7 +317,7 @@ enum AttachmentWireFixture {
 
     static func incompatibleHelloReply(instance: String = "incompatible-daemon") throws -> ConnectionScriptReply {
         let future = AirTTYProtocolHandshake(
-            protocolVersion: "2.0", minProtocolVersion: "2.0", capabilities: AirTTYProtocolHandshake.baseline
+            protocolVersion: "3.0", minProtocolVersion: "3.0", capabilities: AirTTYProtocolHandshake.baseline
         )
         return try .hello(instance: instance, handshake: future)
     }

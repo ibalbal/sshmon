@@ -6,9 +6,12 @@ SRCROOT="${SRCROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 export SRCROOT
 
 export PATH="/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:/opt/local/bin:$HOME/go/bin:$HOME/.local/bin:$HOME/.asdf/shims:$HOME/.local/share/mise/shims:$PATH"
-for sdk_bin in "$HOME"/sdk/go*/bin "$HOME"/go/sdk/go*/bin /opt/homebrew/opt/go/libexec/bin /usr/local/opt/go/libexec/bin; do
-  if [[ -d "$sdk_bin" ]]; then export PATH="$sdk_bin:$PATH"; fi
-done
+# shellcheck source=../lib/go-toolchain.sh
+source "$SRCROOT/scripts/lib/go-toolchain.sh"
+# Callers test SSHMON_GO_MISSING: some fall back to prebuilt binaries, the rest fail with its message.
+SSHMON_GO_MISSING=""
+sshmon_use_go_toolchain "$SRCROOT" || SSHMON_GO_MISSING=1
+export SSHMON_GO_MISSING
 
 # --no-optional-locks: never take .git/index.lock while Xcode/IDE git integrations run.
 common_git_dir="$(git --no-optional-locks -C "$SRCROOT" rev-parse --git-common-dir 2>/dev/null || echo "")"
@@ -27,10 +30,10 @@ sshmon_configure_go_env() {
     mkdir -p "$GOCACHE"
   fi
   if [[ -d "$SRCROOT/.build/gopath/pkg/mod" ]]; then
-    export GOTOOLCHAIN="${GOTOOLCHAIN:-local}" GOSUMDB="${GOSUMDB:-off}"
+    export GOSUMDB="${GOSUMDB:-off}"
     export GOPATH="$SRCROOT/.build/gopath" GOMODCACHE="$SRCROOT/.build/gopath/pkg/mod"
   elif [[ -n "$main_repo_root" && -d "$main_repo_root/.build/gopath/pkg/mod" ]]; then
-    export GOTOOLCHAIN="${GOTOOLCHAIN:-local}" GOSUMDB="${GOSUMDB:-off}"
+    export GOSUMDB="${GOSUMDB:-off}"
     export GOPATH="$main_repo_root/.build/gopath" GOMODCACHE="$main_repo_root/.build/gopath/pkg/mod"
   else
     export GOPROXY="${GOPROXY:-https://proxy.golang.org|https://goproxy.cn|https://mirrors.aliyun.com/goproxy/|direct}"

@@ -13,7 +13,11 @@ import (
 	"time"
 )
 
-func TestPooledBastionSingleFlightCoalescingWith2FA(t *testing.T) {
+// P2-11 B.11/B.13: concurrent new authentications have undetermined identities,
+// so they never coalesce and each authenticates its own bastion leg. Recovery
+// of an exact identity then borrows the live transit prefix (I08) and the
+// bastion authenticates zero more times.
+func TestBastionNewAuthenticationsStayIndependentAndRecoverReusesTransit(t *testing.T) {
 	vnet := newMemNet()
 	bastion := startTestSSHServer(t, vnet, "jumpops", "jumppass", "654321", nil)
 	bHost, bPort := bastion.addr()
@@ -68,13 +72,12 @@ func TestPooledBastionSingleFlightCoalescingWith2FA(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			tHost, tPort := targets[idx].addr()
-			pc, err := pool.Acquire(ctx, ConnectionRequest{
+			pc, err := pool.Authenticate(ctx, ConnectionRequest{
 				ServerID:       fmt.Sprintf("target-%d", idx),
 				Host:           tHost,
 				Port:           tPort,
 				Username:       "app",
 				AuthMethod:     "password",
-				Password:       "appsecret",
 				KnownHostsPath: khFile,
 				JumpChain: []JumpConfig{
 					{
@@ -83,10 +86,9 @@ func TestPooledBastionSingleFlightCoalescingWith2FA(t *testing.T) {
 						Port:       bPort,
 						Username:   "jumpops",
 						AuthMethod: "password",
-						Password:   "jumppass",
 					},
 				},
-			}, opts)
+			}, fixtureCredentials(opts, fixturePassword("jumppass"), fixturePassword("appsecret")))
 			handles[idx] = pc
 			errs[idx] = err
 		}(i)
@@ -98,22 +100,56 @@ func TestPooledBastionSingleFlightCoalescingWith2FA(t *testing.T) {
 			t.Fatalf("target %d Acquire failed: %v", i, err)
 		}
 	}
-	if got := bastion.connCount.Load(); got != 1 {
-		t.Fatalf("expected exactly 1 shared bastion TCP/SSH connection across %d targets, got %d", targetCount, got)
+	if got := bastion.connCount.Load(); got != targetCount {
+		t.Fatalf("new authentications coalesced on a bastion leg: %d bastion connections for %d targets", got, targetCount)
 	}
-	if got := otpPrompts.Load(); got != 1 {
-		t.Fatalf("expected exactly 1 bastion 2FA prompt across %d targets, got %d", targetCount, got)
+	if got := otpPrompts.Load(); got != targetCount {
+		t.Fatalf("expected one bastion 2FA per independent authentication (%d), got %d", targetCount, got)
 	}
 
-	for i := 0; i < targetCount-1; i++ {
+	ids := make([]AuthIdentity, targetCount)
+	chains := make([]TransportChain, targetCount)
+	reqs := make([]ConnectionRequest, targetCount)
+	for i := range handles {
+		ids[i], chains[i] = handles[i].Identity(), chainOf(handles[i].entry)
+		tHost, tPort := targets[i].addr()
+		reqs[i] = ConnectionRequest{
+			ServerID: fmt.Sprintf("target-%d", i), Host: tHost, Port: tPort, Username: "app", AuthMethod: "password",
+			KnownHostsPath: khFile,
+			JumpChain:      []JumpConfig{{ID: "shared-bastion-1", Host: bHost, Port: bPort, Username: "jumpops", AuthMethod: "password"}},
+		}
+		targets[i].dropAllConnections()
+		<-handles[i].Done()
 		handles[i].Release()
 	}
-	sess, err := handles[targetCount-1].Client().NewSession()
-	if err != nil {
-		t.Fatalf("expected remaining target session through shared bastion to stay alive: %v", err)
+	recoverOpts := opts
+	recoverOpts.Broker = PromptFunc(func(_ context.Context, it PromptItem) (PromptResponse, error) {
+		if it.JumpHop != nil {
+			return PromptResponse{PromptID: it.PromptID, Accepted: false}, nil
+		}
+		return PromptResponse{PromptID: it.PromptID, Accepted: true, Secret: "appsecret"}, nil
+	})
+	recovered := make([]*PooledClient, targetCount)
+	for i := 0; i < targetCount; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			recovered[idx], errs[idx] = pool.Recover(ctx, ids[idx], chains[idx], reqs[idx], recoverOpts)
+		}(i)
 	}
-	_ = sess.Close()
-	handles[targetCount-1].Release()
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("target %d recover failed: %v", i, err)
+		}
+		defer recovered[i].Release()
+	}
+	if got := bastion.connCount.Load(); got != targetCount {
+		t.Fatalf("recovery re-dialed the bastion: %d connections, want %d", got, targetCount)
+	}
+	if got := otpPrompts.Load(); got != targetCount {
+		t.Fatalf("recovery prompted bastion 2FA again: %d prompts, want %d", got, targetCount)
+	}
 }
 
 func TestMultiHopJumpChainMeshCompositionAndCycleDetection(t *testing.T) {
@@ -135,6 +171,13 @@ func TestMultiHopJumpChainMeshCompositionAndCycleDetection(t *testing.T) {
 	})
 	if !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("expected self-loop jump chain to fail with ErrInvalidRequest, got %v", err)
+	}
+	_, err = EffectiveJumpChain(ConnectionRequest{
+		Host: "10.0.3.10", Port: 22, Username: "root",
+		JumpChain: []JumpConfig{{ID: "hop-self", Host: "10.0.3.10", Port: 22, Username: "root"}},
+	})
+	if !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("expected self-loop jump chain with hop ID to fail with ErrInvalidRequest, got %v", err)
 	}
 	_, err = EffectiveJumpChain(ConnectionRequest{
 		Host: "192.0.2.30", Port: 22, Username: "ops",
@@ -167,18 +210,18 @@ func TestMultiHopJumpChainMeshCompositionAndCycleDetection(t *testing.T) {
 
 	req := ConnectionRequest{
 		ServerID: "prod-via-mesh-and-2hops", Host: tHost, Port: tPort,
-		Username: "prod", AuthMethod: "password", Password: "prodpass",
+		Username: "prod", AuthMethod: "password",
 		PeerNodeID: "connector-hk", PeerRoute: PeerRouteSubnetTCP,
 		JumpChain: []JumpConfig{
-			{ID: "hop-1", Host: h1Host, Port: h1Port, Username: "j1", AuthMethod: "password", Password: "p1"},
-			{ID: "hop-2", Host: h2Host, Port: h2Port, Username: "j2", AuthMethod: "password", Password: "p2"},
+			{ID: "hop-1", Host: h1Host, Port: h1Port, Username: "j1", AuthMethod: "password"},
+			{ID: "hop-2", Host: h2Host, Port: h2Port, Username: "j2", AuthMethod: "password"},
 		},
 	}
 
 	pool := NewPool()
 	defer pool.Close()
 
-	pc, err := pool.Acquire(context.Background(), req, opts)
+	pc, err := pool.Authenticate(context.Background(), req, fixtureCredentials(opts, fixturePassword("p1"), fixturePassword("p2"), fixturePassword("prodpass")))
 	if err != nil {
 		t.Fatalf("Acquire Mesh + 2-hop JumpChain failed: %v", err)
 	}
@@ -189,7 +232,7 @@ func TestMultiHopJumpChainMeshCompositionAndCycleDetection(t *testing.T) {
 			meshDialCalls.Load(), hop1.connCount.Load(), hop2.connCount.Load(), target.connCount.Load())
 	}
 
-	report := TestConnection(context.Background(), req, opts)
+	report := TestConnection(context.Background(), req, fixtureCredentials(opts, fixturePassword("p1"), fixturePassword("p2"), fixturePassword("prodpass")))
 	if !report.OK || !report.Authenticated {
 		t.Fatalf("TestConnection Mesh + 2-hop JumpChain failed: %+v", report)
 	}
@@ -217,21 +260,21 @@ func TestJumpHopIndicesAndServerIDThreaded(t *testing.T) {
 		return nil
 	}
 	req := ConnectionRequest{
-		ServerID: "srv-chain", Host: tHost, Port: tPort, Username: "t", AuthMethod: "password", Password: "pt",
+		ServerID: "srv-chain", Host: tHost, Port: tPort, Username: "t", AuthMethod: "password",
 		JumpChain: []JumpConfig{
-			{ID: "h0", Host: h0Host, Port: h0Port, Username: "j0", AuthMethod: "password", Password: "p0"},
-			{ID: "h1", Host: h1Host, Port: h1Port, Username: "j1", AuthMethod: "password", Password: "p1"},
+			{ID: "h0", Host: h0Host, Port: h0Port, Username: "j0", AuthMethod: "password"},
+			{ID: "h1", Host: h1Host, Port: h1Port, Username: "j1", AuthMethod: "password"},
 		},
 	}
 	pool := NewPool()
 	defer pool.Close()
-	mustAcquire(t, pool, req, DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: record}).Release()
+	mustAcquire(t, pool, req, fixtureCredentials(DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: record}, fixturePassword("p0"), fixturePassword("p1"), fixturePassword("pt"))).Release()
 	want := "[srv-chain:true:0 srv-chain:true:1 srv-chain:false:nil]"
 	if fmt.Sprint(seen) != want {
 		t.Fatalf("pool jump hops = %v, want %s", seen, want)
 	}
 	seen = nil
-	if rep := TestConnection(context.Background(), req, DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: record}); !rep.OK {
+	if rep := TestConnection(context.Background(), req, fixtureCredentials(DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: record}, fixturePassword("p0"), fixturePassword("p1"), fixturePassword("pt"))); !rep.OK {
 		t.Fatalf("probe failed: %+v", rep)
 	}
 	if fmt.Sprint(seen) != want {

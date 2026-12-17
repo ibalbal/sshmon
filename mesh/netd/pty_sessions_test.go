@@ -49,7 +49,7 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 
 	sessionID := "pty-resume-test-001"
 	s1, resp1, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.PeerControlProtocolVersion,
 		ClientInstanceID: "peer-a",
 		AttachMode:       proto.PTYAttachCreate,
 		Cols:             100,
@@ -103,7 +103,7 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 	// Reattach using the exact received byte offset and controller lease!
 	offset := uint64(received1.Len())
 	s2, resp2, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.PeerControlProtocolVersion,
 		ClientInstanceID: "peer-a",
 		AttachMode:       proto.PTYAttachAttach,
 		ControlLease:     resp1.ControlLease,
@@ -239,7 +239,7 @@ func TestResumablePeerPTYRejectsOtherPeerIdentityAndExplicitCloseTerminates(t *t
 
 	sessionID := "pty-owner-bound-01"
 	s1, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.PeerControlProtocolVersion,
 		ClientInstanceID: "peer-a",
 		AttachMode:       proto.PTYAttachCreate,
 		Cols:             80,
@@ -254,7 +254,7 @@ func TestResumablePeerPTYRejectsOtherPeerIdentityAndExplicitCloseTerminates(t *t
 	// Peer C (same account, different Ed25519 key) may now multi-attach concurrently as observer
 	// without hijacking peer A's controller write-lock or terminating the session.
 	sC, respC, attachCErr := peerC.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.PeerControlProtocolVersion,
 		ClientInstanceID: "peer-c",
 		AttachMode:       proto.PTYAttachAttach,
 		Cols:             80,
@@ -341,7 +341,7 @@ func openNetdPeerPTY(t *testing.T, ctx context.Context, daemon *Daemon, peerID s
 	server := httptest.NewServer(daemon.ControlHandler())
 	t.Cleanup(server.Close)
 	stream := openConnIntegrationStream(t, ctx, server, conn.TicketRequest{
-		Target: conn.Target{PeerNodeID: peerID, PeerService: proto.PeerServicePeer},
+		Target: conn.ConnectionTarget{PeerNodeID: peerID, PeerService: proto.PeerServicePeer},
 		Kind:   conn.StreamKindPTY,
 		PTY:    &conn.PTYTicketOptions{Cols: 100, Rows: 30, Term: "xterm-256color"},
 	})

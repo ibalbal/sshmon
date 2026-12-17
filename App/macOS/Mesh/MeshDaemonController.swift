@@ -71,7 +71,14 @@ final class MeshDaemonController {
     static let hiddenStaleNodesDefaultsKey = "mesh.hidden-stale-nodes.v1"
     static let maxDaemonLogBytes: Int64 = 2 * 1_024 * 1_024
 
-    var status: MeshDaemonStatus
+    @ObservationIgnored weak var sshBindings: AirTTYCredentialBindingRegistry?
+    var status: MeshDaemonStatus {
+        didSet {
+            if oldValue.sshAccountScope != status.sshAccountScope {
+                sshBindings?.switchAccount(scope: status.sshAccountScope)
+            }
+        }
+    }
     var isBusy = false
     var pingingNodeIDs: Set<String> = []
     var upgradingNodeIDs: Set<String> = []

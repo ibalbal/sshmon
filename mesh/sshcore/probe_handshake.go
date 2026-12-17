@@ -13,23 +13,24 @@ import (
 )
 
 func (p *connectionProbe) handshakeHop(ctx context.Context, raw net.Conn, idx int, hop JumpConfig, host string, port int, user string) (*ssh.Client, error) {
-	auth, cleanup, err := buildAuthMethods(ctx,
+	hsCtx, cancel := p.handshakeContext(ctx)
+	defer cancel()
+	auth, state, err := newEndpointScheduler(p.attempt,
 		authSpecFromJump(hop, p.req.ServerID, &idx, host, port, p.opts),
-		p.opts.Broker, p.opts.PromptSessionID, nil, false)
+		p.opts.Broker, p.opts.PromptSessionID, nil)
 	if err != nil {
 		return nil, err
 	}
+	defer state.revoke()
 
 	khHost, khPort := host, port
 	if idx == 0 && p.isHostSSH {
 		khHost, khPort = HostSSHKnownHostAlias(p.req.PeerNodeID), 22
 	}
 	addr := net.JoinHostPort(khHost, strconv.Itoa(khPort))
-	hk := wrapHostKeyCallback(ctx, p.req.ServerID, true, &idx, khHost, khPort, user, p.opts, nil)
-	hsCtx, cancel := p.handshakeContext(ctx)
-	client, _, err := handshakeSSH(hsCtx, raw, addr, user, auth, hk, p.timeout, p.opts.Broker != nil)
-	cancel()
-	cleanup()
+	hk := wrapHostKeyCallback(hsCtx, p.req.ServerID, true, &idx, khHost, khPort, user, p.opts, nil)
+	client, _, _, err := handshakeSSH(hsCtx, p.attempt, raw, addr, user, auth, hk, p.timeout, p.opts.Broker != nil)
+	state.revoke()
 	return client, err
 }
 
@@ -47,7 +48,7 @@ type probeHostKeyTiming struct {
 	err                    error
 }
 
-func (p *connectionProbe) handshakeTarget(ctx context.Context, auth []ssh.AuthMethod, obs *authObserver) (*ssh.Client, string, error) {
+func (p *connectionProbe) handshakeTarget(ctx context.Context, auth *authScheduler, _ *endpointAuth, obs *authObserver) (*ssh.Client, string, error) {
 	var mu sync.Mutex
 	var hostKey probeHostKeyTiming
 	start := time.Now()
@@ -72,10 +73,8 @@ func (p *connectionProbe) handshakeTarget(ctx context.Context, auth []ssh.AuthMe
 		return err
 	}
 
-	hsCtx, cancel := p.handshakeContext(ctx)
 	addr := net.JoinHostPort(p.khHost, strconv.Itoa(p.khPort))
-	client, version, err := handshakeSSH(hsCtx, p.rawConn, addr, p.user, auth, callback, p.timeout, p.opts.Broker != nil)
-	cancel()
+	client, version, _, err := handshakeSSH(ctx, p.attempt, p.rawConn, addr, p.user, auth, callback, p.timeout, p.opts.Broker != nil)
 
 	p.report.ServerVersion = version
 	p.report.AvailableAuthMethods = obs.list()

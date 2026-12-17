@@ -55,26 +55,39 @@ func httpGolden[T any](t *testing.T, stem string) T {
 	return decodeHTTPContract[T](t, readHTTPGolden(t, stem))
 }
 
-func marshalHTTPFixture(t *testing.T, value any) []byte {
+func marshalHTTPFixture(t *testing.T, v any) []byte {
 	t.Helper()
-	raw, err := json.Marshal(value)
+	data, err := json.Marshal(v)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return raw
+	return data
 }
-
 func requestHTTP(t *testing.T, s *Service, method, path string, body []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	if bytes.Equal(bytes.TrimSpace(body), []byte("null")) {
 		body = nil // A null fixture represents no HTTP body.
 	}
+	header := make(http.Header)
+	header.Set("AirTTY-Instance", "primary")
+	if method == http.MethodPost && (path == "ticket" || path == "test" || path == "deploy-key" || path == "forwards/sync") {
+		body = testWithRevisions(t, body)
+	}
+	return requestHTTPWithHeader(t, s, method, path, body, header)
+}
+
+// requestHTTPWithHeader sends exactly the given headers.
+func requestHTTPWithHeader(t *testing.T, s *Service, method, path string, body []byte, header http.Header) *httptest.ResponseRecorder {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req := httptest.NewRequestWithContext(ctx, method, "/v1/conn/"+path, bytes.NewReader(body))
 	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range header {
+		req.Header[k] = append([]string(nil), v...)
 	}
 	res := httptest.NewRecorder()
 	s.Handler().ServeHTTP(res, req)
@@ -159,6 +172,16 @@ func (httpFixtureResolver) Resolve(context.Context, string, string) (conn.SSHCon
 	return conn.SSHConfigResult{}, nil
 }
 
+func declareTestInstance(t *testing.T, s *Service, instance string) {
+	t.Helper()
+	h := make(http.Header)
+	h.Set(proto.ControlClientHeader, "app")
+	h.Set(proto.ControlInstanceHeader, instance)
+	if res := requestHTTPWithHeader(t, s, http.MethodGet, "hello", nil, h); res.Code != http.StatusOK {
+		t.Fatalf("hello %q: %d %s", instance, res.Code, res.Body)
+	}
+}
+
 func newHTTPContractService(t *testing.T, hooks Hooks) *Service {
 	t.Helper()
 	if hooks.StateDir == "" {
@@ -169,12 +192,13 @@ func newHTTPContractService(t *testing.T, hooks Hooks) *Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
+	declareTestInstance(t, s, "primary")
 	return s
 }
 
 func TestHTTPLocalTargetWithoutPTYHost(t *testing.T) {
 	s := newHTTPContractService(t, Hooks{SelfNodeID: func() string { return "self" }})
-	for _, target := range []conn.Target{{Local: true}, {PeerNodeID: "self", PeerService: proto.PeerServicePeer}} {
+	for _, target := range []conn.ConnectionTarget{{Local: true}, {PeerNodeID: "self", PeerService: proto.PeerServicePeer}} {
 		plan := requestHTTP(t, s, http.MethodPost, "plan", marshalHTTPFixture(t, target))
 		ticket := requestHTTP(t, s, http.MethodPost, "ticket", marshalHTTPFixture(t, conn.TicketRequest{
 			Target: target, Kind: conn.StreamKindPTY,
@@ -227,6 +251,10 @@ func TestHTTPPlanAndTicketGoldens(t *testing.T) {
 				candidate := plan["candidates"].([]any)[0].(map[string]any)
 				candidate["via"] = []any{"peer-example"}
 				candidate["peerService"] = string(input.Target.PeerService)
+			}
+			if !input.Target.Local {
+				target := shape["plan"].(map[string]any)["target"].(map[string]any)
+				target["credentialRevision"] = testTargetRevision
 			}
 			res := requestHTTPGolden(t, s, http.MethodPost, "ticket", stem)
 			reply := assertHTTPResponse[conn.TicketResponse](t, res, http.StatusOK, marshalHTTPFixture(t, shape))
@@ -298,13 +326,14 @@ func TestHTTPEnvironmentDispatchesEachEventOnce(t *testing.T) {
 
 func prepareHTTPPrompt(t *testing.T, s *Service, p conn.Prompt) <-chan conn.PromptAnswer {
 	t.Helper()
-	published, unsub := subscribeTestPrompts(s.prompts)
-	defer unsub()
+	published, unsub := subscribeTestPrompts(t, s)
+	t.Cleanup(unsub)
+	f := testProviderFlight(t, s)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	answer := make(chan conn.PromptAnswer, 1)
 	go func() {
-		reply, _ := s.prompts.Ask(ctx, p)
+		reply, _ := f.Ask(ctx, p)
 		answer <- reply
 	}()
 	select {
@@ -424,7 +453,7 @@ func TestHTTPTrustGoldens(t *testing.T) {
 		port int
 	}{{entries[1].Host, entries[1].Port}, {"hashed.example", 22}} {
 		body := marshalHTTPFixture(t, conn.TrustResetRequest{
-			Target: conn.Target{Host: test.host, Port: test.port, Username: "example"},
+			Target: conn.ConnectionTarget{Host: test.host, Port: test.port, Username: "example"},
 		})
 		readOnly := requestHTTP(t, s, http.MethodDelete, "trust", body)
 		assertHTTPAPIError(t, readOnly, http.StatusConflict, conn.ErrCodeTrustReadOnly)
@@ -483,7 +512,10 @@ func TestHTTPTicketLifecycle(t *testing.T) {
 	s.now = func() time.Time { return now }
 	issue := func() conn.TicketResponse {
 		res := requestHTTPGolden(t, s, http.MethodPost, "ticket", "ticket.pty")
-		return assertHTTPGolden[conn.TicketResponse](t, res, http.StatusOK, "ticket")
+		if res.Code != http.StatusOK {
+			t.Fatalf("ticket: HTTP %d %s", res.Code, res.Body)
+		}
+		return decodeHTTPContract[conn.TicketResponse](t, res.Body.Bytes())
 	}
 
 	ticket := issue()

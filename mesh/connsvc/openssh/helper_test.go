@@ -92,18 +92,20 @@ func TestDialHelperHalfClosesAndDrainsUpgradeBuffer(t *testing.T) {
 func TestManagedProcessDrainsAndReaps(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	inv := Invocation{Executable: "/bin/sh", Args: []string{"-c", "printf 'auth detail secret\\n' >&2; exit 255"}}
-	proc, err := inv.Start(ctx, "secret")
+	inv := Invocation{Owner: testProcessOwner(t), Executable: "/bin/sh", Args: []string{"-c", "printf 'auth detail secret\\n' >&2; exit 255"}}
+	proc, err := inv.Start(ctx, func() []string { return []string{"secret"} })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer proc.Close()
-	if _, err := io.Copy(io.Discard, proc.Stderr()); err != nil {
+	if diagnostic, err := io.ReadAll(proc.Stderr()); err != nil {
 		t.Fatal(err)
+	} else if string(diagnostic) != "[REDACTED]\n" {
+		t.Fatal("authentication stderr was not withheld")
 	}
 	code, err := proc.Wait()
 	var api conn.APIError
-	if code != 255 || !errors.As(err, &api) || api.Message != "auth detail [REDACTED]" {
+	if code != 255 || !errors.As(err, &api) || api.Code != conn.ErrCodeInternal || api.Message != "OpenSSH exited with status 255 (internal)" {
 		t.Fatalf("process exit = %d, %v", code, err)
 	}
 	if err := proc.cmd.Process.Kill(); !errors.Is(err, os.ErrProcessDone) {

@@ -1,0 +1,23 @@
+{
+  "promptId": "prompt-external-sign-cert",
+  "sessionId": "session-example",
+  "kind": "externalSign",
+  "host": "192.0.2.10",
+  "port": 22,
+  "username": "example",
+  "keyRef": "example-hardware-key",
+  "algorithm": "ssh-ed25519-cert-v01@openssh.com",
+  "fingerprint": "SHA256:BRQzSjuf1JHXdAKeRb9HN/QBgWFP6TPOfXNsT5y+76Y",
+  "title": "Approve hardware certificate signing",
+  "instruction": "example-hardware-key",
+  "echo": false,
+  "serverId": "airtty-example",
+  "signRequest": {
+    "sessionIdentifier": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+    "user": "example",
+    "service": "ssh-connection",
+    "algorithm": "ssh-ed25519-cert-v01@openssh.com",
+    "keyRef": "example-hardware-key",
+    "fingerprint": "SHA256:BRQzSjuf1JHXdAKeRb9HN/QBgWFP6TPOfXNsT5y+76Y"
+  }
+}

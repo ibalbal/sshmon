@@ -88,6 +88,7 @@ struct AirTTYPTYSessionRemoved: Codable, Equatable, Sendable {
 
 struct AirTTYClientPTYSessions: PTYSessionService {
     let http: AirTTYConnectionHTTP
+    let events: ConnectionEventStore
 
     private func path(_ id: String? = nil, peer: String?) -> String {
         let suffix = id.map { "/" + AirTTYConnectionHTTP.segment($0) } ?? ""
@@ -109,5 +110,6 @@ struct AirTTYClientPTYSessions: PTYSessionService {
 
     func terminate(ptySessionID: String, peerNodeID: String?) async throws {
         try await http.empty("DELETE", path(ptySessionID, peer: peerNodeID))
+        if peerNodeID == nil { await events.bindProvider(.pty(ptySessionID), to: nil) }
     }
 }

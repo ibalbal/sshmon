@@ -335,12 +335,12 @@ func streamFrame(_ type: UInt8, _ payload: Data = Data()) -> Data {
 
 let scriptHello = "GET /v1/conn/hello"
 let scriptTicket = "POST /v1/conn/ticket"
-let scriptEvents = "GET /v1/conn/events"
+let scriptEvents = "GET /v1/conn/events?provider=1"
 func scriptUpgrade(_ kind: String) -> String {
     "GET /v1/conn/stream/\(kind)?ticket=example-single-use-ticket"
 }
 
-let connectionTestTarget = AirTTYTarget(serverID: "airtty-test", host: "192.0.2.10", username: "example")
+let connectionTestTarget = AirTTYConnectionTarget(serverID: "airtty-test", host: "192.0.2.10", username: "example")
 let connectionTestSize = TerminalSize(cols: 80, rows: 24)
 
 /// Runs a socket-script test body and guarantees gate failure, registered task/attachment cleanup,
@@ -367,3 +367,4 @@ func withSocketScriptCleanup(
     if caught == nil { await server.stop(file: file, line: line) }
     if let caught { throw caught }
 }
+

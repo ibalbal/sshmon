@@ -115,7 +115,7 @@ struct AirTTYConnectionPromptSheet: View {
         } else {
             let state: AirTTYConnectionStatus = switch failure.error.code {
             case .authFailed: .authFailed
-            case .authRequired: .authRequired
+            case .authRequired: failure.error.authRequiredReason == .transportUnavailable ? .transportRecovering : .authRequired
             default: .openDenied(failure.error.reason ?? .notPermitted)
             }
             AirTTYConnectionStatusView(

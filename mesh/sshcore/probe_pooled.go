@@ -7,10 +7,10 @@ import (
 )
 
 // ProbePooledConnection tests the same SSH transport used by sessions and
-// forwards. A cold probe establishes that transport through the pool.
-func ProbePooledConnection(ctx context.Context, pool *Pool, req ConnectionRequest, opts DialOptions) (ProbeReport, error) {
+// forwards. acquire is the caller's pool operation (Authenticate or Borrow).
+func ProbePooledConnection(ctx context.Context, timeoutSeconds int, acquire func(context.Context) (*PooledClient, error)) (ProbeReport, error) {
 	start := time.Now()
-	client, err := pool.Acquire(ctx, req, opts)
+	client, err := acquire(ctx)
 	elapsed := time.Since(start).Milliseconds()
 	report := ProbeReport{AvailableAuthMethods: []string{}, TotalMs: elapsed}
 	if err != nil {
@@ -31,7 +31,7 @@ func ProbePooledConnection(ctx context.Context, pool *Pool, req ConnectionReques
 		{Name: "hostKey", Label: "主机指纹校验", Status: "ok", Detail: fmt.Sprintf("%s %s", report.HostKeyAlgorithm, report.HostKeyFingerprint)},
 		{Name: "auth", Label: "身份认证", Status: "ok"},
 	}
-	probe := connectionProbe{report: &report, timeout: normalizeTimeout(req.TimeoutSeconds)}
+	probe := connectionProbe{report: &report, timeout: normalizeTimeout(timeoutSeconds)}
 	err = probe.probeSystem(ctx, client.Client())
 	report.TotalMs = time.Since(start).Milliseconds()
 	report.OK = err == nil
