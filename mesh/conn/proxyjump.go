@@ -5,20 +5,21 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
 	"sshmon/mesh/sshcore"
 )
 
-func (p *RoutePlanner) resolveProxyJump(ctx context.Context, target *Target, directive string, lookup SSHConfigResolver) ([]string, error) {
-	var chain []Target
+func (p *RoutePlanner) resolveProxyJump(ctx context.Context, target *ConnectionTarget, directive string, lookup SSHConfigResolver) ([]string, error) {
+	var chain []ConnectionTarget
 	for directive != "" {
 		tokens := strings.Split(directive, ",")
 		if len(chain)+len(tokens) > sshcore.MaxJumpChainHops {
 			return nil, fmt.Errorf("%w: ProxyJump exceeds %d hops", ErrInvalidTarget, sshcore.MaxJumpChainHops)
 		}
-		outer := make([]Target, len(tokens), len(tokens)+len(chain))
+		outer := make([]ConnectionTarget, len(tokens), len(tokens)+len(chain))
 		var firstCfg SSHConfigResult
 		for i, token := range tokens {
 			hop, cfg, err := p.resolveProxyJumpHop(ctx, strings.TrimSpace(token), target.Username, lookup)
@@ -54,8 +55,15 @@ func (p *RoutePlanner) resolveProxyJump(ctx context.Context, target *Target, dir
 			break
 		}
 	}
+	seen := make(map[string]bool, len(chain))
 	for _, hop := range chain {
-		target.JumpChain = append(target.JumpChain, sshcore.JumpConfig{
+		id := "sshconfig:" + hop.SSHConfigAlias
+		if seen[id] {
+			return nil, fmt.Errorf("%w: ProxyJump uses alias %q more than once", ErrInvalidTarget, hop.SSHConfigAlias)
+		}
+		seen[id] = true
+		target.JumpChain = append(target.JumpChain, ConnectionHop{
+			ID: id, CredentialRevision: proxyJumpHopRevision(hop),
 			Host: hop.Host, Port: hop.Port, Username: hop.Username,
 			IdentityFiles: hop.IdentityFiles, IdentityAgent: hop.IdentityAgent,
 		})
@@ -63,7 +71,33 @@ func (p *RoutePlanner) resolveProxyJump(ctx context.Context, target *Target, dir
 	return proxyJumpAliases(chain), validateResolvedTarget(target)
 }
 
-func proxyJumpAliases(chain []Target) []string {
+// proxyJumpHopRevision is the Go-determined source revision of a ProxyJump hop
+// resolved from ssh_config (P2-11 B.21 K1-1). It covers the alias, the
+// effective endpoint and agent selection, and the verifiable metadata (never
+// the contents) of every identity file and its public and certificate
+// companions, so replacing a key in place yields a new revision.
+func proxyJumpHopRevision(hop ConnectionTarget) string {
+	parts := []string{"alias", hop.SSHConfigAlias, "host", hop.Host, "port", strconv.Itoa(hop.Port),
+		"user", hop.Username, "agent", hop.IdentityAgent}
+	for _, f := range hop.IdentityFiles {
+		path := sshcore.ExpandPath(strings.TrimSpace(f))
+		parts = append(parts, "identity", path)
+		for _, p := range []string{path, path + ".pub", path + "-cert.pub"} {
+			parts = append(parts, identitySourceMetadata(p))
+		}
+	}
+	return sshcore.DerivedSourceRevision(parts...)
+}
+
+func identitySourceMetadata(path string) string {
+	st, err := os.Stat(path)
+	if err != nil {
+		return "absent"
+	}
+	return fmt.Sprintf("%d|%d|%o", st.Size(), st.ModTime().UnixNano(), st.Mode())
+}
+
+func proxyJumpAliases(chain []ConnectionTarget) []string {
 	aliases := make([]string, len(chain))
 	for i, hop := range chain {
 		aliases[i] = hop.SSHConfigAlias
@@ -71,12 +105,12 @@ func proxyJumpAliases(chain []Target) []string {
 	return aliases
 }
 
-func (p *RoutePlanner) resolveProxyJumpHop(ctx context.Context, raw, defaultUser string, lookup SSHConfigResolver) (Target, SSHConfigResult, error) {
+func (p *RoutePlanner) resolveProxyJumpHop(ctx context.Context, raw, defaultUser string, lookup SSHConfigResolver) (ConnectionTarget, SSHConfigResult, error) {
 	alias, user, port, err := parseProxyJumpHop(raw)
 	if err != nil {
-		return Target{}, SSHConfigResult{}, err
+		return ConnectionTarget{}, SSHConfigResult{}, err
 	}
-	hop := Target{SSHConfigAlias: alias, Username: user, Port: port}
+	hop := ConnectionTarget{SSHConfigAlias: alias, Username: user, Port: port}
 	cfg, err := lookup.Resolve(ctx, alias, user)
 	if err != nil {
 		return hop, cfg, err

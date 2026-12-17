@@ -10,24 +10,46 @@ import (
 	"time"
 )
 
-func isRemoteBoundRule(rule PortForwardRule) bool {
-	return rule.Kind == ForwardKindRemote || rule.Kind == ForwardKindRemoteUnix
-}
-
 type serverForwards struct {
 	serverID         string
-	fingerprint      string
 	pooled           *PooledClient
 	connectedAt      time.Time
 	reconnectAttempt int
-	connReq          *ConnectionRequest
-	dialOpts         DialOptions
+	release          func()
+	recover          func(context.Context) (*PooledClient, error)
 	entries          map[string]*activeForward // rule.ID -> activeForward
 	watchGen         uint64
 	reconnecting     bool
 	reconnectErr     error
 	ctx              context.Context
 	cancel           context.CancelFunc
+}
+
+// Route replacement stops admission before releasing the old lease. Existing
+// streams still inherit server shutdown and owner invalidation.
+func (sf *serverForwards) drain(done func()) {
+	for _, af := range sf.entries {
+		af.stopAccepting()
+	}
+	finish := func() {
+		for _, af := range sf.entries {
+			af.streams.Wait()
+		}
+		sf.stopAll()
+		done()
+	}
+	for _, af := range sf.entries {
+		if af.activeConns.Load() != 0 {
+			go finish()
+			return
+		}
+	}
+	finish()
+}
+
+func (sf *serverForwards) Close() error {
+	sf.cancel()
+	return nil
 }
 
 func (sf *serverForwards) stopAll() {
@@ -37,6 +59,9 @@ func (sf *serverForwards) stopAll() {
 	}
 	if sf.pooled != nil {
 		sf.pooled.Release()
+	}
+	if sf.release != nil {
+		sf.release()
 	}
 }
 
@@ -58,8 +83,9 @@ type ForwardManager struct {
 	LocalUnixDial   func(ctx context.Context, socketPath string) (net.Conn, error)
 	reconnectPolicy ForwardReconnectPolicy
 
-	mu      sync.Mutex
-	servers map[string]*forwardServer // serverId -> forwardServer
+	mu       sync.Mutex
+	servers  map[string]*forwardServer // serverId -> forwardServer
+	draining map[*serverForwards]struct{}
 }
 
 // NewForwardManager creates a ForwardManager backed by pool and panics if the
@@ -78,165 +104,68 @@ func NewForwardManager(pool *Pool, policy ForwardReconnectPolicy) *ForwardManage
 		pool:            pool,
 		reconnectPolicy: policy,
 		servers:         make(map[string]*forwardServer),
+		draining:        make(map[*serverForwards]struct{}),
 	}
 }
 
-// NormalizeForwardRule validates a rule and applies the shared forwarding defaults.
-func NormalizeForwardRule(rule PortForwardRule) (PortForwardRule, error) {
-	r := rule
-	r.ID = strings.TrimSpace(r.ID)
-	r.Label = strings.TrimSpace(r.Label)
-	r.Kind = strings.TrimSpace(r.Kind)
-	r.BindHost = strings.TrimSpace(r.BindHost)
-	r.TargetHost = strings.TrimSpace(r.TargetHost)
-	r.BindSocketPath = strings.TrimSpace(r.BindSocketPath)
-	r.TargetSocketPath = strings.TrimSpace(r.TargetSocketPath)
-
-	if r.ID == "" {
-		return r, errors.New("port forward rule id is required")
+// detachRouteLocked transfers ownership to the drain set before releasing
+// m.mu. Only an explicit shutdown may cancel accepted streams in this set.
+// Run the returned function outside the lock to close listeners and leases.
+func (m *ForwardManager) detachRouteLocked(server *forwardServer) func() {
+	sf := server.route
+	if sf == nil {
+		return func() {}
 	}
-
-	// Auto-promote local/remote rules when BindSocketPath is specified.
-	if r.Kind == ForwardKindLocal && r.BindSocketPath != "" {
-		r.Kind = ForwardKindLocalUnix
+	server.route = nil
+	m.draining[sf] = struct{}{}
+	return func() {
+		sf.drain(func() {
+			m.mu.Lock()
+			delete(m.draining, sf)
+			m.mu.Unlock()
+		})
 	}
-	if r.Kind == ForwardKindRemote && r.BindSocketPath != "" {
-		r.Kind = ForwardKindRemoteUnix
-	}
-
-	switch r.Kind {
-	case ForwardKindLocal, ForwardKindRemote:
-		if r.BindHost == "" {
-			r.BindHost = "127.0.0.1"
-		}
-		if r.BindPort < 0 || r.BindPort > 65535 {
-			return r, fmt.Errorf("invalid bindPort %d", r.BindPort)
-		}
-		if r.TargetSocketPath == "" {
-			if r.TargetHost == "" {
-				r.TargetHost = "127.0.0.1"
-			}
-			if r.TargetPort <= 0 || r.TargetPort > 65535 {
-				return r, fmt.Errorf("invalid targetPort %d", r.TargetPort)
-			}
-		}
-
-	case ForwardKindLocalUnix:
-		if r.BindSocketPath == "" || strings.ContainsAny(r.BindSocketPath, "\x00\r\n") {
-			return r, errors.New("localUnix rule requires a valid bindSocketPath")
-		}
-		if r.TargetSocketPath == "" {
-			if r.TargetHost == "" {
-				r.TargetHost = "127.0.0.1"
-			}
-			if r.TargetPort <= 0 || r.TargetPort > 65535 {
-				return r, errors.New("localUnix rule requires targetSocketPath or targetHost:targetPort")
-			}
-		}
-
-	case ForwardKindRemoteUnix:
-		if r.BindSocketPath == "" || strings.ContainsAny(r.BindSocketPath, "\x00\r\n") {
-			return r, errors.New("remoteUnix rule requires a valid bindSocketPath")
-		}
-		if r.TargetSocketPath == "" {
-			if r.TargetHost == "" {
-				r.TargetHost = "127.0.0.1"
-			}
-			if r.TargetPort <= 0 || r.TargetPort > 65535 {
-				return r, errors.New("remoteUnix rule requires targetSocketPath or targetHost:targetPort")
-			}
-		}
-
-	case ForwardKindDynamicSOCKS5:
-		if r.BindHost == "" {
-			r.BindHost = "127.0.0.1"
-		}
-		if r.BindPort < 0 || r.BindPort > 65535 {
-			return r, fmt.Errorf("invalid bindPort %d", r.BindPort)
-		}
-
-	default:
-		return r, fmt.Errorf("unsupported port forward kind %q", r.Kind)
-	}
-	return r, nil
 }
 
-// ForwardRulesEquivalent compares the listener and destination of normalized rules.
-func ForwardRulesEquivalent(a, b PortForwardRule) bool {
-	return a.ID == b.ID &&
-		a.Kind == b.Kind &&
-		a.BindHost == b.BindHost &&
-		a.BindPort == b.BindPort &&
-		a.TargetHost == b.TargetHost &&
-		a.TargetPort == b.TargetPort &&
-		a.BindSocketPath == b.BindSocketPath &&
-		a.TargetSocketPath == b.TargetSocketPath
-}
-
-func cloneConnectionRequestWithServerID(req *ConnectionRequest, sid string) *ConnectionRequest {
-	if req == nil {
-		return nil
-	}
-	cp := *req
-	cp.ServerID = sid
-	if len(req.IdentityFiles) > 0 {
-		cp.IdentityFiles = append([]string(nil), req.IdentityFiles...)
-	}
-	if len(req.ExternalKeys) > 0 {
-		cp.ExternalKeys = append([]ExternalKeySpec(nil), req.ExternalKeys...)
-	}
-	if req.Jump != nil {
-		j := *req.Jump
-		cp.Jump = &j
-	}
-	if len(req.JumpChain) > 0 {
-		cp.JumpChain = append([]JumpConfig(nil), req.JumpChain...)
-	}
-	return &cp
-}
-
-func (m *ForwardManager) acquireClient(
-	ctx context.Context,
-	sid string,
-	req *ConnectionRequest,
-	fingerprint string,
-	opts DialOptions,
-) (*PooledClient, error) {
-	if m.pool == nil {
-		return nil, errors.New("SSH connection pool is nil")
-	}
-	if req != nil {
-		return m.pool.Acquire(ctx, *req, opts)
-	}
-	if pc, ok := m.pool.activeClientWithFingerprint(fingerprint); ok {
-		if pc.IsAlive() {
-			return pc, nil
+func (m *ForwardManager) cancelDrainingLocked(sid string) {
+	for sf := range m.draining {
+		if sid == "" || sf.serverID == sid {
+			sf.cancel()
 		}
-		pc.Release()
 	}
-	return nil, fmt.Errorf("%w: %s", ErrNotConnected, sid)
 }
 
 // ownsRoute must be called with m.mu held.
 func (m *ForwardManager) ownsRoute(sf *serverForwards) bool {
 	server := m.servers[sf.serverID]
-	return server != nil && server.route == sf
+	return server != nil && server.route == sf && sf.ctx.Err() == nil
 }
 
-// SyncForwards reconciles the running tunnels for serverID against the desired rules slice.
+// ForwardTransport supplies a lease and its owner for a forward route.
+type ForwardTransport struct {
+	// Release closes the business after the last stream on the route exits.
+	Release func()
+	Acquire func(ctx context.Context) (*PooledClient, error)
+	// Replaces stops admitting streams to the old target even on failure.
+	Replaces bool
+	// Recover uses the existing business and original transport identity.
+	Recover func(ctx context.Context) (*PooledClient, error)
+}
+
+// SyncForwards reconciles the running tunnels for serverID against rules on
+// the transport t acquires.
 func (m *ForwardManager) SyncForwards(
 	ctx context.Context,
 	serverID string,
-	req *ConnectionRequest,
+	t ForwardTransport,
 	rules []PortForwardRule,
-	opts DialOptions,
 ) ([]PortForwardStatus, error) {
 	sid := strings.TrimSpace(serverID)
-	if sid == "" && req != nil {
-		sid = normalizedServerKey(*req)
-	}
 	if sid == "" {
 		return []PortForwardStatus{}, errors.New("serverId is required")
+	}
+	if t.Acquire == nil {
+		return forwardErrorStatuses(rules, ErrAuthRequired), fmt.Errorf("%w: no forward transport", ErrAuthRequired)
 	}
 
 	hasEnabled := false
@@ -249,16 +178,6 @@ func (m *ForwardManager) SyncForwards(
 	if !hasEnabled {
 		m.CloseServer(sid)
 		return forwardErrorStatuses(rules, nil), nil
-	}
-
-	storedReq := cloneConnectionRequestWithServerID(req, sid)
-	var fingerprint string
-	var validationErr error
-	if storedReq != nil {
-		validationErr = validateConnectionRequest(*storedReq)
-		if validationErr == nil {
-			fingerprint = ConnectionFingerprint(*storedReq)
-		}
 	}
 
 	m.mu.Lock()
@@ -279,9 +198,33 @@ func (m *ForwardManager) SyncForwards(
 		return forwardErrorStatuses(rules, ErrNotConnected), ErrNotConnected
 	}
 
+	// Stop admission before dialing. Incoming clients must never reach the
+	// old target while replacement authentication waits for a provider.
+	if t.Replaces {
+		m.mu.Lock()
+		if m.servers[sid] != server {
+			m.mu.Unlock()
+			return forwardErrorStatuses(rules, ErrNotConnected), ErrNotConnected
+		}
+		drain := m.detachRouteLocked(server)
+		m.mu.Unlock()
+		drain()
+	}
+
+	// Closing the server cancels an in-flight authentication.
+	acqCtx, cancelAcq := context.WithCancel(ctx)
+	stopAcq := context.AfterFunc(server.ctx, cancelAcq)
+	acquired, err := t.Acquire(acqCtx)
+	stopAcq()
+	cancelAcq()
+	if err != nil {
+		return forwardErrorStatuses(rules, err), err
+	}
+
 	m.mu.Lock()
 	if m.servers[sid] != server || ctx.Err() != nil {
 		m.mu.Unlock()
+		acquired.Release()
 		err := ctx.Err()
 		if err == nil {
 			err = ErrNotConnected
@@ -290,57 +233,40 @@ func (m *ForwardManager) SyncForwards(
 	}
 
 	sf := server.route
-	if validationErr != nil {
-		server.route = nil
-		m.mu.Unlock()
-		if sf != nil {
-			sf.stopAll()
-		}
-		return forwardErrorStatuses(rules, validationErr), validationErr
-	}
-
-	var retired *serverForwards
-	if sf == nil || (storedReq != nil && sf.fingerprint != fingerprint) {
-		retired = sf
-		routeCtx, cancelRoute := context.WithCancel(server.ctx)
+	var drain func()
+	// A new business owns its listeners even when it shares a transport.
+	if sf == nil || t.Release != nil || (acquired != nil && (sf.pooled == nil || sf.pooled.entry != acquired.entry)) {
+		drain = m.detachRouteLocked(server)
+		// server.ctx controls pending acquisitions. A retired route outlives it.
+		routeCtx, cancelRoute := context.WithCancel(context.Background())
 		sf = &serverForwards{
-			serverID:    sid,
-			fingerprint: fingerprint,
-			entries:     make(map[string]*activeForward),
-			ctx:         routeCtx,
-			cancel:      cancelRoute,
+			serverID: sid,
+			release:  t.Release,
+			entries:  make(map[string]*activeForward),
+			ctx:      routeCtx,
+			cancel:   cancelRoute,
+		}
+		if acquired != nil && !acquired.ownsOwner {
+			if err := acquired.Register(sf); err != nil {
+				m.mu.Unlock()
+				cancelRoute()
+				acquired.Release()
+				drain()
+				return forwardErrorStatuses(rules, err), err
+			}
 		}
 		server.route = sf
 	}
-	if storedReq != nil {
-		sf.connReq = storedReq
-		sf.dialOpts = sanitizeBackgroundDialOptions(opts)
-	} else if sf.connReq != nil {
-		storedReq = sf.connReq
-		opts = sf.dialOpts
-	}
-	fingerprint = sf.fingerprint
-	pooled := sf.pooled
+	sf.recover = t.Recover
 	m.mu.Unlock()
 
-	// Replacing a route retires its listeners and streams before any new dial,
-	// including when the new endpoint cannot connect.
-	if retired != nil {
-		retired.stopAll()
+	if drain != nil {
+		drain()
 	}
 	dialCtx, cancelDial := context.WithCancel(ctx)
 	defer cancelDial()
 	stopCancel := context.AfterFunc(sf.ctx, cancelDial)
 	defer stopCancel()
-
-	var acquired *PooledClient
-	if !pooled.IsAlive() {
-		var err error
-		acquired, err = m.acquireClient(dialCtx, sid, storedReq, fingerprint, opts)
-		if err != nil {
-			return forwardErrorStatuses(rules, err), err
-		}
-	}
 
 	m.mu.Lock()
 	if !m.ownsRoute(sf) || dialCtx.Err() != nil {
@@ -360,13 +286,12 @@ func (m *ForwardManager) SyncForwards(
 		replaced = sf.pooled
 		sf.pooled = acquired
 		sf.connectedAt = now
-		sf.fingerprint = acquired.entry.fingerprint
 		sf.reconnectErr = nil
 		sf.watchGen++
 		startWatch = true
 		acquired = nil
 	}
-	pooled = sf.pooled
+	pooled := sf.pooled
 	watchGen := sf.watchGen
 	if startWatch {
 		defer func() { go m.watchServerConnection(sf, pooled, watchGen) }()
@@ -431,7 +356,10 @@ func (m *ForwardManager) SyncForwards(
 
 		var af *activeForward
 		if ruleErr == nil {
-			af, ruleErr = m.startForward(sf, pooled.Client(), norm)
+			af, ruleErr = m.startForward(sf, pooled, norm)
+			if errors.Is(ruleErr, ErrScopeInvalidated) {
+				return forwardErrorStatuses(rules, ruleErr), ruleErr
+			}
 		}
 		if ruleErr != nil {
 			af = newActiveForward(sf.ctx, norm, nil, "")
@@ -451,6 +379,9 @@ func (m *ForwardManager) SyncForwards(
 		previous := sf.entries[rid]
 		sf.entries[rid] = af
 		m.mu.Unlock()
+		if ruleErr == nil {
+			m.serveForward(sf, af)
+		}
 		if previous != nil {
 			previous.stop()
 		}
@@ -458,6 +389,23 @@ func (m *ForwardManager) SyncForwards(
 	}
 
 	return statuses, nil
+}
+
+// DrainServer removes the route before stopping admission. Its lease is
+// released by the last stream, just as for an in-engine route replacement.
+func (m *ForwardManager) DrainServer(serverID string) {
+	sid := strings.TrimSpace(serverID)
+	m.mu.Lock()
+	server := m.servers[sid]
+	if server == nil {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.servers, sid)
+	drain := m.detachRouteLocked(server)
+	m.mu.Unlock()
+	server.cancel()
+	drain()
 }
 
 // CloseServer stops all active port forwards and releases the pooled SSH client for serverID.
@@ -469,6 +417,7 @@ func (m *ForwardManager) CloseServer(serverID string) {
 	m.mu.Lock()
 	server := m.servers[sid]
 	delete(m.servers, sid)
+	m.cancelDrainingLocked(sid)
 	m.mu.Unlock()
 
 	if server != nil {
@@ -484,6 +433,7 @@ func (m *ForwardManager) CloseAll() {
 	m.mu.Lock()
 	all := m.servers
 	m.servers = make(map[string]*forwardServer)
+	m.cancelDrainingLocked("")
 	m.mu.Unlock()
 
 	for _, server := range all {

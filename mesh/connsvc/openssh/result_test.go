@@ -24,10 +24,10 @@ func TestClassifyExit(t *testing.T) {
 	}
 	for _, tt := range tests {
 		var api conn.APIError
-		if err := ClassifyExit(255, tt.stderr, "details"); !errors.As(err, &api) || api.Code != tt.code {
+		if err := ClassifyExit(255, tt.stderr+" unknown-canary"); !errors.As(err, &api) || api.Code != tt.code {
 			t.Fatalf("classifying %q: %v, want %s", tt.stderr, err, tt.code)
 		}
-		if strings.Contains(api.Message, "details") || api.Retryable != tt.code.Retryable() {
+		if strings.Contains(api.Message, "unknown-canary") || api.Retryable != tt.code.Retryable() {
 			t.Fatalf("unsanitized message or inconsistent retry flag: %+v", api)
 		}
 	}

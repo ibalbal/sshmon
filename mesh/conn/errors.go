@@ -112,6 +112,20 @@ func ToAPIError(err error, stage ErrorStage, secrets ...string) APIError {
 		Message:   SanitizeErrorMessage(err.Error(), secrets...),
 		Retryable: code.Retryable(),
 		Stage:     stage,
+		Reason:    authRequiredReason(code, err),
+	}
+}
+
+func authRequiredReason(code ErrorCode, err error) proto.DenyReason {
+	switch {
+	case code != ErrCodeAuthRequired:
+		return ""
+	case errors.Is(err, sshcore.ErrConfigChanged):
+		return AuthRequiredConfigChanged
+	case errors.Is(err, sshcore.ErrTransportGone):
+		return AuthRequiredTransportUnavailable
+	default:
+		return AuthRequiredCredentialsRequired
 	}
 }
 
@@ -222,7 +236,7 @@ func isHostIdentityError(err error) bool {
 }
 
 func isAuthSentinelError(err error) bool {
-	if errors.Is(err, sshcore.ErrAuthFailed) || errors.Is(err, sshcore.ErrPassphraseRequired) {
+	if errors.Is(err, sshcore.ErrAuthFailed) || errors.Is(err, sshcore.ErrAuthRequired) || errors.Is(err, sshcore.ErrPassphraseRequired) {
 		return true
 	}
 	var passphraseErr *ssh.PassphraseMissingError
@@ -265,7 +279,10 @@ func mapErrorToCode(err error) (ErrorCode, ErrorStage) {
 	}
 
 	var passphraseErr *ssh.PassphraseMissingError
-	if errors.Is(err, sshcore.ErrPassphraseRequired) || errors.As(err, &passphraseErr) {
+	if errors.Is(err, sshcore.ErrScopeInvalidated) {
+		return ErrCodePolicyDenied, StageAuth
+	}
+	if errors.Is(err, sshcore.ErrAuthRequired) || errors.Is(err, sshcore.ErrPassphraseRequired) || errors.As(err, &passphraseErr) {
 		return ErrCodeAuthRequired, StageAuth
 	}
 	if errors.Is(err, sshcore.ErrAuthFailed) || isAuthErrorMessage(strings.ToLower(err.Error())) {

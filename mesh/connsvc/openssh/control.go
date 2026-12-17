@@ -27,9 +27,11 @@ type MasterManager struct {
 	dir        string
 	lock       *os.File
 	closeOnce  sync.Once
+	removeFile func(string) error // nil defaults to os.Remove; injectable in tests
 
-	mu      sync.Mutex
-	masters map[string]*Master
+	mu       sync.Mutex
+	masters  map[string]*Master
+	cleaners map[*tempFileCleaner]struct{}
 }
 
 func NewMasterManager(executable, stateDir string) (*MasterManager, error) {
@@ -50,7 +52,8 @@ func NewMasterManager(executable, stateDir string) (*MasterManager, error) {
 	}
 	manager := &MasterManager{
 		executable: executable, dir: dir, lock: lock,
-		masters: make(map[string]*Master),
+		masters:  make(map[string]*Master),
+		cleaners: make(map[*tempFileCleaner]struct{}),
 	}
 	if err := manager.sweep(); err != nil {
 		return nil, errors.Join(err, lock.Close())
@@ -110,11 +113,23 @@ func digest(value string, bytes int) string {
 	return fmt.Sprintf("%x", sum[:bytes])
 }
 
-func (m *MasterManager) Evict(ctx context.Context, serverID string) (int, error) {
-	return m.evict(ctx, func(master *Master) bool {
-		_, matches := master.serverIDs[serverID]
-		return matches
-	})
+// EvictScoped snapshots the old generation before disconnect removes its
+// index. A concurrently created replacement must not be retired here.
+func (m *MasterManager) EvictScoped(ctx context.Context, serverID string, invalidate func()) (int, error) {
+	m.mu.Lock()
+	var old []*Master
+	for _, master := range m.masters {
+		if _, ok := master.serverIDs[serverID]; ok {
+			old = append(old, master)
+		}
+	}
+	m.mu.Unlock()
+	invalidate()
+	var err error
+	for _, master := range old {
+		err = errors.Join(err, master.invalidate())
+	}
+	return len(old), errors.Join(err, ctx.Err())
 }
 
 // EvictTrust retires every identity authenticated against the reset endpoint,
@@ -162,7 +177,7 @@ func (m *MasterManager) retire(ctx context.Context, master *Master) (bool, error
 		}
 		m.mu.Lock()
 	}
-	if m.masters[master.path] != master {
+	if m.masters[master.key] != master {
 		m.mu.Unlock()
 		return false, nil
 	}
@@ -171,7 +186,8 @@ func (m *MasterManager) retire(ctx context.Context, master *Master) (bool, error
 	defer func() {
 		m.mu.Lock()
 		if !master.reusable() {
-			delete(m.masters, master.path)
+			delete(m.masters, master.key)
+			master.stopScope()
 		}
 		close(master.retiring)
 		master.retiring = nil
@@ -195,9 +211,48 @@ func (m *MasterManager) retire(ctx context.Context, master *Master) (bool, error
 	return exited, err
 }
 
+func (m *MasterManager) trackCleaner(c *tempFileCleaner) {
+	if c == nil || len(c.Remaining()) == 0 {
+		return
+	}
+	m.mu.Lock()
+	if m.cleaners == nil {
+		m.cleaners = make(map[*tempFileCleaner]struct{})
+	}
+	m.cleaners[c] = struct{}{}
+	m.mu.Unlock()
+}
+
+func (m *MasterManager) untrackCleaner(c *tempFileCleaner) {
+	if c == nil {
+		return
+	}
+	m.mu.Lock()
+	delete(m.cleaners, c)
+	m.mu.Unlock()
+}
+
+func (m *MasterManager) flushCleaners() error {
+	m.mu.Lock()
+	list := make([]*tempFileCleaner, 0, len(m.cleaners))
+	for c := range m.cleaners {
+		list = append(list, c)
+	}
+	m.mu.Unlock()
+	var errs []error
+	for _, c := range list {
+		if err := c.Clean(); err != nil {
+			errs = append(errs, err)
+		} else {
+			m.untrackCleaner(c)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (m *MasterManager) Close() {
 	m.closeOnce.Do(func() {
-		if err := errors.Join(m.sweep(), m.lock.Close()); err != nil {
+		if err := errors.Join(m.flushCleaners(), m.sweep(), m.lock.Close()); err != nil {
 			slog.Error("close OpenSSH ControlMaster manager", "error", err)
 		}
 	})

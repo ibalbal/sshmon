@@ -29,6 +29,7 @@ const (
 	ErrCodeOutputLimitExceeded ErrorCode = "outputLimitExceeded"
 	ErrCodeScriptTooLarge      ErrorCode = "scriptTooLarge"
 	ErrCodeSessionNotFound     ErrorCode = "sessionNotFound"
+	ErrCodeSessionTerminated   ErrorCode = "sessionTerminated"
 	ErrCodeTrustReadOnly       ErrorCode = "trustReadOnly"
 	ErrCodeInvalidRequest      ErrorCode = "invalidRequest"
 	ErrCodeInternal            ErrorCode = "internal"
@@ -41,7 +42,7 @@ func (c ErrorCode) Valid() bool {
 		ErrCodeHostKeyRevoked, ErrCodeCancelled, ErrCodeTimedOut, ErrCodeUnreachable,
 		ErrCodeRouteUnavailable, ErrCodeUpgradeRequired, ErrCodePolicyDenied, ErrCodeMaxSessions, ErrCodeOpenSSHRequired,
 		ErrCodeOpenSSHUnsupported, ErrCodeOutputLimitExceeded, ErrCodeScriptTooLarge,
-		ErrCodeSessionNotFound, ErrCodeTrustReadOnly, ErrCodeInvalidRequest, ErrCodeInternal:
+		ErrCodeSessionNotFound, ErrCodeSessionTerminated, ErrCodeTrustReadOnly, ErrCodeInvalidRequest, ErrCodeInternal:
 		return true
 	}
 	return false
@@ -52,7 +53,7 @@ func (c ErrorCode) Retryable() bool {
 	switch c {
 	case ErrCodeAuthRequired, ErrCodeAuthFailed, ErrCodeHostKeyUnknown, ErrCodeHostKeyChanged,
 		ErrCodeHostKeyRevoked, ErrCodeInvalidRequest, ErrCodeOpenSSHRequired, ErrCodeOpenSSHUnsupported,
-		ErrCodeScriptTooLarge, ErrCodeOutputLimitExceeded, ErrCodeSessionNotFound, ErrCodeCancelled,
+		ErrCodeScriptTooLarge, ErrCodeOutputLimitExceeded, ErrCodeSessionNotFound, ErrCodeSessionTerminated, ErrCodeCancelled,
 		ErrCodeTrustReadOnly, ErrCodeUpgradeRequired, ErrCodePolicyDenied:
 		return false
 	}
@@ -110,7 +111,7 @@ type TrustAcceptRequest struct {
 
 // TrustResetRequest is the JSON request body for DELETE /v1/conn/trust (returns 204).
 type TrustResetRequest struct {
-	Target Target `json:"target"`
+	Target ConnectionTarget `json:"target"`
 }
 
 // EnvironmentRequest is the JSON request body for POST /v1/conn/environment (returns 204).
@@ -141,11 +142,14 @@ type ForwardsStatusResponse struct {
 
 // ForwardsSyncRequest is the JSON request body for POST /v1/conn/forwards/sync.
 type ForwardsSyncRequest struct {
-	ServerID    string                    `json:"serverId"`
-	Target      *Target                   `json:"target,omitempty"`
-	Rules       []sshcore.PortForwardRule `json:"rules"`
-	SessionID   string                    `json:"sessionId,omitempty"`
-	Interactive *bool                     `json:"interactive,omitempty"`
+	ServerID string            `json:"serverId"`
+	Target   *ConnectionTarget `json:"target,omitempty"`
+
+	RequestID            string                    `json:"requestId,omitempty"`
+	QuickConnectActionID string                    `json:"quickConnectActionId,omitempty"`
+	Rules                []sshcore.PortForwardRule `json:"rules"`
+	SessionID            string                    `json:"sessionId,omitempty"`
+	Interactive          *bool                     `json:"interactive,omitempty"`
 }
 
 // ForwardsSyncResponse is the JSON response body for POST /v1/conn/forwards/sync.
@@ -164,10 +168,13 @@ type SessionCloseResponse struct {
 
 // TestRequest is the JSON request body for POST /v1/conn/test.
 type TestRequest struct {
-	Target         Target `json:"target"`
-	SessionID      string `json:"sessionId,omitempty"`
-	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
-	Interactive    *bool  `json:"interactive,omitempty"`
+	Target ConnectionTarget `json:"target"`
+
+	RequestID            string `json:"requestId,omitempty"`
+	QuickConnectActionID string `json:"quickConnectActionId,omitempty"`
+	SessionID            string `json:"sessionId,omitempty"`
+	TimeoutSeconds       int    `json:"timeoutSeconds,omitempty"`
+	Interactive          *bool  `json:"interactive,omitempty"`
 }
 
 // TestResponse is the JSON response body for POST /v1/conn/test.
@@ -190,14 +197,19 @@ type KeygenResponse = sshcore.GeneratedKeyPair
 
 // DeployKeyRequest is the JSON request body for POST /v1/conn/deploy-key.
 type DeployKeyRequest struct {
-	Target      Target `json:"target"`
-	PublicKey   string `json:"publicKey"`
-	SessionID   string `json:"sessionId,omitempty"`
-	Interactive *bool  `json:"interactive,omitempty"`
+	Target ConnectionTarget `json:"target"`
+
+	RequestID            string `json:"requestId,omitempty"`
+	QuickConnectActionID string `json:"quickConnectActionId,omitempty"`
+	PublicKey            string `json:"publicKey"`
+	SessionID            string `json:"sessionId,omitempty"`
+	Interactive          *bool  `json:"interactive,omitempty"`
 }
 
 // DeployKeyResponse is the JSON response body for POST /v1/conn/deploy-key.
-type DeployKeyResponse = sshcore.DeployKeyResult
+type DeployKeyResponse struct {
+	sshcore.DeployKeyResult
+}
 
 // CWDRequest is the JSON request body for POST /v1/conn/cwd.
 type CWDRequest struct {

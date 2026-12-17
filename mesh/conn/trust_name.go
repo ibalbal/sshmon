@@ -18,29 +18,29 @@ import (
 
 // ResolveTrustTarget resolves the configuration used for host-key verification
 // without requiring a reachable route or an available SSH engine.
-func (p *RoutePlanner) ResolveTrustTarget(ctx context.Context, target Target) (Target, error) {
+func (p *RoutePlanner) ResolveTrustTarget(ctx context.Context, target ConnectionTarget) (ConnectionTarget, error) {
 	if err := validatePlanInput(target, StreamKindPTY); err != nil {
-		return Target{}, err
+		return ConnectionTarget{}, err
 	}
 	resolved, local, err := p.prepareTarget(target)
 	if err != nil {
-		return Target{}, err
+		return ConnectionTarget{}, err
 	}
 	if local != "" || resolved.PeerService == proto.PeerServicePeer {
-		return Target{}, fmt.Errorf("%w: target has no SSH host key", ErrInvalidTarget)
+		return ConnectionTarget{}, fmt.Errorf("%w: target has no SSH host key", ErrInvalidTarget)
 	}
 	cfg, _, err := resolveTarget(ctx, &resolved, p.cfg.SSHConfig)
 	if err != nil {
-		return Target{}, err
+		return ConnectionTarget{}, err
 	}
 	if _, err := p.resolveSSHProxy(ctx, &resolved, cfg, p.cfg.SSHConfig); err != nil && !errors.Is(err, ErrOpenSSHUnsupported) {
-		return Target{}, err
+		return ConnectionTarget{}, err
 	}
 	return resolved, nil
 }
 
 // TrustName computes the canonical known_hosts host token, port, and display scope (P1-00 §8 Q14).
-func TrustName(t Target) (host string, port int, scope string) {
+func TrustName(t ConnectionTarget) (host string, port int, scope string) {
 	peerID := strings.TrimSpace(t.PeerNodeID)
 	lowerPeer, p, rawHost := strings.ToLower(peerID), normalizePort(t.Port), strings.TrimSpace(t.Host)
 	if peerID != "" && t.PeerService == proto.PeerServiceHostSSH && len(t.JumpChain) == 0 {
@@ -71,7 +71,7 @@ func TrustName(t Target) (host string, port int, scope string) {
 }
 
 // TrustNameForHop computes the trust identity for jump hop hopIndex (0 = outermost).
-func TrustNameForHop(t Target, hopIndex int) (string, int, string) {
+func TrustNameForHop(t ConnectionTarget, hopIndex int) (string, int, string) {
 	if hopIndex < 0 || hopIndex >= len(t.JumpChain) {
 		return "", 22, ""
 	}
@@ -80,7 +80,7 @@ func TrustNameForHop(t Target, hopIndex int) (string, int, string) {
 		return sshcore.HostSSHKnownHostAlias(peerID), 22, "hostSSH: " + strings.ToLower(peerID)
 	}
 	hop := t.JumpChain[hopIndex]
-	sub := Target{Host: hop.Host, Port: hop.Port, JumpChain: t.JumpChain[:hopIndex]}
+	sub := ConnectionTarget{Host: hop.Host, Port: hop.Port, JumpChain: t.JumpChain[:hopIndex]}
 	if t.PeerService == proto.PeerServiceSubnet || (hopIndex > 0 && peerID != "" && t.PeerService == proto.PeerServiceHostSSH) {
 		sub.PeerNodeID, sub.PeerService = t.PeerNodeID, t.PeerService
 	}
@@ -97,16 +97,37 @@ func TrustNameForRequestHop(req sshcore.ConnectionRequest, hopIndex int) (string
 	return TrustNameForHop(targetFromRequest(req), hopIndex)
 }
 
-func targetFromRequest(req sshcore.ConnectionRequest) Target {
-	t := Target{ServerID: req.ServerID, Host: req.Host, Port: req.Port, Username: req.Username, PeerNodeID: req.PeerNodeID, JumpChain: req.JumpChain}
+func targetFromRequest(req sshcore.ConnectionRequest) ConnectionTarget {
+	t := ConnectionTarget{ServerID: req.ServerID, Host: req.Host, Port: req.Port, Username: req.Username, PeerNodeID: req.PeerNodeID}
 	if strings.TrimSpace(req.PeerNodeID) != "" {
 		t.PeerService = proto.PeerServiceSubnet
 		if sshcore.IsHostSSHRoute(req.PeerRoute) {
 			t.PeerService = proto.PeerServiceHostSSH
 		}
 	}
-	if len(t.JumpChain) == 0 && req.Jump != nil {
-		t.JumpChain = []sshcore.JumpConfig{*req.Jump}
+	hops := req.JumpChain
+	if len(hops) == 0 && req.Jump != nil {
+		hops = []sshcore.JumpConfig{*req.Jump}
+	}
+	if len(hops) > 0 {
+		t.JumpChain = make([]ConnectionHop, len(hops))
+		for i, hop := range hops {
+			id := strings.TrimSpace(hop.ID)
+			if id == "" {
+				id = fmt.Sprintf("hop-%d", i+1)
+			}
+			t.JumpChain[i] = ConnectionHop{
+				ID:              id,
+				Host:            hop.Host,
+				Port:            hop.Port,
+				Username:        hop.Username,
+				AuthMethod:      hop.AuthMethod,
+				PrivateKeyPath:  hop.PrivateKeyPath,
+				IdentityFiles:   append([]string(nil), hop.IdentityFiles...),
+				CertificatePath: hop.CertificatePath,
+				IdentityAgent:   hop.IdentityAgent,
+			}
+		}
 	}
 	return t
 }
@@ -132,7 +153,7 @@ func trimHostBrackets(s string) string {
 }
 
 // HostKeyCallback builds an sshcore.HostKeyCallbackFunc backed by this store and broker.
-func (s *FileTrustStore) HostKeyCallback(target Target, broker PromptBroker, sessionID string, interactive bool) sshcore.HostKeyCallbackFunc {
+func (s *FileTrustStore) HostKeyCallback(target ConnectionTarget, broker PromptBroker, sessionID string, interactive bool) sshcore.HostKeyCallbackFunc {
 	return func(ctx context.Context, info sshcore.HostKeyCheckInfo) error {
 		var jumpHop *int
 		var trustHost, scope string
@@ -215,7 +236,7 @@ func (s *FileTrustStore) HostKeyCallback(target Target, broker PromptBroker, ses
 				}
 				return fmt.Errorf("%w: %s", sshcore.ErrHostTrustRejected, dHostPort)
 			}
-			return s.AcceptWithScope(trustHost, trustPort, info.Key, isChanged, scope)
+			return s.accept(trustInitiatorFrom(ctx), trustHost, trustPort, info.Key, isChanged, scope)
 		default:
 			return fmt.Errorf("%w: unexpected trust result %q", sshcore.ErrHostTrustRejected, detail.Result)
 		}

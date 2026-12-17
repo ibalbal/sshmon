@@ -7,6 +7,10 @@ import (
 	"os"
 )
 
+func openJumpStderr(string) (*os.File, error) {
+	return nil, errors.New("OpenSSH hosting is unavailable on this platform")
+}
+
 func lockDirectory(string) (*os.File, error) {
 	return nil, errors.New("OpenSSH hosting is unavailable on this platform")
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -133,17 +134,71 @@ func AgentContainsKeys(ctx context.Context, identityAgent string, keys []ssh.Pub
 	return len(unmatched) == 0
 }
 
-func collectAgentSigners() ([]ssh.Signer, func(), bool) {
-	return collectAgentSignersWithConfig("")
+const (
+	agentListTimeout = 5 * time.Second
+	agentSignTimeout = 30 * time.Second
+)
+
+// deadlineAgentConn bounds every agent request by a per-operation timeout and the caller's
+// context. It deliberately exposes only Read and Write: agent.NewClient pipelines requests through
+// a background reader goroutine when its transport implements io.Closer, and a per-read deadline
+// would then expire on an idle connection and kill the client for later signatures. Without
+// Close the client runs fully serialized (request then response on the calling goroutine), so the
+// deadline covers exactly one request. Cancellation closes the underlying conn via AfterFunc.
+type deadlineAgentConn struct {
+	conn         net.Conn
+	ctx          context.Context
+	perOpTimeout atomic.Int64 // time.Duration
 }
 
-func collectAgentSignersWithConfig(identityAgent string) ([]ssh.Signer, func(), bool) {
+func newDeadlineAgentConn(ctx context.Context, conn net.Conn, timeout time.Duration) *deadlineAgentConn {
+	c := &deadlineAgentConn{conn: conn, ctx: ctx}
+	c.perOpTimeout.Store(int64(timeout))
+	return c
+}
+
+func (c *deadlineAgentConn) setTimeout(timeout time.Duration) { c.perOpTimeout.Store(int64(timeout)) }
+
+func (c *deadlineAgentConn) applyDeadline() error {
+	if err := c.ctx.Err(); err != nil {
+		return err
+	}
+	dl := time.Now().Add(time.Duration(c.perOpTimeout.Load()))
+	if ctxDL, ok := c.ctx.Deadline(); ok && ctxDL.Before(dl) {
+		dl = ctxDL
+	}
+	_ = c.conn.SetDeadline(dl)
+	return nil
+}
+
+func (c *deadlineAgentConn) Read(p []byte) (int, error) {
+	if err := c.applyDeadline(); err != nil {
+		return 0, err
+	}
+	return c.conn.Read(p)
+}
+
+func (c *deadlineAgentConn) Write(p []byte) (int, error) {
+	if err := c.applyDeadline(); err != nil {
+		return 0, err
+	}
+	return c.conn.Write(p)
+}
+
+func collectAgentSignersWithConfig(ctx context.Context, identityAgent string) ([]ssh.Signer, func(), bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil, nil, false
+	}
 	paths := resolveIdentityAgentSocketPaths(identityAgent)
 	if len(paths) == 0 {
 		return nil, nil, false
 	}
 
 	var conns []net.Conn
+	var stopFuncs []func() bool
 	var signers []ssh.Signer
 	var seenBlobs [][]byte
 
@@ -157,17 +212,25 @@ func collectAgentSignersWithConfig(identityAgent string) ([]ssh.Signer, func(), 
 	}
 
 	for _, sock := range paths {
+		if ctx.Err() != nil {
+			break
+		}
 		conn, err := agentDialUnix(sock)
 		if err != nil {
 			continue
 		}
-		ag := agent.NewClient(conn)
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		wrapped := newDeadlineAgentConn(ctx, conn, agentListTimeout)
+		ag := agent.NewClient(wrapped)
 		list, err := ag.Signers()
 		if err != nil {
+			stop()
 			_ = conn.Close()
 			continue
 		}
+		wrapped.setTimeout(agentSignTimeout)
 		conns = append(conns, conn)
+		stopFuncs = append(stopFuncs, stop)
 		for _, s := range list {
 			if s == nil || s.PublicKey() == nil {
 				continue
@@ -184,6 +247,11 @@ func collectAgentSignersWithConfig(identityAgent string) ([]ssh.Signer, func(), 
 		return nil, nil, false
 	}
 	closer := func() {
+		for _, stop := range stopFuncs {
+			if stop != nil {
+				stop()
+			}
+		}
 		for _, c := range conns {
 			_ = c.Close()
 		}

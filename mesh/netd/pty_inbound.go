@@ -155,7 +155,7 @@ func (bs *inboundPeerWire) validateInboundPTYOpen(req proto.StreamOpenRequest, s
 		bs.rejectOpen(peerStreamProtocolError{code: proto.StreamOpenInvalidRequest, message: message}, bs.routeKind)
 		return false
 	}
-	local := proto.ControlProtocolHandshake("netd", DaemonVersion)
+	local := proto.PeerControlProtocolHandshake("netd", DaemonVersion)
 	remote := proto.ProtocolHandshake{ProtocolVersion: req.ControlProtocol, MinProtocolVersion: local.MinProtocolVersion}
 	if proto.EvaluateHandshake(local, remote) == proto.UpgradeRequired {
 		// Upgrade targets are relative to the caller receiving the response.
@@ -212,7 +212,10 @@ func (bs *inboundPeerWire) validateInboundPTYOpen(req proto.StreamOpenRequest, s
 
 func (d *Daemon) openInboundPTY(sessionID string, caller ptyhost.Caller, req proto.StreamOpenRequest) (*ptyhost.Session, bool, error) {
 	if req.AttachMode != proto.PTYAttachCreate {
-		session := d.ptyManager.Lookup(sessionID)
+		session, terminated := d.ptyManager.LookupForResume(sessionID)
+		if terminated {
+			return nil, false, peerStreamProtocolError{code: proto.StreamOpenSessionTerminated, message: "peer PTY session terminated"}
+		}
 		if session == nil {
 			return nil, false, peerStreamProtocolError{code: proto.StreamOpenSessionNotFound, message: "peer PTY session no longer exists"}
 		}

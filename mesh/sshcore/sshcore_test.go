@@ -222,14 +222,17 @@ type testSSHServer struct {
 	allowedPub   ssh.PublicKey
 	fakeHome     string
 
-	connCount      atomic.Int32
-	keepaliveCount atomic.Int32
-	mu             sync.Mutex
-	keepaliveGate  <-chan struct{}
-	activeConns    []*ssh.ServerConn
-	fwdLn          net.Listener
-	fwdAddr        string
-	closed         bool
+	connCount         atomic.Int32
+	passwordAttempts  atomic.Int32
+	authSuccessCount  atomic.Int32
+	keepaliveCount    atomic.Int32
+	mu                sync.Mutex
+	keepaliveGate     <-chan struct{}
+	unansweredForward chan<- struct{}
+	activeConns       []*ssh.ServerConn
+	fwdLn             net.Listener
+	fwdAddr           string
+	closed            bool
 }
 
 func generateTestKey(t *testing.T, passphrase string) (ssh.Signer, ssh.PublicKey, string) {
@@ -338,6 +341,7 @@ func (s *testSSHServer) serveConn(raw net.Conn) {
 	} else {
 		if s.expectedPass != "" {
 			cfg.PasswordCallback = func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+				s.passwordAttempts.Add(1)
 				if c.User() == s.expectedUser && string(pass) == s.expectedPass {
 					return nil, nil
 				}
@@ -360,6 +364,7 @@ func (s *testSSHServer) serveConn(raw net.Conn) {
 		_ = raw.Close()
 		return
 	}
+	s.authSuccessCount.Add(1)
 	s.mu.Lock()
 	s.activeConns = append(s.activeConns, sc)
 	s.mu.Unlock()
@@ -380,6 +385,13 @@ func (s *testSSHServer) serveConn(raw net.Conn) {
 					_ = req.Reply(true, nil)
 				}
 			case "tcpip-forward":
+				s.mu.Lock()
+				drop := s.unansweredForward
+				s.mu.Unlock()
+				if drop != nil {
+					drop <- struct{}{}
+					continue
+				}
 				var payload struct {
 					BindAddr string
 					BindPort uint32
@@ -611,7 +623,6 @@ func TestPoolMultiplexingAndDisconnect(t *testing.T) {
 		Port:           port,
 		Username:       "ops",
 		AuthMethod:     "password",
-		Password:       "secret123",
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 10,
 	}
@@ -622,16 +633,16 @@ func TestPoolMultiplexingAndDisconnect(t *testing.T) {
 		PromptSessionID: "sess-1",
 	}
 
-	pc1, err := pool.Acquire(context.Background(), req, opts)
+	pc1, err := pool.Authenticate(context.Background(), req, fixtureCredentials(opts, fixturePassword("secret123")))
 	if err != nil {
 		t.Fatalf("Acquire 1 failed: %v", err)
 	}
-	pc2, err := pool.Acquire(context.Background(), req, opts)
+	pc2, err := borrowLease(context.Background(), pool, pc1, req)
 	if err != nil {
-		t.Fatalf("Acquire 2 failed: %v", err)
+		t.Fatalf("Borrow 2 failed: %v", err)
 	}
 
-	if pc1.Client() != pc2.Client() {
+	if pc1.entry != pc2.entry {
 		t.Fatalf("expected pc1 and pc2 to share the same multiplexed *ssh.Client")
 	}
 	if got := srv.connCount.Load(); got != 1 {
@@ -643,7 +654,7 @@ func TestPoolMultiplexingAndDisconnect(t *testing.T) {
 	errs := make(chan error, 2)
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
-		go func(idx int, c *ssh.Client) {
+		go func(idx int, c SSHChannels) {
 			defer wg.Done()
 			sess, err := c.NewSession()
 			if err != nil {
@@ -688,7 +699,6 @@ func TestPoolIdleExpiryOnlyClosesCurrentIdleEntry(t *testing.T) {
 		Port:           port,
 		Username:       "ops",
 		AuthMethod:     "password",
-		Password:       "pool-test",
 		KnownHostsPath: filepath.Join(t.TempDir(), "known_hosts"),
 	}
 	broker := PromptFunc(func(_ context.Context, item PromptItem) (PromptResponse, error) {
@@ -702,7 +712,7 @@ func TestPoolIdleExpiryOnlyClosesCurrentIdleEntry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	first, err := pool.Acquire(ctx, req, opts)
+	first, err := pool.Authenticate(ctx, req, fixtureCredentials(opts, fixturePassword("pool-test")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -710,7 +720,7 @@ func TestPoolIdleExpiryOnlyClosesCurrentIdleEntry(t *testing.T) {
 	entry := first.entry
 	oldGeneration := entry.idleGeneration
 
-	second, err := pool.Acquire(ctx, req, opts)
+	second, err := borrowLease(ctx, pool, first, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -734,7 +744,7 @@ func TestPoolIdleExpiryOnlyClosesCurrentIdleEntry(t *testing.T) {
 	}
 
 	pool.SetIdleTTL(0)
-	fresh, err := pool.Acquire(ctx, req, opts)
+	fresh, err := pool.Authenticate(ctx, req, fixtureCredentials(opts, fixturePassword("pool-test")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -763,15 +773,14 @@ func TestTestConnectionMultiStageProbe(t *testing.T) {
 		Port:           port,
 		Username:       "ubuntu",
 		AuthMethod:     "password",
-		Password:       "pw-probe",
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 10,
-	}, DialOptions{
+	}, fixtureCredentials(DialOptions{
 		Transport:       tcpTransport(vnet.Dial),
 		HostKeyCallback: testKnownHostsCallback(khPath, broker, "probe-sess"),
 		Broker:          broker,
 		PromptSessionID: "probe-sess",
-	})
+	}, fixturePassword("pw-probe")))
 
 	if !report.OK {
 		t.Fatalf("TestConnection failed: stage=%s err=%s stages=%+v", report.FailedStage, report.Error, report.Stages)
@@ -837,7 +846,6 @@ func TestGenerateEd25519KeyPairAndDeployIdempotency(t *testing.T) {
 		Port:           port,
 		Username:       "deploy",
 		AuthMethod:     "password",
-		Password:       "deploy-pass",
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 10,
 	}
@@ -858,7 +866,7 @@ func TestGenerateEd25519KeyPairAndDeployIdempotency(t *testing.T) {
 	ctx := context.Background()
 	pool := NewPool()
 	defer pool.Close()
-	pc := mustAcquire(t, pool, req, opts)
+	pc := mustAcquire(t, pool, req, fixtureCredentials(opts, fixturePassword("deploy-pass")))
 	defer pc.Release()
 
 	res1, err := deployment.DeployOnClient(ctx, pc)
@@ -937,21 +945,20 @@ func TestKeyboardInteractive2FAOTPWithPromptBroker(t *testing.T) {
 	pool := NewPool()
 	defer pool.Close()
 
-	pc, err := pool.Acquire(context.Background(), ConnectionRequest{
+	pc, err := pool.Authenticate(context.Background(), ConnectionRequest{
 		ServerID:       "srv-2fa",
 		Host:           host,
 		Port:           port,
 		Username:       "secops",
 		AuthMethod:     "password",
-		Password:       "mypassword",
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 10,
-	}, DialOptions{
+	}, fixtureCredentials(DialOptions{
 		Transport:       tcpTransport(vnet.Dial),
 		HostKeyCallback: testKnownHostsCallback(khPath, broker, sessionID),
 		Broker:          broker,
 		PromptSessionID: sessionID,
-	})
+	}, fixturePassword("mypassword")))
 	cancelPoll()
 	if err != nil {
 		t.Fatalf("2FA Acquire failed: %v", err)
@@ -1011,7 +1018,6 @@ func TestPortForwardLocalRemoteAndDynamicSOCKS5(t *testing.T) {
 		Port:           port,
 		Username:       "tunnel",
 		AuthMethod:     "password",
-		Password:       "tunpass",
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 10,
 	}
@@ -1047,12 +1053,12 @@ func TestPortForwardLocalRemoteAndDynamicSOCKS5(t *testing.T) {
 		},
 	}
 
-	statuses, err := fm.SyncForwards(context.Background(), "srv-fwd", &req, rules, DialOptions{
+	statuses, err := fm.SyncForwards(context.Background(), "srv-fwd", poolForwardTransport(pool, &req, fixtureCredentials(DialOptions{
 		Transport:       tcpTransport(vnet.Dial),
 		HostKeyCallback: testKnownHostsCallback(khPath, broker, "fwd-sess"),
 		Broker:          broker,
 		PromptSessionID: "fwd-sess",
-	})
+	}, fixturePassword("tunpass"))), rules)
 	if err != nil {
 		t.Fatalf("SyncForwards failed: %v", err)
 	}
@@ -1165,7 +1171,6 @@ func TestPoolKeepaliveEvictsAfterConsecutiveMisses(t *testing.T) {
 		Port:           port,
 		Username:       "ops",
 		AuthMethod:     "password",
-		Password:       "secret123",
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 10,
 	}
@@ -1180,7 +1185,7 @@ func TestPoolKeepaliveEvictsAfterConsecutiveMisses(t *testing.T) {
 	defer close(gate)
 	srv.setKeepaliveGate(gate)
 
-	pc, err := pool.Acquire(context.Background(), req, opts)
+	pc, err := pool.Authenticate(context.Background(), req, fixtureCredentials(opts, fixturePassword("secret123")))
 	if err != nil {
 		t.Fatalf("Acquire failed: %v", err)
 	}

@@ -10,13 +10,15 @@ import (
 )
 
 type stateTx struct {
-	d       *Daemon
-	changed bool
+	d            *Daemon
+	changed      bool
+	accountEvent bool
 }
 
 // updateState batches visible changes under stateMu and notifies readers after
 // releasing the lock. A callback must not retain its transaction.
 func (d *Daemon) updateState(fn func(tx *stateTx)) {
+	var disconnect func()
 	changed := func() bool {
 		d.stateMu.Lock()
 		defer d.stateMu.Unlock()
@@ -24,8 +26,14 @@ func (d *Daemon) updateState(fn func(tx *stateTx)) {
 		// the pointer passed to fn allocate on every update.
 		d.stateWrite = stateTx{d: d}
 		fn(&d.stateWrite)
+		if d.stateWrite.accountEvent && d.Service != nil {
+			disconnect = d.Service.AdvanceAccount(d.session.accountUserID())
+		}
 		return d.stateWrite.changed
 	}()
+	if disconnect != nil {
+		disconnect()
+	}
 	if changed {
 		d.publishDaemonStatusChange()
 	}
@@ -66,7 +74,16 @@ func (tx *stateTx) SetSelfNodeID(id string) {
 	}
 }
 
+func (s *persistedSession) accountUserID() string {
+	if s == nil || !s.LoggedIn || s.User == nil {
+		return ""
+	}
+	return s.User.ID
+}
+
 func (tx *stateTx) SetSession(session *persistedSession) {
+	// Even a new login to the same account replaces the old session.
+	tx.accountEvent = true
 	previous := tx.d.session
 	tx.d.session = session
 	if previous.LoggedIn != session.LoggedIn || previous.ServerURL != session.ServerURL ||
@@ -96,6 +113,9 @@ func (tx *stateTx) RefreshSession(auth proto.AuthResponse) {
 		}
 	}
 	if auth.User.ID != "" && !equalStatusUser(session.User, &auth.User) {
+		if session.accountUserID() != auth.User.ID {
+			tx.accountEvent = true
+		}
 		user := auth.User
 		session.User = &user
 		tx.changed = true

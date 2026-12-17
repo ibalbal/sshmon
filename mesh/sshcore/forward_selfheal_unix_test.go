@@ -23,6 +23,7 @@ type streamLocalMockSSHD struct {
 	vnet           *memNet
 	listener       net.Listener
 	hostSigner     ssh.Signer
+	allowedPub     ssh.PublicKey
 	connCount      atomic.Int32
 	mu             sync.Mutex
 	conns          []*ssh.ServerConn
@@ -30,7 +31,7 @@ type streamLocalMockSSHD struct {
 	fwdTCPAddr     string
 }
 
-func startStreamLocalMockSSHD(t *testing.T, vnet *memNet) *streamLocalMockSSHD {
+func startStreamLocalMockSSHD(t *testing.T, vnet *memNet, allowedPub ssh.PublicKey) *streamLocalMockSSHD {
 	t.Helper()
 	ln, err := vnet.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -41,6 +42,7 @@ func startStreamLocalMockSSHD(t *testing.T, vnet *memNet) *streamLocalMockSSHD {
 		vnet:           vnet,
 		listener:       ln,
 		hostSigner:     hostSigner,
+		allowedPub:     allowedPub,
 		remoteUnixEcho: map[string]string{"/var/run/docker.sock": "DOCKER_UNIX:"},
 	}
 	go func() {
@@ -103,8 +105,8 @@ func (s *streamLocalMockSSHD) triggerRemoteUnixConnect(socketPath string, payloa
 
 func (s *streamLocalMockSSHD) serve(raw net.Conn) {
 	cfg := &ssh.ServerConfig{
-		PasswordCallback: func(c ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
-			if c.User() == "ops" && string(p) == "secret" {
+		PublicKeyCallback: func(c ssh.ConnMetadata, pub ssh.PublicKey) (*ssh.Permissions, error) {
+			if c.User() == "ops" && s.allowedPub != nil && bytes.Equal(pub.Marshal(), s.allowedPub.Marshal()) {
 				return nil, nil
 			}
 			return nil, errors.New("denied")
@@ -261,8 +263,13 @@ func startPrefixedEchoListener(t *testing.T, ln net.Listener, prefix string) {
 }
 
 func TestForwardManagerSelfHealingHostSSHAndUnixStreamLocal(t *testing.T) {
+	_, clientPub, clientPEM := generateTestKey(t, "")
+	clientKeyPath := filepath.Join(t.TempDir(), "id_ed25519")
+	if err := os.WriteFile(clientKeyPath, []byte(clientPEM), 0o600); err != nil {
+		t.Fatalf("write client key: %v", err)
+	}
 	vnet := newMemNet()
-	sshd := startStreamLocalMockSSHD(t, vnet)
+	sshd := startStreamLocalMockSSHD(t, vnet, clientPub)
 	sHost, sPort := sshd.addr()
 
 	echoLn, err := vnet.Listen("tcp", "10.99.0.5:8080")
@@ -372,7 +379,7 @@ func TestForwardManagerSelfHealingHostSSHAndUnixStreamLocal(t *testing.T) {
 
 	connReq := &ConnectionRequest{
 		ServerID: "srv-self-heal", Host: "", Username: "ops",
-		AuthMethod: "password", Password: "secret",
+		AuthMethod: "privateKey", PrivateKeyPath: clientKeyPath,
 		PeerNodeID: "peer-mac-host", PeerRoute: PeerRouteHostSSH,
 	}
 	rules := []PortForwardRule{
@@ -382,7 +389,7 @@ func TestForwardManagerSelfHealingHostSSHAndUnixStreamLocal(t *testing.T) {
 		{ID: "r-remote-unix", Enabled: true, Kind: ForwardKindRemoteUnix, BindSocketPath: "/tmp/remote-agent.sock", TargetSocketPath: localTargetSock},
 	}
 
-	statuses, err := fm.SyncForwards(context.Background(), "srv-self-heal", connReq, rules, opts)
+	statuses, err := fm.SyncForwards(context.Background(), "srv-self-heal", poolForwardTransport(pool, connReq, opts), rules)
 	if err != nil {
 		t.Fatalf("SyncForwards failed: %v (statuses=%+v)", err, statuses)
 	}

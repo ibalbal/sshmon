@@ -36,7 +36,7 @@ func TestConnMaintenanceNativeMesh(t *testing.T) {
 
 	client := unixHTTPClient(socket)
 	t.Cleanup(client.CloseIdleConnections)
-	target := conn.Target{ServerID: "mesh-native", PeerNodeID: peerB.SelfNodeID(), PeerService: proto.PeerServicePeer}
+	target := conn.ConnectionTarget{ServerID: "mesh-native", PeerNodeID: peerB.SelfNodeID(), PeerService: proto.PeerServicePeer}
 	var report conn.TestResponse
 	connMaintenanceJSON(t, client, http.MethodPost, "/test", conn.TestRequest{Target: target}, http.StatusOK, &report)
 	if !report.OK || report.Engine != proto.EngineNetd || len(report.EngineReasons) != 1 || report.EngineReasons[0] != conn.EngineReasonMeshPeer {

@@ -59,7 +59,7 @@ func (s *Service) streamPeerMonitor(st *activeStream, ctx context.Context) error
 			return context.Cause(ctx)
 		}
 		var writeErr monitorWriteError
-		if errors.As(err, &writeErr) || errors.Is(err, errMonitorLineLimit) {
+		if errors.As(err, &writeErr) || errors.Is(err, errMonitorLineLimit) || errors.Is(err, errMonitorControl) {
 			return err
 		}
 		if migrated && (err == nil || conn.ShouldRetry(err)) {

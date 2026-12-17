@@ -5,6 +5,8 @@ package connsvc_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -39,7 +41,7 @@ func (tr demoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 type demoClient struct {
 	HTTP   *http.Client
-	Target conn.Target
+	Target conn.ConnectionTarget
 }
 
 func newDemoClient(t *testing.T, socket, addr string) demoClient {
@@ -65,7 +67,7 @@ func newDemoClient(t *testing.T, socket, addr string) demoClient {
 		return c, nil
 	}}
 	t.Cleanup(transport.CloseIdleConnections)
-	return demoClient{&http.Client{Transport: demoTransport{transport}}, conn.Target{
+	return demoClient{&http.Client{Transport: demoTransport{transport}}, conn.ConnectionTarget{
 		Host: host, Port: n, Username: "fixture", IdentityAgent: "none", Engine: conn.EnginePreferSSHCore,
 	}}
 }
@@ -86,14 +88,25 @@ func demoJSON(t *testing.T, resp *http.Response, out any) {
 
 func (c demoClient) open(t *testing.T, resume *conn.PTYResumeOptions) (io.ReadWriteCloser, conn.PTYSessionControlMessage) {
 	t.Helper()
-	body, err := json.Marshal(conn.TicketRequest{
+	request := conn.TicketRequest{
 		Target: c.Target, Kind: conn.StreamKindPTY,
 		PTY: &conn.PTYTicketOptions{Cols: 100, Rows: 32, Name: "demo", Resume: resume},
-	})
+	}
+	if resume == nil {
+		request.RequestID = demoRequestID(t)
+		request.QuickConnectActionID = demoRequestID(t)
+		request.Target.CredentialRevision = "2b9f3c1e-6d4a-4e8b-9a7c-5f1e0d2c3b4a" // the QuickConnect action's revision (B.21 K1-1)
+	}
+	body, err := json.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := c.HTTP.Post(demoAPI+"ticket", "application/json", bytes.NewReader(body))
+	post, err := http.NewRequestWithContext(t.Context(), http.MethodPost, demoAPI+"ticket", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	post.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(post)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,4 +329,13 @@ func TestSSHCorePTYClientProcessRecovery(t *testing.T) {
 		t.Fatalf("unexpected close ft=%d err=%v or shell replacement", ft, err)
 	}
 	t.Logf("one shell, contiguous bytes [0,%d) = %q", len(all), all)
+}
+
+func demoRequestID(t *testing.T) string {
+	t.Helper()
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw[:])
 }

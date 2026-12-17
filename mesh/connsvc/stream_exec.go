@@ -22,7 +22,7 @@ const (
 )
 
 func (s *Service) streamExec(st *activeStream) (*int, error) {
-	options := st.ticket.request.Exec
+	options := st.ticket.exec
 	ctx, cancel := context.WithTimeout(st.ctx, time.Duration(options.TimeoutSeconds)*time.Second)
 	defer cancel()
 	leg, route, err := st.openRemote(ctx, false)

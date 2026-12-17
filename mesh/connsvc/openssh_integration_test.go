@@ -77,6 +77,7 @@ func newOpenSSHIntegration(t *testing.T, _ string, hooks Hooks) (*Service, *http
 		_ = listener.Close()
 		t.Fatal(err)
 	}
+	declareTestInstance(t, s, "primary")
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case openssh.InternalAskpassPath, openssh.InternalDialPath:
@@ -96,13 +97,13 @@ func newOpenSSHIntegration(t *testing.T, _ string, hooks Hooks) (*Service, *http
 	return s, server
 }
 
-func sshFixtureTarget(addr string) conn.Target {
+func sshFixtureTarget(addr string) conn.ConnectionTarget {
 	host, port, _ := net.SplitHostPort(addr)
 	number, _ := strconv.Atoi(port)
-	return conn.Target{Host: host, Port: number, Username: "fixture", ServerID: "fixture", SSHConfigAlias: "fixture"}
+	return conn.ConnectionTarget{Host: host, Port: number, Username: "fixture", ServerID: "fixture", SSHConfigAlias: "fixture"}
 }
 
-func seedSSHFixtureTrust(t *testing.T, s *Service, target conn.Target, key ssh.PublicKey) {
+func seedSSHFixtureTrust(t *testing.T, s *Service, target conn.ConnectionTarget, key ssh.PublicKey) {
 	t.Helper()
 	host, port, scope := conn.TrustName(target)
 	if err := s.trust.AcceptWithScope(host, port, key, false, scope); err != nil {

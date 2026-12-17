@@ -34,7 +34,7 @@ func (s *Service) testMeshPeer(ctx context.Context, peerID string) (sshcore.Prob
 func (s *Service) meshForwardRoute(_ string, peerID string) forwardRoute {
 	return forwardRoute{
 		sync: func(ctx context.Context, _ string, _ bool, state *forwardServerState, rules []sshcore.PortForwardRule) ([]sshcore.PortForwardStatus, error) {
-			return syncManagedForwards(ctx, state, peerID, rules, nil, func(ctx context.Context, rule sshcore.PortForwardRule) (runningForward, error) {
+			return syncManagedForwards(ctx, state, peerID, rules, func(ctx context.Context, rule sshcore.PortForwardRule) (runningForward, error) {
 				return s.startMeshForward(ctx, peerID, rule)
 			})
 		},
@@ -79,6 +79,13 @@ func (f *meshLocalForward) status(forwards []proto.LocalForwardStatus) sshcore.P
 		}
 	}
 	return sshcore.PortForwardStatus{RuleID: f.ruleID, State: sshcore.ForwardStateStopped}
+}
+
+func (f *meshLocalForward) Drain(ctx context.Context) error {
+	if drain := f.service.hooks.DrainLocalForward; drain != nil {
+		return drain(f.id)
+	}
+	return f.Stop(ctx)
 }
 
 func (f *meshLocalForward) Stop(context.Context) error {

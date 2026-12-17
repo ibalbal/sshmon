@@ -13,7 +13,7 @@ import (
 const maxScriptBytes = 256 << 10
 
 func (s *Service) handlePlan(w http.ResponseWriter, r *http.Request) {
-	var target conn.Target
+	var target conn.ConnectionTarget
 	if !decodeJSON(w, r, &target) {
 		return
 	}
@@ -22,7 +22,7 @@ func (s *Service) handlePlan(w http.ResponseWriter, r *http.Request) {
 		err = s.validateLocalPTY(plan.Candidates[0])
 	}
 	if err != nil {
-		writeError(w, err, targetSecrets(target)...)
+		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, plan)
@@ -39,18 +39,48 @@ func (s *Service) handleTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	plan, err := s.planner.PlanFor(r.Context(), req.Target, req.Kind)
 	if err == nil {
-		err = s.validateStreamPlan(req, plan.Candidates[0])
+		err = s.validateStreamPlan(req, plan)
 	}
-	if err != nil {
-		writeError(w, err, targetSecrets(req.Target)...)
-		return
-	}
-	response, err := s.issueTicket(req, plan)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, response)
+	step := plan.Candidates[0]
+	var b *sshBusiness
+	if step.Engine == proto.EngineOpenSSH {
+		err = s.openSSHAvailable(req.Kind)
+	}
+	if err == nil && step.Kind != proto.RouteLocal && (step.Engine == proto.EngineSSHCore || step.Engine == proto.EngineOpenSSH) && (req.PTY == nil || req.PTY.Resume == nil) {
+		b, err = s.beginSSH(r, plan, req.RequestID, req.QuickConnectActionID)
+	}
+	if err != nil {
+		writeError(w, sshBusinessError(err))
+		return
+	}
+	var participant conn.ProviderKey
+	if req.PTY != nil && req.PTY.Resume != nil && (step.Engine == proto.EngineSSHCore || step.Engine == proto.EngineOpenSSH) && r.Header.Get("AirTTY-Instance") != "" {
+		key, err := s.providerKey(r)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if s.prompts.HasProvider(key) {
+			participant = key
+		}
+	}
+	response, err := s.issueTicket(req, plan, b, participant)
+	if err != nil {
+		b.Close()
+		writeError(w, err)
+		return
+	}
+	if r.Context().Err() != nil {
+		s.closeSession(response.SessionID)
+		return
+	}
+	if err := writeJSON(w, http.StatusOK, response); err != nil {
+		s.closeSession(response.SessionID)
+	}
 }
 
 func normalizeTicket(req *conn.TicketRequest) error {
@@ -72,6 +102,7 @@ func normalizeTicket(req *conn.TicketRequest) error {
 			return invalidRequest("PTY dimensions must fit in 16 bits")
 		}
 		if req.PTY.Resume != nil {
+
 			if strings.TrimSpace(req.PTY.Resume.PTYSessionID) == "" {
 				return invalidRequest("PTY resume requires a session ID")
 			}
@@ -101,13 +132,12 @@ func normalizeTicket(req *conn.TicketRequest) error {
 	return nil
 }
 
-func (s *Service) validateStreamPlan(req conn.TicketRequest, step proto.RouteStep) error {
+func (s *Service) validateStreamPlan(req conn.TicketRequest, plan conn.RoutePlan) error {
+	step := plan.Candidates[0]
 	if err := s.validateLocalPTY(step); err != nil {
 		return err
 	}
 	switch {
-	case step.Engine == proto.EngineOpenSSH:
-		return s.openSSHAvailable(req.Kind)
 	case step.Kind == proto.RouteLocal && req.Kind != conn.StreamKindPTY:
 		return invalidRequest("local targets support PTY tickets")
 	case step.Engine == proto.EngineNetd && req.Kind == conn.StreamKindExec:

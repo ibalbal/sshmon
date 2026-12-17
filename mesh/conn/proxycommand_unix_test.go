@@ -48,7 +48,7 @@ func TestPlannerOpenSSHProxyDirectivePrecedence(t *testing.T) {
 				return resolver.execSSH(ctx, binary, append([]string{"-F", config}, args...))
 			}
 			planner := NewPlanner(PlannerConfig{Caps: PlatformCaps{OpenSSH: true}, SSHConfig: resolver})
-			plan, err := planner.Plan(context.Background(), Target{SSHConfigAlias: "destination"})
+			plan, err := planner.Plan(context.Background(), ConnectionTarget{SSHConfigAlias: "destination"})
 			if err != nil || plan.Target.DialCommand != tc.wantCommand ||
 				strings.Join(plan.OpenSSHJumpAliases(), ",") != tc.wantJump {
 				t.Fatalf("OpenSSH precedence mismatch: plan=%+v error=%v", plan, err)
@@ -123,7 +123,7 @@ func TestDialOpenSSHProxyHalfClose(t *testing.T) {
 		}},
 		Preferences: func() Preferences { return Preferences{BypassTUN: true} },
 	})
-	plan, err := planner.Plan(context.Background(), Target{SSHConfigAlias: "proxy-test", Username: "guest"})
+	plan, err := planner.Plan(context.Background(), ConnectionTarget{SSHConfigAlias: "proxy-test", Username: "guest"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestProxyCommandSSHCoreHandshake(t *testing.T) {
 			Hostname: addr.IP.String(), Port: addr.Port, ProxyCommand: nc + " %h %p",
 		}},
 	})
-	plan, err := planner.Plan(context.Background(), Target{SSHConfigAlias: "use-proxy", Username: "alice"})
+	plan, err := planner.Plan(context.Background(), ConnectionTarget{SSHConfigAlias: "use-proxy", Username: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestProxyCommandSSHCoreHandshake(t *testing.T) {
 	defer pool.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	client, err := pool.Acquire(ctx, plan.Target.ToConnectionRequest(plan.Candidates[0]), sshcore.DialOptions{
+	client, err := pool.Authenticate(ctx, BuildReconnectRequest(plan, plan.Candidates[0]), sshcore.DialOptions{
 		Transport:       dialer.Transport(),
 		HostKeyCallback: func(context.Context, sshcore.HostKeyCheckInfo) error { return nil },
 	})

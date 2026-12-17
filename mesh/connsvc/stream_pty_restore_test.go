@@ -2,6 +2,7 @@ package connsvc
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -34,10 +35,56 @@ func receivePTY[T any](t *testing.T, ch <-chan T) T {
 	panic("unreachable")
 }
 
-func detachSSHFixture(t *testing.T, s *Service, target conn.Target) (string, conn.TicketResponse, *sshcore.PooledClient, string) {
+type ptyProviderPrompt struct {
+	PromptID, Kind, SessionID string
+	RequestIDs, Need          []string
+}
+
+func watchPTYProvider(t *testing.T, s *Service) <-chan ptyProviderPrompt {
 	t.Helper()
-	issued := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: target})
+	prompts := make(chan ptyProviderPrompt, 16)
+	stop, err := s.prompts.RegisterProvider(testProviderKey(t, s), func(kind conn.SSEEventType, data []byte) bool {
+		if kind == conn.SSEEventPrompt {
+			var p ptyProviderPrompt
+			if json.Unmarshal(data, &p) != nil || p.PromptID == "" || len(p.RequestIDs) != 1 {
+				t.Error("invalid PTY provider event")
+				return false
+			}
+			prompts <- p
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	return prompts
+}
+
+func answerPTYPrompt(t *testing.T, s *Service, p ptyProviderPrompt, r conn.PromptRespondRequest) {
+	t.Helper()
+	res := requestHTTP(t, s, http.MethodPost, "prompts/"+p.PromptID, marshalHTTPFixture(t, r))
+	if res.Code != http.StatusNoContent {
+		t.Fatalf("prompt HTTP %d %s", res.Code, res.Body)
+	}
+}
+
+func detachSSHFixture(t *testing.T, s *Service, target conn.ConnectionTarget) (string, conn.TicketResponse, *sshcore.PooledClient, string) {
+	t.Helper()
+	return detachSSHFixtureWith(t, s, target, nil)
+}
+
+func detachSSHFixtureWith(t *testing.T, s *Service, target conn.ConnectionTarget, prompts <-chan ptyProviderPrompt) (string, conn.TicketResponse, *sshcore.PooledClient, string) {
+	t.Helper()
+	issued := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: target, RequestID: "initial"})
 	wire := openTestStream(t, s, conn.StreamKindPTY, issued.Ticket)
+	if prompts != nil {
+		p := receivePTY(t, prompts)
+		if p.Kind != "credential" || len(p.Need) != 1 || p.Need[0] != "password" || p.RequestIDs[0] != "initial" {
+			t.Fatalf("unexpected first prompt %+v", p)
+		}
+		answerPTYPrompt(t, s, p, conn.PromptRespondRequest{Result: sshcore.CredentialAvailable, Password: "test-secret"})
+	}
 	start := nextPeerPTYControl[conn.PTYSessionControlMessage](t, wire)
 	checkSSHPTYRoute(t, wire)
 	checkPTYOutputGen(t, wire, 1, 0)
@@ -56,14 +103,14 @@ func detachSSHFixture(t *testing.T, s *Service, target conn.Target) (string, con
 	return start.PTYSessionID, issued, pc, start.Control.ControlLease
 }
 
-func resumeSSHFixture(t *testing.T, s *Service, target conn.Target, id, lease string) (net.Conn, string, string) {
+func resumeSSHFixture(t *testing.T, s *Service, target conn.ConnectionTarget, id, lease string) (net.Conn, string, string) {
 	t.Helper()
 	offset := uint64(len(ptyGreeting))
 	intent := conn.PTYAttachIntentObserve
 	if lease != "" {
 		intent = conn.PTYAttachIntentAuto
 	}
-	issued := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: target,
+	issued := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: target, RequestID: "resume",
 		PTY: &conn.PTYTicketOptions{Cols: 100, Rows: 32, Resume: &conn.PTYResumeOptions{
 			PTYSessionID: id, ResumeOffset: offset, AttachIntent: intent, ControlLease: lease,
 		}}})
@@ -173,14 +220,28 @@ func TestSSHCoreReconnectWhileDetached(t *testing.T) {
 	for _, name := range []string{"automatic", "await password", "cancel password"} {
 		t.Run(name, func(t *testing.T) {
 			interactive := name != "automatic"
-			fixture := newPTYSSHFixture(t, "", nil)
+			// B.13: recovery reproduces the original identity. The interactive
+			// variants authenticate with a password, so a detached background
+			// reconnect has no material and waits (authRequired); the attached
+			// owner is then prompted for the SAME password (checked against the
+			// identity's password tag), never for a different identity.
+			password := ""
+			var prompts <-chan ptyProviderPrompt
+			if interactive {
+				password = "test-secret"
+			}
+			fixture := newPTYSSHFixture(t, password, nil)
 			var next atomic.Pointer[ptySSHFixture]
 			next.Store(fixture)
 			s, target := newPTYStreamService(t, next.Load)
-			trustPTYFixture(t, s, target, fixture)
-			id, first, pc, lease := detachSSHFixture(t, s, target)
 			if interactive {
-				replacement := newPTYSSHFixture(t, "test-secret", nil)
+				target.AuthMethod = "password"
+				prompts = watchPTYProvider(t, s)
+			}
+			trustPTYFixture(t, s, target, fixture)
+			id, first, pc, lease := detachSSHFixtureWith(t, s, target, prompts)
+			if interactive {
+				replacement := newPTYSSHFixtureLike(t, fixture, password, nil)
 				trustPTYFixture(t, s, target, replacement)
 				next.Store(replacement)
 			}
@@ -196,9 +257,7 @@ func TestSSHCoreReconnectWhileDetached(t *testing.T) {
 			}
 			check(conn.SessionStateConnected)
 			events := subscribeStreamEvents(t, s)
-			if err := pc.Client().Close(); err != nil {
-				t.Fatal(err)
-			}
+			pc.Invalidate()
 			check(conn.SessionStateReconnecting)
 			s.NotifyEnvironment(conn.EnvNetworkChanged)
 			check(conn.SessionStateConnecting)
@@ -218,27 +277,20 @@ func TestSSHCoreReconnectWhileDetached(t *testing.T) {
 					t.Fatalf("waiting replay = %+v", state)
 				}
 				waitStreamState(t, events, sid, conn.SessionStateConnecting)
-				for {
-					event := events.next(t)
-					if event.kind != conn.SSEEventPrompt {
-						continue
-					}
-					prompt := decodeHTTPContract[conn.Prompt](t, event.data)
-					if prompt.SessionID != sid || prompt.Kind != sshcore.PromptPassword {
-						t.Fatalf("prompt = %+v", prompt)
-					}
-					if name == "cancel password" {
-						respondToMaintenanceAuthenticationPrompt(t, s, prompt, conn.PromptRespondRequest{Reason: conn.PromptReasonCancelled})
-						readPTYError(t, wire, conn.ErrCodeCancelled)
-						assertHostedEOF(t, wire)
-						if len(next.Load().shells) != 0 {
-							t.Fatal("started another shell after user cancellation")
-						}
-						return
-					}
-					respondToMaintenanceAuthenticationPrompt(t, s, prompt, conn.PromptRespondRequest{Accepted: true, Secret: "test-secret"})
-					break
+				p := receivePTY(t, prompts)
+				if p.Kind != "credential" || len(p.Need) != 1 || p.Need[0] != "password" || p.RequestIDs[0] != "resume" {
+					t.Fatalf("unexpected recovery prompt %+v", p)
 				}
+				if name == "cancel password" {
+					answerPTYPrompt(t, s, p, conn.PromptRespondRequest{Result: sshcore.CredentialCancelled})
+					readPTYError(t, wire, conn.ErrCodeCancelled)
+					assertHostedEOF(t, wire)
+					if len(next.Load().shells) != 0 {
+						t.Fatal("started another shell after user cancellation")
+					}
+					return
+				}
+				answerPTYPrompt(t, s, p, conn.PromptRespondRequest{Result: sshcore.CredentialAvailable, Password: password})
 				control := nextPeerPTYControl[proto.PTYControlPayload](t, wire)
 				if control.Type != conn.PTYControlTypeShellReplaced {
 					t.Fatalf("control = %+v", control)
@@ -290,7 +342,7 @@ func TestPeerPTYClampsReplayFrom(t *testing.T) {
 			AccessScope: proto.PTYAccessScopeOwner,
 		}, nil
 	}})
-	ticket := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: conn.Target{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
+	ticket := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: conn.ConnectionTarget{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
 		PTY: &conn.PTYTicketOptions{Name: "ignored", Labels: map[string]string{"a": "b"}, Resume: &conn.PTYResumeOptions{
 			PTYSessionID: "test", ResumeOffset: 2, AttachIntent: conn.PTYAttachIntentAuto, ControlLease: "lease-clamp",
 		}}})
@@ -403,6 +455,7 @@ func TestSSHCoreHostKeyPromptMovesToNextAttachment(t *testing.T) {
 	var backend atomic.Pointer[ptySSHFixture]
 	backend.Store(first)
 	s, target := newPTYStreamService(t, backend.Load)
+	prompts := watchPTYProvider(t, s)
 	trustPTYFixture(t, s, target, first)
 	id, issued, pc, lease := detachSSHFixture(t, s, target)
 	states, stop := s.ptyLifecycle.States(issued.SessionID)
@@ -417,9 +470,7 @@ func TestSSHCoreHostKeyPromptMovesToNextAttachment(t *testing.T) {
 	}
 	expect(conn.SessionStateConnected)
 	backend.Store(second)
-	if err := pc.Client().Close(); err != nil {
-		t.Fatal(err)
-	}
+	pc.Invalidate()
 	expect(conn.SessionStateReconnecting)
 	s.NotifyEnvironment(conn.EnvWake)
 	expect(conn.SessionStateConnecting)
@@ -431,23 +482,16 @@ func TestSSHCoreHostKeyPromptMovesToNextAttachment(t *testing.T) {
 		}
 	}
 	wait()
-	events := subscribeStreamEvents(t, s)
-	attach := func() (net.Conn, conn.Prompt) {
+	attach := func() (net.Conn, ptyProviderPrompt) {
 		t.Helper()
 		wire, sid, renewed := resumeSSHFixture(t, s, target, id, lease)
 		lease = renewed
 		expect(conn.SessionStateConnecting)
-		for {
-			ev := events.next(t)
-			if ev.kind != conn.SSEEventPrompt {
-				continue
-			}
-			prompt := decodeHTTPContract[conn.Prompt](t, ev.data)
-			if prompt.SessionID != sid || prompt.Kind != sshcore.PromptHostKeyChanged {
-				t.Fatalf("prompt owner or kind: %+v", prompt)
-			}
-			return wire, prompt
+		prompt := receivePTY(t, prompts)
+		if prompt.SessionID != sid || prompt.Kind != sshcore.PromptHostKeyChanged {
+			t.Fatalf("prompt owner or kind: %+v", prompt)
 		}
+		return wire, prompt
 	}
 	wire, old := attach()
 	if err := frame.NewWriter(wire).WriteDetach(); err != nil {
@@ -460,19 +504,55 @@ func TestSSHCoreHostKeyPromptMovesToNextAttachment(t *testing.T) {
 	if prompt.PromptID == old.PromptID {
 		t.Fatal("reused cancelled prompt")
 	}
-	respondToMaintenanceAuthenticationPrompt(t, s, prompt, conn.PromptRespondRequest{Accepted: true})
-	expect(conn.SessionStateConnected)
-	if got := nextPeerPTYControl[proto.PTYControlPayload](t, wire); got.Type != conn.PTYControlTypeShellReplaced {
-		t.Fatalf("control = %+v", got)
+	answerPTYPrompt(t, s, prompt, conn.PromptRespondRequest{Accepted: true})
+	// P2-11 B.21 K5-4: confirming the replacement advances the trust revision
+	// and invalidates transports verified under the old one. Recovery fixed to
+	// the original identity never continues under the new key, so the hosted
+	// PTY ends and a new operation is required.
+	failed := expect(conn.SessionStateFailed)
+	if failed.Error == nil || failed.Error.Code != conn.ErrCodePolicyDenied {
+		t.Fatalf("after host key replacement: %+v", failed)
 	}
-	checkSSHPTYRoute(t, wire)
-	checkPTYOutputGen(t, wire, 2, uint64(len(ptyGreeting)))
-	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != ptyGreeting {
-		t.Fatalf("new shell greeting %q", got)
-	}
-	if err := frame.NewWriter(wire).WriteCloseRequest("req-hostkey-close"); err != nil {
-		t.Fatal(err)
-	}
-	readPTYError(t, wire, conn.ErrCodeInternal)
+	readPTYError(t, wire, conn.ErrCodePolicyDenied)
 	assertHostedEOF(t, wire)
+}
+
+// Guests may observe the hosted state but must never represent local demand
+// for a new SSH authentication, even with a valid local provider header.
+func TestHostedPTYGuestCannotOwnRecoveryPrompt(t *testing.T) {
+	s := newHTTPContractService(t, Hooks{})
+	key := testProviderKey(t, s)
+	prompts := watchPTYProvider(t, s)
+	guest := &session{id: "guest", ctx: t.Context(), interactive: true, provider: key, requestID: "guest-request"}
+	owner := &session{id: "owner", ctx: t.Context(), interactive: true, provider: key, requestID: "owner-request"}
+	h := &sshCorePTY{service: s, changed: make(chan struct{}), attached: make(map[*session]bool), business: &sshBusiness{provider: key, identity: sshcore.IdentityContext{ReuseDomain: "app"}}}
+	s.mu.Lock()
+	s.sessions[guest.id], s.sessions[owner.id] = guest, owner
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.sessions, guest.id)
+		delete(s.sessions, owner.id)
+		s.mu.Unlock()
+	}()
+	h.bindAttachment(guest, false)
+	if got, _ := h.promptOwner(); got != nil {
+		t.Fatal("guest became recovery participant")
+	}
+	detached := h.recoveryBusiness(&session{})
+	if detached.provider.Instance != "" || detached.requestID != "" || len(prompts) != 0 {
+		t.Fatal("guest inherited provider")
+	}
+	h.bindAttachment(owner, true)
+	got, _ := h.promptOwner()
+	if got != owner {
+		t.Fatal("wrong recovery owner")
+	}
+	if b := h.recoveryBusiness(got); b.provider != key || b.requestID != owner.requestID {
+		t.Fatal("owner did not bind its active request")
+	}
+	owner.provider.Generation++
+	if b := h.recoveryBusiness(owner); b.provider.Instance != "" || b.requestID != "" {
+		t.Fatal("stale account accepted")
+	}
 }

@@ -7,7 +7,7 @@ import (
 	"unicode"
 )
 
-func expandProxyCommand(command string, target Target) (string, error) {
+func expandProxyCommand(command string, target ConnectionTarget) (string, error) {
 	original := target.SSHConfigAlias
 	if original == "" {
 		original = target.Host

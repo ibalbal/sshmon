@@ -2,6 +2,7 @@ package connsvc
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,7 +14,7 @@ import (
 
 func TestOpenSSHHelperTokenRevocation(t *testing.T) {
 	s := newHTTPContractService(t, Hooks{})
-	ticket, err := s.issueTicket(conn.TicketRequest{Kind: conn.StreamKindPTY}, conn.RoutePlan{})
+	ticket, err := s.issueTicket(conn.TicketRequest{Kind: conn.StreamKindPTY, RequestID: "initial"}, conn.RoutePlan{}, nil, testProviderKey(t, s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,10 +49,15 @@ func TestOpenSSHHelperTokenRevocation(t *testing.T) {
 		t.Fatalf("FIDO2 notification: HTTP %d %s", result.Code, result.Body.String())
 	}
 	s.events.mu.Lock()
-	pending := len(s.events.prompts)
+	pending := 0
+	for _, event := range s.events.replay {
+		if event.kind == conn.SSEEventPrompt {
+			pending++
+		}
+	}
 	s.events.mu.Unlock()
 	if pending != 0 {
-		t.Fatalf("notification created %d answerable prompts", pending)
+		t.Fatalf("notification created %d public prompts", pending)
 	}
 	if !s.closeSession(entry.id) {
 		t.Fatal("session close failed")
@@ -60,7 +66,7 @@ func TestOpenSSHHelperTokenRevocation(t *testing.T) {
 	s.Handler().ServeHTTP(result, helperAskpassTestRequest(token))
 	assertHTTPAPIError(t, result, http.StatusBadRequest, conn.ErrCodeAuthRequired)
 	// An attached session can once again receive notifications from this process.
-	second, err := s.issueTicket(conn.TicketRequest{Kind: conn.StreamKindPTY}, conn.RoutePlan{})
+	second, err := s.issueTicket(conn.TicketRequest{Kind: conn.StreamKindPTY, RequestID: "reattached"}, conn.RoutePlan{}, nil, testProviderKey(t, s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,11 +83,16 @@ func TestOpenSSHHelperTokenRevocation(t *testing.T) {
 func assertHelperNoticeOwner(t *testing.T, s *Service, token, sessionID string) {
 	t.Helper()
 	notifications := make(chan conn.Prompt, 1)
-	stop := s.prompts.ObservePromptEvents(func(p conn.Prompt, pending bool) {
-		if !pending {
-			notifications <- p
+	stop, err := s.prompts.RegisterProvider(testProviderKey(t, s), func(kind conn.SSEEventType, data []byte) bool {
+		var p struct{ SessionID string }
+		if kind == conn.SSEEventPrompt && json.Unmarshal(data, &p) == nil {
+			notifications <- conn.Prompt{SessionID: p.SessionID}
 		}
-	}, func(conn.PromptClosedEvent) {})
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer stop()
 	result := httptest.NewRecorder()
 	s.Handler().ServeHTTP(result, helperAskpassTestRequest(token))

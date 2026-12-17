@@ -37,6 +37,7 @@ const (
 	ForwardStateActive       = "active"
 	ForwardStateReconnecting = "reconnecting"
 	ForwardStateStopped      = "stopped"
+	ForwardStateAuthRequired = "authRequired"
 	ForwardStateError        = "error"
 )
 
@@ -61,6 +62,7 @@ const MaxJumpChainHops = 16
 var (
 	ErrInvalidRequest     = errors.New("invalid SSH connection request")
 	ErrAuthFailed         = errors.New("Authentication failed")
+	ErrAuthRequired       = errors.New("SSH authentication required")
 	ErrPassphraseRequired = errors.New("SSH private key passphrase required")
 	ErrHostKeyUnknown     = errors.New("Host key verification failed: unknown host key")
 	ErrHostKeyChanged     = errors.New("REMOTE HOST IDENTIFICATION HAS CHANGED")
@@ -117,27 +119,33 @@ type ExternalSignFunc func(
 // ExternalKeySpec describes a non-exportable hardware-backed SSH public key (and optional certificate)
 // whose private key never enters Go memory.
 type ExternalKeySpec struct {
-	KeyRef      string `json:"keyRef"`
-	PublicKey   string `json:"publicKey"`
-	Certificate string `json:"certificate,omitempty"`
+	KeyRef    string `json:"keyRef"`
+	PublicKey string `json:"publicKey"`
+	// CertificateFingerprint is the declared SHA256 of the full SSH user
+	// certificate blob bound to this key (P2-11 B.5 revision).
+	CertificateFingerprint string `json:"-"`
 }
 
 // JumpConfig describes an SSH bastion / jump host hop.
 type JumpConfig struct {
-	ID              string            `json:"id,omitempty"`
-	Host            string            `json:"host"`
-	Port            int               `json:"port"`
-	Username        string            `json:"username"`
-	AuthMethod      string            `json:"authMethod"` // "password" | "privateKey" | "agent" | "automatic"
-	Password        string            `json:"password,omitempty"`
-	PrivateKeyPath  string            `json:"privateKeyPath,omitempty"`
-	IdentityFiles   []string          `json:"identityFiles,omitempty"`
-	PrivateKeyPEM   string            `json:"privateKeyPEM,omitempty"`
-	Passphrase      string            `json:"passphrase,omitempty"`
-	CertificatePath string            `json:"certificatePath,omitempty"`
-	CertificatePEM  string            `json:"certificatePEM,omitempty"`
-	IdentityAgent   string            `json:"identityAgent,omitempty"`
-	ExternalKeys    []ExternalKeySpec `json:"externalKeys,omitempty"`
+	ID                       string            `json:"id,omitempty"`
+	Host                     string            `json:"host"`
+	Port                     int               `json:"port"`
+	Username                 string            `json:"username"`
+	AuthMethod               string            `json:"authMethod"` // "password" | "privateKey" | "agent" | "automatic"
+	PrivateKeyPath           string            `json:"privateKeyPath,omitempty"`
+	IdentityFiles            []string          `json:"identityFiles,omitempty"`
+	CertificatePath          string            `json:"certificatePath,omitempty"`
+	IdentityAgent            string            `json:"identityAgent,omitempty"`
+	ExternalKeys             []ExternalKeySpec `json:"externalKeys,omitempty"`
+	ExpectedPublicKey        string            `json:"-"`
+	RequireInlinePrivateKey  bool              `json:"-"`
+	RequireInlineCertificate bool              `json:"-"`
+	// ExpectedCertificateFingerprint is the declared SHA256 of the full user
+	// certificate blob (inlineIdentity.certificateFingerprint).
+	ExpectedCertificateFingerprint string `json:"-"`
+	// CredentialRevision is the hop's authorization-source revision (B.21 K1).
+	CredentialRevision string `json:"-"`
 }
 
 // ConnectionRequest is the unified cross-platform SSH connection contract.
@@ -147,13 +155,9 @@ type ConnectionRequest struct {
 	Port                  int               `json:"port"`
 	Username              string            `json:"username"`
 	AuthMethod            string            `json:"authMethod"` // "password" | "privateKey" | "agent" | "automatic"
-	Password              string            `json:"password,omitempty"`
 	PrivateKeyPath        string            `json:"privateKeyPath,omitempty"`
 	IdentityFiles         []string          `json:"identityFiles,omitempty"`
-	PrivateKeyPEM         string            `json:"privateKeyPEM,omitempty"`
-	Passphrase            string            `json:"passphrase,omitempty"`
 	CertificatePath       string            `json:"certificatePath,omitempty"`
-	CertificatePEM        string            `json:"certificatePEM,omitempty"`
 	IdentityAgent         string            `json:"identityAgent,omitempty"`
 	ExternalKeys          []ExternalKeySpec `json:"externalKeys,omitempty"`
 	KnownHostsPath        string            `json:"knownHostsPath,omitempty"`
@@ -173,6 +177,17 @@ type ConnectionRequest struct {
 	// DialCommand is injected by the local route planner. Only its Transport
 	// consumes it. It is outside the connection request wire format.
 	DialCommand string `json:"-"`
+	// ExpectedPublicKey carries declared non-secret inlineIdentity.publicKey so
+	// auth can verify legacy encrypted PEMs after passphrase decryption (B.9-3).
+	ExpectedPublicKey string `json:"-"`
+	// Non-secret identity requirements preserved across credential-free reconnects (B2).
+	RequireInlinePrivateKey  bool `json:"-"`
+	RequireInlineCertificate bool `json:"-"`
+	// ExpectedCertificateFingerprint is the declared SHA256 of the full user
+	// certificate blob (inlineIdentity.certificateFingerprint).
+	ExpectedCertificateFingerprint string `json:"-"`
+	// CredentialRevision is the target's authorization-source revision (B.21 K1).
+	CredentialRevision string `json:"-"`
 }
 
 // ProbeStage records one step of a multi-stage SSH connectivity probe.
@@ -243,56 +258,18 @@ type PortForwardStatus struct {
 	Error             string `json:"error"`
 }
 
-// PromptItem is an interactive verification, secret, or hardware-signing prompt emitted by sshcore.
-type PromptItem struct {
-	PromptID    string `json:"promptId"`
-	SessionID   string `json:"sessionId"`
-	Kind        string `json:"kind"` // "hostKeyUnknown" | "hostKeyChanged" | "password" | "passphrase" | "oneTimeCode" | "challenge" | "externalSign"
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	Username    string `json:"username"`
-	KeyRef      string `json:"keyRef,omitempty"`
-	Algorithm   string `json:"algorithm"`
-	Fingerprint string `json:"fingerprint"`
-	Title       string `json:"title"`
-	Instruction string `json:"instruction"`
-	PromptText  string `json:"promptText"`
-	Echo        bool   `json:"echo"`
-
-	ServerID            string           `json:"serverId,omitempty"`
-	JumpHop             *int             `json:"jumpHop,omitempty"`   // nil = target host; n = index into JumpChain
-	PublicKey           string           `json:"publicKey,omitempty"` // authorized_keys text (host-key prompts)
-	PreviousAlgorithm   string           `json:"previousAlgorithm,omitempty"`
-	PreviousFingerprint string           `json:"previousFingerprint,omitempty"`
-	Questions           []PromptQuestion `json:"questions,omitempty"` // kind "challenge"
-}
-
-// PromptQuestion is one keyboard-interactive question of a "challenge" prompt.
-type PromptQuestion struct {
-	Text string `json:"text"`
-	Echo bool   `json:"echo"`
-}
-
-// PromptResponse carries the user's answer (or hardware signature) to a pending PromptItem.
-type PromptResponse struct {
-	PromptID string `json:"promptId"`
-	Accepted bool   `json:"accepted"`
-	Secret   string `json:"secret,omitempty"`
-	Remember bool   `json:"remember,omitempty"`
-	// Answers holds one reply per question for kind "challenge".
-	Answers []string `json:"answers,omitempty"`
-	// Reason is "" or "cancelled" when Accepted is false.
-	Reason string `json:"reason,omitempty"`
-}
-
 // DialOptions injects platform-specific transport dialers, host-key verification, external signers, and prompt brokering.
 type DialOptions struct {
+	CredentialSource CredentialSource
 	// Transport opens the first-hop stream for each SSH hop. Provided by
 	// mesh/conn.NetDialer; when nil only plain direct TCP works and Mesh routes fail closed.
 	Transport TransportFunc
 	// HostKeyCallback verifies each hop's server host key. Provided by
 	// mesh/conn.FileTrustStore; when nil sshcore fails closed with ErrHostKeyUnknown.
 	HostKeyCallback HostKeyCallbackFunc
+	// BackgroundHostKeyCallback is an independent non-interactive host-key verifier
+	// (no Broker or PromptSessionID captured) used by background forward recovery (B5).
+	BackgroundHostKeyCallback HostKeyCallbackFunc
 	// TrustAddress identifies the pin checked by HostKeyCallback for this connection.
 	TrustAddress func(ConnectionRequest) (host string, port int)
 	// ExternalSign invokes platform hardware crypto (e.g. Apple Secure Enclave or FIDO2 bridge).
@@ -302,6 +279,15 @@ type DialOptions struct {
 	Broker PromptAsker
 	// PromptSessionID routes Broker prompts to a specific caller session.
 	PromptSessionID string
+	// Identity carries the account scope and trust identities bound into the
+	// AuthIdentity of every transport this dial authenticates (P2-11 B.11).
+	Identity IdentityContext
+	// Owner binds an operation to an existing scope (e.g. a pending ticket).
+	Owner *BusinessOwner
+	// OnAuthDone is invoked as soon as an authentication commits (before
+	// Authenticate / Recover return),
+	// allowing callers to clear request/credential copies before post-auth work.
+	OnAuthDone func()
 }
 
 func normalizePort(port int) int {
@@ -396,9 +382,13 @@ func EffectiveJumpChain(req ConnectionRequest) ([]JumpConfig, error) {
 
 	if strings.TrimSpace(req.Host) != "" {
 		targetEndpoint := canonicalEndpointKey(req.Host, req.Port, req.Username, "")
-		// Reject direct endpoint self-loop when no ID disambiguates a port-forwarded alias.
-		for _, hop := range chain {
-			if strings.TrimSpace(hop.ID) == "" && canonicalEndpointKey(hop.Host, hop.Port, hop.Username, "") == targetEndpoint {
+		serverID := strings.TrimSpace(req.ServerID)
+		// Reject direct endpoint self-loop even when hops carry mandatory IDs.
+		for idx, hop := range chain {
+			hopID := strings.TrimSpace(hop.ID)
+			sameEndpoint := canonicalEndpointKey(hop.Host, hop.Port, hop.Username, "") == targetEndpoint
+			sameServerID := hopID != "" && serverID != "" && strings.EqualFold(hopID, serverID)
+			if sameEndpoint && (hopID == "" || idx == len(chain)-1 || sameServerID) {
 				return nil, fmt.Errorf("%w: jump chain loops back to target %s", ErrInvalidRequest, net.JoinHostPort(strings.TrimSpace(req.Host), strconv.Itoa(normalizePort(req.Port))))
 			}
 		}

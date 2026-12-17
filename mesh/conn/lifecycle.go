@@ -96,6 +96,20 @@ func (l *SessionLifecycle) BackoffDelay(attempt int) time.Duration {
 	return time.Duration(posOr(s[max(0, min(attempt-1, len(s)-1))], 1)) * time.Second
 }
 func (l *SessionLifecycle) IsSleeping() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.sleeping }
+
+// IsConnected reports whether session id is currently tracked in SessionStateConnected.
+func (l *SessionLifecycle) IsConnected(id string) bool {
+	if l == nil || id == "" {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return false
+	}
+	r, ok := l.sessions[id]
+	return ok && r.lastState.State == SessionStateConnected
+}
 func (l *SessionLifecycle) ShouldResetBackoff(d time.Duration) bool {
 	return d >= l.policy.StableResetDuration()
 }
@@ -276,9 +290,11 @@ func (l *SessionLifecycle) ProbeSession(ctx context.Context, sessionID string) (
 func (l *SessionLifecycle) CloseSession(id string, exitCode *int) {
 	l.mu.Lock()
 	if !l.closed && id != "" {
-		ev := cloneState(StateEvent{SessionID: id, State: SessionStateClosed, ExitCode: exitCode})
+		ev := StateEvent{SessionID: id, State: SessionStateClosed, ExitCode: exitCode}
+		r, ok := l.sessions[id]
+		ev = cloneState(ev)
 		l.broadcastStateLocked(ev)
-		if r, ok := l.sessions[id]; ok {
+		if ok {
 			sendSubs(r.stateSubs, ev, cloneState)
 			l.dropLocked(id, r)
 		}

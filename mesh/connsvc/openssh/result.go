@@ -20,12 +20,15 @@ func (b *StderrBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(p) >= maxStderrSize {
+		clear(b.data[:cap(b.data)])
 		b.data = append(b.data[:0], p[len(p)-maxStderrSize:]...)
 	} else {
 		drop := max(0, len(b.data)+len(p)-maxStderrSize)
 		if drop > 0 {
+			oldLen := len(b.data)
 			copy(b.data, b.data[drop:])
-			b.data = b.data[:len(b.data)-drop]
+			clear(b.data[oldLen-drop : oldLen])
+			b.data = b.data[:oldLen-drop]
 		}
 		b.data = append(b.data, p...)
 	}
@@ -38,20 +41,38 @@ func (b *StderrBuffer) String() string {
 	return string(b.data)
 }
 
-func ClassifyExit(code int, stderr string, secrets ...string) error {
+// Sanitize redacts secrets from all currently buffered stderr bytes in place and
+// zeroes the full backing buffer before writing the sanitized bytes back (S4).
+func (b *StderrBuffer) Sanitize(secrets ...string) {
+	if len(secrets) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.data) == 0 {
+		return
+	}
+	cleaned := conn.SanitizeErrorMessage(string(b.data), secrets...)
+	clear(b.data[:cap(b.data)])
+	if len(cleaned) <= cap(b.data) {
+		b.data = append(b.data[:0], cleaned...)
+	} else {
+		b.data = []byte(cleaned)
+	}
+}
+
+func ClassifyExit(code int, stderr string) error {
 	if code != 255 {
 		return nil
 	}
 	codeValue, stage := classifyDiagnostic(strings.ToLower(stderr))
-	message := strings.TrimSpace(stderr)
-	if message == "" {
-		message = "OpenSSH exited with status 255"
-	}
+	// A remote banner or local module can include secrets the provider
+	// never saw. Only the classified code may cross the API boundary.
 	return conn.APIError{
 		Code:      codeValue,
 		Stage:     stage,
 		Retryable: codeValue.Retryable(),
-		Message:   conn.SanitizeErrorMessage(message, secrets...),
+		Message:   "OpenSSH exited with status 255 (" + string(codeValue) + ")",
 	}
 }
 

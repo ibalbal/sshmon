@@ -402,7 +402,7 @@ func TestPeerPTYRealHostObserverPreservedAfterControllerLeavesAndLegRemoved(t *t
 			} else {
 				ticket = requestAuxiliaryTicket(t, s, conn.TicketRequest{
 					Kind:   conn.StreamKindPTY,
-					Target: conn.Target{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
+					Target: conn.ConnectionTarget{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
 					PTY: &conn.PTYTicketOptions{Resume: &conn.PTYResumeOptions{
 						PTYSessionID: sessID, ResumeOffset: 0, AttachIntent: conn.PTYAttachIntentObserve,
 					}},

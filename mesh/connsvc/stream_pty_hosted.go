@@ -62,7 +62,7 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 	if err := st.ctx.Err(); err != nil {
 		return nil, err
 	}
-	opts := ptyOptions(st.ticket.request.PTY)
+	opts := ptyOptions(st.ticket.pty)
 	req := proto.StreamOpenRequest{
 		Name: opts.Name, Labels: opts.Labels, Cols: uint16(opts.Cols), Rows: uint16(opts.Rows), Term: opts.Term,
 		ClientInstanceID: st.ticket.session.id,
@@ -95,7 +95,9 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 			if !resp.OK {
 				return nil // AttachStream returns the preamble failure to connsvc.
 			}
-			if resumed || isCore {
+			if isCore {
+				core.bindAttachment(st.ticket.session, resp.AccessScope == proto.PTYAccessScopeOwner)
+			} else if resumed {
 				metadata.bind(st.ticket.session)
 			}
 			route, ready, err := metadata.route(st.ctx, session.Done())
@@ -141,7 +143,7 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 		return code, processErr
 	}
 	if errors.Is(err, ptyhost.ErrSessionClosed) {
-		return nil, sessionNotFound()
+		return nil, sessionTerminated()
 	}
 	if errors.Is(err, ptyhost.ErrResumeOffsetUnavailable) ||
 		errors.Is(err, ptyhost.ErrInvalidCloseRequest) ||
@@ -181,7 +183,7 @@ func (st *activeStream) openHostedPTY(
 }
 
 func createHostedPTY(host *ptyhost.Host, caller ptyhost.Caller, opts ptyhost.CreateOptions) (*ptyhost.Session, error) {
-	session, _, err := host.GetOrCreate(ptyhost.GenerateSessionID(), caller, opts)
+	session, _, err := host.GetOrCreate(host.NewSessionID(), caller, opts)
 	var capacityErr ptyhost.SessionLimitError
 	if errors.As(err, &capacityErr) {
 		return nil, conn.APIError{Code: conn.ErrCodeMaxSessions, Message: err.Error()}
@@ -194,7 +196,10 @@ func (st *activeStream) resumeHostedPTY(host *ptyhost.Host, caller ptyhost.Calle
 	if id == "" {
 		return nil, invalidRequest("invalid hosted PTY session ID")
 	}
-	pty := host.Lookup(id)
+	pty, terminated := host.LookupForResume(id)
+	if terminated {
+		return nil, sessionTerminated()
+	}
 	if pty == nil {
 		return nil, sessionNotFound()
 	}
@@ -202,7 +207,7 @@ func (st *activeStream) resumeHostedPTY(host *ptyhost.Host, caller ptyhost.Calle
 		return nil, conn.APIError{Code: conn.ErrCodePolicyDenied, Message: err.Error(), Reason: proto.DenyNotPermitted}
 	}
 	if !st.service.hostedPTYMetadata(pty).matches(st.ticket.session) {
-		return nil, sessionNotFound()
+		return nil, invalidRequest("hosted PTY target mismatch")
 	}
 	req.ResumeOffset = resume.ResumeOffset
 	if resume.AttachIntent == conn.PTYAttachIntentObserve {

@@ -52,7 +52,7 @@ func TestAirTTYCLIControlNegotiation(t *testing.T) {
 				requests = append(requests, r.URL.Path)
 				version, client := r.Header.Get("AirTTY-Protocol"), r.Header.Get("AirTTY-Client")
 				t.Logf("CLI %s %s AirTTY-Protocol: %s AirTTY-Client: %s", r.Method, r.URL.RequestURI(), version, client)
-				if version != "1.0" || client != "cli/"+cliVersion || r.Header.Get(controlTokenHeader) != "secret" {
+				if version != proto.ControlProtocolVersion || client != "cli/"+cliVersion || r.Header.Get(controlTokenHeader) != "secret" {
 					t.Error("invalid control headers")
 				}
 				w.Header().Set("AirTTY-Instance", "cli-test")

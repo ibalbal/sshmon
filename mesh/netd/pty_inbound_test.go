@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"sshmon/mesh/conn"
 	"sshmon/mesh/frame"
 	"sshmon/mesh/internal/testkit"
 	"sshmon/mesh/proto"
@@ -23,7 +24,7 @@ func TestPeerPTYExistingAttachmentDoesNotCreateProcess(t *testing.T) {
 	defer host.CloseAll()
 	d := &Daemon{ptyManager: host}
 	req := proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion, SessionID: "pty-example",
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.PeerControlProtocolVersion, SessionID: "pty-example",
 		AttachMode: proto.PTYAttachAttach, ClientInstanceID: "client-example",
 	}
 
@@ -57,6 +58,34 @@ func TestPeerPTYExistingAttachmentDoesNotCreateProcess(t *testing.T) {
 	defer mu.Unlock()
 	if active := host.ActiveCount(); active != 0 || len(*launches) != 0 {
 		t.Fatalf("rejected requests created PTYs: active=%d launches=%d", active, len(*launches))
+	}
+}
+
+func TestPeerPTYTerminatedInHostGenerationDoesNotRecreate(t *testing.T) {
+	host, mu, launches, _ := newStubPTYHost(4096)
+	defer host.CloseAll()
+	d := &Daemon{ptyManager: host}
+	req := proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.PeerControlProtocolVersion,
+		SessionID: "peer-created-id", AttachMode: proto.PTYAttachCreate, ClientInstanceID: "peer-client",
+	}
+	sess, reused, err := d.openInboundPTY(req.SessionID, ptyhost.Caller{UserID: "owner", ClientInstanceID: req.ClientInstanceID}, req)
+	if err != nil || reused {
+		t.Fatalf("create: reused=%v err=%v", reused, err)
+	}
+	host.TerminateIfMatch(req.SessionID, sess)
+	for _, mode := range []string{proto.PTYAttachAttach, proto.PTYAttachObserve, proto.PTYAttachTakeover} {
+		req.AttachMode = mode
+		resp := readPeerPTYRejectedOpen(t, d, req)
+		api := conn.ToAPIError(connPeerStreamError(peerStreamResponseError(resp), peerGrantRef{}), conn.StageChannel)
+		if resp.OK || resp.ErrorCode != "sessionTerminated" || api.Code != conn.ErrCodeSessionTerminated || api.Retryable {
+			t.Errorf("%s after termination: wire=%q api=%+v", mode, resp.ErrorCode, api)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if active := host.ActiveCount(); active != 0 || len(*launches) != 1 {
+		t.Fatalf("reattach created a shell: active=%d launches=%d", active, len(*launches))
 	}
 }
 
@@ -130,7 +159,7 @@ func TestInboundPeerHelloAndVersionGate(t *testing.T) {
 			t.Fatalf("PTY state changed: before=%+v after=%+v count=%d", before, after, host.ptyManager.ActiveCount())
 		}
 	}
-	for _, version := range []string{proto.ControlProtocolVersion, "1.7"} {
+	for _, version := range []string{proto.PeerControlProtocolVersion, "1.7"} {
 		stream, resp, err := client.OpenPeerStream(ctx, peerID, proto.StreamOpenRequest{Kind: proto.StreamPeerHello, ControlProtocol: version})
 		if err != nil || !resp.OK {
 			t.Fatalf("hello = %+v, %v", resp, err)
@@ -138,8 +167,10 @@ func TestInboundPeerHelloAndVersionGate(t *testing.T) {
 		if err := stream.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
+		want := host.Service.ControlHello()
+		want.Protocol = proto.PeerControlProtocolHandshake("netd", DaemonVersion, proto.PeerControlCapabilities()...)
 		var hello proto.ControlHello
-		if err := frame.ReadJSONLine(stream.br, frame.MaxHeaderLine, &hello); err != nil || !reflect.DeepEqual(hello, host.Service.ControlHello()) {
+		if err := frame.ReadJSONLine(stream.br, frame.MaxHeaderLine, &hello); err != nil || !reflect.DeepEqual(hello, want) {
 			t.Fatalf("hello payload = %+v, %v", hello, err)
 		}
 		if _, err := stream.br.ReadByte(); err != io.EOF {

@@ -16,7 +16,7 @@ func TestHTTPPTYSessionsLocalLifecycle(t *testing.T) {
 	s, host, process := newHostedTestService(t)
 	labels := map[string]string{"airtty.workspaceId": "label-A", " key ": " exact value "}
 	ticket := conn.TicketRequest{
-		Target: conn.Target{Local: true},
+		Target: conn.ConnectionTarget{Local: true},
 		Kind:   conn.StreamKindPTY,
 		PTY:    &conn.PTYTicketOptions{Cols: 80, Rows: 24, Name: "local-shell", Term: "xterm", Labels: labels},
 	}

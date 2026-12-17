@@ -96,8 +96,8 @@ type PlatformCaps struct {
 // and optional OpenSSH fallback using injected SSHConfigResolver and PlatformCaps.
 // Plan is equivalent to PlanFor(ctx, t, StreamKindPTY) per P1-00 §8 Q1.
 type Planner interface {
-	Plan(ctx context.Context, t Target) (RoutePlan, error)
-	PlanFor(ctx context.Context, t Target, kind StreamKind) (RoutePlan, error)
+	Plan(ctx context.Context, t ConnectionTarget) (RoutePlan, error)
+	PlanFor(ctx context.Context, t ConnectionTarget, kind StreamKind) (RoutePlan, error)
 }
 
 // Dialer dials only EngineSSHCore network candidates from a RoutePlan.

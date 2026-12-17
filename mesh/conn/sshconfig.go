@@ -1,22 +1,15 @@
 package conn
 
 import (
-	"bytes"
 	"context"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/crypto/ssh"
-
-	"sshmon/mesh/sshcore"
 )
 
 const (
@@ -345,130 +338,4 @@ func ParseSSHConfigOutput(output string) SSHConfigResult {
 		}
 	}
 	return res
-}
-
-func requiresOpenSSHFIDO2(ctx context.Context, t Target, sshCfg SSHConfigResult, mergedSSHConfigIdentities bool) bool {
-	if len(t.ExternalKeys) > 0 {
-		return false
-	}
-	type keySlot struct {
-		inline, path string
-		implicit     bool
-	}
-	slots := []keySlot{
-		{inline: t.PrivateKeyPEM, path: t.PrivateKeyPath},
-		{inline: t.CertificatePEM, path: t.CertificatePath},
-	}
-	implicitIdentities := mergedSSHConfigIdentities && isDefaultOpenSSHIdentityList(sshCfg.IdentityFiles)
-	for _, raw := range t.IdentityFiles {
-		slots = append(slots, keySlot{path: raw, implicit: implicitIdentities})
-	}
-	var keys []ssh.PublicKey
-	for _, slot := range slots {
-		key, suspected := inspectSecurityKey(slot.inline, slot.path, slot.implicit)
-		if key != nil {
-			keys = append(keys, key)
-		} else if suspected {
-			return true
-		}
-	}
-	return len(keys) > 0 && !sshcore.AgentContainsKeys(ctx, t.IdentityAgent, keys)
-}
-
-func inspectSecurityKey(inline, identityFile string, implicit bool) (ssh.PublicKey, bool) {
-	path := expandedKeyPath(identityFile)
-	texts := []string{inline, readSmallKeyFile(path)}
-	if path != "" && !strings.HasSuffix(strings.ToLower(path), ".pub") {
-		texts = append(texts, readSmallKeyFile(path+".pub"))
-	}
-	// `ssh -G` lists default sk identities even when their files don't exist.
-	suspected := isSKKeyPath(path) && (!implicit || expandedFileExists(path))
-	for _, text := range texts {
-		if text != "" && containsSKKeyMarker(text) {
-			if key, ok := sshcore.ParseFIDO2PublicKey([]byte(text)); ok {
-				return key, true
-			}
-			suspected = true
-		}
-	}
-	return nil, suspected
-}
-
-func isDefaultOpenSSHIdentityList(files []string) bool {
-	if len(files) < 5 {
-		return false
-	}
-	var mask uint8
-	for _, f := range files {
-		switch strings.TrimSpace(f) {
-		case "~/.ssh/id_rsa":
-			mask |= 1 << 0
-		case "~/.ssh/id_ecdsa":
-			mask |= 1 << 1
-		case "~/.ssh/id_ecdsa_sk":
-			mask |= 1 << 2
-		case "~/.ssh/id_ed25519":
-			mask |= 1 << 3
-		case "~/.ssh/id_ed25519_sk":
-			mask |= 1 << 4
-		case "~/.ssh/id_dsa", "~/.ssh/id_xmss":
-		default:
-			return false
-		}
-	}
-	return mask == 0x1f
-}
-
-func isSKKeyPath(path string) bool {
-	base := strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(filepath.Base(strings.TrimSpace(path))), ".pub"), "-cert")
-	return strings.Contains(base, "id_ed25519_sk") || strings.Contains(base, "id_ecdsa_sk") ||
-		strings.HasSuffix(base, "_sk") || strings.Contains(base, "_sk.")
-}
-
-func containsSKKeyMarker(text string) bool {
-	if text == "" {
-		return false
-	}
-	lower := strings.ToLower(text)
-	if strings.Contains(lower, "sk-ssh-ed25519") || strings.Contains(lower, "sk-ecdsa-sha2-nistp256") {
-		return true
-	}
-	block, _ := pem.Decode([]byte(text))
-	return block != nil && (bytes.Contains(block.Bytes, []byte("sk-ssh-ed25519")) || bytes.Contains(block.Bytes, []byte("sk-ecdsa-sha2-nistp256")))
-}
-
-func readSmallKeyFile(path string) string {
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxInspectedKeyFileBytes {
-		return ""
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	return string(data)
-}
-
-func expandedKeyPath(path string) string {
-	p := strings.TrimSpace(path)
-	if p == "" || (p != "~" && !strings.HasPrefix(p, "~/")) {
-		return p
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	if p == "~" {
-		return home
-	}
-	return filepath.Join(home, p[2:])
-}
-
-func expandedFileExists(path string) bool {
-	p := expandedKeyPath(path)
-	if p == "" {
-		return false
-	}
-	info, err := os.Stat(p)
-	return err == nil && !info.IsDir()
 }

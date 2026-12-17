@@ -39,52 +39,36 @@ type eventHub struct {
 	daemonStatusRevision uint64
 	daemonStatusChanged  chan struct{}
 	replay               [conn.SSEReplayCapacity]serviceEvent
-	prompts              map[string]serviceEvent
 	sessions             map[string]sessionEvents
 	ptys                 map[string]serviceEvent
 	subscribers          map[*eventSubscriber]struct{}
-	stopPrompt           func()
 	stopSession          func()
 }
 
-func newEventHub(broker *conn.Broker, lifecycle *conn.SessionLifecycle) *eventHub {
+func newEventHub(lifecycle *conn.SessionLifecycle) *eventHub {
 	epoch := rand.Text()
 	boundary, _ := json.Marshal(conn.SnapshotBoundary{Epoch: epoch})
 	h := &eventHub{
 		epoch:       epoch,
 		boundary:    boundary,
-		prompts:     make(map[string]serviceEvent),
 		sessions:    make(map[string]sessionEvents),
 		ptys:        make(map[string]serviceEvent),
 		subscribers: make(map[*eventSubscriber]struct{}),
 	}
-	h.stopPrompt = broker.ObservePromptEvents(h.publishPrompt, h.publishPromptClosed)
 	h.stopSession = lifecycle.ObserveSessionEvents(h.publishRoute, h.publishState, h.removeSession)
 	return h
 }
 
-func (h *eventHub) publishPrompt(p conn.Prompt, pending bool) {
-	var key string
-	if pending {
-		key = p.PromptID
-	}
-	h.publish(conn.SSEEventPrompt, key, p.SessionID, p, false)
-}
-
-func (h *eventHub) publishPromptClosed(ev conn.PromptClosedEvent) {
-	h.publish(conn.SSEEventPromptClosed, ev.PromptID, ev.SessionID, ev, false)
-}
-
 func (h *eventHub) publishPTY(info conn.PTYSessionInfo, removed bool) {
 	if removed {
-		h.publish(conn.SSEEventPTYSessionRemoved, "", info.PTYSessionID, conn.PTYSessionRemoved{PTYSessionID: info.PTYSessionID}, false)
+		h.publish(conn.SSEEventPTYSessionRemoved, info.PTYSessionID, conn.PTYSessionRemoved{PTYSessionID: info.PTYSessionID}, false)
 		return
 	}
-	h.publish(conn.SSEEventPTYSession, "", info.PTYSessionID, info, false)
+	h.publish(conn.SSEEventPTYSession, info.PTYSessionID, info, false)
 }
 
 func (h *eventHub) publishRoute(ev conn.RouteEvent) {
-	h.publish(conn.SSEEventRoute, "", ev.SessionID, ev, false)
+	h.publish(conn.SSEEventRoute, ev.SessionID, ev, false)
 }
 
 func (h *eventHub) publishState(ev conn.StateEvent) {
@@ -92,10 +76,10 @@ func (h *eventHub) publishState(ev conn.StateEvent) {
 		sanitized := conn.ToAPIError(*ev.Error, "")
 		ev.Error = &sanitized
 	}
-	h.publish(conn.SSEEventState, "", ev.SessionID, ev, ev.State == conn.SessionStateClosed)
+	h.publish(conn.SSEEventState, ev.SessionID, ev, ev.State == conn.SessionStateClosed)
 }
 
-func (h *eventHub) publish(kind conn.SSEEventType, promptID, sessionID string, payload any, sessionClosed bool) {
+func (h *eventHub) publish(kind conn.SSEEventType, sessionID string, payload any, sessionClosed bool) {
 	if sessionID == "" {
 		return
 	}
@@ -108,7 +92,7 @@ func (h *eventHub) publish(kind conn.SSEEventType, promptID, sessionID string, p
 	if h.closed {
 		return
 	}
-	h.publishLocked(kind, data, promptID, sessionID, sessionClosed)
+	h.publishLocked(kind, data, sessionID, sessionClosed)
 }
 
 // DaemonStatusChanged closes on the next host status invalidation. Subscribe
@@ -138,14 +122,14 @@ func (s *Service) PublishDaemonStatus() {
 		h.daemonStatusChanged = nil
 	}
 	data, _ := json.Marshal(conn.DaemonStatusEvent{Revision: h.daemonStatusRevision})
-	h.publishLocked(conn.SSEEventDaemonStatus, data, "", "", false)
+	h.publishLocked(conn.SSEEventDaemonStatus, data, "", false)
 }
 
-func (h *eventHub) publishLocked(kind conn.SSEEventType, data []byte, promptID, sessionID string, sessionClosed bool) {
+func (h *eventHub) publishLocked(kind conn.SSEEventType, data []byte, sessionID string, sessionClosed bool) {
 	h.lastID++
 	ev := serviceEvent{id: h.lastID, kind: kind, data: data}
 	h.replay[h.ringIndex(ev.id)] = ev
-	h.updateSnapshotLocked(ev, promptID, sessionID, sessionClosed)
+	h.updateSnapshotLocked(ev, sessionID, sessionClosed)
 	for sub := range h.subscribers {
 		select {
 		case sub.queue <- ev:
@@ -155,18 +139,12 @@ func (h *eventHub) publishLocked(kind conn.SSEEventType, data []byte, promptID, 
 	}
 }
 
-func (h *eventHub) updateSnapshotLocked(ev serviceEvent, promptID, sessionID string, sessionClosed bool) {
+func (h *eventHub) updateSnapshotLocked(ev serviceEvent, sessionID string, sessionClosed bool) {
 	switch ev.kind {
 	case conn.SSEEventPTYSession:
 		h.ptys[sessionID] = ev
 	case conn.SSEEventPTYSessionRemoved:
 		delete(h.ptys, sessionID)
-	case conn.SSEEventPrompt:
-		if promptID != "" {
-			h.prompts[promptID] = ev
-		}
-	case conn.SSEEventPromptClosed:
-		delete(h.prompts, promptID)
 	case conn.SSEEventRoute:
 		current := h.sessions[sessionID]
 		current.route = ev
@@ -221,11 +199,8 @@ func (h *eventHub) initialEventsLocked(cursor eventCursor) []serviceEvent {
 		}
 		return out
 	}
-	out := make([]serviceEvent, 0, 2+len(h.prompts)+2*len(h.sessions))
+	out := make([]serviceEvent, 0, 2+2*len(h.sessions))
 	out = append(out, serviceEvent{kind: conn.SSEEventSnapshot, data: h.boundary})
-	for _, prompt := range h.prompts {
-		out = append(out, prompt)
-	}
 	for _, info := range h.ptys {
 		out = append(out, info)
 	}
@@ -272,12 +247,10 @@ func (h *eventHub) Close() {
 		h.disconnectLocked(sub)
 	}
 	clear(h.replay[:])
-	clear(h.prompts)
 	clear(h.sessions)
 	clear(h.ptys)
 	h.mu.Unlock()
 
 	// Observer callbacks acquire h.mu under their source lock.
-	h.stopPrompt()
 	h.stopSession()
 }

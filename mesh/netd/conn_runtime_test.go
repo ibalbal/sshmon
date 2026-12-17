@@ -105,7 +105,7 @@ func TestPeerRouteStateClassificationAndCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(d.Service.Close)
-	req := conn.TicketRequest{Kind: conn.StreamKindMonitor, Target: conn.Target{
+	req := conn.TicketRequest{Kind: conn.StreamKindMonitor, Target: conn.ConnectionTarget{
 		PeerNodeID: "peer-lan-cand", PeerService: proto.PeerServiceHostSSH, Username: "alice",
 	}}
 	var ticket conn.TicketResponse

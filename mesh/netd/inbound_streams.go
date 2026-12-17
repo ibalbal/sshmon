@@ -171,7 +171,9 @@ func (d *Daemon) serveAuthorizedStream(
 			bs.abort()
 			return
 		}
-		if err := frame.WriteJSONLine(bs, d.Service.ControlHello()); err != nil {
+		hello := d.Service.ControlHello()
+		hello.Protocol = proto.PeerControlProtocolHandshake("netd", DaemonVersion, proto.PeerControlCapabilities()...)
+		if err := frame.WriteJSONLine(bs, hello); err != nil {
 			bs.abort()
 		}
 

@@ -41,7 +41,7 @@ func TestOpenSSHInternalDialNativeProxy(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	inv, grant, err := s.prepareOpenSSH(ctx, active.session, openssh.Script, "")
+	inv, grant, err := s.prepareOpenSSH(ctx, active.session, "", openssh.Script, "")
 	if err != nil {
 		t.Fatal(err)
 	}

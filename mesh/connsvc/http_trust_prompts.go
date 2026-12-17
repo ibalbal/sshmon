@@ -11,17 +11,21 @@ import (
 )
 
 func (s *Service) handlePrompt(w http.ResponseWriter, r *http.Request) {
+	key, err := s.providerKey(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	var req conn.PromptRespondRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	id := r.PathValue("id")
-	answer, err := req.ToPromptAnswer(id)
-	if err == nil {
-		err = s.prompts.Respond(id, answer)
+	err = s.prompts.RespondFrom(key, r.PathValue("id"), req)
+	if err == conn.ErrWrongProvider {
+		err = providerDenied()
 	}
 	if err != nil {
-		writeError(w, err, append(req.Answers, req.Secret)...)
+		writeError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -72,10 +76,9 @@ func (s *Service) handleTrustReset(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	secrets := targetSecrets(req.Target)
 	target, err := s.planner.ResolveTrustTarget(r.Context(), req.Target)
 	if err != nil {
-		writeError(w, err, secrets...)
+		writeError(w, err)
 		return
 	}
 	host, port, _ := conn.TrustName(target)
@@ -84,13 +87,13 @@ func (s *Service) handleTrustReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.trust.Reset(host, port); err != nil {
-		writeError(w, err, secrets...)
+		writeError(w, err)
 		return
 	}
 	s.pool.DisconnectTrust(host, port)
 	if s.masters != nil {
 		if err := s.masters.EvictTrust(r.Context(), host, port); err != nil {
-			writeError(w, err, secrets...)
+			writeError(w, err)
 			return
 		}
 	}

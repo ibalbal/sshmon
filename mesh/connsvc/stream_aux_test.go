@@ -31,7 +31,7 @@ func TestSSHExecStream(t *testing.T) {
 		Kind: conn.StreamKindExec, Target: target, Exec: &conn.ExecTicketOptions{Command: "test exec"},
 	})
 	wire := openTestStream(t, s, conn.StreamKindExec, issued.Ticket)
-	raw := readHostedFrame(t, wire, conn.ExecFrameRoute)
+	raw := readExecPreamble(t, wire)
 	route := decodeHTTPContract[conn.RouteInfo](t, raw)
 	assertAuxiliaryRoute(t, "stream.exec.route", route, raw)
 
@@ -67,7 +67,7 @@ func TestSSHMonitorStream(t *testing.T) {
 	})
 	wire := openTestStream(t, s, conn.StreamKindMonitor, issued.Ticket)
 	lines := bufio.NewReader(wire)
-	raw := readMonitorTestLine(t, lines)
+	raw := readMonitorPreamble(t, lines)
 	route := decodeHTTPContract[conn.MonitorRouteMessage](t, raw)
 	if route.Kind != conn.MonitorKindRoute {
 		t.Fatalf("first message = %+v, want route", route)
@@ -100,7 +100,8 @@ func TestSSHMonitorReconnectsOnSameStream(t *testing.T) {
 	})
 	wire := openTestStream(t, s, conn.StreamKindMonitor, issued.Ticket)
 	lines := bufio.NewReader(wire)
-	first := decodeHTTPContract[conn.MonitorRouteMessage](t, readMonitorTestLine(t, lines))
+	firstRaw := readMonitorPreamble(t, lines)
+	first := decodeHTTPContract[conn.MonitorRouteMessage](t, firstRaw)
 	readMonitorTestLine(t, lines)
 	select {
 	case raw := <-accepted:
@@ -166,11 +167,13 @@ func TestPeerMonitorOffloadAndHotMigration(t *testing.T) {
 			return nil, func() {}
 		},
 	})
+	prompts, stop := subscribeTestPrompts(t, s)
+	defer stop()
 	server := httptest.NewServer(s.Handler())
 	t.Cleanup(server.Close)
 	events := openEventTestStream(t, server)
 	issued := requestAuxiliaryTicket(t, s, conn.TicketRequest{
-		Kind: conn.StreamKindMonitor, Target: conn.Target{PeerService: proto.PeerServiceHostSSH, PeerNodeID: peerID, Username: "fixture"},
+		Kind: conn.StreamKindMonitor, Target: conn.ConnectionTarget{PeerService: proto.PeerServiceHostSSH, PeerNodeID: peerID, Username: "fixture"},
 	})
 	wire := openTestStream(t, s, conn.StreamKindMonitor, issued.Ticket)
 	lines := bufio.NewReader(wire)
@@ -204,6 +207,9 @@ func TestPeerMonitorOffloadAndHotMigration(t *testing.T) {
 			t.Fatalf("peer monitor emitted unexpected state: %+v", state)
 		}
 		if state.State == conn.SessionStateClosed {
+			if len(prompts) != 0 {
+				t.Fatal("netd offload requested local credentials")
+			}
 			return
 		}
 	}
@@ -290,10 +296,10 @@ func readMonitorTestLine(t *testing.T, lines *bufio.Reader) []byte {
 	return []byte(strings.TrimSuffix(value, "\n"))
 }
 
-func newAuxiliarySSHService(t *testing.T) (*Service, conn.Target, <-chan net.Conn) {
+func newAuxiliarySSHService(t *testing.T) (*Service, conn.ConnectionTarget, <-chan net.Conn) {
 	t.Helper()
 	addr, key, accepted := startAuxiliarySSHServer(t)
-	target := conn.Target{Host: "fixture.example", Port: 22, Username: "fixture", BypassOverride: proto.BypassOn}
+	target := conn.ConnectionTarget{Host: "fixture.example", Port: 22, Username: "fixture", BypassOverride: proto.BypassOn}
 	s := newHTTPContractService(t, Hooks{
 		Caps: conn.PlatformCaps{BypassTUN: true},
 		DialTCP: func(ctx context.Context, network, _ string, opts bypass.DialOptions) (net.Conn, bypass.Bound, error) {
@@ -373,7 +379,14 @@ func serveAuxiliarySSHConn(raw net.Conn, config *ssh.ServerConfig, handle func(s
 	defer client.Close()
 	go ssh.DiscardRequests(requests)
 	for ch := range channels {
-		if ch.ChannelType() != "session" {
+		if handle == nil && ch.ChannelType() == "direct-tcpip" {
+			if c, r, err := ch.Accept(); err == nil {
+				go ssh.DiscardRequests(r)
+				go func() { defer c.Close(); io.Copy(c, c) }()
+			}
+			continue
+		}
+		if handle == nil || ch.ChannelType() != "session" {
 			_ = ch.Reject(ssh.UnknownChannelType, "expected SSH session channel")
 			continue
 		}
@@ -434,4 +447,18 @@ func serveAuxiliarySSHChannel(channel ssh.Channel, requests <-chan *ssh.Request)
 			_ = request.Reply(false, nil)
 		}
 	}
+}
+
+func readExecPreamble(t *testing.T, wire io.Reader) []byte {
+	t.Helper()
+	return readStreamFrame(t, wire, conn.ExecFrameRoute)
+}
+
+func readMonitorPreamble(t *testing.T, lines *bufio.Reader) []byte {
+	t.Helper()
+	raw := readMonitorTestLine(t, lines)
+	if route := decodeHTTPContract[conn.MonitorRouteMessage](t, raw); route.Kind != conn.MonitorKindRoute {
+		t.Fatalf("monitor preamble line = %s, want the route", raw)
+	}
+	return raw
 }

@@ -13,13 +13,23 @@ import (
 	"sshmon/mesh/frame"
 	"sshmon/mesh/proto"
 	"sshmon/mesh/ptyhost"
+	"sshmon/mesh/sshcore"
 )
+
+// Do not call sshCorePTY.Close from owner teardown: it releases that owner.
+type stopHostedPTY struct{ h *sshCorePTY }
+
+func (s stopHostedPTY) Close() error {
+	s.h.cancel(sshcore.ErrScopeInvalidated)
+	s.h.pipe.close()
+	return nil
+}
 
 func (h *sshCorePTY) InitialRoute() proto.RouteInfo { return h.current }
 
 func (st *activeStream) startHostedSSHCore(host *ptyhost.Host, caller ptyhost.Caller, opts ptyhost.CreateOptions) (*ptyhost.Session, error) {
 	s := st.service
-	ctx, cancel := context.WithCancel(s.ctx)
+	ctx, cancel := context.WithCancelCause(s.ctx)
 	h := &sshCorePTY{service: s, plan: st.ticket.session.plan, term: opts.Spec.Term,
 		id: st.ticket.session.id, ctx: ctx, cancel: cancel, pipe: newSSHGenPipe(),
 		attached: make(map[*session]bool), changed: make(chan struct{}), done: make(chan struct{}), started: make(chan struct{})}
@@ -27,8 +37,21 @@ func (st *activeStream) startHostedSSHCore(host *ptyhost.Host, caller ptyhost.Ca
 	ready := make(chan *ptyhost.Session, 1)
 	opts.AttachmentMetadata = h
 	opts.Starter = func(uint16, uint16, ptyhost.LaunchSpec) (ptyhost.Handle, error) {
+		entry := st.ticket.session
+		s.mu.Lock()
+		if s.sessions[entry.id] != entry || entry.business == nil {
+			s.mu.Unlock()
+			return nil, sshcore.ErrScopeInvalidated
+		}
+		h.business, entry.business = entry.business, nil
+		s.mu.Unlock()
 		leg, route, err := h.initialLeg(st)
 		if err != nil {
+			return nil, err
+		}
+		// Commit the hosted handle before making it visible to ptyhost.
+		if err := leg.pc.Register(stopHostedPTY{h}); err != nil {
+			leg.close()
 			return nil, err
 		}
 		leg.gen = 1
@@ -39,7 +62,9 @@ func (st *activeStream) startHostedSSHCore(host *ptyhost.Host, caller ptyhost.Ca
 	}
 	pty, err := createHostedPTY(host, caller, opts)
 	if err != nil {
-		cancel()
+		// A failed initial shell has no hosted handle to release its owner.
+		cancel(nil)
+		h.business.Close()
 		return nil, err
 	}
 	ready <- pty
@@ -80,7 +105,7 @@ func (h *sshCorePTY) initialLeg(st *activeStream) (*sshPTYLeg, proto.RouteInfo, 
 			}
 		}
 	}()
-	leg, route, err := h.open(ctx, st.ticket.session)
+	leg, route, err := h.open(ctx, st.ticket.session, h.business)
 	deadlineErr := st.wire.SetReadDeadline(time.Now())
 	if deadlineErr != nil {
 		st.interruptPTYIO()
@@ -101,8 +126,8 @@ func (h *sshCorePTY) initialLeg(st *activeStream) (*sshPTYLeg, proto.RouteInfo, 
 	return leg, route, nil
 }
 
-func (h *sshCorePTY) open(ctx context.Context, entry *session) (*sshPTYLeg, proto.RouteInfo, error) {
-	pc, route, err := h.service.acquireSSHFor(ctx, entry)
+func (h *sshCorePTY) open(ctx context.Context, entry *session, b *sshBusiness) (*sshPTYLeg, proto.RouteInfo, error) {
+	pc, route, err := h.service.acquireSSHFor(ctx, entry, b, entry.interactive)
 	if err != nil {
 		return nil, route, err
 	}
@@ -118,8 +143,8 @@ func (h *sshCorePTY) promptOwner() (*session, <-chan struct{}) {
 	h.service.mu.Lock()
 	defer h.service.mu.Unlock()
 	var owner *session
-	for entry := range h.attached {
-		if h.service.sessions[entry.id] == entry {
+	for entry, eligible := range h.attached {
+		if eligible && h.service.sessions[entry.id] == entry {
 			owner = entry
 			if entry.interactive {
 				break
@@ -129,7 +154,22 @@ func (h *sshCorePTY) promptOwner() (*session, <-chan struct{}) {
 	return owner, h.changed
 }
 
-// An unattended attempt uses stored credentials only. Leave the lifecycle
+// Reuse the original owner and identity, never a previous request's authority
+// to prompt. An unattached PTY has no provider participant.
+func (h *sshCorePTY) recoveryBusiness(entry *session) *sshBusiness {
+	b := h.business
+	recovery := &sshBusiness{owner: b.owner, pool: b.pool, req: b.req, identity: b.identity, original: b.original}
+	key := entry.provider
+	if key.Instance != "" && h.service.reuseDomain(key.Instance) == b.identity.ReuseDomain && key.Epoch == b.provider.Epoch && key.Account == b.provider.Account && key.Generation == b.provider.Generation {
+		recovery.provider, recovery.requestID = key, entry.requestID
+		recovery.recoveryState = func(state conn.SessionState, api *conn.APIError) {
+			h.service.ptyLifecycle.PublishState(conn.StateEvent{SessionID: h.id, State: state, Error: api})
+		}
+	}
+	return recovery
+}
+
+// An unattended attempt has no provider. Leave the lifecycle
 // callback pending until a new stream can own the broker prompt. This consumes
 // neither retry attempts nor the broker's answer timeout while detached.
 func (h *sshCorePTY) reconnect(ctx context.Context) (proto.RouteInfo, error) {
@@ -160,16 +200,16 @@ func (h *sshCorePTY) reconnect(ctx context.Context) (proto.RouteInfo, error) {
 		}
 		entry := &session{plan: h.plan, target: h.plan.Target}
 		if owner != nil {
-			entry.id, entry.interactive = owner.id, owner.interactive
+			entry = owner
 		}
 		// Cancel a pending handshake with its prompt owner. CancelSession
 		// alone cannot catch a prompt created *after* the stream detached.
 		attempt, cancel := context.WithCancel(ctx)
 		var stop func() bool
-		if entry.interactive {
+		if owner != nil {
 			stop = context.AfterFunc(owner.ctx, cancel)
 		}
-		leg, route, err := h.open(attempt, entry)
+		leg, route, err := h.open(attempt, entry, h.recoveryBusiness(entry))
 		if stop != nil {
 			stop()
 		}
@@ -187,7 +227,7 @@ func (h *sshCorePTY) reconnect(ctx context.Context) (proto.RouteInfo, error) {
 				}
 				if waiting == nil {
 					// The owner left before the first challenge was classified.
-					// Re-evaluate with the remaining clients or stored credentials.
+					// Re-evaluate with the remaining clients.
 					continue
 				}
 				api = *waiting

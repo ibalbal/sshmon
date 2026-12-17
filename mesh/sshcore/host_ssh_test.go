@@ -85,20 +85,14 @@ func TestHostSSHRoutePoolProbeAndHostKeyScoping(t *testing.T) {
 	reqHostB := ConnectionRequest{Host: "127.0.0.1", Port: 22, Username: "alice", PeerNodeID: "Peer-B", PeerRoute: PeerRouteHostSSH}
 	reqHostAEmptyHost := ConnectionRequest{Host: "", Port: 0, Username: "alice", PeerNodeID: "Peer-A", PeerRoute: "mesh_host_ssh"}
 
-	if ConnectionFingerprint(reqSubnet) == ConnectionFingerprint(reqHostA) {
-		t.Fatal("SUBNET_TCP and HOST_SSH must not share connection fingerprint")
+	if declaredIdentity(t, reqSubnet).Equal(declaredIdentity(t, reqHostA)) {
+		t.Fatal("SUBNET_TCP and HOST_SSH must not share an identity")
 	}
-	if ConnectionFingerprint(reqHostA) == ConnectionFingerprint(reqHostB) {
-		t.Fatal("distinct HOST_SSH peers must not share connection fingerprint")
+	if declaredIdentity(t, reqHostA).Equal(declaredIdentity(t, reqHostB)) {
+		t.Fatal("distinct HOST_SSH peers must not share an identity")
 	}
-	if ConnectionFingerprint(reqHostA) != ConnectionFingerprint(reqHostAEmptyHost) {
-		t.Fatal("HOST_SSH fingerprint should ignore placeholder host/port and normalize mesh_host_ssh alias")
-	}
-	if got := normalizedServerKey(reqHostA); got != "alice@mesh-host-ssh:peer-a" {
-		t.Fatalf("unexpected normalizedServerKey for HOST_SSH: %q", got)
-	}
-	if got := normalizedServerKey(reqHostB); got != "alice@mesh-host-ssh:peer-b" {
-		t.Fatalf("unexpected normalizedServerKey for HOST_SSH peer B: %q", got)
+	if !declaredIdentity(t, reqHostA).Equal(declaredIdentity(t, reqHostAEmptyHost)) {
+		t.Fatal("HOST_SSH identity should ignore placeholder host/port and normalize mesh_host_ssh alias")
 	}
 
 	// 2. Empty Host allowed ONLY for HOST_SSH with non-empty PeerNodeID
@@ -169,11 +163,10 @@ func TestHostSSHRoutePoolProbeAndHostKeyScoping(t *testing.T) {
 		Port:           22,
 		Username:       "alice",
 		AuthMethod:     "password",
-		Password:       "pass-a",
 		KnownHostsPath: khPath,
 		PeerNodeID:     "Peer-Mac-A",
 		PeerRoute:      PeerRouteHostSSH,
-	}, makeOpts("sid-a"))
+	}, fixtureCredentials(makeOpts("sid-a"), fixturePassword("pass-a")))
 	if !repA.OK || repA.ServerVersion != "SSH-2.0-MacA" {
 		t.Fatalf("expected probe Peer-Mac-A OK, got %+v", repA)
 	}
@@ -184,11 +177,10 @@ func TestHostSSHRoutePoolProbeAndHostKeyScoping(t *testing.T) {
 		Port:           22,
 		Username:       "alice",
 		AuthMethod:     "password",
-		Password:       "pass-b",
 		KnownHostsPath: khPath,
 		PeerNodeID:     "Peer-Mac-B",
 		PeerRoute:      PeerRouteHostSSH,
-	}, makeOpts("sid-b"))
+	}, fixtureCredentials(makeOpts("sid-b"), fixturePassword("pass-b")))
 	if !repB.OK || repB.ServerVersion != "SSH-2.0-MacB" {
 		t.Fatalf("expected probe Peer-Mac-B OK without host key collision, got %+v", repB)
 	}
@@ -212,31 +204,29 @@ func TestHostSSHRoutePoolProbeAndHostKeyScoping(t *testing.T) {
 		Transport:       makeOpts("").Transport,
 		HostKeyCallback: testKnownHostsCallback(khPath, nil, ""),
 	}
-	pcA, err := pool.Acquire(ctx, ConnectionRequest{
+	pcA, err := pool.Authenticate(ctx, ConnectionRequest{
 		Host:           "127.0.0.1",
 		Port:           22,
 		Username:       "alice",
 		AuthMethod:     "password",
-		Password:       "pass-a",
 		KnownHostsPath: khPath,
 		PeerNodeID:     "Peer-Mac-A",
 		PeerRoute:      PeerRouteHostSSH,
-	}, noPromptOpts)
+	}, fixtureCredentials(noPromptOpts, fixturePassword("pass-a")))
 	if err != nil {
 		t.Fatalf("pool acquire Peer-Mac-A without broker failed: %v", err)
 	}
 	defer pcA.Release()
 
-	pcB, err := pool.Acquire(ctx, ConnectionRequest{
+	pcB, err := pool.Authenticate(ctx, ConnectionRequest{
 		Host:           "",
 		Port:           0,
 		Username:       "alice",
 		AuthMethod:     "password",
-		Password:       "pass-b",
 		KnownHostsPath: khPath,
 		PeerNodeID:     "Peer-Mac-B",
 		PeerRoute:      "mesh_host_ssh",
-	}, noPromptOpts)
+	}, fixtureCredentials(noPromptOpts, fixturePassword("pass-b")))
 	if err != nil {
 		t.Fatalf("pool acquire Peer-Mac-B without broker failed: %v", err)
 	}

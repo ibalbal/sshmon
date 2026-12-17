@@ -19,6 +19,7 @@ import (
 
 func TestRuntimeKeepsConnectionServiceAcrossMeshLoginAndLogout(t *testing.T) {
 	target, fingerprint := startRuntimeSSHFixture(t)
+	afterTarget, afterFingerprint := startRuntimeSSHFixture(t)
 	meshServer := newRuntimeMeshServer(t)
 	rt := newTestRuntime(t)
 	client := runtimeHTTPClient(t, rt)
@@ -39,13 +40,10 @@ func TestRuntimeKeepsConnectionServiceAcrossMeshLoginAndLogout(t *testing.T) {
 	assertRuntimeSharedService(t, rt, beforeLogin)
 	assertRuntimeHostPreferences(t, client, target.ServerID)
 
-	var ticket conn.TicketResponse
-	runtimeJSON(t, client, http.MethodPost, "ticket", conn.TicketRequest{
-		Kind: conn.StreamKindExec, Target: target, Exec: &conn.ExecTicketOptions{Command: runtimeExecScript},
-	}, http.StatusOK, &ticket)
 	events := runtimeEvents(t, client)
+	ticket := runtimeExecTicket(t, client, target)
 	stream := openRuntimeStream(t, client, conn.StreamKindExec, ticket.Ticket)
-	prompt := runtimeEvent[conn.PromptEvent](t, events, string(conn.SSEEventPrompt))
+	prompt := runtimeEvent[runtimeHostPrompt](t, events, string(conn.SSEEventPrompt))
 	if prompt.SessionID != ticket.SessionID || prompt.Fingerprint != fingerprint || prompt.PromptID == "" {
 		t.Fatalf("SSH prompt before Mesh login = %+v", prompt)
 	}
@@ -81,12 +79,30 @@ func TestRuntimeKeepsConnectionServiceAcrossMeshLoginAndLogout(t *testing.T) {
 	assertRuntimeSharedService(t, rt, afterLogout)
 	assertRuntimeHostPreferences(t, client, target.ServerID)
 
+	// The service and preferences survive daemon replacement, but the
+	// pre-login prompt belongs to the generation that login invalidated.
+	cancelled := runtimeEvent[conn.PromptClosedEvent](t, events, string(conn.SSEEventPromptClosed))
+	if cancelled.PromptID != prompt.PromptID || cancelled.SessionID != ticket.SessionID || cancelled.Reason != conn.PromptClosedCancelled {
+		t.Fatalf("pre-login prompt was not cancelled: %+v", cancelled)
+	}
+	runtimeJSON(t, client, http.MethodPost, "prompts/"+url.PathEscape(prompt.PromptID), conn.PromptRespondRequest{Accepted: true, Remember: true}, http.StatusConflict, nil)
+	stream.Close()
+
+	// A new provider and business in the signed-out generation can still run.
+	events = runtimeEvents(t, client)
+	ticket = runtimeExecTicket(t, client, afterTarget)
+	stream = openRuntimeStream(t, client, conn.StreamKindExec, ticket.Ticket)
+	prompt = runtimeEvent[runtimeHostPrompt](t, events, string(conn.SSEEventPrompt))
+	if prompt.SessionID != ticket.SessionID || prompt.Fingerprint != afterFingerprint || prompt.PromptID == cancelled.PromptID {
+		t.Fatalf("SSH prompt after logout = %+v", prompt)
+	}
 	runtimeJSON(t, client, http.MethodPost, "prompts/"+url.PathEscape(prompt.PromptID),
 		conn.PromptRespondRequest{Accepted: true, Remember: true}, http.StatusNoContent, nil)
 	closed := runtimeEvent[conn.PromptClosedEvent](t, events, string(conn.SSEEventPromptClosed))
 	if closed.PromptID != prompt.PromptID || closed.SessionID != ticket.SessionID || closed.Reason != conn.PromptClosedAnswered {
-		t.Fatalf("SSH prompt changed across Mesh daemon restarts: %+v", closed)
+		t.Fatalf("new SSH prompt was not answered: %+v", closed)
 	}
+	answerRuntimeCredential(t, client, events)
 	assertRuntimeExecFrames(t, stream)
 }
 

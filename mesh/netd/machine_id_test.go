@@ -278,7 +278,7 @@ func TestOpenPeerStream_SelfNodeErrorAndControlDeleteNode(t *testing.T) {
 	}
 
 	// 1. Self-node tunnel guard returns exact Chinese message
-	_, _, selfErr := d.OpenPeerStream(context.Background(), d.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion})
+	_, _, selfErr := d.OpenPeerStream(context.Background(), d.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, ControlProtocol: proto.PeerControlProtocolVersion})
 	if selfErr == nil || selfErr.Error() != "无法通过组网隧道连接本机自身，请从其他设备连接本机" {
 		t.Fatalf("expected Chinese self-node error, got: %v", selfErr)
 	}

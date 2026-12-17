@@ -41,7 +41,7 @@ func TestSSHPTYUsesResizeReceivedDuringHandshake(t *testing.T) {
 		wire, err := dialer.DialContext(ctx, "tcp", fixture.addr)
 		return wire, bypass.Bound{}, err
 	}})
-	target := conn.Target{Host: "192.0.2.1", Port: 22, Username: "pty"}
+	target := conn.ConnectionTarget{Host: "192.0.2.1", Port: 22, Username: "pty"}
 	trustPTYFixture(t, s, target, fixture)
 	ticket := issueStreamTicket(t, s, conn.TicketRequest{
 		Kind: conn.StreamKindPTY, Target: target, PTY: &conn.PTYTicketOptions{Cols: 80, Rows: 24},

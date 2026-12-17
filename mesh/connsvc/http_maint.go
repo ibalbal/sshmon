@@ -25,7 +25,7 @@ func (s *Service) handleEngineOptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	options, err := s.planner.EngineOptions(r.Context(), req.Target)
-	writeMaintenanceResult(w, options, err, &req.Target)
+	writeMaintenanceResult(w, options, err)
 }
 
 func (s *Service) handleTest(w http.ResponseWriter, r *http.Request) {
@@ -41,8 +41,8 @@ func (s *Service) handleTest(w http.ResponseWriter, r *http.Request) {
 	if req.TimeoutSeconds > 0 && req.Target.TimeoutSeconds <= 0 {
 		req.Target.TimeoutSeconds = req.TimeoutSeconds
 	}
-	report, err := s.testTarget(r.Context(), sid, req.Target, req.Interactive == nil || *req.Interactive)
-	writeMaintenanceResult(w, report, err, &req.Target)
+	result, err := s.testTarget(r, sid, req, req.Interactive == nil || *req.Interactive)
+	writeMaintenanceResult(w, result, err)
 }
 
 func (s *Service) handleKeygen(w http.ResponseWriter, r *http.Request) {
@@ -68,8 +68,8 @@ func (s *Service) handleDeployKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	result, err := s.deployTarget(r.Context(), sid, req.Target, req.PublicKey, req.Interactive == nil || *req.Interactive)
-	writeMaintenanceResult(w, result, err, &req.Target)
+	result, err := s.deployTarget(r, sid, req, req.Interactive == nil || *req.Interactive)
+	writeMaintenanceResult(w, result, err)
 }
 
 func (s *Service) handleCWD(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +88,7 @@ func (s *Service) handleCWD(w http.ResponseWriter, r *http.Request) {
 	}
 	cwd, err := sshcore.ProbeInteractiveCWDOnClient(r.Context(), pc)
 	if err != nil {
-		writeError(w, err, targetSecrets(session.target)...)
+		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, conn.CWDResponse{OK: true, SessionID: req.SessionID, CWD: cwd})
@@ -107,7 +107,7 @@ func (s *Service) handleForwardStatuses(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	result, err := s.forwardStatuses(r.Context(), q.Get("serverId"))
-	writeMaintenanceResult(w, result, err, nil)
+	writeMaintenanceResult(w, result, err)
 }
 
 func (s *Service) handleSyncForwards(w http.ResponseWriter, r *http.Request) {
@@ -120,8 +120,8 @@ func (s *Service) handleSyncForwards(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	result, err := s.syncForwards(r.Context(), sid, req, req.Interactive == nil || *req.Interactive)
-	writeMaintenanceResult(w, result, err, req.Target)
+	result, err := s.syncForwards(r, sid, req, req.Interactive == nil || *req.Interactive)
+	writeMaintenanceResult(w, result, err)
 }
 
 func maintenancePromptSessionID(sid string, interactive *bool) (string, error) {
@@ -134,13 +134,9 @@ func maintenancePromptSessionID(sid string, interactive *bool) (string, error) {
 	return newSessionID()
 }
 
-func writeMaintenanceResult(w http.ResponseWriter, result any, err error, target *conn.Target) {
+func writeMaintenanceResult(w http.ResponseWriter, result any, err error) {
 	if err != nil {
-		var secrets []string
-		if target != nil {
-			secrets = targetSecrets(*target)
-		}
-		writeError(w, err, secrets...)
+		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)

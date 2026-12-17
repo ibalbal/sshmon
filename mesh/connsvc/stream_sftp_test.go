@@ -43,7 +43,7 @@ func TestPeerSFTPFailurePublishedBeforeDescriptorCloses(t *testing.T) {
 	events := openEventTestStream(t, eventsServer)
 	defer events.close()
 	issued := requestAuxiliaryTicket(t, s, conn.TicketRequest{
-		Kind: conn.StreamKindSFTP, Target: conn.Target{PeerNodeID: peerID, PeerService: proto.PeerServicePeer},
+		Kind: conn.StreamKindSFTP, Target: conn.ConnectionTarget{PeerNodeID: peerID, PeerService: proto.PeerServicePeer},
 	})
 	client := openObservedSFTPWire(t, s, issued.Ticket, func() conn.StateEvent {
 		return queuedSFTPFailure(s.events, issued.SessionID)
@@ -177,7 +177,7 @@ func TestMeshHostSSHSFTPHalfCloseKeepsReply(t *testing.T) {
 	t.Cleanup(server.Close)
 	events := openEventTestStream(t, server)
 	issued := requestAuxiliaryTicket(t, s, conn.TicketRequest{
-		Kind: conn.StreamKindSFTP, Target: conn.Target{PeerNodeID: peerID, PeerService: proto.PeerServiceHostSSH, Username: "fixture"},
+		Kind: conn.StreamKindSFTP, Target: conn.ConnectionTarget{PeerNodeID: peerID, PeerService: proto.PeerServiceHostSSH, Username: "fixture"},
 	})
 	wire := openTestStream(t, s, conn.StreamKindSFTP, issued.Ticket)
 	if _, err := wire.Write(initPacket); err != nil {

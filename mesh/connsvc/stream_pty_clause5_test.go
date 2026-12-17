@@ -178,7 +178,7 @@ func TestClause5PeerNewBridgeResumeAndUndeliveredDemotion(t *testing.T) {
 
 	// Bridge #2 (new bridge!) resumes with auto + valid lease1 -> restores controller.
 	t2 := requestAuxiliaryTicket(t, s, conn.TicketRequest{
-		Kind: conn.StreamKindPTY, Target: conn.Target{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
+		Kind: conn.StreamKindPTY, Target: conn.ConnectionTarget{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
 		PTY: &conn.PTYTicketOptions{Resume: &conn.PTYResumeOptions{
 			PTYSessionID: start1.PTYSessionID, ResumeOffset: 0, AttachIntent: conn.PTYAttachIntentAuto, ControlLease: lease1,
 		}},
@@ -209,7 +209,7 @@ func TestClause5PeerNewBridgeResumeAndUndeliveredDemotion(t *testing.T) {
 
 	// Bridge #3 (new bridge!) resumes with invalidated lease1 while controller slot is vacant -> MUST stay observer.
 	t3 := requestAuxiliaryTicket(t, s, conn.TicketRequest{
-		Kind: conn.StreamKindPTY, Target: conn.Target{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
+		Kind: conn.StreamKindPTY, Target: conn.ConnectionTarget{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
 		PTY: &conn.PTYTicketOptions{Resume: &conn.PTYResumeOptions{
 			PTYSessionID: start1.PTYSessionID, ResumeOffset: 0, AttachIntent: conn.PTYAttachIntentAuto, ControlLease: lease1,
 		}},

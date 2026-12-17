@@ -16,8 +16,14 @@ import (
 const ticketTTL = 60 * time.Second
 
 type ticket struct {
-	session   *session
-	request   conn.TicketRequest
+	token       string
+	session     *session
+	kind        conn.StreamKind
+	pty         *conn.PTYTicketOptions
+	exec        *conn.ExecTicketOptions
+	monitor     *conn.MonitorTicketOptions
+	interactive bool
+
 	expiresAt time.Time
 	timer     *time.Timer
 }
@@ -27,7 +33,7 @@ func newSessionID() (string, error) {
 	return id.String(), err
 }
 
-func (s *Service) issueTicket(req conn.TicketRequest, plan conn.RoutePlan) (conn.TicketResponse, error) {
+func (s *Service) issueTicket(req conn.TicketRequest, plan conn.RoutePlan, business *sshBusiness, participants ...conn.ProviderKey) (conn.TicketResponse, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return conn.TicketResponse{}, err
@@ -44,12 +50,27 @@ func (s *Service) issueTicket(req conn.TicketRequest, plan conn.RoutePlan) (conn
 		return conn.TicketResponse{}, err
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
+	interactive := req.Interactive == nil || *req.Interactive
 	entry := &session{
 		id: id, kind: req.Kind, target: plan.Target, plan: plan, pendingTicket: token,
-		interactive: req.Interactive == nil || *req.Interactive, ctx: ctx, cancel: cancel,
+		interactive: interactive, ctx: ctx, cancel: cancel, business: business,
+	}
+
+	entry.requestID = req.RequestID
+	if business != nil {
+		entry.provider = business.provider
+	} else if len(participants) > 0 {
+		entry.provider = participants[0]
 	}
 	t := &ticket{
-		session: entry, request: req,
+		token:       token,
+		session:     entry,
+		kind:        req.Kind,
+		pty:         req.PTY,
+		exec:        req.Exec,
+		monitor:     req.Monitor,
+		interactive: interactive,
+
 		expiresAt: s.now().UTC().Add(ticketTTL),
 	}
 	t.timer = time.AfterFunc(ticketTTL, func() { s.expireTicket(token) })
@@ -60,22 +81,35 @@ func (s *Service) issueTicket(req conn.TicketRequest, plan conn.RoutePlan) (conn
 	}, nil
 }
 
+type ticketCancellation context.CancelFunc
+
+func (cancel ticketCancellation) Close() error { cancel(); return nil }
+
 // consume grants exactly one stream owner. The session stays registered until
 // the stream ends or a client closes it.
 func (s *Service) consume(token string, kind conn.StreamKind) (*ticket, error) {
 	token = strings.TrimSpace(token)
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var release *sshBusiness
+	defer func() { s.mu.Unlock(); release.Close() }()
 	t := s.tickets[token]
 	if t == nil {
 		return nil, invalidRequest("invalid or already consumed ticket")
 	}
 	if !s.now().Before(t.expiresAt) {
-		s.removeSessionLocked(t.session.id, nil)
+		release = s.removeSessionLocked(t.session.id, nil).business
 		return nil, invalidRequest("ticket expired")
 	}
-	if t.request.Kind != kind {
+	if t.kind != kind {
 		return nil, invalidRequest("stream kind does not match ticket")
+	}
+	// Register under the pool lock to catch invalidation even before its
+	// deferred cancellation has propagated to the owner context.
+	if b := t.session.business; b != nil {
+		if err := b.owner.Register(ticketCancellation(t.session.cancel)); err != nil {
+			release = s.removeSessionLocked(t.session.id, nil).business
+			return nil, sshBusinessError(err)
+		}
 	}
 	t.timer.Stop()
 	delete(s.tickets, token)
@@ -85,8 +119,9 @@ func (s *Service) consume(token string, kind conn.StreamKind) (*ticket, error) {
 
 func (s *Service) expireTicket(token string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var release *sshBusiness
+	defer func() { s.mu.Unlock(); release.Close() }()
 	if t := s.tickets[token]; t != nil {
-		s.removeSessionLocked(t.session.id, nil)
+		release = s.removeSessionLocked(t.session.id, nil).business
 	}
 }

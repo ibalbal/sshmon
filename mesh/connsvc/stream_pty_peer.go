@@ -58,7 +58,7 @@ type peerPTYBridge struct {
 func (s *Service) streamPeerPTY(st *activeStream) (*int, error) {
 	t := st.ticket
 	peerID := t.session.target.PeerNodeID
-	opts := ptyOptions(t.request.PTY)
+	opts := ptyOptions(t.pty)
 	cols, rows := uint16(opts.Cols), uint16(opts.Rows)
 	sessionID, resume := t.session.id, opts.Resume != nil
 	var offset uint64

@@ -22,7 +22,6 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"sshmon/mesh/conn"
-	"sshmon/mesh/sshcore"
 )
 
 func TestOpenSSHKnownHostsAppFirstBehavior(t *testing.T) {
@@ -47,7 +46,7 @@ func TestOpenSSHKnownHostsAppFirstBehavior(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager, opts := prepareTestManager(t, binary)
-	opts.Target = conn.Target{Host: host, Username: "fixture"}
+	opts.Target = conn.ConnectionTarget{Host: host, Username: "fixture"}
 	opts.Target.Port, _ = strconv.Atoi(port)
 	opts.Trust = store
 	run := func() ([]byte, error) {
@@ -93,9 +92,9 @@ func TestOpenSSHUsesIndependentKnownHostsForJumpHops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts.Target.JumpChain = []sshcore.JumpConfig{
-		{Host: "198.51.100.1", Port: 2223, Username: "first"},
-		{Host: "10.0.0.5", Username: "second"},
+	opts.Target.JumpChain = []conn.ConnectionHop{
+		{ID: "hop-0", Host: "198.51.100.1", Port: 2223, Username: "first"},
+		{ID: "hop-1", Host: "10.0.0.5", Username: "second"},
 	}
 	host, port, scope := conn.TrustNameForHop(opts.Target, 1)
 	if err := opts.Trust.AcceptWithScope(host, port, testHostKey(t).PublicKey(), false, scope); err != nil {
@@ -164,7 +163,7 @@ func serveKnownHostsTest(t *testing.T, key ssh.Signer) string {
 
 func serveKnownHostsConn(raw net.Conn, config *ssh.ServerConfig) {
 	defer raw.Close()
-	_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = raw.SetDeadline(time.Now().Add(30 * time.Second)) // safety net only; must exceed the client timeouts used by callers
 	server, channels, requests, err := ssh.NewServerConn(raw, config)
 	if err != nil {
 		return
