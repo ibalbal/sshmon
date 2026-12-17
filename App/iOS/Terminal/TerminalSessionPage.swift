@@ -252,6 +252,7 @@ struct TerminalSessionPage: View {
             MobileSFTPBrowserSheet(
                 title: session.title,
                 target: session.target,
+                credentialSource: session.credentialSource,
                 initialPath: session.requestedSFTPInitialPath
             )
         }
@@ -259,6 +260,7 @@ struct TerminalSessionPage: View {
             MobilePortForwardSheet(
                 title: session.title,
                 target: session.target,
+                credentialSource: session.credentialSource,
                 suggestedRemotePort: session.requestedPortForwardPort ?? session.detectedLocalhostPort
             )
         }

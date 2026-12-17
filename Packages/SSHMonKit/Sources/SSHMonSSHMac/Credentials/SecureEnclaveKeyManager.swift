@@ -224,7 +224,8 @@ public final class SecureEnclaveKeyManager: @unchecked Sendable {
     public func resolvePublicKeyLine(
         keyURI: String,
         fallbackPublicKey: String? = nil,
-        credentialStore: (any CredentialsStoring)?
+        credentialStore: (any CredentialsStoring)?,
+        allowTokenRead: Bool = true
     ) -> String? {
         if let fallback = fallbackPublicKey?.trimmingCharacters(in: .whitespacesAndNewlines),
            !fallback.isEmpty {
@@ -236,7 +237,7 @@ public final class SecureEnclaveKeyManager: @unchecked Sendable {
            !savedPub.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return savedPub.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if let tokenBase64 = try? store.read(reference: Self.tokenReference(forKeyURI: cleanURI)),
+        if allowTokenRead, let tokenBase64 = try? store.read(reference: Self.tokenReference(forKeyURI: cleanURI)),
            let tokenData = Data(base64Encoded: tokenBase64) {
             let activeProvider = lock.withLock { provider }
             if let x963 = try? activeProvider.publicKeyX963(fromToken: tokenData),
@@ -245,26 +246,6 @@ public final class SecureEnclaveKeyManager: @unchecked Sendable {
             }
         }
         return nil
-    }
-
-    /// Signs a base64 SSH userauth challenge and returns a base64-encoded OpenSSH `ecdsa-sha2-nistp256` wire signature.
-    public func signSSHChallenge(
-        keyURI: String,
-        challengeBase64: String,
-        allowUserInteraction: Bool = true,
-        credentialStore: (any CredentialsStoring)?
-    ) throws -> String {
-        guard let challengeData = Data(base64Encoded: challengeBase64.trimmingCharacters(in: .whitespacesAndNewlines)),
-              !challengeData.isEmpty else {
-            throw SecureEnclaveKeyError.invalidChallenge
-        }
-        let wireSig = try signRawSSHData(
-            keyURI: keyURI,
-            data: challengeData,
-            allowUserInteraction: allowUserInteraction,
-            credentialStore: credentialStore
-        )
-        return wireSig.base64EncodedString()
     }
 
     /// Signs raw SSH userauth bytes and returns the OpenSSH `string "ecdsa-sha2-nistp256" || string(mpint r || mpint s)` wire blob.

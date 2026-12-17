@@ -2,8 +2,10 @@
 import Darwin
 import Dispatch
 import Foundation
+import SSHMonSSHMac
 import SSHMonTestSupport
 import XCTest
+import os
 @testable import SSHMonApp
 @testable import SSHMonCore
 
@@ -71,8 +73,13 @@ final class AirTTYNetdKillTests: XCTestCase {
         }
         try await service.trust.accept(host: "127.0.0.1", port: endpoint.port, publicKey: endpoint.publicKey, replace: false)
         local.start()
-        try ssh.connectionDriver.open(
-            loopbackTarget(ssh.server), size: ssh.currentPTYSize, for: ssh,
+        // A saved-password server: the replacement shell after the restart re-reads the saved material silently.
+        // (A one-time quick-connect password is consumed by the first authentication; recovering such a session
+        // after netd restarts asks again, which this scenario does not exercise.)
+        let (sshTarget, sshCreds) = try savedPasswordLoopbackTarget(ssh.server)
+        ssh.connectionDriver.open(
+            sshTarget, size: ssh.currentPTYSize, for: ssh,
+            credentialSource: sshCreds,
             requestContext: .init(source: .foreground, owner: ssh.id)
         )
         // PTY attachment can precede the route event from the session stream.
@@ -159,13 +166,14 @@ final class AirTTYNetdKillTests: XCTestCase {
     }
 
     func testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested() async throws {
-        try await withLoopbackService("streams") { service, endpoint, scratch in
-            try await verifySFTPAndMonitor(service, target: loopbackTarget(loopbackServer(endpoint)), in: scratch)
+        try await withLoopbackService("streams") { service, endpoint, scratch, _ in
+            let (target, creds) = try loopbackTarget(loopbackServer(endpoint))
+            try await verifySFTPAndMonitor(service, target: target, credentialSource: creds, in: scratch)
         }
     }
 
     func testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce() async throws {
-        try await withLoopbackService("auth", trustFixture: false) { service, endpoint, _ in
+        try await withLoopbackService("remember", trustFixture: false) { service, endpoint, _, _ in
             let evidence = ProcessInfo.processInfo.environment["AIRTTY_C1_EVIDENCE_DIR"].map {
                 URL(fileURLWithPath: $0, isDirectory: true)
             }
@@ -174,14 +182,230 @@ final class AirTTYNetdKillTests: XCTestCase {
             )
             print(result)
         }
+        try await withLoopbackService("auth", traceAuthentication: true) { service, endpoint, scratch, _ in
+            let registry = AirTTYCredentialBindingRegistry()
+            let server = loopbackServer(endpoint)
+            registry.syncSnapshot(servers: [server], jumps: [])
+            let store = R2CountingMacStore()
+            observeSharedPresentation(service, credentialStore: store, bindingRegistry: registry)
+            let trace = scratch.appendingPathComponent("fixture-home/auth.trace")
+            try await verifyMacCallers(service, server, registry, store, trace, cancel: true)
+            try await verifyMacCallers(service, server, registry, store, trace, cancel: false)
+            let config = server.sshConfiguration()
+            let target = try config.connectionTarget()
+            let credentialSource = config.credentialSource(target: target, registry: registry, credentialStore: store)
+            try await verifyForward(service, target: target, credentialSource: credentialSource, echoPort: endpoint.echoPort)
+            XCTAssertEqual(store.passwordReads, 2)
+            XCTAssertEqual(try String(contentsOf: trace, encoding: .utf8).filter { $0 == "A" }.count, 1)
+            print("C.1 independent macOS monitor/PTY/SFTP plus forward, one cancelled round then one accepted password")
+        }
+    }
+
+    func testRealQuickConnectAcrossChannelsAndEpoch() async throws {
+        try await withLoopbackService("quick", traceAuthentication: true) { service, endpoint, scratch, daemon in
+            let trace = scratch.appendingPathComponent("fixture-home/auth.trace")
+            let server = loopbackServer(endpoint)
+            let (target, source) = try loopbackTarget(server)
+            let registry = AirTTYCredentialBindingRegistry()
+            let store = R2CountingMacStore()
+            observeSharedPresentation(service, credentialStore: store, bindingRegistry: registry)
+            let epoch = try await daemonEpoch(in: service)
+            let events = await recordAuthorizationEvents(service)
+            // A single temporary action spans three actual wire protocols.
+            try await verifySFTPAndMonitor(service, target: target, credentialSource: source, in: scratch)
+            let ssh = terminal(server, service: service)
+            ssh.connectionDriver.open(target, size: ssh.currentPTYSize, for: ssh, credentialSource: source,
+                                      requestContext: .init(source: .foreground, owner: ssh.id))
+            try await waitForAirTTYTerminalState("temporary PTY attached") { ssh.status == .connected }
+            try await sendSSHMarker("quick", in: ssh)
+            await ssh.shutdown()
+            XCTAssertEqual(try String(contentsOf: trace, encoding: .utf8), "SA")
+            XCTAssertTrue(events.withLock { $0.publicPrompts.isEmpty })
+            guard let spawned = daemon.spawnedDaemon, spawned.isRunning, spawned.pid > 1 else {
+                return XCTFail("isolated netd exited before restart")
+            }
+            XCTAssertEqual(Darwin.kill(spawned.pid, SIGKILL), 0)
+            _ = try await daemonEpoch(in: service, after: epoch)
+            let presentation = AirTTYConnectionPresentation.shared
+            let probe = Task {
+                try await service.maintenance.test(target, timeoutSeconds: nil, interactive: true,
+                    credentialSource: source, requestContext: .init(source: .foreground))
+            }
+            defer { probe.cancel() }
+            try await waitForAirTTYTerminalState("consumed temporary password must prompt after epoch change") {
+                presentation.presentation.current?.prompt.kind == .password
+            }
+            let item = try XCTUnwrap(presentation.presentation.current)
+            try await verifyDirectedPassword(item, service: service)
+            presentation.answer(.init(accepted: true, secret: "loopback-fixture-password", remember: false), for: item)
+            let report = try await probe.value
+            XCTAssertTrue(report.authenticated)
+            let borrowed = try await service.openSFTP(target, interactive: false, credentialSource: source,
+                                                     requestContext: .init(source: .background))
+            await borrowed.close()
+            XCTAssertEqual(try String(contentsOf: trace, encoding: .utf8), "SASA")
+            XCTAssertTrue(events.withLock { $0.publicPrompts.isEmpty }, "Directed prompts must never enter the public event history")
+            XCTAssertTrue(store.isEmpty)
+            print("C.1 temporary SFTP/monitor/PTY authenticated once, new epoch prompted once then borrowed")
+        }
+    }
+
+    private func verifyDirectedPassword(_ item: AirTTYPromptPresenter.Item, service: ConnectionClient) async throws {
+        let state = await service.events.current
+        XCTAssertEqual(Set(state.prompts.keys), [item.prompt.id])
+        let request = try XCTUnwrap(state.directedRequests[item.prompt.id])
+        XCTAssertEqual(request.snapshot, item.snapshot)
+        XCTAssertNotNil(request.context.confirmation)
+    }
+
+    // Observe the unbuffered applied SSE events. netd publishes one connecting state per
+    // issued ticket (connsvc/tickets.go). Exclude snapshot replay and never retain secrets.
+    private struct AuthorizationEvents: Sendable {
+        var tickets: Set<String> = []
+        var publicPrompts: Set<String> = []
+    }
+
+    private func recordAuthorizationEvents(_ service: ConnectionClient) async -> OSAllocatedUnfairLock<AuthorizationEvents> {
+        let recorder = OSAllocatedUnfairLock(initialState: AuthorizationEvents())
+        await service.events.observeAppliedEvents { event in
+            guard event.cursor.sequence != 0 else { return }
+            recorder.withLock { events in
+                switch event.payload {
+                case .state(let state) where state.state == .connecting:
+                    events.tickets.insert(state.sessionID)
+                case .prompt(let prompt):
+                    events.publicPrompts.insert(prompt.id)
+                default: break
+                }
+            }
+        }
+        return recorder
+    }
+
+    func testRealSavedCredentialsAcrossEpoch() async throws {
+        try await withLoopbackService("saved", traceAuthentication: true) { service, endpoint, scratch, daemon in
+            let registry = AirTTYCredentialBindingRegistry()
+            let server = loopbackServer(endpoint)
+            registry.syncSnapshot(servers: [server], jumps: [])
+            let store = R2CountingMacStore()
+            try store.save(password: "loopback-fixture-password", for: .server(server.id))
+            observeSharedPresentation(service, credentialStore: store, bindingRegistry: registry)
+            let trace = scratch.appendingPathComponent("fixture-home/auth.trace")
+            let epoch = try await daemonEpoch(in: service)
+            for round in 1...2 {
+                if round == 2 {
+                    guard let spawned = daemon.spawnedDaemon, spawned.isRunning, spawned.pid > 1 else {
+                        return XCTFail("isolated netd exited before restart")
+                    }
+                    XCTAssertEqual(Darwin.kill(spawned.pid, SIGKILL), 0)
+                    let replacement = try await daemonEpoch(in: service, after: epoch)
+                    XCTAssertNotEqual(epoch, replacement)
+                }
+                let events = await recordAuthorizationEvents(service)
+                let state = HostState(server: server)
+                state.useSavedCredentials = true
+                let fleet = ConnectionController(model: state, service: service, credentialBindingRegistry: registry, credentialStore: store)
+                let ssh = terminal(server, service: service)
+                let files = SSHSFTPSession(server: server, isDemo: false, connectionService: service, useSavedCredentials: { false })
+                XCTAssertEqual(store.passwordReads, round - 1)
+                fleet.connect()
+                try await waitForAirTTYTerminalState("explicit saved Fleet authorization") {
+                    state.snapshot?.serverUptime == 42
+                }
+                XCTAssertEqual(store.passwordReads, round)
+                let afterRead = store.readCount
+                let expected = String(repeating: "SA", count: round)
+                XCTAssertEqual(try String(contentsOf: trace, encoding: .utf8), expected)
+                ssh.start()
+                files.start()
+                try await waitForAirTTYTerminalState("saved PTY and SFTP borrow", timeout: airTTYRealProcessTestHangLimit) {
+                    ssh.status == .connected && files.status == .connected
+                }
+                try await sendSSHMarker("saved-\(round)", in: ssh)
+                let client = try XCTUnwrap(files.client)
+                _ = try await client.realPath(".")
+                XCTAssertEqual(store.readCount, afterRead)
+                XCTAssertEqual(try String(contentsOf: trace, encoding: .utf8), expected)
+                XCTAssertTrue(events.withLock { $0.publicPrompts.isEmpty })
+                print("C.1 saved round=\(round) passwordReads=\(store.passwordReads) trace=\(expected)")
+                files.stop()
+                await ssh.shutdown()
+                await fleet.shutdown()
+            }
+        }
+    }
+
+    private func verifyMacCallers(
+        _ service: ConnectionClient, _ server: ServerDefinition, _ registry: AirTTYCredentialBindingRegistry,
+        _ store: R2CountingMacStore, _ trace: URL, cancel: Bool
+    ) async throws {
+        let state = HostState(server: server)
+        state.useSavedCredentials = true
+        let fleet = ConnectionController(model: state, service: service, credentialBindingRegistry: registry, credentialStore: store)
+        let ssh = terminal(server, service: service)
+        let files = SSHSFTPSession(server: server, isDemo: false, connectionService: service, useSavedCredentials: { false })
+        addTeardownBlock { @MainActor in
+            files.stop()
+            await ssh.shutdown()
+            await fleet.shutdown()
+        }
+        let presentation = AirTTYConnectionPresentation.shared
+        let events = await recordAuthorizationEvents(service)
+        let priorTrace = FileManager.default.fileExists(atPath: trace.path) ? try String(contentsOf: trace, encoding: .utf8) : ""
+        let reads = store.passwordReads
+        fleet.connect()
+        try await waitForAirTTYTerminalState("Fleet broker password") {
+            presentation.presentation.current?.prompt.kind == .password
+        }
+        let item = try XCTUnwrap(presentation.presentation.current)
+        ssh.start()
+        files.start()
+        try await withAirTTYTestDeadline("three tickets issued during a single password challenge") {
+            while events.withLock({ $0.tickets.count }) < 3 {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
+        let duringPrompt = events.withLock { $0 }
+        XCTAssertEqual(duringPrompt.tickets.count, 3)
+        XCTAssertTrue(duringPrompt.publicPrompts.isEmpty)
+        try await verifyDirectedPassword(item, service: service)
+        XCTAssertEqual(try String(contentsOf: trace, encoding: .utf8), priorTrace + "S")
+        XCTAssertEqual(store.passwordReads - reads, 1)
+        let materialReads = store.readCount
+        if cancel {
+            presentation.answer(.init(accepted: false, reason: .cancelled), for: item)
+            try await waitForAirTTYTerminalState("leader cancellation reaches both followers") {
+                !state.connecting && !state.isMonitoring && ssh.status != .connecting && files.status != .connecting
+            }
+            XCTAssertNotEqual(ssh.status, .connected)
+            XCTAssertNotEqual(files.status, .connected)
+        } else {
+            presentation.answer(.init(accepted: true, secret: "loopback-fixture-password", remember: false), for: item)
+            try await waitForAirTTYTerminalState("three production channels ready", timeout: airTTYRealProcessTestHangLimit) {
+                ssh.status == .connected && files.status == .connected && state.snapshot?.serverUptime == 42
+            }
+            try await sendSSHMarker("mac-concurrent", in: ssh)
+            let client = try XCTUnwrap(files.client)
+            let root = try await client.realPath(".")
+            _ = try await client.listDirectory(root)
+            XCTAssertEqual(try String(contentsOf: trace, encoding: .utf8).filter { $0 == "A" }.count, 1)
+        }
+        XCTAssertTrue(events.withLock { $0.publicPrompts.isEmpty }, "Directed prompts must never enter the public event history")
+        XCTAssertEqual(try String(contentsOf: trace, encoding: .utf8), priorTrace + (cancel ? "S" : "SA"))
+        XCTAssertEqual(store.readCount, materialReads)
+        XCTAssertEqual(store.passwordReads - reads, 1)
+        XCTAssertTrue(store.isEmpty)
+        print("C.1 cancel=\(cancel) tickets=\(duringPrompt.tickets.count) passwordReads=\(store.passwordReads - reads)")
     }
 
     func testRealNetdControlPlaneWhenRequested() async throws {
-        try await withLoopbackService("control") { service, endpoint, _ in
+        try await withLoopbackService("control") { service, endpoint, _, _ in
             let server = loopbackServer(endpoint)
-            let passwordTarget = try loopbackTarget(server)
+            let (passwordTarget, passwordCreds) = try loopbackTarget(server)
             let report = try await service.maintenance.test(
-                passwordTarget, sessionID: nil, timeoutSeconds: nil, interactive: false,
+                passwordTarget, timeoutSeconds: nil, interactive: false,
+                credentialSource: passwordCreds,
                 requestContext: .init(source: .background)
             )
             XCTAssertTrue(report.ok, report.error)
@@ -191,7 +415,8 @@ final class AirTTYNetdKillTests: XCTestCase {
 
             let key = try await service.maintenance.generateKey(comment: "airtty-control-fixture", savePath: nil, overwrite: false)
             let deployment = try await service.maintenance.deployKey(
-                passwordTarget, publicKey: key.publicKey, sessionID: nil, interactive: false,
+                passwordTarget, publicKey: key.publicKey, interactive: false,
+                credentialSource: passwordCreds,
                 requestContext: .init(source: .background)
             )
             XCTAssertTrue(deployment.ok, deployment.message)
@@ -202,15 +427,29 @@ final class AirTTYNetdKillTests: XCTestCase {
             keyServer.authentication = .privateKey
             let keyTarget = try keyServer.sshConfiguration(
                 useSavedCredentials: false, allowsAuthenticationInteraction: false
-            ).connectionTarget { _ in AirTTYConnectionCredentials(privateKeyPEM: key.privateKeyPEM, identityAgent: "none") }
+            ).connectionTarget { _ in
+                AirTTYTargetIdentityMetadata(
+                    identityAgent: "none",
+                    inlineIdentity: AirTTYInlineIdentity(
+                        kind: .privateKey,
+                        keyType: "ssh-ed25519",
+                        publicKey: key.publicKey,
+                        hasCertificate: false
+                    )
+                )
+            }
+            let keyCreds = AirTTYQuickConnectCredentialSource(
+                target: keyTarget, oneTimeTarget: AirTTYEndpointCredentials(privateKeyPEM: key.privateKeyPEM)
+            )
             let keyReport = try await service.maintenance.test(
-                keyTarget, sessionID: nil, timeoutSeconds: nil, interactive: false,
+                keyTarget, timeoutSeconds: nil, interactive: false,
+                credentialSource: keyCreds,
                 requestContext: .init(source: .background)
             )
             XCTAssertTrue(keyReport.ok, keyReport.error)
             XCTAssertTrue(keyReport.authenticated)
 
-            try await verifyForward(service, target: keyTarget, echoPort: endpoint.echoPort)
+            try await verifyForward(service, target: keyTarget, credentialSource: keyCreds, echoPort: endpoint.echoPort)
 
             let initial = try await service.preferences.get()
             XCTAssertTrue(initial.bypassTUNSupported)
@@ -221,7 +460,7 @@ final class AirTTYNetdKillTests: XCTestCase {
             XCTAssertEqual(current, changed)
 
             let trustTarget = try server.sshConfiguration(useSavedCredentials: false)
-                .connectionTarget { _ in AirTTYConnectionCredentials() }
+                .connectionTarget { _ in AirTTYTargetIdentityMetadata() }
             try await service.trust.reset(target: trustTarget)
             let trustEntries = try await service.trust.list()
             XCTAssertFalse(trustEntries.contains { $0.host == "127.0.0.1" && $0.port == endpoint.port })
@@ -237,10 +476,16 @@ final class AirTTYNetdKillTests: XCTestCase {
         }
     }
 
-    private func verifyForward(_ service: ConnectionClient, target: AirTTYTarget, echoPort: Int) async throws {
+    private func verifyForward(
+        _ service: ConnectionClient,
+        target: AirTTYConnectionTarget,
+        credentialSource: (any AirTTYCredentialSource)?,
+        echoPort: Int
+    ) async throws {
         let rule = ForwardSpec(id: "control-fixture", kind: .local, targetHost: "127.0.0.1", targetPort: echoPort)
         let statuses = try await service.syncForwards(
-            serverID: target.serverID, target: target, rules: [rule], sessionID: nil, interactive: false,
+            serverID: target.serverID, target: target, rules: [rule], interactive: false,
+            credentialSource: credentialSource, mayAuthenticate: true,
             requestContext: .init(source: .background)
         )
         let forward = try XCTUnwrap(statuses.first { $0.ruleID == rule.id })
@@ -254,8 +499,8 @@ final class AirTTYNetdKillTests: XCTestCase {
         XCTAssertEqual(echoed, expected)
 
         let cleared = try await service.syncForwards(
-            serverID: target.serverID, target: nil, rules: [], sessionID: nil, interactive: false,
-            requestContext: .init(source: .background)
+            serverID: target.serverID, target: nil, rules: [], interactive: false,
+            credentialSource: nil, mayAuthenticate: false, requestContext: .init(source: .background)
         )
         XCTAssertTrue(cleared.isEmpty)
         let remaining = try await service.forwardStatuses(serverID: target.serverID)
@@ -265,7 +510,8 @@ final class AirTTYNetdKillTests: XCTestCase {
     private func withLoopbackService(
         _ scenario: String,
         trustFixture: Bool = true,
-        run: (ConnectionClient, SSHEndpoint, URL) async throws -> Void
+        traceAuthentication: Bool = false,
+        run: (ConnectionClient, SSHEndpoint, URL, MeshDaemonController) async throws -> Void
     ) async throws {
         guard let fixturePath = ProcessInfo.processInfo.environment["AIRTTY_NETD_KILL_FIXTURE_DIR"] else {
             throw XCTSkip("Set AIRTTY_NETD_KILL_FIXTURE_DIR to run the isolated real-netd \(scenario) test.")
@@ -276,6 +522,7 @@ final class AirTTYNetdKillTests: XCTestCase {
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         addTeardownBlock { try FileManager.default.removeItem(at: scratch) }
         let process = Process()
+        if traceAuthentication { process.environment = ["AIRTTY_R2_FIXTURE_AUTH_TRACE": "1"] }
         let endpoint = try await startSSH(process, executable: fixtures.appendingPathComponent("connection-ssh"), in: scratch)
 
         let defaultsName = "com.airtty.tests.netd-\(scenario).\(UUID().uuidString)"
@@ -301,11 +548,18 @@ final class AirTTYNetdKillTests: XCTestCase {
         if trustFixture {
             try await service.trust.accept(host: "127.0.0.1", port: endpoint.port, publicKey: endpoint.publicKey, replace: false)
         }
-        try await run(service, endpoint, scratch)
+        try await run(service, endpoint, scratch, daemon)
     }
 
-    private func verifySFTPAndMonitor(_ service: ConnectionClient, target: AirTTYTarget, in scratch: URL) async throws {
-        let handle = try await service.openSFTP(target, interactive: false, requestContext: .init(source: .background))
+    private func verifySFTPAndMonitor(
+        _ service: ConnectionClient,
+        target: AirTTYConnectionTarget,
+        credentialSource: (any AirTTYCredentialSource)?,
+        in scratch: URL
+    ) async throws {
+        let handle = try await service.openSFTP(
+            target, interactive: false, credentialSource: credentialSource, requestContext: .init(source: .background)
+        )
         let sftp = SFTPStreamClient(handle: handle)
         defer { sftp.close() }
         try await sftp.performHandshake()
@@ -331,6 +585,7 @@ final class AirTTYNetdKillTests: XCTestCase {
 
         let monitor = try await service.openMonitor(
             target, options: AirTTYMonitorOptions(basicScript: "airtty fixture monitor"), interactive: false,
+            credentialSource: credentialSource,
             requestContext: .init(source: .background)
         )
         let line: String
@@ -361,11 +616,36 @@ final class AirTTYNetdKillTests: XCTestCase {
         )
     }
 
-    private func loopbackTarget(_ server: ServerDefinition) throws -> AirTTYTarget {
+    /// A single temporary action provides the initial password across all three channels.
+    private func loopbackTarget(_ server: ServerDefinition) throws -> (
+        target: AirTTYConnectionTarget,
+        credentialSource: any AirTTYCredentialSource
+    ) {
         let configuration = server.sshConfiguration(useSavedCredentials: false, allowsAuthenticationInteraction: false)
-        return try configuration.connectionTarget { _ in
-            AirTTYConnectionCredentials(password: "loopback-fixture-password", identityAgent: "none")
+        let target = try configuration.connectionTarget { _ in
+            AirTTYTargetIdentityMetadata(identityAgent: "none")
         }
+        let source = AirTTYQuickConnectCredentialSource(
+            target: target, oneTimeTarget: AirTTYEndpointCredentials(password: "loopback-fixture-password")
+        )
+        return (target, source)
+    }
+
+    /// Production saved-server path: the platform source reads the saved password from an isolated Keychain service
+    /// each time netd actually authenticates the saved server.
+    private func savedPasswordLoopbackTarget(_ server: ServerDefinition) throws -> (
+        target: AirTTYConnectionTarget,
+        credentialSource: any AirTTYCredentialSource
+    ) {
+        let store = CredentialsStore(service: "com.airtty.tests.netd-kill.\(server.id.uuidString)", allowInteraction: false)
+        guard store.isAvailable else { throw XCTSkip("Fixture Keychain is unavailable") }
+        let configuration = server.sshConfiguration(useSavedCredentials: true, allowsAuthenticationInteraction: false)
+        let reference = try XCTUnwrap(configuration.credentialRef)
+        try store.save(password: "loopback-fixture-password", for: reference)
+        addTeardownBlock { try? store.deletePassword(for: reference) }
+        let target = try configuration.connectionTarget(credentialStore: store)
+        let source = configuration.credentialSource(target: target, registry: nil, credentialStore: store)
+        return (target, source)
     }
 
     private func daemonEpoch(in service: ConnectionClient, after previous: String? = nil) async throws -> String {

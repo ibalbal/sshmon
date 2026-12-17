@@ -16,9 +16,11 @@ public final class FleetStore {
     var activeStreams: [UUID: ActiveStream] = [:]
 
     public private(set) var cloudHosts: [HostSnapshot] = []
-    public private(set) var localLiveSnapshots: [UUID: HostSnapshot] = [:]
-    public private(set) var localServers: [ServerDefinition] = []
-    public private(set) var jumpChannels: [SSHJumpChannel] = []
+    public internal(set) var localLiveSnapshots: [UUID: HostSnapshot] = [:]
+    let configuration: FleetConfigurationStore
+    public var localServers: [ServerDefinition] { configuration.localServers }
+    public var jumpChannels: [SSHJumpChannel] { configuration.jumpChannels }
+    public var credentialBindingRegistry: AirTTYCredentialBindingRegistry { configuration.credentialBindingRegistry }
     public var isDemoMode: Bool = false {
         didSet {
             UserDefaults.standard.set(isDemoMode, forKey: "ios.demo.mode.v1")
@@ -39,7 +41,6 @@ public final class FleetStore {
     @ObservationIgnored private var historyStore: HistoryStore?
     @ObservationIgnored private var lastAppendedTimestamps: [UUID: Date] = [:]
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
-
     public var currentPollingInterval: TimeInterval? {
         FleetPollingPolicy.pollingInterval(for: visibility)
     }
@@ -102,11 +103,12 @@ public final class FleetStore {
     ) {
         self.cloudHosts = cloudHosts
         if let localServers {
-            self.localServers = localServers
+            configuration.localServers = localServers
         }
         if let jumpChannels {
-            self.jumpChannels = jumpChannels
+            configuration.jumpChannels = jumpChannels
         }
+        credentialBindingRegistry.syncSnapshot(servers: self.localServers, jumps: self.jumpChannels)
         self.isDemoMode = isDemoMode
         self.hasCompletedInitialPoll = hasCompletedInitialPoll
         self.pollError = pollError
@@ -116,8 +118,15 @@ public final class FleetStore {
     }
     #endif
 
-    public init() {
-        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+    public init(
+        configDirectoryURL: URL? = nil,
+        keychainStore: MobileKeychainStore = .shared
+    ) {
+        configuration = FleetConfigurationStore(
+            directory: configDirectoryURL ?? FleetConfigurationStore.defaultConfigDirectory(), keychain: keychainStore
+        )
+        if configDirectoryURL == nil,
+           let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             let dbURL = appSupport.appendingPathComponent("SSHMonIOSHistory/history.sqlite")
             historyStore = try? HistoryStore(url: dbURL)
         }
@@ -328,6 +337,24 @@ public final class FleetStore {
         return (try? await historyStore.query(hostID: hostID, since: since, until: until, resolution: .automatic)) ?? []
     }
 
+    /// Removes stale local peer-self / `HOST_SSH` entries and cached snapshots for a deleted Mesh node.
+    public func removePeerNodeEntries(nodeID: String) {
+        let trimmed = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let staleLocal = localServers.filter {
+            ($0.isPeerSelfHost || $0.usesPeerHostSSH)
+                && $0.peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+        }
+        for srv in staleLocal {
+            do { try deleteServer(id: srv.id) }
+            catch { setPollError(error.localizedDescription) }
+        }
+        let deterministicID = DeterministicNodeUUID.uuid(forNodeID: trimmed)
+        cloudHosts.removeAll { $0.hostID == deterministicID }
+        localLiveSnapshots.removeValue(forKey: deterministicID)
+        onCatalogChanged?()
+    }
+
     private func sortAnomalyFirst(_ hosts: [HostSnapshot]) -> [HostSnapshot] {
         let now = Date()
         func severityScore(_ h: HostSnapshot) -> Int {
@@ -344,100 +371,44 @@ public final class FleetStore {
             return sa != sb ? sa > sb : (a.name.localizedStandardCompare(b.name) == .orderedAscending)
         }
     }
+}
 
-    private var configDirectory: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("SSHMonIOSConfigs", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
+extension FleetConfigurationStore: AirTTYConfirmedPasswordCommitter {}
+
+extension FleetStore {
+    public typealias ConnectionTarget = FleetConfigurationStore.ConnectionTarget
 
     public func loadLocalConfigurations() {
-        let srvURL = configDirectory.appendingPathComponent("servers.json")
-        if let data = try? Data(contentsOf: srvURL), let decoded = try? JSONDecoder().decode([ServerDefinition].self, from: data) {
-            localServers = decoded
-        }
-        let jumpURL = configDirectory.appendingPathComponent("jumps.json")
-        if let data = try? Data(contentsOf: jumpURL), let decoded = try? JSONDecoder().decode([SSHJumpChannel].self, from: data) {
-            jumpChannels = decoded
-        }
+        do { try configuration.loadLocalConfigurations() }
+        catch { setPollError(error.localizedDescription) }
     }
 
-    private func saveLocalConfigurations() {
-        if let data = try? JSONEncoder().encode(localServers) {
-            try? data.write(to: configDirectory.appendingPathComponent("servers.json"),
-                            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        }
-        if let data = try? JSONEncoder().encode(jumpChannels) {
-            try? data.write(to: configDirectory.appendingPathComponent("jumps.json"),
-                            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        }
-    }
-
-    public func upsertServer(_ server: ServerDefinition, password: String?, privateKeyPEM: String, passphrase: String) throws {
-        _ = try configuredJumpChannel(for: server)
-        let index = localServers.firstIndex { $0.id == server.id }
-        let keychain = MobileKeychainStore.shared
-        try keychain.saveServerKeyMaterial(privateKeyPEM: privateKeyPEM, passphrase: passphrase, serverID: server.id)
-        if let password, !password.isEmpty, server.authentication == .password, !server.isPeerSelfHost {
-            try keychain.save(password: password, for: .server(server.id))
-        } else if password != nil || index.map({ !localServers[$0].hasSameAuthenticationTarget(as: server) }) == true {
-            try keychain.deletePassword(for: .server(server.id))
-        }
-        if let index { localServers[index] = server }
-        else { localServers.append(server) }
+    public func upsertServer(
+        _ server: ServerDefinition, basis: FleetCredentialEditor,
+        password: String?, privateKeyPEM: String, passphrase: String
+    ) throws {
+        try configuration.upsertServer(
+            server, basis: basis, password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase
+        )
         if isDemoMode { isDemoMode = false }
-        saveLocalConfigurations()
         onCatalogChanged?()
     }
 
-    public func deleteServer(id: UUID) {
-        localServers.removeAll { $0.id == id }
+    public func deleteServer(id: UUID) throws {
+        try configuration.deleteServer(id: id)
         localLiveSnapshots.removeValue(forKey: id)
-        MobileKeychainStore.shared.deleteServerSecrets(serverID: id)
-        saveLocalConfigurations()
     }
 
-    /// Removes stale local peer-self / `HOST_SSH` entries and cached snapshots for a deleted Mesh node.
-    public func removePeerNodeEntries(nodeID: String) {
-        let trimmed = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let staleLocal = localServers.filter {
-            ($0.isPeerSelfHost || $0.usesPeerHostSSH)
-                && $0.peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
-        }
-        for srv in staleLocal {
-            deleteServer(id: srv.id)
-        }
-        let deterministicID = DeterministicNodeUUID.uuid(forNodeID: trimmed)
-        cloudHosts.removeAll { $0.hostID == deterministicID }
-        localLiveSnapshots.removeValue(forKey: deterministicID)
-        onCatalogChanged?()
+    public func resolveConnectionTarget(
+        for id: UUID, daemonStatus: MeshDaemonStatus, purpose: MobilePeerConnectionPurpose = .terminal
+    ) -> ConnectionTarget? {
+        configuration.resolveConnectionTarget(for: id, daemonStatus: daemonStatus, purpose: purpose)
     }
 
-    public func upsertJumpChannel(_ jump: SSHJumpChannel, secrets: MobileKeychainStore.StoredSSHSecrets) throws {
-        try MobileKeychainStore.shared.saveJumpSecrets(secrets, jumpID: jump.id)
-        if let idx = jumpChannels.firstIndex(where: { $0.id == jump.id }) { jumpChannels[idx] = jump }
-        else { jumpChannels.append(jump) }
-        saveLocalConfigurations()
-    }
+    func connectionConfigurationError(for id: UUID) -> String? { configuration.connectionConfigurationError(for: id) }
+    func jumpChannelDeletionError(for id: UUID) -> String? { configuration.jumpChannelDeletionError(for: id) }
 
-    func jumpChannelDeletionError(for id: UUID) -> String? {
-        if localServers.contains(where: { $0.jumpChannelID == id }) {
-            return String(localized: "此跳板仍被主机使用，请先为关联主机改选通道。")
-        }
-        if jumpChannels.contains(where: { $0.id != id && $0.parentJumpChannelID == id }) {
-            return String(localized: "此跳板是其他通道的上级跳板，请先解除关联。")
-        }
-        return nil
-    }
-
-    public func deleteJumpChannel(id: UUID) throws {
-        if let message = jumpChannelDeletionError(for: id) {
-            throw MobileBridgeError.message(message)
-        }
-        jumpChannels.removeAll { $0.id == id }
-        MobileKeychainStore.shared.deleteJumpSecrets(jumpID: id)
-        saveLocalConfigurations()
+    static func hostSSHSubtitle(user: String, peerLabel: String) -> String {
+        FleetConfigurationStore.hostSSHSubtitle(user: user, peerLabel: peerLabel)
     }
 }

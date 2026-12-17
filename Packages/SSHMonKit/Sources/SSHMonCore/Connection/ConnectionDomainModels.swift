@@ -50,6 +50,8 @@ public struct AirTTYPrompt: Codable, Hashable, Sendable, Equatable, Identifiable
     public var previousFingerprint: String?
     /// 仅 `challenge` 填写：多问题 keyboard-interactive 列表。
     public var questions: [AirTTYPromptQuestion]?
+    /// 仅 `externalSign` 填写：结构化 RFC 4252 §7 签名请求（P2-11-interface B.9-2）。
+    public var signRequest: AirTTYExternalSignRequest?
 
     public var id: String { promptID }
 
@@ -77,7 +79,8 @@ public struct AirTTYPrompt: Codable, Hashable, Sendable, Equatable, Identifiable
         publicKey: String? = nil,
         previousAlgorithm: String? = nil,
         previousFingerprint: String? = nil,
-        questions: [AirTTYPromptQuestion]? = nil
+        questions: [AirTTYPromptQuestion]? = nil,
+        signRequest: AirTTYExternalSignRequest? = nil
     ) {
         self.promptID = promptID
         self.sessionID = sessionID
@@ -98,6 +101,103 @@ public struct AirTTYPrompt: Codable, Hashable, Sendable, Equatable, Identifiable
         self.previousAlgorithm = previousAlgorithm
         self.previousFingerprint = previousFingerprint
         self.questions = questions
+        self.signRequest = signRequest
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        promptID = try c.decode(String.self, forKey: .promptID)
+        sessionID = try c.decode(String.self, forKey: .sessionID)
+        let decodedKind = try c.decode(AirTTYPromptKind.self, forKey: .kind)
+        kind = decodedKind
+        host = try c.decode(String.self, forKey: .host)
+        port = try c.decode(Int.self, forKey: .port)
+        username = try c.decode(String.self, forKey: .username)
+        keyRef = try c.decodeIfPresent(String.self, forKey: .keyRef)
+        algorithm = try c.decode(String.self, forKey: .algorithm)
+        fingerprint = try c.decode(String.self, forKey: .fingerprint)
+        title = try c.decode(String.self, forKey: .title)
+        instruction = try c.decode(String.self, forKey: .instruction)
+        echo = try c.decode(Bool.self, forKey: .echo)
+        serverID = try c.decodeIfPresent(String.self, forKey: .serverID)
+        jumpHop = try c.decodeIfPresent(Int.self, forKey: .jumpHop)
+        publicKey = try c.decodeIfPresent(String.self, forKey: .publicKey)
+        previousAlgorithm = try c.decodeIfPresent(String.self, forKey: .previousAlgorithm)
+        previousFingerprint = try c.decodeIfPresent(String.self, forKey: .previousFingerprint)
+        questions = try c.decodeIfPresent([AirTTYPromptQuestion].self, forKey: .questions)
+
+        if decodedKind == .externalSign {
+            if c.contains(.promptText) {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .promptText,
+                    in: c,
+                    debugDescription: "externalSign prompt must not include promptText"
+                )
+            }
+            let decodedSignReq = try c.decode(AirTTYExternalSignRequest.self, forKey: .signRequest)
+            guard decodedSignReq.isValid else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .signRequest,
+                    in: c,
+                    debugDescription: "externalSign signRequest requires all 6 non-empty fields and valid base64 sessionIdentifier"
+                )
+            }
+            promptText = ""
+            signRequest = decodedSignReq
+        } else {
+            if c.contains(.signRequest) {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .signRequest,
+                    in: c,
+                    debugDescription: "non-externalSign prompt must not include signRequest"
+                )
+            }
+            promptText = try c.decode(String.self, forKey: .promptText)
+            signRequest = nil
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(promptID, forKey: .promptID)
+        try c.encode(sessionID, forKey: .sessionID)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(host, forKey: .host)
+        try c.encode(port, forKey: .port)
+        try c.encode(username, forKey: .username)
+        try c.encodeIfPresent(keyRef, forKey: .keyRef)
+        try c.encode(algorithm, forKey: .algorithm)
+        try c.encode(fingerprint, forKey: .fingerprint)
+        try c.encode(title, forKey: .title)
+        try c.encode(instruction, forKey: .instruction)
+        if kind == .externalSign {
+            guard let signRequest, signRequest.isValid else {
+                throw EncodingError.invalidValue(
+                    signRequest as Any,
+                    EncodingError.Context(
+                        codingPath: c.codingPath + [CodingKeys.signRequest],
+                        debugDescription: "externalSign prompt requires a valid signRequest"
+                    )
+                )
+            }
+            try c.encode(echo, forKey: .echo)
+            try c.encodeIfPresent(serverID, forKey: .serverID)
+            try c.encodeIfPresent(jumpHop, forKey: .jumpHop)
+            try c.encodeIfPresent(publicKey, forKey: .publicKey)
+            try c.encodeIfPresent(previousAlgorithm, forKey: .previousAlgorithm)
+            try c.encodeIfPresent(previousFingerprint, forKey: .previousFingerprint)
+            try c.encodeIfPresent(questions, forKey: .questions)
+            try c.encode(signRequest, forKey: .signRequest)
+        } else {
+            try c.encode(promptText, forKey: .promptText)
+            try c.encode(echo, forKey: .echo)
+            try c.encodeIfPresent(serverID, forKey: .serverID)
+            try c.encodeIfPresent(jumpHop, forKey: .jumpHop)
+            try c.encodeIfPresent(publicKey, forKey: .publicKey)
+            try c.encodeIfPresent(previousAlgorithm, forKey: .previousAlgorithm)
+            try c.encodeIfPresent(previousFingerprint, forKey: .previousFingerprint)
+            try c.encodeIfPresent(questions, forKey: .questions)
+        }
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -106,7 +206,7 @@ public struct AirTTYPrompt: Codable, Hashable, Sendable, Equatable, Identifiable
         case kind, host, port, username, keyRef
         case algorithm, fingerprint, title, instruction, promptText, echo
         case serverID = "serverId"
-        case jumpHop, publicKey, previousAlgorithm, previousFingerprint, questions
+        case jumpHop, publicKey, previousAlgorithm, previousFingerprint, questions, signRequest
     }
 }
 
@@ -183,6 +283,7 @@ public enum AirTTYForwardState: String, Codable, CaseIterable, Hashable, Sendabl
     case active
     case reconnecting
     case stopped
+    case authRequired
     case error
 }
 

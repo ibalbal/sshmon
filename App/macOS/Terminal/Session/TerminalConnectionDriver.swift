@@ -39,7 +39,10 @@ final class TerminalConnectionDriver {
     }
 
     func open(
-        _ target: AirTTYTarget, size: TerminalSize, for session: SSHTerminalSession,
+        _ target: AirTTYConnectionTarget,
+        size: TerminalSize,
+        for session: SSHTerminalSession,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
         requestContext: AirTTYConnectionRequestContext
     ) {
         close()
@@ -51,7 +54,12 @@ final class TerminalConnectionDriver {
         }
 
         let attachment = AirTTYTerminalAttachment(
-            service: service, target: target, size: size, term: "xterm-256color", requestContext: requestContext
+            service: service,
+            target: target,
+            size: size,
+            term: "xterm-256color",
+            credentialSource: credentialSource,
+            requestContext: requestContext
         )
         self.attachment = attachment
         bindInput(to: attachment, terminal: session.terminal)

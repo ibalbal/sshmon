@@ -63,6 +63,12 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Hashable, Send
     public var peerRouteMode: MeshPeerRouteMode
     public var persistentSessionMode: SSHPersistentSessionMode
     public var persistentSessionName: String
+    /// Immutable credential revision referenced by this committed record (P2-11 B.16). Platform Keychain
+    /// material is addressed by `(accountScope, recordKind, recordID, credentialRevision, field)`; a new
+    /// revision is written completely before the manifest that references it is committed.
+    /// Local Keychain field → immutable storage revision. Empty values are explicit deletions.
+    public var credentialFields: [String: String]?
+    public var credentialRevision: String?
 
     public init(id: UUID = UUID(), name: String = "", host: String = "", port: Int = 22,
                 username: String = "", authentication: AuthenticationMethod = .agent,
@@ -79,7 +85,8 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Hashable, Send
                 identityID: UUID? = nil,
                 peerRouteMode: MeshPeerRouteMode = .subnet,
                 persistentSessionMode: SSHPersistentSessionMode = .none,
-                persistentSessionName: String = "") {
+                persistentSessionName: String = "",
+                credentialRevision: String? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -103,6 +110,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Hashable, Send
         self.peerRouteMode = peerRouteMode
         self.persistentSessionMode = persistentSessionMode
         self.persistentSessionName = persistentSessionName
+        self.credentialRevision = credentialRevision
     }
 
     /// Placeholder target host for `HOST_SSH` routes (the remote peer ignores it and dials its own loopback).
@@ -138,7 +146,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Hashable, Send
         case id, name, host, port, username, authentication, privateKeyPath, identityFiles, certificatePath, identityAgent
         case usesSSHConfig, connectionTimeoutSeconds, jumpChannelID, peerNodeID, isPeerSelfHost
         case enginePreference, portForwards, privateKeyBookmarkBase64, certificateBookmarkBase64
-        case identityID, peerRouteMode, persistentSessionMode, persistentSessionName
+        case identityID, peerRouteMode, persistentSessionMode, persistentSessionName, credentialRevision, credentialFields
     }
 
     public init(from decoder: Decoder) throws {
@@ -172,6 +180,8 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Hashable, Send
         peerRouteMode = try c.decodeIfPresent(MeshPeerRouteMode.self, forKey: .peerRouteMode) ?? .subnet
         persistentSessionMode = try c.decodeIfPresent(SSHPersistentSessionMode.self, forKey: .persistentSessionMode) ?? .none
         persistentSessionName = try c.decodeIfPresent(String.self, forKey: .persistentSessionName) ?? ""
+        credentialFields = try c.decodeIfPresent([String: String].self, forKey: .credentialFields)
+        credentialRevision = try c.decodeIfPresent(String.self, forKey: .credentialRevision)
         // Legacy JSON containing `"spriteID"` is safely ignored — pixel sprites belong exclusively to Bots.
     }
 
@@ -330,6 +340,7 @@ extension ServerDefinition {
             persistentSessionName: persistentSessionName.isEmpty ? nil : persistentSessionName
         )
         result.jumpChannelID = jumpChannelID
+        result.credentialFields = credentialFields
         result.credentialRef = .server(id)
         result.peerRouteMode = (peerNodeID != nil && !isPeerSelfHost) ? peerRouteMode : .subnet
         return result

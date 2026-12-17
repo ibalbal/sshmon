@@ -273,7 +273,7 @@ final class AirTTYTerminalAttachmentClause5RoleTests: XCTestCase {
             try await withAttachmentServer { server in
                 let caps = AirTTYProtocolHandshake.baseline.filter { $0 != omitted }
                 let handshake = AirTTYProtocolHandshake(
-                    protocolVersion: "1.0", minProtocolVersion: "1.0",
+                    protocolVersion: "2.0", minProtocolVersion: "2.0",
                     clientKind: "netd", clientVersion: "test", capabilities: caps
                 )
                 await server.enqueue(scriptHello, try .hello(instance: "old-\(omitted)", handshake: handshake))

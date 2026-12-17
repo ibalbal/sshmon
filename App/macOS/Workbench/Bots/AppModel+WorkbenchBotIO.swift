@@ -146,10 +146,14 @@ extension AppModel {
             jumpHost: jumpChannel(for: hostState.server)
         )
         let server = hostState.server
-        let target = try configuration.connectionTarget(peerNodeID: server.isPeerSelfHost ? server.peerNodeID : nil)
+        let directPeerID = server.isPeerSelfHost ? server.peerNodeID : nil
+        let target = try configuration.connectionTarget(peerNodeID: directPeerID)
+        let source = configuration.credentialSource(
+            target: target, registry: credentialBindingRegistry, peerNodeID: directPeerID
+        )
         let result = try await connectionService.exec(
             target, command: script, timeoutSeconds: Int(timeout.rounded(.up)), interactive: true,
-            requestContext: .init(source: .background)
+            credentialSource: source, requestContext: .init(source: .background)
         )
         return (result.standardOutput, result.standardError, result.exitCode)
     }

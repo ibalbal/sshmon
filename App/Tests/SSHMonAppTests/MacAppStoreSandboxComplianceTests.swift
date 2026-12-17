@@ -139,10 +139,10 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         XCTAssertEqual(parsed[1].proxyJump, "bastion.internal")
         XCTAssertNil(parsed[1].identityFile)
 
-        var importedKeychainServerIDs: [UUID] = []
+        let store = CredentialsStore(allowInteraction: false)
+        var importedAccount: String?
         defer {
-            let store = CredentialsStore(allowInteraction: false)
-            for id in importedKeychainServerIDs { try? store.deleteSSHPrivateKey(for: id) }
+            if let importedAccount { try? store.delete(reference: importedAccount) }
         }
 
         let model = AppModel(
@@ -158,7 +158,6 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
 
         let prod = try XCTUnwrap(model.servers.first { $0.name == "prod-api" })
         let staging = try XCTUnwrap(model.servers.first { $0.name == "staging-db" })
-        importedKeychainServerIDs.append(prod.id)
 
         XCTAssertEqual(prod.enginePreference, .auto)
         XCTAssertFalse(prod.usesSSHConfig)
@@ -172,7 +171,14 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
             XCTAssertTrue(prod.usesKeychainPrivateKey)
             XCTAssertEqual(prod.privateKeyPath, ServerDefinition.keychainPrivateKeyPath(for: prod.id))
             XCTAssertNil(prod.privateKeyBookmarkBase64)
-            XCTAssertEqual(try CredentialsStore(allowInteraction: false).readSSHPrivateKey(for: prod.id), testPEM)
+            let field = CredentialsStore.sshPrivateKeyReference(for: prod.id)
+            let revision = try XCTUnwrap(prod.credentialFields?[field])
+            importedAccount = try XCTUnwrap(CredentialRevisionStore.account(field, revision: revision))
+            XCTAssertEqual(revision, prod.credentialRevision)
+            XCTAssertNil(try store.readSSHPrivateKey(for: prod.id))
+            let live = try XCTUnwrap(model.states[prod.id]?.server)
+            XCTAssertEqual(live, prod)
+            XCTAssertEqual(store.resolvePrivateKeyPEM(for: live.sshConfiguration()), testPEM)
             XCTAssertEqual(model.cachedKeychainPublicKey(for: prod.id)?.publicKey, testPub)
         } else {
             XCTAssertEqual(prod.privateKeyPath, keyURL.path)
@@ -208,6 +214,13 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
             isDemo: false, sharedDirectory: sharedDir, autoLaunchMeshDaemon: false, customDefaults: suiteDefaults
         )
         XCTAssertEqual(reloaded.servers.count, 5)
+        if importedAccount != nil {
+            let saved = try XCTUnwrap(reloaded.servers.first { $0.id == prod.id })
+            XCTAssertEqual(saved.credentialFields, prod.credentialFields)
+            let credentials = AirTTYMacCredentials.resolveEndpointCredentials(
+                for: saved.sshConfiguration(), credentialStore: store)
+            XCTAssertEqual(credentials?.privateKeyPEM, testPEM)
+        }
         let reloadedBookmark = try XCTUnwrap(reloaded.servers.first { $0.id == bookmarkServer.id })
         XCTAssertEqual(reloadedBookmark.privateKeyBookmarkBase64, bookmarkBase64)
         XCTAssertEqual(reloadedBookmark.enginePreference, .auto)
@@ -228,9 +241,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         XCTAssertTrue(reloaded.states.isEmpty)
         XCTAssertTrue(reloaded.connections.isEmpty)
         XCTAssertNil(reloaded.cachedKeychainPublicKey(for: prod.id))
-        if first.keysImportedToKeychain == 1 {
-            XCTAssertNil(try CredentialsStore(allowInteraction: false).readSSHPrivateKey(for: prod.id))
-        }
+        if let importedAccount { XCTAssertNil(try store.read(reference: importedAccount)) }
         await reloaded.shutdown()
 
         let afterDelete = AppModel(
@@ -358,7 +369,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         let pty: any PTYHandle
         do {
             pty = try await client.openPTY(
-                AirTTYTarget(serverID: WorkbenchNodeItem.localMacNodeID.uuidString, local: true),
+                AirTTYConnectionTarget(serverID: WorkbenchNodeItem.localMacNodeID.uuidString, local: true),
                 size: TerminalSize(cols: 80, rows: 24),
                 term: "xterm-256color",
                 interactive: false,

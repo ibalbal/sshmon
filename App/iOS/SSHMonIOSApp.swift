@@ -207,7 +207,11 @@ struct SSHMonIOSApp: App {
                 #endif
                 do {
                     let client = try MobileBridgeClient.connectionClient()
-                    AirTTYConnectionPresentation.shared.observe(client)
+                    AirTTYConnectionPresentation.shared.observe(
+                        client,
+                        bindingRegistry: model.fleetStore.credentialBindingRegistry,
+                        passwordCommitter: model.fleetStore.configuration
+                    )
                     #if DEBUG
                     if debugOptions.isDemo || debugOptions.screen != nil { return }
                     #endif

@@ -9,9 +9,40 @@ import SSHMonShared
 @MainActor
 @Observable
 final class AppModel {
-    var servers: [ServerDefinition] = []
+    var servers: [ServerDefinition] = [] {
+        didSet {
+            guard bindingsReady else { return }
+            for i in servers.indices {
+                if let draft = pendingMaterial.removeValue(forKey: .server(servers[i].id)) {
+                    servers[i].credentialFields = draft.persistedFields
+                    servers[i].credentialRevision = draft.revision
+                }
+            }
+            if let updated = servers.revisingCredentials(from: oldValue) {
+                servers = updated
+                // Import and peer discovery may create HostState before appending the record.
+                for record in updated {
+                    if let state = states[record.id], state.server.credentialRevision != record.credentialRevision {
+                        state.server = record
+                    }
+                }
+            }
+            credentialBindingRegistry.syncSnapshot(servers: servers, jumps: jumpChannels)
+        }
+    }
     var jumpChannels: [SSHJumpChannel] = [] {
-        didSet { SSHJumpChannelRegistry.shared.replaceAll(jumpChannels) }
+        didSet {
+            guard bindingsReady else { return }
+            for i in jumpChannels.indices {
+                if let draft = pendingMaterial.removeValue(forKey: .jump(jumpChannels[i].id)) {
+                    jumpChannels[i].credentialFields = draft.persistedFields
+                    jumpChannels[i].credentialRevision = draft.revision
+                }
+            }
+            if let updated = jumpChannels.revisingCredentials(from: oldValue) { jumpChannels = updated }
+            SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
+            credentialBindingRegistry.syncSnapshot(servers: servers, jumps: jumpChannels)
+        }
     }
     var identities: [SSHIdentityProfile] = []
     var channelMessage = ""
@@ -22,6 +53,10 @@ final class AppModel {
     var defaultPanelPreferences = PanelPreferences()
     @ObservationIgnored let panelPreferences: PanelPreferencesStore
     @ObservationIgnored let pendingPasswords = PendingPasswordStore()
+    @ObservationIgnored private var bindingsReady = false
+    // Generated keys can precede creation of the record in the editor/importer.
+    @ObservationIgnored var pendingMaterial: [AirTTYMaterialOwner: SSHMaterialDraft] = [:]
+    @ObservationIgnored let credentialBindingRegistry = AirTTYCredentialBindingRegistry()
     var restoreHostIDs: Set<UUID> = []
     var credentialMessage = ""
     var isUpdatingServers = false
@@ -39,6 +74,7 @@ final class AppModel {
     var panelPreferencesRevision: Int = 0
     var pendingPasswordsRevision: Int = 0
     var workspaceRevision: Int = 0
+    let sshMaterialStorage: SSHMaterialStorage
     let isDemo: Bool
     let airTTYBypassPreferences = AirTTYBypassPreferences()
     let connectionService: (any ConnectionService)?
@@ -104,7 +140,9 @@ final class AppModel {
          customMeshController: MeshDaemonController? = nil,
          customIdleSleepController: IdleSleepAssertionController? = nil,
          initialServers: [ServerDefinition]? = nil,
-         connectionService: (any ConnectionService)? = nil) {
+         connectionService: (any ConnectionService)? = nil,
+         sshMaterialStorage: SSHMaterialStorage = .init()) {
+        self.sshMaterialStorage = sshMaterialStorage
         self.isDemo = isDemo
         self.connectionService = connectionService ?? (isDemo ? FakeConnectionService() : nil)
         self.defaults = customDefaults
@@ -136,13 +174,33 @@ final class AppModel {
            let saved = try? JSONDecoder().decode([SSHJumpChannel].self, from: data) {
             jumpChannels = saved
         }
-        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
         if !isDemo,
            let data = defaults.data(forKey: "ssh.identities.v1"),
            let saved = try? JSONDecoder().decode([SSHIdentityProfile].self, from: data) {
             identities = saved
             SSHIdentityRegistry.shared.replaceAll(saved)
         }
+        // Publish the first snapshot only after legacy revisions and profiles are loaded.
+        if let updated = servers.revisingCredentials(from: []) {
+            servers = updated
+            if initialServers == nil { persist() }
+        }
+        if let updated = jumpChannels.revisingCredentials(from: []) {
+            jumpChannels = updated
+            persistJumpChannels()
+        }
+        SSHJumpChannelRegistry.shared.replaceAll(jumpChannels)
+        bindingsReady = true
+        credentialBindingRegistry.setMaterialRetention { [store = sshMaterialStorage.silent] fields in
+            CredentialRevisionStore(store, fields: fields)
+        }
+        configureRecordRetirement()
+        meshController.sshBindings = credentialBindingRegistry
+        if meshController.status.sshAccountScope != AirTTYCredentialBindingRegistry.localAccountScope {
+            credentialBindingRegistry.switchAccount(scope: meshController.status.sshAccountScope)
+        }
+        // After the identity profiles: a record's wire username can come from its profile.
+        credentialBindingRegistry.syncSnapshot(servers: servers, jumps: jumpChannels)
         stripOpacity = defaults.object(forKey: "strip.opacity.v1") as? Double ?? 0.96
         let savedAppAppearance = defaults.string(forKey: "app.appearance.v1").flatMap(PanelAppearance.init(rawValue:))
             ?? defaults.string(forKey: "strip.appearance.v1").flatMap(PanelAppearance.init(rawValue:))
@@ -308,7 +366,13 @@ final class AppModel {
             self.panelPreferencesRevision &+= 1
         }
         state.persistenceWarning = services.persistenceWarning
-        let connection = ConnectionController(model: state, service: connectionService, portForwards: portForwards)
+        let connection = ConnectionController(
+            model: state,
+            service: connectionService,
+            portForwards: portForwards,
+            credentialBindingRegistry: credentialBindingRegistry,
+            credentialStore: sshMaterialStorage.silent
+        )
         states[server.id] = state
         connections[server.id] = connection
         state.availableServers = { [weak self] in self?.servers ?? [] }
@@ -329,7 +393,7 @@ final class AppModel {
         state.resetPosition = { [weak self] in self?.showPanel(for: server.id) }
         state.hidePanel = { [weak self] in self?.hidePanel(for: server.id) }
         state.connectSelected = { [weak self] in self?.start(server.id) }
-        state.cancelConnection = { [weak connection] in connection?.disconnect() }
+        state.cancelConnection = { [weak self] in self?.stop(server.id) }
         state.snapshotDidChange = { [weak self, weak state] id, value in
             guard let self, let state else { return }
             services.ingest(state: state, snapshot: value)
@@ -390,8 +454,7 @@ final class AppModel {
         pendingPasswords.discardAll()
         pendingPasswordsRevision &+= 1
         for state in states.values { state.isShuttingDown = true }
-        for connection in connections.values { connection.disconnect() }
-        for connection in connections.values { await connection.shutdown() }
+        for connection in connections.values { await connection.shutdown(evict: shouldStopDaemon) }
         await meshController.shutdown(stopBackgroundDaemon: shouldStopDaemon)
         await services.shutdown()
     }

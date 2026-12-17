@@ -101,7 +101,10 @@ final class ConnectionPTYInputTests: XCTestCase {
         var notices = fixture.pty.inputEvents.makeAsyncIterator()
         await assertNext(&notices, .queued(totalBytes: pending.count))
 
-        try await fixture.sse.sendSSE("prompt", "queue-epoch:3", wireFixture("events.prompt.json"))
+        try await registerTestPromptSource(fixture.client, epoch: "queue-epoch", sessionID: "session-example")
+        try await fixture.sse.sendDirectedPrompt(
+            AttachmentWireFixture.ssePrompt(promptID: "prompt-example", sessionID: "session-example")
+        )
         try await nextAirTTYTestEvent(await fixture.client.events.updates(), "PTY authorization prompt") {
             $0.prompts["prompt-example"] != nil
         }

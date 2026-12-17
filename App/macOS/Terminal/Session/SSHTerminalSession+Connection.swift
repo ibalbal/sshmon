@@ -148,9 +148,13 @@ extension SSHTerminalSession {
         lastDiscardedInput = nil
         syncViewportBeforeProcessStart()
         do {
-            let target = try connectionTarget()
+            let (target, credentialSource) = try connectionParameters()
             connectionDriver.open(
-                target, size: currentPTYSize, for: self, requestContext: .init(source: .foreground, owner: id)
+                target,
+                size: currentPTYSize,
+                for: self,
+                credentialSource: credentialSource,
+                requestContext: .init(source: .foreground, owner: id)
             )
         } catch {
             finishConnection(error: error)

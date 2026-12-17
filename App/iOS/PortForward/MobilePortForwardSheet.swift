@@ -7,7 +7,8 @@ struct MobilePortForwardSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let title: String
-    let target: AirTTYTarget
+    let target: AirTTYConnectionTarget
+    var credentialSource: (any AirTTYCredentialSource)? = nil
     var suggestedRemotePort: Int?
 
     @State var promptOwner = UUID()
@@ -163,6 +164,7 @@ struct MobilePortForwardSheet: View {
         switch status?.state {
         case .active: return "已就绪 · 活跃连接 \(status?.activeConnections ?? 0)"
         case .reconnecting: return "正在重新连接…"
+        case .authRequired: return "需要重新认证"
         case .error:
             if let status, !status.error.isEmpty { return status.error }
             return "端口转发失败"

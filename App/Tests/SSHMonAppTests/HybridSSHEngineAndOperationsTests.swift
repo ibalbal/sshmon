@@ -16,7 +16,7 @@ final class HybridSSHEngineAndOperationsTests: XCTestCase {
             let data = try JSONEncoder().encode(draft)
             let saved = try JSONDecoder().decode(ServerDefinition.self, from: data)
             XCTAssertEqual(saved.enginePreference, preference)
-            let target = try saved.sshConfiguration().connectionTarget { _ in AirTTYConnectionCredentials() }
+            let target = try saved.sshConfiguration().connectionTarget { _ in AirTTYTargetIdentityMetadata() }
             XCTAssertEqual(target.engine, preference)
             XCTAssertEqual(target.bypassOverride, .inherit)
         }
@@ -94,7 +94,10 @@ final class HybridSSHEngineAndOperationsTests: XCTestCase {
         )
         let reloadedNative = try XCTUnwrap(reader.servers.first { $0.id == nativeServer.id })
         let reloadedOpenSSH = try XCTUnwrap(reader.servers.first { $0.id == openSSHServer.id })
-        XCTAssertEqual(reloadedNative, nativeServer)
+        var persisted = nativeServer
+        persisted.credentialRevision = try XCTUnwrap(writer.servers.first { $0.id == nativeServer.id }?.credentialRevision)
+        XCTAssertTrue(AirTTYSourceRevisions.isCanonical(persisted.credentialRevision))
+        XCTAssertEqual(reloadedNative, persisted)
         XCTAssertEqual(reloadedNative.enginePreference, .sshcore)
         XCTAssertEqual(reloadedNative.portForwards, [local, remote, socks])
         XCTAssertEqual(reloadedOpenSSH.enginePreference, .openssh)

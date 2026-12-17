@@ -47,14 +47,16 @@ final class AirTTYClientExec: ExecHandle, Sendable {
 
     static func start(on wire: AirTTYHTTPResponse) async throws -> AirTTYRoute {
         let frame = try await AirTTYStreamFrame.read(on: wire)
-        if frame.type == AirTTYConnectionWireConstants.execFrameExit {
+        switch frame.type {
+        case AirTTYConnectionWireConstants.execFrameRoute:
+            return try frame.decode(AirTTYRoute.self)
+        case AirTTYConnectionWireConstants.execFrameExit:
             let exit = try frame.decode(AirTTYExecExitPayload.self)
             if let failure = exit.error { throw failure }
-        }
-        guard frame.type == AirTTYConnectionWireConstants.execFrameRoute else {
+            throw AirTTYConnectionHTTP.protocolError("Exec ended before its initial route")
+        default:
             throw AirTTYConnectionHTTP.protocolError("Exec stream did not start with a route")
         }
-        return try frame.decode(AirTTYRoute.self)
     }
 
     private static func read(
@@ -97,7 +99,10 @@ final class AirTTYClientMonitor: MonitorHandle, Sendable {
     private final class Input: Sendable {
         private let channel: OSAllocatedUnfairLock<AirTTYHTTPResponse?>
 
-        init(_ wire: AirTTYHTTPResponse) {
+        private let onClose: @Sendable () -> Void
+
+        init(_ wire: AirTTYHTTPResponse, onClose: @escaping @Sendable () -> Void) {
+            self.onClose = onClose
             channel = OSAllocatedUnfairLock(initialState: wire)
         }
 
@@ -110,7 +115,10 @@ final class AirTTYClientMonitor: MonitorHandle, Sendable {
                     try Task.checkCancellation()
                     let line = try await AirTTYClientMonitor.read(on: active)
                     guard wire != nil else { return nil }
-                    if case .metrics(let text) = line { return text }
+                    switch line {
+                    case .metrics(let text): return text
+                    case .route: continue
+                    }
                 }
             } catch {
                 // An explicit close interrupts the socket read and ends the stream normally.
@@ -134,6 +142,7 @@ final class AirTTYClientMonitor: MonitorHandle, Sendable {
                 defer { wire = nil }
                 return wire
             }
+            if wire != nil { onClose() }
             wire?.close()
             return wire != nil
         }
@@ -144,10 +153,11 @@ final class AirTTYClientMonitor: MonitorHandle, Sendable {
     let lines: AsyncThrowingStream<String, any Error>
     private let input: Input
 
-    init(wire: AirTTYHTTPResponse, sessionID: String, route: AirTTYRoute) {
+    init(wire: AirTTYHTTPResponse, sessionID: String, route: AirTTYRoute,
+         onClose: @escaping @Sendable () -> Void = {}) {
         self.sessionID = sessionID
         self.route = route
-        let input = Input(wire)
+        let input = Input(wire, onClose: onClose)
         self.input = input
         lines = AsyncThrowingStream(unfolding: { try await input.nextLine() })
     }
@@ -155,11 +165,10 @@ final class AirTTYClientMonitor: MonitorHandle, Sendable {
     deinit { input.close() }
 
     static func start(on wire: AirTTYHTTPResponse) async throws -> AirTTYRoute {
-        switch try await read(on: wire) {
-        case .route(let route): return route
-        case .metrics:
+        guard case .route(let route) = try await read(on: wire) else {
             throw AirTTYConnectionHTTP.protocolError("Monitor stream did not start with a route")
         }
+        return route
     }
 
     private static func read(on wire: AirTTYHTTPResponse) async throws -> Line {

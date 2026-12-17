@@ -254,7 +254,8 @@ struct NewTerminalSessionSheet: View {
             model.openCustomTerminal(
                 title: selectedPeerNode?.displayName ?? String(trimmedPeerID.prefix(8)),
                 subtitle: trimmedPeerID,
-                target: AirTTYTarget(serverID: trimmedPeerID, peerNodeID: trimmedPeerID, peerService: .peer),
+                target: AirTTYConnectionTarget(serverID: trimmedPeerID, peerNodeID: trimmedPeerID, peerService: .peer),
+                credentialSource: nil,
                 presentImmediately: hostedInsideCover
             )
             finishOpening()
@@ -290,27 +291,31 @@ struct NewTerminalSessionSheet: View {
         let peerLabel = selectedPeerNode?.displayName ?? String(trimmedPeerID.prefix(8))
 
         let srv: ServerDefinition
-        let target: AirTTYTarget
+        let target: AirTTYConnectionTarget
+        let credentialSource: any AirTTYCredentialSource
         do {
+            let authMethod: AuthenticationMethod = authKind == "privateKey" ? .privateKey : .password
             srv = try Self.makeSSHServer(
                 name: resolvedAlias.isEmpty && isHostSSH ? peerLabel : resolvedAlias,
                 host: trimmedHost, port: portNum, username: trimmedUser,
-                authentication: authKind == "privateKey" ? .privateKey : .password,
+                authentication: authMethod,
                 jumpChannelID: method == .jump ? selectedJumpID : nil,
                 peerMode: method.sshPeerMode, peerID: selectedPeerID
             )
-            target = try fleetStore.connectionTarget(
-                for: srv,
-                credentials: AirTTYConnectionCredentials(
-                    password: password.isEmpty ? nil : password,
-                    privateKeyPEM: privateKeyPEM.isEmpty ? nil : privateKeyPEM,
-                    passphrase: passphrase.isEmpty ? nil : passphrase
-                )
-            )
             if saveToServers {
+                let hasKey = authMethod == .privateKey && !privateKeyPEM.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                _ = try fleetStore.configuration.connectionTarget(
+                    for: srv, hasInlinePrivateKey: hasKey, inlinePrivateKeyPEM: hasKey ? privateKeyPEM : nil
+                )
                 try fleetStore.upsertServer(
-                    srv, password: password.isEmpty ? nil : password,
+                    srv, basis: .unsaved, password: password.isEmpty ? nil : password,
                     privateKeyPEM: privateKeyPEM, passphrase: passphrase
+                )
+                target = try fleetStore.configuration.connectionTarget(for: srv)
+                credentialSource = fleetStore.configuration.boundCredentialSource(for: target)
+            } else {
+                (target, credentialSource) = try fleetStore.configuration.quickConnection(
+                    for: srv, password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase
                 )
             }
         } catch {
@@ -326,6 +331,7 @@ struct NewTerminalSessionSheet: View {
             subtitle: subtitle,
             serverID: saveToServers ? srv.id : nil,
             target: target,
+            credentialSource: credentialSource,
             presentImmediately: hostedInsideCover
         )
         finishOpening()

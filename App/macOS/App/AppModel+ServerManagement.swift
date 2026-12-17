@@ -135,7 +135,7 @@ extension AppModel {
     /// Editing display metadata (`name`, disabled forward rules or labels, panel preferences, or future fields
     /// such as `group` and `notes`) returns `false` so live SSH/SFTP sessions stay alive.
     static func connectionParametersChanged(from previous: ServerDefinition, to updated: ServerDefinition) -> Bool {
-        if !previous.hasSameAuthenticationTarget(as: updated) {
+        if !previous.matchesConfiguration(updated) {
             return true
         }
         if previous.enginePreference != updated.enginePreference
@@ -179,6 +179,15 @@ extension AppModel {
     }
 
     func stop(_ id: UUID) {
+        // End local reconnect loops before netd invalidates every key for this record.
+        for terminal in terminalSessions {
+            for pane in terminal.splitContainer.panes where pane.server.id == id {
+                pane.stopSinglePane()
+            }
+        }
+        for (key, session) in sftpSessions where key.hostID == id { session.stop() }
+        pendingPasswords.discard(for: id)
+        pendingPasswordsRevision &+= 1
         connections[id]?.disconnect()
     }
 
@@ -192,11 +201,12 @@ extension AppModel {
         password: PasswordSubmission? = nil,
         passphrase: String? = nil,
         reveal: Bool = false,
-        openTerminal: Bool = false
+        openTerminal: Bool = false,
+        editor: AirTTYMacEditorBinding? = nil
     ) {
         _ = reveal // Saving a host never resurrects the retired floating edge DockPanel (`strip.visible.v1`).
         guard !isUpdatingServers, !isShuttingDown else { return }
-        let server = rawServer
+        var server = rawServer
         if (server.isPeerSelfHost || server.usesPeerHostSSH), let peerID = server.peerNodeID, isSelfPeerNodeID(peerID) {
             return
         }
@@ -207,48 +217,52 @@ extension AppModel {
         settingsPresentation.presentAddServer = false
         settingsPresentation.suppressAutoEditorAfterDelete = false
         let previous = states[server.id]?.server
-        let requiresSessionReset = previous.map {
+        let connectionChanged = previous.map {
             Self.connectionParametersChanged(from: $0, to: server) || password != nil || passphrase != nil
         } ?? false
         isUpdatingServers = true
         Task {
-            if requiresSessionReset {
-                discardTerminal(for: server.id)
-                if let existing = connections[server.id] { await existing.shutdown() }
-                guard !isShuttingDown else { isUpdatingServers = false; return }
-                if let previous, !previous.hasSameAuthenticationTarget(as: server)
-                    || previous.privateKeyBookmarkBase64 != server.privateKeyBookmarkBase64 {
-                    if !isDemo {
-                        do {
-                            try AirTTYCredentials.store.deleteSavedCredentials(for: .server(server.id))
-                        } catch {
-                            credentialMessage = "无法清除旧服务器的凭据：\(cleanLabel(error.localizedDescription))"
-                            states[server.id]?.isShuttingDown = false
-                            isUpdatingServers = false
-                            password?.discard()
-                            return
-                        }
-                    }
-                    pendingPasswords.discard(for: server.id)
-                    pendingPasswordsRevision &+= 1
-                }
+            guard !isShuttingDown else { password?.discard(); isUpdatingServers = false; return }
+            do { try editor?.validate(in: credentialBindingRegistry) } catch {
+                password?.discard()
+                states[server.id]?.isShuttingDown = false
+                credentialMessage = error.localizedDescription
+                isUpdatingServers = false
+                return
             }
-            if let passphrase, !isDemo {
+            let changedAuthority = previous.map { !$0.matchesConfiguration(server) } ?? false
+            server.credentialRevision = previous?.credentialRevision
+            if changedAuthority || passphrase != nil || server.credentialRevision == nil {
+                server.credentialRevision = UUID().uuidString.lowercased()
+            }
+            if changedAuthority {
+                pendingPasswords.discard(for: server.id)
+                pendingPasswordsRevision &+= 1
+            }
+            let material = SSHMaterialDraft(store: sshMaterialStorage.interactive, original: materialFields(.server(server.id)),
+                                            revision: server.credentialRevision ?? UUID().uuidString.lowercased())
+            if !isDemo && (changedAuthority || passphrase != nil) {
                 do {
-                    try AirTTYCredentials.store.save(passphrase: passphrase, for: .server(server.id))
+                    if changedAuthority { try material.deleteSavedCredentials(for: .server(server.id)) }
+                    if let passphrase { try material.save(passphrase: passphrase, for: .server(server.id)) }
+                    try editor?.validate(in: credentialBindingRegistry)
                 } catch {
-                    credentialMessage = "无法保存私钥口令：\(cleanLabel(error.localizedDescription))"
-                    states[server.id]?.isShuttingDown = false
+                    credentialMessage = "无法更新服务器凭据：\(cleanLabel(error.localizedDescription))"
                     isUpdatingServers = false
+                    password?.discard()
                     return
                 }
             }
+            server.credentialFields = material.persistedFields
+            pendingMaterial.removeValue(forKey: .server(server.id))
             if let password {
                 pendingPasswords.set(password, for: server.id)
                 pendingPasswordsRevision &+= 1
             }
             if let state = states[server.id] {
-                if requiresSessionReset {
+                if connectionChanged {
+                    // Stop sampling the old host without revoking any existing PTY.
+                    state.invalidateConnection()
                     state.updateServer(server)
                     services.resetHost(hostID: server.id, name: server.name)
                 } else {
@@ -263,6 +277,8 @@ extension AppModel {
             else { servers.append(server) }
             selectedID = server.id
             persist()
+            material.collectAfterPublication()
+            if connectionChanged { await refreshEditedForwards(for: server) }
             isUpdatingServers = false
             meshController.notifyServerStateChanged()
             if connect { start(server.id, reveal: false) }
@@ -280,10 +296,10 @@ extension AppModel {
         pendingPasswordsRevision &+= 1
         isUpdatingServers = true
         Task {
+            credentialBindingRegistry.performServerDeletion(id: server.id) {}
             discardTerminal(for: server.id)
             if let connection = connections[server.id] {
-                await connection.shutdown()
-                let result = await connection.deleteCredentials()
+                let result = await connection.prepareCredentialRemoval()
                 credentialMessage = result.message
                 guard result.success else {
                     states[server.id]?.isShuttingDown = isShuttingDown
@@ -299,8 +315,11 @@ extension AppModel {
                 isUpdatingServers = false
                 return
             }
+            let removed = SSHMaterialDraft(store: sshMaterialStorage.silent, original: materialFields(.server(server.id)))
             if !isDemo {
-                try? CredentialsStore(allowInteraction: false).deleteSSHPrivateKey(for: server.id)
+                try? removed.deleteSavedCredentials(for: .server(server.id))
+                try? removed.deleteSSHPrivateKey(for: server.id)
+                try? SecureEnclaveKeyManager.shared.deleteKey(keyURI: ServerDefinition.secureEnclavePrivateKeyPath(for: server.id), credentialStore: removed)
                 clearCachedKeychainPublicKey(for: server.id)
             }
             states[server.id]?.connectionState.onLowFrequencyChange = nil
@@ -332,6 +351,7 @@ extension AppModel {
                 defaults.removeObject(forKey: "panel.visible.\(server.id)")
             }
             persist()
+            removed.collectAfterPublication()
             isUpdatingServers = false
             meshController.notifyServerStateChanged()
         }
@@ -344,7 +364,13 @@ extension AppModel {
         discardTerminal(for: server.id)
         isUpdatingServers = true
         Task {
-            credentialMessage = await connection.deleteCredentials().message
+            let result = await connection.prepareCredentialRemoval()
+            credentialMessage = result.message
+            if result.success && !isDemo {
+                try? writeSSHMaterial(for: .server(server.id), interactive: false) {
+                    try $0.deleteSavedCredentials(for: .server(server.id))
+                }
+            }
             isUpdatingServers = false
         }
     }
@@ -363,7 +389,7 @@ extension AppModel {
         serversUsingJumpChannel(id).count
     }
 
-    private func serversUsingJumpChannel(_ id: UUID) -> [ServerDefinition] {
+    func serversUsingJumpChannel(_ id: UUID) -> [ServerDefinition] {
         servers.filter { server in
             guard let leafID = server.jumpChannelID else { return false }
             if leafID == id { return true }
@@ -372,35 +398,12 @@ extension AppModel {
         }
     }
 
-    func saveJumpChannel(_ channel: SSHJumpChannel) {
-        guard !isUpdatingServers, !isShuttingDown else { return }
-        if let error = channel.validationMessage { channelMessage = error; return }
+    @discardableResult
+    func forgetJumpChannelCredentials(_ channel: SSHJumpChannel) -> Task<Void, Never>? {
+        guard !isUpdatingServers, !isShuttingDown else { return nil }
+        let original = AirTTYMacEditorBinding(.jump(channel.id), in: credentialBindingRegistry)
         isUpdatingServers = true
-        Task {
-            let attached = serversUsingJumpChannel(channel.id)
-            for server in attached {
-                pendingPasswords.discard(for: server.id)
-                pendingPasswordsRevision &+= 1
-                discardTerminal(for: server.id)
-                await connections[server.id]?.shutdown()
-            }
-            guard !isShuttingDown else { isUpdatingServers = false; return }
-            if let index = jumpChannels.firstIndex(where: { $0.id == channel.id }) { jumpChannels[index] = channel }
-            else { jumpChannels.append(channel) }
-            for server in attached {
-                states[server.id]?.isShuttingDown = false
-                states[server.id]?.diagnostic = "跳板通道已更新，请重新连接。"
-            }
-            persistJumpChannels()
-            channelMessage = attached.isEmpty ? "通道已保存，可在服务器连接配置中选择。" : "通道已更新，关联服务器已断开，请重新连接。"
-            isUpdatingServers = false
-        }
-    }
-
-    func forgetJumpChannelCredentials(_ channel: SSHJumpChannel) {
-        guard !isUpdatingServers, !isShuttingDown else { return }
-        isUpdatingServers = true
-        Task {
+        return Task {
             let attached = serversUsingJumpChannel(channel.id)
             for server in attached {
                 discardTerminal(for: server.id)
@@ -409,8 +412,12 @@ extension AppModel {
             guard !isShuttingDown else { isUpdatingServers = false; return }
             for server in attached { states[server.id]?.isShuttingDown = false }
             do {
+                if let connectionService { try await connectionService.evictIdle(serverID: channel.id.uuidString.lowercased()) }
+                try original.validate(in: credentialBindingRegistry)
                 if !isDemo {
-                    try CredentialsStore(allowInteraction: false).deleteSavedCredentials(for: .jump(channel.id))
+                    try writeSSHMaterial(for: .jump(channel.id), interactive: false) { store in
+                        try store.deleteSavedCredentials(for: .jump(channel.id))
+                    }
                 }
                 channelMessage = "已删除“\(cleanLabel(channel.displayName))”保存的跳板凭据。下次连接需重新输入。"
             } catch {
@@ -433,11 +440,18 @@ extension AppModel {
         isUpdatingServers = true
         Task {
             do {
-                if !isDemo {
-                    try CredentialsStore(allowInteraction: false).deleteSavedCredentials(for: .jump(channel.id))
+                if let connectionService { try await connectionService.evictIdle(serverID: channel.id.uuidString.lowercased()) }
+                let removed = SSHMaterialDraft(store: sshMaterialStorage.silent, original: materialFields(.jump(channel.id)))
+                try credentialBindingRegistry.performJumpDeletion(id: channel.id) {
+                    if !isDemo {
+                        try removed.deleteSavedCredentials(for: .jump(channel.id))
+                        try removed.deleteJumpPrivateKey(for: channel.id)
+                        try SecureEnclaveKeyManager.shared.deleteKey(keyURI: SSHJumpChannel.secureEnclavePrivateKeyPath(for: channel.id), credentialStore: removed)
+                    }
                 }
                 jumpChannels.removeAll { $0.id == channel.id }
                 persistJumpChannels()
+                removed.collectAfterPublication()
                 channelMessage = "通道及其保存的凭据已删除。"
             } catch {
                 channelMessage = "无法清理通道凭据，已保留通道，请重试。"

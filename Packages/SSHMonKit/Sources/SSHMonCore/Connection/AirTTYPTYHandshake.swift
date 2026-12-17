@@ -350,13 +350,14 @@ extension AirTTYPTYHandshake {
 /// and to keep wire `inputDropped` strictly inside `orderedEvents`.
 protocol AirTTYDeferredHandoffService: ConnectionService {
     func openPTYForAttachment(
-        _ target: AirTTYTarget,
+        _ target: AirTTYConnectionTarget,
         size: TerminalSize,
         term: String,
         name: String?,
         labels: [String: String],
         resume: AirTTYPTYResume?,
         interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle
 }

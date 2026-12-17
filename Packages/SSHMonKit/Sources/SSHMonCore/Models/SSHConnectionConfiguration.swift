@@ -31,6 +31,8 @@ public enum SSHPersistentSessionMode: String, Codable, CaseIterable, Sendable, H
 public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var identifier: String
     /// Runtime-only credential owner set by the saved server or jump configuration.
+    /// Local Keychain field → immutable storage revision. Empty values are explicit deletions.
+    public var credentialFields: [String: String]?
     public var credentialRef: AirTTYCredentialRef?
     public var host: String
     public var username: String?
@@ -72,6 +74,16 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var privateKeyPEMOverride: String?
     public var passphraseOverride: String?
     public var certificatePEMOverride: String?
+    /// Returns a copy with all runtime-only raw secret overrides cleared so long-lived tasks never hold secrets.
+    public func strippingSecretOverrides() -> SSHConnectionConfiguration {
+        var copy = self
+        copy.passwordOverride = nil
+        copy.privateKeyPEMOverride = nil
+        copy.passphraseOverride = nil
+        copy.certificatePEMOverride = nil
+        return copy
+    }
+
     /// SSH to the peer Mac's own Remote Login through the `HOST_SSH` Mesh tunnel.
     public var usesPeerHostSSH: Bool {
         peerRouteMode == .hostSSH && !(peerNodeID?.isEmpty ?? true)
@@ -211,8 +223,8 @@ public enum SSHConfigurationValidator {
                 guard seenIDs.insert(hop.id).inserted else {
                     throw SSHError.invalidConfiguration("跳板通道存在循环引用（\(hop.displayName)）。")
                 }
-                if let expectedParent = hop.parentJumpChannelID {
-                    guard idx > 0, hops[idx - 1].id == expectedParent else {
+                do {
+                    guard hop.parentJumpChannelID == (idx == 0 ? nil : hops[idx - 1].id) else {
                         throw SSHError.invalidConfiguration("多级跳板通道顺序与上级跳板配置不一致。")
                     }
                 }

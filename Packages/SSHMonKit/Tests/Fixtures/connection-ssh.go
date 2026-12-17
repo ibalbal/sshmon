@@ -108,13 +108,28 @@ func (f sshFixture) authorizeKey(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh
 	return nil, fmt.Errorf("fixture public key is not installed")
 }
 
+// Count server-side attempts independently of the Swift coordinator. No endpoint or
+// secret is written, and the optional sidecar lives in the fixture's private home.
+func (f sshFixture) traceAuth(event byte) {
+	if os.Getenv("AIRTTY_R2_FIXTURE_AUTH_TRACE") != "1" {
+		return
+	}
+	out, err := os.OpenFile(filepath.Join(f.home, "auth.trace"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	check(err)
+	_, err = out.Write([]byte{event})
+	check(err)
+	check(out.Close())
+}
+
 func (f sshFixture) serveSSH(raw net.Conn, config *ssh.ServerConfig) {
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(time.Minute))
+	f.traceAuth('S')
 	connection, channels, requests, err := ssh.NewServerConn(raw, config)
 	if err != nil {
 		return
 	}
+	f.traceAuth('A')
 	defer connection.Close()
 	go ssh.DiscardRequests(requests)
 	for channel := range channels {
@@ -216,7 +231,7 @@ func (f sshFixture) runCommand(stream ssh.Channel, command string) uint32 {
 		_, _ = fmt.Fprintln(stream, "Loopback 1.0 fixture")
 		return 0
 	}
-	input, err := io.ReadAll(io.LimitReader(stream, 4096))
+	input, err := io.ReadAll(io.LimitReader(stream, 256*1024))
 	if err != nil {
 		return 2
 	}
@@ -232,7 +247,9 @@ func (f sshFixture) runCommand(stream ssh.Channel, command string) uint32 {
 		return 0
 	}
 	script := strings.TrimSpace(string(input))
-	if script == "airtty fixture monitor" {
+	// The production Fleet caller uses the OS-dispatch collector. Recognize
+	// the script as data only, never execute anything supplied by the client.
+	if script == "airtty fixture monitor" || (strings.HasPrefix(script, "case $(uname -s) in") && strings.Contains(script, "/proc/uptime")) {
 		_, _ = fmt.Fprintln(stream, "SM2\t"+`{"kind":"basic","sequence":1,"uptime":42,"bootID":"fixture","hostname":"loopback-fixture","coreCount":2,"cpuPercent":17}`)
 		return 0
 	}

@@ -7,25 +7,28 @@ final class ConnectionController {
     private weak var model: HostState?
     private let service: (any ConnectionService)?
     private let portForwards: AirTTYPortForwardStore
+    private let credentialBindingRegistry: AirTTYCredentialBindingRegistry?
+    /// Saved-credential store read only by the leader of a new authentication (`nil` = the macOS Keychain store).
+    private let credentialStore: (any CredentialsStoring)?
     private var coordinator: SSHCoordinator?
 
     init(
         model: HostState,
         service: (any ConnectionService)?,
-        portForwards: AirTTYPortForwardStore = AirTTYPortForwardStore()
+        portForwards: AirTTYPortForwardStore = AirTTYPortForwardStore(),
+        credentialBindingRegistry: AirTTYCredentialBindingRegistry? = nil,
+        credentialStore: (any CredentialsStoring)? = nil
     ) {
         self.model = model
         self.service = service
         self.portForwards = portForwards
+        self.credentialBindingRegistry = credentialBindingRegistry
+        self.credentialStore = credentialStore
     }
 
-    /// Monitoring uses Mesh `PEER_METRICS` for both zero-SSHD peer-self nodes and `HOST_SSH` peer nodes
-    /// (since `HOST_SSH` targets macOS peers whose host metrics come from Mesh rather than Linux `/proc` scripts),
-    /// while interactive terminal and SFTP on `HOST_SSH` nodes remain routed over SSH.
+    /// HOST_SSH keeps its SSH declaration. Only netd can decide to offload an automatic request.
     static func usesPeerMetricsMonitoring(for server: ServerDefinition) -> Bool {
-        guard server.peerNodeID != nil else { return false }
-        if server.isPeerSelfHost { return true }
-        return server.usesPeerHostSSH && server.jumpChannelID == nil
+        server.peerNodeID != nil && server.isPeerSelfHost
     }
 
     static func monitoringValidationMessage(for server: ServerDefinition) -> String? {
@@ -66,59 +69,83 @@ final class ConnectionController {
             jumpHost: model.jumpHostProvider?()
         )
         configuration.jumpUsesSavedCredentials = useSaved
-        let passwordToRemember: String?
-        if peerID == nil, !configuration.usesSSHConfig,
-           let username = configuration.username,
-           let submission = password?.takePassword(host: configuration.host, username: username) {
-            configuration.passwordOverride = submission.password
-            passwordToRemember = submission.remember ? submission.password : nil
+        // Long-lived monitoring tasks must NEVER hold raw secret overrides; single-use manual overrides
+        // live strictly in the one-time credential source and are cleared immediately upon initial dial.
+        let sanitizedConfiguration = configuration.strippingSecretOverrides()
+        let manualOverride: AirTTYEndpointCredentials?
+        var rememberedPassword: (password: String, reference: AirTTYCredentialRef)?
+        if peerID == nil,
+           let submission = password?.takePassword(
+               host: configuration.host, username: configuration.username ?? server.passwordSubmissionUser
+           ) {
+            manualOverride = AirTTYEndpointCredentials(password: submission.password).normalizedForWire
+            if submission.remember, let reference = configuration.credentialRef {
+                rememberedPassword = (submission.password, reference)
+            }
         } else {
-            passwordToRemember = nil
+            manualOverride = nil
         }
         password?.discard()
-        let connectionConfiguration = configuration
-        let context = AirTTYConnectionRequestContext(source: automatic ? .background : .foreground, owner: server.id)
+        let monitorTarget: AirTTYConnectionTarget
+        do {
+            monitorTarget = try sanitizedConfiguration.connectionTarget(peerNodeID: peerID, credentialStore: credentialStore)
+        } catch {
+            model.diagnostic = error.localizedDescription
+            return
+        }
+        let registry = credentialBindingRegistry ?? AirTTYConnectionPresentation.shared.bindingRegistry
+        let store = credentialStore
+        let original = registry.map { AirTTYMacEditorBinding(.server(server.id), in: $0) }
         let previous = model.connectionTask
         model.beginMonitoring()
         let generation = model.connectionGeneration
+        // Finish the short-lived preparation separately. The stream must not
+        // capture the submission or a password string for its entire lifetime.
+        let preparation = Task { @MainActor [rememberedPassword] in
+            try original?.validate(in: registry)
+            let prepared = try await sanitizedConfiguration.preparedCredentials(
+                target: monitorTarget, registry: registry, service: service, peerNodeID: peerID,
+                credentialStore: store, oneTimeTargetOverride: manualOverride
+            )
+            let confirmation = AirTTYPasswordSaveTransaction(
+                password: rememberedPassword?.password, reference: rememberedPassword?.reference, target: monitorTarget,
+                jumpHop: nil, snapshot: prepared.originalSnapshot
+            ).map(Self.startOneTimePasswordConfirmation)
+            return (prepared.target, prepared.source, confirmation)
+        }
         model.connectionTask = Task { [weak self, weak model] in
-            await previous?.value
-            guard !Task.isCancelled, model?.connectionGeneration == generation else { return }
-            let passwordStates = passwordToRemember.map { _ in AsyncStream<AirTTYSessionState>.makeStream() }
-            if let passwordToRemember, let passwordStates, let reference = connectionConfiguration.credentialRef {
-                Task {
-                    for await state in passwordStates.stream {
-                        let outcome = AirTTYPromptPresenter.passwordConfirmation(in: state)
-                        guard outcome != .waiting else { continue }
-                        if outcome == .confirmed {
-                            AirTTYConnectionPresentation.shared.saveConfirmedPassword(passwordToRemember, for: reference)
-                        }
-                        return
-                    }
-                }
-            }
-            defer { passwordStates?.continuation.finish() }
+            let source: AirTTYPromptPresenter.Source = automatic ? .background : .foreground
             do {
+                let (monitorTarget, preparedSource, confirmation) = try await withTaskCancellationHandler {
+                    try await preparation.value
+                } onCancel: { preparation.cancel() }
+                defer { confirmation?.finish(nil) }
+                await previous?.value
+                guard !Task.isCancelled, model?.connectionGeneration == generation else { return }
+                let monitorCredentialSource = peerID == nil ? preparedSource : nil
+                let context = AirTTYConnectionRequestContext(source: source, owner: server.id, confirmation: confirmation)
                 try await coordinator.monitor(
-                    configuration: connectionConfiguration,
-                    peerNodeID: peerID,
-                    interactive: true,
+                    target: monitorTarget,
+                    interactive: !automatic,
+                    credentialSource: monitorCredentialSource,
                     requestContext: context,
-                    onOpen: { [weak self, weak model] target in
+                    onOpen: { [weak self, weak model] in
                         await MainActor.run {
                             guard let self, let model, model.connectionGeneration == generation,
-                                  peerID == nil || server.isPeerSelfHost else { return }
+                                  peerID == nil || server.isPeerSelfHost,
+                                  model.server.matchesConfiguration(server),
+                                  monitorCredentialSource?.isCurrent(for: monitorTarget) != false else { return }
                             let rules = self.portForwards.rules(for: server)
                             guard rules.contains(where: \.enabled) else { return }
                             _ = self.portForwards.sync(
-                                service: service, serverID: server.id, target: target, rules: rules,
-                                interactive: true, requestContext: .init(source: .background)
+                                service: service, serverID: server.id, target: monitorTarget, rules: rules,
+                                interactive: true, credentialSource: monitorCredentialSource, mayAuthenticate: false,
+                                requestContext: .init(source: .background)
                             )
                         }
                     },
-                    onSessionState: { [weak self, weak model] state in
+                    onSessionState: { [weak self, weak model] _ in
                         guard let self, let model, await model.connectionGeneration == generation else { return }
-                        passwordStates?.continuation.yield(state)
                         await self.portForwards.refresh(service: service, for: server.id)
                     },
                     onSessionSnapshot: { [weak model] session in
@@ -139,9 +166,22 @@ final class ConnectionController {
                 model.connectionMessage = "采集会话已结束"
             } catch {
                 guard !Task.isCancelled, let model, model.connectionGeneration == generation else { return }
-                Self.showMonitorFailure(error, on: model, source: context.source)
+                Self.showMonitorFailure(error, on: model, source: source)
             }
         }
+    }
+
+    private static func startOneTimePasswordConfirmation(
+        _ transaction: AirTTYPasswordSaveTransaction
+    ) -> AirTTYAuthorizationConfirmation {
+        let confirmation = AirTTYAuthorizationConfirmation()
+        Task { @MainActor in
+            let outcome = await confirmation.result()
+            AirTTYConnectionPresentation.shared.resolvePasswordSave(
+                transaction, outcome?.passwordAccepted == true ? .confirmed : .discard
+            )
+        }
+        return confirmation
     }
 
     private static func showMonitorFailure(
@@ -160,7 +200,7 @@ final class ConnectionController {
         let message = connectionError?.connectionPresentationMessage ?? error.localizedDescription
         model.diagnostic = String(SSHOutputSanitizer.clean(message).prefix(5_000))
         model.connectionMessage = switch connectionError?.code {
-        case .authRequired: "需要认证，点击开始监控"
+        case .authRequired: connectionError?.authRequiredReason == .transportUnavailable ? "连接恢复中" : "等待授权，点击开始监控"
         case .authFailed: "账号或密码认证失败"
         case .hostKeyChanged: "主机密钥变化 · 已暂停"
         case .hostKeyUnknown, .hostKeyRevoked: "服务器身份未获信任"
@@ -170,36 +210,22 @@ final class ConnectionController {
     }
 
     @discardableResult
-    func disconnect() -> Task<[AirTTYForwardStatus], Error>? {
+    func disconnect(evict: Bool = true) -> Task<[AirTTYForwardStatus], Error>? {
         guard let model else { return nil }
         model.invalidateConnection()
         coordinator = nil
         guard let service else { return nil }
         let id = model.server.id
-        portForwards.discardEphemeral(serverID: id)
-        return portForwards.sync(
-            service: service, serverID: id, target: nil, rules: [],
-            interactive: true, requestContext: .init(source: .background)
-        )
+        return portForwards.disconnect(service: service, serverID: id, evict: evict)
     }
 
-    func shutdown() async {
+    func shutdown(evict: Bool = true) async {
         guard let model else { return }
         model.isShuttingDown = true
         let pending = model.connectionTask
-        let clearing = disconnect()
+        let clearing = disconnect(evict: evict)
         await pending?.value
         _ = await clearing?.result
-        await evictIdle()
-    }
-
-    private func evictIdle() async {
-        guard let model, let service else { return }
-        do {
-            try await service.evictIdle(serverID: model.server.id.uuidString)
-        } catch {
-            model.diagnostic = SSHOutputSanitizer.clean(error.localizedDescription)
-        }
     }
 
     func setDetailActive(_ active: Bool) {
@@ -215,18 +241,19 @@ final class ConnectionController {
             }
         }
     }
-    func deleteCredentials() async -> (success: Bool, message: String) {
+    func prepareCredentialRemoval() async -> (success: Bool, message: String) {
         guard let model else { return (false, "连接已移除。") }
         let server = model.server
+        let registry = credentialBindingRegistry ?? AirTTYConnectionPresentation.shared.bindingRegistry
+        let original = registry.map { AirTTYMacEditorBinding(.server(server.id), in: $0) }
         let pending = model.connectionTask
         let clearing = disconnect()
         await pending?.value
-        _ = await clearing?.result
         do {
+            _ = try await clearing?.value
             if !model.isDemo {
-                try CredentialsStore(allowInteraction: false).deleteSavedCredentials(for: .server(server.id))
+                try original?.validate(in: registry)
             }
-            await evictIdle()
             return (true, "已删除“\(cleanLabel(server.displayName))”保存的凭据。")
         } catch { return (false, "无法删除“\(cleanLabel(server.displayName))”的凭据，已保留服务器配置以便重试；请在钥匙串访问中检查权限。") }
     }

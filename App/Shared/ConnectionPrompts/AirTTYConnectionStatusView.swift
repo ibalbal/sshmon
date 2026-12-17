@@ -17,20 +17,21 @@ enum AirTTYConnectionStatus: Equatable, Sendable {
     case inputDiscarded
     case authFailed
     case authRequired
+    case transportRecovering
     case offline
     case loading
     case empty
 
     var isModal: Bool {
         switch self {
-        case .openDenied, .authFailed, .authRequired: true
+        case .openDenied, .authFailed, .authRequired, .transportRecovering: true
         default: false
         }
     }
 
     var blocksInput: Bool {
         switch self {
-        case .openDenied, .streamDenied, .authFailed, .authRequired:
+        case .openDenied, .streamDenied, .authFailed, .authRequired, .transportRecovering:
             true
         case .reconnecting(_, let queueFull, _), .serviceRestarting(_, let queueFull):
             queueFull
@@ -294,6 +295,8 @@ private extension AirTTYConnectionStatusView {
                 guidance: copy("reconnect.authFailedGuidance"),
                 warning: true
             )
+        case .transportRecovering:
+            return .init(symbol: "arrow.triangle.2.circlepath", title: copy("reconnect.title"))
         case .authRequired:
             return .init(
                 symbol: "key",

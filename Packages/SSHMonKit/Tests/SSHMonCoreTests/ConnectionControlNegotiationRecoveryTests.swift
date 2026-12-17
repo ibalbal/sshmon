@@ -75,7 +75,7 @@ final class ConnectionControlNegotiationRecoveryTests: XCTestCase {
         let sseRequest = try await withAirTTYTestDeadline("re-established SSE") {
             try await server.request(scriptEvents)
         }
-        XCTAssertEqual(sseRequest.headers["airtty-protocol"], "1.0")
+        XCTAssertEqual(sseRequest.headers["airtty-protocol"], "2.0")
         let liveEvents = try await nextAirTTYTestEvent(eventUpdates, "SSE live after renegotiate") {
             $0.protocolError == nil && $0.link == .up(epoch: "upgraded")
         }
@@ -252,7 +252,7 @@ final class ConnectionControlNegotiationRecoveryTests: XCTestCase {
         let fake = FakeConnectionService()
         let localUpgrade = AirTTYConnError(
             code: .upgradeRequired, message: "connection.upgrade.localNetd", stage: .channel,
-            upgrade: AirTTYUpgrade(target: .localNetd, requiredVersion: "1.0")
+            upgrade: AirTTYUpgrade(target: .localNetd, requiredVersion: "2.0")
         )
         fake.enqueueError(localUpgrade, for: .plan)
         do {
@@ -300,7 +300,7 @@ final class ConnectionControlNegotiationRecoveryTests: XCTestCase {
         }
 
         var newerMinor = AirTTYProtocolHandshake.local
-        newerMinor.protocolVersion = "1.1"
+        newerMinor.protocolVersion = "2.1"
         let boundary = try fixtureJSON("q38/events.snapshot.json", replacing: ["epoch": "degraded-upgraded"])
         let snapshot = sseBytes("snapshot", "degraded-upgraded:0", boundary)
             + sseBytes("snapshotEnd", "degraded-upgraded:0", boundary)

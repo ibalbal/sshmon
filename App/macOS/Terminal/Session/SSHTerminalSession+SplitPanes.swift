@@ -175,6 +175,7 @@ extension SSHTerminalSession {
                 ensureMeshDaemonReady: ensureMeshDaemonReadyProvider
             )
         }
+        if crossServerSessionFactory == nil && resolvedServer.id == server.id { companion.originalBinding = originalBinding }
         companion.splitPaneSlot = max(1, paneSlot)
         companion.metalDeviceAvailableOverrideForTesting = metalDeviceAvailableOverrideForTesting
         if companion.fontSize != fontSize || companion.fontFamily != fontFamily || companion.fontLigaturesEnabled != fontLigaturesEnabled {

@@ -227,6 +227,9 @@ actor ConnectionSocketScript: ConnectionTransport {
                 reply = scripted
             } else if parsed.key == scriptHello {
                 reply = try .hello(instance: instance)
+            } else if parsed.key == scriptEvents, replies[scriptEvents] == nil {
+                // A business-only script still needs a live provider for each SSH request.
+                reply = .stream(epoch: instance, try AttachmentWireFixture.sseSnapshot(epoch: instance))
             } else {
                 reply = .response(status: "500 Unexpected Fixture Request")
             }

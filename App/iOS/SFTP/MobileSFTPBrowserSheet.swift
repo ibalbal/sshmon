@@ -9,7 +9,8 @@ struct MobileSFTPBrowserSheet: View {
     @Environment(FleetStore.self) var fleetStore
 
     let title: String
-    let target: AirTTYTarget
+    let target: AirTTYConnectionTarget
+    var credentialSource: (any AirTTYCredentialSource)? = nil
     var initialPath: String?
     var isEmbedded: Bool = false
 

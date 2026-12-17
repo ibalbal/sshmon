@@ -11,16 +11,15 @@ final class ConnectionSFTPEndTests: XCTestCase {
         await server.enqueue(scriptEvents, .stream(epoch: epoch))
         let client = ConnectionClient(transport: server)
         let initial = try await server.request(scriptEvents)
-        try await sendSnapshot(on: initial, epoch: epoch, sequence: 11, includeSession: false)
+        try await sendSnapshot(on: initial, epoch: epoch, sequence: 11)
         try await nextAirTTYTestEvent(await client.events.updates(), "Initial SFTP event snapshot") {
             $0.link == .up(epoch: epoch)
         }
         let snapshotCursor = await client.events.lastEventID
         XCTAssertEqual(snapshotCursor, "first-sftp:11")
 
-        let (sftp, wire) = try await openSFTP(client, server: server)
+        let (sftp, wire) = try await openSFTP(client, server: server, epoch: epoch, live: true)
         let id = sftp.sessionID
-        try await initial.sendSSE("state", "first-sftp:12", connectedState(sessionID: id))
         try await nextAirTTYTestEvent(await client.events.session(id), "SFTP session connected event") {
             $0?.state.phase == .connected
         }
@@ -55,27 +54,24 @@ final class ConnectionSFTPEndTests: XCTestCase {
     }
 
     func testEOFMissingFromReconnectSnapshotIsConnectionError() async throws {
-        for knownSession in [false, true] {
+        for nextEpoch in ["old-sftp", "restarted-sftp"] {
             let server = ConnectionSocketScript()
             await server.enqueue(scriptEvents, .stream(epoch: "old-sftp"))
             let client = ConnectionClient(transport: server)
-            let (sftp, wire) = try await openSFTP(client, server: server)
+            let (sftp, wire) = try await openSFTP(client, server: server, epoch: "old-sftp")
             let initial = try await server.request(scriptEvents)
-            try await sendSnapshot(
-                on: initial, epoch: "old-sftp", sequence: 12, includeSession: knownSession, id: sftp.sessionID
-            )
             try await nextAirTTYTestEvent(await client.events.updates(), "Old daemon SFTP event snapshot") {
                 $0.link == .up(epoch: "old-sftp")
             }
             let snapshotCursor = await client.events.lastEventID
             XCTAssertEqual(snapshotCursor, "old-sftp:12")
-            await server.enqueue(scriptEvents, .stream(epoch: "restarted-sftp"))
+            await server.enqueue(scriptEvents, .stream(epoch: nextEpoch))
             initial.socket.close()
             wire.socket.close()
 
             let reconnected = try await server.request(scriptEvents, index: 1)
             XCTAssertEqual(reconnected.headers["last-event-id"], "old-sftp:12")
-            try await sendSnapshot(on: reconnected, epoch: "restarted-sftp", sequence: 0, includeSession: false)
+            try await sendSnapshot(on: reconnected, epoch: nextEpoch, sequence: 0)
             do {
                 _ = try await withAirTTYTestDeadline("SFTP read after missing session in replacement snapshot") {
                     try await sftp.read(maxBytes: 1)
@@ -95,11 +91,8 @@ final class ConnectionSFTPEndTests: XCTestCase {
             let server = ConnectionSocketScript()
             await server.enqueue(scriptEvents, .stream(epoch: "closing-sftp"))
             let client = ConnectionClient(transport: server)
-            let (sftp, wire) = try await openSFTP(client, server: server)
+            let (sftp, wire) = try await openSFTP(client, server: server, epoch: "closing-sftp")
             let initial = try await server.request(scriptEvents)
-            try await sendSnapshot(
-                on: initial, epoch: "closing-sftp", sequence: 2, includeSession: true, id: sftp.sessionID
-            )
             wire.socket.close()
             await withTaskGroup(of: Void.self) { group in
                 group.addTask {
@@ -108,7 +101,7 @@ final class ConnectionSFTPEndTests: XCTestCase {
                     } else {
                         do {
                             let closed = Data(#"{"sessionId":"\#(sftp.sessionID)","state":"closed"}"#.utf8)
-                            try await initial.sendSSE("state", "closing-sftp:3", closed)
+                            try await initial.sendSSE("state", "closing-sftp:13", closed)
                         } catch {
                             XCTFail("Could not publish SFTP close: \(error)")
                         }
@@ -131,20 +124,25 @@ final class ConnectionSFTPEndTests: XCTestCase {
         let server = ConnectionSocketScript()
         await server.enqueue(scriptEvents, .stream(epoch: "cold-sftp"))
         let client = ConnectionClient(transport: server)
-        let (sftp, wire) = try await openSFTP(client, server: server)
+        await server.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
+        await server.enqueue(scriptUpgrade("sftp"), .upgrade())
+        let opening = Task {
+            try await client.openSFTP(connectionTestTarget, interactive: false, requestContext: .init(source: .foreground))
+        }
+        defer { opening.cancel() }
+        let wire = try await server.request(scriptUpgrade("sftp"), timeout: .seconds(3))
+        try await wire.waitForResponseComplete(timeout: .seconds(3))
         let initial = try await server.request(scriptEvents)
         await server.enqueue(scriptEvents, .stream(epoch: "cold-sftp"))
         wire.socket.close()
-        try await sendSnapshot(on: initial, epoch: "cold-sftp", sequence: 20, includeSession: false)
+        try await sendSnapshot(on: initial, epoch: "cold-sftp", sequence: 20)
 
-        let read = Task { try await sftp.read(maxBytes: 1) }
-        defer { read.cancel() }
-        let refreshed = try await server.request(scriptEvents, index: 1)
+        let refreshed = try await server.request(scriptEvents, index: 1, timeout: .seconds(3))
         XCTAssertNil(refreshed.headers["last-event-id"])
-        try await sendSnapshot(on: refreshed, epoch: "cold-sftp", sequence: 20, includeSession: false)
+        try await sendSnapshot(on: refreshed, epoch: "cold-sftp", sequence: 20)
         do {
-            _ = try await withAirTTYTestDeadline("SFTP read after refreshed snapshot", unblock: { read.cancel() }) {
-                try await read.value
+            _ = try await withAirTTYTestDeadline("SFTP open after refreshed snapshot", unblock: { opening.cancel() }) {
+                try await opening.value
             }
             XCTFail("Expected a connection error after the refreshed snapshot")
         } catch let error as AirTTYConnError {
@@ -156,25 +154,40 @@ final class ConnectionSFTPEndTests: XCTestCase {
     }
 
     private func openSFTP(
-        _ client: ConnectionClient, server: ConnectionSocketScript
+        _ client: ConnectionClient, server: ConnectionSocketScript, epoch: String, live: Bool = false
     ) async throws -> (any SFTPHandle, ConnectionScriptRequest) {
         await server.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
-        await server.enqueue(scriptUpgrade("sftp"), .upgrade())
+        await server.enqueue(scriptUpgrade("sftp"), try sftpReadyReply(server, epoch: epoch, sequence: 12, live: live))
         let sftp = try await client.openSFTP(
             connectionTestTarget, interactive: false,
-            requestContext: .init(source: .background)
+            requestContext: .init(source: .foreground)
         )
         return (sftp, try await server.request(scriptUpgrade("sftp")))
     }
 
     private func sendSnapshot(
-        on request: ConnectionScriptRequest, epoch: String, sequence: Int, includeSession: Bool, id: String = ""
+        on request: ConnectionScriptRequest, epoch: String, sequence: Int
     ) async throws {
         let boundary = Data(#"{"epoch":"\#(epoch)"}"#.utf8)
         try await request.sendSSE("snapshot", "\(epoch):0", boundary)
-        if includeSession {
-            try await request.sendSSE("state", "\(epoch):0", connectedState(sessionID: id))
-        }
         try await request.sendSSE("snapshotEnd", "\(epoch):\(sequence)", boundary)
     }
+}
+
+/// Deliver readiness over SSE only after the 101 write.
+func sftpReadyReply(
+    _ server: ConnectionSocketScript, epoch: String, sequence: Int = 1, live: Bool = false, bytes: Data = Data()
+) throws -> ConnectionScriptReply {
+    let state = connectedState()
+    return .upgrade(bytes, steps: [.run { _, _ in
+        let request = try await server.request(scriptEvents, timeout: .seconds(3))
+        if live {
+            try await request.sendSSE("state", "\(epoch):\(sequence)", state)
+        } else {
+            let boundary = Data(#"{"epoch":"\#(epoch)"}"#.utf8)
+            try await request.sendSSE("snapshot", "\(epoch):0", boundary)
+            try await request.sendSSE("state", "\(epoch):0", state)
+            try await request.sendSSE("snapshotEnd", "\(epoch):\(sequence)", boundary)
+        }
+    }])
 }

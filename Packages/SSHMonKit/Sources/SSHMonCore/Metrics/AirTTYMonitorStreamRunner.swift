@@ -24,10 +24,12 @@ public actor AirTTYMonitorStreamRunner {
     }
 
     public func run(
-        target: AirTTYTarget,
+        target: AirTTYConnectionTarget,
         interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
         requestContext: AirTTYConnectionRequestContext,
-        onOpen: @escaping @Sendable (AirTTYTarget) async -> Void,
+        /// Called once the monitor stream is live. Carries no session ID: dependent work borrows the shared grant.
+        onOpen: @escaping @Sendable () async -> Void,
         onSessionState: @escaping @Sendable (AirTTYSessionState) async -> Void,
         onSessionSnapshot: @escaping @Sendable (AirTTYSessionSnapshot?) async -> Void,
         onSnapshot: @escaping @Sendable (LinuxMetricsSnapshot) async -> Void
@@ -43,7 +45,13 @@ public actor AirTTYMonitorStreamRunner {
             slowScript: peerMetrics ? nil : RemoteCollectorScript.slow,
             detailInitiallyActive: initialDetail
         )
-        let handle = try await service.openMonitor(target, options: options, interactive: interactive, requestContext: requestContext)
+        let handle = try await service.openMonitor(
+            target,
+            options: options,
+            interactive: interactive,
+            credentialSource: credentialSource,
+            requestContext: requestContext
+        )
         state = .streaming(handle)
         try await withTaskCancellationHandler {
             do {
@@ -51,7 +59,7 @@ public actor AirTTYMonitorStreamRunner {
                 if detailActive != initialDetail {
                     try await handle.setDetailActive(detailActive)
                 }
-                await onOpen(target)
+                await onOpen()
                 try await withThrowingTaskGroup(of: Void.self) { group in
                     let routes = await service.events.session(handle.sessionID)
                     group.addTask {

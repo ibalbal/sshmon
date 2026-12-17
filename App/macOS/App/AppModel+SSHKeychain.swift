@@ -4,21 +4,22 @@ import SSHMonCore
 import SSHMonSSHMac
 
 extension AppModel {
-    func generateEd25519SSHKey(for draft: ServerDefinition) async throws -> AirTTYGeneratedKeyPair {
-        try await generateEd25519SSHKey(for: draft.id, displayName: draft.displayName)
+    func generateEd25519SSHKey(for draft: ServerDefinition, editor: SSHKeyWriteEditor? = nil) async throws -> AirTTYGeneratedKeyPair {
+        try await generateEd25519SSHKey(for: draft.id, displayName: draft.displayName, editor: editor)
     }
 
-    func generateEd25519SSHKey(for serverID: UUID, displayName: String) async throws -> AirTTYGeneratedKeyPair {
+    func generateEd25519SSHKey(for serverID: UUID, displayName: String, editor: SSHKeyWriteEditor? = nil) async throws -> AirTTYGeneratedKeyPair {
+        try editor?.validate(.server(serverID), in: credentialBindingRegistry)
         var key = try await generateRawEd25519KeyPair(displayName: displayName, ownerID: serverID)
         if !isDemo {
-            try CredentialsStore(allowInteraction: true).saveSSHPrivateKey(key.privateKeyPEM, for: serverID)
+            try storeSSHPrivateKey(key.privateKeyPEM, for: .server(serverID), editor: editor)
             cacheKeychainPublicKey(key.publicKey, fingerprint: key.fingerprint, for: serverID)
         }
         key.privateKeyPath = ServerDefinition.keychainPrivateKeyPath(for: serverID)
         return key
     }
 
-    func generateSecureEnclaveSSHKey(for serverID: UUID, displayName: String = "") throws -> AirTTYGeneratedKeyPair {
+    func generateSecureEnclaveSSHKey(for serverID: UUID, displayName: String = "", editor: SSHKeyWriteEditor? = nil) throws -> AirTTYGeneratedKeyPair {
         let shortID = String(serverID.uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
         let seURI = ServerDefinition.secureEnclavePrivateKeyPath(for: serverID)
         if isDemo {
@@ -36,11 +37,7 @@ extension AppModel {
             CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains($0)
         }.prefix(24))
         let comment = "sshmon-se-\(safeTag.isEmpty ? shortID : safeTag)"
-        let generated = try SecureEnclaveKeyManager.shared.generateKey(
-            keyURI: seURI,
-            comment: comment,
-            credentialStore: CredentialsStore(allowInteraction: true)
-        ).generatedKeyInfo.connectionKeyPair
+        let generated = try storeSecureEnclaveKey(uri: seURI, comment: comment, for: .server(serverID), editor: editor)
         cacheKeychainPublicKey(generated.publicKey, fingerprint: generated.fingerprint, for: serverID)
         return generated
     }
@@ -78,7 +75,7 @@ extension AppModel {
         if SecureEnclaveKeyManager.isSecureEnclaveURI(trimmed) {
             return SecureEnclaveKeyManager.shared.resolvePublicKeyLine(
                 keyURI: trimmed,
-                credentialStore: isDemo ? nil : CredentialsStore(allowInteraction: false)
+                credentialStore: enclaveStore(for: trimmed, interactive: false)
             )
         }
         if let serverID = CredentialsStore.serverID(fromKeychainPrivateKeyPath: trimmed) {

@@ -20,7 +20,7 @@ final class HybridSSHEngineTests: XCTestCase {
         let server = try JSONDecoder().decode(ServerDefinition.self, from: Data(json.utf8))
         XCTAssertEqual(server.enginePreference, .auto)
         XCTAssertEqual(server.portForwards, [])
-        let target = try server.sshConfiguration().connectionTarget { _ in AirTTYConnectionCredentials() }
+        let target = try server.sshConfiguration().connectionTarget { _ in AirTTYTargetIdentityMetadata() }
         XCTAssertEqual(target.engine, .auto)
         XCTAssertEqual(target.sshConfigAlias, "prod-bastion")
     }
@@ -50,7 +50,7 @@ final class HybridSSHEngineTests: XCTestCase {
             let configuration = decoded.sshConfiguration()
             XCTAssertEqual(configuration.enginePreference, engine)
             XCTAssertEqual(configuration.portForwards, [rule])
-            let target = try configuration.connectionTarget { _ in AirTTYConnectionCredentials() }
+            let target = try configuration.connectionTarget { _ in AirTTYTargetIdentityMetadata() }
             XCTAssertEqual(target.engine, engine)
             XCTAssertEqual(target.bypassOverride, .inherit)
         }

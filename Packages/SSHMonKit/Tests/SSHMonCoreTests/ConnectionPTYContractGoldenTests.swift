@@ -12,7 +12,14 @@ final class ConnectionPTYContractGoldenTests: XCTestCase {
         ] {
             let data = try ConnectionContractHarness.loadContractFixture(named: fixture)
             let hello = try decoder.decode(AirTTYControlHello.self, from: data)
-            XCTAssertEqual(hello.protocol.capabilities, AirTTYProtocolHandshake.baseline, fixture)
+            if fixture == "p2-11/peer.hello.response.json" {
+                XCTAssertEqual(hello.protocol.protocolVersion, "1.0")
+                XCTAssertEqual(hello.protocol.capabilities, AirTTYProtocolHandshake.baseline.filter {
+                    $0 != AirTTYProtocolHandshake.credentialProviderCapability
+                })
+            } else {
+                XCTAssertEqual(hello.protocol.capabilities, AirTTYProtocolHandshake.baseline, fixture)
+            }
         }
     }
 

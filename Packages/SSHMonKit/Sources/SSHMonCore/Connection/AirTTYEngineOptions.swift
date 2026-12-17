@@ -61,5 +61,5 @@ public struct AirTTYEngineOptions: Codable, Hashable, Sendable {
 }
 
 struct AirTTYEngineOptionsRequest: Codable, Sendable {
-    let target: AirTTYTarget
+    let target: AirTTYConnectionTarget
 }

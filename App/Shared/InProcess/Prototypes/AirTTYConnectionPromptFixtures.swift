@@ -158,13 +158,14 @@ struct AirTTYConnectionPromptFixture {
             host: isJump ? "bastion-2" : host,
             port: 22,
             username: isJump ? "ops" : user,
-            keyRef: kind == .passphrase ? "deploy_ed25519" : nil,
-            algorithm: "ssh-ed25519",
+            keyRef: kind == .passphrase ? "deploy_ed25519" : (kind == .externalSign ? "se://identity/fixture" : nil),
+            algorithm: kind == .externalSign ? "ecdsa-sha2-nistp256" : "ssh-ed25519",
             fingerprint: "SHA256:j8Dz4OwQ1r6MdLkX2YSB4UcpzegJCeWvUqK7xtgPNpM",
             title: "",
             instruction: kind == .externalSign
                 ? language.text("prompt.touchKey")
                 : "",
+            promptText: "",
             serverID: host,
             jumpHop: isJump ? 1 : nil,
             previousAlgorithm: "ssh-ed25519",
@@ -172,7 +173,15 @@ struct AirTTYConnectionPromptFixture {
             questions: kind == .challenge ? [
                 .init(text: language.text("prompt.accountName"), echo: true),
                 .init(text: language.text("prompt.verificationQuestion"), echo: false),
-            ] : nil
+            ] : nil,
+            signRequest: kind == .externalSign ? AirTTYExternalSignRequest(
+                sessionIdentifier: Data("fixture-session-identifier".utf8).base64EncodedString(),
+                user: isJump ? "ops" : user,
+                service: "ssh-connection",
+                algorithm: "ecdsa-sha2-nistp256",
+                keyRef: "se://identity/fixture",
+                fingerprint: "SHA256:j8Dz4OwQ1r6MdLkX2YSB4UcpzegJCeWvUqK7xtgPNpM"
+            ) : nil
         )
         promptRequests[sessionID] = .init(context: .init(source: source), target: nil)
         prompts[prompt.id] = prompt

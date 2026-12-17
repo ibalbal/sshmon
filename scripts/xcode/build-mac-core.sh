@@ -24,7 +24,7 @@ slice_dir="$DERIVED_FILE_DIR/go-slices-mac"
 output="$DERIVED_FILE_DIR/libSSHMonCoreMac.a"
 stamp="$slice_dir/mac-core.stamp"
 mkdir -p "$slice_dir"
-fingerprint="${archs}|${platform}|${min_mac}|${sdk_root}"
+fingerprint="${archs}|${platform}|${min_mac}|${sdk_root}|$(go env GOVERSION)"
 
 if [[ -f "$output" && -f "$stamp" \
   && "$(cat "$stamp")" == "$fingerprint" \
@@ -37,8 +37,8 @@ fi
 rm -f "$stamp"
 trap 'status=$?; if [[ $status -eq 0 && -f "$output" ]]; then printf "%s" "$fingerprint" > "$stamp"; fi' EXIT
 
-if ! command -v go >/dev/null 2>&1; then
-  echo "error: 未检测到 Go 编译环境（需 Go 1.24+）。请先在终端执行 'brew install go' 后重新编译。" >&2
+if [[ -n "$SSHMON_GO_MISSING" ]]; then
+  echo "error: 未检测到 mesh/go.mod 要求的 Go 版本，安装方法见上一行提示，装好后重新编译。" >&2
   exit 1
 fi
 

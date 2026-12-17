@@ -2,7 +2,13 @@ import SwiftUI
 import SSHMonCore
 import SSHMonSSHMac
 
+extension EnvironmentValues {
+    @Entry var sshKeyWriteEditor: SSHKeyWriteEditor?
+    @Entry var serverEditorBinding: AirTTYMacEditorBinding?
+}
+
 struct ServerEditorSheet: View {
+    @State private var editor: AirTTYMacEditorBinding?
     private struct NestedJumpSheetItem: Identifiable {
         let id = UUID()
         let channel: SSHJumpChannel
@@ -54,7 +60,7 @@ struct ServerEditorSheet: View {
         self._restoreAtLaunch = State(initialValue: model.selectedServer.map { model.restoreHostIDs.contains($0.id) } ?? false)
     }
 
-    private var editingExisting: Bool { model.selectedServer != nil }
+    var editingExisting: Bool { model.selectedServer != nil }
     private var busy: Bool { model.connecting || model.isShuttingDown || model.isManagingCredentials }
     private var isSelectedServerOnline: Bool { ServerFleetStatus.isSelectedServerOnline(in: model) }
     private var isPeerSelf: Bool { draft.isPeerSelfHost && draft.peerNodeID != nil }
@@ -71,25 +77,6 @@ struct ServerEditorSheet: View {
         if restoreAtLaunch != persistedRestoreAtLaunch { return true }
         guard let selected = model.selectedServer else { return false }
         return preparedDraft != selected
-    }
-
-    private var activeInspectorTab: InspectorTab {
-        guard editingExisting else { return .connection }
-        if model.settingsRoute == .hostPanel { return .panel }
-        return connectionSubTab == .security ? .security : .connection
-    }
-
-    private var inspectorTabBinding: Binding<InspectorTab> {
-        Binding(
-            get: { activeInspectorTab },
-            set: { next in
-                switch next {
-                case .connection: connectionSubTab = .auth; model.settingsRoute = .connection
-                case .panel: model.settingsRoute = .hostPanel
-                case .security: connectionSubTab = .security; model.settingsRoute = .connection
-                }
-            }
-        )
     }
 
     var body: some View {
@@ -118,7 +105,8 @@ struct ServerEditorSheet: View {
                         ServerEditorInspectorPage(
                             model: model, tab: inspectorTabBinding, draft: preparedDraft,
                             busy: busy, hasTypedPassword: !password.isEmpty, onOpenTrustList: onOpenTrustList,
-                            onRequestForgetCredentials: onRequestForgetCredentials, onRequestDeleteServer: onRequestDeleteServer
+                            onRequestForgetCredentials: { if currentEditor() { onRequestForgetCredentials($0) } },
+                            onRequestDeleteServer: { if currentEditor() { onRequestDeleteServer($0) } }
                         ) { connectionTabContent }
                     } else {
                         SettingsCreationProgress(first: "连接目标", second: "认证与保存", step: creationStep)
@@ -129,6 +117,10 @@ struct ServerEditorSheet: View {
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: nestedJumpSheet?.id)
         .interactiveDismissDisabled(nestedJumpSheet != nil || busy)
+        .environment(\.serverEditorBinding, editor)
+        .environment(\.sshKeyWriteEditor, editor.map { original in
+            SSHKeyWriteEditor(original: original, current: { editor }, renew: { editor = $0 })
+        })
         .onAppear { loadDraft() }
         .onDisappear { clearSecrets() }
         .onChange(of: model.selectedID) { _, _ in loadDraft() }
@@ -154,7 +146,8 @@ struct ServerEditorSheet: View {
         }
         .onChange(of: model.isUpdatingServers) { _, updating in
             guard !updating, case .saving(let id) = saveFeedback else { return }
-            if let server = model.selectedServer, server.id == id, server.hasSameAuthenticationTarget(as: preparedDraft) {
+            if let server = model.selectedServer, server.id == id, server.matchesConfiguration(preparedDraft) {
+                editor = AirTTYMacEditorBinding(.server(id), in: model.credentialBindingRegistry)
                 draft = server; saveFeedback = .saved(id)
             } else { saveFeedback = .idle }
         }
@@ -211,7 +204,7 @@ struct ServerEditorSheet: View {
             rememberPassword: $rememberPassword, saveAsIdentity: $saveAsIdentity,
             newIdentityName: $newIdentityName, editingExisting: editingExisting, invalidField: invalidSelectorField,
             onDeployPublicKey: { publicKey in
-                try await model.deploySSHPublicKey(draft: preparedDraft, publicKey: publicKey, password: password.isEmpty ? nil : password)
+                try await model.deploySSHPublicKey(draft: preparedDraft, publicKey: publicKey, password: password.isEmpty ? nil : password, editor: editor)
             }
         )
     }
@@ -251,17 +244,24 @@ struct ServerEditorSheet: View {
         validation = nil; invalidInput = nil; invalidSelectorField = nil; advancedExpanded = false; creationStep = .setup
         switch saveFeedback { case .saving: break; default: saveFeedback = .idle }
         draft = Self.makeInitialDraft(for: model)
+        editor = AirTTYMacEditorBinding(.server(draft.id), in: model.credentialBindingRegistry)
         restoreAtLaunch = model.selectedServer.map { model.restoreHostIDs.contains($0.id) } ?? false
     }
 
     private func clearSecrets() { password = ""; passphrase = ""; rememberPassword = false }
 
-    private func ensureConnectionTab() {
-        connectionSubTab = .auth
-        if model.settingsRoute == .hostPanel { model.settingsRoute = .connection }
+    private func currentEditor() -> Bool {
+        do {
+            try editor?.validate(in: model.credentialBindingRegistry)
+            return true
+        } catch {
+            validation = error.localizedDescription
+            return false
+        }
     }
 
     private func save(openTerminal: Bool) {
+        guard currentEditor() else { return }
         validation = nil; invalidInput = nil; invalidSelectorField = nil
         if !isPeerSelf,
            let syncErr = IdentityCredentialSelectorSection.validateManualSync(
@@ -322,7 +322,7 @@ struct ServerEditorSheet: View {
             ? passphrase : nil
 
         let submission = (!server.isPeerSelfHost && server.identityID == nil && server.authentication == .password && !password.isEmpty)
-            ? PasswordSubmission(host: server.host, username: server.username, password: password, remember: rememberPassword && AirTTYCredentials.store.isAvailable)
+            ? PasswordSubmission(host: server.host, username: server.passwordSubmissionUser, password: password, remember: rememberPassword && AirTTYCredentials.store.isAvailable)
             : nil
         draft = server
         clearSecrets()
@@ -330,7 +330,7 @@ struct ServerEditorSheet: View {
         model.applyRestoreAtLaunchPreference(hostID: server.id, enabled: restoreAtLaunch)
         model.save(
             server: server, connect: openTerminal, password: submission, passphrase: savedPassphrase,
-            reveal: false, openTerminal: openTerminal
+            reveal: false, openTerminal: openTerminal, editor: editor
         )
         onSaved()
     }

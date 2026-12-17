@@ -82,7 +82,7 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
         }
     }
 
-    // Real-socket dedup across same-epoch SSE disconnect/reconnect snapshot replay, explicit user re-view,
+    // Real-socket dedup across same-epoch SSE disconnect/reconnect directed redelivery, explicit user re-view,
     // legitimate new challenges (sequential + direct prompt-to-prompt switch), and real late old-epoch rejection.
     func testRealSocketPromptDedupSnapshotReplayNewChallengeAndLateOldEpoch() async throws {
         let server = ConnectionSocketScript()
@@ -92,7 +92,7 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
             await server.enqueue(scriptEvents, .stream(epoch: epoch1, try AttachmentWireFixture.sseSnapshot(epoch: epoch1)))
             await server.enqueue(scriptTicket, try AttachmentWireFixture.ticketReply(sessionID: "s-auth", ticket: "tauth"))
             await server.enqueue(Self.ptyPath("tauth"), .upgrade(Data(), steps: [
-                .wait(releaseAuth), .write(try Self.head("pty-auth")),
+                .wait(releaseAuth), .write(try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-auth") + AttachmentWireFixture.routeFrame()),
                 .wait(releaseExit), .write(try AttachmentWireFixture.exitControlFrame(0))
             ]))
             for id in ["p-1", "p-2", "p-3"] { await server.enqueue(Self.promptPath(id), .response(status: "204 No Content")) }
@@ -101,22 +101,24 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
             let sse1 = try await server.request(scriptEvents, index: 0, timeout: Self.waitLimit)
             _ = try await server.request(Self.ptyPath("tauth"), timeout: Self.waitLimit)
 
-            // 1. p-1 arrives, duplicates on same stream, then SSE disconnects & reconnects with snapshot replay.
+            // 1. p-1 arrives, duplicates on same stream, then SSE disconnects & reconnects with directed redelivery.
+            try await registerTestPromptSource(client, epoch: epoch1, sessionID: "s-auth", owner: owner)
             let p1ID = AirTTYPromptPresenter.Item.ID(epoch: epoch1, promptID: "p-1")
             let p1JSON = try AttachmentWireFixture.ssePrompt(promptID: "p-1", sessionID: "s-auth", kind: "hostKeyUnknown")
-            try await sse1.sendSSE("prompt", "\(epoch1):1", p1JSON)
+            try await sse1.sendDirectedPrompt(p1JSON)
             _ = try await recorder.waitUntil("p-1 shown") { $0.current == p1ID }
-            try await sse1.sendSSE("prompt", "\(epoch1):2", p1JSON)
+            try await sse1.sendDirectedPrompt(p1JSON)
             try await sse1.sendSSE("daemonStatus", "\(epoch1):3", Self.sseRevision(1))
             _ = try await recorder.waitUntil("dup p-1 processed") { $0.daemonStatusRevision == 1 }
 
-            let replayExtra = sseBytes("prompt", "\(epoch1):0", p1JSON) + sseBytes("daemonStatus", "\(epoch1):0", Self.sseRevision(2))
-            await server.enqueue(scriptEvents, .stream(epoch: epoch1, try AttachmentWireFixture.sseSnapshot(epoch: epoch1, seq: 4, extra: replayExtra)))
+            await server.enqueue(scriptEvents, .stream(epoch: epoch1, try AttachmentWireFixture.sseSnapshot(epoch: epoch1, seq: 4)))
             sse1.close()
             _ = try await recorder.waitUntil("sse1 disconnected") { $0.link == .down && $0.current == nil }
 
             let sse2 = try await server.request(scriptEvents, index: 1, timeout: Self.waitLimit)
             try await sse2.waitForResponseComplete(timeout: Self.waitLimit)
+            try await sse2.sendDirectedPrompt(p1JSON)
+            try await sse2.sendSSE("daemonStatus", "\(epoch1):5", Self.sseRevision(2))
             let afterReplay = try await recorder.waitUntil("same-epoch replay processed") { $0.link == .up(epoch: epoch1) && $0.daemonStatusRevision == 2 }
             XCTAssertNil(afterReplay.current)
             XCTAssertEqual(afterReplay.waiting, [p1ID])
@@ -127,21 +129,21 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
             // Explicit user review re-opens p-1 without counting as an auto-presentation.
             let reviewed = await recorder.beginReview(owner: owner)
             XCTAssertEqual(reviewed, p1ID)
-            try await respondAndClose(client: client, sse: sse2, recorder: recorder, epoch: epoch1, seq: 5,
+            try await respondAndClose(client: client, sse: sse2, recorder: recorder,
                                       promptID: "p-1", sessionID: "s-auth", answer: .init(accepted: true))
 
             // 2. Legitimate new challenge p-2 auto-presents once; queued p-3 switches directly p-2 -> p-3 on close.
             let p2ID = AirTTYPromptPresenter.Item.ID(epoch: epoch1, promptID: "p-2")
             let p3ID = AirTTYPromptPresenter.Item.ID(epoch: epoch1, promptID: "p-3")
-            try await sse2.sendSSE("prompt", "\(epoch1):6", try AttachmentWireFixture.ssePrompt(promptID: "p-2", sessionID: "s-auth", kind: "password"))
+            try await sse2.sendDirectedPrompt(try AttachmentWireFixture.ssePrompt(promptID: "p-2", sessionID: "s-auth", kind: "password"))
             _ = try await recorder.waitUntil("p-2 shown") { $0.current == p2ID }
-            try await sse2.sendSSE("prompt", "\(epoch1):7", try AttachmentWireFixture.ssePrompt(promptID: "p-3", sessionID: "s-auth", kind: "oneTimeCode"))
+            try await sse2.sendDirectedPrompt(try AttachmentWireFixture.ssePrompt(promptID: "p-3", sessionID: "s-auth", kind: "oneTimeCode"))
             _ = try await recorder.waitUntil("p-3 queued") { $0.waiting == [p3ID] }
 
             try await client.respond(promptID: "p-2", AirTTYPromptAnswer(accepted: true, secret: "pw-secret"))
-            try await sse2.sendSSE("promptClosed", "\(epoch1):8", try AttachmentWireFixture.ssePromptClosed(promptID: "p-2", sessionID: "s-auth"))
+            try await sse2.sendDirectedPrompt(try AttachmentWireFixture.ssePromptClosed(promptID: "p-2", sessionID: "s-auth"), closed: true)
             _ = try await recorder.waitUntil("switch p-2 -> p-3") { $0.current == p3ID }
-            try await respondAndClose(client: client, sse: sse2, recorder: recorder, epoch: epoch1, seq: 9,
+            try await respondAndClose(client: client, sse: sse2, recorder: recorder,
                                       promptID: "p-3", sessionID: "s-auth", answer: .init(accepted: true, secret: "123456"))
 
             // Auth completes on epoch1 -> PTY attaches cleanly before epoch2 starts.
@@ -154,19 +156,14 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
                 try AttachmentWireFixture.sseSnapshot(epoch: epoch2, seq: 1, extra: sseBytes("daemonStatus", "\(epoch2):0", Self.sseRevision(3))),
                 allowClientDisconnect: true
             ))
-            await server.enqueue(scriptEvents, .stream(
-                epoch: epoch2,
-                try AttachmentWireFixture.sseSnapshot(epoch: epoch2, seq: 2, extra: sseBytes("daemonStatus", "\(epoch2):0", Self.sseRevision(4)))
-            ))
             sse2.close()
             let sse3 = try await server.request(scriptEvents, index: 2, timeout: Self.waitLimit)
             try await sse3.waitForResponseComplete(timeout: Self.waitLimit)
             _ = try await recorder.waitUntil("epoch2 up") { $0.link == .up(epoch: epoch2) && $0.daemonStatusRevision == 3 }
 
-            try await sse3.sendSSE("prompt", "\(epoch1):10", try AttachmentWireFixture.ssePrompt(promptID: "p-stale-old", sessionID: "s-auth"))
-            let sse4 = try await server.request(scriptEvents, index: 3, timeout: Self.waitLimit)
-            try await sse4.waitForResponseComplete(timeout: Self.waitLimit)
-            let afterStale = try await recorder.waitUntil("epoch2 recovered") { $0.link == .up(epoch: epoch2) && $0.daemonStatusRevision == 4 }
+            try await sse3.sendDirectedPrompt(try AttachmentWireFixture.ssePrompt(promptID: "p-stale-old", sessionID: "s-auth"))
+            try await sse3.sendSSE("daemonStatus", "\(epoch2):2", Self.sseRevision(4))
+            let afterStale = try await recorder.waitUntil("stale provider prompt ignored") { $0.link == .up(epoch: epoch2) && $0.daemonStatusRevision == 4 }
             XCTAssertNil(afterStale.current)
             XCTAssertTrue(afterStale.waiting.isEmpty)
 
@@ -211,8 +208,9 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
             // Phase A: Genuine in-stream .reconnecting queueing while re-auth prompt is active.
             try await sse.sendSSE("state", "\(epoch):1", try AttachmentWireFixture.sseState(sessionID: "s-q1", phase: "reconnecting", attempt: 1, retryInSeconds: 2))
             try await puller.expect(.reconnecting(attempt: 1, retryInSeconds: 2), "in-stream reconnecting")
+            try await registerTestPromptSource(client, epoch: epoch, sessionID: "s-q1", owner: owner, source: .background)
             let liveID = AirTTYPromptPresenter.Item.ID(epoch: epoch, promptID: "p-qlive")
-            try await sse.sendSSE("prompt", "\(epoch):2", try AttachmentWireFixture.ssePrompt(promptID: "p-qlive", sessionID: "s-q1"))
+            try await sse.sendDirectedPrompt(try AttachmentWireFixture.ssePrompt(promptID: "p-qlive", sessionID: "s-q1"))
             _ = try await recorder.waitUntil("live prompt waiting") { $0.waiting == [liveID] }
             let reviewedLive = await recorder.beginReview(owner: owner)
             XCTAssertEqual(reviewedLive, liveID)
@@ -223,7 +221,7 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
             let liveBefore = await server.requestCount(Self.promptPath("p-qlive"))
             XCTAssertEqual(liveBefore, 0)
 
-            try await respondAndClose(client: client, sse: sse, recorder: recorder, epoch: epoch, seq: 3,
+            try await respondAndClose(client: client, sse: sse, recorder: recorder,
                                       promptID: "p-qlive", sessionID: "s-q1", answer: .init(accepted: true, secret: "real-live-pw"))
             let liveReq = try await server.request(Self.promptPath("p-qlive"), timeout: Self.waitLimit)
             XCTAssertEqual(try Self.decodeAnswer(liveReq).secret, "real-live-pw")
@@ -241,8 +239,9 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
 
             await attachment.reconnectNow()
             let pty2 = try await server.request(Self.ptyPath("tq2"), timeout: Self.waitLimit)
+            try await registerTestPromptSource(client, epoch: epoch, sessionID: "s-q2", owner: owner)
             let reopenID = AirTTYPromptPresenter.Item.ID(epoch: epoch, promptID: "p-qreopen")
-            try await sse.sendSSE("prompt", "\(epoch):5", try AttachmentWireFixture.ssePrompt(promptID: "p-qreopen", sessionID: "s-q2"))
+            try await sse.sendDirectedPrompt(try AttachmentWireFixture.ssePrompt(promptID: "p-qreopen", sessionID: "s-q2"))
             _ = try await recorder.waitUntil("reopen prompt shown") { $0.current == reopenID }
 
             await attachment.write(chunk2)
@@ -250,7 +249,7 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
             let reopenBefore = await server.requestCount(Self.promptPath("p-qreopen"))
             XCTAssertEqual(reopenBefore, 0)
 
-            try await respondAndClose(client: client, sse: sse, recorder: recorder, epoch: epoch, seq: 6,
+            try await respondAndClose(client: client, sse: sse, recorder: recorder,
                                       promptID: "p-qreopen", sessionID: "s-q2", answer: .init(accepted: true, secret: "real-reopen-pw"))
             let reopenReq = try await server.request(Self.promptPath("p-qreopen"), timeout: Self.waitLimit)
             XCTAssertEqual(try Self.decodeAnswer(reopenReq).secret, "real-reopen-pw")
@@ -311,25 +310,25 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
             try await sse2.waitForResponseComplete(timeout: Self.waitLimit)
 
             // Auto-recovery uses .background: prompt waits (0 auto-popups) even across same-epoch replay.
+            try await registerTestPromptSource(client, epoch: epoch2, sessionID: "s-r2", owner: owner, source: .background)
             let raceID = AirTTYPromptPresenter.Item.ID(epoch: epoch2, promptID: "p-race")
             let raceJSON = try AttachmentWireFixture.ssePrompt(promptID: "p-race", sessionID: "s-r2")
-            try await sse2.sendSSE("prompt", "\(epoch2):1", raceJSON)
+            try await sse2.sendDirectedPrompt(raceJSON)
             _ = try await recorder.waitUntil("race prompt waiting") { $0.waiting == [raceID] }
-            let replay2 = try AttachmentWireFixture.sseSnapshot(
-                epoch: epoch2, seq: 2,
-                extra: sseBytes("prompt", "\(epoch2):0", raceJSON) + sseBytes("daemonStatus", "\(epoch2):0", Self.sseRevision(5))
-            )
+            let replay2 = try AttachmentWireFixture.sseSnapshot(epoch: epoch2, seq: 2)
             await server.enqueue(scriptEvents, .stream(epoch: epoch2, replay2))
             sse2.close()
             let sse3 = try await server.request(scriptEvents, index: 2, timeout: Self.waitLimit)
             try await sse3.waitForResponseComplete(timeout: Self.waitLimit)
+            try await sse3.sendDirectedPrompt(raceJSON)
+            try await sse3.sendSSE("daemonStatus", "\(epoch2):3", Self.sseRevision(5))
             let afterReplay = try await recorder.waitUntil("race replay processed") { $0.link == .up(epoch: epoch2) && $0.daemonStatusRevision == 5 }
             XCTAssertNil(afterReplay.current)
             XCTAssertEqual(afterReplay.waiting, [raceID])
 
             let reviewed = await recorder.beginReview(owner: owner)
             XCTAssertEqual(reviewed, raceID)
-            try await respondAndClose(client: client, sse: sse3, recorder: recorder, epoch: epoch2, seq: 3,
+            try await respondAndClose(client: client, sse: sse3, recorder: recorder,
                                       promptID: "p-race", sessionID: "s-r2", answer: .init(accepted: true, secret: "race-pw"))
             releaseAuth2.release()
 
@@ -365,11 +364,12 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
                 let (client, recorder, _, puller) = try await startObservedAttachment(server: server, epoch: epoch, owner: nil, register: register)
                 let sse = try await server.request(scriptEvents, index: 0, timeout: Self.waitLimit)
                 _ = try await server.request(Self.ptyPath(epoch), timeout: Self.waitLimit)
+                try await registerTestPromptSource(client, epoch: epoch, sessionID: "s-\(epoch)")
                 let expectedID = AirTTYPromptPresenter.Item.ID(epoch: epoch, promptID: promptID)
-                try await sse.sendSSE("prompt", "\(epoch):1", try AttachmentWireFixture.ssePrompt(promptID: promptID, sessionID: "s-\(epoch)"))
+                try await sse.sendDirectedPrompt(try AttachmentWireFixture.ssePrompt(promptID: promptID, sessionID: "s-\(epoch)"))
                 _ = try await recorder.waitUntil("stop prompt shown") { $0.current == expectedID }
                 try await respondAndClose(
-                    client: client, sse: sse, recorder: recorder, epoch: epoch, seq: 2, promptID: promptID,
+                    client: client, sse: sse, recorder: recorder, promptID: promptID,
                     sessionID: "s-\(epoch)", answer: .init(accepted: item.1, secret: item.1 ? "wrong" : nil), reason: item.2
                 )
                 releaseError.release()
@@ -428,10 +428,10 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
 
     private func respondAndClose(
         client: ConnectionClient, sse: ConnectionScriptRequest, recorder: PromptPresentationRecorder,
-        epoch: String, seq: Int, promptID: String, sessionID: String, answer: AirTTYPromptAnswer, reason: String = "answered"
+        promptID: String, sessionID: String, answer: AirTTYPromptAnswer, reason: String = "answered"
     ) async throws {
         try await client.respond(promptID: promptID, answer)
-        try await sse.sendSSE("promptClosed", "\(epoch):\(seq)", try AttachmentWireFixture.ssePromptClosed(promptID: promptID, sessionID: sessionID, reason: reason))
+        try await sse.sendDirectedPrompt(try AttachmentWireFixture.ssePromptClosed(promptID: promptID, sessionID: sessionID, reason: reason), closed: true)
         _ = try await recorder.waitUntil("\(promptID) cleared") { $0.current == nil && $0.waiting.isEmpty }
     }
 

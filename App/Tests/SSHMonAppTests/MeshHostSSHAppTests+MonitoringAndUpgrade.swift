@@ -7,10 +7,10 @@ import XCTest
 
 extension MeshHostSSHAppTests {
 
-    // MARK: - HOST_SSH Monitoring Routes to PEER_METRICS While Terminal & SFTP Stay on HOST_SSH
+    // MARK: - HOST_SSH engine and route intent must reach netd unchanged
 
     @MainActor
-    func testHostSSHServerRoutesMonitoringToPeerMetricsWhileKeepingTerminalAndSFTPOnHostSSH() async throws {
+    func testHostSSHServerPreservesExplicitEngineAndUsesSSHForAllBusinesses() async throws {
         _ = NSApplication.shared
 
         let directPeerServer = ServerDefinition(
@@ -70,12 +70,11 @@ extension MeshHostSSHAppTests {
 
         // 1. Monitoring routing predicate & validation rules
         XCTAssertTrue(ConnectionController.usesPeerMetricsMonitoring(for: directPeerServer))
-        XCTAssertTrue(ConnectionController.usesPeerMetricsMonitoring(for: hostSSHServer))
-        XCTAssertTrue(ConnectionController.usesPeerMetricsMonitoring(for: hostSSHMissingUserServer))
+        XCTAssertFalse(ConnectionController.usesPeerMetricsMonitoring(for: hostSSHServer))
+        XCTAssertFalse(ConnectionController.usesPeerMetricsMonitoring(for: hostSSHMissingUserServer))
         XCTAssertFalse(ConnectionController.usesPeerMetricsMonitoring(for: subnetPeerServer))
         XCTAssertFalse(ConnectionController.usesPeerMetricsMonitoring(for: plainSSHServer))
-        XCTAssertNil(ConnectionController.monitoringValidationMessage(for: hostSSHMissingUserServer),
-                     "PEER_METRICS monitoring on HOST_SSH nodes must not require an SSH username")
+        XCTAssertNotNil(ConnectionController.monitoringValidationMessage(for: hostSSHMissingUserServer))
         XCTAssertNotNil(hostSSHMissingUserServer.validationMessage,
                         "SSH terminal/SFTP validation still requires a username for HOST_SSH")
 
@@ -87,6 +86,7 @@ extension MeshHostSSHAppTests {
         let (snapshots, mailbox) = AsyncStream<LinuxMetricsSnapshot>.makeStream()
         var samples = snapshots.makeAsyncIterator()
         let hostState = HostState(server: hostSSHServer, isDemo: false)
+        hostState.useSavedCredentials = false
         hostState.snapshotDidChange = { _, snapshot in mailbox.yield(snapshot) }
         let controller = ConnectionController(model: hostState, service: connectionService)
         controller.connect()
@@ -105,22 +105,27 @@ extension MeshHostSSHAppTests {
         XCTAssertEqual(try XCTUnwrap(firstSample?.cpu?.overallPercent), 24.5, accuracy: 0.01)
 
         let request = try XCTUnwrap(connectionService.openedMonitorRequests.first)
-        XCTAssertEqual(request.target.peerService, .peer)
+        XCTAssertEqual(request.target.peerService, .hostSSH)
+        XCTAssertEqual(request.target.engine, .sshcore)
         XCTAssertEqual(request.target.peerNodeID, "node-mas-mac-42")
-        XCTAssertNil(request.options.basicScript)
-        XCTAssertNil(request.options.slowScript)
-        XCTAssertTrue(request.target.host.isEmpty)
+        XCTAssertNotNil(request.options.basicScript)
+        XCTAssertNotNil(request.options.slowScript)
+        XCTAssertEqual(request.target.host, ServerDefinition.hostSSHPlaceholderHost)
         await controller.shutdown()
 
         let noUserState = HostState(server: hostSSHMissingUserServer, isDemo: false)
         let noUserController = ConnectionController(model: noUserState, service: connectionService)
         noUserController.connect()
-        _ = await monitorHandles.next()
-        XCTAssertEqual(connectionService.openedMonitorRequests.last?.target.peerNodeID, "node-mas-mac-43")
-        XCTAssertEqual(connectionService.openedMonitorRequests.last?.target.username, "")
+        XCTAssertFalse(noUserState.diagnostic.isEmpty)
+        XCTAssertNil(noUserState.connectionTask)
         await noUserController.shutdown()
 
-        // 4. The terminal gives HOST_SSH intent and SSH credentials to the service.
+        // As in the App, both channels share the live registry for this saved record.
+        let registry = AirTTYCredentialBindingRegistry()
+        registry.syncSnapshot(servers: [hostSSHServer], jumps: [])
+        observeSharedPresentation(ConnectionClient(transport: LocalScriptedPresentationTransport()),
+                                  credentialStore: nil, bindingRegistry: registry)
+
         let terminalSession = SSHTerminalSession(
             server: hostSSHServer, isDemo: false,
             useSavedCredentials: { false }, connectionService: connectionService
@@ -147,6 +152,7 @@ extension MeshHostSSHAppTests {
         sftpSession.activate()
         await sftpSession.connectTask?.value
         let sftpTarget = try XCTUnwrap(connectionService.openedSFTPRequests.first?.target)
+        XCTAssertTrue(AirTTYSourceRevisions.isCanonical(target.credentialRevision))
         XCTAssertEqual(sftpTarget, target)
     }
 
@@ -185,7 +191,7 @@ extension MeshHostSSHAppTests {
             XCTAssertEqual(state.streamDenial, failure.code == .policyDenied ? failure : nil)
             XCTAssertEqual(state.diagnostic, failure.connectionPresentationMessage)
             XCTAssertEqual(service.openedMonitorRequests.count, 1)
-            XCTAssertEqual(service.openedMonitorRequests.first?.interactive, true)
+            XCTAssertEqual(service.openedMonitorRequests.first?.interactive, false)
             await controller.shutdown()
         }
     }

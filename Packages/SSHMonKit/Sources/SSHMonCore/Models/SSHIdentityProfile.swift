@@ -14,6 +14,8 @@ public struct SSHIdentityProfile: Identifiable, Codable, Equatable, Hashable, Se
     public var identityAgent: String?
     public var publicKey: String?
     public var fingerprint: String?
+    /// Local Keychain field → immutable storage revision. Empty values are explicit deletions.
+    public var credentialFields: [String: String]?
     public var hasSavedPassword: Bool
     public var hasSavedPassphrase: Bool
     public var createdAt: Date
@@ -159,6 +161,18 @@ public final class SSHIdentityRegistry: @unchecked Sendable {
     private var hasExplicitSnapshot = false
 
     public init() {}
+
+    #if DEBUG
+    func makeRestorer() -> @Sendable () -> Void {
+        let (profiles, explicit) = lock.withLock { (profilesByID, hasExplicitSnapshot) }
+        return { [self] in
+            lock.withLock {
+                profilesByID = profiles
+                hasExplicitSnapshot = explicit
+            }
+        }
+    }
+    #endif
 
     public func replaceAll(_ profiles: [SSHIdentityProfile]) {
         let map = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0) })

@@ -72,6 +72,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     var fontFamily: String
 
     @ObservationIgnored let connectionDriver: TerminalConnectionDriver
+    @ObservationIgnored var originalBinding: AirTTYMacEditorBinding?
     @ObservationIgnored let storedJumpHost: SSHJumpChannel?
     @ObservationIgnored let useSavedCredentialsProvider: () -> Bool
     @ObservationIgnored let ensureMeshDaemonReadyProvider: () async -> Bool
@@ -153,6 +154,11 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         self.instanceNumber = max(1, instanceNumber)
         self.server = server
         self.isDemo = isDemo
+        if !isDemo && !server.isPeerSelfHost && server.id != WorkbenchNodeItem.localMacNodeID {
+            self.originalBinding = AirTTYConnectionPresentation.shared.bindingRegistry.map {
+                AirTTYMacEditorBinding(.server(server.id), in: $0)
+            }
+        }
         self.storedJumpHost = jumpHost
         self.useSavedCredentialsProvider = useSavedCredentials
         self.ensureMeshDaemonReadyProvider = ensureMeshDaemonReady

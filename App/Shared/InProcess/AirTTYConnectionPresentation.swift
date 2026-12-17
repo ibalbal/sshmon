@@ -63,25 +63,36 @@ final class AirTTYConnectionPresentation {
     private(set) var responseError: String?
     private(set) var passwordSaveFailed = false
     @ObservationIgnored private var client: ConnectionClient?
+    @ObservationIgnored private var registryObserver: UUID?
+    @ObservationIgnored private var observationID = UUID()
+    @ObservationIgnored private var answers: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var observer: Task<Void, Never>?
-    private var credentialStore: any AirTTYCredentialStore = AirTTYCredentials.store
+    @ObservationIgnored private(set) var bindingRegistry: AirTTYCredentialBindingRegistry?
+    /// Resolved one-time password save transactions (saved or destroyed): an observable completion signal.
+    private(set) var resolvedPasswordSaves = 0
+    @ObservationIgnored private var passwordCommitter: (any AirTTYConfirmedPasswordCommitter)?
 
     var presentation: AirTTYPromptPresenter.Presentation { presenter.presentation }
     func canRememberPassword(for item: AirTTYPromptPresenter.Item) -> Bool {
-        item.credentialRef != nil && credentialStore.isAvailable
+        guard item.credentialRef != nil, item.snapshot != nil, item.confirmation != nil else { return false }
+        return passwordCommitter?.canCommitConfirmedPasswords == true
     }
 
     func observe(
         _ client: ConnectionClient,
-        credentialStore: any AirTTYCredentialStore = AirTTYCredentials.store
+        bindingRegistry: AirTTYCredentialBindingRegistry? = nil,
+        passwordCommitter: (any AirTTYConfirmedPasswordCommitter)? = nil
     ) {
-        guard self.client !== client else { return }
-        observer?.cancel()
+        if let previous = self.client { stopObserving(previous) }
+        let token = observationID
         self.client = client
-        self.credentialStore = credentialStore
+        self.passwordCommitter = passwordCommitter
+        self.bindingRegistry = bindingRegistry
+        // Every retired configuration snapshot (edit, delete, account switch) invalidates active provider requests on this client.
+        if let bindingRegistry { registryObserver = client.bindCredentialRegistry(bindingRegistry) }
         observer = Task { [weak self] in
             for await state in await client.events.updates() {
-                guard let self else { return }
+                guard let self, token == observationID, !Task.isCancelled else { return }
                 switch state.link {
                 case .up: availability = .empty
                 case .down:
@@ -95,6 +106,27 @@ final class AirTTYConnectionPresentation {
                 }
             }
         }
+    }
+
+    /// Ends the observation started by `observe(client)` and returns to the unobserved state: no client, no
+    /// binding registry, no prompts. A scoped observer (an isolated fixture service) must call this when it tears
+    /// the client down so the shared presentation never keeps a registry that names only its own records.
+    func stopObserving(_ client: ConnectionClient) {
+        guard self.client === client else { return }
+        observationID = UUID()
+        if let registryObserver { bindingRegistry?.removeRetirementObserver(registryObserver) }
+        registryObserver = nil
+        for task in answers.values { task.cancel() }
+        answers.removeAll()
+        observer?.cancel()
+        observer = nil
+        self.client = nil
+        bindingRegistry = nil
+        passwordCommitter = nil
+        presenter = AirTTYPromptPresenter()
+        answering = nil
+        responseError = nil
+        availability = .loading
     }
 
     func activateSurface(_ id: UUID, owner: UUID?) {
@@ -150,23 +182,25 @@ final class AirTTYConnectionPresentation {
 
     func sign(_ item: AirTTYPromptPresenter.Item) async {
         guard item.id == presentation.current?.id else { return }
+        let token = observationID
         #if os(macOS)
-        let keys: [AirTTYExternalKeySpec]?
-        if let hop = item.prompt.jumpHop, let chain = item.target?.jumpChain, chain.indices.contains(hop) {
-            keys = chain[hop].externalKeys
-        } else {
-            keys = item.target?.externalKeys
-        }
-        if let reference = item.prompt.keyRef, reference.hasPrefix("se://"),
-           keys?.contains(where: { $0.keyRef == reference }) == true {
+        if let signRequest = item.prompt.signRequest,
+           signRequest.isValid,
+           item.prompt.keyRef == nil || item.prompt.keyRef?.lowercased() == signRequest.keyRef.lowercased() {
+            let target = item.target
+            let jumpHop = item.prompt.jumpHop
             do {
-                let challenge = item.prompt.promptText
+                let store = (passwordCommitter as? AppModel)?.enclaveStore(for: signRequest.keyRef, interactive: true)
                 let signature = try await Task.detached {
-                    try SecureEnclaveKeyManager.shared.signSSHChallenge(
-                        keyURI: reference, challengeBase64: challenge, credentialStore: nil
+                    try AirTTYMacCredentials.signExternalRequest(
+                        signRequest,
+                        target: target,
+                        jumpHop: jumpHop,
+                        allowUserInteraction: true,
+                        credentialStore: store
                     )
                 }.value
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, observationID == token else { return }
                 answer(.init(promptID: item.prompt.id, accepted: true, secret: signature), for: item)
                 return
             } catch {
@@ -174,7 +208,7 @@ final class AirTTYConnectionPresentation {
             }
         }
         #endif
-        guard !Task.isCancelled, item.id == presentation.current?.id else { return }
+        guard !Task.isCancelled, observationID == token, item.id == presentation.current?.id else { return }
         responseError = AirTTYConnectionText.string("authentication.responseFailed")
     }
 
@@ -186,46 +220,74 @@ final class AirTTYConnectionPresentation {
         }
         answering = item.id
         responseError = nil
-        let password = answer.accepted && answer.remember == true && item.prompt.kind == .password ? answer.secret : nil
-        Task { [weak self] in
-            // Subscribe before submitting. A fast connection may publish connected before HTTP returns.
-            let updates = await client.events.updates()
+        // K9-2 / K9-8: the candidate is held only by this answer's save transaction, bound to the snapshot of the
+        // operation that issued the prompt (never rebuilt from the current registry).
+        let saveTransaction = AirTTYPasswordSaveTransaction(
+            password: answer.accepted && answer.remember == true && item.prompt.kind == .password ? answer.secret : nil,
+            reference: item.credentialRef, target: item.target, jumpHop: item.prompt.jumpHop, snapshot: item.snapshot
+        )
+        let id = UUID(), token = observationID
+        answers[id] = Task { [weak self] in
+            defer {
+                self?.answers[id] = nil
+                saveTransaction?.destroy()
+            }
             let state = await client.events.current
+            guard !Task.isCancelled, self?.observationID == token else { return }
             guard state.link == .up(epoch: item.id.epoch), state.prompts[item.prompt.id] == item.prompt else {
                 if self?.answering == item.id { self?.answering = nil }
+                if let saveTransaction { self?.resolvePasswordSave(saveTransaction, .discard) }
                 return
             }
             do {
                 try await client.respond(promptID: item.prompt.id, answer)
             } catch {
-                guard let self, presentation.current?.id == item.id else { return }
+                guard let self, observationID == token else { return }
+                if let saveTransaction { resolvePasswordSave(saveTransaction, .discard) }
+                guard presentation.current?.id == item.id else { return }
                 answering = nil
                 responseError = AirTTYConnectionText.string("authentication.responseFailed")
                 Self.logger.error("Authentication response failed: \(String(reflecting: type(of: error)), privacy: .public)")
                 return
             }
-            guard let password, !password.isEmpty, let reference = item.credentialRef else { return }
-            for await state in updates {
-                guard let self, self.client === client else { return }
-                switch AirTTYPromptPresenter.passwordConfirmation(for: item, in: state) {
-                case .waiting:
-                    continue
-                case .discard:
-                    return
-                case .confirmed:
-                    saveConfirmedPassword(password, for: reference)
-                    return
-                }
-            }
+            guard let saveTransaction else { return }
+            let outcome = await item.confirmation?.result()
+            let latest = await client.events.current
+            guard let self, observationID == token, !Task.isCancelled else { return }
+            let confirmation = AirTTYPromptPresenter.passwordConfirmation(for: item, in: latest, outcome: outcome)
+            resolvePasswordSave(saveTransaction, confirmation == .confirmed ? .confirmed : .discard)
         }
     }
-    func saveConfirmedPassword(_ password: String, for reference: AirTTYCredentialRef) {
+
+    /// Only a platform committer can publish material with its record revision.
+    func resolvePasswordSave(
+        _ transaction: AirTTYPasswordSaveTransaction, _ confirmation: AirTTYPromptPresenter.PasswordConfirmation
+    ) {
+        guard confirmation != .waiting else { return }
+        defer { resolvedPasswordSaves += 1 }
         do {
-            try credentialStore.save(password: password, for: reference)
+            let outcome = try transaction.resolve(confirmation) { password in
+                guard let passwordCommitter else { return .discarded }
+                return try passwordCommitter.commitConfirmedPassword(password, transaction: transaction)
+            }
+            if confirmation == .confirmed, outcome == .discarded {
+                Self.logger.info("Discarded stale password confirmation after the authentication snapshot changed")
+            }
         } catch {
             passwordSaveFailed = true
             Self.logger.error("Authenticated password could not be saved: \(String(reflecting: type(of: error)), privacy: .public)")
         }
     }
 
+}
+
+/// Platform-constrained entry for a password the user asked to remember after a confirmed authentication.
+/// The implementation re-verifies the binding and commits a fresh credential revision (iOS `FleetStore`).
+@MainActor
+protocol AirTTYConfirmedPasswordCommitter: AnyObject {
+    var canCommitConfirmedPasswords: Bool { get }
+    /// Verifies `transaction.snapshot` and commits `password` as a new revision; `.discarded` when it no longer holds.
+    func commitConfirmedPassword(
+        _ password: String, transaction: AirTTYPasswordSaveTransaction
+    ) throws -> AirTTYVerifiedCredentialWrite
 }
