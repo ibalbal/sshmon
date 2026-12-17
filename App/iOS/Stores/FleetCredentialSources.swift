@@ -17,15 +17,17 @@ extension FleetCredentialVault {
         return AirTTYBoundCredentialSource(
             snapshot: snapshot, registry: registry, jumpOnly: jumpOnly,
             prepare: { _, request in try await prepare?(snapshot, request) }
-        ) { binding, prompt, _ in
+        ) { binding, prompt, request in
             guard let context = context() else { return nil }
-            return try readRevisionedCredentials(binding: binding, prompt: prompt, jumpOnly: jumpOnly, context: context)
+            return try readRevisionedCredentials(
+                binding: binding, prompt: prompt, jumpOnly: jumpOnly, context: context, silent: request.source == .background
+            )
         }
     }
 
     private static func readRevisionedCredentials(
         binding: AirTTYCredentialIdentityBinding, prompt: AirTTYCredentialPrompt,
-        jumpOnly: Bool, context: ReadContext
+        jumpOnly: Bool, context: ReadContext, silent: Bool
     ) throws -> AirTTYEndpointCredentials? {
         guard !binding.local, binding.peerService != .peer else { return nil }
         let reference: AirTTYCredentialRef
@@ -56,7 +58,7 @@ extension FleetCredentialVault {
             }
         }
         guard !fields.isEmpty,
-              let secrets = try readMaterial(context, reference: reference, revision: revision, fields: fields)
+              let secrets = try readMaterial(context, reference: reference, revision: revision, fields: fields, silent: silent)
         else { return nil }
         return AirTTYEndpointCredentials(
             password: secrets.password, privateKeyPEM: secrets.privateKeyPEM, passphrase: secrets.passphrase

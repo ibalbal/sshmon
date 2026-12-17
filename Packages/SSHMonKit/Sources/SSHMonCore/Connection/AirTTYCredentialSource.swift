@@ -1,5 +1,10 @@
 import Foundation
 
+/// A platform reference has expired even though its configuration revision still matches.
+public enum AirTTYCredentialReadError: Error {
+    case stale
+}
+
 /// Local endpoint material. Only a validated answer can encode individual fields.
 public struct AirTTYEndpointCredentials: Hashable, Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
     public var password: String?

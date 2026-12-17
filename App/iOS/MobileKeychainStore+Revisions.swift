@@ -83,8 +83,8 @@ extension MobileKeychainStore {
     }
 
     /// Reads one field of one revision. `nil` only for `errSecItemNotFound`; any other status throws.
-    func readRevisionField(key: RevisionKey, field: CredentialField) throws -> String? {
-        try readStrict(account: key.account(field))
+    func readRevisionField(key: RevisionKey, field: CredentialField, silent: Bool) throws -> String? {
+        try readStrict(account: key.account(field), silent: silent)
     }
 
     func deleteRevision(_ key: RevisionKey) {
@@ -106,8 +106,8 @@ extension MobileKeychainStore {
     }
 
     /// Legacy material is read only during an authorized authentication or an explicit edit (R2 §5.5).
-    func readLegacyField(_ reference: AirTTYCredentialRef, field: CredentialField) throws -> String? {
-        try readStrict(account: Self.legacyAccount(reference, field: field))
+    func readLegacyField(_ reference: AirTTYCredentialRef, field: CredentialField, silent: Bool = true) throws -> String? {
+        try readStrict(account: Self.legacyAccount(reference, field: field), silent: silent)
     }
 
     func legacyFieldExists(_ reference: AirTTYCredentialRef, field: CredentialField) throws -> Bool {
@@ -121,7 +121,7 @@ extension MobileKeychainStore {
         query[kSecReturnAttributes as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
-        guard backend.copyMatching(query, result: &item) == errSecSuccess,
+        guard copyMatching(query, result: &item) == errSecSuccess,
               let data = (item as? [String: Any])?[kSecAttrGeneric as String] as? Data,
               let line = String(data: data, encoding: .utf8) else { return nil }
         return AirTTYOpenSSHPublicKey.normalizedPublicKeyLine(from: line)
@@ -142,7 +142,7 @@ extension MobileKeychainStore {
             kSecMatchLimit as String: kSecMatchLimitAll,
         ]
         var items: CFTypeRef?
-        let status = backend.copyMatching(query, result: &items)
+        let status = copyMatching(query, result: &items)
         if status == errSecItemNotFound { return [] }
         guard status == errSecSuccess else { throw RevisionError.unavailable(status) }
         let list = items as? [[String: Any]] ?? (items as? [String: Any]).map { [$0] } ?? []
@@ -156,18 +156,18 @@ extension MobileKeychainStore {
         query[kSecReturnAttributes as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
-        let status = backend.copyMatching(query, result: &item)
+        let status = copyMatching(query, result: &item)
         if status == errSecItemNotFound { return false }
         guard status == errSecSuccess else { throw RevisionError.unavailable(status) }
         return true
     }
 
-    private func readStrict(account: String) throws -> String? {
+    private func readStrict(account: String, silent: Bool) throws -> String? {
         var query = itemQuery(account: account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
-        let status = backend.copyMatching(query, result: &item)
+        let status = copyMatching(query, silent: silent, result: &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = item as? Data else { throw RevisionError.unavailable(status) }
         return String(data: data, encoding: .utf8)

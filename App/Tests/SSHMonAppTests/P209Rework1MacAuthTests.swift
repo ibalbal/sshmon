@@ -128,7 +128,7 @@ final class P209Rework1MacAuthTests: XCTestCase {
             epoch: "epoch", target: target, snapshot: snapshot,
             context: .init(source: .foreground, owner: server.id), interactive: true,
             isCurrent: { registry.isCurrent(snapshot, target: target) },
-            read: { _ in .missing }, accepted: { _, _ in }
+            read: { _, _ in .missing }, accepted: { _, _ in }
         )
         XCTAssertTrue(request.valid)
         try registry.performServerMutation(server) { try store.save(password: "tag:replaced", for: reference) }

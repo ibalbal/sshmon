@@ -250,7 +250,7 @@ actor LocalScriptedPresentationTransport: ConnectionTransport {
         let request = AirTTYProviderRequest(
             epoch: epoch, target: target, snapshot: snapshot,
             context: .init(source: .foreground, owner: UUID(uuidString: target.serverID)), interactive: true,
-            isCurrent: { true }, read: { _ in .missing }, accepted: { _, _ in }
+            isCurrent: { true }, read: { _, _ in .missing }, accepted: { _, _ in }
         )
         try await client.events.registerProviderRequest(prompt.sessionID, request: request)
         let encoded = try AirTTYConnectionJSON.makeEncoder().encode(prompt)

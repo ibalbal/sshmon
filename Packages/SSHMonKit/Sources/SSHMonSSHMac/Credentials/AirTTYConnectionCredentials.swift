@@ -144,7 +144,8 @@ public enum AirTTYMacCredentials {
         _ configuration: SSHConnectionConfiguration,
         store: (any CredentialsStoring)?,
         needs: Set<AirTTYCredentialPrompt.Need>,
-        declaration: AirTTYEndpointAuthDeclaration? = nil
+        declaration: AirTTYEndpointAuthDeclaration? = nil,
+        bookmarks: CredentialBookmarkResolver = .system
     ) throws -> AirTTYEndpointCredentials? {
         let store = configuration.revisionStore(store)
         var answer = AirTTYEndpointCredentials()
@@ -171,7 +172,7 @@ public enum AirTTYMacCredentials {
         var config = configuration
         config.privateKeyBookmarkBase64 = config.privateKeyBookmarkBase64 ?? identity?.privateKeyBookmarkBase64
         config.certificateBookmarkBase64 = config.certificateBookmarkBase64 ?? identity?.certificateBookmarkBase64
-        if wantsCertificate, let line = CredentialsStore.resolveCertificateAuthorizedKey(for: config) {
+        if wantsCertificate, let line = try CredentialsStore.resolveCertificateAuthorizedKey(for: config, bookmarks: bookmarks) {
             if let declaration {
                 let expected = external
                     ? declaration.externalKeys?.first { $0.keyRef.lowercased() == rawKey }?.certificateFingerprint
@@ -187,7 +188,9 @@ public enum AirTTYMacCredentials {
         if needs.contains(.privateKey), !external,
            rawKey.hasPrefix("keychain://") || identity?.usesKeychainPrivateKey == true ||
             config.privateKeyBookmarkBase64?.isEmpty == false || config.privateKeyPEMOverride?.isEmpty == false {
-            answer.privateKeyPEM = CredentialsStore.resolveIdentityOrKeychainPEM(for: config, credentialStore: store)
+            answer.privateKeyPEM = try CredentialsStore.resolveIdentityOrKeychainPEM(
+                for: config, credentialStore: store, bookmarks: bookmarks
+            )
         }
         return answer
     }
@@ -219,7 +222,8 @@ public enum AirTTYMacCredentials {
         _ prompt: AirTTYCredentialPrompt,
         configuration: SSHConnectionConfiguration,
         snapshot: AirTTYAuthSnapshot,
-        credentialStore: (any CredentialsStoring)?
+        credentialStore: (any CredentialsStoring)?,
+        bookmarks: CredentialBookmarkResolver
     ) throws -> AirTTYEndpointCredentials? {
         let endpoint = prompt.endpoint
         let binding = snapshot.binding
@@ -248,7 +252,7 @@ public enum AirTTYMacCredentials {
         guard !prompt.need.contains(.password) || config.useSavedCredentials else { return nil }
         try Task.checkCancellation()
         return try readEndpoint(config, store: credentialStore ?? CredentialsStore(allowInteraction: false),
-                                needs: Set(prompt.need), declaration: declaration)
+                                needs: Set(prompt.need), declaration: declaration, bookmarks: bookmarks)
     }
 
     /// Returns the platform `AirTTYCredentialSource` for one immutable snapshot of `target`.
@@ -299,7 +303,8 @@ public enum AirTTYMacCredentials {
         for configuration: SSHConnectionConfiguration, target: AirTTYConnectionTarget,
         registry: AirTTYCredentialBindingRegistry?, snapshot: AirTTYAuthSnapshot,
         aliasSnapshot: AirTTYAuthSnapshot? = nil, local: Bool, peerNodeID directPeerID: String?,
-        credentialStore: (any CredentialsStoring)?, extractedOverride: AirTTYEndpointCredentials?
+        credentialStore: (any CredentialsStoring)?, extractedOverride: AirTTYEndpointCredentials?,
+        bookmarks: CredentialBookmarkResolver = .system
     ) -> any AirTTYCredentialSource {
         var clean = configuration.strippingSecretOverrides()
         if extractedOverride?.password != nil || target.credentialRef == nil && registry != nil {
@@ -328,7 +333,8 @@ public enum AirTTYMacCredentials {
             let view = verified.verifiedFields.isEmpty ? pinned : pinned.map {
                 CredentialRevisionStore($0, fields: verified.verifiedFields)
             }
-            return try readPrompt(prompt, configuration: sanitizedConfig, snapshot: snapshot, credentialStore: view)
+            return try readPrompt(prompt, configuration: sanitizedConfig, snapshot: snapshot,
+                                  credentialStore: view, bookmarks: bookmarks)
         }
         if let registry, extractedOverride == nil {
             return AirTTYBoundCredentialSource(snapshot: snapshot, registry: registry) { verified, prompt, _ in

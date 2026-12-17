@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 import SSHMonCore
 import SSHMonShared
@@ -45,6 +46,17 @@ public struct MobileKeychainStore: Sendable {
 
     // MARK: - Raw Keychain Operations
 
+    // Use a fresh context for each unattended query, including metadata probes.
+    func copyMatching(_ query: [String: Any], silent: Bool = true, result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
+        var query = query
+        if silent {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext as String] = context
+        }
+        return backend.copyMatching(query, result: result)
+    }
+
     public var isAvailable: Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -54,7 +66,7 @@ public struct MobileKeychainStore: Sendable {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var attributes: CFTypeRef?
-        let status = backend.copyMatching(query, result: &attributes)
+        let status = copyMatching(query, result: &attributes)
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
@@ -68,7 +80,7 @@ public struct MobileKeychainStore: Sendable {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        let status = backend.copyMatching(query, result: &item)
+        let status = copyMatching(query, result: &item)
         guard status == errSecSuccess, let data = item as? Data else { return nil }
         return data
     }
@@ -127,7 +139,7 @@ public struct MobileKeychainStore: Sendable {
         query[kSecReturnAttributes as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
-        return backend.copyMatching(query, result: &item) == errSecSuccess
+        return copyMatching(query, result: &item) == errSecSuccess
     }
 
     /// Complete SSH material of ONE immutable credential revision (or of an editor draft). Value type only:

@@ -54,14 +54,16 @@ struct AirTTYProviderOperation: Sendable {
                  context: AirTTYConnectionRequestContext) -> AirTTYProviderRequest {
         AirTTYProviderRequest(epoch: epoch, target: original, snapshot: snapshot, context: context,
             interactive: interactive, isCurrent: { valid },
-            read: { prompt in
+            read: { prompt, readContext in
                 guard let source else { return .missing }
                 do {
                     try Task.checkCancellation()
-                    let value = try await source.credentials(for: prompt, target: original, context: context)
+                    let value = try await source.credentials(for: prompt, target: original, context: readContext)
                     return value?.answer(prompt.need) ?? .missing
                 } catch is CancellationError {
                     return .cancelled
+                } catch AirTTYCredentialReadError.stale {
+                    return .stale
                 } catch {
                     return .unavailable
                 }

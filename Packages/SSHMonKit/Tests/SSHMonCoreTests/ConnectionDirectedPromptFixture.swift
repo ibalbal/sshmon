@@ -9,7 +9,7 @@ func registerTestPromptSource(
     let request = AirTTYProviderRequest(
         epoch: epoch, target: connectionTestTarget, snapshot: .standalone(for: connectionTestTarget),
         context: .init(source: source, owner: owner), interactive: true,
-        isCurrent: { true }, read: { _ in .missing }, accepted: { _, _ in }
+        isCurrent: { true }, read: { _, _ in .missing }, accepted: { _, _ in }
     )
     try await client.events.registerProviderRequest("request-\(sessionID)", request: request)
 }

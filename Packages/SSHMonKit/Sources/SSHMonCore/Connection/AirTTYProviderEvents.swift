@@ -47,12 +47,18 @@ struct AirTTYProviderRequest: Sendable {
     let context: AirTTYConnectionRequestContext
     let interactive: Bool
     let isCurrent: @Sendable () -> Bool
-    let read: @Sendable (AirTTYCredentialPrompt) async -> AirTTYCredentialAnswer.Result
+    let read: @Sendable (AirTTYCredentialPrompt, AirTTYConnectionRequestContext) async -> AirTTYCredentialAnswer.Result
     let accepted: @Sendable (String, Int) -> Void
 
     var actionID: String? = nil
     var passwordOverride = false
     var cancel: @Sendable () -> Void = {}
+
+    func read(_ prompt: AirTTYCredentialPrompt, recovering: Bool) async -> AirTTYCredentialAnswer.Result {
+        let readContext = interactive && !recovering ? context :
+            AirTTYConnectionRequestContext(source: .background, owner: context.owner)
+        return await read(prompt, readContext)
+    }
 
     private var recordID: String { target.serverID.isEmpty ? actionID ?? "" : target.serverID }
 
@@ -311,13 +317,15 @@ struct AirTTYProviderRegistry {
                 candidates[id]?.confirmation = confirmation
             }
         }
+        // A retained PTY, stream or forward can outlive the foreground action that opened it.
+        let recovering = selected.map { retained($0.0) } ?? false
         let candidate = candidates[id]
         // Never block the SSE reader on keychain IO. Closure and cancellation messages must still drain.
         let task = Task { [selected, rejection] in
             let read = Task {
                 guard let (_, request) = selected else { return rejection }
                 guard !Task.isCancelled, request.valid else { return .stale }
-                let result = await request.read(prompt)
+                let result = await request.read(prompt, recovering: recovering)
                 guard request.valid else { return .stale }
                 let binding = request.snapshot.binding
                 let declaration = prompt.endpoint.role == "target" ? binding.declaration :

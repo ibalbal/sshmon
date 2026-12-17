@@ -2,6 +2,28 @@
 import Foundation
 import SSHMonCore
 
+struct CredentialBookmarkResolver: Sendable {
+    let resolve: @Sendable (Data, URL.BookmarkResolutionOptions, inout Bool) throws -> URL
+
+    static let system = Self { data, options, stale in
+        try URL(resolvingBookmarkData: data, options: options, relativeTo: nil, bookmarkDataIsStale: &stale)
+    }
+
+    func url(for base64: String) throws -> URL? {
+        guard let data = Data(base64Encoded: base64), !data.isEmpty else { return nil }
+        let silent: URL.BookmarkResolutionOptions = [.withoutUI, .withoutMounting]
+        // Older bookmarks may lack a security scope. A stale result ends both attempts
+        // and must also prevent the caller from trying a stored path.
+        for options in [silent.union(.withSecurityScope), silent] {
+            var stale = false
+            let url = try? resolve(data, options, &stale)
+            guard !stale else { throw AirTTYCredentialReadError.stale }
+            if let url { return url }
+        }
+        return nil
+    }
+}
+
 public extension CredentialsStoring {
     func saveSSHPrivateKey(_ pem: String, for serverID: UUID) throws {
         let ref = CredentialsStore.sshPrivateKeyReference(for: serverID)
@@ -53,6 +75,14 @@ public extension CredentialsStore {
         for configuration: SSHConnectionConfiguration,
         credentialStore: (any CredentialsStoring)?
     ) -> String? {
+        try? resolvePrivateKeyPEM(for: configuration, credentialStore: credentialStore, bookmarks: .system)
+    }
+
+    internal static func resolvePrivateKeyPEM(
+        for configuration: SSHConnectionConfiguration,
+        credentialStore: (any CredentialsStoring)?,
+        bookmarks: CredentialBookmarkResolver
+    ) throws -> String? {
         if let override = configuration.privateKeyPEMOverride, !override.isEmpty {
             return override
         }
@@ -79,7 +109,7 @@ public extension CredentialsStore {
 
         if let bookmarkBase64 = configuration.privateKeyBookmarkBase64,
            !bookmarkBase64.isEmpty,
-           let pem = readPEMFromBookmarkBase64(bookmarkBase64) {
+           let pem = try readPEMFromBookmarkBase64(bookmarkBase64, bookmarks: bookmarks) {
             return pem
         }
 
@@ -97,13 +127,20 @@ public extension CredentialsStore {
     }
 
     static func resolveCertificateAuthorizedKey(for configuration: SSHConnectionConfiguration) -> String? {
+        try? resolveCertificateAuthorizedKey(for: configuration, bookmarks: .system)
+    }
+
+    internal static func resolveCertificateAuthorizedKey(
+        for configuration: SSHConnectionConfiguration,
+        bookmarks: CredentialBookmarkResolver
+    ) throws -> String? {
         if let inline = configuration.certificatePEMOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
            !inline.isEmpty {
             return inline
         }
         if let certBookmark = configuration.certificateBookmarkBase64,
            !certBookmark.isEmpty,
-           let text = readPEMFromBookmarkBase64(certBookmark)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let text = try readPEMFromBookmarkBase64(certBookmark, bookmarks: bookmarks)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !text.isEmpty {
             return text
         }
@@ -176,6 +213,13 @@ public extension CredentialsStore {
 
     /// Reads ONLY companion `.pub` files for file/bookmark private keys without ever reading private key secrets.
     static func resolveCompanionPublicKeyLine(for configuration: SSHConnectionConfiguration) -> String? {
+        try? resolveCompanionPublicKeyLine(for: configuration, bookmarks: .system)
+    }
+
+    internal static func resolveCompanionPublicKeyLine(
+        for configuration: SSHConnectionConfiguration,
+        bookmarks: CredentialBookmarkResolver
+    ) throws -> String? {
         var candidatePaths: [String] = []
         if let rawKey = configuration.identityFile?.trimmingCharacters(in: .whitespacesAndNewlines),
            !rawKey.isEmpty,
@@ -186,7 +230,7 @@ public extension CredentialsStore {
         }
         if let bookmarkBase64 = configuration.privateKeyBookmarkBase64,
            !bookmarkBase64.isEmpty,
-           let url = resolveBookmarkURLWithoutReading(bookmarkBase64) {
+           let url = try bookmarks.url(for: bookmarkBase64) {
             let path = url.path
             candidatePaths.append(path.hasSuffix(".pub") ? path : path + ".pub")
         }
@@ -199,49 +243,10 @@ public extension CredentialsStore {
         return nil
     }
 
-    private static func resolveBookmarkURLWithoutReading(_ base64: String) -> URL? {
-        guard let bookmarkData = Data(base64Encoded: base64), !bookmarkData.isEmpty else {
-            return nil
-        }
-        var isStale = false
-        if let scopedURL = try? URL(
-            resolvingBookmarkData: bookmarkData,
-            options: .withSecurityScope,
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        ) {
-            return scopedURL
-        }
-        return try? URL(
-            resolvingBookmarkData: bookmarkData,
-            options: [],
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        )
-    }
-
-    private static func readPEMFromBookmarkBase64(_ base64: String) -> String? {
-        guard let bookmarkData = Data(base64Encoded: base64), !bookmarkData.isEmpty else {
-            return nil
-        }
-        var isStale = false
-        let resolvedURL: URL?
-        if let scopedURL = try? URL(
-            resolvingBookmarkData: bookmarkData,
-            options: .withSecurityScope,
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        ) {
-            resolvedURL = scopedURL
-        } else {
-            resolvedURL = try? URL(
-                resolvingBookmarkData: bookmarkData,
-                options: [],
-                relativeTo: nil,
-                bookmarkDataIsStale: &isStale
-            )
-        }
-        guard let url = resolvedURL else { return nil }
+    private static func readPEMFromBookmarkBase64(
+        _ base64: String, bookmarks: CredentialBookmarkResolver
+    ) throws -> String? {
+        guard let url = try bookmarks.url(for: base64) else { return nil }
         let started = url.startAccessingSecurityScopedResource()
         defer {
             if started {

@@ -132,6 +132,14 @@ public extension CredentialsStore {
         for configuration: SSHConnectionConfiguration,
         credentialStore: (any CredentialsStoring)?
     ) -> String? {
+        try? resolveIdentityOrKeychainPEM(for: configuration, credentialStore: credentialStore, bookmarks: .system)
+    }
+
+    internal static func resolveIdentityOrKeychainPEM(
+        for configuration: SSHConnectionConfiguration,
+        credentialStore: (any CredentialsStoring)?,
+        bookmarks: CredentialBookmarkResolver
+    ) throws -> String? {
         if let override = configuration.privateKeyPEMOverride, !override.isEmpty {
             return override
         }
@@ -157,7 +165,7 @@ public extension CredentialsStore {
             }
         }
 
-        return resolvePrivateKeyPEM(for: configuration, credentialStore: credentialStore)
+        return try resolvePrivateKeyPEM(for: configuration, credentialStore: credentialStore, bookmarks: bookmarks)
     }
 }
 #endif

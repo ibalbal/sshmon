@@ -28,7 +28,7 @@ final class P209ProviderLifetimeTests: XCTestCase, @unchecked Sendable {
         let sync = "POST /v1/conn/forwards/sync"
         let target = try JSONDecoder().decode(AirTTYTicketRequest.self, from: wireFixture("p2-09/ticket.pty.request.json")).target
         let source = P209R2CountingSource(target: target, credentials: .init(password: "recovery-canary"))
-        let context = AirTTYConnectionRequestContext(source: .background)
+        let context = AirTTYConnectionRequestContext(source: kind == .pty ? .foreground : .background)
         try await withSocketScriptCleanup(server: server) { cleanup in
             await server.enqueue(scriptEvents, .stream(epoch: epoch, try AttachmentWireFixture.sseSnapshot(epoch: epoch)))
             let client = ConnectionClient(transport: server)
@@ -40,7 +40,7 @@ final class P209ProviderLifetimeTests: XCTestCase, @unchecked Sendable {
                 await server.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
                 await server.enqueue(scriptUpgrade("pty"), .upgrade(frame))
                 return try await client.openPTY(target, size: connectionTestSize, term: "xterm", resume: resume,
-                    interactive: false, credentialSource: resume == nil ? source : nil, requestContext: context)
+                    interactive: kind == .pty, credentialSource: resume == nil ? source : nil, requestContext: context)
             }
             func forward(_ on: Bool, using provider: P209R2CountingSource = source) async throws {
                 await server.enqueue(sync, .response(body: try wireFixture("forwards.sync.response.json")))
@@ -94,6 +94,7 @@ final class P209ProviderLifetimeTests: XCTestCase, @unchecked Sendable {
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: reply.body) as? [String: Any])
                 XCTAssertEqual(fields["password"] as? String, expect ? "recovery-canary" : nil)
                 XCTAssertEqual(provider.readCount - before, expect ? 1 : 0)
+                if expect { XCTAssertEqual(provider.lastReadSource, .background) }
             }
             try await pull("live", expect: true)
             switch kind {

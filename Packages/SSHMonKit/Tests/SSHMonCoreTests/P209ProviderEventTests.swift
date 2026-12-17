@@ -63,7 +63,7 @@ extension P209ProviderEventTests {
         let snapshot = AirTTYAuthSnapshot(binding: .init(target: target), configVersion: "test",
             revisions: .init(target: target.credentialRevision, hops: [:]))
         return .init(epoch: epoch, target: target, snapshot: snapshot, context: .init(source: .foreground),
-                     interactive: true, isCurrent: current, read: read, accepted: accepted)
+                     interactive: true, isCurrent: current, read: { prompt, _ in await read(prompt) }, accepted: accepted)
     }
 
     func testDirectedPullForResolvedSSHConfigAliasUsesSubscriptionIdentityAndLeavesPublicCursorAlone() async throws {
@@ -124,7 +124,7 @@ extension P209ProviderEventTests {
             revisions: .init(target: target.credentialRevision, hops: ["outer": revision, "inner": revision]))
         let owner = AirTTYProviderRequest(epoch: "epoch", target: target, snapshot: snapshot,
             context: .init(source: .foreground), interactive: true, isCurrent: { true },
-            read: { _ in .unavailable }, accepted: { _, _ in })
+            read: { _, _ in .unavailable }, accepted: { _, _ in })
         func prompt(_ id: String, revision: String) throws -> AirTTYCredentialPrompt {
             let endpoint: [String: Any] = ["role": "transit", "index": 1, "recordId": id,
                                           "host": "192.0.2.20", "port": 22, "username": "resolved"]

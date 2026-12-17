@@ -7,7 +7,7 @@ final class P209R2CountingSource: AirTTYCredentialSource, @unchecked Sendable {
     let snapshot: AirTTYAuthSnapshot
     private let credentials: AirTTYEndpointCredentials?
     private let lock = NSLock()
-    private var reads = 0
+    private var reads: [AirTTYPromptPresenter.Source] = []
     private var valid = true
 
     init(target: AirTTYConnectionTarget = connectionTestTarget, credentials: AirTTYEndpointCredentials?) {
@@ -15,7 +15,8 @@ final class P209R2CountingSource: AirTTYCredentialSource, @unchecked Sendable {
         self.credentials = credentials
     }
 
-    var readCount: Int { lock.withLock { reads } }
+    var readCount: Int { lock.withLock { reads.count } }
+    var lastReadSource: AirTTYPromptPresenter.Source? { lock.withLock { reads.last } }
 
     func invalidate() { lock.withLock { valid = false } }
 
@@ -25,7 +26,7 @@ final class P209R2CountingSource: AirTTYCredentialSource, @unchecked Sendable {
         for prompt: AirTTYCredentialPrompt, target: AirTTYConnectionTarget, context: AirTTYConnectionRequestContext
     ) async throws -> AirTTYEndpointCredentials? {
         lock.withLock {
-            reads += 1
+            reads.append(context.source)
             return valid ? credentials : nil
         }
     }

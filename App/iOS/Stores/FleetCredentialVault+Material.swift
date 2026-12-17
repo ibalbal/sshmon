@@ -20,7 +20,7 @@ extension FleetCredentialVault {
     /// `revision == nil`). Never mixes fields from different revisions or records.
     public static func readMaterial(
         _ context: ReadContext, reference: AirTTYCredentialRef, revision: String?,
-        fields: Set<MobileKeychainStore.CredentialField>? = nil
+        fields: Set<MobileKeychainStore.CredentialField>? = nil, silent: Bool = false
     ) throws -> MobileKeychainStore.StoredSSHSecrets? {
         let key = FleetConfigurationManifest.recordKey(reference)
         if let revision {
@@ -28,7 +28,7 @@ extension FleetCredentialVault {
             let revisionKey = MobileKeychainStore.RevisionKey(scope: context.scope, reference: reference, revision: descriptor.revision)
             var secrets = MobileKeychainStore.StoredSSHSecrets()
             for field in descriptor.fields where fields?.contains(field) ?? true {
-                guard let value = try context.keychain.readRevisionField(key: revisionKey, field: field) else {
+                guard let value = try context.keychain.readRevisionField(key: revisionKey, field: field, silent: silent) else {
                     throw MobileKeychainStore.RevisionError.incomplete(field)
                 }
                 Self.assign(value, field: field, to: &secrets)
@@ -38,7 +38,7 @@ extension FleetCredentialVault {
         guard context.legacyRecords.contains(key) else { return nil }
         var secrets = MobileKeychainStore.StoredSSHSecrets()
         for field in MobileKeychainStore.CredentialField.allCases where fields?.contains(field) ?? true {
-            if let value = try context.keychain.readLegacyField(reference, field: field) {
+            if let value = try context.keychain.readLegacyField(reference, field: field, silent: silent) {
                 Self.assign(value, field: field, to: &secrets)
             }
         }
