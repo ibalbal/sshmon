@@ -5,125 +5,8 @@
 
 import Foundation
 
-enum KittyKey {
-    case unicode(UInt32)
-    case functional(KittyFunctionalKey)
-    case none
-}
-
-enum KittyFunctionalKey {
-    case escape
-    case enter
-    case tab
-    case backspace
-    case insert
-    case delete
-    case up
-    case down
-    case left
-    case right
-    case home
-    case end
-    case pageUp
-    case pageDown
-    case f1
-    case f2
-    case f3
-    case f4
-    case f5
-    case f6
-    case f7
-    case f8
-    case f9
-    case f10
-    case f11
-    case f12
-    case f13
-    case f14
-    case f15
-    case f16
-    case f17
-    case f18
-    case f19
-    case f20
-    case f21
-    case f22
-    case f23
-    case f24
-    case f25
-    case f26
-    case f27
-    case f28
-    case f29
-    case f30
-    case f31
-    case f32
-    case f33
-    case f34
-    case f35
-    case menu
-    case capsLock
-    case scrollLock
-    case numLock
-    case printScreen
-    case pause
-    case keypad0
-    case keypad1
-    case keypad2
-    case keypad3
-    case keypad4
-    case keypad5
-    case keypad6
-    case keypad7
-    case keypad8
-    case keypad9
-    case keypadDecimal
-    case keypadDivide
-    case keypadMultiply
-    case keypadSubtract
-    case keypadAdd
-    case keypadEnter
-    case keypadEqual
-    case keypadSeparator
-    case keypadLeft
-    case keypadRight
-    case keypadUp
-    case keypadDown
-    case keypadPageUp
-    case keypadPageDown
-    case keypadHome
-    case keypadEnd
-    case keypadInsert
-    case keypadDelete
-    case keypadBegin
-    case mediaPlay
-    case mediaPause
-    case mediaPlayPause
-    case mediaReverse
-    case mediaStop
-    case mediaFastForward
-    case mediaRewind
-    case mediaTrackNext
-    case mediaTrackPrevious
-    case mediaRecord
-    case volumeDown
-    case volumeUp
-    case volumeMute
-    case leftShift
-    case leftControl
-    case leftAlt
-    case leftSuper
-    case leftHyper
-    case leftMeta
-    case rightShift
-    case rightControl
-    case rightAlt
-    case rightSuper
-    case rightHyper
-    case rightMeta
-    case isoLevel3Shift
-    case isoLevel5Shift
-}
+typealias KittyKey = TerminalKey
+typealias KittyFunctionalKey = TerminalFunctionalKey
 
 struct KittyKeyEvent {
     var key: KittyKey
@@ -139,31 +22,74 @@ struct KittyKeyboardEncoder {
     let flags: KittyKeyboardFlags
     let applicationCursor: Bool
     let backspaceSendsControlH: Bool
+    let applicationKeypad: Bool
+    let modifyOtherKeys: Int
+
+    init(
+        flags: KittyKeyboardFlags,
+        applicationCursor: Bool,
+        backspaceSendsControlH: Bool,
+        applicationKeypad: Bool = false,
+        modifyOtherKeys: Int = 0
+    ) {
+        self.flags = flags
+        self.applicationCursor = applicationCursor
+        self.backspaceSendsControlH = backspaceSendsControlH
+        self.applicationKeypad = applicationKeypad
+        self.modifyOtherKeys = modifyOtherKeys
+    }
 
     func encode(_ event: KittyKeyEvent) -> [UInt8]? {
+        encode(TerminalKeyEvent(
+            key: event.key,
+            modifiers: event.modifiers,
+            eventType: event.eventType,
+            text: event.text,
+            shiftedKey: event.shiftedKey,
+            baseLayoutKey: event.baseLayoutKey,
+            textKind: event.composing ? .composing : .normal,
+            backspaceSendsControlH: backspaceSendsControlH
+        ))
+    }
+
+    func encode(_ event: TerminalKeyEvent) -> [UInt8]? {
+        let isLegacyMode = flags.isEmpty
         let wantsAllKeys = flags.contains(.reportAllKeys)
         let wantsDisambiguate = flags.contains(.disambiguate) || wantsAllKeys
         let wantsEvents = flags.contains(.reportEvents)
         let wantsAlternates = flags.contains(.reportAlternates)
         let wantsText = wantsAllKeys && flags.contains(.reportText)
+        let includeLocks = !isLegacyMode
         let includeAssociatedText = wantsText &&
             event.eventType != .release &&
             !modifiersPreventText(event.modifiers)
 
-        if event.eventType == .release && !wantsEvents {
-            return nil
+        // IME-committed text (D13, K8, K9)
+        if event.textKind == .imeCommitted {
+            guard event.eventType != .release,
+                  let text = event.text, !text.isEmpty else {
+                return nil
+            }
+            if case .none = event.key,
+               includeAssociatedText,
+               let codepoints = textCodepoints(from: text), !codepoints.isEmpty {
+                return encodeCsiU(event: event,
+                                  overrideKeyCode: 0,
+                                  includeText: true,
+                                  includeAlternates: wantsAlternates,
+                                  includeEventType: wantsEvents,
+                                  includeLocks: includeLocks)
+            }
+            return [UInt8](text.utf8)
         }
-        if event.eventType == .release,
-           wantsEvents,
-           !wantsAllKeys,
-           case let .functional(key) = event.key,
-           key == .enter || key == .tab || key == .backspace {
+
+        if event.eventType == .release && !wantsEvents {
             return nil
         }
 
         // When composing, only plain modifier keys are reported and only in
-        // report-all-keys mode.
-        if event.composing {
+        // report-all-keys mode (D13).
+        if event.isComposing {
             guard case let .functional(key) = event.key,
                   wantsAllKeys,
                   isModifierFunctionalKey(key) else {
@@ -179,13 +105,31 @@ struct KittyKeyboardEncoder {
         }
 
         // During IME/dead-key commit flows, Enter may carry committed text while
-        // Backspace is used to edit preedit state.
+        // Backspace is used to edit preedit state (K9: never emit on release).
         if let text = event.text, !text.isEmpty,
            case let .functional(key) = event.key,
            key == .enter || key == .backspace,
            !containsControlScalars(text) {
-            if key == .backspace {
+            if key == .backspace || event.eventType == .release {
                 return nil
+            }
+            return [UInt8](text.utf8)
+        }
+
+        // Unmapped text-only events never emit bogus CSI 0 u without text codepoints (K8).
+        if case .none = event.key {
+            guard event.eventType != .release,
+                  let text = event.text, !text.isEmpty else {
+                return nil
+            }
+            if wantsAllKeys && includeAssociatedText,
+               let codepoints = textCodepoints(from: text), !codepoints.isEmpty {
+                return encodeCsiU(event: event,
+                                  overrideKeyCode: 0,
+                                  includeText: true,
+                                  includeAlternates: wantsAlternates,
+                                  includeEventType: wantsEvents,
+                                  includeLocks: includeLocks)
             }
             return [UInt8](text.utf8)
         }
@@ -215,36 +159,21 @@ struct KittyKeyboardEncoder {
                                   includeEventType: wantsEvents,
                                   includeLocks: true)
             case .none:
-                if !includeAssociatedText, let text = event.text, !text.isEmpty {
-                    return event.eventType != .release ? [UInt8](text.utf8) : nil
-                }
-                return encodeCsiU(event: event,
-                                  includeText: includeAssociatedText,
-                                  includeAlternates: wantsAlternates,
-                                  includeEventType: wantsEvents,
-                                  includeLocks: true)
+                return nil
             }
         }
 
-        if let text = event.text, !text.isEmpty {
-            switch event.key {
-            case .unicode, .none:
-                // In non-report-all mode we keep plain-text fast paths, but
-                // when alternates are requested for shifted/base-layout keys we
-                // must emit CSI-u to carry alternate metadata.
-                if wantsAlternates &&
-                    (event.modifiers.contains(.shift) || event.shiftedKey != nil || event.baseLayoutKey != nil) {
-                    break
-                }
-                let hasAltOrCtrl = event.modifiers.contains(.alt) || event.modifiers.contains(.ctrl)
-                if !wantsDisambiguate || !hasAltOrCtrl {
-                    if event.eventType != .release {
-                        return [UInt8](text.utf8)
-                    }
-                    return nil
-                }
-            case .functional:
-                break
+        // Alternate keys only enrich an escape sequence selected for other reasons.
+        if case .unicode = event.key,
+           let text = event.text, !text.isEmpty,
+           !modifiersPreventText(event.modifiers) {
+            return event.eventType == .release ? nil : [UInt8](text.utf8)
+        }
+
+        // Legacy xterm modifyOtherKeys levels 1 & 2 (D5, only when flags.isEmpty).
+        if isLegacyMode && modifyOtherKeys > 0 {
+            if let modified = encodeModifyOtherKeys(event: event) {
+                return modified
             }
         }
 
@@ -253,34 +182,34 @@ struct KittyKeyboardEncoder {
             disambiguate: wantsDisambiguate,
             includeEventType: wantsEvents,
             includeAlternates: wantsAlternates,
-            includeLocks: true
+            includeLocks: includeLocks
         )
     }
 
-    private func encodeNonText(event: KittyKeyEvent,
+    private func encodeNonText(event: TerminalKeyEvent,
                                disambiguate: Bool,
                                includeEventType: Bool,
                                includeAlternates: Bool,
                                includeLocks: Bool) -> [UInt8]? {
         switch event.key {
         case .none:
-            return encodeCsiU(event: event, includeText: false, includeAlternates: includeAlternates, includeEventType: includeEventType, includeLocks: includeLocks)
+            return nil
         case .unicode(let codepoint):
-            if !disambiguate {
-                if let legacy = legacyTextKeySequence(event: event) {
-                    return legacy
-                }
-                var updated = event
-                updated.text = nil
-                return encodeCsiU(event: updated,
-                                  includeText: false,
-                                  includeAlternates: includeAlternates,
-                                  includeEventType: includeEventType,
-                                  includeLocks: includeLocks)
+            // Kitty's legacy text combinations exclude Ctrl+Shift and extended modifiers.
+            // Keep the original xterm mappings when Kitty is inactive.
+            let requiresCsiU = !flags.isEmpty &&
+                (event.modifiers.contains([.ctrl, .shift]) || hasNonLegacyModifiers(event.modifiers))
+            if !disambiguate && !requiresCsiU {
+                return legacyTextKeySequence(event: event)
             }
             var updated = event
             updated.text = nil
-            return encodeCsiU(event: updated, overrideKeyCode: Int(codepoint), includeText: false, includeAlternates: includeAlternates, includeEventType: includeEventType, includeLocks: includeLocks)
+            return encodeCsiU(event: updated,
+                              overrideKeyCode: Int(codepoint),
+                              includeText: false,
+                              includeAlternates: includeAlternates,
+                              includeEventType: includeEventType,
+                              includeLocks: includeLocks)
         case .functional(let key):
             return encodeFunctionalKey(
                 key,
@@ -294,13 +223,17 @@ struct KittyKeyboardEncoder {
         }
     }
 
-    private func encodeFunctionalKey(_ key: KittyFunctionalKey,
-                                     event: KittyKeyEvent,
+    private func encodeFunctionalKey(_ key: TerminalFunctionalKey,
+                                     event: TerminalKeyEvent,
                                      disambiguate: Bool,
                                      includeText: Bool,
                                      includeEventType: Bool,
                                      includeAlternates: Bool,
                                      includeLocks: Bool) -> [UInt8]? {
+        if !disambiguate && flags.isEmpty && hasNonLegacyModifiers(event.modifiers) {
+            return nil
+        }
+
         let modifiers = modifiersValue(for: event.modifiers, includeLocks: includeLocks)
         let includeType = includeEventType && event.eventType != .press
         let wantsModifiersField = modifiers != 0 || includeType
@@ -312,7 +245,9 @@ struct KittyKeyboardEncoder {
             }
             return legacySpecialKeySequence(for: key, modifiers: event.modifiers, eventType: event.eventType)
         case .enter, .tab, .backspace:
-            if disambiguate && wantsModifiersField {
+            // Only the report-all path above may send releases for these three keys.
+            guard event.eventType != .release else { return nil }
+            if disambiguate && hasNonLockModifiers(event.modifiers) {
                 return encodeCsiU(event: event,
                                   overrideKeyCode: functionalUnicodeCodepoint(for: key),
                                   includeText: false,
@@ -323,6 +258,49 @@ struct KittyKeyboardEncoder {
             return legacySpecialKeySequence(for: key, modifiers: event.modifiers, eventType: event.eventType)
         default:
             break
+        }
+
+        if !disambiguate {
+            if let legacyKeypad = legacyKeypadSequence(for: key, modifiers: event.modifiers, eventType: event.eventType) {
+                return legacyKeypad
+            }
+            if isLegacyKeypadNumericKey(key) {
+                return nil
+            }
+            if let mappedNav = legacyKeypadNavigationTarget(for: key) {
+                return encodeFunctionalKey(mappedNav,
+                                           event: event,
+                                           disambiguate: false,
+                                           includeText: false,
+                                           includeEventType: includeEventType,
+                                           includeAlternates: includeAlternates,
+                                           includeLocks: includeLocks)
+            }
+            if key == .keypadBegin {
+                let letter = UInt8(ascii: "E")
+                if !wantsModifiersField {
+                    if applicationCursor {
+                        return [ControlCodes.ESC, 0x4f, letter]
+                    }
+                    return buildCsi(String(UnicodeScalar(letter)))
+                }
+                return buildCsiWithModifier(number: 1,
+                                            modifiers: modifiers,
+                                            eventType: includeType ? event.eventType : nil,
+                                            terminator: UnicodeScalar(letter),
+                                            omitDefaultNumber: true)
+            }
+            if key == .f3 {
+                let letter = UInt8(ascii: "R")
+                if !wantsModifiersField {
+                    return [ControlCodes.ESC, 0x4f, letter]
+                }
+                return buildCsiWithModifier(number: 1,
+                                            modifiers: modifiers,
+                                            eventType: includeType ? event.eventType : nil,
+                                            terminator: UnicodeScalar(letter),
+                                            omitDefaultNumber: true)
+            }
         }
 
         switch functionalEncoding(for: key) {
@@ -343,6 +321,9 @@ struct KittyKeyboardEncoder {
         case .csiTilde(let number):
             return buildCsiWithModifier(number: number, modifiers: modifiers, eventType: includeType ? event.eventType : nil, terminator: "~")
         case .csiU(let codepoint):
+            if !disambiguate {
+                return nil
+            }
             var updated = event
             if !includeText {
                 updated.text = nil
@@ -358,7 +339,7 @@ struct KittyKeyboardEncoder {
         }
     }
 
-    private func encodeCsiU(event: KittyKeyEvent,
+    private func encodeCsiU(event: TerminalKeyEvent,
                             overrideKeyCode: Int? = nil,
                             includeText: Bool,
                             includeAlternates: Bool,
@@ -477,8 +458,72 @@ struct KittyKeyboardEncoder {
         return filtered.rawValue
     }
 
-    private func legacyTextKeySequence(event: KittyKeyEvent) -> [UInt8]? {
-        if event.eventType != .press {
+    private func encodeModifyOtherKeys(event: TerminalKeyEvent) -> [UInt8]? {
+        guard event.eventType != .release,
+              !hasNonLegacyModifiers(event.modifiers) else {
+            return nil
+        }
+
+        let hasShift = event.modifiers.contains(.shift)
+        let hasAlt = event.modifiers.contains(.alt)
+        let hasCtrl = event.modifiers.contains(.ctrl)
+        let modParam = 1 + (hasShift ? 1 : 0) + (hasAlt ? 2 : 0) + (hasCtrl ? 4 : 0)
+        guard modParam > 1 else {
+            return nil
+        }
+
+        switch event.key {
+        case .functional(.tab):
+            if modifyOtherKeys >= 2 || (modifyOtherKeys == 1 && (hasCtrl || hasAlt)) {
+                return buildCsi("27;\(modParam);9~")
+            }
+            return nil
+        case .functional(.enter), .functional(.keypadEnter):
+            return buildCsi("27;\(modParam);13~")
+        case .functional(.escape):
+            if modifyOtherKeys >= 2 || hasShift || hasCtrl {
+                return buildCsi("27;\(modParam);27~")
+            }
+            return nil
+        case .functional(.backspace):
+            if modifyOtherKeys >= 2 || (hasShift && (hasCtrl || hasAlt)) {
+                return buildCsi("27;\(modParam);127~")
+            }
+            return nil
+        case .unicode(let codepoint):
+            if modifyOtherKeys >= 2 && (hasCtrl || hasAlt) && hasShift,
+               let printable = modifyOtherKeysPrintableCodepoint(for: event, codepoint: codepoint, hasShift: hasShift) {
+                return buildCsi("27;\(modParam);\(printable)~")
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    private func modifyOtherKeysPrintableCodepoint(for event: TerminalKeyEvent,
+                                                   codepoint: UInt32,
+                                                   hasShift: Bool) -> UInt32? {
+        if hasShift, let shifted = event.shiftedKey, (0x20...0x7E).contains(shifted.value) {
+            return shifted.value
+        }
+        if (0x20...0x7E).contains(codepoint) {
+            if hasShift, (0x61...0x7A).contains(codepoint) {
+                return codepoint - 0x20
+            }
+            return codepoint
+        }
+        if let base = event.baseLayoutKey, (0x20...0x7E).contains(base.value) {
+            if hasShift, (0x61...0x7A).contains(base.value) {
+                return base.value - 0x20
+            }
+            return base.value
+        }
+        return nil
+    }
+
+    private func legacyTextKeySequence(event: TerminalKeyEvent) -> [UInt8]? {
+        if event.eventType == .release {
             return nil
         }
         guard case let .unicode(codepoint) = event.key,
@@ -492,17 +537,24 @@ struct KittyKeyboardEncoder {
         if !modifiers.subtracting(legacyMask).isEmpty {
             return nil
         }
-        if modifiers.contains(.ctrl) && modifiers.contains(.shift) {
-            return nil
-        }
 
         var output: [UInt8] = []
         if modifiers.contains(.alt) {
             output.append(ControlCodes.ESC)
         }
 
-        if modifiers.contains(.ctrl),
-           let mapped = legacyControlMapping(for: scalar) {
+        if modifiers.contains(.ctrl) {
+            let mapped: UInt8?
+            if modifiers.contains(.shift),
+               let shifted = event.shiftedKey,
+               let shiftedMapped = legacyControlMapping(for: shifted) {
+                mapped = shiftedMapped
+            } else {
+                mapped = legacyControlMapping(for: scalar)
+            }
+            guard let mapped else {
+                return nil
+            }
             output.append(mapped)
             return output
         }
@@ -512,95 +564,68 @@ struct KittyKeyboardEncoder {
             return output
         }
 
-        let outputScalar: UnicodeScalar?
+        let outputScalar: UnicodeScalar
         if modifiers.contains(.shift) {
-            outputScalar = event.shiftedKey ?? event.text?.unicodeScalars.first ?? scalar
+            outputScalar = event.shiftedKey ?? scalar
         } else {
             outputScalar = scalar
         }
 
-        if let outputScalar {
-            output.append(contentsOf: String(outputScalar).utf8)
-        }
+        output.append(contentsOf: String(outputScalar).utf8)
         return output
     }
 
     private func legacyControlMapping(for scalar: UnicodeScalar) -> UInt8? {
-        let mapping: [UnicodeScalar: UInt8] = [
-            " ": 0,
-            "/": 31,
-            "0": 48,
-            "1": 49,
-            "2": 0,
-            "3": 27,
-            "4": 28,
-            "5": 29,
-            "6": 30,
-            "7": 31,
-            "8": 127,
-            "9": 57,
-            "?": 127,
-            "@": 0,
-            "[": 27,
-            "\\": 28,
-            "]": 29,
-            "^": 30,
-            "_": 31,
-            "a": 1,
-            "b": 2,
-            "c": 3,
-            "d": 4,
-            "e": 5,
-            "f": 6,
-            "g": 7,
-            "h": 8,
-            "i": 9,
-            "j": 10,
-            "k": 11,
-            "l": 12,
-            "m": 13,
-            "n": 14,
-            "o": 15,
-            "p": 16,
-            "q": 17,
-            "r": 18,
-            "s": 19,
-            "t": 20,
-            "u": 21,
-            "v": 22,
-            "w": 23,
-            "x": 24,
-            "y": 25,
-            "z": 26,
-            "~": 30
-        ]
-        if let lowerScalar = String(scalar).lowercased().unicodeScalars.first,
-           let mapped = mapping[lowerScalar] {
-            return mapped
+        if scalar.value >= 0x41 && scalar.value <= 0x5A {
+            return UInt8(scalar.value - 0x40)
         }
-        return mapping[scalar]
+        if scalar.value >= 0x61 && scalar.value <= 0x7A {
+            return UInt8(scalar.value - 0x60)
+        }
+        switch scalar {
+        case " ", "@", "2":
+            return ControlCodes.NUL
+        case "[", "3":
+            return ControlCodes.ESC
+        case "\\", "4":
+            return 0x1C
+        case "]", "5":
+            return 0x1D
+        case "^", "6", "~":
+            return 0x1E
+        case "_", "/", "7":
+            return 0x1F
+        case "?", "8":
+            return ControlCodes.DEL
+        default:
+            // Ctrl preserves unmapped ASCII, including the digits 0, 1 and 9.
+            return scalar.isASCII ? UInt8(scalar.value) : nil
+        }
     }
 
-    private func legacySpecialKeySequence(for key: KittyFunctionalKey,
+    private func legacySpecialKeySequence(for key: TerminalFunctionalKey,
                                           modifiers: KittyKeyboardModifiers,
                                           eventType: KittyKeyboardEventType) -> [UInt8]? {
-        if eventType != .press {
+        if eventType == .release || hasNonLegacyModifiers(modifiers) {
             return nil
         }
         let sequence: [UInt8]
         switch key {
         case .enter:
-            sequence = [ControlCodes.CR]
+            sequence = EscapeSequences.cmdRet
         case .escape:
-            sequence = [ControlCodes.ESC]
+            sequence = EscapeSequences.cmdEsc
         case .backspace:
-            let base: UInt8 = modifiers.contains(.ctrl) ? ControlCodes.BS : (backspaceSendsControlH ? ControlCodes.BS : ControlCodes.DEL)
-            sequence = [base]
+            if modifiers.contains(.ctrl) != backspaceSendsControlH {
+                sequence = [ControlCodes.BS]
+            } else {
+                sequence = EscapeSequences.cmdDel
+            }
         case .tab:
             if modifiers.contains(.shift) {
-                sequence = [ControlCodes.ESC, 0x5b, 0x5a]
+                sequence = EscapeSequences.cmdBackTab
             } else {
-                sequence = [ControlCodes.HT]
+                sequence = EscapeSequences.cmdTab
             }
         default:
             return nil
@@ -609,6 +634,85 @@ struct KittyKeyboardEncoder {
             return [ControlCodes.ESC] + sequence
         }
         return sequence
+    }
+
+    private func isLegacyKeypadNumericKey(_ key: TerminalFunctionalKey) -> Bool {
+        switch key {
+        case .keypad0, .keypad1, .keypad2, .keypad3, .keypad4,
+             .keypad5, .keypad6, .keypad7, .keypad8, .keypad9,
+             .keypadDecimal, .keypadDivide, .keypadMultiply, .keypadSubtract,
+             .keypadAdd, .keypadEnter, .keypadEqual, .keypadSeparator:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func legacyKeypadSequence(for key: TerminalFunctionalKey,
+                                      modifiers: KittyKeyboardModifiers,
+                                      eventType: KittyKeyboardEventType) -> [UInt8]? {
+        guard isLegacyKeypadNumericKey(key) else {
+            return nil
+        }
+        if eventType == .release || hasNonLegacyModifiers(modifiers) {
+            return nil
+        }
+        let ss3Byte: UInt8
+        let numericByte: UInt8
+        switch key {
+        case .keypad0: ss3Byte = UInt8(ascii: "p"); numericByte = UInt8(ascii: "0")
+        case .keypad1: ss3Byte = UInt8(ascii: "q"); numericByte = UInt8(ascii: "1")
+        case .keypad2: ss3Byte = UInt8(ascii: "r"); numericByte = UInt8(ascii: "2")
+        case .keypad3: ss3Byte = UInt8(ascii: "s"); numericByte = UInt8(ascii: "3")
+        case .keypad4: ss3Byte = UInt8(ascii: "t"); numericByte = UInt8(ascii: "4")
+        case .keypad5: ss3Byte = UInt8(ascii: "u"); numericByte = UInt8(ascii: "5")
+        case .keypad6: ss3Byte = UInt8(ascii: "v"); numericByte = UInt8(ascii: "6")
+        case .keypad7: ss3Byte = UInt8(ascii: "w"); numericByte = UInt8(ascii: "7")
+        case .keypad8: ss3Byte = UInt8(ascii: "x"); numericByte = UInt8(ascii: "8")
+        case .keypad9: ss3Byte = UInt8(ascii: "y"); numericByte = UInt8(ascii: "9")
+        case .keypadEnter: ss3Byte = UInt8(ascii: "M"); numericByte = ControlCodes.CR
+        case .keypadDecimal: ss3Byte = UInt8(ascii: "n"); numericByte = UInt8(ascii: ".")
+        case .keypadDivide: ss3Byte = UInt8(ascii: "o"); numericByte = UInt8(ascii: "/")
+        case .keypadMultiply: ss3Byte = UInt8(ascii: "j"); numericByte = UInt8(ascii: "*")
+        case .keypadSubtract: ss3Byte = UInt8(ascii: "m"); numericByte = UInt8(ascii: "-")
+        case .keypadAdd: ss3Byte = UInt8(ascii: "k"); numericByte = UInt8(ascii: "+")
+        case .keypadSeparator: ss3Byte = UInt8(ascii: "l"); numericByte = UInt8(ascii: ",")
+        case .keypadEqual: ss3Byte = UInt8(ascii: "X"); numericByte = UInt8(ascii: "=")
+        default:
+            return nil
+        }
+
+        if applicationKeypad {
+            return [ControlCodes.ESC, 0x4f, ss3Byte]
+        }
+        if modifiers.contains(.alt) {
+            return [ControlCodes.ESC, numericByte]
+        }
+        return [numericByte]
+    }
+
+    private func legacyKeypadNavigationTarget(for key: TerminalFunctionalKey) -> TerminalFunctionalKey? {
+        switch key {
+        case .keypadLeft: return .left
+        case .keypadRight: return .right
+        case .keypadUp: return .up
+        case .keypadDown: return .down
+        case .keypadHome: return .home
+        case .keypadEnd: return .end
+        case .keypadPageUp: return .pageUp
+        case .keypadPageDown: return .pageDown
+        case .keypadInsert: return .insert
+        case .keypadDelete: return .delete
+        default: return nil
+        }
+    }
+
+    private func hasNonLockModifiers(_ modifiers: KittyKeyboardModifiers) -> Bool {
+        !modifiers.subtracting([.capsLock, .numLock]).isEmpty
+    }
+
+    private func hasNonLegacyModifiers(_ modifiers: KittyKeyboardModifiers) -> Bool {
+        !modifiers.subtracting([.shift, .alt, .ctrl, .capsLock, .numLock]).isEmpty
     }
 
     private func usesSs3InLegacy(key: KittyFunctionalKey) -> Bool {
