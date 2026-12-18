@@ -237,7 +237,7 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
         XCTAssertEqual(calls.filter { $0 == .detach }.count, 1)
         let forbiddenCalls = calls.filter { call in
             switch call {
-            case .write, .writeImmediately, .resize, .close: return true
+            case .write, .writeImmediately, .claimControl, .resize, .close: return true
             case .start, .reconnectNow, .detach: return false
             }
         }

@@ -419,7 +419,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
             _ = try await nextAirTTYTestEvent(await client.events.session("s-race"), "SSE reconnecting observed") {
                 $0?.state.phase == .reconnecting
             }
-            await attachment.write(Data("q".utf8))
+            await attachment.write(Data("q".utf8), token: attachment.testToken(1))
             try await twoContendersBlocked.wait("SSE + input blocked behind reserved 16th slot", timeout: .seconds(5))
             XCTAssertEqual(attachment.l2BufferMetrics().bufferedEvents, 15)
             XCTAssertEqual(attachment.l2BufferMetrics().activeReservations, 1)

@@ -291,12 +291,12 @@ public final class TerminalSessionCore: Identifiable {
         Task.detached(priority: .userInitiated) { await transport.reconnectNow() }
     }
 
-    private var isAwaitingPreStartRestore: Bool {
-        !hasStarted || !scope.isLive
+    private var canQueueInput: Bool {
+        scope.isLive && (hasStarted || (openingIntent == .new && !hasInitialRestoreCheckpoint))
     }
 
     public func saveCheckpoint() async {
-        guard !isForgotten, !isRestoring, !isAwaitingPreStartRestore,
+        guard !isForgotten, !isRestoring, hasStarted, scope.isLive,
               !state.isHistoryOnly, restorationMode != .historyOnly else { return }
         await driver.saveCheckpointNow()
     }
@@ -304,7 +304,7 @@ public final class TerminalSessionCore: Identifiable {
     // MARK: - Inputs & Resize
 
     public func send(_ input: TerminalInput) {
-        guard !isDetaching, !isEnded, !isRestoring, !isAwaitingPreStartRestore,
+        guard !isDetaching, !isEnded, !isRestoring, canQueueInput,
               !state.isHistoryOnly, restorationMode != .historyOnly else { return }
         let data: Data
         switch input {
@@ -319,7 +319,7 @@ public final class TerminalSessionCore: Identifiable {
     }
 
     public func paste(_ text: String) {
-        guard !text.isEmpty, !isDetaching, !isEnded, !isRestoring, !isAwaitingPreStartRestore,
+        guard !text.isEmpty, !isDetaching, !isEnded, !isRestoring, canQueueInput,
               !state.isHistoryOnly, restorationMode != .historyOnly else { return }
         driver.enqueuePaste(text)
     }
@@ -337,24 +337,30 @@ public final class TerminalSessionCore: Identifiable {
         if state.scroll != next { state.scroll = next }
     }
 
-    public func select(_ request: TerminalSelectionRequest) {
-        guard canRead else { return }
+    @discardableResult
+    public func select(_ request: TerminalAnchoredSelectionRequest) -> TerminalAnchoredSelectionOutcome {
         selectionGeneration &+= 1
-        let generation = selectionGeneration
+        guard canRead else { return .rejectedBufferChanged }
+        return stateGuard.applyAnchoredSelection(request)
+    }
+
+    public func select(_ request: TerminalSelectionRequest) {
+        selectionGeneration &+= 1
+        guard canRead else { return }
         switch request {
         case .clear: stateGuard.setSelection(nil)
         case .range(let range): stateGuard.setSelection(range)
         case .all: stateGuard.setSelection(TerminalSelectionRange(startRow: 0, startCol: 0, endRow: Int.max, endCol: Int.max))
-        case .word(let row, let col): scheduleSelectionCompute(kind: .word(row: row, col: col), generation: generation)
-        case .line(let row): scheduleSelectionCompute(kind: .line(row: row), generation: generation)
+        case .word(let row, let col): scheduleSelectionCompute(kind: .word(row: row, col: col), generation: selectionGeneration)
+        case .line(let row): scheduleSelectionCompute(kind: .line(row: row), generation: selectionGeneration)
         }
     }
 
     private func scheduleSelectionCompute(kind: TerminalSessionSelectionComputeKind, generation: UInt64) {
         driver.computeSelection(kind: kind) { [weak self] computed in
             DispatchQueue.main.async {
-                guard let self, self.canRead, self.selectionGeneration == generation else { return }
-                self.stateGuard.setSelection(computed)
+                guard let self, let computed, self.canRead, self.selectionGeneration == generation else { return }
+                self.stateGuard.applyAnchoredSelection(computed)
             }
         }
     }

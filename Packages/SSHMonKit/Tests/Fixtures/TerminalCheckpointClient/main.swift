@@ -223,10 +223,9 @@ private final class GatingRecordingTransport: TerminalPTYTransport {
     }
 
     func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { return await inner.start(intent, permit: permit) }
-    func write(_ data: Data) async { await inner.write(data) }
-    func writeImmediately(_ data: Data, forSessionID sessionID: String) async throws -> Bool {
-        try await inner.writeImmediately(data, forSessionID: sessionID)
-    }
+    func write(_ data: Data, token: TerminalWriteToken) async { await inner.write(data, token: token) }
+    func claimControl(forSessionID id: String, expectedGeneration gen: UInt64, size: TerminalSize) async throws -> Bool { try await inner.claimControl(forSessionID: id, expectedGeneration: gen, size: size) }
+    func writeImmediately(_ data: Data, forSessionID id: String, token: TerminalWriteToken) async throws -> Bool { try await inner.writeImmediately(data, forSessionID: id, token: token) }
     func resize(_ size: TerminalSize) async { await inner.resize(size) }
     func reconnectNow() async { await inner.reconnectNow() }
     func detach() async { await inner.detach() }

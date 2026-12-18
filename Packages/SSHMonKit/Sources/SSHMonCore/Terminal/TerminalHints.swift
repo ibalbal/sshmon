@@ -15,14 +15,9 @@ public struct ApprovalHint: TerminalSessionPlugin {
     public init() {}
 
     private static func matches(_ screen: any TerminalScreenReader) -> [Match<TerminalApprovalHint>] {
-        let snapshot = ActivityDetector.snapshot(screen)
-        guard case .aiWaitingApproval = TerminalScreenActivityProbe.analyze(snapshot)?.activity
-        else { return [] }
-        return TerminalScreenActivityProbe.detectApprovalMatches(in: snapshot.bottomLines).map { cue in
-            let cueField = hintFields(cue.text).first {
-                !TerminalScreenActivityProbe.detectApprovalMatches(in: [$0]).isEmpty
-            } ?? cue.text
-            return Match(text: cueField, value: TerminalApprovalHint(summary: cue.summary))
+        let lines = screen.visibleLines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return TerminalScreenActivityProbe.detectApprovalMatches(in: lines).map { cue in
+            Match(text: cue.text, value: TerminalApprovalHint(summary: cue.summary))
         }
     }
 
@@ -33,7 +28,9 @@ public struct ApprovalHint: TerminalSessionPlugin {
     public mutating func handle(
         _ signal: TerminalSignal, screen: any TerminalScreenReader, now: ContinuousClock.Instant
     ) -> TerminalApprovalHint?? {
-        probe.update(signal) { Self.matches(screen) }
+        probe.update(signal, canPresent: {
+            TerminalScreenActivityProbe.analyze(ActivityDetector.snapshot(screen))?.activity.isWaitingApproval == true
+        }) { Self.matches(screen) }
     }
 }
 
@@ -79,12 +76,11 @@ public struct QuotaHint: TerminalSessionPlugin {
     }
 }
 
-// Rows may also contain an unrelated status column after a run of padding cells.
-// Keep the original display text, but fingerprint only the field containing the cue.
-private func hintFields(_ text: String) -> [String] {
-    text.components(separatedBy: "   ")
+// A padding run is one separator regardless of width. Keep empty fields so
+// a status in the next column retains its index when the menu column is blank.
+func hintFields(_ text: String) -> [String] {
+    text.split(separator: /[ ]{3,}/, omittingEmptySubsequences: false)
         .map { $0.trimmingCharacters(in: TerminalScreenActivityProbe.boxAndSpaceChars) }
-        .filter { !$0.isEmpty }
 }
 
 // The generic value type separates approval and quota identities. Keep only the
@@ -94,8 +90,7 @@ private struct Match<Value: Sendable>: Sendable {
     let value: Value
 
     init(text: String, value: Value) {
-        let field = hintFields(text).first ?? text
-        self.fingerprint = field.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        self.fingerprint = text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
         self.value = value
     }
 }
@@ -103,7 +98,8 @@ private struct Match<Value: Sendable>: Sendable {
 private struct HintProbe<Value: Sendable>: Sendable {
     enum Preference: Sendable { case first, last }
     private let preference: Preference
-    private var visible: Set<String> = []
+    private var baseline: Set<String> = []
+    private var published: Set<String> = []
     private var presented: String?
     private var gate = TerminalProbeGate()
 
@@ -112,27 +108,38 @@ private struct HintProbe<Value: Sendable>: Sendable {
     }
 
     mutating func captureBaseline(_ matches: [Match<Value>]) {
-        visible = Set(matches.map(\.fingerprint))
+        baseline = Set(matches.map(\.fingerprint))
+        published.removeAll()
         presented = nil
     }
 
-    mutating func update(_ signal: TerminalSignal, read: () -> [Match<Value>]) -> Value?? {
+    mutating func update(
+        _ signal: TerminalSignal, canPresent: () -> Bool = { true }, read: () -> [Match<Value>]
+    ) -> Value?? {
         gate.observe(signal)
         switch signal {
         case .link(.attached(resumed: false)), .link(.shellReplaced), .link(.ended):
-            visible.removeAll()
+            baseline.removeAll()
+            published.removeAll()
         case .link(.daemonRestarting), .link(.reconnecting):
             // Retain the visible set across an interrupted attachment.
             break
         case .probeTick where gate.canRead:
             let matches = read()
-            let fresh = preference == .first
-                ? matches.first { !visible.contains($0.fingerprint) }
-                : matches.last { !visible.contains($0.fingerprint) }
-            visible = Set(matches.map(\.fingerprint))
-            if let fresh {
-                presented = fresh.fingerprint
-                return .some(fresh.value)
+            let visible = Set(matches.map(\.fingerprint))
+            baseline.formIntersection(visible)
+            published.formIntersection(visible)
+            let fresh = visible.subtracting(baseline).subtracting(published)
+            if fresh.isEmpty && presented == nil { return nil }
+            guard canPresent() else { break }
+            let choice = preference == .first
+                ? matches.first { fresh.contains($0.fingerprint) }
+                : matches.last { fresh.contains($0.fingerprint) }
+            if let choice {
+                // One presentation covers the whole matching widget (e.g. header + menu).
+                published.formUnion(fresh)
+                presented = choice.fingerprint
+                return .some(choice.value)
             }
             if let presented, visible.contains(presented) { return nil }
         default:

@@ -64,16 +64,16 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
 
             // Part 1: Initial open (empty old pending) — header enqueued in L2, NOT YET consumed.
             try await initialHeaderEnqueued.wait("initial header enqueued in L2", timeout: .seconds(5))
-            let imm1 = try await attachment.writeImmediately(Data("no-1".utf8), forSessionID: "s-e1")
+            let imm1 = try await attachment.writeImmediately(Data("no-1".utf8), forSessionID: "s-e1", token: attachment.testToken(1))
             XCTAssertFalse(imm1, "writeImmediately must return false before .attached + .controlChanged consumed")
-            await attachment.write(Data("init-staged".utf8))
+            await attachment.write(Data("init-staged".utf8), token: attachment.testToken(1))
             try await stagedInitial.wait("initial write entered handoff barrier", timeout: .seconds(5))
             XCTAssertEqual(dataWrites.value, 0, "Zero bytes on wire before L2 consumes .attached & .controlChanged")
 
             // Consume ONLY .attached -> STILL unreleased!
             _ = try await puller.next("attached 1")
             XCTAssertEqual(dataWrites.value, 0, "Zero bytes on wire before initial .controlChanged is consumed")
-            let imm1AfterAttach = try await attachment.writeImmediately(Data("no-1b".utf8), forSessionID: "s-e1")
+            let imm1AfterAttach = try await attachment.writeImmediately(Data("no-1b".utf8), forSessionID: "s-e1", token: attachment.testToken(1))
             XCTAssertFalse(imm1AfterAttach, "Still unreleased before initial .controlChanged is consumed")
 
             // Consume .controlChanged -> handoff releases and flushes "init-staged"!
@@ -93,9 +93,9 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
             try await reconnectHeaderEnqueued.wait("handle #2 header enqueued in L2", timeout: .seconds(5))
 
             let writesBeforeHandle2 = dataWrites.value
-            let imm2 = try await attachment.writeImmediately(Data("no-2".utf8), forSessionID: "s-e2")
+            let imm2 = try await attachment.writeImmediately(Data("no-2".utf8), forSessionID: "s-e2", token: attachment.testToken(1))
             XCTAssertFalse(imm2, "Handle #2 with empty old pending must still block writeImmediately")
-            await attachment.write(Data("reconn-staged".utf8))
+            await attachment.write(Data("reconn-staged".utf8), token: attachment.testToken(1))
             try await stagedReconnect.wait("reconnect write entered handoff barrier", timeout: .seconds(5))
             XCTAssertEqual(dataWrites.value, writesBeforeHandle2, "Zero handle #2 wire writes before consume")
 
@@ -167,7 +167,7 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
 
             _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1")
             try await l2At15.wait("L2 has 14 outputs + daemonRestarting", timeout: .seconds(5))
-            await attachment.write(Data("old-g1".utf8))
+            await attachment.write(Data("old-g1".utf8), token: attachment.testToken(1))
             try await l2FullAt16.wait("L2 full 16/16 with queued(6)", timeout: .seconds(5))
 
             // Reconnect opens handle #2 (gen 2): adopt() discards "old-g1" on handle #1 -> handle #1's inputForwarder
@@ -179,7 +179,7 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
             try await oldForwarderParkedInOpening.wait("old inputForwarder parked on full L2 while attach() is in .opening", timeout: .seconds(5))
 
             // Issue concurrent write DURING `.opening` (after old input was discarded on gen mismatch!).
-            let writeTask = Task { await attachment.write(Data("during-opening".utf8)) }
+            let writeTask = Task { await attachment.write(Data("during-opening".utf8), token: attachment.testToken(2)) }
             defer { writeTask.cancel() }
             try await enteredHandoffDuringOpening.wait("concurrent write during .opening entered handle #2 barrier", timeout: .seconds(5))
             try await withAirTTYTestDeadline("opening write task finished", unblock: { writeTask.cancel(); pty2.close() }) {
@@ -215,7 +215,7 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
             let epoch1 = "c3-q44-1"; let epoch2 = "c3-q44-2"
             await server.enqueue(scriptEvents, .stream(epoch: epoch1, try AttachmentWireFixture.sseSnapshot(epoch: epoch1)))
             await server.enqueue(scriptTicket, try AttachmentWireFixture.ticketReply(sessionID: "s-q1", ticket: "tq1"))
-            let head1 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-gone", resumed: false, replayFrom: 0, replayUntil: 0)
+            let head1 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-gone", shellGeneration: 1)
                 + AttachmentWireFixture.routeFrame()
             await server.enqueue("GET /v1/conn/stream/pty?ticket=tq1", .upgrade(head1, steps: [.sendEOF]))
 
@@ -251,9 +251,22 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("att 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("end 1")
+            let admission = TerminalSessionInputAdmission()
+            guard let first = try await puller.next("att 1"), let control = try await puller.next("ctrl 1") else {
+                return XCTFail("missing initial attachment")
+            }
+            admission.observe(first)
+            admission.observe(control)
+            _ = try await puller.next("end 1")
+            let blocked = ConnectionScriptGate()
+            defer { blocked.release() }
+            let admitted = try XCTUnwrap(admission.admit(Data("late".utf8)))
+            let queued = Task {
+                try await blocked.wait("first write blocked")
+                try await admitted.submit(to: attachment)
+            }
             try await puller.expect(.daemonRestarting, "daemonRestarting")
-            await attachment.write(Data("old!".utf8))
+            await attachment.write(Data("old!".utf8), token: attachment.testToken(1))
             try await puller.expect(.input(.queued(totalBytes: 4)), "queued old!")
 
             let sse1 = try await server.request(scriptEvents, index: 0, timeout: .seconds(5))
@@ -261,9 +274,9 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
             try await q44HeaderEnqueued.wait("Q44 recreated header enqueued in L2", timeout: .seconds(5))
 
             // Handle #2 is a Q44 recreated session -> MUST STILL BE UNRELEASED before .attached + .controlChanged consumed!
-            let imm = try await attachment.writeImmediately(Data("no-q44".utf8), forSessionID: "s-q2")
+            let imm = try await attachment.writeImmediately(Data("no-q44".utf8), forSessionID: "s-q2", token: attachment.testToken(1))
             XCTAssertFalse(imm, "Q44 recreated handle must block writeImmediately before consume")
-            await attachment.write(Data("q44-new".utf8))
+            await attachment.write(Data("q44-new".utf8), token: attachment.testToken(1))
             try await stagedQ44.wait("write entered Q44 handoff barrier", timeout: .seconds(5))
             XCTAssertEqual(dataWrites.value, 0, "Zero wire writes before Q44 .attached + .controlChanged consumed")
 
@@ -281,6 +294,13 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
             let pty2 = try await server.request("GET /v1/conn/stream/pty?ticket=tq2", timeout: .seconds(5))
             let f = try await pty2.readFrame(timeout: .seconds(5))
             XCTAssertEqual(f.0, AirTTYPTYFrame.data); XCTAssertEqual(f.1, Data("q44-new".utf8))
+            blocked.release()
+            try await queued.value
+            XCTAssertEqual(dataWrites.value, 1, "late input reached recreated PTY")
+            try await puller.expect(.input(.discarded(bytes: 4)), "late generation from replaced handle")
+            let oldReply = try await attachment.writeImmediately(Data([42]), forSessionID: "s-q1", token: attachment.testToken(1))
+            XCTAssertFalse(oldReply)
+            try await puller.expect(.input(.discarded(bytes: 1)), "foreign handle even with same generation")
             try await pty2.write(try AttachmentWireFixture.exitControlFrame(0))
             try await puller.expect(.ended(exitCode: 0, error: nil), "ended")
         }
@@ -333,7 +353,7 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
 
             _ = try await puller.next("att 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("end 1")
             try await puller.expect(.daemonRestarting, "daemonRestarting")
-            await attachment.write(Data("old!".utf8))
+            await attachment.write(Data("old!".utf8), token: attachment.testToken(1))
             try await puller.expect(.input(.queued(totalBytes: 4)), "queued old!")
 
             let promoted = ConnectionScriptGate()
@@ -352,9 +372,9 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
 
             // Handle #2 is now controller (canWrite == true), old input was discarded, yet .attached + initial .controlChanged
             // are STILL unconsumed -> handoff barrier MUST STILL BLOCK!
-            let imm = try await attachment.writeImmediately(Data("no-u".utf8), forSessionID: "s-u2")
+            let imm = try await attachment.writeImmediately(Data("no-u".utf8), forSessionID: "s-u2", token: attachment.testToken(1))
             XCTAssertFalse(imm, "writeImmediately must return false before initial .controlChanged consumed")
-            await attachment.write(Data("after-promo".utf8))
+            await attachment.write(Data("after-promo".utf8), token: attachment.testToken(1))
             try await stagedAfterPromote.wait("write staged behind barrier after promotion", timeout: .seconds(5))
             XCTAssertEqual(dataWrites.value, 0, "Zero wire writes before .attached + initial .controlChanged consumed")
 
@@ -425,20 +445,20 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
                     case .attached(let info):
                         sawAttached = true
                         // Consumer calls write() & writeImmediately() BEFORE .controlChanged is consumed!
-                        await attachment.write(Data("on-attached".utf8))
-                        let imm = try await attachment.writeImmediately(Data("imm-early".utf8), forSessionID: info.sessionID)
+                        await attachment.write(Data("on-attached".utf8), token: attachment.testToken(1))
+                        let imm = try await attachment.writeImmediately(Data("imm-early".utf8), forSessionID: info.sessionID, token: attachment.testToken(info.shellGeneration))
                         XCTAssertFalse(imm, "writeImmediately must return false while .controlChanged unconsumed")
                         XCTAssertEqual(wireWrites.value, 0, "Staged write on .attached must not hit wire yet")
                     case .controlChanged:
                         sawControl = true
                         // Consumer calls write() & writeImmediately() synchronously inside .controlChanged!
-                        await attachment.write(Data("on-control".utf8))
-                        let imm = try await attachment.writeImmediately(Data("on-control-imm".utf8), forSessionID: "s-re")
+                        await attachment.write(Data("on-control".utf8), token: attachment.testToken(1))
+                        let imm = try await attachment.writeImmediately(Data("on-control-imm".utf8), forSessionID: "s-re", token: attachment.testToken(1))
                         XCTAssertTrue(imm, "writeImmediately must succeed immediately after .controlChanged is dequeued")
                     case .shellReplaced(let gen):
                         sawReplaced = (gen == 2)
                         // Consumer calls write() synchronously inside .shellReplaced -> must NEVER deadlock!
-                        await attachment.write(Data("on-replace".utf8))
+                        await attachment.write(Data("on-replace".utf8), token: attachment.testToken(2))
                     case .ended(let code, let err):
                         XCTAssertEqual(code, 0); XCTAssertNil(err)
                         sawEnded = true

@@ -4,6 +4,7 @@ import os
 /// Snapshot of the five attachment/generation/revocation epochs stamped onto every user write
 /// and automatic terminal reply at admission time (B1, Structural #4).
 struct WriteAdmissionStamp: Sendable, Equatable {
+    let handleID: String?
     let attachEpoch: UInt64
     let sessionID: String?
     let writableGeneration: UInt64?
@@ -39,6 +40,7 @@ struct WriteAdmissionSnapshot: Sendable, Equatable {
 final class TerminalSessionInputGate: Sendable {
     private struct State: Sendable {
         var delivered = WriteAdmissionStamp(
+            handleID: nil,
             attachEpoch: 0,
             sessionID: nil,
             writableGeneration: nil,
@@ -46,6 +48,7 @@ final class TerminalSessionInputGate: Sendable {
             revocationEpoch: 0
         )
         var parsed = WriteAdmissionStamp(
+            handleID: nil,
             attachEpoch: 0,
             sessionID: nil,
             writableGeneration: nil,
@@ -106,6 +109,12 @@ final class TerminalSessionInputGate: Sendable {
         }
     }
 
+    func token(for stamp: WriteAdmissionStamp) -> TerminalWriteToken {
+        TerminalWriteToken(handleID: stamp.handleID, generation: stamp.writableGeneration) {
+            self.isValid(stamp)
+        }
+    }
+
     func isValid(_ stamp: WriteAdmissionStamp) -> Bool {
         scope?.isLive != false && lock.withLock { state in
             state.isWriteOpen && state.delivered == stamp
@@ -120,6 +129,7 @@ final class TerminalSessionInputGate: Sendable {
             switch event {
             case .attached(let info):
                 state.delivered = WriteAdmissionStamp(
+                    handleID: info.writeHandleID,
                     attachEpoch: state.delivered.attachEpoch &+ 1,
                     sessionID: info.sessionID,
                     writableGeneration: info.shellGeneration,
@@ -129,6 +139,7 @@ final class TerminalSessionInputGate: Sendable {
                 return true
             case .shellReplaced(let generation):
                 state.delivered = WriteAdmissionStamp(
+                    handleID: state.delivered.handleID,
                     attachEpoch: state.delivered.attachEpoch,
                     sessionID: state.delivered.sessionID,
                     writableGeneration: generation,
@@ -139,6 +150,7 @@ final class TerminalSessionInputGate: Sendable {
             case .controlChanged(let control):
                 guard !control.canWrite else { return false }
                 state.delivered = WriteAdmissionStamp(
+                    handleID: state.delivered.handleID,
                     attachEpoch: state.delivered.attachEpoch,
                     sessionID: state.delivered.sessionID,
                     writableGeneration: state.delivered.writableGeneration,
@@ -149,6 +161,7 @@ final class TerminalSessionInputGate: Sendable {
             case .daemonRestarting:
                 guard state.delivered.sessionID != nil else { return false }
                 state.delivered = WriteAdmissionStamp(
+                    handleID: state.delivered.handleID,
                     attachEpoch: state.delivered.attachEpoch,
                     sessionID: nil,
                     writableGeneration: state.delivered.writableGeneration,
@@ -159,6 +172,7 @@ final class TerminalSessionInputGate: Sendable {
             case .ended:
                 state.inputClosed = true
                 state.delivered = WriteAdmissionStamp(
+                    handleID: state.delivered.handleID,
                     attachEpoch: state.delivered.attachEpoch &+ 1,
                     sessionID: nil,
                     writableGeneration: state.delivered.writableGeneration,
@@ -179,6 +193,7 @@ final class TerminalSessionInputGate: Sendable {
             switch event {
             case .attached(let info):
                 state.parsed = WriteAdmissionStamp(
+                    handleID: info.writeHandleID,
                     attachEpoch: state.parsed.attachEpoch &+ 1,
                     sessionID: info.sessionID,
                     writableGeneration: info.shellGeneration,
@@ -187,6 +202,7 @@ final class TerminalSessionInputGate: Sendable {
                 )
             case .shellReplaced(let generation):
                 state.parsed = WriteAdmissionStamp(
+                    handleID: state.parsed.handleID,
                     attachEpoch: state.parsed.attachEpoch,
                     sessionID: state.parsed.sessionID,
                     writableGeneration: generation,
@@ -196,6 +212,7 @@ final class TerminalSessionInputGate: Sendable {
             case .controlChanged(let control):
                 guard !control.canWrite else { return }
                 state.parsed = WriteAdmissionStamp(
+                    handleID: state.parsed.handleID,
                     attachEpoch: state.parsed.attachEpoch,
                     sessionID: state.parsed.sessionID,
                     writableGeneration: state.parsed.writableGeneration,
@@ -204,6 +221,7 @@ final class TerminalSessionInputGate: Sendable {
                 )
             case .daemonRestarting:
                 state.parsed = WriteAdmissionStamp(
+                    handleID: state.parsed.handleID,
                     attachEpoch: state.parsed.attachEpoch,
                     sessionID: nil,
                     writableGeneration: state.parsed.writableGeneration,
@@ -214,6 +232,7 @@ final class TerminalSessionInputGate: Sendable {
                 state.isEnded = true
                 state.inputClosed = true
                 state.parsed = WriteAdmissionStamp(
+                    handleID: state.parsed.handleID,
                     attachEpoch: state.parsed.attachEpoch &+ 1,
                     sessionID: nil,
                     writableGeneration: state.parsed.writableGeneration,
@@ -233,7 +252,7 @@ final class TerminalSessionInputGate: Sendable {
     func captureUserSubmissionStamp() -> WriteAdmissionStamp? {
         lock.withLock { state in
             guard state.isWriteOpen, state.parsed == state.delivered else { return nil }
-            return state.parsed
+            return state.delivered
         }
     }
 
@@ -252,14 +271,7 @@ final class TerminalSessionInputGate: Sendable {
             else {
                 return nil
             }
-            let stamp = WriteAdmissionStamp(
-                attachEpoch: state.delivered.attachEpoch,
-                sessionID: sid,
-                writableGeneration: segmentShellGeneration,
-                generationEpoch: state.delivered.generationEpoch,
-                revocationEpoch: state.delivered.revocationEpoch
-            )
-            return ReplyAdmission(sessionID: sid, stamp: stamp)
+            return ReplyAdmission(sessionID: sid, stamp: state.delivered)
         }
     }
 

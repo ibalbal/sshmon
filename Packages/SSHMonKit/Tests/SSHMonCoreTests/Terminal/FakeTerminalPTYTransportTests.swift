@@ -18,15 +18,15 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         let data = Data([42])
         let attached = await events.next()
         XCTAssertEqual(attached, .attached(info))
-        let stale = try await transport.writeImmediately(data, forSessionID: "previous")
+        let stale = try await transport.writeImmediately(data, forSessionID: "previous", token: .init(handleID: "current", generation: 1, isCurrent: { true }))
         XCTAssertFalse(stale)
-        let sent = try await transport.writeImmediately(data, forSessionID: "current")
+        let sent = try await transport.writeImmediately(data, forSessionID: "current", token: .init(handleID: "current", generation: 1, isCurrent: { true }))
         XCTAssertTrue(sent)
         let replacement = await events.next()
         XCTAssertEqual(replacement, .shellReplaced(generation: 2))
         let restarting = await events.next()
         XCTAssertEqual(restarting, .daemonRestarting)
-        let disconnected = try await transport.writeImmediately(data, forSessionID: "current")
+        let disconnected = try await transport.writeImmediately(data, forSessionID: "current", token: .init(handleID: "current", generation: 2, isCurrent: { true }))
         XCTAssertFalse(disconnected)
         await transport.close()
     }
@@ -58,8 +58,8 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         let data = Data([2])
         let restore = AirTTYPTYResume(ptySessionID: "pty-restore", resumeOffset: 64)
         await transport.start(.restore(restore), permit: AirTTYTerminalStartPermit.standalone(.restore(restore))!)
-        await transport.write(data)
-        let sent = try await transport.writeImmediately(data, forSessionID: "stale")
+        await transport.write(data, token: .init(handleID: nil, generation: nil, isCurrent: { true }))
+        let sent = try await transport.writeImmediately(data, forSessionID: "stale", token: .init(handleID: nil, generation: nil, isCurrent: { true }))
         XCTAssertFalse(sent)
         await transport.resize(size)
         await transport.reconnectNow()
@@ -67,7 +67,8 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         await transport.close()
         let calls = await fake.calls
         XCTAssertEqual(calls, [
-            .start(.restore(restore)), .write(data), .writeImmediately(data, forSessionID: "stale"), .resize(size),
+            .start(.restore(restore)), .write(data, expectedGeneration: nil),
+            .writeImmediately(data, forSessionID: "stale", expectedGeneration: nil), .resize(size),
             .reconnectNow, .detach, .close
         ])
     }

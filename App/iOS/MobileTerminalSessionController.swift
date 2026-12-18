@@ -17,8 +17,8 @@ public final class MobileTerminalSessionController: Identifiable {
     }
 
     private enum Input: Sendable {
-        case bytes(Data)
-        case review(Data, sessionID: String, CheckedContinuation<Bool, Never>)
+        case bytes(TerminalAdmittedInput)
+        case review(TerminalAdmittedInput, sessionID: String, CheckedContinuation<Bool, Never>)
         case size(TerminalSize)
     }
 
@@ -108,6 +108,7 @@ public final class MobileTerminalSessionController: Identifiable {
     @ObservationIgnored private let delegateBridge = SessionViewDelegateBridge()
     @ObservationIgnored private var attachment: AirTTYTerminalAttachment?
     @ObservationIgnored private var attachedSessionID: String?
+    @ObservationIgnored private var admission = TerminalSessionInputAdmission()
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var stateTask: Task<Void, Never>?
     @ObservationIgnored private var outputCoalescer: TerminalOutputCoalescer?
@@ -216,10 +217,10 @@ public final class MobileTerminalSessionController: Identifiable {
                 switch event {
                 case .output(let segment):
                     coalescer.enqueue(segment.bytes)
-                case .streamGap, .replayEnded, .shellReplaced, .routeChanged,
-                     .controlChanged, .controlDenied, .reconnecting, .reconnected:
+                case .streamGap, .replayEnded, .routeChanged,
+                     .controlDenied, .reconnecting, .reconnected:
                     break // P2-05/06 接入
-                case .attached, .daemonRestarting, .reconnectFailed, .input, .ended:
+                case .attached, .controlChanged, .shellReplaced, .daemonRestarting, .reconnectFailed, .input, .ended:
                     let rendered = await MainActor.run { [weak self] in
                         guard let self, self.attachment === attachment else { return false }
                         coalescer.flushSynchronously()
@@ -239,17 +240,17 @@ public final class MobileTerminalSessionController: Identifiable {
         Task { [weak session] in
             for await input in stream {
                 switch input {
-                case .bytes(let data):
+                case .bytes(let input):
                     guard let session, session.attachment === attachment, !session.isPTYInputLocked else { continue }
-                    await attachment.write(data)
+                    _ = try? await input.submit(to: attachment)
                 case .size(let size): await attachment.resize(size)
-                case .review(let data, let sessionID, let completion):
+                case .review(let input, let sessionID, let completion):
                     guard let session, session.attachment === attachment, !session.isPTYInputLocked else {
                         completion.resume(returning: false)
                         continue
                     }
                     do {
-                        let sent = try await attachment.writeImmediately(data, forSessionID: sessionID)
+                        let sent = try await input.submit(to: attachment)
                         let stayedConnected = session.phase == .connected && session.attachedSessionID == sessionID
                         completion.resume(returning: sent && stayedConnected && !session.isPTYInputLocked)
                     } catch {
@@ -267,6 +268,7 @@ public final class MobileTerminalSessionController: Identifiable {
     private func render(
         _ event: AirTTYTerminalEvent, events: ConnectionEventStore, requestContext: AirTTYConnectionRequestContext
     ) {
+        admission.observe(event)
         switch event {
         case .attached(let info):
             let previousPTY = ptySessionID
@@ -317,7 +319,7 @@ public final class MobileTerminalSessionController: Identifiable {
             } else {
                 setPhase(.exited(exitCode.map(Int.init)))
             }
-        case .output, .shellReplaced:
+        case .shellReplaced, .output:
             break
         case .streamGap, .replayEnded, .routeChanged, .controlChanged, .controlDenied, .reconnecting, .reconnected:
             break // P2-05/06 接入
@@ -358,16 +360,17 @@ public final class MobileTerminalSessionController: Identifiable {
     }
 
     func writeReviewInput(_ data: Data) async -> Bool {
-        guard phase == .connected, !isPTYInputLocked, let attachedSessionID, let inputs else { return false }
+        guard phase == .connected, !isPTYInputLocked, let attachedSessionID, let inputs,
+              let input = admission.admit(data, forSessionID: attachedSessionID) else { return false }
         return await withCheckedContinuation { completion in
-            let result = inputs.yield(.review(data, sessionID: attachedSessionID, completion))
+            let result = inputs.yield(.review(input, sessionID: attachedSessionID, completion))
             if case .terminated = result { completion.resume(returning: false) }
         }
     }
 
     public func sendData(_ data: Data) {
-        guard !isPTYInputLocked, !data.isEmpty else { return }
-        inputs?.yield(.bytes(data))
+        guard !isPTYInputLocked, !data.isEmpty, let input = admission.admit(data) else { return }
+        inputs?.yield(.bytes(input))
     }
 
     public func resize(cols: Int, rows: Int) {
@@ -399,6 +402,7 @@ public final class MobileTerminalSessionController: Identifiable {
     private func forgetAttachment() {
         attachment = nil
         attachedSessionID = nil
+        admission = TerminalSessionInputAdmission()
         sessionSnapshot = nil
         eventTask = nil
         stateTask?.cancel()

@@ -205,30 +205,32 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
     }
 
     public func write(_ data: Data) async throws {
-        guard !data.isEmpty else { return }
-        let action = try lock.airttySync { () -> (@Sendable (Data) async -> Void)? in
-            guard inputState != .ended, !_isClosed else { throw CancellationError() }
-            guard currentControl.canWrite else {
-                feedback.yield(.controlDenied(reason: "session write control is held by another attachment"))
-                return nil
-            }
-            if inputState == .awaitingReplacement || isQueueingInput {
-                queueInputLocked(data, notify: true)
-                return nil
-            }
-            _writtenData.append(data)
-            if let error = airttyPopFirst(&writeErrors) { throw error }
-            return writeAction
-        }
-        await action?(data)
+        _ = try await write(data, canQueue: true, forGeneration: nil)
     }
 
-    public func writeImmediately(_ data: Data) async throws -> Bool {
+    func discardInput(bytes: Int) { feedback.yield(.input(.discarded(bytes: bytes))) }
+
+    func claimControl(_ claim: AirTTYControlClaim, size: TerminalSize) throws -> Bool {
+        _ = try claim.payload(size)
+        return lock.airttySync {
+            inputState == .active && !_isClosed && claim.matches(sessionID, clientInstanceID, currentShellGeneration)
+        }
+    }
+
+    func write(_ data: Data, canQueue: Bool, forGeneration: UInt64?) async throws -> Bool {
         guard !data.isEmpty else { return false }
         let (sent, action) = try lock.airttySync { () -> (Bool, (@Sendable (Data) async -> Void)?) in
-            guard inputState == .active, !_isClosed, !isQueueingInput else { return (false, nil) }
+            guard inputState != .ended, !_isClosed else { throw CancellationError() }
+            guard forGeneration == nil || forGeneration == currentShellGeneration else {
+                discardInput(bytes: data.count)
+                return (false, nil)
+            }
             guard currentControl.canWrite else {
                 feedback.yield(.controlDenied(reason: "session write control is held by another attachment"))
+                return (false, nil)
+            }
+            if inputState == .awaitingReplacement || isQueueingInput {
+                if canQueue { queueInputLocked(data, notify: true) }
                 return (false, nil)
             }
             _writtenData.append(data)
