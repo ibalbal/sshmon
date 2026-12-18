@@ -407,3 +407,75 @@ enum TerminalSessionTextAndSearch {
         return (Data(bytes), kind)
     }
 }
+
+extension TerminalSessionParserDriver {
+    func computeSelection(
+        kind: TerminalSessionSelectionComputeKind,
+        completion: @escaping @Sendable (TerminalSelectionRange?) -> Void
+    ) {
+        parserQueue.async { [stateGuard] in
+            let range = stateGuard.readContent { terminal in
+                switch kind {
+                case .word(let row, let col):
+                    return TerminalSessionTextAndSearch.computeWordSelection(terminal: terminal, row: row, col: col)
+                case .line(let row):
+                    return TerminalSessionTextAndSearch.computeLineSelection(terminal: terminal, row: row)
+                }
+            }
+            completion(range)
+        }
+    }
+
+    func selectedText() async -> String? {
+        await withCheckedContinuation { cont in
+            parserQueue.async { [stateGuard] in
+                guard let selection = stateGuard.selectionSnapshot() else { cont.resume(returning: nil); return }
+                let text = stateGuard.readContent { TerminalSessionTextAndSearch.extractText(terminal: $0, range: selection) }
+                cont.resume(returning: text)
+            }
+        }
+    }
+
+    func screenText(range: TerminalTextRange) async -> String {
+        await withCheckedContinuation { cont in
+            parserQueue.async { [stateGuard] in
+                let text = stateGuard.readContent { TerminalSessionTextAndSearch.extractText(terminal: $0, range: range) }
+                cont.resume(returning: text)
+            }
+        }
+    }
+
+    func recordSearchGeneration(_ generation: UInt64) { searchGenLock.withLock { $0 = generation } }
+
+    func search(_ query: TerminalSearchQuery?, generation: UInt64) async -> TerminalSearchSummary {
+        await withCheckedContinuation { cont in
+            parserQueue.async { [stateGuard, searchGenLock, scope = checkpointController.scope] in
+                guard searchGenLock.withLock({ $0 == generation }) else {
+                    cont.resume(returning: TerminalSearchSummary(matchCount: 0, truncated: false))
+                    return
+                }
+                guard let query, !query.text.isEmpty else {
+                    if searchGenLock.withLock({ $0 == generation }) { stateGuard.setSearchHighlights([], current: nil) }
+                    cont.resume(returning: TerminalSearchSummary(matchCount: 0, truncated: false))
+                    return
+                }
+                let result = stateGuard.readContent { TerminalSessionTextAndSearch.performSearch(terminal: $0, query: query) }
+                if scope.isLive && searchGenLock.withLock({ $0 == generation }) {
+                    stateGuard.setSearchHighlights(result.matches, current: result.matches.first)
+                }
+                cont.resume(returning: TerminalSearchSummary(matchCount: result.matches.count, truncated: result.truncated))
+            }
+        }
+    }
+
+    func clearNotice(_ kind: TerminalSessionNoticeKind, expectedGen: UInt64) {
+        parserQueue.async { [weak self] in
+            guard let self else { return }
+            switch kind {
+            case .inputNotice: if self.inputNoticeGen == expectedGen { self.state.inputNotice = nil }
+            case .restoreGap: if self.restoreGapGen == expectedGen { self.state.restoreGap = false }
+            case .shellReplacedNotice: if self.shellReplacedNoticeGen == expectedGen { self.state.shellReplacedNotice = false }
+            }
+        }
+    }
+}

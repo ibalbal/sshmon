@@ -11,6 +11,12 @@ public actor AirTTYTerminalAttachment {
     private let labels: [String: String]
     private let requestContext: AirTTYConnectionRequestContext
     private var size: TerminalSize
+    #if DEBUG
+    var beforeCommit: (@Sendable () async -> Void)?
+    var handleBarrier: (@Sendable () async -> Void)?
+    var startBarrier: (@Sendable () async -> Void)?
+    #endif
+    var lifecycle: AirTTYTerminalStartPermit?
     var phase = Phase.idle
     static let defaultCloseOutcomeTimeout: Duration = .seconds(10)
 
@@ -69,17 +75,6 @@ public actor AirTTYTerminalAttachment {
     func setCloseOutcomeWaiter(_ waiter: (@Sendable () async -> Void)?) { closeOutcomeWaiter = waiter }
     func l1BufferMetrics() -> AirTTYStreamBufferMetrics? { (handle as? any AirTTYPTYHandshake)?.l1Metrics ?? lastL1Metrics }
 
-    public func start(_ intent: AirTTYTerminalOpenIntent) async {
-        guard case .idle = phase else { return }
-        buffer.setOnConsumerCancel { [weak self] in Task { await self?.consumerAbandoned() } }
-        phase = .opening
-        task = Task {
-            await run(initialIntent: intent)
-            // An interrupted installation can still register a new forwarder in attach's defer.
-            return inputForwarder
-        }
-    }
-
     public func write(_ data: Data) async {
         switch phase { case .idle, .draining, .stopped, .finished: return; case .opening, .attached, .waiting: await write(data, to: handle) }
     }
@@ -90,18 +85,18 @@ public actor AirTTYTerminalAttachment {
     }
     /// Returns whether these bytes were written to the control channel without queueing.
     public func writeImmediately(_ data: Data, forSessionID sessionID: String) async throws -> Bool {
-        guard case .attached = phase, let handshake = handle as? any AirTTYPTYHandshake, handshake.sessionID == sessionID else { return false }
+        guard lifecycle?.whileLive() == true, case .attached = phase, let handshake = handle as? any AirTTYPTYHandshake, handshake.sessionID == sessionID else { return false }
         do { return try await handshake.writeImmediately(data) }
         catch { await propagateWriteFailure(error, on: handshake); throw error }
     }
     private func write(_ data: Data, to handle: (any PTYHandle)?) async {
-        guard let handle else { return }
+        guard lifecycle?.whileLive() == true, let handle else { return }
         do { try await handle.write(data) } catch { await propagateWriteFailure(error, on: handle) }
     }
 
     public func resize(_ size: TerminalSize) async {
         self.size = size
-        guard !isDrainingOrTerminal, let handle else { return }
+        guard lifecycle?.whileLive() == true, !isDrainingOrTerminal, let handle else { return }
         do { try await handle.resize(size) } catch { await propagateWriteFailure(error, on: handle) }
     }
 
@@ -115,6 +110,7 @@ public actor AirTTYTerminalAttachment {
     }
 
     public func reconnectNow() async {
+        guard lifecycle?.whileLive() == true else { return }
         if case .waiting(let edges) = phase { edges.requestReconnect(); return }
         guard case .attached = phase, let handle else { return }
         do {
@@ -139,7 +135,7 @@ public actor AirTTYTerminalAttachment {
     /// client sends `PTYFrameClose{"requestID"}`, waits with bounded cancellable deadline, and lets host outcome decide.
     public func close() async { await requestClose() }
 
-    private func run(initialIntent: AirTTYTerminalOpenIntent) async {
+    func run(initialIntent: AirTTYTerminalOpenIntent) async {
         defer { task = nil; openingTask?.cancel(); openingTask = nil; activeEdges?.cancel(); activeEdges = nil }
         var resume: AirTTYPTYResume? = switch initialIntent {
         case .new: nil
@@ -182,6 +178,9 @@ public actor AirTTYTerminalAttachment {
                     openingTask = nil
                     throw error
                 }
+                #if DEBUG
+                await handleBarrier?()
+                #endif
                 resume = updatedResume
                 guard let handshake = try await attach(opened, attemptedResume: attemptedResume) else {
                     if case .draining = phase { await completeDrainTermination() }
@@ -250,7 +249,7 @@ public actor AirTTYTerminalAttachment {
                 case .success(let reason):
                     trigger = reason
                 }
-                phase = .opening
+                guard lifecycle?.whileLive({ phase = .opening }) == true else { return }
                 if let interrupted {
                     if let id = interrupted.ptySessionID {
                         let latestControl = await (interrupted as? any AirTTYPTYHandshake)?.latestControlState
@@ -313,7 +312,10 @@ public actor AirTTYTerminalAttachment {
         }
 
         let previous = handle
-        handle = opened
+        guard lifecycle?.whileLive({ handle = opened }) == true else {
+            await Shutdown.detach.end(opened)
+            return nil
+        }
         onInstalled?(opened.sessionID)
         // Opening can return a live reader after upgrade has already stopped
         // the previous handle. Preserve everything this reader admitted.
@@ -455,6 +457,7 @@ public actor AirTTYTerminalAttachment {
         resume: AirTTYPTYResume?,
         context: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle {
+        guard lifecycle?.whileLive() == true else { throw CancellationError() }
         if let deferred = service as? any AirTTYDeferredHandoffService {
             return try await deferred.openPTYForAttachment(
                 target, size: size, term: term, name: name, labels: labels,

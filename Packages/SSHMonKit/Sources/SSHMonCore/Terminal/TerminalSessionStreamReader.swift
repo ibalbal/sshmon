@@ -7,9 +7,20 @@ extension TerminalSessionTransportWriter {
         transport: any TerminalPTYTransport,
         openingIntent: AirTTYTerminalOpenIntent,
         coalescer: TerminalOutputCoalescer,
-        driver: TerminalSessionParserDriver
+        driver: TerminalSessionParserDriver,
+        permit: AirTTYTerminalStartPermit,
+        onStartRevoked: (@Sendable () async -> Void)? = nil
     ) async {
-        await transport.start(openingIntent)
+        guard !Task.isCancelled else { return }
+        #if DEBUG
+        await driver.invokeBeforeTransportStartHookIfSet()
+        #endif
+        guard !Task.isCancelled else { return }
+        guard await transport.start(openingIntent, permit: permit) == .started else {
+            await onStartRevoked?()
+            return
+        }
+        guard !Task.isCancelled else { return }
         var iterator = transport.events.makeAsyncIterator()
         do {
             while !Task.isCancelled {
@@ -19,6 +30,11 @@ extension TerminalSessionTransportWriter {
                         driver?.handleStreamEOF()
                     }
                     break
+                }
+                if !permit.whileLive() {
+                    if case .ended = event { coalescer.enqueueBarrier { [weak driver] in driver?.handleStreamEOF() } }
+                    else { continue }
+                    return
                 }
                 // Update delivered epochs synchronously BEFORE coalescer admission (B1, Structural #4).
                 if driver.observeDeliveredEvent(event) {

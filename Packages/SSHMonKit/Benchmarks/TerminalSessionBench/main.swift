@@ -142,13 +142,14 @@ private final class BenchTransport: TerminalPTYTransport {
         AsyncStream(unfolding: { [self] in await self.nextEvent() }, onCancel: { [self] in self.finishStream() })
     }
 
-    func start(_ intent: AirTTYTerminalOpenIntent) async {
-        let waiter = state.withLock { s -> CheckedContinuation<Void, Never>? in
-            s.started = true
-            defer { s.pendingStart = nil }
-            return s.pendingStart
+    func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult {
+        let (result, waiter) = state.withLock { value in
+            let result = permit.commit(intent) { value.started = true }
+            defer { value.pendingStart = nil }
+            return (result, value.pendingStart)
         }
         waiter?.resume()
+        return result
     }
 
     func write(_ data: Data) async {}
@@ -319,6 +320,12 @@ private func waitUntil(
     return true
 }
 
+private struct BenchHostingResolver: TerminalHostingResolver {
+    func hosting(for attachment: AirTTYTerminalAttachedInfo) -> TerminalHosting {
+        .localDaemon
+    }
+}
+
 @MainActor
 private func runFiftyMiBBenchmark(args: BenchArguments) async -> Int32 {
     let targetBytes = 50 * 1024 * 1024
@@ -339,10 +346,20 @@ private func runFiftyMiBBenchmark(args: BenchArguments) async -> Int32 {
     let appearance = TerminalAppearanceStore(defaults: defaults)
     appearance.scrollbackLines = 10_000
 
+    let checkpointDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("airtty-bench-cp-\(UUID().uuidString)")
+    defer {
+        do { try FileManager.default.removeItem(at: checkpointDir) } catch {}
+    }
+    let checkpoints = TerminalCheckpointStore(directory: checkpointDir)
+
     let transport = BenchTransport(corpus: payload.data, chunkSize: chunkSize)
     let session = TerminalSessionCore(
         transport: transport,
         appearance: appearance,
+        checkpoints: checkpoints,
+        checkpointing: nil,
+        hostingResolver: BenchHostingResolver(),
         opening: .new,
         initialSize: TerminalSize(cols: 120, rows: 36)
     )

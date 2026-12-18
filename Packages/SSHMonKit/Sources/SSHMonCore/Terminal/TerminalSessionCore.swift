@@ -5,13 +5,14 @@ import SwiftTerm
 
 /// Cross-platform terminal session engine owning the single transport consumer,
 /// bounded L3 `TerminalOutputCoalescer`, dedicated serial `parserQueue`, `TerminalStateGuard`,
-/// plugin pipeline, viewport/search bridges, and `@MainActor @Observable` session state (§3).
+/// plugin pipeline, checkpointing/cold restoration, viewport/search bridges, and `@MainActor @Observable`
+/// session state (§3, §6, §13.8, §13.9).
+/// Lifecycle teardown (`detach`/`close`/`forget`) lives in `TerminalSessionLifecycle.swift`;
+/// cold restoration & startup decision table lives in `TerminalSessionRestoration.swift`.
 @MainActor @Observable
 public final class TerminalSessionCore: Identifiable {
-    private var receivedFeedback = TerminalFeedbackBatch()
-
     @MainActor
-    private final class CloseSettlementBox {
+    final class CloseSettlementBox {
         private var outcome: TerminalCloseOutcome?
         private var waiters: [CheckedContinuation<TerminalCloseOutcome, Never>] = []
 
@@ -29,36 +30,89 @@ public final class TerminalSessionCore: Identifiable {
         }
     }
 
+    @MainActor
+    final class DetachSettlementBox {
+        private var done = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func settle() {
+            guard !done else { return }
+            done = true
+            let pending = waiters
+            waiters.removeAll()
+            for waiter in pending { waiter.resume() }
+        }
+
+        func wait() async {
+            if done { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+    }
+
+    private var receivedFeedback = TerminalFeedbackBatch()
+
     public nonisolated let id: UUID
-    public private(set) var state: TerminalSessionState
-    public private(set) var metrics: TerminalSessionMetrics
-    public private(set) var lastCloseOutcome: TerminalCloseOutcome? = nil
+    @ObservationIgnored private var published: TerminalSessionState
+    public private(set) var state: TerminalSessionState {
+        get {
+            access(keyPath: \.state)
+            guard !scope.isLive else { return published }
+            var redacted = TerminalSessionState()
+            redacted.checkpoint = .init(eligibility: .disabled, lastSavedAt: nil, failure: nil)
+            redacted.link = .ended(exitCode: nil, error: Self.restoreDeniedError("Session authorization revoked"))
+            return redacted
+        }
+        set { withMutation(keyPath: \.state) { published = newValue } }
+    }
+    @ObservationIgnored private var publishedMetrics = TerminalSessionMetrics()
+    public var metrics: TerminalSessionMetrics {
+        access(keyPath: \.metrics)
+        return scope.isLive ? publishedMetrics : .init()
+    }
+    public internal(set) var lastCloseOutcome: TerminalCloseOutcome? = nil
     public private(set) var lastReconnectFailure: AirTTYConnError? = nil
     public var feedbackSequence: UInt64 { receivedFeedback.sequence }
-    public var recentFeedbackEvents: [TerminalSessionFeedbackEvent] { receivedFeedback.events }
+    public var recentFeedbackEvents: [TerminalSessionFeedbackEvent] { scope.isLive ? receivedFeedback.events : [] }
 
     public nonisolated var renderSource: TerminalRenderSource { TerminalRenderSource(state: stateGuard) }
 
-    // Internal test/verification hooks.
+    // Internal hooks & shared collaborators.
     nonisolated let stateGuard: TerminalStateGuard
-    private(set) var statePublishCount: UInt64 = 0
-    private(set) var isClosePending: Bool = false
+    var statePublishCount: UInt64 = 0
+    var isClosePending: Bool = false
 
-    private let transport: any TerminalPTYTransport
-    private let openingIntent: AirTTYTerminalOpenIntent
-    private let coalescer: TerminalOutputCoalescer
-    private let driver: TerminalSessionParserDriver
-    private let readerTaskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    let transport: any TerminalPTYTransport
+    let checkpoints: TerminalCheckpointStore
+    let checkpointing: TerminalCheckpointContext?
+    nonisolated let scope: TerminalSessionScope
+    @ObservationIgnored var pendingForget: (Bool, Task<TerminalForgetOutcome, Never>)?
+    var failedRemoval: AirTTYCheckpointRemovalPermit?
+    let hostingResolver: any TerminalHostingResolver
+    var pendingRestoringCheckpoint: TerminalCheckpoint?
+    let hasInitialRestoreCheckpoint: Bool
+    let restorationMode: TerminalRestorationMode
+    let openingIntent: AirTTYTerminalOpenIntent
+    let coalescer: TerminalOutputCoalescer
+    let driver: TerminalSessionParserDriver
+    let readerTaskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    let restoreTaskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    let restoreCancelledLock = OSAllocatedUnfairLock(initialState: false)
+    let protocolErrorFlag = OSAllocatedUnfairLock(initialState: false)
 
-    private var hasStarted = false
-    private var isDetaching = false
-    private var isEnded = false
-    private var activeCloseBox: CloseSettlementBox?
-    private var terminalCloseOutcome: TerminalCloseOutcome?
-    private var endedWaiters: [CheckedContinuation<Void, Never>] = []
+    var hasStarted = false
+    var hasLaunchedTransport = false
+    var isRestoring = false
+    var restoreRejected = false
+    var isDetaching = false
+    var isEnded = false
+    var isForgotten = false
+    var activeCloseBox: CloseSettlementBox?
+    var activeDetachBox: DetachSettlementBox?
+    var terminalCloseOutcome: TerminalCloseOutcome?
+    var endedWaiters: [CheckedContinuation<Void, Never>] = []
 
     private var selectionGeneration: UInt64 = 0
-    private var searchGeneration: UInt64 = 0
+    var searchGeneration: UInt64 = 0
 
     // Per-notice generation tracking prevents stale parser snapshots from resurrecting cleared notices.
     private var appliedInputNoticeGen: UInt64 = 0
@@ -68,20 +122,38 @@ public final class TerminalSessionCore: Identifiable {
     private var appliedShellReplacedNoticeGen: UInt64 = 0
     private var clearedShellReplacedNoticeGen: UInt64 = 0
 
+    @_disfavoredOverload
     public convenience init(
         id: UUID = UUID(),
         transport: any TerminalPTYTransport,
         appearance: TerminalAppearanceStore,
+        checkpoints: TerminalCheckpointStore,
+        checkpointing: TerminalCheckpointContext?,
+        hostingResolver: any TerminalHostingResolver,
+        restoring read: AirTTYCheckpointRead? = nil,
+        restorationMode: TerminalRestorationMode = .automatic,
         opening intent: AirTTYTerminalOpenIntent = .new,
         plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
         initialSize: TerminalSize,
         platformCallbacks: TerminalSessionPlatformCallbacks = .init()
     ) {
         self.init(
-            id: id, transport: transport, appearance: appearance, opening: intent,
-            plugins: plugins, initialSize: initialSize, platformCallbacks: platformCallbacks,
-            scheduler: SystemTerminalSessionScheduler.shared, framePublishInterval: .milliseconds(16),
-            restoredBaseline: nil
+            id: id,
+            transport: transport,
+            appearance: appearance,
+            checkpoints: checkpoints,
+            checkpointing: checkpointing,
+            hostingResolver: hostingResolver,
+            restoring: read?.value, read: read,
+            restorationMode: restorationMode,
+            opening: intent,
+            plugins: plugins,
+            initialSize: initialSize,
+            platformCallbacks: platformCallbacks,
+            scheduler: SystemTerminalSessionScheduler.shared,
+            dateProvider: { Date() },
+            framePublishInterval: .milliseconds(16),
+            serializeStateOverride: nil
         )
     }
 
@@ -89,18 +161,29 @@ public final class TerminalSessionCore: Identifiable {
         id: UUID = UUID(),
         transport: any TerminalPTYTransport,
         appearance: TerminalAppearanceStore,
+        checkpoints: TerminalCheckpointStore,
+        checkpointing: TerminalCheckpointContext?,
+        hostingResolver: any TerminalHostingResolver,
+        restoring checkpoint: TerminalCheckpoint? = nil, read: AirTTYCheckpointRead? = nil,
+        restorationMode: TerminalRestorationMode = .automatic,
         opening intent: AirTTYTerminalOpenIntent = .new,
         plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
         initialSize: TerminalSize,
         platformCallbacks: TerminalSessionPlatformCallbacks = .init(),
-        scheduler: any TerminalSessionScheduling,
+        scheduler: any TerminalSessionScheduling = SystemTerminalSessionScheduler.shared,
+        dateProvider: @escaping @Sendable () -> Date = { Date() },
         framePublishInterval: Duration = .milliseconds(16),
-        restoredBaseline: TerminalSessionRestoredBaseline? = nil
+        serializeStateOverride: (@Sendable () throws -> Data)? = nil
     ) {
         self.id = id
         self.transport = transport
+        self.checkpoints = checkpoints
+        self.checkpointing = checkpointing
+        self.hostingResolver = hostingResolver
+        self.pendingRestoringCheckpoint = checkpoint
+        self.hasInitialRestoreCheckpoint = (checkpoint != nil)
+        self.restorationMode = restorationMode
         self.openingIntent = intent
-
         let clampedSize = TerminalSize(cols: max(2, initialSize.cols), rows: max(1, initialSize.rows))
         let options = TerminalOptions(
             cols: clampedSize.cols,
@@ -110,22 +193,40 @@ public final class TerminalSessionCore: Identifiable {
         )
         let guardState = TerminalStateGuard(options: options)
         self.stateGuard = guardState
+        self.scope = TerminalSessionScope(id: id, store: checkpoints, context: checkpointing,
+            guardState: guardState, intent: intent, checkpoint: checkpoint, read: read)
+        self.restoreRejected = !scope.isLive || (checkpoint != nil && scope.restore == nil)
 
+        let initialEligibility: TerminalCheckpointEligibility =
+            (restorationMode != .historyOnly && (checkpointing?.allowsPersistence ?? false) && scope.access != nil)
+                ? .pending
+                : .disabled
         var initialState = TerminalSessionState()
         initialState.scroll = guardState.scrollState
-        self.state = initialState
-        self.metrics = TerminalSessionMetrics(
-            parsedOffset: restoredBaseline?.streamOffset ?? 0,
-            totalParsedBytes: 0,
-            writableShellGeneration: restoredBaseline?.shellGeneration,
-            parsedShellGeneration: restoredBaseline?.shellGeneration
+        initialState.checkpoint = TerminalCheckpointStatus(
+            eligibility: initialEligibility,
+            lastSavedAt: nil,
+            failure: nil
         )
+        self.published = initialState
 
         let driver = TerminalSessionParserDriver(
-            id: id, stateGuard: guardState, transport: transport, plugins: plugins,
-            initialSize: clampedSize, platformCallbacks: platformCallbacks,
-            scheduler: scheduler, framePublishInterval: framePublishInterval,
-            restoredBaseline: restoredBaseline
+            id: id,
+            stateGuard: guardState,
+            transport: transport,
+            plugins: plugins,
+            initialSize: clampedSize,
+            platformCallbacks: platformCallbacks,
+            scheduler: scheduler,
+            framePublishInterval: framePublishInterval,
+            checkpoints: checkpoints,
+            checkpointing: checkpointing,
+            scope: scope,
+            hostingResolver: hostingResolver,
+            restorationMode: restorationMode,
+            hasPendingRestoreCheckpoint: checkpoint != nil,
+            dateProvider: dateProvider,
+            serializeStateOverride: serializeStateOverride
         )
         self.driver = driver
 
@@ -137,14 +238,25 @@ public final class TerminalSessionCore: Identifiable {
         self.coalescer = coalescer
 
         let readerLock = self.readerTaskLock
+        let protocolErrFlag = self.protocolErrorFlag
         driver.installHooks(TerminalSessionDriverHooks(
             onSnapshot: { [weak self, delivery = TerminalFrameDelivery()] snapshot, feedback, completion in
                 delivery.submit(snapshot, feedback: feedback, completion: completion) { [weak self] snapshot, batch in
-                    self?.applyParserSnapshot(snapshot)
-                    self?.applyFeedback(batch)
+                    guard let self else { return false }
+                    guard self.applyParserSnapshot(snapshot) else { return false }
+                    self.applyFeedback(batch)
+                    return true
                 }
             },
+            onRevoked: { [weak self] in
+                guard let self else { return }
+                self.state = self.state
+                self.receivedFeedback = .init()
+                self.lastReconnectFailure = nil
+                self.withMutation(keyPath: \.metrics) {}
+            },
             onProtocolError: { _ in
+                protocolErrFlag.withLock { $0 = true }
                 readerLock.withLock { task in task?.cancel(); task = nil }
                 coalescer.invalidate()
             },
@@ -152,125 +264,48 @@ public final class TerminalSessionCore: Identifiable {
                 self?.handleSessionEnded(exitCode: exitCode, error: error)
             }
         ))
+        if !scope.isLive { driver.publishRevocation() }
     }
 
     deinit {
+        scope.end()
+        restoreCancelledLock.withLock { $0 = true }
+        restoreTaskLock.withLock { task in task?.cancel(); task = nil }
         readerTaskLock.withLock { task in task?.cancel(); task = nil }
         coalescer.invalidate()
         driver.shutdownOnDeinit()
     }
 
-    // MARK: - Lifecycle
+    // MARK: - Startup, Reconnect & Checkpoint Entry Points
 
     public func start() {
         guard !hasStarted, !isDetaching, !isEnded else { return }
         hasStarted = true
-        let (transport, intent, coalescer, driver) = (self.transport, self.openingIntent, self.coalescer, self.driver)
-        let task = Task.detached(priority: .userInitiated) {
-            await TerminalSessionTransportWriter.runEventReader(
-                transport: transport, openingIntent: intent, coalescer: coalescer, driver: driver
-            )
-        }
-        readerTaskLock.withLock { $0 = task }
+        beginStartFlow()
     }
 
     public func reconnectNow() {
-        guard hasStarted, !isDetaching, !isEnded else { return }
+        guard scope.isLive, hasStarted, hasLaunchedTransport, !isRestoring, !isDetaching, !isEnded,
+              !state.isHistoryOnly, restorationMode != .historyOnly else { return }
         let transport = self.transport
         Task.detached(priority: .userInitiated) { await transport.reconnectNow() }
     }
 
-    public func detach() async {
-        if isEnded { return }
-        if !hasStarted {
-            isDetaching = true
-            isEnded = true
-            driver.markEndedWithoutStart()
-            publishEndedStateWithoutStart()
-            await transport.detach()
-            return
-        }
-
-        isDetaching = true
-        if driver.beginDetaching() {
-            await driver.writer.detachOnce().value
-        }
-        await waitUntilEnded()
-        if let task = readerTaskLock.withLock({ $0 }) {
-            await task.value
-        }
+    private var isAwaitingPreStartRestore: Bool {
+        !hasStarted || !scope.isLive
     }
 
-    public func close() async {
-        _ = await closeInternal()
-    }
-
-    func closeInternal() async -> TerminalCloseOutcome {
-        // 1. Coalesce onto any active close box FIRST, even while detaching concurrently (B3, Structural #3).
-        if let existing = activeCloseBox {
-            return await existing.wait()
-        }
-        // 2. Already ended: return recorded terminal outcome without mutating lastCloseOutcome.
-        if isEnded {
-            return terminalCloseOutcome ?? .attachmentEndedWithoutConfirmedExit(error: nil)
-        }
-        // 3. Detaching without an active close box: wait for teardown, record outcome only if none recorded.
-        if isDetaching {
-            await waitUntilEnded()
-            let outcome = terminalCloseOutcome ?? .attachmentEndedWithoutConfirmedExit(error: nil)
-            if lastCloseOutcome == nil {
-                lastCloseOutcome = outcome
-                appendFeedbackEvent(.closeOutcome(outcome))
-            }
-            return outcome
-        }
-        // 4. Never started: end locally and forward close once.
-        if !hasStarted {
-            let box = CloseSettlementBox()
-            activeCloseBox = box
-            isEnded = true
-            driver.markEndedWithoutStart()
-            publishEndedStateWithoutStart()
-            await transport.close()
-            let outcome: TerminalCloseOutcome = .attachmentEndedWithoutConfirmedExit(error: nil)
-            terminalCloseOutcome = outcome
-            lastCloseOutcome = outcome
-            appendFeedbackEvent(.closeOutcome(outcome))
-            activeCloseBox = nil
-            box.settle(outcome)
-            return outcome
-        }
-
-        // 5. Normal active close: coalesce future callers on this box until host verdict settles.
-        let box = CloseSettlementBox()
-        activeCloseBox = box
-        isClosePending = true
-        driver.closeRequested.withLock { $0 = true }
-        await transport.close()
-        return await box.wait()
-    }
-
-    private func waitUntilEnded() async {
-        guard !isEnded else { return }
-        await withCheckedContinuation { cont in
-            if isEnded { cont.resume() } else { endedWaiters.append(cont) }
-        }
-    }
-
-    private func publishEndedStateWithoutStart() {
-        var next = state
-        next.link = .ended(exitCode: nil, error: nil)
-        next.scroll = stateGuard.scrollState
-        if state != next {
-            state = next
-            statePublishCount &+= 1
-        }
+    public func saveCheckpoint() async {
+        guard !isForgotten, !isRestoring, !isAwaitingPreStartRestore,
+              !state.isHistoryOnly, restorationMode != .historyOnly else { return }
+        await driver.saveCheckpointNow()
     }
 
     // MARK: - Inputs & Resize
 
     public func send(_ input: TerminalInput) {
-        guard !isDetaching, !isEnded else { return }
+        guard !isDetaching, !isEnded, !isRestoring, !isAwaitingPreStartRestore,
+              !state.isHistoryOnly, restorationMode != .historyOnly else { return }
         let data: Data
         switch input {
         case .text(let text):
@@ -284,12 +319,14 @@ public final class TerminalSessionCore: Identifiable {
     }
 
     public func paste(_ text: String) {
-        guard !text.isEmpty, !isDetaching, !isEnded else { return }
+        guard !text.isEmpty, !isDetaching, !isEnded, !isRestoring, !isAwaitingPreStartRestore,
+              !state.isHistoryOnly, restorationMode != .historyOnly else { return }
         driver.enqueuePaste(text)
     }
 
     public func resize(_ size: TerminalSize) {
-        guard !isDetaching, !isEnded else { return }
+        let blocksAutoRestoreResize = (restorationMode == .automatic && (isRestoring || (!hasStarted && hasInitialRestoreCheckpoint)))
+        guard hasStarted, scope.isLive, !isDetaching, !isEnded, !blocksAutoRestoreResize else { return }
         driver.enqueueResize(TerminalSize(cols: max(2, size.cols), rows: max(1, size.rows)))
     }
 
@@ -301,41 +338,26 @@ public final class TerminalSessionCore: Identifiable {
     }
 
     public func select(_ request: TerminalSelectionRequest) {
+        guard canRead else { return }
         selectionGeneration &+= 1
         let generation = selectionGeneration
         switch request {
-        case .clear:
-            stateGuard.setSelection(nil)
-        case .range(let range):
-            stateGuard.setSelection(range)
-        case .all:
-            stateGuard.setSelection(TerminalSelectionRange(startRow: 0, startCol: 0, endRow: Int.max, endCol: Int.max))
-        case .word(let row, let col):
-            scheduleSelectionCompute(kind: .word(row: row, col: col), generation: generation)
-        case .line(let row):
-            scheduleSelectionCompute(kind: .line(row: row), generation: generation)
+        case .clear: stateGuard.setSelection(nil)
+        case .range(let range): stateGuard.setSelection(range)
+        case .all: stateGuard.setSelection(TerminalSelectionRange(startRow: 0, startCol: 0, endRow: Int.max, endCol: Int.max))
+        case .word(let row, let col): scheduleSelectionCompute(kind: .word(row: row, col: col), generation: generation)
+        case .line(let row): scheduleSelectionCompute(kind: .line(row: row), generation: generation)
         }
     }
 
     private func scheduleSelectionCompute(kind: TerminalSessionSelectionComputeKind, generation: UInt64) {
         driver.computeSelection(kind: kind) { [weak self] computed in
             DispatchQueue.main.async {
-                guard let self, self.selectionGeneration == generation else { return }
+                guard let self, self.canRead, self.selectionGeneration == generation else { return }
                 self.stateGuard.setSelection(computed)
             }
         }
     }
-
-    public func selectedText() async -> String? { await driver.selectedText() }
-
-    public func search(_ query: TerminalSearchQuery?) async -> TerminalSearchSummary {
-        searchGeneration &+= 1
-        let generation = searchGeneration
-        driver.recordSearchGeneration(generation)
-        return await driver.search(query, generation: generation)
-    }
-
-    public func screenText(range: TerminalTextRange) async -> String { await driver.screenText(range: range) }
 
     // MARK: - Notice Clearing & Feedback Consumption
 
@@ -366,19 +388,24 @@ public final class TerminalSessionCore: Identifiable {
         receivedFeedback.consume(through: sequence)
     }
 
-    // MARK: - Internal Test Barriers
+    // MARK: - Internal Test Barriers & MainActor Publication
 
     func waitUntilParserIdle() async { await driver.drainIdle(coalescer: coalescer) }
     func waitUntilParserProcessed() async { await driver.drainProcessed(coalescer: coalescer) }
 
-    // MARK: - MainActor Snapshot, Feedback & Settlement Handlers
-
-    private func appendFeedbackEvent(_ kind: TerminalSessionFeedbackEvent.Kind) {
+    func appendFeedbackEvent(_ kind: TerminalSessionFeedbackEvent.Kind) {
         receivedFeedback.append(kind)
     }
 
+    func applyDirectState(_ next: TerminalSessionState) {
+        if state != next {
+            state = next
+            statePublishCount &+= 1
+        }
+    }
+
     private func applyFeedback(_ batch: TerminalFeedbackBatch) {
-        guard !batch.events.isEmpty else { return }
+        guard scope.isLive, !batch.events.isEmpty else { return }
         receivedFeedback.append(contentsOf: batch)
         for event in batch.events {
             switch event.kind {
@@ -401,8 +428,13 @@ public final class TerminalSessionCore: Identifiable {
         return gen <= cleared
     }
 
-    private func applyParserSnapshot(_ snapshot: TerminalSessionSnapshot) {
-        if metrics != snapshot.metrics { metrics = snapshot.metrics }
+    @discardableResult
+    private func applyParserSnapshot(_ snapshot: TerminalSessionSnapshot) -> Bool {
+        guard scope.isLive else { return false }
+        if snapshot.restoreToken != nil && (restoreCancelledLock.withLock { $0 } || isDetaching || isEnded || isForgotten) {
+            return false
+        }
+        let metricsChanged = publishedMetrics != snapshot.metrics
 
         var nextState = snapshot.state
         if shouldHideNotice(gen: snapshot.inputNoticeGen, applied: &appliedInputNoticeGen, cleared: clearedInputNoticeGen) {
@@ -421,28 +453,32 @@ public final class TerminalSessionCore: Identifiable {
 
         // Preserve newer main-thread scroll state across asynchronous parser snapshots.
         nextState.scroll = stateGuard.scrollState
-        if state != nextState {
-            state = nextState
-            statePublishCount &+= 1
+        let authority = checkpoints.authority
+        let changed = published != nextState
+        var applied = false
+        let install = {
+            guard let connection = self.scope.connection,
+                  authority.connections[connection.serial]?.binding == connection else { return }
+            if let token = snapshot.restoreToken {
+                guard authority.validLocked(token), token.operation == .publish else { return }
+                token.consumed = true
+            }
+            self.publishedMetrics = snapshot.metrics
+            self.published = nextState
+            applied = true
         }
-    }
-
-    private func handleSessionEnded(exitCode: Int32?, error: AirTTYConnError?) {
-        isEnded = true
-        let endedOutcome: TerminalCloseOutcome = (exitCode != nil && error == nil)
-            ? .confirmedHostExit(exitCode: exitCode!)
-            : .attachmentEndedWithoutConfirmedExit(error: error)
-        terminalCloseOutcome = endedOutcome
-        if let box = activeCloseBox {
-            activeCloseBox = nil
-            isClosePending = false
-            lastCloseOutcome = endedOutcome
-            appendFeedbackEvent(.closeOutcome(endedOutcome))
-            box.settle(endedOutcome)
+        let commit = { authority.lock.withLock { install() } }
+        let update = {
+            if metricsChanged { self.withMutation(keyPath: \.metrics, commit) }
+            else { commit() }
         }
-        let waiters = endedWaiters
-        endedWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
+        if changed { withMutation(keyPath: \.state, update) } else { update() }
+        if applied && changed { statePublishCount &+= 1 }
+        if applied && snapshot.restoreToken != nil {
+            if nextState.isHistoryOnly { driver.enterHistoryOnlyMode() }
+            stateGuard.authorizeRenderAccess()
+        }
+        return applied
     }
 
     private static func mapCursorStyle(_ style: TerminalCursorStyle) -> CursorStyle {

@@ -48,6 +48,14 @@ let package = Package(
             ],
             path: "Benchmarks/TerminalSessionBench"
         ),
+        .executableTarget(
+            name: "TerminalCheckpointClient",
+            dependencies: [
+                "SSHMonCore",
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+            ],
+            path: "Tests/Fixtures/TerminalCheckpointClient"
+        ),
         .testTarget(
             name: "SSHMonSharedTests",
             dependencies: ["SSHMonShared"]

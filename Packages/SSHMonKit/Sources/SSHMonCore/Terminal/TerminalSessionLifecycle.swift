@@ -1,0 +1,277 @@
+import Foundation
+
+/// Explicit session teardown (`detach`, `close`, `forget(terminating:)`) and settlement logic
+/// for `TerminalSessionCore` (P2-00 §3, §6.2, §13.8.2, Card §7, User Ruling D).
+extension TerminalSessionCore {
+    public func detach() async {
+        await detachInternal(saveFinalCheckpoint: true)
+    }
+
+    func detachInternal(saveFinalCheckpoint: Bool) async {
+        if let existing = activeDetachBox {
+            await existing.wait()
+            return
+        }
+        if isEnded { return }
+
+        let box = DetachSettlementBox()
+        activeDetachBox = box
+        defer {
+            activeDetachBox = nil
+            box.settle()
+        }
+
+        isDetaching = true
+        pendingRestoringCheckpoint = nil
+        if isRestoring {
+            cancelPendingRestore()
+            await waitForRestoreTask()
+            if !hasLaunchedTransport {
+                if !isEnded {
+                    isEnded = true
+                    driver.markEndedWithoutStart()
+                    publishEndedStateWithoutStart()
+                }
+                return
+            }
+        }
+
+        if state.isHistoryOnly || restorationMode == .historyOnly {
+            if !isEnded {
+                isEnded = true
+                driver.markEndedWithoutStart()
+                publishEndedStateWithoutStart()
+            }
+            return
+        }
+
+        if !hasStarted || !hasLaunchedTransport {
+            isEnded = true
+            driver.markEndedWithoutStart()
+            publishEndedStateWithoutStart()
+            if !hasStarted {
+                await transport.detach()
+            }
+            return
+        }
+
+        if driver.beginDetaching() {
+            await driver.writer.detachOnce().value
+        }
+        await waitUntilEnded()
+        if let task = readerTaskLock.withLock({ $0 }) {
+            await task.value
+        }
+        if saveFinalCheckpoint && !isForgotten && !protocolErrorFlag.withLock({ $0 }) {
+            await driver.commitFinalDetachCheckpoint()
+        }
+    }
+
+    public func close() async {
+        _ = await closeInternal()
+    }
+
+    private var hasConfirmedHostExit: Bool {
+        if case .confirmedHostExit = terminalCloseOutcome { return true }
+        return false
+    }
+
+    private func beginForget(_ outcome: TerminalCloseOutcome?) -> AirTTYCheckpointRemovalPermit? {
+        let authority = checkpoints.authority
+        guard !restoreRejected, scope.isLive else { return nil }
+        let coordinator = checkpoints.coordinator
+        let version = scope.unreadable
+        return coordinator.lock.withLock {
+            let id = driver.checkpointController.controllerID
+            guard let binding = coordinator.controllers[id]?.binding else { return nil }
+            coordinator.controllers[id]?.forgotten = true
+            guard case .attempt(let permit) = authority.forget(binding, outcome: outcome, unreadable: version) else { return nil }
+            return permit
+        }
+    }
+
+    private func finishForget(_ permit: AirTTYCheckpointRemovalPermit?) async -> Bool {
+        guard let permit else { return false }
+        do {
+            try await checkpoints.remove(sessionID: id, using: permit)
+            failedRemoval = nil
+            return true
+        } catch {
+            failedRemoval = permit
+            return false
+        }
+    }
+
+    @discardableResult
+    public func forget(terminating: Bool) async -> TerminalForgetOutcome {
+        if let (mode, task) = pendingForget, terminating == mode { return await task.value }
+        let permit = terminating || failedRemoval != nil ? nil : beginForget(nil)
+        if !terminating { isForgotten = true }
+        let task = Task { await performForget(terminating: terminating, permit: permit) }
+        pendingForget = (terminating, task)
+        defer { pendingForget = nil }
+        return await task.value
+    }
+
+    private func performForget(terminating: Bool, permit: AirTTYCheckpointRemovalPermit?) async -> TerminalForgetOutcome {
+        pendingRestoringCheckpoint = nil
+        if let failedRemoval {
+            if failedRemoval.request.unreadable != nil {
+                do { try await checkpoints.rescanForRemoval() }
+                catch { return failedRemoval.request.failure }
+            }
+            let retry = checkpoints.authority.retry(failedRemoval)
+            return await finishForget(retry) ? .forgotten : failedRemoval.request.failure
+        }
+        if !terminating {
+            await driver.revokePersistenceAndPublish()
+            if isRestoring {
+                cancelPendingRestore()
+                await waitForRestoreTask()
+            }
+            let removed = await finishForget(permit)
+            if !isEnded {
+                if hasStarted && hasLaunchedTransport && !state.isHistoryOnly && restorationMode != .historyOnly {
+                    await detachInternal(saveFinalCheckpoint: false)
+                } else {
+                    isDetaching = true
+                    isEnded = true
+                    driver.markEndedWithoutStart()
+                    publishEndedStateWithoutStart()
+                }
+            }
+            return removed ? .forgotten : .removalFailed(hostExitConfirmed: hasConfirmedHostExit)
+        }
+
+        // terminating == true (§13.8.2, User Ruling D): only `.confirmedHostExit` deletes checkpoint.
+        if isRestoring {
+            cancelPendingRestore()
+            await waitForRestoreTask()
+            if !hasLaunchedTransport {
+                if !isEnded {
+                    isEnded = true
+                    driver.markEndedWithoutStart()
+                    publishEndedStateWithoutStart()
+                }
+                return .terminationUnconfirmed(error: nil)
+            }
+        }
+
+        if state.isHistoryOnly || restorationMode == .historyOnly {
+            return .terminationUnconfirmed(error: nil)
+        }
+
+        let outcome = await closeInternal()
+        switch outcome {
+        case .confirmedHostExit:
+            let permit = beginForget(outcome)
+            isForgotten = true
+            await driver.revokePersistenceAndPublish()
+            let removed = await finishForget(permit)
+            return removed ? .forgotten : .removalFailed(hostExitConfirmed: true)
+        case .denied(let reason):
+            return .denied(reason: reason)
+        case .attachmentEndedWithoutConfirmedExit(let error):
+            return .terminationUnconfirmed(error: error)
+        }
+    }
+
+    func closeInternal() async -> TerminalCloseOutcome {
+        // 1. Coalesce onto any active close box FIRST, even while detaching concurrently (B3, Structural #3).
+        if let existing = activeCloseBox {
+            return await existing.wait()
+        }
+        // 2. Already ended: return recorded terminal outcome without mutating lastCloseOutcome.
+        if isEnded {
+            return terminalCloseOutcome ?? .attachmentEndedWithoutConfirmedExit(error: nil)
+        }
+        // 3. History-only sessions never send host close frames (§13.8.2, §13.9.2).
+        if state.isHistoryOnly || restorationMode == .historyOnly {
+            return .attachmentEndedWithoutConfirmedExit(error: nil)
+        }
+        // 4. Cancel in-flight restore preparation before transport opens.
+        if isRestoring {
+            cancelPendingRestore()
+            await waitForRestoreTask()
+            if isEnded {
+                return terminalCloseOutcome ?? .attachmentEndedWithoutConfirmedExit(error: nil)
+            }
+            if !hasLaunchedTransport {
+                isEnded = true
+                driver.markEndedWithoutStart()
+                publishEndedStateWithoutStart()
+                let outcome: TerminalCloseOutcome = .attachmentEndedWithoutConfirmedExit(error: nil)
+                terminalCloseOutcome = outcome
+                return outcome
+            }
+        }
+        // 5. Detaching without an active close box: wait for teardown, record outcome only if none recorded.
+        if isDetaching {
+            await waitUntilEnded()
+            let outcome = terminalCloseOutcome ?? .attachmentEndedWithoutConfirmedExit(error: nil)
+            if lastCloseOutcome == nil {
+                lastCloseOutcome = outcome
+                appendFeedbackEvent(.closeOutcome(outcome))
+            }
+            return outcome
+        }
+        // 6. Never started: end locally and forward close once.
+        if !hasStarted || !hasLaunchedTransport {
+            let box = CloseSettlementBox()
+            activeCloseBox = box
+            isEnded = true
+            driver.markEndedWithoutStart()
+            publishEndedStateWithoutStart()
+            if !hasStarted {
+                await transport.close()
+            }
+            let outcome: TerminalCloseOutcome = .attachmentEndedWithoutConfirmedExit(error: nil)
+            terminalCloseOutcome = outcome
+            lastCloseOutcome = outcome
+            appendFeedbackEvent(.closeOutcome(outcome))
+            activeCloseBox = nil
+            box.settle(outcome)
+            return outcome
+        }
+
+        // 7. Normal active close: coalesce future callers on this box until host verdict settles.
+        let box = CloseSettlementBox()
+        activeCloseBox = box
+        isClosePending = true
+        driver.closeRequested.withLock { $0 = true }
+        await transport.close()
+        return await box.wait()
+    }
+
+    func waitUntilEnded() async {
+        guard !isEnded else { return }
+        await withCheckedContinuation { cont in
+            if isEnded { cont.resume() } else { endedWaiters.append(cont) }
+        }
+    }
+
+    func publishEndedStateWithoutStart() {
+        var next = state
+        next.link = .ended(exitCode: nil, error: nil)
+        next.scroll = stateGuard.scrollState
+        applyDirectState(next)
+    }
+
+    func handleSessionEnded(exitCode: Int32?, error: AirTTYConnError?) {
+        isEnded = true
+        let endedOutcome: TerminalCloseOutcome = (exitCode != nil && error == nil)
+            ? .confirmedHostExit(exitCode: exitCode!)
+            : .attachmentEndedWithoutConfirmedExit(error: error)
+        terminalCloseOutcome = endedOutcome
+        if let box = activeCloseBox {
+            activeCloseBox = nil
+            isClosePending = false
+            lastCloseOutcome = endedOutcome
+            appendFeedbackEvent(.closeOutcome(endedOutcome))
+            box.settle(endedOutcome)
+        }
+        let waiters = endedWaiters
+        endedWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+    }
+}

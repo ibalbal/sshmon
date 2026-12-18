@@ -13,7 +13,7 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         let transport: any TerminalPTYTransport = FakeTerminalPTYTransport(script: [
             .attached(info), .shellReplaced(generation: 2), .daemonRestarting
         ])
-        await transport.start(.new)
+        await transport.start(.new, permit: AirTTYTerminalStartPermit.standalone(.new)!)
         var events = transport.events.makeAsyncIterator()
         let data = Data([42])
         let attached = await events.next()
@@ -36,7 +36,7 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         let script: [AirTTYTerminalEvent] = [.output(seg), .daemonRestarting, .input(.discarded(bytes: 2))]
         let fake = FakeTerminalPTYTransport(script: script)
         let transport: any TerminalPTYTransport = fake
-        await transport.start(.new)
+        await transport.start(.new, permit: AirTTYTerminalStartPermit.standalone(.new)!)
         var events = transport.events.makeAsyncIterator()
         for (index, expected) in script.enumerated() {
             let remaining = await fake.remainingEventCount
@@ -57,7 +57,7 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         let size = TerminalSize(cols: 120, rows: 24)
         let data = Data([2])
         let restore = AirTTYPTYResume(ptySessionID: "pty-restore", resumeOffset: 64)
-        await transport.start(.restore(restore))
+        await transport.start(.restore(restore), permit: AirTTYTerminalStartPermit.standalone(.restore(restore))!)
         await transport.write(data)
         let sent = try await transport.writeImmediately(data, forSessionID: "stale")
         XCTAssertFalse(sent)
@@ -75,7 +75,7 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
     func testCancellingConsumerDoesNotRequireAnotherEvent() async {
         let pending = expectation(description: "consumer waiting for event")
         let fake = FakeTerminalPTYTransport(onDemand: { pending.fulfill() })
-        await fake.start(.new)
+        await fake.start(.new, permit: AirTTYTerminalStartPermit.standalone(.new)!)
         let task = Task {
             var events = fake.events.makeAsyncIterator()
             return await events.next()

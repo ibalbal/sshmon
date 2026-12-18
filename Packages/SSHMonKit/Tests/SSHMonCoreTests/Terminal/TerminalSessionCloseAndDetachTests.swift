@@ -32,6 +32,9 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: fake,
             appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 80, rows: 24),
             scheduler: scheduler
@@ -105,6 +108,9 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
             let session = TerminalSessionCore(
                 transport: fake,
                 appearance: makeIsolatedAppearance(),
+                checkpoints: makeIsolatedCheckpointStore().store,
+                checkpointing: nil,
+                hostingResolver: TestHostingResolver(.localDaemon),
                 opening: .new,
                 initialSize: TerminalSize(cols: 80, rows: 24),
                 scheduler: scheduler
@@ -137,6 +143,9 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
             let session = TerminalSessionCore(
                 transport: fake,
                 appearance: makeIsolatedAppearance(),
+                checkpoints: makeIsolatedCheckpointStore().store,
+                checkpointing: nil,
+                hostingResolver: TestHostingResolver(.localDaemon),
                 opening: .new,
                 initialSize: TerminalSize(cols: 80, rows: 24),
                 scheduler: scheduler
@@ -183,6 +192,9 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: fake,
             appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 80, rows: 24),
             scheduler: scheduler
@@ -245,6 +257,9 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: fake,
             appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 80, rows: 24),
             scheduler: scheduler

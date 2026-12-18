@@ -15,7 +15,7 @@ final class BlockingWriteTransport: TerminalPTYTransport {
     }
 
     nonisolated var events: AsyncStream<AirTTYTerminalEvent> { fake.events }
-    func start(_ intent: AirTTYTerminalOpenIntent) async { await fake.start(intent) }
+    func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { await fake.start(intent, permit: permit) }
     func write(_ data: Data) async { await onWrite(data); await fake.write(data) }
     func writeImmediately(_ data: Data, forSessionID sid: String) async throws -> Bool {
         await fake.writeImmediately(data, forSessionID: sid)
@@ -42,19 +42,26 @@ final class TerminalSessionRework1ExtraTests: XCTestCase {
     }
 
     private func makeCore(
+        id: UUID = UUID(),
         transport: any TerminalPTYTransport,
         scheduler: ManualTerminalSessionScheduler = ManualTerminalSessionScheduler(),
         framePublishInterval: Duration = .milliseconds(16),
-        restoredBaseline: TerminalSessionRestoredBaseline? = nil
+        checkpointing: TestCheckpointSpec? = nil,
+        restoring checkpoint: TerminalCheckpoint? = nil
     ) -> TerminalSessionCore {
-        TerminalSessionCore(
+        let fixtureStore = makeIsolatedCheckpointStore().store
+        return TerminalSessionCore(
+            id: id,
             transport: transport,
             appearance: makeIsolatedAppearance(),
+            checkpoints: fixtureStore,
+            checkpointing: checkpointing?.signedIn(to: fixtureStore),
+            hostingResolver: TestHostingResolver(.localDaemon),
+            restoring: checkpoint,
             opening: .new,
             initialSize: TerminalSize(cols: 80, rows: 24),
             scheduler: scheduler,
-            framePublishInterval: framePublishInterval,
-            restoredBaseline: restoredBaseline
+            framePublishInterval: framePublishInterval
         )
     }
 
@@ -253,8 +260,24 @@ final class TerminalSessionRework1ExtraTests: XCTestCase {
 
     // MARK: - Structural #2: All 4 AttachTransition cases with restoredBaseline
 
-    func testStructural2AllFourAttachTransitionsWithRestoredBaseline() async {
-        let baseline = TerminalSessionRestoredBaseline(ptySessionID: "pty-r", streamOffset: 500, shellGeneration: 2)
+    func testStructural2AllFourAttachTransitionsWithRestoredBaseline() async throws {
+        let sessionID = UUID()
+        let context = makeTestCheckpointContext()
+        let blankState = try TerminalStateGuard(options: TerminalOptions(cols: 80, rows: 24)).serializeState()
+        let checkpoint = TerminalCheckpoint(
+            sessionID: sessionID,
+            ptySessionID: "pty-r",
+            streamOffset: 500,
+            shellGeneration: 2,
+            accountID: context.accountID,
+            hostNodeID: context.hostNodeID,
+            cols: 80,
+            rows: 24,
+            state: blankState,
+            title: "",
+            workingDirectory: nil,
+            savedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
 
         // (a1) Matching restore attach preserves parsedOffset and parsedShellGeneration without shellReplacedNotice.
         do {
@@ -266,7 +289,7 @@ final class TerminalSessionRework1ExtraTests: XCTestCase {
                 ))],
                 onDemand: { demand.signal() }
             )
-            let session = makeCore(transport: fake, restoredBaseline: baseline)
+            let session = makeCore(id: sessionID, transport: fake, checkpointing: context, restoring: checkpoint)
             session.start()
             await demand.wait(count: 2)
             await session.waitUntilParserIdle()
@@ -299,7 +322,7 @@ final class TerminalSessionRework1ExtraTests: XCTestCase {
                 ))],
                 onDemand: { demand.signal() }
             )
-            let session = makeCore(transport: fake, restoredBaseline: baseline)
+            let session = makeCore(id: sessionID, transport: fake, checkpointing: context, restoring: checkpoint)
             session.start()
             await demand.wait(count: 2)
             await session.waitUntilParserIdle()
@@ -325,7 +348,7 @@ final class TerminalSessionRework1ExtraTests: XCTestCase {
                 ))],
                 onDemand: { demand.signal() }
             )
-            let session = makeCore(transport: fake, restoredBaseline: baseline)
+            let session = makeCore(id: sessionID, transport: fake, checkpointing: context, restoring: checkpoint)
             session.start()
             await demand.wait(count: 2)
             await session.waitUntilParserIdle()
@@ -350,7 +373,7 @@ final class TerminalSessionRework1ExtraTests: XCTestCase {
         for entry in replacedInfos {
             let demand = DemandLatch()
             let fake = FakeTerminalPTYTransport(script: [.attached(entry.info)], onDemand: { demand.signal() })
-            let session = makeCore(transport: fake, restoredBaseline: baseline)
+            let session = makeCore(id: sessionID, transport: fake, checkpointing: context, restoring: checkpoint)
             session.start()
             await demand.wait(count: 2)
             await session.waitUntilParserIdle()

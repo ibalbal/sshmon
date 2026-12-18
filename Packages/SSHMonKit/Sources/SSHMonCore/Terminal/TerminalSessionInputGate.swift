@@ -55,22 +55,49 @@ final class TerminalSessionInputGate: Sendable {
         var inputClosed = false
         var isDetaching = false
         var isEnded = false
+        var isRestoring = false
+        var isHistoryOnly = false
 
         var isWriteOpen: Bool {
-            !inputClosed && !isDetaching && !isEnded
+            !inputClosed && !isDetaching && !isEnded && !isRestoring && !isHistoryOnly
+        }
+
+        var allowsLocalResize: Bool {
+            (!isDetaching && !isEnded && !isRestoring) && (!inputClosed || isHistoryOnly)
         }
     }
 
-    private let lock = OSAllocatedUnfairLock(initialState: State())
+    private let lock: OSAllocatedUnfairLock<State>
+    private let scope: TerminalSessionScope?
+
+    init(startsInRestorePreparation: Bool = false, startsInHistoryOnly: Bool = false, scope: TerminalSessionScope? = nil) {
+        self.scope = scope
+        var initial = State()
+        if startsInHistoryOnly {
+            initial.isHistoryOnly = true
+            initial.inputClosed = true
+        } else if startsInRestorePreparation {
+            initial.isRestoring = true
+        }
+        self.lock = OSAllocatedUnfairLock(initialState: initial)
+    }
 
     var isInputClosed: Bool {
         lock.withLock { !$0.isWriteOpen }
     }
 
+    var isHistoryOnly: Bool {
+        lock.withLock { $0.isHistoryOnly }
+    }
+
+    var allowsLocalResize: Bool {
+        lock.withLock { $0.allowsLocalResize }
+    }
+
     /// Per-event atomic side-effect check (B4): must be checked before EACH individual
     /// `.bell`, `.send`, `.clipboardCopy`, `.notification`, and remote `.sizeChanged`.
     var canEmitLiveSideEffect: Bool {
-        lock.withLock { !$0.isDetaching && !$0.isEnded }
+        scope?.isLive != false && lock.withLock { !$0.isDetaching && !$0.isEnded && !$0.isRestoring && !$0.isHistoryOnly }
     }
 
     func currentAdmissionSnapshot() -> WriteAdmissionSnapshot {
@@ -80,7 +107,7 @@ final class TerminalSessionInputGate: Sendable {
     }
 
     func isValid(_ stamp: WriteAdmissionStamp) -> Bool {
-        lock.withLock { state in
+        scope?.isLive != false && lock.withLock { state in
             state.isWriteOpen && state.delivered == stamp
         }
     }
@@ -233,6 +260,26 @@ final class TerminalSessionInputGate: Sendable {
                 revocationEpoch: state.delivered.revocationEpoch
             )
             return ReplyAdmission(sessionID: sid, stamp: stamp)
+        }
+    }
+
+    func beginRestorePreparation() {
+        lock.withLock { state in
+            state.isRestoring = true
+        }
+    }
+
+    func finishRestorePreparation() {
+        lock.withLock { state in
+            state.isRestoring = false
+        }
+    }
+
+    func enterHistoryOnlyMode() {
+        lock.withLock { state in
+            state.isRestoring = false
+            state.isHistoryOnly = true
+            state.inputClosed = true
         }
     }
 

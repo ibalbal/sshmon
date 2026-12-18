@@ -111,6 +111,9 @@ final class TerminalSessionThroughputTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: transport,
             appearance: makeIsolatedAppearance(scrollbackLines: 2_000),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 120, rows: 36)
         )
@@ -149,6 +152,9 @@ final class TerminalSessionThroughputTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: transport,
             appearance: makeIsolatedAppearance(scrollbackLines: 10_000),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 120, rows: 36)
         )

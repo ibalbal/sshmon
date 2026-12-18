@@ -66,6 +66,9 @@ final class TerminalSessionReplayIsolationTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: spy,
             appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 80, rows: 24),
             platformCallbacks: callbacks.callbacks,
@@ -178,6 +181,9 @@ final class TerminalSessionReplayIsolationTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: fake,
             appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 80, rows: 24),
             platformCallbacks: callbacks.callbacks,
@@ -207,6 +213,9 @@ final class TerminalSessionReplayIsolationTests: XCTestCase {
             let s = TerminalSessionCore(
                 transport: f,
                 appearance: makeIsolatedAppearance(),
+                checkpoints: makeIsolatedCheckpointStore().store,
+                checkpointing: nil,
+                hostingResolver: TestHostingResolver(.localDaemon),
                 opening: .new,
                 initialSize: TerminalSize(cols: 80, rows: 24),
                 platformCallbacks: callbacks.callbacks,

@@ -1,125 +1,219 @@
-// P2-00 §6.2. All file operations are serialized, including cleanup of obsolete versions.
+// P2-00 §6.2. Directory-coordinated atomic checkpoint store with capacity eviction,
+// display protection, late-write invalidation, and file security attributes.
 import Darwin
+import CryptoKit
 import Foundation
 import OSLog
 
+public struct AirTTYCheckpointRead: Sendable {
+    let value: TerminalCheckpoint
+    let file: CheckpointFile
+    let grant: CheckpointGrant
+    let authority: TerminalCheckpointAuthority
+
+    /// Restore may narrow a read into a verified Core binding, never refresh its version or fence.
+    func restorationGrant(for binding: CheckpointBinding) -> CheckpointGrant? {
+        authority.lock.withLock {
+            guard authority.validReadLocked(grant), binding.identity == file.identity,
+                  binding.login == grant.binding.login, authority.sessionLocked(binding) != nil else { return nil }
+            grant.consumed = true
+            return CheckpointGrant(binding, fence: grant.fence, slot: grant.slot, expected: file,
+                                   operation: .publish, order: grant.order)
+        }
+    }
+
+    public var checkpoint: TerminalCheckpoint? {
+        authority.lock.withLock { authority.validReadLocked(grant) ? value : nil }
+    }
+}
+
 public actor TerminalCheckpointStore {
     private static let logger = Logger(subsystem: "com.airtty", category: "terminal-checkpoints")
-    private static let fileExtension = "checkpoint"
+
     private let directory: URL
+    private let effectiveCapacity: Int
+    nonisolated let coordinator: TerminalCheckpointCoordinator
     private let writeState: @Sendable (FileHandle, Data) throws -> Void
+    nonisolated let io: CheckpointIO
+    nonisolated var authority: TerminalCheckpointAuthority { coordinator.authority }
+    private let beforeCommit: (@Sendable (TerminalCheckpoint, AirTTYCheckpointSavePermit) async -> Void)?
+    private let beforeRemoveIfMatching: (@Sendable () async -> Void)?
 
-    public init(directory: URL) {
-        self.directory = directory
-        writeState = { try $0.write(contentsOf: $1) }
+    /// The authenticated platform captures this once at sign-in, before scheduling session work.
+    public nonisolated func signIn(account: String) -> CheckpointLogin? {
+        authority.signIn(account: account)
     }
 
-    // Allows a short write to be injected without changing the atomic commit path.
-    init(directory: URL, writeState: @escaping @Sendable (FileHandle, Data) throws -> Void) {
-        self.directory = directory
-        self.writeState = writeState
-    }
-
-    public func save(_ checkpoint: TerminalCheckpoint) async throws {
-        let header = try checkpoint.header()
-        try FileManager.default.createDirectory(
-            at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+    public init(directory: URL, capacity: Int = 256 << 20) {
+        self.init(
+            directory: directory,
+            capacity: capacity,
+            writeState: nil,
+            renameFile: nil,
+            removeFile: nil,
+            beforeCommit: nil,
+            beforeRemoveIfMatching: nil
         )
-        try Self.excludeFromBackup(directory)
-        let staging = directory.appendingPathComponent(".\(UUID()).tmp")
-        var options: Data.WritingOptions = [.withoutOverwriting]
-        #if os(iOS)
-        options.insert(.completeFileProtectionUntilFirstUserAuthentication)
-        #endif
-        try Data().write(to: staging, options: options)
-        do {
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staging.path)
-            let handle = try FileHandle(forWritingTo: staging)
-            do {
-                try handle.write(contentsOf: header)
-                try writeState(handle, checkpoint.state)
-            } catch {
-                do { try handle.close() } catch { Self.report("close", error) }
-                throw error
+    }
+
+    init(
+        directory: URL,
+        capacity: Int = 256 << 20,
+        writeState: (@Sendable (FileHandle, Data) throws -> Void)? = nil,
+        renameFile: (@Sendable (String, String) -> Int32)? = nil,
+        removeFile: (@Sendable (URL) throws -> Void)? = nil,
+        beforeCommit: (@Sendable (TerminalCheckpoint, AirTTYCheckpointSavePermit) async -> Void)? = nil,
+        beforeRemoveIfMatching: (@Sendable () async -> Void)? = nil,
+        step: @escaping @Sendable (CheckpointStep) throws -> Void = { _ in }
+    ) {
+        self.directory = directory
+        self.effectiveCapacity = max(0, capacity)
+        let sharedCoordinator = TerminalCheckpointCoordinator.shared(for: directory)
+        self.coordinator = sharedCoordinator
+        let effectiveRemoveFile: @Sendable (URL) throws -> Void = removeFile ?? { try FileManager.default.removeItem(at: $0) }
+        self.writeState = writeState ?? { try $0.write(contentsOf: $1) }
+        self.io = CheckpointIO(step: step, rename: renameFile ?? { Darwin.rename($0, $1) }, remove: effectiveRemoveFile)
+        self.beforeCommit = beforeCommit
+        self.beforeRemoveIfMatching = beforeRemoveIfMatching
+        sharedCoordinator.initialize(capacity: self.effectiveCapacity, io: self.io)
+    }
+
+    public func save(_ checkpoint: TerminalCheckpoint, using permit: AirTTYCheckpointSavePermit) async throws {
+        let key = permit.grant.binding.identity
+        guard authority.isCurrent(permit), key.session == checkpoint.sessionID,
+              key.account == checkpoint.accountID, key.node == checkpoint.hostNodeID else {
+            throw TerminalCheckpointStoreError.staleWrite
+        }
+        defer { authority.lock.withLock { permit.grant.consumed = true } }
+        let header = try checkpoint.header()
+        let name = ".\(UUID().uuidString).tmp"
+        let url = directory.appendingPathComponent(name)
+        try coordinator.view(io: io) { _ in
+            _ = coordinator.lock.withLock { coordinator.activeStagingNames.insert(name) }
+        }
+        defer {
+            Self.deleteStagingFile(url)
+            _ = coordinator.lock.withLock { coordinator.activeStagingNames.remove(name) }
+        }
+        try CheckpointIO.write(header, to: url)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try writeState(handle, checkpoint.state)
+        try io.step(.stageSync)
+        try handle.synchronize()
+        try handle.close()
+        guard try CheckpointIO.digest(url) == Self.digest(header, checkpoint.state) else { throw POSIXError(.EIO) }
+        if let beforeCommit { await beforeCommit(checkpoint, permit) }
+        try coordinator.save(url, permit: permit, capacity: effectiveCapacity, io: io)
+    }
+
+    private static func digest(_ header: Data, _ state: Data) -> Data {
+        var hash = SHA256()
+        hash.update(data: header)
+        hash.update(data: state)
+        return Data(hash.finalize())
+    }
+
+    func rescanForRemoval() throws { try coordinator.view(io: io) { _ in } }
+
+    public func remove(sessionID: UUID, using permit: AirTTYCheckpointRemovalPermit) async throws {
+        guard permit.request.binding.identity.session == sessionID,
+              permit.request.operation == .remove || permit.request.operation == .forget else { throw TerminalCheckpointStoreError.staleWrite }
+        _ = try coordinator.remove(permit, io: io)
+    }
+
+    func removeCorrupt(using permit: AirTTYCheckpointRemovalPermit) throws -> AirTTYTerminalStartPermit? {
+        guard case .corrupt = permit.request.operation else { throw TerminalCheckpointStoreError.staleWrite }
+        defer { authority.releaseCorruptAttempt(permit) }
+        return try coordinator.remove(permit, io: io)
+    }
+
+    public func removeAll(accountID: String, using access: AirTTYCheckpointAccess) async throws {
+        try coordinator.removeAll(account: accountID, access: access, io: io)
+    }
+
+    public func load(sessionID: UUID, using access: AirTTYCheckpointAccess) async throws -> AirTTYCheckpointRead? {
+        try reads(sessionID, using: access).first
+    }
+
+    public func all(using access: AirTTYCheckpointAccess) async throws -> [AirTTYCheckpointRead] {
+        try reads(nil, using: access)
+    }
+
+    private func reads(_ id: UUID?, using access: AirTTYCheckpointAccess) throws -> [AirTTYCheckpointRead] {
+        guard authority.isCurrent(access) else { throw TerminalCheckpointStoreError.staleWrite }
+        return try coordinator.view(io: io) { _ in
+            try coordinator.catalog.values.sorted(by: TerminalCheckpointCoordinator.Entry.older).reversed().compactMap { entry in
+                let key = entry.file.identity
+                guard (id == nil || id == entry.id), key.account == access.context.accountID,
+                      key.node == access.context.hostNodeID, let value = try coordinator.read(entry) else { return nil }
+                guard let grant = authority.readGrant(access, file: entry.file) else { return nil }
+                return AirTTYCheckpointRead(value: value, file: entry.file, grant: grant, authority: authority)
             }
-            try handle.close()
-            try Self.excludeFromBackup(staging)
-            // Both names are in the same directory. rename commits file contents and attributes
-            // together, with no remove-then-create gap even when replacing an existing checkpoint.
-            let destination = file(checkpoint.sessionID)
-            guard rename(staging.path, destination.path) == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
-        } catch {
-            Self.delete(staging)
-            throw error
         }
     }
 
-    public func load(sessionID: UUID) async -> TerminalCheckpoint? {
-        read(sessionID)
+    nonisolated func controllerSnapshot(id: UUID) -> TerminalCheckpointControllerSnapshot {
+        coordinator.controllerSnapshot(id: id)
     }
 
-    public func all() async -> [TerminalCheckpoint] {
-        do {
-            let urls = try FileManager.default.contentsOfDirectory(
-                at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-            )
-            return urls.compactMap { url in
-                guard url.pathExtension == Self.fileExtension,
-                      let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { return nil }
-                return read(id)
-            }
-        } catch CocoaError.fileReadNoSuchFile {
-            return []
-        } catch {
-            Self.report("list", error)
-            return []
+    nonisolated func invalidateController(id: UUID, forgotten: Bool, historyOnly: Bool, shutdown: Bool) {
+        coordinator.invalidateController(id: id, forgotten: forgotten, historyOnly: historyOnly, shutdown: shutdown)
+    }
+
+    func removeCorrupt(_ read: CheckpointGrant, fallback: AirTTYTerminalOpenIntent) async throws -> AirTTYTerminalStartPermit? {
+        await beforeRemoveIfMatching?()
+        guard let permit = authority.cleanCorrupt(read, fallback: fallback) else {
+            throw TerminalCheckpointStoreError.staleWrite
         }
+        return try removeCorrupt(using: permit)
     }
 
-    public func remove(sessionID: UUID) async {
-        Self.delete(file(sessionID))
+    static func isRegularFile(atPath path: String) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
     }
 
-    private func file(_ sessionID: UUID) -> URL {
-        directory.appendingPathComponent(sessionID.uuidString).appendingPathExtension(Self.fileExtension)
-    }
-
-    private func read(_ id: UUID) -> TerminalCheckpoint? {
-        let url = file(id)
-        do {
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            let checkpoint = try TerminalCheckpoint.decode(data, sessionID: id)
-            if checkpoint == nil { Self.delete(url) }
-            return checkpoint
-        } catch CocoaError.fileReadNoSuchFile {
-            return nil
-        } catch {
-            Self.report("read", error)
-            return nil
+    static func isOwnedStagingFilename(_ name: String) -> Bool {
+        guard name.count == 41, name.hasPrefix("."), name.hasSuffix(".tmp") else {
+            return false
         }
+        let stem = name.dropFirst(1).dropLast(4)
+        return stem.count == 36 && UUID(uuidString: String(stem)) != nil
     }
 
-    private static func excludeFromBackup(_ url: URL) throws {
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        var target = url
-        try target.setResourceValues(values)
-    }
-
-    private static func delete(_ url: URL) {
+    static func deleteStagingFile(_ url: URL) {
         do {
             try FileManager.default.removeItem(at: url)
-        } catch CocoaError.fileNoSuchFile {
-            return
         } catch {
-            report("remove", error)
+            if !isNotFoundError(error) {
+                report("remove-staging", error)
+            }
         }
     }
 
-    private static func report(_ operation: String, _ error: Error) {
-        // Avoid logging paths and any metadata copied from the terminal.
+    static func isNotFoundError(_ error: Error) -> Bool {
+        if let cocoa = error as? CocoaError,
+           cocoa.code == .fileNoSuchFile || cocoa.code == .fileReadNoSuchFile {
+            return true
+        }
+        if let posix = error as? POSIXError, posix.code == .ENOENT {
+            return true
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain,
+           nsError.code == NSFileNoSuchFileError || nsError.code == NSFileReadNoSuchFileError {
+            return true
+        }
+        if nsError.domain == NSPOSIXErrorDomain, nsError.code == Int(ENOENT) {
+            return true
+        }
+        return false
+    }
+
+    static func report(_ operation: String, _ error: Error) {
+        // Never log paths, identifiers, accounts, hosts, or terminal content.
         logger.error("Checkpoint \(operation, privacy: .public) failed, code \((error as NSError).code)")
     }
+
 }
