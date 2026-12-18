@@ -1,0 +1,48 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 5]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (0.47秒)
+Test Suite 'Selected tests' started at 2026-12-14 18:35:03.734.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 18:35:03.734.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 18:35:03.734.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:35:03.734.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:35:03.793.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 18:35:03.794.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 18:35:03.794.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:35:03.794.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:35:03.855.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 18:35:03.856.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 18:35:03.856.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:35:03.856.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:35:03.915.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 18:35:03.916.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 18:35:03.916.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:35:03.916.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:35:03.965.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 18:35:03.966.
+Test Suite 'TerminalCheckpointReworkGroupCTests' started at 2026-12-14 18:35:03.966.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6OldSuccessAfterNewFailureUpdatesLastSavedAtWhileKeepingNewerFailure]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupCTests.swift:99: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6OldSuccessAfterNewFailureUpdatesLastSavedAtWhileKeepingNewerFailure] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(2023-11-18 09:33:20 +0000)") - B6: disk has Save A so lastSavedAt must equal tA
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6OldSuccessAfterNewFailureUpdatesLastSavedAtWhileKeepingNewerFailure]' failed (0.050 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6PostCommitDowngradeRevocationStillReflectsCommittedDiskTimestamp]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6PostCommitDowngradeRevocationStillReflectsCommittedDiskTimestamp]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB9MidSyntheticRecoveryCheckpointRestoresCleanlyForSubsequentRealOutput]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupCTests.swift:307: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB9MidSyntheticRecoveryCheckpointRestoresCleanlyForSubsequentRealOutput] : XCTAssertTrue failed - B9: mid-synthetic CSI must NOT eat 'H' from subsequent real text after cold restore, got ["BEFORE_GAP", "", "", "", ""]
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB9MidSyntheticRecoveryCheckpointRestoresCleanlyForSubsequentRealOutput]' failed (0.016 seconds).
+Test Suite 'TerminalCheckpointReworkGroupCTests' failed at 2026-12-14 18:35:04.042.
+	 Executed 3 tests, with 2 failures (0 unexpected) in 0.076 (0.077) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-14 18:35:04.042.
+	 Executed 3 tests, with 2 failures (0 unexpected) in 0.076 (0.077) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 18:35:04.043.
+	 Executed 3 tests, with 2 failures (0 unexpected) in 0.076 (0.077) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

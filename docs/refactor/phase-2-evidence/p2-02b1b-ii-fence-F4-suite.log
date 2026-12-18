@@ -1,0 +1,211 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 590]
+[Planning deferred tasks]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/.build/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[2 / 5] SwiftTerm
+[16 / 45] SSHMonCore
+[20 / 49] SSHMonCore
+[23 / 52] SSHMonCore
+[29 / 58] SSHMonCore
+[37 / 65] SSHMonCore
+[38 / 65] SSHMonCore
+[41 / 65] SSHMonCore-product
+[52 / 69] SSHMonSSHMac-product
+[54 / 71] SSHMonSSHMacTests-product
+[59 / 71] TerminalCheckpointClient-product
+[72 / 86] SSHMonCoreTests-product
+[72 / 87] SSHMonSSHMacTests-product
+[73 / 87] TerminalCheckpointClient-product
+[74 / 87]
+[76 / 87] SSHMonSSHMacTests-product
+[78 / 87] SSHMonSSHMacTests-product
+[78 / 89] SSHMonCoreTests-product
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:430:18: warning: weak variable 'released' was never mutated; consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]
+428 |         })
+429 |         var owner: TerminalSessionCore? = await start(store)
+430 |         weak var released = owner
+    |                  `- warning: weak variable 'released' was never mutated; consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]
+431 |         owner?.driver.checkpointController.setAfterCommitBeforeSettleHookForTesting { finished.signal() }
+432 |         let shared = try XCTUnwrap(owner?.driver.startSaveCheckpointTaskForBoundary())
+
+[#VariableNeverMutated]: <https://docs.swift.org/compiler/documentation/diagnostics/variable-never-mutated>
+[#WeakMutability]: <https://docs.swift.org/compiler/documentation/diagnostics/weak-mutability>
+[82 / 88] SSHMonCoreTests-product
+[84 / 88] SSHMonCoreTests-product
+[86 / 88] SSHMonCoreTests-product
+Build complete! (10.62秒)
+Test Suite 'Selected tests' started at 2026-12-18 09:03:40.343.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 09:03:40.344.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 09:03:40.344.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:03:40.344.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:03:40.414.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 09:03:40.415.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 09:03:40.415.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:03:40.415.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:03:40.488.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 09:03:40.489.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 09:03:40.489.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:03:40.489.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:03:40.552.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 09:03:40.553.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 09:03:40.553.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:03:40.553.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:03:40.622.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 09:03:40.623.
+Test Suite 'TerminalCheckpointBoundedTests' started at 2026-12-18 09:03:40.623.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE01E07NewAdmission]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE01E07NewAdmission]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE02FinalAfterRemoval]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE02FinalAfterRemoval]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE03DirectReplacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE03DirectReplacement]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04RestoredFirstAttachment]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04RestoredFirstAttachment]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04SamePTYReplacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04SamePTYReplacement]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE05IndependentSnapshotChanges]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE05IndependentSnapshotChanges]' passed (0.039 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE06E16PeriodicExplicitAndFinal]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE06E16PeriodicExplicitAndFinal]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE07InvalidatedWhileWaitingForParser]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE07InvalidatedWhileWaitingForParser]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Logout]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Logout]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Remove]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Remove]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Replacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Replacement]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE09BoundedCaptures]' started.
+E09 peaks (1024 requests): ["capture": 1, "pending": 1, "submission": 2, "publication": 1, "snapshot": 2]
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE09BoundedCaptures]' passed (0.021 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE10PausedMainActor]' started.
+E10 peaks: ["capture": 1, "publication": 2, "pending": 1]
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE10PausedMainActor]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE12RealRenameFailureSettlesAfterSuccess]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE12RealRenameFailureSettlesAfterSuccess]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18Capacity]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18Capacity]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18Encoding]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18Encoding]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18IO]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18IO]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE19CancelAndPermanentRevocation]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE19CancelAndPermanentRevocation]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE19ReleaseWhileCommitting]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE19ReleaseWhileCommitting]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE20OlderSnapshotReachesStoreLast]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE20OlderSnapshotReachesStoreLast]' passed (0.008 seconds).
+Test Suite 'TerminalCheckpointBoundedTests' passed at 2026-12-18 09:03:40.834.
+	 Executed 20 tests, with 0 failures (0 unexpected) in 0.209 (0.211) seconds
+Test Suite 'TerminalCheckpointClosureGroupCTests' started at 2026-12-18 09:03:40.834.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12ConcurrentReaderCannotObserveUncommittedCheckpointBeforeEvictionRollback]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12ConcurrentReaderCannotObserveUncommittedCheckpointBeforeEvictionRollback]' passed (0.524 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12InterruptedMidCommitOrphanBackupsAndOverCapacityConvergeOnRestart]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12InterruptedMidCommitOrphanBackupsAndOverCapacityConvergeOnRestart]' passed (0.034 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12SecondVictimEvictionFailurePreservesFirstVictimAndAllExistingFiles]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12SecondVictimEvictionFailurePreservesFirstVictimAndAllExistingFiles]' passed (0.020 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP13ConcurrentFirstStoreInitCannotCommitBeforeInitialScanCompletes]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP13ConcurrentFirstStoreInitCannotCommitBeforeInitialScanCompletes]' passed (0.110 seconds).
+Test Suite 'TerminalCheckpointClosureGroupCTests' passed at 2026-12-18 09:03:41.522.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.687 (0.688) seconds
+Test Suite 'TerminalCheckpointDriverTests' started at 2026-12-18 09:03:41.522.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointCapturesOneParsedSliceBoundary]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointCapturesOneParsedSliceBoundary]' passed (0.174 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointEncodingFailureKeepsLastValidFile]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointEncodingFailureKeepsLastValidFile]' passed (0.017 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointImmediatelyAfterGapCanRestoreAgain]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointImmediatelyAfterGapCanRestoreAgain]' passed (0.020 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointRoundTripPreservesTerminalState]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointRoundTripPreservesTerminalState]' passed (0.027 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointTracksProducingGenerationAcrossReplay]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointTracksProducingGenerationAcrossReplay]' passed (0.020 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointUsesParserMetadataBeforeMainPublication]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointUsesParserMetadataBeforeMainPublication]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testColdGenerationMismatchProducesOneNotice]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testColdGenerationMismatchProducesOneNotice]' passed (0.019 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testGapAdvancesCheckpointOffsetWithoutRealOutput]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testGapAdvancesCheckpointOffsetWithoutRealOutput]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testOldPTYSaveCannotOverwriteReplacedSession]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testOldPTYSaveCannotOverwriteReplacedSession]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testReplacedSessionDropsPreviousPTYBaseline]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testReplacedSessionDropsPreviousPTYBaseline]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testReplayEndedDoesNotRepairParsedOffset]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testReplayEndedDoesNotRepairParsedOffset]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testShellReplacementWithoutOutputKeepsCheckpointGeneration]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testShellReplacementWithoutOutputKeepsCheckpointGeneration]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testSyntheticRecoveryChangesNeitherOffsetNorGeneration]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testSyntheticRecoveryChangesNeitherOffsetNorGeneration]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testTwoConsecutiveColdRestoresPreserveExactOutput]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testTwoConsecutiveColdRestoresPreserveExactOutput]' passed (0.023 seconds).
+Test Suite 'TerminalCheckpointDriverTests' passed at 2026-12-18 09:03:41.907.
+	 Executed 14 tests, with 0 failures (0 unexpected) in 0.383 (0.385) seconds
+Test Suite 'TerminalCheckpointPolicyAndSchedulingTests' started at 2026-12-18 09:03:41.907.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testCheckpointPolicyAndAccessScopeMatrix]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testCheckpointPolicyAndAccessScopeMatrix]' passed (0.054 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testExplicitSaveAwaitsItsOwnCommit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testExplicitSaveAwaitsItsOwnCommit]' passed (0.029 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testIdleCheckpointDoesNotRepeatWithoutChanges]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testIdleCheckpointDoesNotRepeatWithoutChanges]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testOutputDuringSaveRemainsDirty]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testOutputDuringSaveRemainsDirty]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testQuietAndContinuousCheckpointDeadlines]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testQuietAndContinuousCheckpointDeadlines]' passed (0.037 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testScopeDowngradeInvalidatesPendingSave]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testScopeDowngradeInvalidatesPendingSave]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testWallClockChangesDoNotShiftCheckpointDeadlines]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testWallClockChangesDoNotShiftCheckpointDeadlines]' passed (0.012 seconds).
+Test Suite 'TerminalCheckpointPolicyAndSchedulingTests' passed at 2026-12-18 09:03:42.086.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.178 (0.178) seconds
+Test Suite 'TerminalCheckpointReworkGroupCTests' started at 2026-12-18 09:03:42.086.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6OldSuccessAfterNewFailureUpdatesLastSavedAtWhileKeepingNewerFailure]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6OldSuccessAfterNewFailureUpdatesLastSavedAtWhileKeepingNewerFailure]' passed (0.021 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6PostCommitDowngradeRevocationStillReflectsCommittedDiskTimestamp]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6PostCommitDowngradeRevocationStillReflectsCommittedDiskTimestamp]' passed (0.016 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB9MidSyntheticRecoveryCheckpointRestoresCleanlyForSubsequentRealOutput]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB9MidSyntheticRecoveryCheckpointRestoresCleanlyForSubsequentRealOutput]' passed (0.021 seconds).
+Test Suite 'TerminalCheckpointReworkGroupCTests' passed at 2026-12-18 09:03:42.143.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.057 (0.058) seconds
+Test Suite 'TerminalCheckpointStartRevocationTests' started at 2026-12-18 09:03:42.143.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testB05B06ActorEntryAndFinalConsumptionAllBranches]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testB05B06ActorEntryAndFinalConsumptionAllBranches]' passed (0.080 seconds).
+Test Suite 'TerminalCheckpointStartRevocationTests' passed at 2026-12-18 09:03:42.223.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.080 (0.080) seconds
+Test Suite 'TerminalCheckpointStoreConcurrencyTests' started at 2026-12-18 09:03:42.223.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testInitializationRemovesOnlyOwnedStagingFiles]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testInitializationRemovesOnlyOwnedStagingFiles]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testOlderSaveCannotOverwriteNewerCommit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testOlderSaveCannotOverwriteNewerCommit]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testPartialWriteAndRenameFailurePreservePreviousCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testPartialWriteAndRenameFailurePreservePreviousCheckpoint]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveAllInvalidatesAccountWithoutExistingFiles]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveAllInvalidatesAccountWithoutExistingFiles]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveAllInvalidatesInFlightWritesForOnlyThatAccount]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveAllInvalidatesInFlightWritesForOnlyThatAccount]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveCheckingFailureReturnsFalseOnErrorAndTrueOnSuccessOrMissing]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveCheckingFailureReturnsFalseOnErrorAndTrueOnSuccessOrMissing]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveIfMatchingDeletesCorruptOriginalAndPreservesNewerReplacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveIfMatchingDeletesCorruptOriginalAndPreservesNewerReplacement]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveInvalidatesSaveQueuedBeforeStoreEntry]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveInvalidatesSaveQueuedBeforeStoreEntry]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testSharedCoordinatorAcrossDistinctStoreInstancesAndPathAliases]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testSharedCoordinatorAcrossDistinctStoreInstancesAndPathAliases]' passed (0.011 seconds).
+Test Suite 'TerminalCheckpointStoreConcurrencyTests' passed at 2026-12-18 09:03:42.289.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.064 (0.065) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-18 09:03:42.289.
+	 Executed 58 tests, with 0 failures (0 unexpected) in 1.658 (1.666) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:03:42.289.
+	 Executed 58 tests, with 0 failures (0 unexpected) in 1.658 (1.667) seconds

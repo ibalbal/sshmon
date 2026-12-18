@@ -1,0 +1,88 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+Building for debugging...
+[Computing dependencies]
+[1 / 6] SwiftTerm
+[2 / 6] SSHMonCore
+[3 / 7] SSHMonCore
+[14 / 19] SSHMonCore
+[22 / 29] SSHMonCore
+[28 / 40] SSHMonCore
+[32 / 40] SSHMonCore
+[33 / 40] SSHMonCore
+[35 / 40] SSHMonCore
+[36 / 40] SSHMonCore
+[37 / 41] SSHMonCore
+[38 / 40] SSHMonCoreTests-product
+[48 / 50] SSHMonCoreTests-product
+[54 / 55] SSHMonCoreTests-product
+[56 / 56] SSHMonCoreTests-product
+[57 / 61] SSHMonSSHMac
+[60 / 62] SSHMonSSHMacTests-product
+[63 / 64] SSHMonSSHMacTests-product
+[65 / 65] SSHMonSSHMacTests-product
+[69 / 74] SSHMonSSHMac-product
+[69 / 75] TerminalSessionBench-product
+[74 / 78] TerminalCheckpointClient-product
+[77 / 78] TerminalSessionBench-product
+[79 / 80] TerminalCheckpointClient-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-fence-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (10.02秒)
+Test Suite 'Selected tests' started at 2026-12-18 09:11:08.558.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 09:11:08.559.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 09:11:08.559.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:11:08.559.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:11:08.619.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 09:11:08.619.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 09:11:08.619.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:11:08.620.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:11:08.682.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 09:11:08.682.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 09:11:08.682.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:11:08.682.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:11:08.742.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 09:11:08.743.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 09:11:08.743.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:11:08.743.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:11:08.791.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 09:11:08.791.
+Test Suite 'TerminalCheckpointStartRevocationTests' started at 2026-12-18 09:11:08.791.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testB05B06ActorEntryAndFinalConsumptionAllBranches]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testB05B06ActorEntryAndFinalConsumptionAllBranches]' passed (0.094 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testB14B15RevocationDuringQueuedReadsAndLateFeedback]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testB14B15RevocationDuringQueuedReadsAndLateFeedback]' passed (0.024 seconds).
+Test Suite 'TerminalCheckpointStartRevocationTests' passed at 2026-12-18 09:11:08.910.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.118 (0.119) seconds
+Test Suite 'TerminalSessionAddendumTests' started at 2026-12-18 09:11:08.910.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum1AllFourteenEventsRouteUpdatesAndFailClosedControl]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift:96: error: -[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum1AllFourteenEventsRouteUpdatesAndFailClosedControl] : XCTAssertTrue failed
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum1AllFourteenEventsRouteUpdatesAndFailClosedControl]' failed (0.593 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2IllegalOffsetJumpWithoutGapTerminatesAndDetachesNeverCloses]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2IllegalOffsetJumpWithoutGapTerminatesAndDetachesNeverCloses]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2StreamGapImmediateAdvanceSyntheticAndSamePTYReattach]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2StreamGapImmediateAdvanceSyntheticAndSamePTYReattach]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum3GenerationsReplacedSessionSamePTYAdvanceAndCrossGenReplay]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum3GenerationsReplacedSessionSamePTYAdvanceAndCrossGenReplay]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum4PendingInputBytesAndInputNoticeExactArithmetic]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum4PendingInputBytesAndInputNoticeExactArithmetic]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes]' passed (0.004 seconds).
+Test Suite 'TerminalSessionAddendumTests' failed at 2026-12-18 09:11:09.526.
+	 Executed 6 tests, with 1 failure (0 unexpected) in 0.615 (0.616) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 09:11:09.526.
+	 Executed 8 tests, with 1 failure (0 unexpected) in 0.733 (0.734) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 09:11:09.526.
+	 Executed 8 tests, with 1 failure (0 unexpected) in 0.733 (0.735) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

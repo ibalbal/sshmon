@@ -1,0 +1,5 @@
+Building for debugging...
+[Computing dependencies]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/.build/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[3 / 46] SSHMonKit_SSHMonCore
+exit=143

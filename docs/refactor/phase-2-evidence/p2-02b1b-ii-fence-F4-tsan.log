@@ -1,0 +1,1000 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 590]
+[Planning deferred tasks]
+[1 / 300]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-fence-tsan/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[140 / 300] SwiftTerm_SwiftTerm
+[144 / 300]
+[151 / 307] SSHMonTestSupport
+[159 / 307] SSHMonShared
+[175 / 350] SSHMonTestSupportTests-product
+[180 / 350] SwiftTerm
+[192 / 433]
+[196 / 433]
+[209 / 469]
+[212 / 469]
+[217 / 469]
+[220 / 469]
+[230 / 469]
+[239 / 469]
+[242 / 469]
+[251 / 469]
+[255 / 469]
+[259 / 469]
+[260 / 469]
+[278 / 469] SSHMonShared
+[281 / 469] SSHMonShared
+[290 / 469]
+[293 / 469]
+[295 / 469]
+[298 / 469]
+[302 / 469]
+[306 / 469]
+[307 / 469]
+[310 / 469]
+[312 / 469]
+[315 / 470]
+[317 / 470] SSHMonShared
+[323 / 471] SSHMonPersistence
+[334 / 485] SSHMonPersistence
+[335 / 485]
+[337 / 492]
+[340 / 492] SSHMonPersistence
+[347 / 492] SwiftTerm
+[357 / 492] SwiftTerm
+[361 / 492] SSHMonTestSupportTests-product
+[363 / 492] SSHMonTestSupportTests-product
+[365 / 492] SwiftTerm
+[375 / 492] SSHMonTestSupportTests-product
+[376 / 492] SwiftTerm
+[383 / 492] SwiftTerm
+[385 / 492] SwiftTerm-product
+[387 / 492] SwiftTerm-product
+[389 / 492] SSHMonPersistence
+[402 / 494]
+[403 / 494] SwiftTerm
+[405 / 494] SSHMonTestSupportTests-product
+[411 / 494] SSHMonPersistenceTests-product
+[418 / 501] SSHMonPersistenceTests-product
+[429 / 523]
+[432 / 523]
+[441 / 523] SSHMonCore
+[442 / 523] SSHMonCore
+[443 / 523] SSHMonCore
+[443 / 523] SSHMonPersistenceTests-product
+[446 / 523] SSHMonCore
+[448 / 523] SSHMonPersistenceTests-product
+[448 / 523] SwiftTerm
+[449 / 523] SSHMonPersistenceTests-product
+[466 / 525] TerminalSessionBench-product
+[469 / 527] TerminalSessionBench-product
+[471 / 540] SSHMonSSHMac
+[473 / 540] TerminalSessionBench-product
+[475 / 540] SSHMonSSHMac
+[476 / 540] SSHMonSSHMac
+[477 / 540] SSHMonSSHMac
+[478 / 540] SSHMonSSHMac
+[479 / 540] TerminalSessionBench-product
+[481 / 540] SSHMonSSHMac
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[484 / 540] SSHMonSSHMac
+[489 / 540] SSHMonSSHMac
+[492 / 541] SSHMonSSHMacTests-product
+[493 / 541] SSHMonSSHMac
+[496 / 544] TerminalCheckpointClient-product
+[497 / 544] SSHMonSSHMac
+[498 / 544] TerminalCheckpointClient-product
+[499 / 544] SSHMonCore
+[501 / 544] SSHMonCore
+[520 / 546] SSHMonSSHMacTests-product
+[520 / 546]
+[520 / 546] TerminalSessionBench-product
+[532 / 559] SSHMonSSHMacTests-product
+[534 / 572] SSHMonSSHMacTests-product
+[537 / 572] SSHMonCoreTests-product
+[538 / 572] SSHMonCoreTests-product
+[540 / 572] SSHMonCoreTests-product
+[541 / 572] SSHMonCoreTests-product
+[542 / 572] SSHMonCoreTests-product
+[544 / 572] SSHMonCoreTests-product
+[545 / 572] SSHMonCoreTests-product
+[546 / 572] SSHMonCoreTests-product
+[547 / 572] SSHMonCoreTests-product
+[549 / 572] SSHMonCoreTests-product
+[553 / 572] SSHMonCoreTests-product
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:430:18: warning: weak variable 'released' was never mutated; consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]
+428 |         })
+429 |         var owner: TerminalSessionCore? = await start(store)
+430 |         weak var released = owner
+    |                  `- warning: weak variable 'released' was never mutated; consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]
+431 |         owner?.driver.checkpointController.setAfterCommitBeforeSettleHookForTesting { finished.signal() }
+432 |         let shared = try XCTUnwrap(owner?.driver.startSaveCheckpointTaskForBoundary())
+
+[#VariableNeverMutated]: <https://docs.swift.org/compiler/documentation/diagnostics/variable-never-mutated>
+[#WeakMutability]: <https://docs.swift.org/compiler/documentation/diagnostics/weak-mutability>
+[555 / 572] SSHMonSSHMacTests-product
+[560 / 572] SSHMonSSHMacTests-product
+[562 / 572] SSHMonCoreTests-product
+[563 / 572] SSHMonSSHMacTests-product
+[564 / 572] SSHMonSSHMacTests-product
+[566 / 572] SSHMonCoreTests-product
+[568 / 572] SSHMonCoreTests-product
+[570 / 572] SSHMonCoreTests-product
+Build complete! (40.55秒)
+Test Suite 'Selected tests' started at 2026-12-18 09:13:25.621.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 09:13:25.623.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 09:13:25.623.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:13:25.623.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:13:27.868.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 09:13:27.870.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 09:13:27.870.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:13:27.870.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:13:30.122.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 09:13:30.124.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 09:13:30.124.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:13:30.124.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:13:32.437.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 09:13:32.439.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 09:13:32.439.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:13:32.439.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:13:34.772.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 09:13:34.774.
+Test Suite 'AirTTYTerminalAttachmentAuthDedupTests' started at 2026-12-18 09:13:34.774.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketAuthCancelAndFailureStopWithoutRecreateOrRetry]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketAuthCancelAndFailureStopWithoutRecreateOrRetry]' passed (0.304 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketConcurrentRecoveryAndManualReconnectWithPreHeaderTicketBarrier]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketConcurrentRecoveryAndManualReconnectWithPreHeaderTicketBarrier]' passed (0.542 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketPromptDedupSnapshotReplayNewChallengeAndLateOldEpoch]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketPromptDedupSnapshotReplayNewChallengeAndLateOldEpoch]' passed (0.813 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketQueuedPTYInputNeverAnswersAuthPrompt]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketQueuedPTYInputNeverAnswersAuthPrompt]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRequestContextPreservationAndNoAuthManagedResumeProducesZeroPrompts]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRequestContextPreservationAndNoAuthManagedResumeProducesZeroPrompts]' passed (0.273 seconds).
+Test Suite 'AirTTYTerminalAttachmentAuthDedupTests' passed at 2026-12-18 09:13:36.722.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 1.946 (1.948) seconds
+Test Suite 'AirTTYTerminalAttachmentClause5RoleTests' started at 2026-12-18 09:13:36.722.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause10MissingResumeIntentOrCloseRequestFailsBeforeTicketSideEffects]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause10MissingResumeIntentOrCloseRequestFailsBeforeTicketSideEffects]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5ConfirmedControllerWithLeaseUsesAutoAndWithoutLeaseFailsClosedToObserve]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5ConfirmedControllerWithLeaseUsesAutoAndWithoutLeaseFailsClosedToObserve]' passed (0.545 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5ObserverAfterControllerLeavesAndDemotedControllerAlwaysResumeObserve]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5ObserverAfterControllerLeavesAndDemotedControllerAlwaysResumeObserve]' passed (0.806 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5Q44RecreateClearsOldLeaseAndUsesNewSessionLease]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5Q44RecreateClearsOldLeaseAndUsesNewSessionLease]' passed (0.522 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5UndeliveredDemotionStaleLeaseDowngradesToObserverAndClearsLease]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5UndeliveredDemotionStaleLeaseDowngradesToObserverAndClearsLease]' passed (0.545 seconds).
+Test Suite 'AirTTYTerminalAttachmentClause5RoleTests' passed at 2026-12-18 09:13:39.144.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.421 (2.422) seconds
+Test Suite 'AirTTYTerminalAttachmentClause6CloseTests' started at 2026-12-18 09:13:39.144.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6CloseOutcomeTimeoutDeliversErrorAndAcceptedVerdictWinsOverTimeout]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6CloseOutcomeTimeoutDeliversErrorAndAcceptedVerdictWinsOverTimeout]' passed (0.021 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6DuplicateCloseMergeAndWriteForeignDuplicateLateDenialIsolation]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6DuplicateCloseMergeAndWriteForeignDuplicateLateDenialIsolation]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6SessionNotFoundLegSwitchRedeliveryAndConsumerAbandonment]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6SessionNotFoundLegSwitchRedeliveryAndConsumerAbandonment]' passed (0.013 seconds).
+Test Suite 'AirTTYTerminalAttachmentClause6CloseTests' passed at 2026-12-18 09:13:39.185.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.040 (0.040) seconds
+Test Suite 'AirTTYTerminalAttachmentClosingTests' started at 2026-12-18 09:13:39.185.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testControllerCloseBareEOFSurfacesExplicitErrorWithoutReconnect]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testControllerCloseBareEOFSurfacesExplicitErrorWithoutReconnect]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testEarlyConsumerTaskCancellationUnderFullQueueUnblocksAndAllowsCleanDetach]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testEarlyConsumerTaskCancellationUnderFullQueueUnblocksAndAllowsCleanDetach]' passed (0.039 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullL1AndL2ActiveCloseAndDetachReturnWithoutDeadlockAndAreIdempotent]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullL1AndL2ActiveCloseAndDetachReturnWithoutDeadlockAndAreIdempotent]' passed (0.110 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueBareEOFDeliversAdmittedOutputBeforeDaemonRestarting]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueBareEOFDeliversAdmittedOutputBeforeDaemonRestarting]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueNaturalExitDeliversAllAdmittedOutputThenSingleEnded]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueNaturalExitDeliversAllAdmittedOutputThenSingleEnded]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueStructuredErrorDeliversAllAdmittedOutputThenSingleEnded]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueStructuredErrorDeliversAllAdmittedOutputThenSingleEnded]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testHostArbitratedCloseWhenHostNotReadingCompletesWithoutHanging]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testHostArbitratedCloseWhenHostNotReadingCompletesWithoutHanging]' passed (0.273 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketManualReconnectNowUpgradeRequiredEndsOnceWithoutReconnectFailed]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketManualReconnectNowUpgradeRequiredEndsOnceWithoutReconnectFailed]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketUpgradeRequiredWhileAttachedUnblocksSilentReadAndEndsOnce]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketUpgradeRequiredWhileAttachedUnblocksSilentReadAndEndsOnce]' passed (0.272 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketUpgradeRequiredWhileWaitingEndsOnceWithoutSecondOpen]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketUpgradeRequiredWhileWaitingEndsOnceWithoutSecondOpen]' passed (0.271 seconds).
+Test Suite 'AirTTYTerminalAttachmentClosingTests' passed at 2026-12-18 09:13:40.183.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.996 (0.998) seconds
+Test Suite 'AirTTYTerminalAttachmentControlTests' started at 2026-12-18 09:13:40.183.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketAccessScopeOwnerGuestAndNil]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketAccessScopeOwnerGuestAndNil]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketCloseRacingWithQueuedDemotionInL1DeliversControlDeniedAndStaysAlive]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketCloseRacingWithQueuedDemotionInL1DeliversControlDeniedAndStaysAlive]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketExclusiveObserverWritesRejectedLocallyAndSharedObserverAllowed]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketExclusiveObserverWritesRejectedLocallyAndSharedObserverAllowed]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketHandoffFlushesForSharedObserverAndDiscardsOnceForExclusiveObserver]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketHandoffFlushesForSharedObserverAndDiscardsOnceForExclusiveObserver]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketHandoffUnderFullL2PreservesStrictFIFOForConcurrentWrites]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketHandoffUnderFullL2PreservesStrictFIFOForConcurrentWrites]' passed (0.276 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketObserverCloseUnderControlFloodDeliversControlDeniedOnceAndAllowsRepeatClose]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketObserverCloseUnderControlFloodDeliversControlDeniedOnceAndAllowsRepeatClose]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketRoleChangeMidReplayRouteChangeAndControlDeniedOrdering]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketRoleChangeMidReplayRouteChangeAndControlDeniedOrdering]' passed (0.004 seconds).
+Test Suite 'AirTTYTerminalAttachmentControlTests' passed at 2026-12-18 09:13:40.513.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.328 (0.330) seconds
+Test Suite 'AirTTYTerminalAttachmentDrainTests' started at 2026-12-18 09:13:40.513.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testConsumerCloseDuringFullDrainReturnsBeforeNextRead]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testConsumerCloseDuringFullDrainReturnsBeforeNextRead]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testCrossLayerInFlightEventBlockedCommittingToL2DrainsIntactBeforeUpgradeEnded]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testCrossLayerInFlightEventBlockedCommittingToL2DrainsIntactBeforeUpgradeEnded]' passed (0.279 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testExplicitConsumerCancellationDuringFullDrainUnblocksImmediately]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testExplicitConsumerCancellationDuringFullDrainUnblocksImmediately]' passed (0.284 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testMustDeliverFeedbackDrainsBeforeEndedAndRejectsNewInputsDuringDrain]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testMustDeliverFeedbackDrainsBeforeEndedAndRejectsNewInputsDuringDrain]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testUpgradeRequiredDuringOpeningUnblocksPendingOpenAndEndsOnce]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testUpgradeRequiredDuringOpeningUnblocksPendingOpenAndEndsOnce]' passed (0.271 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testUpgradeRequiredWhileL1AndL2FullDrainsAllAcceptedEventsInOrderWithoutAckAndPreservesError]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testUpgradeRequiredWhileL1AndL2FullDrainsAllAcceptedEventsInOrderWithoutAckAndPreservesError]' passed (0.329 seconds).
+Test Suite 'AirTTYTerminalAttachmentDrainTests' passed at 2026-12-18 09:13:41.690.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 1.175 (1.176) seconds
+Test Suite 'AirTTYTerminalAttachmentFlushTests' started at 2026-12-18 09:13:41.690.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testFirstHandoffWriteFailureDiscardsAllBeforeFlushResumes]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testFirstHandoffWriteFailureDiscardsAllBeforeFlushResumes]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testFirstHandoffWriteSuccessSettlesBeforeFlushResumes]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testFirstHandoffWriteSuccessSettlesBeforeFlushResumes]' passed (0.017 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testInterruptedHandoffSettlesEveryChunkBeforeFeedbackEnds]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testInterruptedHandoffSettlesEveryChunkBeforeFeedbackEnds]' passed (0.036 seconds).
+Test Suite 'AirTTYTerminalAttachmentFlushTests' passed at 2026-12-18 09:13:41.749.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.058 (0.059) seconds
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-18 09:13:41.749.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2CancelsAfterReleasingAttachment]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2CancelsAfterReleasingAttachment]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DrainsAfterReleasingAttachment]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DrainsAfterReleasingAttachment]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DropsStreamAfterReleasingAttachment]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DropsStreamAfterReleasingAttachment]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2WhileReplacementWaitsForOldDiscard]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2WhileReplacementWaitsForOldDiscard]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testUpgradeAfterCreationBeforeAdoptDrainsAcceptedOutput]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testUpgradeAfterCreationBeforeAdoptDrainsAcceptedOutput]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testUpgradeWhileInstalledBehindOldFeedbackDrainsPartialFramePrefix]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testUpgradeWhileInstalledBehindOldFeedbackDrainsPartialFramePrefix]' passed (0.343 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-18 09:13:42.142.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.391 (0.393) seconds
+Test Suite 'AirTTYTerminalAttachmentRecoveryEdgeTests' started at 2026-12-18 09:13:42.142.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testDownUpDownBeforeConsumptionDiscardsStaleLatchUntilLinkIsUpAgain]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testDownUpDownBeforeConsumptionDiscardsStaleLatchUntilLinkIsUpAgain]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testInitialUpDuplicateUpAndOrdinaryUpdatesNeverTriggerRecovery]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testInitialUpDuplicateUpAndOrdinaryUpdatesNeverTriggerRecovery]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testManualReconnectAndAutomaticRecoveryCoalesceWithoutDoubleTrigger]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testManualReconnectAndAutomaticRecoveryCoalesceWithoutDoubleTrigger]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testPausedConsumerDownUpBuriedUnderStatusFloodStillTriggersOnce]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testPausedConsumerDownUpBuriedUnderStatusFloodStillTriggersOnce]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testRealSocketSameEpochRecoveryBuriedUnderStatusFloodAndManualReconnectOpensOnce]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testRealSocketSameEpochRecoveryBuriedUnderStatusFloodAndManualReconnectOpensOnce]' passed (0.266 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testUpgradeRequiredStaysLatchedAcrossCompatibleStatusUpdatesAndRecovery]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testUpgradeRequiredStaysLatchedAcrossCompatibleStatusUpdatesAndRecovery]' passed (0.001 seconds).
+Test Suite 'AirTTYTerminalAttachmentRecoveryEdgeTests' passed at 2026-12-18 09:13:42.414.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.271 (0.273) seconds
+Test Suite 'AirTTYTerminalAttachmentRecoveryTests' started at 2026-12-18 09:13:42.415.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testCrossHandleMonotonicityRejectsRegressionsAndResetsOnReplacement]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testCrossHandleMonotonicityRejectsRegressionsAndResetsOnReplacement]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testL2DeliveredOffsetTracksGapAndIgnoresSyntheticAndUndeliveredL1Bytes]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testL2DeliveredOffsetTracksGapAndIgnoresSyntheticAndUndeliveredL1Bytes]' passed (0.275 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testLateSSEEventsFromOldSessionAreFilteredAfterReplacement]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testLateSSEEventsFromOldSessionAreFilteredAfterReplacement]' passed (0.275 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketColdRestoreSessionNotFoundEndsWithoutRecreate]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketColdRestoreSessionNotFoundEndsWithoutRecreate]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketL1ReadAheadBeyondL2NeverSkipsUndeliveredBytesAcrossReconnect]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketL1ReadAheadBeyondL2NeverSkipsUndeliveredBytesAcrossReconnect]' passed (0.265 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketRunningResumeSessionNotFoundRecreatesOnceAndDiscardsOldInput]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketRunningResumeSessionNotFoundRecreatesOnceAndDiscardsOldInput]' passed (0.275 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketSameStreamRecoveryCyclesShellReplaceAndManualReconnectFailure]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketSameStreamRecoveryCyclesShellReplaceAndManualReconnectFailure]' passed (0.009 seconds).
+Test Suite 'AirTTYTerminalAttachmentRecoveryTests' passed at 2026-12-18 09:13:43.521.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 1.105 (1.107) seconds
+Test Suite 'AirTTYTerminalAttachmentTests' started at 2026-12-18 09:13:43.521.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testCloseDuringWaitFinishesStreamWithoutReopening]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testCloseDuringWaitFinishesStreamWithoutReopening]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreMissingSessionEndsWithoutRecreateOrSecondAuth]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreMissingSessionEndsWithoutRecreateOrSecondAuth]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreRetriesOriginalRestoreAfterDaemonUnavailableThenEndsIfMissing]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreRetriesOriginalRestoreAfterDaemonUnavailableThenEndsIfMissing]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreUsesStoredServerPTYIdentifierAndLabelsInteractively]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreUsesStoredServerPTYIdentifierAndLabelsInteractively]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testDetachDuringWaitPreservesManagedPTYAndFinishesStream]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testDetachDuringWaitPreservesManagedPTYAndFinishesStream]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testInitialOpenRetriesOnlyAfterEachRecoveryEdge]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testInitialOpenRetriesOnlyAfterEachRecoveryEdge]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testLinkRecoveryBufferedBeforePTYFailureIsConsumed]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testLinkRecoveryBufferedBeforePTYFailureIsConsumed]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testManagedOutageWaitsPastOldUpAndResumesWithL2DeliveredOffsetAndHandoffOrder]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testManagedOutageWaitsPastOldUpAndResumesWithL2DeliveredOffsetAndHandoffOrder]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testMissingManagedSessionDuringRunningResumeDiscardsInputAndOpensFreshShell]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testMissingManagedSessionDuringRunningResumeDiscardsInputAndOpensFreshShell]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testNonRetryableHostIdentityAuthAndDaemonRejectedEndWithoutRecreate]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testNonRetryableHostIdentityAuthAndDaemonRejectedEndWithoutRecreate]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testRealSocketHalfCloseWriteAndResizeUnblockReadSideAndRecoverOnce]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testRealSocketHalfCloseWriteAndResizeUnblockReadSideAndRecoverOnce]' passed (0.425 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testRealSocketHalfCloseWriteFailurePreservesLateStructuredErrorWithZeroRetries]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testRealSocketHalfCloseWriteFailurePreservesLateStructuredErrorWithZeroRetries]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReconnectCommandFailureKeepsAttachedPTYRunning]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReconnectCommandFailureKeepsAttachedPTYRunning]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReconnectNowWhileWaitingUsesGenuinelyDeliveredL2Offset]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReconnectNowWhileWaitingUsesGenuinelyDeliveredL2Offset]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReplacingUnmanagedHandleClosesIt]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReplacingUnmanagedHandleClosesIt]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testSamePTYWithNewShellReportsDiscardBeforeReplacementAttachment]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testSamePTYWithNewShellReportsDiscardBeforeReplacementAttachment]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUnavailableManualOpenReportsFailureThenWaitsForLink]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUnavailableManualOpenReportsFailureThenWaitsForLink]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUnmanagedOutageDiscardsInputAndOpensWithoutResume]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUnmanagedOutageDiscardsInputAndOpensWithoutResume]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUpgradeRequiredEndsPendingAttachmentWithoutAnotherOpen]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUpgradeRequiredEndsPendingAttachmentWithoutAnotherOpen]' passed (0.001 seconds).
+Test Suite 'AirTTYTerminalAttachmentTests' passed at 2026-12-18 09:13:43.987.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.462 (0.466) seconds
+Test Suite 'FakeTerminalPTYTransportTests' started at 2026-12-18 09:13:43.987.
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testCancellingConsumerDoesNotRequireAnotherEvent]' started.
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testCancellingConsumerDoesNotRequireAnotherEvent]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testImmediateWriteRequiresTheCurrentAttachment]' started.
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testImmediateWriteRequiresTheCurrentAttachment]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testRecordsCallsAndRejectsImmediateWritesWithoutAnAttachment]' started.
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testRecordsCallsAndRejectsImmediateWritesWithoutAnAttachment]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testScriptAdvancesOnlyOnDemandAndEndsOnce]' started.
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testScriptAdvancesOnlyOnDemandAndEndsOnce]' passed (0.000 seconds).
+Test Suite 'FakeTerminalPTYTransportTests' passed at 2026-12-18 09:13:43.990.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Suite 'TerminalCheckpointAuthorityTests' started at 2026-12-18 09:13:43.990.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA01A02InvalidTargetCannotAcquireSave]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA01A02InvalidTargetCannotAcquireSave]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA03A04A05A17SlotConflictAndBothReplacementOrders]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA03A04A05A17SlotConflictAndBothReplacementOrders]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA06A07ForeignForgetPreservesOtherOwner]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA06A07ForeignForgetPreservesOtherOwner]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA08OldCoreCannotDeleteRecreatedFile]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA08OldCoreCannotDeleteRecreatedFile]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA09A10A13A21FailureRetryOnlyOriginalAndConfirmedExit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA09A10A13A21FailureRetryOnlyOriginalAndConfirmedExit]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA10CorruptRemovalDerivesOnlyBoundFallback]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA10CorruptRemovalDerivesOnlyBoundFallback]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA11ReplacementCannotBeDeletedByRetry]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA11ReplacementCannotBeDeletedByRetry]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA12A18ForgetOrReleaseWithoutDisk]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA12A18ForgetOrReleaseWithoutDisk]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA14HostingAndScope]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA14HostingAndScope]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA15A19A20A25RevokeQuarantineAndRelogin]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA15A19A20A25RevokeQuarantineAndRelogin]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA15RevokeReadDisplayAndStartIncludingNoFile]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA15RevokeReadDisplayAndStartIncludingNoFile]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA16OwnerGuestOwner]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA16OwnerGuestOwner]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA20SaveJoinAndEvictionRevalidateTogether]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA20SaveJoinAndEvictionRevalidateTogether]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA22DeniedAndUnknownPreserveEligibility]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA22DeniedAndUnknownPreserveEligibility]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA23DirectoryAlias]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA23DirectoryAlias]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA24IssuerAndOrderBoundary]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA24IssuerAndOrderBoundary]' passed (0.001 seconds).
+Test Suite 'TerminalCheckpointAuthorityTests' passed at 2026-12-18 09:13:44.005.
+	 Executed 16 tests, with 0 failures (0 unexpected) in 0.012 (0.015) seconds
+Test Suite 'TerminalCheckpointBoundedTests' started at 2026-12-18 09:13:44.005.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE01E07NewAdmission]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE01E07NewAdmission]' passed (0.052 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE02FinalAfterRemoval]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE02FinalAfterRemoval]' passed (0.028 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE03DirectReplacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE03DirectReplacement]' passed (0.029 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04RestoredFirstAttachment]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04RestoredFirstAttachment]' passed (0.037 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04SamePTYReplacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04SamePTYReplacement]' passed (0.028 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE05IndependentSnapshotChanges]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE05IndependentSnapshotChanges]' passed (0.125 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE06E16PeriodicExplicitAndFinal]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE06E16PeriodicExplicitAndFinal]' passed (0.032 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE07InvalidatedWhileWaitingForParser]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE07InvalidatedWhileWaitingForParser]' passed (0.020 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Logout]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Logout]' passed (0.030 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Remove]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Remove]' passed (0.026 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Replacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Replacement]' passed (0.037 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE09BoundedCaptures]' started.
+E09 peaks (1024 requests): ["snapshot": 2, "submission": 2, "capture": 1, "pending": 1, "publication": 1]
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE09BoundedCaptures]' passed (0.091 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE10PausedMainActor]' started.
+E10 peaks: ["pending": 1, "capture": 1, "publication": 2]
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE10PausedMainActor]' passed (0.026 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE12RealRenameFailureSettlesAfterSuccess]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE12RealRenameFailureSettlesAfterSuccess]' passed (0.030 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18Capacity]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18Capacity]' passed (0.026 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18Encoding]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18Encoding]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18IO]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE18IO]' passed (0.028 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE19CancelAndPermanentRevocation]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE19CancelAndPermanentRevocation]' passed (0.017 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE19ReleaseWhileCommitting]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE19ReleaseWhileCommitting]' passed (0.017 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE20OlderSnapshotReachesStoreLast]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE20OlderSnapshotReachesStoreLast]' passed (0.028 seconds).
+Test Suite 'TerminalCheckpointBoundedTests' passed at 2026-12-18 09:13:44.731.
+	 Executed 20 tests, with 0 failures (0 unexpected) in 0.722 (0.726) seconds
+Test Suite 'TerminalCheckpointClosureGroupATests' started at 2026-12-18 09:13:44.731.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01ExpiredCoreAfterRemoveAndRecreateDoesNotDeleteNewCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01ExpiredCoreAfterRemoveAndRecreateDoesNotDeleteNewCheckpoint]' passed (0.026 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01PreStartWrongExplicitPTYForgetDoesNotDeleteDiskCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01PreStartWrongExplicitPTYForgetDoesNotDeleteDiskCheckpoint]' passed (0.034 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP02PublicStoreSavePausedBeforeCommitCannotResurrectAfterForget]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP02PublicStoreSavePausedBeforeCommitCannotResurrectAfterForget]' passed (0.038 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP11UnreadableCheckpointOwnershipReturnsRemovalFailedAndSucceedsOnRetry]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP11UnreadableCheckpointOwnershipReturnsRemovalFailedAndSucceedsOnRetry]' passed (0.039 seconds).
+Test Suite 'TerminalCheckpointClosureGroupATests' passed at 2026-12-18 09:13:44.868.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.136 (0.137) seconds
+Test Suite 'TerminalCheckpointClosureGroupBTests' started at 2026-12-18 09:13:44.868.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testNB4ConcurrentExplicitSavesOnUnchangedStateCoalesceIntoSingleCommit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testNB4ConcurrentExplicitSavesOnUnchangedStateCoalesceIntoSingleCommit]' passed (0.022 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03NoCheckpointExplicitRestoreRevokedBeforeStartNeverLaunchesTransport]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03NoCheckpointExplicitRestoreRevokedBeforeStartNeverLaunchesTransport]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03ReaderQueuedBeforeTransportStartRevocationBlocksStartAcrossRestoreBranches]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03ReaderQueuedBeforeTransportStartRevocationBlocksStartAcrossRestoreBranches]' passed (0.073 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP14ConcurrentCoreInitAndAccountLogoutNeverLosesRevocationOrRaces]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP14ConcurrentCoreInitAndAccountLogoutNeverLosesRevocationOrRaces]' passed (0.350 seconds).
+Test Suite 'TerminalCheckpointClosureGroupBTests' passed at 2026-12-18 09:13:45.325.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.456 (0.457) seconds
+Test Suite 'TerminalCheckpointClosureGroupCTests' started at 2026-12-18 09:13:45.325.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12ConcurrentReaderCannotObserveUncommittedCheckpointBeforeEvictionRollback]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12ConcurrentReaderCannotObserveUncommittedCheckpointBeforeEvictionRollback]' passed (0.559 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12InterruptedMidCommitOrphanBackupsAndOverCapacityConvergeOnRestart]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12InterruptedMidCommitOrphanBackupsAndOverCapacityConvergeOnRestart]' passed (0.027 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12SecondVictimEvictionFailurePreservesFirstVictimAndAllExistingFiles]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12SecondVictimEvictionFailurePreservesFirstVictimAndAllExistingFiles]' passed (0.031 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP13ConcurrentFirstStoreInitCannotCommitBeforeInitialScanCompletes]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP13ConcurrentFirstStoreInitCannotCommitBeforeInitialScanCompletes]' passed (0.257 seconds).
+Test Suite 'TerminalCheckpointClosureGroupCTests' passed at 2026-12-18 09:13:46.201.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.874 (0.876) seconds
+Test Suite 'TerminalCheckpointDriverTests' started at 2026-12-18 09:13:46.201.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointCapturesOneParsedSliceBoundary]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointDriverTests.swift:128: error: -[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointCapturesOneParsedSliceBoundary] : XCTAssertTrue failed
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointCapturesOneParsedSliceBoundary]' failed (6.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointEncodingFailureKeepsLastValidFile]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointEncodingFailureKeepsLastValidFile]' passed (0.059 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointImmediatelyAfterGapCanRestoreAgain]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointImmediatelyAfterGapCanRestoreAgain]' passed (0.061 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointRoundTripPreservesTerminalState]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointRoundTripPreservesTerminalState]' passed (0.092 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointTracksProducingGenerationAcrossReplay]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointTracksProducingGenerationAcrossReplay]' passed (0.061 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointUsesParserMetadataBeforeMainPublication]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testCheckpointUsesParserMetadataBeforeMainPublication]' passed (0.040 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testColdGenerationMismatchProducesOneNotice]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testColdGenerationMismatchProducesOneNotice]' passed (0.072 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testGapAdvancesCheckpointOffsetWithoutRealOutput]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testGapAdvancesCheckpointOffsetWithoutRealOutput]' passed (0.029 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testOldPTYSaveCannotOverwriteReplacedSession]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testOldPTYSaveCannotOverwriteReplacedSession]' passed (0.039 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testReplacedSessionDropsPreviousPTYBaseline]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testReplacedSessionDropsPreviousPTYBaseline]' passed (0.048 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testReplayEndedDoesNotRepairParsedOffset]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testReplayEndedDoesNotRepairParsedOffset]' passed (0.029 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testShellReplacementWithoutOutputKeepsCheckpointGeneration]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testShellReplacementWithoutOutputKeepsCheckpointGeneration]' passed (0.031 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testSyntheticRecoveryChangesNeitherOffsetNorGeneration]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testSyntheticRecoveryChangesNeitherOffsetNorGeneration]' passed (0.034 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testTwoConsecutiveColdRestoresPreserveExactOutput]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointDriverTests testTwoConsecutiveColdRestoresPreserveExactOutput]' passed (0.076 seconds).
+Test Suite 'TerminalCheckpointDriverTests' failed at 2026-12-18 09:13:52.882.
+	 Executed 14 tests, with 1 failure (0 unexpected) in 6.677 (6.680) seconds
+Test Suite 'TerminalCheckpointEvidenceTests' started at 2026-12-18 09:13:52.882.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointEvidenceTests testF01F02F03ReadAndAtomicArchivePropagateErrors]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointEvidenceTests testF01F02F03ReadAndAtomicArchivePropagateErrors]' passed (0.001 seconds).
+Test Suite 'TerminalCheckpointEvidenceTests' passed at 2026-12-18 09:13:52.883.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'TerminalCheckpointLifecycleTests' started at 2026-12-18 09:13:52.883.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testCloseAndNaturalExitRetainCheckpointUntilForget]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testCloseAndNaturalExitRetainCheckpointUntilForget]' passed (0.047 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testCloseDenialKeepsAttachmentAndCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testCloseDenialKeepsAttachmentAndCheckpoint]' passed (0.044 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testConcurrentDetachAwaitsOneFinalSave]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testConcurrentDetachAwaitsOneFinalSave]' passed (0.021 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testDetachDrainsThenCommitsFinalCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testDetachDrainsThenCommitsFinalCheckpoint]' passed (0.036 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testForgetRemovalFailureReturnsOutcomeAndRetryDoesNotResendClose]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testForgetRemovalFailureReturnsOutcomeAndRetryDoesNotResendClose]' passed (0.054 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testForgetTerminatingDeletesOnlyOnConfirmedExit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testForgetTerminatingDeletesOnlyOnConfirmedExit]' passed (0.047 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testForgetUsesImmutableCloseOutcomeAcrossConcurrentRequests]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testForgetUsesImmutableCloseOutcomeAcrossConcurrentRequests]' passed (0.046 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testForgetWithoutTerminationDetachesAndPreventsResurrection]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testForgetWithoutTerminationDetachesAndPreventsResurrection]' passed (0.025 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testHistoryOnlyForgetTerminatingDoesNotCloseHostAndKeepsCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testHistoryOnlyForgetTerminatingDoesNotCloseHostAndKeepsCheckpoint]' passed (0.033 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testUnconfirmedEndedNeverDeletesCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testUnconfirmedEndedNeverDeletesCheckpoint]' passed (0.120 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testWriteDenialDoesNotSettleForget]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointLifecycleTests testWriteDenialDoesNotSettleForget]' passed (0.023 seconds).
+Test Suite 'TerminalCheckpointLifecycleTests' passed at 2026-12-18 09:13:53.382.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.496 (0.498) seconds
+Test Suite 'TerminalCheckpointNetdIntegrationTests' started at 2026-12-18 09:13:53.382.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdDetachedReplayGapResumesAtAdvertisedOffset]' started.
+=== P2-02b-1b-ii R2 Evidence ===
+pty_session_id=mpty-640894e9ebf2bdb2fa247677 host_pid=62851 client_pid=62637 exit_mode=clean_detach
+c1_offset=386 ring_base_after_burst=755825 clientB_replay=[755852,1804401) clientB_gaps=[755852] clientB_synth_bytes=0 clientB_real_bytes=1048549
+c2_offset=1804625 clientC_replay=[1804625,1804625) clientC_gaps=[] final_parsed_offset=1804790 output_gen=1 writable_gen=1 shell_count=1
+================================
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdDetachedReplayGapResumesAtAdvertisedOffset]' passed (13.316 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdObserverOverflowCrashAndColdRestore]' started.
+=== P2-02b-1b-ii R3 Evidence ===
+pty_session_id=mpty-43ef471f45558d7740c7a729 host_pid=62956 subject_client_pid=62961 exit_mode=SIGKILL(9)
+observer_role=observer access_scope=owner paused_offset=316 parked=true l2_wait=L2_CAPACITY_WAIT count=1 peakBytes=189716 l2_wait_count=1 l2_peak_bytes=189716 ring_base_after_burst=3201759
+observer_replay=[0,316) stream_gaps=[3201841] synthetic_segments=1 synthetic_bytes=19 synthetic_anchors=[3201841] synthetic_generation=Optional(1)->Optional(1) parked=true capacity_waits=1 synthetic_offset=3201841->3201841
+pre_gap_offset=1253641 post_gap_offset_range=3201841..<4250713 observer_real_bytes=2302513 child_stderr_bytes=0 child_tsan_warnings=0
+saved_cp_offset=4250713 reloaded_cp_offset=4250713 cp_gen=1
+clientC_replay=[4250713,4250713) clientC_gaps=[] clientC_real_bytes=251 final_parsed_offset=4250964 output_gen=1 writable_gen=1 shell_count=1
+================================
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdObserverOverflowCrashAndColdRestore]' passed (7.902 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdTwoColdRestoresKeepSameHostedPTY]' started.
+=== P2-02b-1b-ii R1 Evidence ===
+pty_session_id=mpty-31b7fa80449318f45488fb02 host_pid=63012 client_pid=62637 exit_mode=clean_detach
+c1_offset=335 c1_gen=1 clientB_replay=[335,650) clientB_gaps=[] clientB_synth_bytes=0 clientB_real_bytes=569
+c2_offset=904 c2_gen=1 clientC_replay=[904,1219) clientC_gaps=[] clientC_synth_bytes=0 clientC_real_bytes=569
+final_parsed_offset=1473 output_gen=1 writable_gen=1 shell_count=1
+================================
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdTwoColdRestoresKeepSameHostedPTY]' passed (0.840 seconds).
+Test Suite 'TerminalCheckpointNetdIntegrationTests' passed at 2026-12-18 09:14:15.440.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 22.058 (22.059) seconds
+Test Suite 'TerminalCheckpointPolicyAndSchedulingTests' started at 2026-12-18 09:14:15.440.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testCheckpointPolicyAndAccessScopeMatrix]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testCheckpointPolicyAndAccessScopeMatrix]' passed (0.215 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testExplicitSaveAwaitsItsOwnCommit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testExplicitSaveAwaitsItsOwnCommit]' passed (0.087 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testIdleCheckpointDoesNotRepeatWithoutChanges]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testIdleCheckpointDoesNotRepeatWithoutChanges]' passed (0.031 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testOutputDuringSaveRemainsDirty]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testOutputDuringSaveRemainsDirty]' passed (0.040 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testQuietAndContinuousCheckpointDeadlines]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testQuietAndContinuousCheckpointDeadlines]' passed (0.116 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testScopeDowngradeInvalidatesPendingSave]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testScopeDowngradeInvalidatesPendingSave]' passed (0.053 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testWallClockChangesDoNotShiftCheckpointDeadlines]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointPolicyAndSchedulingTests testWallClockChangesDoNotShiftCheckpointDeadlines]' passed (0.030 seconds).
+Test Suite 'TerminalCheckpointPolicyAndSchedulingTests' passed at 2026-12-18 09:14:16.015.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.572 (0.574) seconds
+Test Suite 'TerminalCheckpointReworkGroupATests' started at 2026-12-18 09:14:16.015.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB1ForgetAfterFailedOrForeignOwnershipNeverDeletesOtherAccountsCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB1ForgetAfterFailedOrForeignOwnershipNeverDeletesOtherAccountsCheckpoint]' passed (0.122 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB2AccountLogoutPreventsPeriodicExplicitReattachAndDetachResurrection]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB2AccountLogoutPreventsPeriodicExplicitReattachAndDetachResurrection]' passed (0.031 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DeinitDuringInFlightPeriodicSavePreventsCommit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DeinitDuringInFlightPeriodicSavePreventsCommit]' passed (0.033 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DowngradeAndPTYReplacementSerializeWithFinalizeCommitCriticalSection]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DowngradeAndPTYReplacementSerializeWithFinalizeCommitCriticalSection]' passed (0.047 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB8EvictionFailureDoesNotReportCommittedAndRecreatedStoreConvergesOverCapacity]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB8EvictionFailureDoesNotReportCommittedAndRecreatedStoreConvergesOverCapacity]' passed (0.029 seconds).
+Test Suite 'TerminalCheckpointReworkGroupATests' passed at 2026-12-18 09:14:16.279.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.263 (0.264) seconds
+Test Suite 'TerminalCheckpointReworkGroupBTests' started at 2026-12-18 09:14:16.279.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB09InvalidExplicitTargetAndPrestartInput]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB09InvalidExplicitTargetAndPrestartInput]' passed (0.020 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationBetweenParserRestoreAndMainApplyNeverPublishesRestoredOrLeaksMetadata]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationBetweenParserRestoreAndMainApplyNeverPublishesRestoredOrLeaksMetadata]' passed (0.031 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationDuringCorruptCheckpointCleanupBlocksFallbackTransportLaunch]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationDuringCorruptCheckpointCleanupBlocksFallbackTransportLaunch]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport]' passed (0.023 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5PreStartHistoryOnlyAndPendingRestoreBlockInputPasteAndRemoteResize]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5PreStartHistoryOnlyAndPendingRestoreBlockInputPasteAndRemoteResize]' passed (0.027 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled]' passed (0.090 seconds).
+Test Suite 'TerminalCheckpointReworkGroupBTests' passed at 2026-12-18 09:14:16.486.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.206 (0.207) seconds
+Test Suite 'TerminalCheckpointReworkGroupCTests' started at 2026-12-18 09:14:16.486.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6OldSuccessAfterNewFailureUpdatesLastSavedAtWhileKeepingNewerFailure]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6OldSuccessAfterNewFailureUpdatesLastSavedAtWhileKeepingNewerFailure]' passed (0.066 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6PostCommitDowngradeRevocationStillReflectsCommittedDiskTimestamp]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6PostCommitDowngradeRevocationStillReflectsCommittedDiskTimestamp]' passed (0.044 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB9MidSyntheticRecoveryCheckpointRestoresCleanlyForSubsequentRealOutput]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB9MidSyntheticRecoveryCheckpointRestoresCleanlyForSubsequentRealOutput]' passed (0.064 seconds).
+Test Suite 'TerminalCheckpointReworkGroupCTests' passed at 2026-12-18 09:14:16.661.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.175 (0.175) seconds
+Test Suite 'TerminalCheckpointStartRevocationTests' started at 2026-12-18 09:14:16.661.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testB05B06ActorEntryAndFinalConsumptionAllBranches]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testB05B06ActorEntryAndFinalConsumptionAllBranches]' passed (0.216 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testB14B15RevocationDuringQueuedReadsAndLateFeedback]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testB14B15RevocationDuringQueuedReadsAndLateFeedback]' passed (0.034 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testR5B07B08BeforeOpeningAndLateHandle]' started.
+R5 pty=mpty-91be080b82241941b872c0b2 late=false opening=false installs=0 shells=1
+R5 pty=mpty-91be080b82241941b872c0b2 late=true opening=true installs=0 shells=1
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testR5B07B08BeforeOpeningAndLateHandle]' passed (0.108 seconds).
+Test Suite 'TerminalCheckpointStartRevocationTests' passed at 2026-12-18 09:14:17.020.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.358 (0.359) seconds
+Test Suite 'TerminalCheckpointStoreConcurrencyTests' started at 2026-12-18 09:14:17.020.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testInitializationRemovesOnlyOwnedStagingFiles]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testInitializationRemovesOnlyOwnedStagingFiles]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testOlderSaveCannotOverwriteNewerCommit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testOlderSaveCannotOverwriteNewerCommit]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testPartialWriteAndRenameFailurePreservePreviousCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testPartialWriteAndRenameFailurePreservePreviousCheckpoint]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveAllInvalidatesAccountWithoutExistingFiles]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveAllInvalidatesAccountWithoutExistingFiles]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveAllInvalidatesInFlightWritesForOnlyThatAccount]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveAllInvalidatesInFlightWritesForOnlyThatAccount]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveCheckingFailureReturnsFalseOnErrorAndTrueOnSuccessOrMissing]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveCheckingFailureReturnsFalseOnErrorAndTrueOnSuccessOrMissing]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveIfMatchingDeletesCorruptOriginalAndPreservesNewerReplacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveIfMatchingDeletesCorruptOriginalAndPreservesNewerReplacement]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveInvalidatesSaveQueuedBeforeStoreEntry]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testRemoveInvalidatesSaveQueuedBeforeStoreEntry]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testSharedCoordinatorAcrossDistinctStoreInstancesAndPathAliases]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreConcurrencyTests testSharedCoordinatorAcrossDistinctStoreInstancesAndPathAliases]' passed (0.016 seconds).
+Test Suite 'TerminalCheckpointStoreConcurrencyTests' passed at 2026-12-18 09:14:17.113.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.091 (0.093) seconds
+Test Suite 'TerminalCheckpointStoreTests' started at 2026-12-18 09:14:17.113.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCapacityEvictsOldestWriteNotOldestRead]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCapacityEvictsOldestWriteNotOldestRead]' passed (0.032 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointV2RoundTripPreservesIdentityAndUInt64Offset]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointV2RoundTripPreservesIdentityAndUInt64Offset]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCorruptEnvelopeCannotSupplyRestoreIdentity]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCorruptEnvelopeCannotSupplyRestoreIdentity]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testDisplayedSessionsAreProtectedUntilReleased]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testDisplayedSessionsAreProtectedUntilReleased]' passed (0.026 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testImpossibleEvictionPlanDoesNotDeleteCandidates]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testImpossibleEvictionPlanDoesNotDeleteCandidates]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testListAndIdempotentRemovalIgnoreUnrelatedFiles]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testListAndIdempotentRemovalIgnoreUnrelatedFiles]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testProtectedCapacityFailurePreservesPreviousBytes]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testProtectedCapacityFailurePreservesPreviousBytes]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testReplacementChargesOnlyNetGrowth]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testReplacementChargesOnlyNetGrowth]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testV1AndUnknownVersionsAreDiscarded]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testV1AndUnknownVersionsAreDiscarded]' passed (0.005 seconds).
+Test Suite 'TerminalCheckpointStoreTests' passed at 2026-12-18 09:14:17.259.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.144 (0.146) seconds
+Test Suite 'TerminalCheckpointTransactionCrashTests' started at 2026-12-18 09:14:17.259.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionCrashTests testR4InterruptedCommitAndRecovery]' started.
+R4.1 tx=54D235C8-3EEE-4E7C-A016-9461C8A7B4CA pty=mpty-d3b10b377e4c71d9bee0c0cf pid=63056 old=["345F7B71-7CC8-4B15-AD04-38D8B5826CE1.checkpoint=3756/f57262f012469217", "9C137E6F-8B53-42A9-8ACD-D4341510BD5D.checkpoint=3791/0ad3fe43b182e018", "incoming=21001/182f7d9f38496dab"]
+R4.1 PARK 1 63061 SIGKILL=9 stderr="" before=[".9DCAEB2B-5314-4552-A8BB-BDAB202C88E5.tmp=21001/182f7d9f38496dab", ".airtty-work-C8B65830-B932-44CA-8FD0-4E94670F580D", ".airtty-work-C8B65830-B932-44CA-8FD0-4E94670F580D/345F7B71-7CC8-4B15-AD04-38D8B5826CE1.old=3756/f57262f012469217", ".airtty-work-C8B65830-B932-44CA-8FD0-4E94670F580D/9C137E6F-8B53-42A9-8ACD-D4341510BD5D.old=3791/0ad3fe43b182e018", "345F7B71-7CC8-4B15-AD04-38D8B5826CE1.checkpoint=3756/f57262f012469217", "9C137E6F-8B53-42A9-8ACD-D4341510BD5D.checkpoint=3791/0ad3fe43b182e018", "child-1.stderr=0/e3b0c44298fc1c14", "incoming=21001/182f7d9f38496dab"]
+R4 load/all=["victim1", "victim2"] used=7547/21001 after=[".airtty-work-C8B65830-B932-44CA-8FD0-4E94670F580D", ".airtty-work-C8B65830-B932-44CA-8FD0-4E94670F580D/345F7B71-7CC8-4B15-AD04-38D8B5826CE1.old=3756/f57262f012469217", ".airtty-work-C8B65830-B932-44CA-8FD0-4E94670F580D/9C137E6F-8B53-42A9-8ACD-D4341510BD5D.old=3791/0ad3fe43b182e018", "345F7B71-7CC8-4B15-AD04-38D8B5826CE1.checkpoint=3756/f57262f012469217", "9C137E6F-8B53-42A9-8ACD-D4341510BD5D.checkpoint=3791/0ad3fe43b182e018", "child-1.stderr=0/e3b0c44298fc1c14", "incoming=21001/182f7d9f38496dab"]
+R4 load/all=["victim1", "victim2"] used=7547/21001 after=[".airtty-work-C8B65830-B932-44CA-8FD0-4E94670F580D", ".airtty-work-C8B65830-B932-44CA-8FD0-4E94670F580D/345F7B71-7CC8-4B15-AD04-38D8B5826CE1.old=3756/f57262f012469217", ".airtty-work-C8B65830-B932-44CA-8FD0-4E94670F580D/9C137E6F-8B53-42A9-8ACD-D4341510BD5D.old=3791/0ad3fe43b182e018", "345F7B71-7CC8-4B15-AD04-38D8B5826CE1.checkpoint=3756/f57262f012469217", "9C137E6F-8B53-42A9-8ACD-D4341510BD5D.checkpoint=3791/0ad3fe43b182e018", "child-1.stderr=0/e3b0c44298fc1c14", "incoming=21001/182f7d9f38496dab"]
+R4 continuous=R4-1-63056
+R4.2 tx=A43366F1-3190-425A-963A-31FAE30DF839 pty=mpty-d3b10b377e4c71d9bee0c0cf pid=63056 old=["3132A2EE-6B65-41F0-B341-434DEE906AB1.checkpoint=3826/4984840b227f7c08", "A43366F1-3190-425A-963A-31FAE30DF839.checkpoint=3768/6ddbe20840965daa", "C9D8D104-DA6C-4EFD-8B1E-662C26684D61.checkpoint=3760/f98bec3e07216713", "incoming=20991/a6066f69a39ef70d"]
+R4.2 PARK 2 63123 SIGKILL=9 stderr="" before=[".96A2B5CD-B81B-4EAE-9F39-6D7954F02396.tmp=20991/a6066f69a39ef70d", ".airtty-transaction", ".airtty-transaction/3132A2EE-6B65-41F0-B341-434DEE906AB1.old=3826/4984840b227f7c08", ".airtty-transaction/A43366F1-3190-425A-963A-31FAE30DF839.old=3768/6ddbe20840965daa", ".airtty-transaction/C9D8D104-DA6C-4EFD-8B1E-662C26684D61.old=3760/f98bec3e07216713", ".airtty-transaction/intent=517/9bb05db385172dc8", ".airtty-transaction/prepared=32/6d2f6276e614a1f0", "3132A2EE-6B65-41F0-B341-434DEE906AB1.checkpoint=3826/4984840b227f7c08", "A43366F1-3190-425A-963A-31FAE30DF839.checkpoint=3768/6ddbe20840965daa", "C9D8D104-DA6C-4EFD-8B1E-662C26684D61.checkpoint=3760/f98bec3e07216713", "child-2.stderr=0/e3b0c44298fc1c14", "incoming=20991/a6066f69a39ef70d"]
+R4 load/all=["victim1", "victim2", "old"] used=11354/20991 after=["3132A2EE-6B65-41F0-B341-434DEE906AB1.checkpoint=3826/4984840b227f7c08", "A43366F1-3190-425A-963A-31FAE30DF839.checkpoint=3768/6ddbe20840965daa", "C9D8D104-DA6C-4EFD-8B1E-662C26684D61.checkpoint=3760/f98bec3e07216713", "child-2.stderr=0/e3b0c44298fc1c14", "incoming=20991/a6066f69a39ef70d"]
+R4 load/all=["victim1", "victim2", "old"] used=11354/20991 after=["3132A2EE-6B65-41F0-B341-434DEE906AB1.checkpoint=3826/4984840b227f7c08", "A43366F1-3190-425A-963A-31FAE30DF839.checkpoint=3768/6ddbe20840965daa", "C9D8D104-DA6C-4EFD-8B1E-662C26684D61.checkpoint=3760/f98bec3e07216713", "child-2.stderr=0/e3b0c44298fc1c14", "incoming=20991/a6066f69a39ef70d"]
+R4 continuous=R4-2-63056
+R4.3 tx=80368B24-2F6D-487E-BAB3-7501E07008AB pty=mpty-d3b10b377e4c71d9bee0c0cf pid=63056 old=["F1ED3C09-0882-4C5A-90CD-00BD58843C76.checkpoint=3785/f9dd2a34da091d36", "FBBB792D-0720-4B81-BCC6-0339CAE22E73.checkpoint=3784/f2434edb8e7a3223", "incoming=20974/a9c1cb2a27d1e7b7"]
+R4.3 PARK 3 63139 SIGKILL=9 stderr="" before=[".airtty-transaction", ".airtty-transaction/F1ED3C09-0882-4C5A-90CD-00BD58843C76.old=3785/f9dd2a34da091d36", ".airtty-transaction/FBBB792D-0720-4B81-BCC6-0339CAE22E73.old=3784/f2434edb8e7a3223", ".airtty-transaction/intent=413/cbef979d14c1d2e3", ".airtty-transaction/prepared=32/b76d0709c9875b13", "80368B24-2F6D-487E-BAB3-7501E07008AB.checkpoint=20974/a9c1cb2a27d1e7b7", "F1ED3C09-0882-4C5A-90CD-00BD58843C76.checkpoint=3785/f9dd2a34da091d36", "FBBB792D-0720-4B81-BCC6-0339CAE22E73.checkpoint=3784/f2434edb8e7a3223", "child-3.stderr=0/e3b0c44298fc1c14", "incoming=20974/a9c1cb2a27d1e7b7"]
+R4 load/all=["victim1", "victim2"] used=7569/20974 after=["F1ED3C09-0882-4C5A-90CD-00BD58843C76.checkpoint=3785/f9dd2a34da091d36", "FBBB792D-0720-4B81-BCC6-0339CAE22E73.checkpoint=3784/f2434edb8e7a3223", "child-3.stderr=0/e3b0c44298fc1c14", "incoming=20974/a9c1cb2a27d1e7b7"]
+R4 load/all=["victim1", "victim2"] used=7569/20974 after=["F1ED3C09-0882-4C5A-90CD-00BD58843C76.checkpoint=3785/f9dd2a34da091d36", "FBBB792D-0720-4B81-BCC6-0339CAE22E73.checkpoint=3784/f2434edb8e7a3223", "child-3.stderr=0/e3b0c44298fc1c14", "incoming=20974/a9c1cb2a27d1e7b7"]
+R4 continuous=R4-3-63056
+R4.4 tx=4CFA5F51-E0B0-47C7-9BA6-03AA08A614A7 pty=mpty-d3b10b377e4c71d9bee0c0cf pid=63056 old=["4CFA5F51-E0B0-47C7-9BA6-03AA08A614A7.checkpoint=3646/a20dde1e559dba74", "94E85F02-666F-4775-AD7E-FE775100448D.checkpoint=3784/f259d1e809be7a64", "BB3376FC-93A3-4704-854B-8DC1FF5F1677.checkpoint=3808/489f58f5472f8227", "incoming=20950/1b1e7804f08e2018"]
+R4.4 PARK 4 63185 SIGKILL=9 stderr="" before=[".airtty-transaction", ".airtty-transaction/4CFA5F51-E0B0-47C7-9BA6-03AA08A614A7.old=3646/a20dde1e559dba74", ".airtty-transaction/94E85F02-666F-4775-AD7E-FE775100448D.old=3784/f259d1e809be7a64", ".airtty-transaction/BB3376FC-93A3-4704-854B-8DC1FF5F1677.old=3808/489f58f5472f8227", ".airtty-transaction/intent=517/5d5db36313ebf946", ".airtty-transaction/prepared=32/729c94d8095a9f72", "4CFA5F51-E0B0-47C7-9BA6-03AA08A614A7.checkpoint=20950/1b1e7804f08e2018", "94E85F02-666F-4775-AD7E-FE775100448D.checkpoint=3784/f259d1e809be7a64", "child-4.stderr=0/e3b0c44298fc1c14", "incoming=20950/1b1e7804f08e2018"]
+R4 load/all=["victim1", "victim2", "old"] used=11238/20950 after=["4CFA5F51-E0B0-47C7-9BA6-03AA08A614A7.checkpoint=3646/a20dde1e559dba74", "94E85F02-666F-4775-AD7E-FE775100448D.checkpoint=3784/f259d1e809be7a64", "BB3376FC-93A3-4704-854B-8DC1FF5F1677.checkpoint=3808/489f58f5472f8227", "child-4.stderr=0/e3b0c44298fc1c14", "incoming=20950/1b1e7804f08e2018"]
+R4 load/all=["victim1", "victim2", "old"] used=11238/20950 after=["4CFA5F51-E0B0-47C7-9BA6-03AA08A614A7.checkpoint=3646/a20dde1e559dba74", "94E85F02-666F-4775-AD7E-FE775100448D.checkpoint=3784/f259d1e809be7a64", "BB3376FC-93A3-4704-854B-8DC1FF5F1677.checkpoint=3808/489f58f5472f8227", "child-4.stderr=0/e3b0c44298fc1c14", "incoming=20950/1b1e7804f08e2018"]
+R4 continuous=R4-4-63056
+R4.5 tx=5973397B-1C9D-41FB-9BC6-F66360D3C16B pty=mpty-d3b10b377e4c71d9bee0c0cf pid=63056 old=["63C2EA42-A069-4386-9350-E1FFBE543A8D.checkpoint=3820/acfcad4ca6f9d809", "EB23AEA4-2F10-4A69-8298-39139F6CBAAE.checkpoint=3778/cb824490c9d88b01", "incoming=20998/e975f787978b15f8"]
+R4.5 PARK 5 63203 SIGKILL=9 stderr="" before=[".airtty-transaction", ".airtty-transaction/63C2EA42-A069-4386-9350-E1FFBE543A8D.old=3820/acfcad4ca6f9d809", ".airtty-transaction/EB23AEA4-2F10-4A69-8298-39139F6CBAAE.old=3778/cb824490c9d88b01", ".airtty-transaction/intent=415/61941ee00c950407", ".airtty-transaction/prepared=32/2331d88adbd1c69d", "5973397B-1C9D-41FB-9BC6-F66360D3C16B.checkpoint=20998/e975f787978b15f8", "child-5.stderr=0/e3b0c44298fc1c14", "incoming=20998/e975f787978b15f8"]
+R4 load/all=["victim1", "victim2"] used=7598/20998 after=["63C2EA42-A069-4386-9350-E1FFBE543A8D.checkpoint=3820/acfcad4ca6f9d809", "EB23AEA4-2F10-4A69-8298-39139F6CBAAE.checkpoint=3778/cb824490c9d88b01", "child-5.stderr=0/e3b0c44298fc1c14", "incoming=20998/e975f787978b15f8"]
+R4 load/all=["victim1", "victim2"] used=7598/20998 after=["63C2EA42-A069-4386-9350-E1FFBE543A8D.checkpoint=3820/acfcad4ca6f9d809", "EB23AEA4-2F10-4A69-8298-39139F6CBAAE.checkpoint=3778/cb824490c9d88b01", "child-5.stderr=0/e3b0c44298fc1c14", "incoming=20998/e975f787978b15f8"]
+R4 continuous=R4-5-63056
+R4.6 tx=C32FB4F7-B094-4E1F-A0E8-08BEEE8285FA pty=mpty-d3b10b377e4c71d9bee0c0cf pid=63056 old=["C2F4F695-FAC5-475A-9E1B-CFF7887D5885.checkpoint=3792/5652d55d5c8431e7", "C32FB4F7-B094-4E1F-A0E8-08BEEE8285FA.checkpoint=3738/f860a7345c22c7bc", "D6F3C45A-191B-4CA5-8D90-25A1EE0531F0.checkpoint=3628/c98dcdff04b838bd", "incoming=21000/7ed3b1eb1591067c"]
+R4.6 PARK 6 63205 SIGKILL=9 stderr="" before=[".airtty-transaction", ".airtty-transaction/C2F4F695-FAC5-475A-9E1B-CFF7887D5885.old=3792/5652d55d5c8431e7", ".airtty-transaction/C32FB4F7-B094-4E1F-A0E8-08BEEE8285FA.old=3738/f860a7345c22c7bc", ".airtty-transaction/D6F3C45A-191B-4CA5-8D90-25A1EE0531F0.old=3628/c98dcdff04b838bd", ".airtty-transaction/committed=32/b72d0c82e572d994", ".airtty-transaction/intent=519/c9d8a4af1d9ce1bb", "C32FB4F7-B094-4E1F-A0E8-08BEEE8285FA.checkpoint=21000/7ed3b1eb1591067c", "child-6.stderr=0/e3b0c44298fc1c14", "incoming=21000/7ed3b1eb1591067c"]
+R4 load/all=["new"] used=21000/21000 after=["C32FB4F7-B094-4E1F-A0E8-08BEEE8285FA.checkpoint=21000/7ed3b1eb1591067c", "child-6.stderr=0/e3b0c44298fc1c14", "incoming=21000/7ed3b1eb1591067c"]
+R4 load/all=["new"] used=21000/21000 after=["C32FB4F7-B094-4E1F-A0E8-08BEEE8285FA.checkpoint=21000/7ed3b1eb1591067c", "child-6.stderr=0/e3b0c44298fc1c14", "incoming=21000/7ed3b1eb1591067c"]
+R4 continuous=R4-6-63056
+R4.7 tx=EEE9CDBE-33FA-4606-82CC-B6C9528BF6D6 pty=mpty-d3b10b377e4c71d9bee0c0cf pid=63056 old=["26B1ECB2-B8D8-441F-9EF4-1A7239C3C49A.checkpoint=3799/b1a6242ae094adc4", "89E80C7B-98C6-4003-A01A-260C07DE0798.checkpoint=3626/a42a2b9e76d2e89d", "incoming=21054/9fc2464ab47de6f2"]
+R4.7 PARK 7 63206 SIGKILL=9 stderr="" before=[".airtty-work-475623B3-04A6-4704-B494-E104E1E51570", ".airtty-work-475623B3-04A6-4704-B494-E104E1E51570/89E80C7B-98C6-4003-A01A-260C07DE0798.old=3626/a42a2b9e76d2e89d", ".airtty-work-475623B3-04A6-4704-B494-E104E1E51570/committed=32/10f2721f69ae730a", ".airtty-work-475623B3-04A6-4704-B494-E104E1E51570/intent=412/c030d0a7c15f5a2c", "EEE9CDBE-33FA-4606-82CC-B6C9528BF6D6.checkpoint=21054/9fc2464ab47de6f2", "child-7.stderr=0/e3b0c44298fc1c14", "incoming=21054/9fc2464ab47de6f2"]
+R4 load/all=["new"] used=21054/21054 after=[".airtty-work-475623B3-04A6-4704-B494-E104E1E51570", ".airtty-work-475623B3-04A6-4704-B494-E104E1E51570/89E80C7B-98C6-4003-A01A-260C07DE0798.old=3626/a42a2b9e76d2e89d", ".airtty-work-475623B3-04A6-4704-B494-E104E1E51570/committed=32/10f2721f69ae730a", ".airtty-work-475623B3-04A6-4704-B494-E104E1E51570/intent=412/c030d0a7c15f5a2c", "EEE9CDBE-33FA-4606-82CC-B6C9528BF6D6.checkpoint=21054/9fc2464ab47de6f2", "child-7.stderr=0/e3b0c44298fc1c14", "incoming=21054/9fc2464ab47de6f2"]
+R4 load/all=["new"] used=21054/21054 after=[".airtty-work-475623B3-04A6-4704-B494-E104E1E51570", ".airtty-work-475623B3-04A6-4704-B494-E104E1E51570/89E80C7B-98C6-4003-A01A-260C07DE0798.old=3626/a42a2b9e76d2e89d", ".airtty-work-475623B3-04A6-4704-B494-E104E1E51570/committed=32/10f2721f69ae730a", ".airtty-work-475623B3-04A6-4704-B494-E104E1E51570/intent=412/c030d0a7c15f5a2c", "EEE9CDBE-33FA-4606-82CC-B6C9528BF6D6.checkpoint=21054/9fc2464ab47de6f2", "child-7.stderr=0/e3b0c44298fc1c14", "incoming=21054/9fc2464ab47de6f2"]
+R4 continuous=R4-7-63056
+R4.8 tx=88CA553F-12B4-497C-8448-D2D812FD57FF pty=mpty-d3b10b377e4c71d9bee0c0cf pid=63056 old=["068EC337-37BC-46DA-8786-3211A0662DC3.checkpoint=3792/28befec49f6d472c", "CF3B55A4-BAF9-48DF-9AFB-EB72384B518C.checkpoint=3760/10e445e5e9767c4b", "incoming=20975/e364d6a73ccad521"]
+R4.8 PARK 8 63208 SIGKILL=9 stderr="" before=[".airtty-transaction", ".airtty-transaction/068EC337-37BC-46DA-8786-3211A0662DC3.old=3792/28befec49f6d472c", ".airtty-transaction/CF3B55A4-BAF9-48DF-9AFB-EB72384B518C.old=3760/10e445e5e9767c4b", ".airtty-transaction/intent=412/d76ae1563b27bd13", ".airtty-transaction/prepared=32/07d11370490bb2bb", ".airtty-transaction/restore=3760/10e445e5e9767c4b", "068EC337-37BC-46DA-8786-3211A0662DC3.checkpoint=3792/28befec49f6d472c", "child-8.stderr=0/e3b0c44298fc1c14", "incoming=20975/e364d6a73ccad521"]
+R4 load/all=["victim1", "victim2"] used=7552/20975 after=["068EC337-37BC-46DA-8786-3211A0662DC3.checkpoint=3792/28befec49f6d472c", "CF3B55A4-BAF9-48DF-9AFB-EB72384B518C.checkpoint=3760/10e445e5e9767c4b", "child-8.stderr=0/e3b0c44298fc1c14", "incoming=20975/e364d6a73ccad521"]
+R4 load/all=["victim1", "victim2"] used=7552/20975 after=["068EC337-37BC-46DA-8786-3211A0662DC3.checkpoint=3792/28befec49f6d472c", "CF3B55A4-BAF9-48DF-9AFB-EB72384B518C.checkpoint=3760/10e445e5e9767c4b", "child-8.stderr=0/e3b0c44298fc1c14", "incoming=20975/e364d6a73ccad521"]
+R4 continuous=R4-8-63056
+R4.9 tx=7C3A023A-7587-4ED2-B94B-D6482B9F4DE5 pty=mpty-d3b10b377e4c71d9bee0c0cf pid=63056 old=["7C3A023A-7587-4ED2-B94B-D6482B9F4DE5.checkpoint=3746/4014867b803e1aab", "7FFBA78E-146F-4403-90EB-F6DC2D59892A.checkpoint=3743/00068cc25b607991", "C36581B8-A67D-4EEC-B9DE-15DF98E54424.checkpoint=3808/20d08ab20c128a76", "incoming=21040/6952117607a307d8"]
+R4.9 PARK 9 63210 SIGKILL=9 stderr="" before=[".airtty-transaction", ".airtty-transaction/7C3A023A-7587-4ED2-B94B-D6482B9F4DE5.old=3746/4014867b803e1aab", ".airtty-transaction/7FFBA78E-146F-4403-90EB-F6DC2D59892A.old=3743/00068cc25b607991", ".airtty-transaction/C36581B8-A67D-4EEC-B9DE-15DF98E54424.old=3808/20d08ab20c128a76", ".airtty-transaction/intent=515/9fa5d2dbe0027e0f", ".airtty-transaction/prepared=32/7a1fcf9e696a46d3", "7C3A023A-7587-4ED2-B94B-D6482B9F4DE5.checkpoint=21040/6952117607a307d8", "child-9.stderr=0/e3b0c44298fc1c14", "incoming=21040/6952117607a307d8"]
+R4.9b PARK 9b 63211 SIGKILL=9 stderr="" before=[".airtty-transaction", ".airtty-transaction/7C3A023A-7587-4ED2-B94B-D6482B9F4DE5.old=3746/4014867b803e1aab", ".airtty-transaction/7FFBA78E-146F-4403-90EB-F6DC2D59892A.old=3743/00068cc25b607991", ".airtty-transaction/C36581B8-A67D-4EEC-B9DE-15DF98E54424.old=3808/20d08ab20c128a76", ".airtty-transaction/intent=515/9fa5d2dbe0027e0f", ".airtty-transaction/prepared=32/7a1fcf9e696a46d3", ".airtty-transaction/restore=3808/20d08ab20c128a76", "7C3A023A-7587-4ED2-B94B-D6482B9F4DE5.checkpoint=3746/4014867b803e1aab", "7FFBA78E-146F-4403-90EB-F6DC2D59892A.checkpoint=3743/00068cc25b607991", "child-9.stderr=0/e3b0c44298fc1c14", "child-9b.stderr=0/e3b0c44298fc1c14", "incoming=21040/6952117607a307d8"]
+R4 load/all=["victim1", "victim2", "old"] used=11297/21040 after=["7C3A023A-7587-4ED2-B94B-D6482B9F4DE5.checkpoint=3746/4014867b803e1aab", "7FFBA78E-146F-4403-90EB-F6DC2D59892A.checkpoint=3743/00068cc25b607991", "C36581B8-A67D-4EEC-B9DE-15DF98E54424.checkpoint=3808/20d08ab20c128a76", "child-9.stderr=0/e3b0c44298fc1c14", "child-9b.stderr=0/e3b0c44298fc1c14", "incoming=21040/6952117607a307d8"]
+R4 load/all=["victim1", "victim2", "old"] used=11297/21040 after=["7C3A023A-7587-4ED2-B94B-D6482B9F4DE5.checkpoint=3746/4014867b803e1aab", "7FFBA78E-146F-4403-90EB-F6DC2D59892A.checkpoint=3743/00068cc25b607991", "C36581B8-A67D-4EEC-B9DE-15DF98E54424.checkpoint=3808/20d08ab20c128a76", "child-9.stderr=0/e3b0c44298fc1c14", "child-9b.stderr=0/e3b0c44298fc1c14", "incoming=21040/6952117607a307d8"]
+R4 continuous=R4-9-63056
+R4.10 tx=04E71144-02D9-4FF0-A98E-0C9F83C89692 pty=mpty-d3b10b377e4c71d9bee0c0cf pid=63056 old=["04E71144-02D9-4FF0-A98E-0C9F83C89692.checkpoint=3753/916084eb0e3e4a5b", "07A4C32D-974E-4E9F-9892-E3E715C52632.checkpoint=3756/254ae391fc6b4590", "5224783B-A259-49AC-8924-A3BBBDAD213A.checkpoint=3651/3b7ed15efc52a8df", "incoming=21012/e3284cabef4a26ad"]
+R4.10 PARK 10 63214 SIGKILL=9 stderr="" before=[".airtty-transaction", ".airtty-transaction/04E71144-02D9-4FF0-A98E-0C9F83C89692.old=3753/916084eb0e3e4a5b", ".airtty-transaction/07A4C32D-974E-4E9F-9892-E3E715C52632.old=3756/254ae391fc6b4590", ".airtty-transaction/5224783B-A259-49AC-8924-A3BBBDAD213A.old=3651/3b7ed15efc52a8df", ".airtty-transaction/intent=517/03eb723a4bbcd3fe", ".airtty-transaction/prepared=32/add544588184137b", ".airtty-transaction/restore=3753/916084eb0e3e4a5b", "04E71144-02D9-4FF0-A98E-0C9F83C89692.checkpoint=21012/e3284cabef4a26ad", "child-10.stderr=0/e3b0c44298fc1c14", "incoming=21012/e3284cabef4a26ad"]
+R4 load/all=["victim1", "victim2", "old"] used=11160/21012 after=["04E71144-02D9-4FF0-A98E-0C9F83C89692.checkpoint=3753/916084eb0e3e4a5b", "07A4C32D-974E-4E9F-9892-E3E715C52632.checkpoint=3756/254ae391fc6b4590", "5224783B-A259-49AC-8924-A3BBBDAD213A.checkpoint=3651/3b7ed15efc52a8df", "child-10.stderr=0/e3b0c44298fc1c14", "incoming=21012/e3284cabef4a26ad"]
+R4 load/all=["victim1", "victim2", "old"] used=11160/21012 after=["04E71144-02D9-4FF0-A98E-0C9F83C89692.checkpoint=3753/916084eb0e3e4a5b", "07A4C32D-974E-4E9F-9892-E3E715C52632.checkpoint=3756/254ae391fc6b4590", "5224783B-A259-49AC-8924-A3BBBDAD213A.checkpoint=3651/3b7ed15efc52a8df", "child-10.stderr=0/e3b0c44298fc1c14", "incoming=21012/e3284cabef4a26ad"]
+R4 continuous=R4-10-63056
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionCrashTests testR4InterruptedCommitAndRecovery]' passed (3.907 seconds).
+Test Suite 'TerminalCheckpointTransactionCrashTests' passed at 2026-12-18 09:14:21.166.
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.907 (3.907) seconds
+Test Suite 'TerminalCheckpointTransactionTests' started at 2026-12-18 09:14:21.166.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA01ToA05A17ExactTargetReplacementAndForget]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA01ToA05A17ExactTargetReplacementAndForget]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA04ForeignPTYCannotReplace]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA04ForeignPTYCannotReplace]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA06A07A08A12A14ConflictingAndRecreatedSlots]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA06A07A08A12A14ConflictingAndRecreatedSlots]' passed (0.019 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA09A10A11A13FailedRetriesAndChangedFile]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA09A10A11A13FailedRetriesAndChangedFile]' passed (0.019 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA15A25LogoutFailureIsolationAndRetry]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA15A25LogoutFailureIsolationAndRetry]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD01SilentShortWrite]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD01SilentShortWrite]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD01ToD06D11PrepareApplyAndMarkerFailures]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD01ToD06D11PrepareApplyAndMarkerFailures]' passed (0.095 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD07ToD09D13RepeatedRecovery]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD07ToD09D13RepeatedRecovery]' passed (0.118 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD10ReadersDuringApplyAndRollback]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD10ReadersDuringApplyAndRollback]' passed (0.081 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD12D26CommittedInterruption]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD12D26CommittedInterruption]' passed (0.042 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD14QuarantineUnprovableIntent]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD14QuarantineUnprovableIntent]' passed (0.071 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD15PreserveUnknownBackup]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD15PreserveUnknownBackup]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD18ProcessLeaseAndTakeover]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD18ProcessLeaseAndTakeover]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD19D20DisplayOrDeletionAfterPlan]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD19D20DisplayOrDeletionAfterPlan]' passed (0.052 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD20A18EndAtFinalMarker]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD20A18EndAtFinalMarker]' passed (0.025 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD22StableTieAndReadDoesNotRefresh]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD22StableTieAndReadDoesNotRefresh]' passed (0.019 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD23ConvergenceFailureAndRecovery]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD23ConvergenceFailureAndRecovery]' passed (0.026 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation]' passed (0.021 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD25A25RestartCleanupCannotExpandToReplacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD25A25RestartCleanupCannotExpandToReplacement]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD25DeleteAndCorruptCleanupRevokedAtMarker]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD25DeleteAndCorruptCleanupRevokedAtMarker]' passed (0.021 seconds).
+Test Suite 'TerminalCheckpointTransactionTests' passed at 2026-12-18 09:14:21.839.
+	 Executed 20 tests, with 0 failures (0 unexpected) in 0.668 (0.673) seconds
+Test Suite 'TerminalColdRestoreAuthorizationTests' started at 2026-12-18 09:14:21.839.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testDoNotPersistStillValidatesExistingCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testDoNotPersistStillValidatesExistingCheckpoint]' passed (0.033 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testHistoryOnlyRejectsMissingCorruptOrForeignCheckpointWithoutOpeningNew]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testHistoryOnlyRejectsMissingCorruptOrForeignCheckpointWithoutOpeningNew]' passed (0.051 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testHistoryOnlyRestoresVerifiedCheckpointWithoutStartingTransportAndAllowsLocalInspection]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testHistoryOnlyRestoresVerifiedCheckpointWithoutStartingTransportAndAllowsLocalInspection]' passed (0.038 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testRejectsForeignAccountHostSessionAndPTYBeforeDisplay]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testRejectsForeignAccountHostSessionAndPTYBeforeDisplay]' passed (0.126 seconds).
+Test Suite 'TerminalColdRestoreAuthorizationTests' passed at 2026-12-18 09:14:22.088.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.248 (0.249) seconds
+Test Suite 'TerminalColdRestoreTests' started at 2026-12-18 09:14:22.088.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testColdRestoreRequestsObserveWithoutLease]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testColdRestoreRequestsObserveWithoutLease]' passed (0.038 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testCorruptOpaqueStateRestoresSamePTYFromZero]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testCorruptOpaqueStateRestoresSamePTYFromZero]' passed (0.053 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testCorruptUnmanagedCheckpointUsesOpeningIntent]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testCorruptUnmanagedCheckpointUsesOpeningIntent]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testMissingHostedSessionEndsWithoutNewShell]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testMissingHostedSessionEndsWithoutNewShell]' passed (0.029 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testNoCheckpointHonorsExplicitOpeningIntent]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testNoCheckpointHonorsExplicitOpeningIntent]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRepeatedStartAndCancelledRestoreDoNotOpenTwice]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRepeatedStartAndCancelledRestoreDoNotOpenTwice]' passed (0.063 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredDEC2026ExpiresWithoutFurtherOutput]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredDEC2026ExpiresWithoutFurtherOutput]' passed (0.052 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredHintBaselineAllowsOnlyNewLiveHints]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredHintBaselineAllowsOnlyNewLiveHints]' passed (0.054 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoreDoesNotEmitExternalSideEffects]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoreDoesNotEmitExternalSideEffects]' passed (0.064 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredPluginMetadataSurvivesUnrelatedOutput]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredPluginMetadataSurvivesUnrelatedOutput]' passed (0.042 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestorePreservesPartialParserContinuation]' started.
+Info: SwiftTerm: Unknown APC code: i
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestorePreservesPartialParserContinuation]' passed (0.289 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestorePublishesScreenBeforeTransportStart]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestorePublishesScreenBeforeTransportStart]' passed (0.043 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testValidUnmanagedCheckpointNeverStartsTransport]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testValidUnmanagedCheckpointNeverStartsTransport]' passed (0.032 seconds).
+Test Suite 'TerminalColdRestoreTests' passed at 2026-12-18 09:14:22.885.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.793 (0.797) seconds
+Test Suite 'TerminalSessionAddendumTests' started at 2026-12-18 09:14:22.885.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum1AllFourteenEventsRouteUpdatesAndFailClosedControl]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum1AllFourteenEventsRouteUpdatesAndFailClosedControl]' passed (0.020 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2IllegalOffsetJumpWithoutGapTerminatesAndDetachesNeverCloses]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2IllegalOffsetJumpWithoutGapTerminatesAndDetachesNeverCloses]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2StreamGapImmediateAdvanceSyntheticAndSamePTYReattach]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2StreamGapImmediateAdvanceSyntheticAndSamePTYReattach]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum3GenerationsReplacedSessionSamePTYAdvanceAndCrossGenReplay]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum3GenerationsReplacedSessionSamePTYAdvanceAndCrossGenReplay]' passed (0.017 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum4PendingInputBytesAndInputNoticeExactArithmetic]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum4PendingInputBytesAndInputNoticeExactArithmetic]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes]' passed (0.014 seconds).
+Test Suite 'TerminalSessionAddendumTests' passed at 2026-12-18 09:14:22.977.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.091 (0.092) seconds
+Test Suite 'TerminalSessionAdmissionTests' started at 2026-12-18 09:14:22.977.
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testBlockedParserSharesBudgetWithAlreadyQueuedWritesBeforeInvalidation]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testBlockedParserSharesBudgetWithAlreadyQueuedWritesBeforeInvalidation]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testFullRingReportsEveryRejectedByteAndOnlySignalsAcceptedInputs]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testFullRingReportsEveryRejectedByteAndOnlySignalsAcceptedInputs]' passed (0.021 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testInvalidationCombinesStaleWritesIntoOneDiscardNotice]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testInvalidationCombinesStaleWritesIntoOneDiscardNotice]' passed (0.033 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testOversizedPasteWhileBusyIsRejectedWholeWithNotice]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testOversizedPasteWhileBusyIsRejectedWholeWithNotice]' passed (0.012 seconds).
+Test Suite 'TerminalSessionAdmissionTests' passed at 2026-12-18 09:14:23.058.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.080 (0.081) seconds
+Test Suite 'TerminalSessionBarrierBudgetTests' started at 2026-12-18 09:14:23.058.
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testBarrierWaitsForWholeCostWhenOnlyOneByteIsFree]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testBarrierWaitsForWholeCostWhenOnlyOneByteIsFree]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testOversizedControlEndsWithOrderedProtocolErrorInsteadOfNormalEOF]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testOversizedControlEndsWithOrderedProtocolErrorInsteadOfNormalEOF]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testProductionReaderChargesAllControlBarriersAndOutputTogether]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testProductionReaderChargesAllControlBarriersAndOutputTogether]' passed (0.012 seconds).
+Test Suite 'TerminalSessionBarrierBudgetTests' passed at 2026-12-18 09:14:23.090.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.031 (0.031) seconds
+Test Suite 'TerminalSessionBaselineTests' started at 2026-12-18 09:14:23.090.
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testAllVisibleQuotaFingerprintsTrackedEvenWhenNewerLineHidesOlderHint]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testAllVisibleQuotaFingerprintsTrackedEvenWhenNewerLineHidesOlderHint]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testApprovalFingerprintIncludesTextBeyondSummaryLimit]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testApprovalFingerprintIncludesTextBeyondSummaryLimit]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testClearingFirstApprovalDoesNotRetriggerSecond]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testClearingFirstApprovalDoesNotRetriggerSecond]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testClearingRightColumnDoesNotRetriggerLeftQuota]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testClearingRightColumnDoesNotRetriggerLeftQuota]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testReplayYesAndLiveNoCompleteApprovalOnce]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testReplayYesAndLiveNoCompleteApprovalOnce]' passed (0.016 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testSameRowEditsAndRedrawKeepBaselineUntilHintDisappears]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testSameRowEditsAndRedrawKeepBaselineUntilHintDisappears]' passed (0.020 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testSyntheticApprovalActivityAndConfirmedSettleTickDoNotNotify]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testSyntheticApprovalActivityAndConfirmedSettleTickDoNotNotify]' passed (0.019 seconds).
+Test Suite 'TerminalSessionBaselineTests' passed at 2026-12-18 09:14:23.207.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.116 (0.118) seconds
+Test Suite 'TerminalSessionCloseAndDetachTests' started at 2026-12-18 09:14:23.207.
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testCloseCoalescesDuplicatesIgnoresWriteDenialHandlesCloseDenialAndRetries]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testCloseCoalescesDuplicatesIgnoresWriteDenialHandlesCloseDenialAndRetries]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testCloseConfirmsNonZeroHostExitAndNeverConfirmsUncertainEndedOutcomes]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testCloseConfirmsNonZeroHostExitAndNeverConfirmsUncertainEndedOutcomes]' passed (0.046 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testDetachDisablesWritesDrainsAdmittedTailAndFinalInputBeforeReturning]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testDetachDisablesWritesDrainsAdmittedTailAndFinalInputBeforeReturning]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testDetachPreservesScriptedDetachTailAndPublishesBeforeReturn]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testDetachPreservesScriptedDetachTailAndPublishesBeforeReturn]' passed (0.012 seconds).
+Test Suite 'TerminalSessionCloseAndDetachTests' passed at 2026-12-18 09:14:23.291.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.082 (0.083) seconds
+Test Suite 'TerminalSessionConcurrencyTests' started at 2026-12-18 09:14:23.291.
+Test Case '-[SSHMonCoreTests.TerminalSessionConcurrencyTests testConcurrentOutputScrollSelectRenderCopySearchResizeAndCleanDetach]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionConcurrencyTests testConcurrentOutputScrollSelectRenderCopySearchResizeAndCleanDetach]' passed (2.656 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionConcurrencyTests testConcurrentOutputStormSearchAndHostClose]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionConcurrencyTests testConcurrentOutputStormSearchAndHostClose]' passed (1.916 seconds).
+Test Suite 'TerminalSessionConcurrencyTests' passed at 2026-12-18 09:14:27.863.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 4.572 (4.572) seconds
+Test Suite 'TerminalSessionCoreTests' started at 2026-12-18 09:14:27.863.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testAutomaticRepliesWriteImmediatelyInOrderWithoutUserInput]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testAutomaticRepliesWriteImmediatelyInOrderWithoutUserInput]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testDEC2026SynchronizedOutputManualSchedulerAndRealTimer]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testDEC2026SynchronizedOutputManualSchedulerAndRealTimer]' passed (0.195 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testOutputRendersOnScreenAndAdvancesMetrics]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testOutputRendersOnScreenAndAdvancesMetrics]' passed (0.024 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testResizeCoalescesRapidBurstsAndRemoteResizeInvokesCallback]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testResizeCoalescesRapidBurstsAndRemoteResizeInvokesCallback]' passed (0.024 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testSendFIFOOrderingAndBracketedPasteOffVsOn]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testSendFIFOOrderingAndBracketedPasteOffVsOn]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testStandardPluginsOSC133AndAlternateScreen]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testStandardPluginsOSC133AndAlternateScreen]' passed (0.030 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testStatePublishingCoalescesMultipleUpdatesWithinFrameWindow]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testStatePublishingCoalescesMultipleUpdatesWithinFrameWindow]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testUnifiedProbeThrottleAtMostFourHzWithTrailingTailProbe]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testUnifiedProbeThrottleAtMostFourHzWithTrailingTailProbe]' passed (0.012 seconds).
+Test Suite 'TerminalSessionCoreTests' passed at 2026-12-18 09:14:28.184.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.319 (0.321) seconds
+Test Suite 'TerminalSessionDeliveryTests' started at 2026-12-18 09:14:28.184.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testCloseDenialWaitsForFeedbackFrameAndKeepsSeparateVerdict]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testCloseDenialWaitsForFeedbackFrameAndKeepsSeparateVerdict]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testDeliveredEndClosesWritesButOrderedBarrierPreservesPriorLiveEffects]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testDeliveredEndClosesWritesButOrderedBarrierPreservesPriorLiveEffects]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFeedbackFloodCoalescesBeforeMainDeliveryAndAcrossUnconsumedFrames]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFeedbackFloodCoalescesBeforeMainDeliveryAndAcrossUnconsumedFrames]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFinalFrameIncludesDiscardBeforeWriterWakeupReturns]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFinalFrameIncludesDiscardBeforeWriterWakeupReturns]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testProtocolFailureHoldsEndAndPublicDetachUntilReleaseFinishes]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testProtocolFailureHoldsEndAndPublicDetachUntilReleaseFinishes]' passed (0.009 seconds).
+Test Suite 'TerminalSessionDeliveryTests' passed at 2026-12-18 09:14:28.232.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.047 (0.048) seconds
+Test Suite 'TerminalSessionReplayIsolationTests' started at 2026-12-18 09:14:28.232.
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testArmedLiveProbeTimerIsCancelledWhenSyntheticRecoveryArrives]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testArmedLiveProbeTimerIsCancelledWhenSyntheticRecoveryArrives]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testReplaySyntheticDelayedProbesProduceZeroSideEffectsThenLiveFiresAllOnce]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testReplaySyntheticDelayedProbesProduceZeroSideEffectsThenLiveFiresAllOnce]' passed (0.021 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testReplayTerminatedDirectlyByEndedWithoutReplayEndedProducesZeroSideEffects]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testReplayTerminatedDirectlyByEndedWithoutReplayEndedProducesZeroSideEffects]' passed (0.010 seconds).
+Test Suite 'TerminalSessionReplayIsolationTests' passed at 2026-12-18 09:14:28.276.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.043 (0.044) seconds
+Test Suite 'TerminalSessionRework1ExtraTests' started at 2026-12-18 09:14:28.276.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1ExtraTests testB1BoundedWriteBacklogDropsExcessWhenTransportWriteStalls]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1ExtraTests testB1BoundedWriteBacklogDropsExcessWhenTransportWriteStalls]' passed (0.019 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1ExtraTests testB3CloseInternalCoalescingAndDeniedFollowedByDetach]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1ExtraTests testB3CloseInternalCoalescingAndDeniedFollowedByDetach]' passed (0.019 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1ExtraTests testB8RepeatedIdenticalDeniedAndNoForceFlushFrameCoalescing]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1ExtraTests testB8RepeatedIdenticalDeniedAndNoForceFlushFrameCoalescing]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1ExtraTests testStructural2AllFourAttachTransitionsWithRestoredBaseline]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1ExtraTests testStructural2AllFourAttachTransitionsWithRestoredBaseline]' passed (0.119 seconds).
+Test Suite 'TerminalSessionRework1ExtraTests' passed at 2026-12-18 09:14:28.446.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.169 (0.170) seconds
+Test Suite 'TerminalSessionRework1Tests' started at 2026-12-18 09:14:28.446.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenQ44ReplacedSessionPreventsStaleInput]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenQ44ReplacedSessionPreventsStaleInput]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenRevokeRestorePreventsStaleInput]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenRevokeRestorePreventsStaleInput]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenShellReplacedPreventsStaleSecondWriteAndReply]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenShellReplacedPreventsStaleSecondWriteAndReply]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1ProtocolErrorDetachNotBlockedByPendingWrite]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1ProtocolErrorDetachNotBlockedByPendingWrite]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB2ReplayHintsDoNotFireOnLiveSGROrUnrelatedRowUpdateThenFireOnRealRedraw]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB2ReplayHintsDoNotFireOnLiveSGROrUnrelatedRowUpdateThenFireOnRealRedraw]' passed (0.029 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB2SyntheticHintsDoNotFireOnLiveSGROrHysteresisExpiry]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB2SyntheticHintsDoNotFireOnLiveSGROrHysteresisExpiry]' passed (0.026 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB3ConcurrentCloseAndDetachPreservesConfirmedExitAndError]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB3ConcurrentCloseAndDetachPreservesConfirmedExitAndError]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB4DetachDuringBlockedCallbackSuppressesRemainingSideEffectsInSameSlice]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB4DetachDuringBlockedCallbackSuppressesRemainingSideEffectsInSameSlice]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB5ControlEventStormRespectsCoalescerBackpressure]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB5ControlEventStormRespectsCoalescerBackpressure]' passed (0.385 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB6UnclosedDec2026FollowedByNormalExitAndErrorCommitsFinalFrame]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB6UnclosedDec2026FollowedByNormalExitAndErrorCommitsFinalFrame]' passed (0.032 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB7LocalResizeAfterLiveOutputDoesNotEchoCallbackOrDuplicateTransportResize]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB7LocalResizeAfterLiveOutputDoesNotEchoCallbackOrDuplicateTransportResize]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB7ReplayDECCOLM132ThenLocalResizeBackTo80IsNotSwallowed]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB7ReplayDECCOLM132ThenLocalResizeBackTo80IsNotSwallowed]' passed (0.016 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB8AlternatingControlInputTitleUpdatesCoalescePerFrameWithoutForceFlush]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB8AlternatingControlInputTitleUpdatesCoalescePerFrameWithoutForceFlush]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB9StaticAIBusyAndLongRunningOSC133CDoNotPollContinuously]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB9StaticAIBusyAndLongRunningOSC133CDoNotPollContinuously]' passed (0.037 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testInterSliceParserQueueSchedulingPreemptsMultiSliceBatch]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testInterSliceParserQueueSchedulingPreemptsMultiSliceBatch]' passed (0.148 seconds).
+Test Suite 'TerminalSessionRework1Tests' passed at 2026-12-18 09:14:29.212.
+	 Executed 15 tests, with 0 failures (0 unexpected) in 0.763 (0.766) seconds
+Test Suite 'TerminalSessionThroughputTests' started at 2026-12-18 09:14:29.212.
+Test Case '-[SSHMonCoreTests.TerminalSessionThroughputTests testBenchmarkFiftyMiBThroughputAndMainThreadHeartbeat]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionThroughputTests.swift:145: -[SSHMonCoreTests.TerminalSessionThroughputTests testBenchmarkFiftyMiBThroughputAndMainThreadHeartbeat] : Test skipped - Opt-in benchmark (set AIRTTY_P202B1B_BENCH=1)
+Test Case '-[SSHMonCoreTests.TerminalSessionThroughputTests testBenchmarkFiftyMiBThroughputAndMainThreadHeartbeat]' skipped (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionThroughputTests testThroughputSanitySmallCorpus]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionThroughputTests testThroughputSanitySmallCorpus]' passed (0.447 seconds).
+Test Suite 'TerminalSessionThroughputTests' passed at 2026-12-18 09:14:29.661.
+	 Executed 2 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.448 (0.449) seconds
+Test Suite 'TerminalSessionViewportAndSearchTests' started at 2026-12-18 09:14:29.661.
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testScrollRequestsUpdateStateAndRenderFrame]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testScrollRequestsUpdateStateAndRenderFrame]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testSearchModesClearAndTenThousandHitCeiling]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testSearchModesClearAndTenThousandHitCeiling]' passed (0.120 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testSelectionVariantsSelectedTextAndScreenTextIncludingWideChars]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testSelectionVariantsSelectedTextAndScreenTextIncludingWideChars]' passed (0.013 seconds).
+Test Suite 'TerminalSessionViewportAndSearchTests' passed at 2026-12-18 09:14:29.810.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.148 (0.149) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 09:14:29.810.
+	 Executed 306 tests, with 1 test skipped and 1 failure (0 unexpected) in 54.961 (55.036) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 09:14:29.810.
+	 Executed 306 tests, with 1 test skipped and 1 failure (0 unexpected) in 54.961 (55.038) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)
+exit=1
+defeda939a392b0866166b522864f0e670f974166ef2beeadcc964de25fce339  .build/p2-02b1b-ii-fence-tsan/out/Products/Debug/TerminalCheckpointClient
+.build/p2-02b1b-ii-fence-tsan/out/Products/Debug/TerminalCheckpointClient:
+	@rpath/libclang_rt.tsan_osx_dynamic.dylib (compatibility version 0.0.0, current version 0.0.0)

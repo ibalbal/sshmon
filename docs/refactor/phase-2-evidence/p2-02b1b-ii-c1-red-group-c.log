@@ -1,0 +1,103 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 1]
+[2 / 25] SSHMonCore
+[4 / 27] SSHMonCore
+[11 / 34] SSHMonCore
+[19 / 40] SSHMonCore
+[20 / 40] SSHMonCore
+[22 / 39] TerminalSessionBench-product
+[34 / 56] SSHMonSSHMac
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: [1;33mwarning: [1;39m'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration\DeprecatedDeclaration]8;;\]
+ [0;36m28 |[0;0m             kSecReturnAttributes as String: true,
+ [0;36m29 |[0;0m             kSecMatchLimit as String: kSecMatchLimitOne,
+ [0;36m30 |[0;0m             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    [0;36m|[0;0m                                                `- [1;33mwarning: [1;39m'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration\DeprecatedDeclaration]8;;\]
+ [0;36m31 |[0;0m         ]
+ [0;36m32 |[0;0m         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: [1;33mwarning: [1;39m'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration\DeprecatedDeclaration]8;;\]
+ [0;36m62 |[0;0m                 // of UI; actual desktop authorization remains an integration test.
+ [0;36m63 |[0;0m                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ [0;36m64 |[0;0m                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    [0;36m|[0;0m                                                            `- [1;33mwarning: [1;39m'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property[0;0m [#]8;;https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration\DeprecatedDeclaration]8;;\]
+ [0;36m65 |[0;0m             }
+ [0;36m66 |[0;0m         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[35 / 56] SSHMonSSHMac
+[39 / 56] TerminalSessionBench-product
+[43 / 56] SSHMonCoreTests-product
+[45 / 72] SSHMonSSHMac
+[46 / 72] SSHMonSSHMac
+[48 / 74] TerminalSessionBench-product
+[59 / 75] SSHMonCoreTests-product
+[59 / 76] SSHMonSSHMac
+[61 / 76] TerminalCheckpointClient-product
+[62 / 76] SSHMonCoreTests-product
+[66 / 74] SSHMonSSHMac-product
+[66 / 74] SSHMonCoreTests-product
+[74 / 87] SSHMonSSHMacTests-product
+[78 / 87] SSHMonSSHMacTests-product
+[79 / 87] SSHMonSSHMacTests-product
+[79 / 87] SSHMonCoreTests-product
+[84 / 91] SSHMonCoreTests-product
+[86 / 91] SSHMonCoreTests-product
+[86 / 91] SSHMonSSHMacTests-product
+[88 / 91] SSHMonSSHMacTests-product
+[90 / 91] SSHMonSSHMacTests-product
+[93 / 93] TerminalSessionBench-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (10.93秒)
+Test Suite 'Selected tests' started at 2026-12-14 19:24:30.991.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 19:24:30.992.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 19:24:30.992.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:24:30.992.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:24:31.054.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 19:24:31.055.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 19:24:31.055.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:24:31.055.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:24:31.123.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 19:24:31.124.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 19:24:31.124.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:24:31.124.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:24:31.187.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 19:24:31.188.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 19:24:31.188.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:24:31.188.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:24:31.237.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 19:24:31.238.
+Test Suite 'TerminalCheckpointClosureGroupCTests' started at 2026-12-14 19:24:31.238.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12ConcurrentReaderCannotObserveUncommittedCheckpointBeforeEvictionRollback]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupCTests.swift:237: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12ConcurrentReaderCannotObserveUncommittedCheckpointBeforeEvictionRollback] : XCTAssertNil failed: "TerminalCheckpoint(sessionID: 7A3AC7A8-5321-4D20-A3B4-F13BDC6A4C3C, ptySessionID: Optional("pty-04"), streamOffset: 1024, shellGeneration: Optional(1), accountID: "acct-gc", hostNodeID: "node-gc", cols: 80, rows: 24, state: 1200 bytes, title: "t-04", workingDirectory: Optional("/tmp"), savedAt: 2023-11-19 13:20:00 +0000, resetParserOnRestore: false)" - P1-2: concurrent load(D) must not observe uncommitted checkpoint D
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupCTests.swift:238: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12ConcurrentReaderCannotObserveUncommittedCheckpointBeforeEvictionRollback] : XCTAssertFalse failed - P1-2: concurrent all() must not observe uncommitted checkpoint D
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12ConcurrentReaderCannotObserveUncommittedCheckpointBeforeEvictionRollback]' failed (0.480 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12InterruptedMidCommitOrphanBackupsAndOverCapacityConvergeOnRestart]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupCTests.swift:270: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12InterruptedMidCommitOrphanBackupsAndOverCapacityConvergeOnRestart] : XCTAssertFalse failed - P1-2: orphan .evict-bak must be cleaned up
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupCTests.swift:271: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12InterruptedMidCommitOrphanBackupsAndOverCapacityConvergeOnRestart] : XCTAssertEqual failed: ("[".evict-bak.11862A09-6799-440C-9CD6-E1DDE2133665.tmp", "EE885F07-F076-49FE-AF08-95EFDC2DE3A2.checkpoint", "551879DA-642A-4357-8664-5E4D7B6F1103.checkpoint"]") is not equal to ("["551879DA-642A-4357-8664-5E4D7B6F1103.checkpoint", "EE885F07-F076-49FE-AF08-95EFDC2DE3A2.checkpoint"]")
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12InterruptedMidCommitOrphanBackupsAndOverCapacityConvergeOnRestart]' failed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12SecondVictimEvictionFailurePreservesFirstVictimAndAllExistingFiles]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupCTests.swift:172: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12SecondVictimEvictionFailurePreservesFirstVictimAndAllExistingFiles] : XCTAssertTrue failed - P1-2: first victim A must be restored intact
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupCTests.swift:180: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12SecondVictimEvictionFailurePreservesFirstVictimAndAllExistingFiles] : XCTAssertEqual failed: ("["E5CE94C2-F9F3-4108-A7D5-BD2EB46390ED.checkpoint", "DFB0D9B6-31A4-45B3-80D2-EB82BE471C21.checkpoint"]") is not equal to ("["DFB0D9B6-31A4-45B3-80D2-EB82BE471C21.checkpoint", "7BFC1AA3-02B9-456B-B883-D685E992A043.checkpoint", "E5CE94C2-F9F3-4108-A7D5-BD2EB46390ED.checkpoint"]")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupCTests.swift:182: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12SecondVictimEvictionFailurePreservesFirstVictimAndAllExistingFiles] : XCTAssertEqual failed: ("[E5CE94C2-F9F3-4108-A7D5-BD2EB46390ED, DFB0D9B6-31A4-45B3-80D2-EB82BE471C21]") is not equal to ("[7BFC1AA3-02B9-456B-B883-D685E992A043, E5CE94C2-F9F3-4108-A7D5-BD2EB46390ED, DFB0D9B6-31A4-45B3-80D2-EB82BE471C21]")
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP12SecondVictimEvictionFailurePreservesFirstVictimAndAllExistingFiles]' failed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP13ConcurrentFirstStoreInitCannotCommitBeforeInitialScanCompletes]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupCTests.swift:330: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP13ConcurrentFirstStoreInitCannotCommitBeforeInitialScanCompletes] : XCTAssertEqual failed: ("41") is not equal to ("40") - P1-3: save during concurrent first init must never exceed 40 files
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupCTests.swift:331: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP13ConcurrentFirstStoreInitCannotCommitBeforeInitialScanCompletes] : XCTAssertLessThanOrEqual failed: ("36572") is greater than ("35712") - P1-3: bytes immediately after save must remain <= capacity
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupCTests testP13ConcurrentFirstStoreInitCannotCommitBeforeInitialScanCompletes]' failed (10.053 seconds).
+Test Suite 'TerminalCheckpointClosureGroupCTests' failed at 2026-12-14 19:24:41.779.
+	 Executed 4 tests, with 9 failures (0 unexpected) in 10.540 (10.541) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-14 19:24:41.779.
+	 Executed 4 tests, with 9 failures (0 unexpected) in 10.540 (10.541) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 19:24:41.779.
+	 Executed 4 tests, with 9 failures (0 unexpected) in 10.540 (10.542) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

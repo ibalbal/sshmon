@@ -1,0 +1,53 @@
+=== P2-02b-1b-ii Static Hygiene Audit ===
+   478  Packages/SSHMonKit/Benchmarks/TerminalSessionBench/main.swift
+   190  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/DirectoryTracker.swift
+   214  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpoint.swift
+   473  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointCoordinator.swift
+   369  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointStore.swift
+   142  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointTypes.swift
+   447  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCheckpointController.swift
+   438  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCore.swift
+   492  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionEventHandler.swift
+   130  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionFeedback.swift
+   301  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionInputGate.swift
+   226  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionLifecycle.swift
+   488  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionParserDriver.swift
+    91  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionPlugin.swift
+   414  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionProbes.swift
+   197  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionRestoration.swift
+   185  Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TitleResolver.swift
+   174  Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeTerminalPTYTransport.swift
+   446  Packages/SSHMonKit/Tests/Fixtures/TerminalCheckpointClient/main.swift
+   493  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointDriverTests.swift
+   453  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointLifecycleTests.swift
+   493  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdFixture.swift
+   499  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdIntegrationTests.swift
+   467  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointPolicyAndSchedulingTests.swift
+   452  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreConcurrencyTests.swift
+   463  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreTests.swift
+   209  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalColdRestoreAuthorizationTests.swift
+   461  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalColdRestoreTests.swift
+   427  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift
+   141  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift
+   108  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBarrierBudgetTests.swift
+   132  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift
+   280  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCloseAndDetachTests.swift
+   156  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionConcurrencyTests.swift
+   442  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCoreTests.swift
+   178  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift
+   250  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionReplayIsolationTests.swift
+   387  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1ExtraTests.swift
+   486  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift
+    45  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionTestGates.swift
+   474  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionTestHelpers.swift
+   217  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionThroughputTests.swift
+   168  Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionViewportAndSearchTests.swift
+
+Total P2-02b-1b-ii Swift files audited: 43
+Max line count: 499 (Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdIntegrationTests.swift)
+Files > 500 lines: []
+try? hits in ii files: 0
+sleep hits in ii files: 0
+LiveFilteredScreenReader hits: 0
+
+AUDIT STATUS: PASS

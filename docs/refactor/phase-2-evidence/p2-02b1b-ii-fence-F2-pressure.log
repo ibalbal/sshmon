@@ -1,0 +1,77 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 15] SSHMonCore
+[2 / 19] SSHMonCore
+[6 / 23] SSHMonCore
+[15 / 32] SSHMonCore
+[24 / 43] SSHMonCore
+[25 / 43] SSHMonCore
+[27 / 46] TerminalSessionBench-product
+[37 / 46] SSHMonSSHMac-product
+[37 / 46] SSHMonSSHMacTests-product
+[40 / 46] TerminalCheckpointClient-product
+[46 / 53] TerminalSessionBench-product
+[47 / 56] SSHMonSSHMacTests-product
+[49 / 56] SSHMonSSHMacTests-product
+[49 / 55] SSHMonCoreTests-product
+[55 / 57] SSHMonCoreTests-product
+[57 / 59] SSHMonCoreTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/.build/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (6.36秒)
+Test Suite 'Selected tests' started at 2026-12-18 08:35:29.317.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 08:35:29.318.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 08:35:29.318.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:35:29.318.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:35:29.376.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 08:35:29.376.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 08:35:29.376.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:35:29.376.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:35:29.436.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 08:35:29.437.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 08:35:29.437.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:35:29.437.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:35:29.495.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 08:35:29.496.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 08:35:29.496.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:35:29.496.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:35:29.546.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 08:35:29.546.
+Test Suite 'TerminalCheckpointBoundedTests' started at 2026-12-18 08:35:29.546.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE01E07NewAdmission]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE01E07NewAdmission]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE02FinalAfterRemoval]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE02FinalAfterRemoval]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE03DirectReplacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE03DirectReplacement]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04RestoredFirstAttachment]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04RestoredFirstAttachment]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04SamePTYReplacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04SamePTYReplacement]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE05IndependentSnapshotChanges]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE05IndependentSnapshotChanges]' passed (0.040 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Logout]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Logout]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Remove]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Remove]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Replacement]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE08Replacement]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE09BoundedCaptures]' started.
+E09 peaks (1024 requests): ["publication": 1, "snapshot": 2, "pending": 1, "submission": 2, "capture": 1]
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE09BoundedCaptures]' passed (0.021 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE10PausedMainActor]' started.
+E10 peaks: ["publication": 2, "pending": 1, "capture": 1]
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE10PausedMainActor]' passed (0.006 seconds).
+Test Suite 'TerminalCheckpointBoundedTests' passed at 2026-12-18 08:35:29.699.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.151 (0.153) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-18 08:35:29.699.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.151 (0.153) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:35:29.699.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.151 (0.154) seconds

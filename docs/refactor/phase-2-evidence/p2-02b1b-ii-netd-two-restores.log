@@ -1,0 +1,46 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 5]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (0.66秒)
+Test Suite 'Selected tests' started at 2026-12-14 12:31:07.979.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 12:31:07.980.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 12:31:07.980.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 12:31:07.980.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 12:31:08.048.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 12:31:08.049.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 12:31:08.049.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 12:31:08.049.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 12:31:08.122.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 12:31:08.123.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 12:31:08.123.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 12:31:08.123.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 12:31:08.189.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 12:31:08.190.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 12:31:08.190.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 12:31:08.190.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 12:31:08.243.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 12:31:08.244.
+Test Suite 'TerminalCheckpointNetdIntegrationTests' started at 2026-12-14 12:31:08.244.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdTwoColdRestoresKeepSameHostedPTY]' started.
+=== P2-02b-1b-ii R1 Evidence ===
+pty_session_id=mpty-b494b0c5a80e845345791872 host_pid=82842 client_pid=82840 exit_mode=clean_detach
+c1_offset=335 c1_gen=1 clientB_replay=[335,650) clientB_gaps=[] clientB_synth_bytes=0 clientB_real_bytes=569
+c2_offset=904 c2_gen=1 clientC_replay=[904,1219) clientC_gaps=[] clientC_synth_bytes=0 clientC_real_bytes=569
+final_parsed_offset=1473 output_gen=1 writable_gen=1 shell_count=1
+================================
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdTwoColdRestoresKeepSameHostedPTY]' passed (0.839 seconds).
+Test Suite 'TerminalCheckpointNetdIntegrationTests' passed at 2026-12-14 12:31:09.083.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.839 (0.839) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-14 12:31:09.083.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.839 (0.839) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 12:31:09.083.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.839 (0.840) seconds

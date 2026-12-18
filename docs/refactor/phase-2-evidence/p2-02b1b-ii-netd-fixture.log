@@ -1,0 +1,6 @@
+Command: bash scripts/build-netd-fixture.sh /Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-netd-fixture
+Built sshmon-netd and connection-ssh in /Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-netd-fixture
+b205f2ca3417d20b30bc65a59998d129d0f7f1d052fa6d3ee832db42d33afd6d  /Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-netd-fixture/sshmon-netd
+2af0e63dcadefd82258ad2121651cdae35b205b500940130c98666ffaffc16d4  /Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-netd-fixture/connection-ssh
+TerminalCheckpointClient binary: .build/p2-02b1b-ii-spm/out/Products/Debug/TerminalCheckpointClient
+b4c1586b1cb72d293fe3ae7179db4a035f29abb0bf665ebd694a406a9dc8aa02  .build/p2-02b1b-ii-spm/out/Products/Debug/TerminalCheckpointClient

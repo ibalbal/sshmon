@@ -1,0 +1,138 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 590]
+[Planning deferred tasks]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/.build/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[20 / 166] SSHMonKit_SSHMonCore
+[20 / 166]
+[33 / 166] SSHMonShared
+[51 / 164] SSHMonTestSupportTests-product
+[51 / 164] SSHMonPersistence
+[61 / 161] SSHMonSharedTests-product
+[68 / 161] SSHMonTestSupportTests-product
+[77 / 159] SwiftTerm
+[88 / 172] SwiftTerm
+[89 / 172] SwiftTerm
+[90 / 172] SwiftTerm
+[91 / 182] SwiftTerm
+[94 / 187] SwiftTerm
+[99 / 192] SwiftTerm
+[101 / 204] SwiftTerm
+[102 / 204] SwiftTerm
+[104 / 204] SwiftTerm
+[106 / 204] SwiftTerm
+[108 / 204] SwiftTerm
+[111 / 204] SwiftTerm
+[113 / 204] SwiftTerm
+[116 / 204] SwiftTerm
+[118 / 204] SwiftTerm
+[121 / 204] SwiftTerm
+[122 / 204] SwiftTerm
+[122 / 204] SSHMonSharedTests-product
+[125 / 204] SSHMonSharedTests-product
+[126 / 204] SSHMonSharedTests-product
+[126 / 200] SwiftTerm
+[132 / 200] SwiftTerm
+[145 / 213] SSHMonCore
+[147 / 213] SwiftTerm
+[147 / 213] SSHMonCore
+[155 / 209] TerminalSessionBench-product
+[159 / 213] SSHMonSSHMac
+[172 / 226] TerminalSessionBench-product
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[174 / 226] SSHMonSSHMac
+[179 / 226] TerminalCheckpointClient-product
+[183 / 226] SSHMonCoreTests-product
+[190 / 223] SSHMonSSHMac
+[190 / 223] TerminalSessionBench-product
+[191 / 223] TerminalCheckpointClient-product
+[196 / 223] SSHMonSSHMac
+[212 / 236] SSHMonCoreTests-product
+[212 / 236] SSHMonSSHMacTests-product
+[214 / 249] SSHMonSSHMacTests-product
+[215 / 249] SSHMonSSHMacTests-product
+[217 / 249] SSHMonSSHMacTests-product
+[219 / 249] SSHMonCoreTests-product
+[227 / 249] SSHMonSSHMacTests-product
+[228 / 249] SSHMonSSHMacTests-product
+[229 / 249] SSHMonSSHMacTests-product
+[231 / 249] SSHMonCoreTests-product
+[232 / 249]
+[232 / 249] SSHMonCoreTests-product
+[232 / 249] SSHMonSSHMacTests-product
+[232 / 249] SSHMonCoreTests-product
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:430:18: warning: weak variable 'released' was never mutated; consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]
+428 |         })
+429 |         var owner: TerminalSessionCore? = await start(store)
+430 |         weak var released = owner
+    |                  `- warning: weak variable 'released' was never mutated; consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]
+431 |         owner?.driver.checkpointController.setAfterCommitBeforeSettleHookForTesting { finished.signal() }
+432 |         let shared = try XCTUnwrap(owner?.driver.startSaveCheckpointTaskForBoundary())
+
+[#VariableNeverMutated]: <https://docs.swift.org/compiler/documentation/diagnostics/variable-never-mutated>
+[#WeakMutability]: <https://docs.swift.org/compiler/documentation/diagnostics/weak-mutability>
+[232 / 249] SSHMonSSHMacTests-product
+[239 / 249] SSHMonSSHMacTests-product
+[243 / 249] SSHMonCoreTests-product
+[243 / 247] SSHMonSSHMacTests-product
+Build complete! (18.60秒)
+Test Suite 'Selected tests' started at 2026-12-18 08:55:06.565.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 08:55:06.566.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 08:55:06.566.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:55:06.566.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:55:06.634.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 08:55:06.635.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 08:55:06.635.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:55:06.635.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:55:06.708.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 08:55:06.709.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 08:55:06.709.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:55:06.709.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:55:06.772.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 08:55:06.773.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 08:55:06.773.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:55:06.773.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:55:06.823.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 08:55:06.823.
+Test Suite 'TerminalCheckpointReworkGroupBTests' started at 2026-12-18 08:55:06.823.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB09InvalidExplicitTargetAndPrestartInput]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:89: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB09InvalidExplicitTargetAndPrestartInput] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:91: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB09InvalidExplicitTargetAndPrestartInput] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:89: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB09InvalidExplicitTargetAndPrestartInput] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:91: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB09InvalidExplicitTargetAndPrestartInput] : XCTAssertTrue failed
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB09InvalidExplicitTargetAndPrestartInput]' failed (0.555 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationBetweenParserRestoreAndMainApplyNeverPublishesRestoredOrLeaksMetadata]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:136: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationBetweenParserRestoreAndMainApplyNeverPublishesRestoredOrLeaksMetadata] : XCTAssertTrue failed - B01 account revocation must seal reads before parser resumes
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationBetweenParserRestoreAndMainApplyNeverPublishesRestoredOrLeaksMetadata]' failed (0.017 seconds).
+Test Suite 'TerminalCheckpointReworkGroupBTests' failed at 2026-12-18 08:55:07.395.
+	 Executed 2 tests, with 5 failures (0 unexpected) in 0.572 (0.572) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 08:55:07.395.
+	 Executed 2 tests, with 5 failures (0 unexpected) in 0.572 (0.572) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 08:55:07.395.
+	 Executed 2 tests, with 5 failures (0 unexpected) in 0.572 (0.573) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

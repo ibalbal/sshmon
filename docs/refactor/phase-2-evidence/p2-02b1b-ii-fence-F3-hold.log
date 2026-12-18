@@ -1,0 +1,18 @@
+Building for debugging...
+[1 / 10]
+[2 / 5] SwiftTermTests-product
+[4 / 7] SwiftTermTests-product
+[9 / 11] SwiftTermTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-swiftterm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (1.73秒)
+Test Suite 'Selected tests' started at 2026-12-18 08:50:32.754.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-18 08:50:32.755.
+Test Suite 'TerminalRenderAccessTests' started at 2026-12-18 08:50:32.755.
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC09EraseCoalescingCannotRetainScene]' started.
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC09EraseCoalescingCannotRetainScene]' passed (0.003 seconds).
+Test Suite 'TerminalRenderAccessTests' passed at 2026-12-18 08:50:32.758.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-18 08:50:32.758.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:50:32.758.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.003 (0.004) seconds

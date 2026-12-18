@@ -1,0 +1,74 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+Building for debugging...
+[Computing dependencies]
+[2 / 6] SSHMonCore
+[3 / 7] SSHMonCore
+[11 / 16] SSHMonCore
+[13 / 18] SSHMonCore
+[14 / 18] SSHMonCore
+[15 / 19] SSHMonCore
+[16 / 18] SSHMonCoreTests-product
+[29 / 31] SSHMonCoreTests-product
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:430:18: warning: weak variable 'released' was never mutated; consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]
+428 |         })
+429 |         var owner: TerminalSessionCore? = await start(store)
+430 |         weak var released = owner
+    |                  `- warning: weak variable 'released' was never mutated; consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]
+431 |         owner?.driver.checkpointController.setAfterCommitBeforeSettleHookForTesting { finished.signal() }
+432 |         let shared = try XCTUnwrap(owner?.driver.startSaveCheckpointTaskForBoundary())
+
+[#VariableNeverMutated]: <https://docs.swift.org/compiler/documentation/diagnostics/variable-never-mutated>
+[#WeakMutability]: <https://docs.swift.org/compiler/documentation/diagnostics/weak-mutability>
+[34 / 35] SSHMonCoreTests-product
+[36 / 36] SSHMonCoreTests-product
+[37 / 41] SSHMonSSHMac
+[40 / 42] SSHMonSSHMacTests-product
+[43 / 44] SSHMonSSHMacTests-product
+[46 / 46] SSHMonCore-product
+[49 / 54] SSHMonSSHMac-product
+[49 / 55] TerminalSessionBench-product
+[53 / 59] TerminalCheckpointClient-product
+[55 / 60] TerminalSessionBench-product
+[59 / 60] TerminalCheckpointClient-product
+[60 / 60] TerminalSessionBench-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-fence-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (10.60秒)
+Test Suite 'Selected tests' started at 2026-12-18 09:13:16.995.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 09:13:16.995.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 09:13:16.996.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:13:16.996.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:13:17.066.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 09:13:17.067.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 09:13:17.067.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:13:17.067.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:13:17.143.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 09:13:17.144.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 09:13:17.144.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:13:17.144.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:13:17.212.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 09:13:17.212.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 09:13:17.212.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:13:17.212.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:13:17.265.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 09:13:17.266.
+Test Suite 'TerminalCheckpointEvidenceTests' started at 2026-12-18 09:13:17.266.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointEvidenceTests testF01F02F03ReadAndAtomicArchivePropagateErrors]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointEvidenceTests testF01F02F03ReadAndAtomicArchivePropagateErrors]' passed (0.005 seconds).
+Test Suite 'TerminalCheckpointEvidenceTests' passed at 2026-12-18 09:13:17.272.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-18 09:13:17.272.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:13:17.272.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.005 (0.006) seconds

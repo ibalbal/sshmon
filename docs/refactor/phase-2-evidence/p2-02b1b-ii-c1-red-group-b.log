@@ -1,0 +1,54 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 1]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (0.64秒)
+Test Suite 'Selected tests' started at 2026-12-14 19:22:54.133.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 19:22:54.134.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 19:22:54.134.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:22:54.134.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:22:54.192.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 19:22:54.193.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 19:22:54.193.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:22:54.193.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:22:54.253.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 19:22:54.254.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 19:22:54.254.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:22:54.254.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:22:54.313.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 19:22:54.314.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 19:22:54.314.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:22:54.314.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:22:54.361.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 19:22:54.361.
+Test Suite 'TerminalCheckpointClosureGroupBTests' started at 2026-12-14 19:22:54.361.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testNB4ConcurrentExplicitSavesOnUnchangedStateCoalesceIntoSingleCommit]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupBTests.swift:154: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testNB4ConcurrentExplicitSavesOnUnchangedStateCoalesceIntoSingleCommit] : XCTAssertEqual failed: ("2") is not equal to ("1") - NB-4: concurrent explicit saves on unchanged state must coalesce into 1 commit
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testNB4ConcurrentExplicitSavesOnUnchangedStateCoalesceIntoSingleCommit]' failed (0.040 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03NoCheckpointExplicitRestoreRevokedBeforeStartNeverLaunchesTransport]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupBTests.swift:77: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03NoCheckpointExplicitRestoreRevokedBeforeStartNeverLaunchesTransport] : XCTAssertTrue failed - P0-3: revoked explicit .restore without checkpoint must end with .policyDenied
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupBTests.swift:79: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03NoCheckpointExplicitRestoreRevokedBeforeStartNeverLaunchesTransport] : XCTAssertTrue failed - P0-3: revoked explicit .restore must never launch transport, got [SSHMonCore.FakeTerminalPTYTransport.Call.start(SSHMonCore.AirTTYTerminalOpenIntent.restore(SSHMonCore.AirTTYPTYResume(ptySessionID: "pty-explicit", resumeOffset: 0, attachIntent: SSHMonCore.AirTTYPTYAttachIntent.observe, controlLease: nil)))]
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03NoCheckpointExplicitRestoreRevokedBeforeStartNeverLaunchesTransport]' failed (2.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP14ConcurrentCoreInitAndAccountLogoutNeverLosesRevocationOrRaces]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupBTests.swift:249: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP14ConcurrentCoreInitAndAccountLogoutNeverLosesRevocationOrRaces] : XCTAssertEqual failed: ("pending") is not equal to ("disabled") - P1-4 iteration 0 (mode 0): logout during Core.init must not lose pre-start revocation
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupBTests.swift:249: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP14ConcurrentCoreInitAndAccountLogoutNeverLosesRevocationOrRaces] : XCTAssertEqual failed: ("pending") is not equal to ("disabled") - P1-4 iteration 3 (mode 0): logout during Core.init must not lose pre-start revocation
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupBTests.swift:249: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP14ConcurrentCoreInitAndAccountLogoutNeverLosesRevocationOrRaces] : XCTAssertEqual failed: ("pending") is not equal to ("disabled") - P1-4 iteration 6 (mode 0): logout during Core.init must not lose pre-start revocation
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupBTests.swift:249: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP14ConcurrentCoreInitAndAccountLogoutNeverLosesRevocationOrRaces] : XCTAssertEqual failed: ("pending") is not equal to ("disabled") - P1-4 iteration 9 (mode 0): logout during Core.init must not lose pre-start revocation
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupBTests.swift:249: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP14ConcurrentCoreInitAndAccountLogoutNeverLosesRevocationOrRaces] : XCTAssertEqual failed: ("pending") is not equal to ("disabled") - P1-4 iteration 12 (mode 0): logout during Core.init must not lose pre-start revocation
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP14ConcurrentCoreInitAndAccountLogoutNeverLosesRevocationOrRaces]' failed (0.093 seconds).
+Test Suite 'TerminalCheckpointClosureGroupBTests' failed at 2026-12-14 19:22:56.510.
+	 Executed 3 tests, with 8 failures (0 unexpected) in 2.148 (2.149) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-14 19:22:56.510.
+	 Executed 3 tests, with 8 failures (0 unexpected) in 2.148 (2.149) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 19:22:56.510.
+	 Executed 3 tests, with 8 failures (0 unexpected) in 2.148 (2.150) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)
