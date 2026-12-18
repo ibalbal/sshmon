@@ -175,7 +175,7 @@ final class AirTTYTerminalAttachmentOpeningDrainTests: XCTestCase {
                 aborted?.release()
             }
         ))
-        for _ in 0..<limit { await attachment.write(Data([1])) }
+        for _ in 0..<limit { await attachment.write(Data([1]), token: attachment.testToken(1)) }
         try await full.wait("queued notices fill L2")
         if stage != .waiting {
             let installed = ConnectionScriptGate()
@@ -191,7 +191,7 @@ final class AirTTYTerminalAttachmentOpeningDrainTests: XCTestCase {
                 guard case .opening = await attachment.phase else { throw ConnectionTestFailure.request("expected blocked replacement") }
             }
         } else {
-            await attachment.write(Data([2]))
+            await attachment.write(Data([2]), token: attachment.testToken(1))
             try await parked.wait("last queued notice parked on L2")
         }
         let buffer = await attachment.buffer
@@ -274,7 +274,7 @@ final class AirTTYTerminalAttachmentOpeningDrainTests: XCTestCase {
             await attachment.start(.new)
             for _ in 0..<3 { _ = try await puller.next("initial header") }
             try await waiting.wait("14 outputs and daemonRestarting")
-            await attachment.write(Data("old".utf8))
+            await attachment.write(Data("old".utf8), token: attachment.testToken(1))
             try await full.wait("queued input fills L2")
             client.setPTYReadHooks(.init(l1BufferHooks: .init(
                 onCapacityWaitEnter: { if $0.bufferedEvents == 256 && $0.reservedBytes == 1 { partial.release() } },
@@ -285,7 +285,7 @@ final class AirTTYTerminalAttachmentOpeningDrainTests: XCTestCase {
             try await installed.wait("replacement handle installed")
             try await parked.wait("old discard blocked on L2")
             guard case .opening = await attachment.phase else { return XCTFail("must still be opening") }
-            await attachment.write(Data("new!".utf8))
+            await attachment.write(Data("new!".utf8), token: attachment.testToken(2))
             let wire = try await server.request(path, timeout: .seconds(5))
             try await wire.waitForResponseComplete(timeout: .seconds(5))
             var burst = try AttachmentWireFixture.outputGenerationFrame(2, atOffset: 14)

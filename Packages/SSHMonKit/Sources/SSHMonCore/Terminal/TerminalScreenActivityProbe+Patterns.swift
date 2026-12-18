@@ -262,12 +262,8 @@ extension TerminalScreenActivityProbe {
         ]
 
         var matches: [ApprovalCueMatch] = []
-        var hasChoiceYes = false
-        var hasChoiceNo = false
-
-        for (index, raw) in lines.enumerated() {
-            let stripped = raw.trimmingCharacters(in: boxAndSpaceChars)
-            guard !stripped.isEmpty else { continue }
+        var choicesByColumn: [Int: [String]] = [:]
+        func appendPrompt(_ stripped: String, nearBottom: Bool) {
             let lower = stripped.lowercased()
 
             if explicitHeaders.contains(where: { lower.contains($0) }) {
@@ -279,17 +275,33 @@ extension TerminalScreenActivityProbe {
                      || lower.contains("approve | deny") || lower.contains("[approve]"))
                     && lower.contains("deny")) {
                 matches.append(ApprovalCueMatch(text: stripped, summary: String(stripped.prefix(48))))
-            } else if lines.count - 1 - index <= 2 && stripped.count <= 120,
+            } else if nearBottom && stripped.count <= 120,
                       lower.contains("(y/n)") || lower.contains("[y/n]")
                       || lower.contains("(y)es/(n)o") || lower.contains("[yes/no]") {
                 matches.append(ApprovalCueMatch(text: stripped, summary: String(stripped.prefix(48))))
             }
-            if isApprovalYesOption(stripped) { hasChoiceYes = true }
-            if isApprovalNoOption(stripped) { hasChoiceNo = true }
         }
 
-        if hasChoiceYes && hasChoiceNo {
-            matches.append(ApprovalCueMatch(text: "AI 工具执行待拍板", summary: "AI 工具执行待拍板"))
+        for (index, raw) in lines.enumerated() {
+            let fields = hintFields(raw)
+            let before = matches.count
+            let nearBottom = lines.count - index <= 3
+            for (column, field) in fields.enumerated() where !field.isEmpty {
+                appendPrompt(field, nearBottom: nearBottom)
+                if isApprovalYesOption(field) {
+                    choicesByColumn[column, default: []].append(stripLeadingSelectionGlyph(field))
+                } else if isApprovalNoOption(field), var choices = choicesByColumn.removeValue(forKey: column) {
+                    choices.append(stripLeadingSelectionGlyph(field))
+                    matches.append(ApprovalCueMatch(text: choices.joined(separator: "\n"), summary: "AI 工具执行待拍板"))
+                } else {
+                    // The boundary choices identify the menu. Intermediate labels are free-form.
+                    choicesByColumn[column]?.append(stripLeadingSelectionGlyph(field))
+                }
+            }
+            // A compound confirmation can span padded fields (Enter ... Esc).
+            if fields.count > 1, matches.count == before {
+                appendPrompt(raw.trimmingCharacters(in: boxAndSpaceChars), nearBottom: nearBottom)
+            }
         }
         return matches
     }

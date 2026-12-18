@@ -45,15 +45,10 @@ final class TerminalSessionTransportWriter: Sendable {
 
         self.writeTask = Task.detached(priority: .userInitiated) {
             while let entry = await writes.next() {
-                if let sessionID = entry.replySessionID {
-                    do {
-                        _ = try await transport.writeImmediately(entry.data, forSessionID: sessionID)
-                    } catch {
-                        // Automatic reply write failures are non-fatal; transport owns link health.
-                    }
-                } else {
-                    await transport.write(entry.data)
-                }
+                let input = TerminalAdmittedInput(
+                    data: entry.data, sessionID: entry.replySessionID, token: inputGate.token(for: entry.stamp)
+                )
+                _ = try? await input.submit(to: transport)
                 writes.didWrite()
             }
         }

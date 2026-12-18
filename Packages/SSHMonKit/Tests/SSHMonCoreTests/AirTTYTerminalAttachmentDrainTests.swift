@@ -262,7 +262,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             try await l2Full.wait("L2 full with 16 outputs", timeout: .seconds(5))
 
             // Queue must-deliver feedback while L2 is full!
-            await attachment.write(Data("denied".utf8))
+            await attachment.write(Data("denied".utf8), token: attachment.testToken(1))
             try await feedbackWaiting.wait("must-deliver feedback parked behind full L2", timeout: .seconds(5))
 
             // Trigger unified close-failure termination entry (also tests Group B Step 3 entry point!).
@@ -271,7 +271,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             // Secondary error must NEVER overwrite original terminal error!
             await attachment.beginDrainTermination(exitCode: nil, error: AirTTYConnError(code: .daemonUnavailable, message: "EOF", stage: .channel))
             // New write during `.draining` must be ignored (no new feedback).
-            await attachment.write(Data("ignored-during-drain".utf8))
+            await attachment.write(Data("ignored-during-drain".utf8), token: attachment.testToken(1))
 
             let drained = try await puller.drainAll("drain outputs + feedback + close failure")
             let outputCount = drained.filter { if case .output = $0 { return true }; return false }.count

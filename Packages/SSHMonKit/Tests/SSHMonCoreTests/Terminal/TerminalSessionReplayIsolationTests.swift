@@ -148,7 +148,7 @@ final class TerminalSessionReplayIsolationTests: XCTestCase {
         await advanceAndSettle(scheduler: scheduler, session: session, by: .milliseconds(350))
 
         let replies: [(String, String)] = await fake.calls.compactMap {
-            guard case .writeImmediately(let data, let sid) = $0 else { return nil }
+            guard case .writeImmediately(let data, let sid, _) = $0 else { return nil }
             return (String(decoding: data, as: UTF8.self), sid)
         }
         XCTAssertEqual(replies.count, 2)

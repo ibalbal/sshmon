@@ -75,6 +75,8 @@ public struct AirTTYPTYControlState: Codable, Hashable, Sendable, Equatable {
 
 /// Immutable attachment metadata emitted once per opened PTY stream (§2).
 public struct AirTTYTerminalAttachedInfo: Sendable, Equatable {
+    // Local identity only. Synthetic transports use the session ID.
+    var writeHandleID: String
     public let sessionID: String
     public let ptySessionID: String?
     public let route: AirTTYRoute
@@ -96,6 +98,7 @@ public struct AirTTYTerminalAttachedInfo: Sendable, Equatable {
         replacedSession: Bool,
         accessScope: AirTTYAttachAccessScope? = nil
     ) {
+        self.writeHandleID = sessionID
         self.sessionID = sessionID
         self.ptySessionID = ptySessionID
         self.route = route

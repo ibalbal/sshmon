@@ -280,7 +280,7 @@ final class AirTTYTerminalAttachmentClosingTests: XCTestCase {
 
             // Server never reads from `pty`. Saturate the socket send buffer with a 1 MiB write ahead of `close()`.
             let blockedWrite = Task {
-                await attachment.write(Data(repeating: 0x41, count: 1024 * 1024))
+                await attachment.write(Data(repeating: 0x41, count: 1024 * 1024), token: attachment.testToken(1))
             }
             defer { blockedWrite.cancel() }
             try await largeSendEntered.wait("1 MiB send entered socket write", timeout: .seconds(5))

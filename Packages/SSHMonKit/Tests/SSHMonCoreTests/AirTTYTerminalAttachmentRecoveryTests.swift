@@ -76,7 +76,7 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             try await puller.expect(.output(.init(bytes: Data("hello".utf8), kind: .live, offsets: 0..<5, shellGeneration: 1)), "out 1")
             try await puller.expect(.daemonRestarting, "restarting")
 
-            await attachment.write(Data("stale-input".utf8))
+            await attachment.write(Data("stale-input".utf8), token: attachment.testToken(1))
             try await puller.expect(.input(.queued(totalBytes: 11)), "queued")
 
             let sse1 = try await server.request(scriptEvents, index: 0, timeout: .seconds(5))

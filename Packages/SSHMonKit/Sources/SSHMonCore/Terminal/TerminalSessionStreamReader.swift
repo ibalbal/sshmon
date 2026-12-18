@@ -40,6 +40,8 @@ extension TerminalSessionTransportWriter {
                 if driver.observeDeliveredEvent(event) {
                     driver.writer.purgeStalePending()
                 }
+                // The first attachment purges unbound pre-start input with a discard notice.
+                if case .attached = event { driver.writer.writes.handleDidAttach() }
                 switch event {
                 case .output(let segment):
                     try await coalescer.enqueueSegmentWithBackpressure(segment)

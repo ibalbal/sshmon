@@ -42,6 +42,7 @@ final class TerminalSessionWriteQueue: Sendable {
         var count = 0
         var bytes = 0
         var inFlight = false
+        var handleReady = false
         var closed = false
         var consumer: CheckedContinuation<Void, Never>?
         var drainWaiters: [CheckedContinuation<Void, Never>] = []
@@ -87,7 +88,7 @@ final class TerminalSessionWriteQueue: Sendable {
                 wakeups = drainWaiters
                 drainWaiters.removeAll()
             }
-            if (closed || count > 0), let consumer {
+            if (closed || (handleReady && count > 0)), let consumer {
                 wakeups.append(consumer)
                 self.consumer = nil
             }
@@ -193,10 +194,19 @@ final class TerminalSessionWriteQueue: Sendable {
 
     /// A wakeup carries no payload. Until the consumer rechecks the gate and
     /// claims the head, even a wakeup in transit leaves the entry purgeable.
+    // Pre-start input uses the normal bounded ring, but cannot leave it before the first handle is delivered.
+    func handleDidAttach() {
+        let wakeups = lock.withLock { state in
+            state.handleReady = true
+            return state.takeWakeups()
+        }
+        for waiter in wakeups { waiter.resume() }
+    }
+
     func next() async -> Entry? {
         while true {
             let (closed, entry) = lock.withLock { state -> (Bool, Entry?) in
-                guard let first = state.ring[state.head], gate.isValid(first.stamp) else {
+                guard state.handleReady, let first = state.ring[state.head], gate.isValid(first.stamp) else {
                     return (state.closed, nil)
                 }
                 state.inFlight = true
@@ -206,7 +216,7 @@ final class TerminalSessionWriteQueue: Sendable {
             await withCheckedContinuation { continuation in
                 let ready = lock.withLock { state in
                     if state.closed { return true }
-                    if let first = state.ring[state.head], gate.isValid(first.stamp) { return true }
+                    if state.handleReady, let first = state.ring[state.head], gate.isValid(first.stamp) { return true }
                     state.consumer = continuation
                     return false
                 }

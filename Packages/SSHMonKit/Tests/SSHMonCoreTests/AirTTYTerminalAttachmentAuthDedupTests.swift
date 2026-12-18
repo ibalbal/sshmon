@@ -216,7 +216,7 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
             XCTAssertEqual(reviewedLive, liveID)
 
             let liveInput = Data("typed-during-reconnecting\n".utf8)
-            await attachment.write(liveInput)
+            await attachment.write(liveInput, token: attachment.testToken(1))
             try await puller.expect(.input(.queued(totalBytes: liveInput.count)), "live input queued")
             let liveBefore = await server.requestCount(Self.promptPath("p-qlive"))
             XCTAssertEqual(liveBefore, 0)
@@ -234,7 +234,7 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
             releaseDrop1.release()
             try await puller.expect(.daemonRestarting, "q restarting")
             let chunk1 = Data("queued-before-auth\n".utf8), chunk2 = Data("queued-during-auth\n".utf8)
-            await attachment.write(chunk1)
+            await attachment.write(chunk1, token: attachment.testToken(1))
             try await puller.expect(.input(.queued(totalBytes: chunk1.count)), "queued during restart")
 
             await attachment.reconnectNow()
@@ -244,7 +244,7 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
             try await sse.sendDirectedPrompt(try AttachmentWireFixture.ssePrompt(promptID: "p-qreopen", sessionID: "s-q2"))
             _ = try await recorder.waitUntil("reopen prompt shown") { $0.current == reopenID }
 
-            await attachment.write(chunk2)
+            await attachment.write(chunk2, token: attachment.testToken(1))
             try await puller.expect(.input(.queued(totalBytes: chunk1.count + chunk2.count)), "queued while auth shown")
             let reopenBefore = await server.requestCount(Self.promptPath("p-qreopen"))
             XCTAssertEqual(reopenBefore, 0)

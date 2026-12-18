@@ -298,7 +298,8 @@ final class TerminalSessionCoreTests: XCTestCase {
 
         let calls = await fake.calls
         let immediateReplies: [(String, String)] = calls.compactMap {
-            guard case .writeImmediately(let data, let sid) = $0 else { return nil }
+            guard case .writeImmediately(let data, let sid, let expected) = $0 else { return nil }
+            XCTAssertEqual(expected, 1)
             return (String(decoding: data, as: UTF8.self), sid)
         }
         XCTAssertEqual(immediateReplies.count, 2)
@@ -343,8 +344,9 @@ final class TerminalSessionCoreTests: XCTestCase {
         await fulfillment(of: [writesExp], timeout: 5.0)
 
         let writes: [Data] = await fake.calls.compactMap {
-            if case .write(let data) = $0 { return data }
-            return nil
+            guard case .write(let data, let expected) = $0 else { return nil }
+            XCTAssertEqual(expected, 1)
+            return data
         }
         XCTAssertEqual(writes, [
             Data("abc".utf8),

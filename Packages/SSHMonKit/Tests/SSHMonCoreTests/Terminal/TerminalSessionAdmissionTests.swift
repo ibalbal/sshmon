@@ -17,7 +17,7 @@ final class TerminalSessionAdmissionTests: XCTestCase {
             release.signal()
             await session.waitUntilParserIdle()
             return await fake.calls.compactMap {
-                if case .write(let data) = $0 { return data }
+                if case .write(let data, _) = $0 { return data }
                 return nil
             }
         }
@@ -105,10 +105,15 @@ final class TerminalSessionAdmissionTests: XCTestCase {
             await fixture.demand.wait(count: 4)
             let writes = await fixture.finishWrites()
             XCTAssertEqual(writes, [Data("first".utf8)])
-            XCTAssertEqual(fixture.notices, [.discarded(bytes: 5)])
-            let discarded = fixture.session.recentFeedbackEvents.filter { $0.kind == .inputNotice(.discarded(bytes: 5)) }
-            XCTAssertEqual(discarded.map(\.count), [1])
-            XCTAssertEqual(fixture.session.state.inputNotice, .discarded(bytes: 5))
+            await fixture.demand.wait(count: 5)
+            await fixture.session.waitUntilParserIdle()
+            let rejected = await fixture.fake.discardedWrites
+            XCTAssertEqual(rejected, [5], "Connection rejects first once, Core purges ab + xyz")
+            XCTAssertEqual(fixture.notices, [.discarded(bytes: 10)])
+            let discarded = fixture.session.recentFeedbackEvents.filter { $0.kind == .inputNotice(.discarded(bytes: 10)) }
+            XCTAssertEqual(discarded.map(\.count), [2])
+            let accepted = await fixture.fake.acceptedWrites
+            XCTAssertTrue(accepted.isEmpty)
             await fixture.session.detach()
         }
     }
@@ -133,8 +138,10 @@ final class TerminalSessionAdmissionTests: XCTestCase {
         let writes = await fixture.finishWrites()
         XCTAssertEqual(writes, [Data("first".utf8)])
         XCTAssertEqual(fixture.recorder.userInputs.count, 2)
-        XCTAssertEqual(fixture.notices, [.queueFull(bytes: 3), .discarded(bytes: 65_536)])
-        XCTAssertEqual(fixture.session.feedbackSequence, 3, "one rejection + one combined discard + replacement")
+        await fixture.demand.wait(count: 6)
+        await fixture.session.waitUntilParserIdle()
+        XCTAssertEqual(fixture.notices, [.queueFull(bytes: 3), .discarded(bytes: 65_541)])
+        XCTAssertEqual(fixture.session.feedbackSequence, 4, "queue full, purged queue, discarded first write, replacement")
         await fixture.session.detach()
     }
 }

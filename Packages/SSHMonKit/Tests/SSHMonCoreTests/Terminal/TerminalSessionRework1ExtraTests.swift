@@ -16,9 +16,12 @@ final class BlockingWriteTransport: TerminalPTYTransport {
 
     nonisolated var events: AsyncStream<AirTTYTerminalEvent> { fake.events }
     func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { await fake.start(intent, permit: permit) }
-    func write(_ data: Data) async { await onWrite(data); await fake.write(data) }
-    func writeImmediately(_ data: Data, forSessionID sid: String) async throws -> Bool {
-        await fake.writeImmediately(data, forSessionID: sid)
+    func write(_ data: Data, token: TerminalWriteToken) async { await onWrite(data); await fake.write(data, token: token) }
+    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
+        await fake.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, size: size)
+    }
+    func writeImmediately(_ data: Data, forSessionID sid: String, token: TerminalWriteToken) async throws -> Bool {
+        await fake.writeImmediately(data, forSessionID: sid, token: token)
     }
     func resize(_ size: TerminalSize) async { await fake.resize(size) }
     func reconnectNow() async { await fake.reconnectNow() }
@@ -103,7 +106,7 @@ final class TerminalSessionRework1ExtraTests: XCTestCase {
         await session.waitUntilParserIdle()
 
         let sentWrites: [Data] = await fake.calls.compactMap {
-            if case .write(let data) = $0 { return data }
+            if case .write(let data, _) = $0 { return data }
             return nil
         }
         XCTAssertLessThanOrEqual(sentWrites.count, 129, "bounded write ring must cap backlog (1 in-flight + 128 queued)")

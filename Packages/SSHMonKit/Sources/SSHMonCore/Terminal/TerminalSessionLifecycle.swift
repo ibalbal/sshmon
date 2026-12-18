@@ -28,9 +28,7 @@ extension TerminalSessionCore {
             await waitForRestoreTask()
             if !hasLaunchedTransport {
                 if !isEnded {
-                    isEnded = true
-                    driver.markEndedWithoutStart()
-                    publishEndedStateWithoutStart()
+                    await endWithoutStart()
                 }
                 return
             }
@@ -38,17 +36,13 @@ extension TerminalSessionCore {
 
         if state.isHistoryOnly || restorationMode == .historyOnly {
             if !isEnded {
-                isEnded = true
-                driver.markEndedWithoutStart()
-                publishEndedStateWithoutStart()
+                await endWithoutStart()
             }
             return
         }
 
         if !hasStarted || !hasLaunchedTransport {
-            isEnded = true
-            driver.markEndedWithoutStart()
-            publishEndedStateWithoutStart()
+            await endWithoutStart()
             if !hasStarted {
                 await transport.detach()
             }
@@ -135,9 +129,7 @@ extension TerminalSessionCore {
                     await detachInternal(saveFinalCheckpoint: false)
                 } else {
                     isDetaching = true
-                    isEnded = true
-                    driver.markEndedWithoutStart()
-                    publishEndedStateWithoutStart()
+                    await endWithoutStart()
                 }
             }
             return removed ? .forgotten : .removalFailed(hostExitConfirmed: hasConfirmedHostExit)
@@ -149,9 +141,7 @@ extension TerminalSessionCore {
             await waitForRestoreTask()
             if !hasLaunchedTransport {
                 if !isEnded {
-                    isEnded = true
-                    driver.markEndedWithoutStart()
-                    publishEndedStateWithoutStart()
+                    await endWithoutStart()
                 }
                 return .terminationUnconfirmed(error: nil)
             }
@@ -197,9 +187,7 @@ extension TerminalSessionCore {
                 return terminalCloseOutcome ?? .attachmentEndedWithoutConfirmedExit(error: nil)
             }
             if !hasLaunchedTransport {
-                isEnded = true
-                driver.markEndedWithoutStart()
-                publishEndedStateWithoutStart()
+                await endWithoutStart()
                 let outcome: TerminalCloseOutcome = .attachmentEndedWithoutConfirmedExit(error: nil)
                 terminalCloseOutcome = outcome
                 return outcome
@@ -219,9 +207,7 @@ extension TerminalSessionCore {
         if !hasStarted || !hasLaunchedTransport {
             let box = CloseSettlementBox()
             activeCloseBox = box
-            isEnded = true
-            driver.markEndedWithoutStart()
-            publishEndedStateWithoutStart()
+            await endWithoutStart()
             if !hasStarted {
                 await transport.close()
             }
@@ -250,7 +236,10 @@ extension TerminalSessionCore {
         }
     }
 
-    func publishEndedStateWithoutStart() {
+    private func endWithoutStart() async {
+        isEnded = true
+        guard !(await driver.finishWithoutStart()) else { return }
+        // A cancelled restore may reject its snapshot. Retain only the local end transition.
         var next = state
         next.link = .ended(exitCode: nil, error: nil)
         next.scroll = stateGuard.scrollState
@@ -273,5 +262,23 @@ extension TerminalSessionCore {
         let waiters = endedWaiters
         endedWaiters.removeAll()
         for waiter in waiters { waiter.resume() }
+    }
+}
+
+extension TerminalSessionParserDriver {
+    func finishWithoutStart() async -> Bool {
+        inputGate.closeWithoutStart()
+        writer.closeWithoutStart()
+        probes.cancelAllTimers(permanently: true)
+        checkpointController.cancelTimers(permanently: true)
+        return await withCheckedContinuation { continuation in
+            parserQueue.async { [self] in
+                isDetaching = true
+                isEnded = true
+                drainInputNotices()
+                state.link = .ended(exitCode: nil, error: nil)
+                flushImmediately { continuation.resume(returning: $0) }
+            }
+        }
     }
 }

@@ -6,8 +6,9 @@ import Foundation
 public actor FakeTerminalPTYTransport: TerminalPTYTransport {
     public enum Call: Sendable, Equatable {
         case start(AirTTYTerminalOpenIntent)
-        case write(Data)
-        case writeImmediately(Data, forSessionID: String)
+        case write(Data, expectedGeneration: UInt64?)
+        case writeImmediately(Data, forSessionID: String, expectedGeneration: UInt64?)
+        case claimControl(String, UInt64, TerminalSize)
         case resize(TerminalSize)
         case reconnectNow
         case detach
@@ -34,6 +35,10 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
     private var started = false
     private var finished = false
     private var sessionID: String?
+    private var handleID: String?
+    private var generation: UInt64?
+    public private(set) var acceptedWrites: [Data] = []
+    public private(set) var discardedWrites: [Int] = []
 
     public init(
         script: [AirTTYTerminalEvent] = [],
@@ -84,11 +89,32 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
         closeVerdicts.append(events)
     }
 
-    public func write(_ data: Data) { calls.append(.write(data)) }
+    public func write(_ data: Data, token: TerminalWriteToken) {
+        calls.append(.write(data, expectedGeneration: token.generation))
+        _ = accept(data, sessionID: nil, token: token)
+    }
 
-    public func writeImmediately(_ data: Data, forSessionID sessionID: String) -> Bool {
-        calls.append(.writeImmediately(data, forSessionID: sessionID))
-        return !data.isEmpty && self.sessionID == sessionID
+    public func writeImmediately(_ data: Data, forSessionID sessionID: String, token: TerminalWriteToken) -> Bool {
+        calls.append(.writeImmediately(data, forSessionID: sessionID, expectedGeneration: token.generation))
+        return accept(data, sessionID: sessionID, token: token)
+    }
+
+    private func accept(_ data: Data, sessionID: String?, token: TerminalWriteToken) -> Bool {
+        guard !finished, !data.isEmpty else { return false }
+        guard handleID != nil, handleID == token.handleID, generation == token.generation, sessionID == nil || self.sessionID == sessionID,
+              token.isCurrent() else {
+            discardedWrites.append(data.count)
+            inject(.input(.discarded(bytes: data.count)))
+            return false
+        }
+        acceptedWrites.append(data)
+        return true
+    }
+
+    public func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) -> Bool {
+        guard self.sessionID == sessionID, generation == expectedGeneration else { return false }
+        calls.append(.claimControl(sessionID, expectedGeneration, size))
+        return true
     }
 
     public func resize(_ size: TerminalSize) { calls.append(.resize(size)) }
@@ -157,10 +183,11 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
         guard started, let consumer, let event = script.popFirst() else { return }
         self.consumer = nil
         switch event {
-        case .attached(let info): sessionID = info.sessionID
+        case .attached(let info): handleID = info.writeHandleID; sessionID = info.sessionID; generation = info.shellGeneration
+        case .shellReplaced(let next): generation = next
         case .daemonRestarting: sessionID = nil
         case .ended: finish()
-        // In-stream events such as shellReplaced, reconnecting, reconnected, controlChanged
+        // In-stream events such as reconnecting, reconnected, controlChanged
         // keep the same attachment. Forward them verbatim.
         default: break
         }

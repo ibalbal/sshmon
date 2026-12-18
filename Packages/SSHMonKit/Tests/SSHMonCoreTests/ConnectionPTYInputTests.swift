@@ -35,7 +35,7 @@ final class ConnectionPTYInputTests: XCTestCase {
     func testImmediatePasteReportsUnsentInputWithoutQueueingIt() async throws {
         let fixture = try await makeSession(managed: true)
         let pty = try XCTUnwrap(fixture.pty as? AirTTYClientPTY)
-        let stale = try await pty.writeImmediately(Data("stale review".utf8))
+        let stale = try await pty.write(Data("stale review".utf8), canQueue: false, forGeneration: pty.shellGeneration)
         XCTAssertFalse(stale)
         let pending = await pty.activity.hasPendingInput()
         XCTAssertFalse(pending)
@@ -45,7 +45,7 @@ final class ConnectionPTYInputTests: XCTestCase {
             $0?.state.phase == .connected
         }
         try await pty.write(Data("keystroke".utf8))
-        let accepted = try await pty.writeImmediately(Data("review".utf8))
+        let accepted = try await pty.write(Data("review".utf8), canQueue: false, forGeneration: pty.shellGeneration)
         XCTAssertTrue(accepted)
         let peer = try await fixture.server.request(scriptUpgrade("pty"))
         let key = try await Self.readFrame(from: peer, label: "Keyboard input")

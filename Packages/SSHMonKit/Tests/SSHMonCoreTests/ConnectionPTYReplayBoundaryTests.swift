@@ -342,7 +342,7 @@ final class ConnectionPTYReplayBoundaryTests: XCTestCase {
 
                 // Queue pending input while reconnecting (gen 1).
                 let stale = Data("stale".utf8)
-                await attachment.write(stale)
+                await attachment.write(stale, token: attachment.testToken(1))
                 try await withAirTTYTestDeadline("queued notice") {
                     while true {
                         guard let event = try await puller.next("queued or reconnecting") else {

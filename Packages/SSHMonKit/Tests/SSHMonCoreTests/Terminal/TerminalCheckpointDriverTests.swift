@@ -209,6 +209,13 @@ final class TerminalCheckpointDriverTests: XCTestCase {
         XCTAssertEqual(coreB.state.scroll.topLine, expectedScroll.topLine); XCTAssertTrue(coreB.state.scroll.isUserScrolling)
         XCTAssertEqual(screenLines(of: coreB), screenLines(of: coreA))
 
+        let row = try XCTUnwrap(coreB.driver.parserQueue.sync { coreB.stateGuard.readContent { $0.sessionRow(at: 0) } })
+        let request = TerminalAnchoredSelectionRequest(bufferGeneration: row.bufferGeneration,
+            historyTrimBaseline: row.historyTrimBaseline, startHistoryRow: row.historyRow, startCol: 0,
+            endHistoryRow: row.historyRow, endCol: 6, startReflowGeneration: row.reflowGeneration)
+        XCTAssertEqual(coreB.select(request), .applied(.init(startRow: 0, startCol: 0, endRow: 0, endCol: 6)))
+        let copied = await coreB.selectedText()
+        XCTAssertEqual(copied, "HIST-1")
         let fullHistory = await coreB.screenText(range: TerminalTextRange(startRow: 0, startCol: 0, endRow: 100, endCol: 80))
         XCTAssertTrue(fullHistory.contains("HIST-1") && fullHistory.contains("COLORED LINK") && fullHistory.contains("PROMPT>"))
         let modesA = coreA.stateGuard.readContent { ($0.bracketedPasteMode, $0.buffer.x, $0.buffer.y, $0.isCurrentBufferAlternate) }

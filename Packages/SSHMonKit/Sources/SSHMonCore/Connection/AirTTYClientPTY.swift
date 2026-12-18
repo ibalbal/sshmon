@@ -317,8 +317,14 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
 
     func write(_ data: Data) async throws { _ = try await activity.write(data) }
 
-    func writeImmediately(_ data: Data) async throws -> Bool {
-        try await activity.write(data, canQueue: false)
+    func discardInput(bytes: Int) { feedback.yield(.input(.discarded(bytes: bytes))) }
+
+    func write(_ data: Data, canQueue: Bool, forGeneration: UInt64?) async throws -> Bool {
+        try await activity.write(data, canQueue: canQueue, forGeneration: forGeneration)
+    }
+
+    func claimControl(_ claim: AirTTYControlClaim, size: TerminalSize) async throws -> Bool {
+        try await activity.claimControl(claim, size: size)
     }
 
     func resize(_ size: TerminalSize) async throws {

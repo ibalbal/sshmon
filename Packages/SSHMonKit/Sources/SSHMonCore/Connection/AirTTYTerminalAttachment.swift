@@ -18,18 +18,25 @@ public actor AirTTYTerminalAttachment {
     var startBarrier: (@Sendable () async -> Void)?
     #endif
     var lifecycle: AirTTYTerminalStartPermit?
-    var phase = Phase.idle
+    var pendingClaim: (request: AirTTYControlClaim, task: Task<Bool, any Error>)?
+    var phase = Phase.idle {
+        didSet { invalidateClaim() }
+    }
     static let defaultCloseOutcomeTimeout: Duration = .seconds(10)
 
-    private var hasEverAttached = false
+    private(set) var hasEverAttached = false
     private var deliveredOffset: UInt64 = 0
     private var confirmedControl: AirTTYPTYControlState?
     private var monotonic = AirTTYAttachmentMonotonicTracker()
-    var pendingClose: PendingHostClose?
+    var pendingClose: PendingHostClose? {
+        didSet { if pendingClose != nil { invalidateClaim() } }
+    }
     var closeOutcomeWaiter: (@Sendable () async -> Void)?
     var pendingTerminal: (exitCode: Int32?, error: AirTTYConnError?)?
     var activeEdges: AirTTYAttachmentLinkEdges?
-    var handle: (any PTYHandle)?
+    var handle: (any PTYHandle)? {
+        didSet { invalidateClaim() }
+    }
     private var onInstalled: (@Sendable (String) -> Void)?
     func setInstallationHook(_ hook: @escaping @Sendable (String) -> Void) { onInstalled = hook }
     var lastL1Metrics: AirTTYStreamBufferMetrics?
@@ -73,32 +80,13 @@ public actor AirTTYTerminalAttachment {
     func setCloseOutcomeWaiter(_ waiter: (@Sendable () async -> Void)?) { closeOutcomeWaiter = waiter }
     func l1BufferMetrics() -> AirTTYStreamBufferMetrics? { (handle as? any AirTTYPTYHandshake)?.l1Metrics ?? lastL1Metrics }
 
-    public func write(_ data: Data) async {
-        switch phase { case .idle, .draining, .stopped, .finished: return; case .opening, .attached, .waiting: await write(data, to: handle) }
-    }
-    /// Writes input derived from one attachment only while its handle is current.
-    public func write(_ data: Data, forSessionID sessionID: String) async {
-        guard case .attached = phase, let handle, handle.sessionID == sessionID else { return }
-        await write(data, to: handle)
-    }
-    /// Returns whether these bytes were written to the control channel without queueing.
-    public func writeImmediately(_ data: Data, forSessionID sessionID: String) async throws -> Bool {
-        guard lifecycle?.whileLive() == true, case .attached = phase, let handshake = handle as? any AirTTYPTYHandshake, handshake.sessionID == sessionID else { return false }
-        do { return try await handshake.writeImmediately(data) }
-        catch { await propagateWriteFailure(error, on: handshake); throw error }
-    }
-    private func write(_ data: Data, to handle: (any PTYHandle)?) async {
-        guard lifecycle?.whileLive() == true, let handle else { return }
-        do { try await handle.write(data) } catch { await propagateWriteFailure(error, on: handle) }
-    }
-
     public func resize(_ size: TerminalSize) async {
         self.size = size
         guard lifecycle?.whileLive() == true, !isDrainingOrTerminal, let handle else { return }
         do { try await handle.resize(size) } catch { await propagateWriteFailure(error, on: handle) }
     }
 
-    private func propagateWriteFailure(_ error: any Error, on targetHandle: any PTYHandle) async {
+    func propagateWriteFailure(_ error: any Error, on targetHandle: any PTYHandle) async {
         if error is CancellationError { return }
         let failure = connectionError(error)
         if failure.code == .invalidRequest || failure.code == .policyDenied { return }
@@ -333,13 +321,14 @@ public actor AirTTYTerminalAttachment {
         monotonic.recordAttach(handshake: handshake, resumedSameSession: resumedSameSession)
         let instanceID = opened.clientInstanceID; let attachedFlag = AirTTYDeliveryFlag()
         handoffHeaderHandleID = nil; handoffDeliveredHandleID = nil; handoffReleaseTask?.cancel(); handoffReleaseTask = nil
-        let info = AirTTYTerminalAttachedInfo(
+        var info = AirTTYTerminalAttachedInfo(
             sessionID: opened.sessionID, ptySessionID: opened.ptySessionID, route: opened.route,
             resumed: opened.resumed, replayFrom: handshake.replayFrom, replayUntil: handshake.replayUntil,
             shellGeneration: handshake.shellGeneration,
             replacedSession: (previous != nil || attemptedResume != nil) && !resumedSameSession,
             accessScope: handshake.accessScope
         )
+        info.writeHandleID = instanceID
         do {
             guard try await buffer.enqueue(.attached(info), onDelivered: { attachedFlag.markDelivered() }),
                   try await buffer.enqueue(.controlChanged(handshake.initialControl), onDelivered: { [weak self, handshake] in

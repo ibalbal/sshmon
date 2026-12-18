@@ -360,19 +360,6 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         return shouldSendDetach
     }
 
-    func markEndedWithoutStart() {
-        inputGate.closeWithoutStart()
-        writer.closeWithoutStart()
-        probes.cancelAllTimers(permanently: true)
-        checkpointController.cancelTimers(permanently: true)
-        parserQueue.async { [weak self] in
-            guard let self else { return }
-            self.isDetaching = true
-            self.isEnded = true
-            self.state.link = .ended(exitCode: nil, error: nil)
-        }
-    }
-
     func drainIdle(coalescer: TerminalOutputCoalescer) async {
         await drain(coalescer: coalescer, flushPendingPublish: true)
     }

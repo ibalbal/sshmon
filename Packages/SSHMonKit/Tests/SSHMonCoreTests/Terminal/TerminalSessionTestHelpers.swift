@@ -216,8 +216,11 @@ final class ReleaseBenchmarkTransport: TerminalPTYTransport {
         if result == .started { wakeWaiter { _ in } }
         return result
     }
-    func write(_ data: Data) async {}
-    func writeImmediately(_ data: Data, forSessionID sessionID: String) async throws -> Bool { sessionID == attachedInfo.sessionID }
+    func write(_ data: Data, token: TerminalWriteToken) async {}
+    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
+        sessionID == attachedInfo.sessionID && expectedGeneration == attachedInfo.shellGeneration
+    }
+    func writeImmediately(_ data: Data, forSessionID sessionID: String, token: TerminalWriteToken) async throws -> Bool { sessionID == attachedInfo.sessionID && token.generation == attachedInfo.shellGeneration }
     func resize(_ size: TerminalSize) async {}
     func reconnectNow() async {}
     func detach() async { wakeWaiter { $0.cursor = corpus.count; $0.endExitCode = nil; $0.closeRequested = true } }
@@ -317,10 +320,13 @@ final class TransportSpy: TerminalPTYTransport {
 
     nonisolated var events: AsyncStream<AirTTYTerminalEvent> { fake.events }
     func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { let result = await fake.start(intent, permit: permit); if result == .started { onCall?(.start(intent)) }; return result }
-    func write(_ data: Data) async { await fake.write(data); onCall?(.write(data)) }
-    func writeImmediately(_ data: Data, forSessionID sessionID: String) async throws -> Bool {
-        let ok = await fake.writeImmediately(data, forSessionID: sessionID)
-        onCall?(.writeImmediately(data, forSessionID: sessionID))
+    func write(_ data: Data, token: TerminalWriteToken) async { await fake.write(data, token: token); onCall?(.write(data, expectedGeneration: token.generation)) }
+    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
+        await fake.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, size: size)
+    }
+    func writeImmediately(_ data: Data, forSessionID sessionID: String, token: TerminalWriteToken) async throws -> Bool {
+        let ok = await fake.writeImmediately(data, forSessionID: sessionID, token: token)
+        onCall?(.writeImmediately(data, forSessionID: sessionID, expectedGeneration: token.generation))
         return ok
     }
     func resize(_ size: TerminalSize) async { await fake.resize(size); onCall?(.resize(size)) }

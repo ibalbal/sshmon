@@ -74,7 +74,6 @@ actor AirTTYPTYActivity {
         self.deliveryGate = AirTTYPTYDeliveryGate(clientInstanceID: clientInstanceID)
         self.canResume = session.ptySessionId != nil
         self.splitter = try AirTTYPTYFrameSplitter(session: session)
-        // Zero represents uninterrupted write permission since this handle was created.
         self.permissionRevocationSeq = session.control.canWrite ? 0 : 1
         self.writableShellGeneration = session.shellGeneration; self.ackedShellGeneration = session.shellGeneration
         self.feedback = feedback; self.readHooks = readHooks; self.writeFailureGrace = writeFailureGrace
@@ -92,22 +91,15 @@ actor AirTTYPTYActivity {
         }
     }
 
-    private static func writeDeniedReason(for control: AirTTYPTYControlState) -> String {
-        control.controllerDeviceName != nil
-            ? "session write control is held by another attachment"
-            : "attachment is in observer mode; send claim_control to write"
-    }
-
-    private static func permissionDeniedError(_ reason: String) -> AirTTYConnError {
-        AirTTYConnError(code: .policyDenied, message: reason, retryable: false, stage: .channel, reason: .notPermitted)
-    }
-
     private func emit(_ event: AirTTYPTYLocalFeedback) { _ = feedback.yield(event) }
 
     func write(_ data: Data, canQueue: Bool = true, forGeneration: UInt64? = nil) async throws -> Bool {
         guard !data.isEmpty else { return false }
-        // Clause 4: Validate lifecycle, write permission, and writable generation BEFORE first suspension.
         if inputState == .closed { try ensureWritable() }
+        guard forGeneration == nil || forGeneration == writableShellGeneration else {
+            emit(.input(.discarded(bytes: data.count)))
+            return false
+        }
         guard canWrite else {
             let reason = Self.writeDeniedReason(for: controlState)
             if deliveryMode == .directP1 { throw Self.permissionDeniedError(reason) }
@@ -115,7 +107,7 @@ actor AirTTYPTYActivity {
             return false
         }
         let generation = forGeneration ?? writableShellGeneration
-        guard generation == writableShellGeneration, ackedShellGeneration == writableShellGeneration else {
+        guard ackedShellGeneration == writableShellGeneration else {
             if canQueue { emit(.input(.discarded(bytes: data.count))) }
             return false
         }
@@ -442,6 +434,14 @@ actor AirTTYPTYActivity {
         try ensureWritable(); _ = try await send(AirTTYStreamFrame.encode(type, payload), frameType: type, payload: payload)
     }
 
+    func claimControl(_ claim: AirTTYControlClaim, size: TerminalSize) async throws -> Bool {
+        guard !stopped, !deliveryGate.isCancelled, deliveryGate.isHandoffDelivered,
+              claim.matches(sessionID, deliveryGate.clientInstanceID, writableShellGeneration) else { return false }
+        let payload = try claim.payload(size)
+        let bytes = AirTTYStreamFrame.encode(AirTTYPTYFrame.control, payload)
+        return try await send(bytes, frameType: AirTTYPTYFrame.control, payload: payload, claim: claim) == .sent
+    }
+
     private func sendData(
         _ bytes: Data, generation: UInt64, revocationSeq: UInt64, isHandoff: Bool = false
     ) async throws -> SendOutcome {
@@ -458,19 +458,21 @@ actor AirTTYPTYActivity {
     @discardableResult
     private func send(
         _ bytes: Data, frameType: UInt8, payload: Data, generation: UInt64? = nil, revocationSeq: UInt64? = nil,
-        isHandoff: Bool = false
+        isHandoff: Bool = false, claim: AirTTYControlClaim? = nil
     ) async throws -> SendOutcome {
         let previous = writeTail; writeID &+= 1; let id = writeID; let onBeforeWrite = readHooks?.onBeforeWireWrite
         let task = Task { [wire] in
             _ = try await previous?.value; try Task.checkCancellation()
-            // Re-validate all four input-safety barriers immediately before wire write (Clauses 1–4).
+            if let onBeforeWrite { await onBeforeWrite(frameType, payload) }
+            if let claim {
+                guard !stopped, !deliveryGate.isCancelled,
+                      claim.matches(sessionID, deliveryGate.clientInstanceID, writableShellGeneration) else { return SendOutcome.discarded }
+            }
             if let generation {
-                guard inputState == .open, !handoffState.isUnreleased else { return SendOutcome.discarded }
+                guard !Task.isCancelled, inputState == .open, !handoffState.isUnreleased else { return SendOutcome.discarded }
                 guard generation == writableShellGeneration, ackedShellGeneration == writableShellGeneration else { return SendOutcome.staleGeneration }
                 guard canWrite, revocationSeq.map({ $0 == permissionRevocationSeq }) ?? true else { return SendOutcome.permissionRevoked }
             }
-            if let onBeforeWrite { await onBeforeWrite(frameType, payload) }
-            if generation != nil && (inputState != .open || Task.isCancelled) { return SendOutcome.discarded }
             try await wire.write(bytes)
             // Record success before publishing .sent. Stop may run before the
             // caller resumes, or may already have settled the FIFO during write.

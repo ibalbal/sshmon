@@ -58,7 +58,7 @@ final class AirTTYTerminalAttachmentFlushTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
             _ = try await puller.next("attached")
-            for value in ["a", "bc", "def"] { await attachment.write(Data(value.utf8)) }
+            for value in ["a", "bc", "def"] { await attachment.write(Data(value.utf8), token: attachment.testToken(1)) }
             let wire = try await server.request(path, timeout: .seconds(5))
             if pause == .afterFailure {
                 // Force EPIPE on the first write while leaving host exit readable.

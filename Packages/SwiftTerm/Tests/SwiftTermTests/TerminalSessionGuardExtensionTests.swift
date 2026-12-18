@@ -113,6 +113,30 @@ final class TerminalSessionGuardExtensionTests: XCTestCase {
         }
     }
 
+    func testReadContentLogicalRowsAndText() async {
+        let state = makeState(cols: 80, rows: 6, scrollback: 10)
+        let prefix = String(repeating: "x", count: 79)
+        feedAll(prefix + " Z\r\n\r\n" + prefix + "你", into: state)
+        onParserQueue {
+            state.readContent { terminal in
+                let first = terminal.sessionRow(at: 0)
+                let next = terminal.sessionRow(at: 1)
+                XCTAssertEqual(first?.isWrapped, false)
+                XCTAssertEqual(next?.isWrapped, true)
+                XCTAssertEqual(first?.logicalLineID, next?.logicalLineID)
+                XCTAssertEqual(next?.logicalCellOffset, 80)
+                XCTAssertEqual(next?.bufferGeneration, terminal.bufferGeneration)
+                XCTAssertEqual(next?.reflowGeneration, terminal.reflowGeneration)
+                XCTAssertNil(terminal.sessionRow(at: -1))
+                XCTAssertNil(terminal.sessionRow(at: Int.max))
+                XCTAssertEqual(terminal.logicalText(in: .init(startRow: 0, startCol: 0, endRow: 4, endCol: 2)),
+                               prefix + " Z\n\n" + prefix + "你")
+                XCTAssertEqual(terminal.logicalText(in: .init(startRow: 0, startCol: 78, endRow: 0, endCol: 80)), "x ")
+                XCTAssertEqual(terminal.logicalText(in: .init(startRow: 1, startCol: 0, endRow: 2, endCol: 0)), "Z\n")
+            }
+        }
+    }
+
     func testResetParserStateClearsPartialCSIAndCollectWhilePreservingScreenViewportAndModes() async {
         let state = makeState(cols: 40, rows: 6, scrollback: 20)
         for i in 0..<10 {
