@@ -23,6 +23,9 @@ final class TerminalSessionCoreTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: transport,
             appearance: makeIsolatedAppearance(scrollbackLines: scrollbackLines),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             plugins: plugins,
             initialSize: size,
@@ -237,6 +240,9 @@ final class TerminalSessionCoreTests: XCTestCase {
         let realSession = TerminalSessionCore(
             transport: realFake,
             appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 80, rows: 24)
         )

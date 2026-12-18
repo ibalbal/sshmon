@@ -42,7 +42,7 @@ private final class HookedTransport: TerminalPTYTransport {
     private let onWrite: (@Sendable (Data) async -> Void)?
     init(fake: FakeTerminalPTYTransport, onWrite: (@Sendable (Data) async -> Void)? = nil) { self.fake = fake; self.onWrite = onWrite }
     nonisolated var events: AsyncStream<AirTTYTerminalEvent> { fake.events }
-    func start(_ intent: AirTTYTerminalOpenIntent) async { await fake.start(intent) }
+    func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { await fake.start(intent, permit: permit) }
     func write(_ data: Data) async { if let onWrite { await onWrite(data) }; await fake.write(data) }
     func writeImmediately(_ data: Data, forSessionID sid: String) async throws -> Bool { await fake.writeImmediately(data, forSessionID: sid) }
     func resize(_ size: TerminalSize) async { await fake.resize(size) }
@@ -84,7 +84,9 @@ final class TerminalSessionRework1Tests: XCTestCase {
         framePublishInterval: Duration = .milliseconds(16)
     ) -> TerminalSessionCore {
         TerminalSessionCore(
-            transport: transport, appearance: makeIsolatedAppearance(), opening: .new, plugins: plugins,
+            transport: transport, appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon), opening: .new, plugins: plugins,
             initialSize: TerminalSize(cols: 80, rows: 24), platformCallbacks: callbacks,
             scheduler: scheduler, framePublishInterval: framePublishInterval
         )

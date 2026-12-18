@@ -292,6 +292,16 @@ public struct TerminalPreeditOverlay: Equatable, Sendable {
 /// Complete immutable scene handed from `TerminalRowModel` through `TerminalRenderSurface`
 /// to `TerminalMetalRenderer`. Contains NO raw `MTLTexture`/`MTLBuffer` handles.
 public struct TerminalRenderScene: Sendable {
+    // Stamped by the surface from the originating frame, never from a later authorization.
+    var renderTicket: TerminalRenderAccessTicket?
+
+    var hasRenderAccess: Bool { renderTicket?.isCurrent ?? true }
+
+    func commitIfAuthorized(_ commit: () -> Void) -> Bool {
+        if let renderTicket { return renderTicket.commit(commit) }
+        commit()
+        return true
+    }
     public let revision: UInt64
     public let sessionID: UInt64
     public let bindingGeneration: UInt64

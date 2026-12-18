@@ -1,0 +1,20 @@
+Worktree root. E=docs/refactor/phase-2-evidence/p2-02b1b-ii-fence-F4
+F='TerminalCheckpoint|TerminalColdRestore|TerminalSession|AirTTYTerminalAttachment|FakeTerminalPTYTransportTests'
+W='TerminalRenderAccessTests|TerminalStateGuardTests|TerminalSessionIsolationTests|TerminalRenderSurfaceTests|TerminalMetalRendererTests'
+B=.build/p2-02b1b-ii-fence
+K=Packages/SSHMonKit
+export CLANG_MODULE_CACHE_PATH=/private/tmp/p202-f4-modules
+
+(cd "$K" && swift test --disable-sandbox --filter 'TerminalCheckpointReworkGroupBTests/testB(09|4RevocationBetween)')  # red.log 2/5 failures
+GOFLAGS=-buildvcs=false bash scripts/build-netd-fixture.sh "$PWD/.build/p2-02b1b-ii-netd-fixture" # fixture.log
+(cd "$K" && swift build --disable-sandbox --product TerminalCheckpointClient) # client.log, development only
+(cd "$K" && swift test --disable-sandbox --scratch-path ../../"$B"-spm --filter 'TerminalColdRestoreAuthorizationTests|TerminalCheckpointDriverTests|TerminalCheckpointStartRevocationTests/testB|TerminalSessionAddendumTests') # readiness.log, builds current client alongside tests
+AIRTTY_R3_CHILD_STDERR_ARCHIVE="$PWD/$E-final-r3-stderr.log" swift test --skip-build --disable-sandbox --package-path "$K" --scratch-path "$B"-spm --filter "$F" # final.log, includes R1–R5
+AIRTTY_R3_CHILD_STDERR_ARCHIVE="$PWD/$E-tsan-r3-stderr.log" swift test --disable-sandbox --package-path "$K" --scratch-path "$B"-tsan --sanitize thread --filter "$F" # tsan.log before readiness fix
+for d in "$B"-spm "$B"-tsan; do shasum -a 256 "$d/out/Products/Debug/TerminalCheckpointClient"; otool -L "$d/out/Products/Debug/TerminalCheckpointClient" | grep tsan; done
+swift test --disable-sandbox --package-path Packages/SwiftTerm --scratch-path "$B"-swiftterm-regular --filter "$W"
+swift test --disable-sandbox --package-path Packages/SwiftTerm --scratch-path "$B"-swiftterm-tsan --sanitize thread --filter "$W"
+swift build --disable-sandbox --package-path "$K" --scratch-path "$B"-release -c release --product TerminalSessionBench
+./scripts/check-unwired-hooks.sh
+S=Packages/SSHMonKit/Sources/SSHMonCore/Terminal
+{ sed -n '1,30p' "$S/TerminalCheckpointTransaction.swift"; echo '}'; } | xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -target arm64-apple-ios17.0 -module-cache-path /private/tmp/p202-f4-ios -

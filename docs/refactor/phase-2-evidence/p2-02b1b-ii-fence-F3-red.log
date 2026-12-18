@@ -1,0 +1,579 @@
+Building for debugging...
+[Planning deferred tasks]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-swiftterm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[6 / 26] SwiftTerm_SwiftTerm
+[7 / 26] SwiftTerm_SwiftTerm
+[7 / 25]
+[8 / 26] SwiftTerm
+[20 / 97]
+[26 / 97]
+[31 / 97]
+[33 / 97]
+[40 / 97]
+[43 / 97]
+[51 / 97]
+[54 / 97]
+[56 / 97]
+[57 / 97]
+[70 / 97]
+[71 / 97]
+[72 / 97]
+[76 / 97]
+[77 / 97]
+[80 / 97] SwiftTerm
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalRenderTypes.swift:80:16: warning: static property 'empty' is not concurrency-safe because non-'Sendable' type 'RowDrawData' may have shared mutable state; this is an error in the Swift 6 language mode [#MutableGlobalVariable]
+ 67 | }
+ 68 | 
+ 69 | struct RowDrawData {
+    |        `- note: consider making struct 'RowDrawData' conform to the 'Sendable' protocol
+ 70 |     var backgroundCells: [ColorCell]
+ 71 |     var glyphCellsGray: [TextCell]
+    :
+ 78 |     var hasKittyPlaceholders: Bool
+ 79 | 
+ 80 |     static let empty = RowDrawData(
+    |                |- warning: static property 'empty' is not concurrency-safe because non-'Sendable' type 'RowDrawData' may have shared mutable state; this is an error in the Swift 6 language mode [#MutableGlobalVariable]
+    |                |- note: add '@MainActor' to make static property 'empty' part of global actor 'MainActor'
+    |                `- note: disable concurrency-safety checks if accesses are protected by an external synchronization mechanism
+ 81 |         backgroundCells: [],
+ 82 |         glyphCellsGray: [],
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalRenderTypes.swift:158:16: warning: static property 'empty' is not concurrency-safe because non-'Sendable' type 'DrawData' may have shared mutable state; this is an error in the Swift 6 language mode [#MutableGlobalVariable]
+150 | }
+151 | 
+152 | struct DrawData {
+    |        `- note: consider making struct 'DrawData' conform to the 'Sendable' protocol
+153 |     var rows: [VisibleRowRenderItem]
+154 |     var frame: FrameDrawData?
+    :
+156 |     var markedText: OverlayDrawData
+157 | 
+158 |     static let empty = DrawData(rows: [], frame: nil, cursor: .empty, markedText: .empty)
+    |                |- warning: static property 'empty' is not concurrency-safe because non-'Sendable' type 'DrawData' may have shared mutable state; this is an error in the Swift 6 language mode [#MutableGlobalVariable]
+    |                |- note: add '@MainActor' to make static property 'empty' part of global actor 'MainActor'
+    |                `- note: disable concurrency-safety checks if accesses are protected by an external synchronization mechanism
+159 | }
+160 | 
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Sources/SwiftTerm/Mac/MacLocalTerminalView.swift:67:52: warning: conformance of 'LocalProcessTerminalView' to protocol 'TerminalViewDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+ 65 |  * subclass this and override the methods
+ 66 |  */
+ 67 | open class LocalProcessTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDelegate {
+    |                                                    |- warning: conformance of 'LocalProcessTerminalView' to protocol 'TerminalViewDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+    |                                                    |- note: isolate this conformance to the main actor with '@MainActor'
+    |                                                    `- note: turn data races into runtime errors with '@preconcurrency'
+ 68 |     
+ 69 |     public internal(set) var process: LocalProcess!
+    :
+ 95 |      * This method is invoked to notify the client of the new columsn and rows that have been set by the UI
+ 96 |      */
+ 97 |     open func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+    |               |- note: main actor-isolated instance method 'sizeChanged(source:newCols:newRows:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'sizeChanged(source:newCols:newRows:)' 'nonisolated'
+ 98 |         guard process.running else {
+ 99 |             return
+    :
+105 |     }
+106 |     
+107 |     open func clipboardCopy(source: TerminalView, content: Data) {
+    |               |- note: main actor-isolated instance method 'clipboardCopy(source:content:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'clipboardCopy(source:content:)' 'nonisolated'
+108 |         if let str = String (bytes: content, encoding: .utf8) {
+109 |             let pasteBoard = NSPasteboard.general
+    :
+116 |      * Invoke this method to notify the processDelegate of the new title for the terminal window
+117 |      */
+118 |     public func setTerminalTitle(source: TerminalView, title: String) {
+    |                 |- note: main actor-isolated instance method 'setTerminalTitle(source:title:)' cannot satisfy nonisolated requirement
+    |                 `- note: mark instance method 'setTerminalTitle(source:title:)' 'nonisolated'
+119 |         processDelegate?.setTerminalTitle (source: self, title: title)
+120 |     }
+121 | 
+122 |     public func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
+    |                 |- note: main actor-isolated instance method 'hostCurrentDirectoryUpdate(source:directory:)' cannot satisfy nonisolated requirement
+    |                 `- note: mark instance method 'hostCurrentDirectoryUpdate(source:directory:)' 'nonisolated'
+123 |         processDelegate?.hostCurrentDirectoryUpdate(source: source, directory: directory)
+124 |     }
+    :
+129 |      * Implementation of the TerminalViewDelegate method
+130 |      */
+131 |     open func send(source: TerminalView, data: ArraySlice<UInt8>)
+    |               |- note: main actor-isolated instance method 'send(source:data:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'send(source:data:)' 'nonisolated'
+132 |     {
+133 |         source.terminal?.recordUserInput()
+    :
+144 |     
+145 |     /// Implementation of the TerminalViewDelegate method
+146 |     open func scrolled(source: TerminalView, position: Double) {
+    |               |- note: main actor-isolated instance method 'scrolled(source:position:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'scrolled(source:position:)' 'nonisolated'
+147 |         // noting
+148 |     }
+149 | 
+150 |     open func rangeChanged(source: TerminalView, startY: Int, endY: Int) {
+    |               |- note: main actor-isolated instance method 'rangeChanged(source:startY:endY:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'rangeChanged(source:startY:endY:)' 'nonisolated'
+151 |         //
+152 |     }
+153 | 
+154 |     open func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+    |               |- note: main actor-isolated instance method 'requestOpenLink(source:link:params:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'requestOpenLink(source:link:params:)' 'nonisolated'
+155 |         if let url = URL(string: link) {
+156 |             NSWorkspace.shared.open(url)
+    :
+158 |     }
+159 | 
+160 |     open func requestOpenSemanticLink(source: TerminalView, hit: SemanticLinkHit, rawLink: String, params: [String: String]) {
+    |               |- note: main actor-isolated instance method 'requestOpenSemanticLink(source:hit:rawLink:params:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'requestOpenSemanticLink(source:hit:rawLink:params:)' 'nonisolated'
+161 |         requestOpenLink(source: source, link: rawLink, params: params)
+162 |     }
+163 | 
+164 |     open func bell(source: TerminalView) {
+    |               |- note: main actor-isolated instance method 'bell(source:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'bell(source:)' 'nonisolated'
+165 |         NSSound.beep()
+166 |     }
+167 | 
+168 |     open func terminalNotification(source: TerminalView, title: String, body: String) {
+    |               |- note: main actor-isolated instance method 'terminalNotification(source:title:body:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'terminalNotification(source:title:body:)' 'nonisolated'
+169 |     }
+170 | 
+171 |     open func semanticCommandStateChanged(source: TerminalView) {
+    |               |- note: main actor-isolated instance method 'semanticCommandStateChanged(source:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'semanticCommandStateChanged(source:)' 'nonisolated'
+172 |     }
+173 |     
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Sources/SwiftTerm/Mac/MacLocalTerminalView.swift:67:74: warning: conformance of 'LocalProcessTerminalView' to protocol 'LocalProcessDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+ 65 |  * subclass this and override the methods
+ 66 |  */
+ 67 | open class LocalProcessTerminalView: TerminalView, TerminalViewDelegate, LocalProcessDelegate {
+    |                                                                          |- warning: conformance of 'LocalProcessTerminalView' to protocol 'LocalProcessDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+    |                                                                          |- note: isolate this conformance to the main actor with '@MainActor'
+    |                                                                          `- note: turn data races into runtime errors with '@preconcurrency'
+ 68 |     
+ 69 |     public internal(set) var process: LocalProcess!
+    :
+195 |      * Implements the LocalProcessDelegate method.
+196 |      */
+197 |     open func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
+    |               |- note: main actor-isolated instance method 'processTerminated(_:exitCode:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'processTerminated(_:exitCode:)' 'nonisolated'
+198 |         processDelegate?.processTerminated(source: self, exitCode: exitCode)
+199 |     }
+    :
+202 |      * Implements the LocalProcessDelegate.dataReceived method
+203 |      */
+204 |     open func dataReceived(slice: ArraySlice<UInt8>) {
+    |               |- note: main actor-isolated instance method 'dataReceived(slice:)' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'dataReceived(slice:)' 'nonisolated'
+205 |         feed (byteArray: slice)
+206 |     }
+    :
+209 |      * Implements the LocalProcessDelegate.getWindowSize method
+210 |      */
+211 |     open func getWindowSize () -> winsize
+    |               |- note: main actor-isolated instance method 'getWindowSize()' cannot satisfy nonisolated requirement
+    |               `- note: mark instance method 'getWindowSize()' 'nonisolated'
+212 |     {
+213 |         let f: CGRect = self.frame
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalView.swift:42:34: warning: conformance of 'TerminalView' to protocol 'NSTextInputClient' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+  40 |  * defaults, otherwise, this uses its own set of defaults colors.
+  41 |  */
+  42 | open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, TerminalDelegate {
+     |                                  |- warning: conformance of 'TerminalView' to protocol 'NSTextInputClient' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+     |                                  |- note: isolate this conformance to the main actor with '@MainActor'
+     |                                  `- note: turn data races into runtime errors with '@preconcurrency'
+  43 |     private static let regularArrowKeyCodes: Set<UInt16> = [
+  44 |         UInt16(kVK_LeftArrow),
+     :
+1778 |     }
+1779 |     
+1780 |     public override func doCommand(by selector: Selector) {
+     |                          |- note: main actor-isolated instance method 'doCommand(by:)' cannot satisfy nonisolated requirement
+     |                          `- note: mark instance method 'doCommand(by:)' 'nonisolated'
+1781 |         if !terminal.keyboardEnhancementFlags.isEmpty {
+1782 |             let pending = pendingKittyKeyEvent
+     :
+1981 | 
+1982 |     // NSTextInputClient protocol implementation
+1983 |     open func insertText(_ string: Any, replacementRange: NSRange) {
+     |               |- note: main actor-isolated instance method 'insertText(_:replacementRange:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'insertText(_:replacementRange:)' 'nonisolated'
+1984 |         insertText(string, replacementRange: replacementRange, isPaste: false)
+1985 |     }
+     :
+2057 |     
+2058 |     // NSTextInputClient protocol implementation
+2059 |     open func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+     |               |- note: main actor-isolated instance method 'setMarkedText(_:selectedRange:replacementRange:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'setMarkedText(_:selectedRange:replacementRange:)' 'nonisolated'
+2060 |         let attr: NSAttributedString
+2061 |         if let attributed = string as? NSAttributedString {
+     :
+2649 |     
+2650 |     // NSTextInputClient protocol implementation
+2651 |     open func unmarkText() {
+     |               |- note: main actor-isolated instance method 'unmarkText()' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'unmarkText()' 'nonisolated'
+2652 |         let hadMarked = hasMarkedText()
+2653 |         markedTextStorage = nil
+     :
+2668 |     
+2669 |     // NSTextInputClient protocol implementation
+2670 |     open func selectedRange() -> NSRange {
+     |               |- note: main actor-isolated instance method 'selectedRange()' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'selectedRange()' 'nonisolated'
+2671 |         guard let selection = self.selection, selection.active else {
+2672 |             // This means "no selection":
+     :
+2688 |     
+2689 |     // NSTextInputClient protocol implementation
+2690 |     open func markedRange() -> NSRange {
+     |               |- note: main actor-isolated instance method 'markedRange()' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'markedRange()' 'nonisolated'
+2691 |         if let len = markedTextStorage?.length, len > 0 {
+2692 |             return NSRange(location: 0, length: len)
+     :
+2696 |     
+2697 |     // NSTextInputClient protocol implementation
+2698 |     open func hasMarkedText() -> Bool {
+     |               |- note: main actor-isolated instance method 'hasMarkedText()' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'hasMarkedText()' 'nonisolated'
+2699 |         return (markedTextStorage?.length ?? 0) > 0
+2700 |     }
+2701 |     
+2702 |     // NSTextInputClient protocol implementation
+2703 |     open func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+     |               |- note: main actor-isolated instance method 'attributedSubstring(forProposedRange:actualRange:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'attributedSubstring(forProposedRange:actualRange:)' 'nonisolated'
+2704 |         print ("Attribuetd string")
+2705 |         return nil
+     :
+2707 |     
+2708 |     // NSTextInputClient Protocol implementation
+2709 |     open func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+     |               |- note: main actor-isolated instance method 'validAttributesForMarkedText()' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'validAttributesForMarkedText()' 'nonisolated'
+2710 |         // TODO print ("validAttributesForMarkedText: This should return the actual range from the selection")
+2711 |         return []
+     :
+2713 |     
+2714 |     // NSTextInputClient protocol implementation
+2715 |     open func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+     |               |- note: main actor-isolated instance method 'firstRect(forCharacterRange:actualRange:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'firstRect(forCharacterRange:actualRange:)' 'nonisolated'
+2716 |         actualRange?.pointee = range
+2717 |         
+     :
+2724 |     
+2725 |     // NSTextInputClient protocol implementation
+2726 |     open func characterIndex(for point: NSPoint) -> Int {
+     |               |- note: main actor-isolated instance method 'characterIndex(for:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'characterIndex(for:)' 'nonisolated'
+2727 |         print ("characterIndex:for point: This should return the actual range from the selection")
+2728 |         return NSNotFound
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalView.swift:42:81: warning: conformance of 'TerminalView' to protocol 'TerminalDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+  40 |  * defaults, otherwise, this uses its own set of defaults colors.
+  41 |  */
+  42 | open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, TerminalDelegate {
+     |                                                                                 |- warning: conformance of 'TerminalView' to protocol 'TerminalDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+     |                                                                                 |- note: isolate this conformance to the main actor with '@MainActor'
+     |                                                                                 `- note: turn data races into runtime errors with '@preconcurrency'
+  43 |     private static let regularArrowKeyCodes: Set<UInt16> = [
+  44 |         UInt16(kVK_LeftArrow),
+     :
+1013 |     }
+1014 |     
+1015 |     open func bufferActivated(source: Terminal) {
+     |               |- note: main actor-isolated instance method 'bufferActivated(source:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'bufferActivated(source:)' 'nonisolated'
+1016 |         subRowPixelOffset = 0
+1017 |         committedViewport = nil
+     :
+1025 |     }
+1026 | 
+1027 |     open func synchronizedOutputChanged(source: Terminal, active: Bool) {
+     |               |- note: main actor-isolated instance method 'synchronizedOutputChanged(source:active:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'synchronizedOutputChanged(source:active:)' 'nonisolated'
+1028 |         displayScheduler.onSynchronizedOutputChanged(active: active)
+1029 |         if active { TerminalViewDeadline.arm(source); return }
+     :
+1034 |     }
+1035 |     
+1036 |     open func send(source: Terminal, data: ArraySlice<UInt8>) {
+     |               |- note: main actor-isolated instance method 'send(source:data:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'send(source:data:)' 'nonisolated'
+1037 |         terminalDelegate?.send (source: self, data: data)
+1038 |     }
+     :
+1055 |     }
+1056 |     
+1057 |     open func scrolled(source terminal: Terminal, yDisp: Int) {
+     |               |- note: main actor-isolated instance method 'scrolled(source:yDisp:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'scrolled(source:yDisp:)' 'nonisolated'
+1058 |         //selectionView.notifyScrolled(source: terminal)
+1059 |         if !terminal.userScrolling && terminal.displayBuffer.yDisp == terminal.displayBuffer.yBase {
+     :
+1064 |     }
+1065 |     
+1066 |     open func linefeed(source: Terminal) {
+     |               |- note: main actor-isolated instance method 'linefeed(source:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'linefeed(source:)' 'nonisolated'
+1067 |         // Preserve manual selection while output is streaming (including Option-drag selection inside TUIs).
+1068 |     }
+     :
+2971 |     }
+2972 |     
+2973 |     open func selectionChanged(source: Terminal) {
+     |               |- note: main actor-isolated instance method 'selectionChanged(source:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'selectionChanged(source:)' 'nonisolated'
+2974 |         #if canImport(MetalKit)
+2975 |         if metalView != nil {
+     :
+3616 |     }
+3617 |     
+3618 |     open func showCursor(source: Terminal) {
+     |               |- note: main actor-isolated instance method 'showCursor(source:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'showCursor(source:)' 'nonisolated'
+3619 |         guard !terminal.isSynchronizedOutputActive else {
+3620 |             return
+     :
+3631 |     }
+3632 | 
+3633 |     open func hideCursor(source: Terminal) {
+     |               |- note: main actor-isolated instance method 'hideCursor(source:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'hideCursor(source:)' 'nonisolated'
+3634 |         guard !terminal.isSynchronizedOutputActive else {
+3635 |             return
+     :
+3645 |     }
+3646 |     
+3647 |     open func cursorStyleChanged (source: Terminal, newStyle: CursorStyle) {
+     |               |- note: main actor-isolated instance method 'cursorStyleChanged(source:newStyle:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'cursorStyleChanged(source:newStyle:)' 'nonisolated'
+3648 |         caretView.style = newStyle
+3649 |         updateCaretView()
+     :
+3656 |     }
+3657 | 
+3658 |     open func bell(source: Terminal) {
+     |               |- note: main actor-isolated instance method 'bell(source:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'bell(source:)' 'nonisolated'
+3659 |         terminalDelegate?.bell (source: self)
+3660 |     }
+3661 | 
+3662 |     open func progressReport(source: Terminal, report: Terminal.ProgressReport) {
+     |               |- note: main actor-isolated instance method 'progressReport(source:report:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'progressReport(source:report:)' 'nonisolated'
+3663 |         if Thread.isMainThread {
+3664 |             handleProgressReport(report)
+     :
+3670 |     }
+3671 | 
+3672 |     public func isProcessTrusted(source: Terminal) -> Bool {
+     |                 |- note: main actor-isolated instance method 'isProcessTrusted(source:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'isProcessTrusted(source:)' 'nonisolated'
+3673 |         true
+3674 |     }
+3675 | 
+3676 |     public func cellSizeInPixels(source: Terminal) -> (width: Int, height: Int)? {
+     |                 |- note: main actor-isolated instance method 'cellSizeInPixels(source:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'cellSizeInPixels(source:)' 'nonisolated'
+3677 |         let scale = getImageScale()
+3678 |         let width = Int(round(cellDimension.width * scale))
+     :
+3681 |     }
+3682 |     
+3683 |     public func mouseModeChanged(source: Terminal) {
+     |                 |- note: main actor-isolated instance method 'mouseModeChanged(source:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'mouseModeChanged(source:)' 'nonisolated'
+3684 |         if source.mouseMode == .anyEvent {
+3685 |             startTracking()
+     :
+3691 |     }
+3692 |     
+3693 |     public func setTerminalTitle(source: Terminal, title: String) {
+     |                 |- note: main actor-isolated instance method 'setTerminalTitle(source:title:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'setTerminalTitle(source:title:)' 'nonisolated'
+3694 |         terminalDelegate?.setTerminalTitle(source: self, title: title)
+3695 |     }
+3696 |     
+3697 |     public func sizeChanged(source: Terminal) {
+     |                 |- note: main actor-isolated instance method 'sizeChanged(source:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'sizeChanged(source:)' 'nonisolated'
+3698 |         terminalDelegate?.sizeChanged(source: self, newCols: source.cols, newRows: source.rows)
+3699 |         updateScroller ()
+     :
+3714 |     }
+3715 |     
+3716 |     public func setTerminalIconTitle(source: Terminal, title: String) {
+     |                 |- note: main actor-isolated instance method 'setTerminalIconTitle(source:title:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'setTerminalIconTitle(source:title:)' 'nonisolated'
+3717 |         //
+3718 |     }
+3719 |     
+3720 |     // Terminal.Delegate method implementation
+3721 |     public func windowCommand(source: Terminal, command: Terminal.WindowManipulationCommand) -> [UInt8]? {
+     |                 |- note: main actor-isolated instance method 'windowCommand(source:command:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'windowCommand(source:command:)' 'nonisolated'
+3722 |         switch command {
+3723 |         case .bringToFront:
+     :
+3789 |     }
+3790 |     
+3791 |     public func iTermContent (source: Terminal, content: ArraySlice<UInt8>) {
+     |                 |- note: main actor-isolated instance method 'iTermContent(source:content:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'iTermContent(source:content:)' 'nonisolated'
+3792 |         terminalDelegate?.iTermContent(source: self, content: content)
+3793 |     }
+3794 | 
+3795 |     public func clipboardCopy(source: Terminal, content: Data) {
+     |                 |- note: main actor-isolated instance method 'clipboardCopy(source:content:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'clipboardCopy(source:content:)' 'nonisolated'
+3796 |         terminalDelegate?.clipboardCopy(source: self, content: content)
+3797 |     }
+3798 | 
+3799 |     open func notify(source: Terminal, title: String, body: String) {
+     |               |- note: main actor-isolated instance method 'notify(source:title:body:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'notify(source:title:body:)' 'nonisolated'
+3800 |         terminalDelegate?.terminalNotification(source: self, title: title, body: body)
+3801 |     }
+3802 | 
+3803 |     open func semanticCommandStateChanged(source: Terminal) {
+     |               |- note: main actor-isolated instance method 'semanticCommandStateChanged(source:)' cannot satisfy nonisolated requirement
+     |               `- note: mark instance method 'semanticCommandStateChanged(source:)' 'nonisolated'
+3804 |         activePromptNavigationRow = nil
+3805 |         terminalDelegate?.semanticCommandStateChanged(source: self)
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Sources/SwiftTerm/Apple/AppleTerminalView.swift:447:17: note: main actor-isolated instance method 'hostCurrentDirectoryUpdated(source:)' cannot satisfy nonisolated requirement
+ 445 |     }
+ 446 |     
+ 447 |     public func hostCurrentDirectoryUpdated (source: Terminal)
+     |                 |- note: main actor-isolated instance method 'hostCurrentDirectoryUpdated(source:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'hostCurrentDirectoryUpdated(source:)' 'nonisolated'
+ 448 |     {
+ 449 |         terminalDelegate?.hostCurrentDirectoryUpdate(source: self, directory: terminal.hostCurrentDirectory)
+     :
+ 464 |     }
+ 465 |     
+ 466 |     public func colorChanged (source: Terminal, idx: Int?)
+     |                 |- note: main actor-isolated instance method 'colorChanged(source:idx:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'colorChanged(source:idx:)' 'nonisolated'
+ 467 |     {
+ 468 |         if let index = idx {
+     :
+ 483 |     #endif
+ 484 | 
+ 485 |     public func setBackgroundColor(source: Terminal, color: Color) {
+     |                 |- note: main actor-isolated instance method 'setBackgroundColor(source:color:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'setBackgroundColor(source:color:)' 'nonisolated'
+ 486 |         // Can not implement this until I change the color to not be this struct
+ 487 |         nativeBackgroundColor = TTColor.make (color: color)
+     :
+ 489 |     }
+ 490 |     
+ 491 |     public func setForegroundColor(source: Terminal, color: Color) {
+     |                 |- note: main actor-isolated instance method 'setForegroundColor(source:color:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'setForegroundColor(source:color:)' 'nonisolated'
+ 492 |         nativeForegroundColor = TTColor.make (color: color)
+ 493 |         colorsChanged()
+     :
+3145 |     }
+3146 |     
+3147 |     public func createImageFromBitmap(source: Terminal, bytes: inout [UInt8], width: Int, height: Int) {
+     |                 |- note: main actor-isolated instance method 'createImageFromBitmap(source:bytes:width:height:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'createImageFromBitmap(source:bytes:width:height:)' 'nonisolated'
+3148 |         let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
+3149 |         let bitmapInfo: CGBitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+     :
+3168 |     }
+3169 |    
+3170 |     public func createImage (source: Terminal, data: Data, width widthRequest: ImageSizeRequest, height heightRequest: ImageSizeRequest, preserveAspectRatio: Bool)
+     |                 |- note: main actor-isolated instance method 'createImage(source:data:width:height:preserveAspectRatio:)' cannot satisfy nonisolated requirement
+     |                 `- note: mark instance method 'createImage(source:data:width:height:preserveAspectRatio:)' 'nonisolated'
+3171 |     {
+3172 |         guard let img = TTImage(data: data) else {
+
+[#ConformanceIsolation]: <https://docs.swift.org/compiler/documentation/diagnostics/conformance-isolation>
+[#MutableGlobalVariable]: <https://docs.swift.org/compiler/documentation/diagnostics/mutable-global-variable>
+[87 / 96] SwiftTermTests-product
+[91 / 103]
+[92 / 103]
+[94 / 103] SwiftTermTests-product
+[106 / 115] SwiftTermTests-product
+[110 / 114] SwiftTermTests-product
+[112 / 114] SwiftTermTests-product
+[115 / 116] SwiftTermTests-product
+Build complete! (17.83秒)
+Test Suite 'Selected tests' started at 2026-12-18 08:43:50.708.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-18 08:43:50.709.
+Test Suite 'TerminalRenderAccessTests' started at 2026-12-18 08:43:50.709.
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC01C08ParserStoppedBeforePublish]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:42: error: -[SwiftTermTests.TerminalRenderAccessTests testC01C08ParserStoppedBeforePublish] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:42: error: -[SwiftTermTests.TerminalRenderAccessTests testC01C08ParserStoppedBeforePublish] : XCTAssertNil failed: "TerminalFrameCursor(col: 7, row: 0)"
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:42: error: -[SwiftTermTests.TerminalRenderAccessTests testC01C08ParserStoppedBeforePublish] : XCTAssertEqual failed: ("TerminalInputAnchor(col: 7, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: true)") is not equal to ("TerminalInputAnchor(col: 0, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: false)")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:42: error: -[SwiftTermTests.TerminalRenderAccessTests testC01C08ParserStoppedBeforePublish] : XCTAssertEqual failed: ("40") is not equal to ("0")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:42: error: -[SwiftTermTests.TerminalRenderAccessTests testC01C08ParserStoppedBeforePublish] : XCTAssertEqual failed: ("10") is not equal to ("0")
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC01C08ParserStoppedBeforePublish]' failed (0.193 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:55: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:56: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:57: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:57: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertNil failed: "TerminalFrameCursor(col: 7, row: 0)"
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:57: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertEqual failed: ("TerminalInputAnchor(col: 7, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: true)") is not equal to ("TerminalInputAnchor(col: 0, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: false)")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:57: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertEqual failed: ("40") is not equal to ("0")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:57: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertEqual failed: ("10") is not equal to ("0")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:58: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:58: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertNil failed: "TerminalFrameCursor(col: 11, row: 0)"
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:58: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertEqual failed: ("TerminalInputAnchor(col: 11, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: true)") is not equal to ("TerminalInputAnchor(col: 0, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: false)")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:58: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertEqual failed: ("40") is not equal to ("0")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:58: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertEqual failed: ("10") is not equal to ("0")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:60: error: -[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC] : XCTAssertTrue failed
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC02C03C04C07EveryFrameClearsEvenDuringDEC]' failed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC05RevokeInsideViewportRead]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:67: error: -[SwiftTermTests.TerminalRenderAccessTests testC05RevokeInsideViewportRead] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:67: error: -[SwiftTermTests.TerminalRenderAccessTests testC05RevokeInsideViewportRead] : XCTAssertNil failed: "TerminalFrameCursor(col: 7, row: 0)"
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:67: error: -[SwiftTermTests.TerminalRenderAccessTests testC05RevokeInsideViewportRead] : XCTAssertEqual failed: ("TerminalInputAnchor(col: 7, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: true)") is not equal to ("TerminalInputAnchor(col: 0, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: false)")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:67: error: -[SwiftTermTests.TerminalRenderAccessTests testC05RevokeInsideViewportRead] : XCTAssertEqual failed: ("40") is not equal to ("0")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:67: error: -[SwiftTermTests.TerminalRenderAccessTests testC05RevokeInsideViewportRead] : XCTAssertEqual failed: ("10") is not equal to ("0")
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC05RevokeInsideViewportRead]' failed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC09C10SceneAndCaptureInvalidImmediately]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:120: error: -[SwiftTermTests.TerminalRenderAccessTests testC09C10SceneAndCaptureInvalidImmediately] : XCTAssertNil failed: "TerminalPresentedSnapshot(sessionID: 6, bindingGeneration: 1, bufferGeneration: 1, historyTrimBaseline: 0, reflowGeneration: 0, viewportStartLine: 0, sceneRevision: 2, textContentRevision: 3, layout: SwiftTerm.TerminalLayoutSnapshot(revision: 1, drawableSize: SwiftTerm.TerminalPixelSize(width: 640, height: 320), scale: 2.0, cellMetrics: SwiftTerm.TerminalCellMetrics(widthPoints: 8.0, heightPoints: 16.0, scale: 2.0, baselinePoints: 4.0, underlineThicknessPoints: 1.0, underlineOffsetPoints: 2.0), columns: 40, rows: 10, contentInsets: SwiftTerm.TerminalEdgeInsets(top: 0.0, leading: 0.0, bottom: 0.0, trailing: 0.0), subrowOffset: 0.0), clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0), visibleLines: [SwiftTerm.TerminalPresentedLine(identity: 540675, absoluteRow: 0, historyRow: 0, viewportRow: 0, text: "privatemore", isWrappedFromPrevious: false, cellMappings: [SwiftTerm.TerminalCellTextMapping(column: 0, columnSpan: 1, utf16Range: Range(0..<1), graphemeIndex: 0, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 1, columnSpan: 1, utf16Range: Range(1..<2), graphemeIndex: 1, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 2, columnSpan: 1, utf16Range: Range(2..<3), graphemeIndex: 2, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 3, columnSpan: 1, utf16Range: Range(3..<4), graphemeIndex: 3, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 4, columnSpan: 1, utf16Range: Range(4..<5), graphemeIndex: 4, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 5, columnSpan: 1, utf16Range: Range(5..<6), graphemeIndex: 5, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 6, columnSpan: 1, utf16Range: Range(6..<7), graphemeIndex: 6, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 7, columnSpan: 1, utf16Range: Range(7..<8), graphemeIndex: 7, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 8, columnSpan: 1, utf16Range: Range(8..<9), graphemeIndex: 8, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 9, columnSpan: 1, utf16Range: Range(9..<10), graphemeIndex: 9, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 10, columnSpan: 1, utf16Range: Range(10..<11), graphemeIndex: 10, isPlaceholder: false)], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 16.0), logicalLineID: 540672, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 288.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 544769, absoluteRow: 1, historyRow: 1, viewportRow: 1, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 16.0, width: 320.0, height: 16.0), logicalLineID: 544768, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 256.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 548865, absoluteRow: 2, historyRow: 2, viewportRow: 2, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 32.0, width: 320.0, height: 16.0), logicalLineID: 548864, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 224.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 552961, absoluteRow: 3, historyRow: 3, viewportRow: 3, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 48.0, width: 320.0, height: 16.0), logicalLineID: 552960, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 192.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 557057, absoluteRow: 4, historyRow: 4, viewportRow: 4, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 64.0, width: 320.0, height: 16.0), logicalLineID: 557056, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 160.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 561153, absoluteRow: 5, historyRow: 5, viewportRow: 5, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 80.0, width: 320.0, height: 16.0), logicalLineID: 561152, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 128.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 565249, absoluteRow: 6, historyRow: 6, viewportRow: 6, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 96.0, width: 320.0, height: 16.0), logicalLineID: 565248, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 96.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 569345, absoluteRow: 7, historyRow: 7, viewportRow: 7, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 112.0, width: 320.0, height: 16.0), logicalLineID: 569344, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 64.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 573441, absoluteRow: 8, historyRow: 8, viewportRow: 8, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 128.0, width: 320.0, height: 16.0), logicalLineID: 573440, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 32.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 577537, absoluteRow: 9, historyRow: 9, viewportRow: 9, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 144.0, width: 320.0, height: 16.0), logicalLineID: 577536, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 0.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0)))], selection: nil, inputAnchor: SwiftTerm.TerminalInputAnchor(col: 11, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: true), insertionPointRect: Optional(SwiftTerm.TerminalRect(x: 88.0, y: 0.0, width: 8.0, height: 16.0)), preeditGeometry: nil)"
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:123: error: -[SwiftTermTests.TerminalRenderAccessTests testC09C10SceneAndCaptureInvalidImmediately] : failed - old capture
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:127: error: -[SwiftTermTests.TerminalRenderAccessTests testC09C10SceneAndCaptureInvalidImmediately] : XCTAssertTrue failed
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC09C10SceneAndCaptureInvalidImmediately]' failed (0.010 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC12C13InFlightLayerAndHiddenRecovery]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:144: error: -[SwiftTermTests.TerminalRenderAccessTests testC12C13InFlightLayerAndHiddenRecovery] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:145: error: -[SwiftTermTests.TerminalRenderAccessTests testC12C13InFlightLayerAndHiddenRecovery] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:147: error: -[SwiftTermTests.TerminalRenderAccessTests testC12C13InFlightLayerAndHiddenRecovery] : XCTAssertNil failed: "TerminalPresentedSnapshot(sessionID: 10, bindingGeneration: 1, bufferGeneration: 1, historyTrimBaseline: 0, reflowGeneration: 0, viewportStartLine: 0, sceneRevision: 1, textContentRevision: 2, layout: SwiftTerm.TerminalLayoutSnapshot(revision: 1, drawableSize: SwiftTerm.TerminalPixelSize(width: 640, height: 320), scale: 2.0, cellMetrics: SwiftTerm.TerminalCellMetrics(widthPoints: 8.0, heightPoints: 16.0, scale: 2.0, baselinePoints: 4.0, underlineThicknessPoints: 1.0, underlineOffsetPoints: 2.0), columns: 40, rows: 10, contentInsets: SwiftTerm.TerminalEdgeInsets(top: 0.0, leading: 0.0, bottom: 0.0, trailing: 0.0), subrowOffset: 0.0), clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0), visibleLines: [SwiftTerm.TerminalPresentedLine(identity: 966658, absoluteRow: 0, historyRow: 0, viewportRow: 0, text: "private", isWrappedFromPrevious: false, cellMappings: [SwiftTerm.TerminalCellTextMapping(column: 0, columnSpan: 1, utf16Range: Range(0..<1), graphemeIndex: 0, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 1, columnSpan: 1, utf16Range: Range(1..<2), graphemeIndex: 1, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 2, columnSpan: 1, utf16Range: Range(2..<3), graphemeIndex: 2, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 3, columnSpan: 1, utf16Range: Range(3..<4), graphemeIndex: 3, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 4, columnSpan: 1, utf16Range: Range(4..<5), graphemeIndex: 4, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 5, columnSpan: 1, utf16Range: Range(5..<6), graphemeIndex: 5, isPlaceholder: false), SwiftTerm.TerminalCellTextMapping(column: 6, columnSpan: 1, utf16Range: Range(6..<7), graphemeIndex: 6, isPlaceholder: false)], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 16.0), logicalLineID: 966656, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 288.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 970753, absoluteRow: 1, historyRow: 1, viewportRow: 1, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 16.0, width: 320.0, height: 16.0), logicalLineID: 970752, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 256.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 974849, absoluteRow: 2, historyRow: 2, viewportRow: 2, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 32.0, width: 320.0, height: 16.0), logicalLineID: 974848, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 224.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 978945, absoluteRow: 3, historyRow: 3, viewportRow: 3, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 48.0, width: 320.0, height: 16.0), logicalLineID: 978944, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 192.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 983041, absoluteRow: 4, historyRow: 4, viewportRow: 4, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 64.0, width: 320.0, height: 16.0), logicalLineID: 983040, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 160.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 987137, absoluteRow: 5, historyRow: 5, viewportRow: 5, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 80.0, width: 320.0, height: 16.0), logicalLineID: 987136, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 128.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 991233, absoluteRow: 6, historyRow: 6, viewportRow: 6, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 96.0, width: 320.0, height: 16.0), logicalLineID: 991232, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 96.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 995329, absoluteRow: 7, historyRow: 7, viewportRow: 7, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 112.0, width: 320.0, height: 16.0), logicalLineID: 995328, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 64.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 999425, absoluteRow: 8, historyRow: 8, viewportRow: 8, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 128.0, width: 320.0, height: 16.0), logicalLineID: 999424, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 32.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0))), SwiftTerm.TerminalPresentedLine(identity: 1003521, absoluteRow: 9, historyRow: 9, viewportRow: 9, text: "", isWrappedFromPrevious: false, cellMappings: [], hyperlinks: [:], semanticMark: nil, lineRect: SwiftTerm.TerminalRect(x: 0.0, y: 144.0, width: 320.0, height: 16.0), logicalLineID: 1003520, logicalCellOffset: 0, lineTransform: SwiftTerm.TerminalPresentedLineTransform(renderMode: SwiftTerm.BufferLine.RenderLineMode.single, horizontalScale: 1.0, verticalScale: 1.0, rowOriginXPixels: 0.0, rowOriginYPixels: 0.0, clipRect: SwiftTerm.TerminalRect(x: 0.0, y: 0.0, width: 320.0, height: 160.0)))], selection: nil, inputAnchor: SwiftTerm.TerminalInputAnchor(col: 7, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: true), insertionPointRect: Optional(SwiftTerm.TerminalRect(x: 56.0, y: 0.0, width: 8.0, height: 16.0)), preeditGeometry: nil)"
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:151: error: -[SwiftTermTests.TerminalRenderAccessTests testC12C13InFlightLayerAndHiddenRecovery] : XCTAssertEqual failed: ("2") is not equal to ("1")
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC12C13InFlightLayerAndHiddenRecovery]' failed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:75: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:75: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertNil failed: "TerminalFrameCursor(col: 7, row: 0)"
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:75: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertEqual failed: ("TerminalInputAnchor(col: 7, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: true)") is not equal to ("TerminalInputAnchor(col: 0, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: false)")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:75: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertEqual failed: ("40") is not equal to ("0")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:75: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertEqual failed: ("10") is not equal to ("0")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:77: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:82: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:83: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:83: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertNil failed: "TerminalFrameCursor(col: 7, row: 0)"
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:83: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertEqual failed: ("TerminalInputAnchor(col: 7, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: true)") is not equal to ("TerminalInputAnchor(col: 0, bufferRow: 0, viewportRow: 0, isPendingWrap: false, isCursorVisible: false)")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:83: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertEqual failed: ("40") is not equal to ("0")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:83: error: -[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation] : XCTAssertEqual failed: ("10") is not equal to ("0")
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testC14C16SuspendPublishAndPermanentRevocation]' failed (0.003 seconds).
+Test Suite 'TerminalRenderAccessTests' failed at 2026-12-18 08:43:50.921.
+	 Executed 6 tests, with 42 failures (0 unexpected) in 0.211 (0.212) seconds
+Test Suite 'SwiftTermTests.xctest' failed at 2026-12-18 08:43:50.921.
+	 Executed 6 tests, with 42 failures (0 unexpected) in 0.211 (0.212) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 08:43:50.921.
+	 Executed 6 tests, with 42 failures (0 unexpected) in 0.211 (0.213) seconds
+Note: Some test targets reported failures:
+  - SwiftTermTests (XCTest)

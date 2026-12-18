@@ -16,6 +16,11 @@ public struct TitleResolver: TerminalSessionPlugin {
 
     public init() {}
 
+    mutating func restore(title: String, directory: String?) {
+        self.title = title
+        self.directory = directory
+    }
+
     public mutating func handle(
         _ signal: TerminalSignal, screen: any TerminalScreenReader, now: ContinuousClock.Instant
     ) -> String? {

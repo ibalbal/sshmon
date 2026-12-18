@@ -18,6 +18,9 @@ final class TerminalSessionAddendumTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: transport,
             appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 80, rows: 24),
             platformCallbacks: callbacks.callbacks,
@@ -86,7 +89,12 @@ final class TerminalSessionAddendumTests: XCTestCase {
         XCTAssertEqual(session.state.link, .attached(expectedLanInfo))
 
         // .routeChanged while .reconnecting preserves .reconnecting, then .reconnected restores updated route!
+        let existingSource = session.renderSource
+        var frame = TerminalRenderFrame()
         await push(.reconnecting(attempt: 2, retryInSeconds: 1.5))
+        _ = existingSource.copyFrame(into: &frame)
+        XCTAssertTrue(frame.lines.isEmpty)
+        XCTAssertFalse(frame.isAccessRevoked, "disconnect suspends access until reattachment")
         XCTAssertEqual(session.state.link, .reconnecting(attempt: 2, retryIn: 1.5))
         await push(.routeChanged(relayRoute))
         XCTAssertEqual(session.state.link, .reconnecting(attempt: 2, retryIn: 1.5))
@@ -101,7 +109,14 @@ final class TerminalSessionAddendumTests: XCTestCase {
         session.clearRestoreGap()
         XCTAssertFalse(session.state.restoreGap)
         await push(.replayEnded(at: 20))
+        _ = existingSource.copyFrame(into: &frame)
+        XCTAssertFalse(frame.isAccessRevoked)
+        let oldGeneration = frame.renderGeneration
         await push(.shellReplaced(generation: 2))
+        _ = existingSource.copyFrame(into: &frame)
+        XCTAssertEqual(frame.renderGeneration, oldGeneration)
+        XCTAssertFalse(frame.lines.isEmpty)
+        XCTAssertFalse(frame.isAccessRevoked)
         XCTAssertTrue(session.state.shellReplacedNotice)
         session.clearShellReplacedNotice()
         XCTAssertFalse(session.state.shellReplacedNotice)
@@ -394,15 +409,25 @@ final class TerminalSessionAddendumTests: XCTestCase {
         XCTAssertEqual(session.lastReconnectFailure, err1)
         XCTAssertEqual(callbacks.reconnectFailures, [err1])
 
+        let source = session.renderSource
+        var frame = TerminalRenderFrame()
+        _ = source.copyFrame(into: &frame)
+        XCTAssertFalse(frame.lines.isEmpty)
+        let generation = frame.renderGeneration
         // reconnecting -> reconnectFailed -> reconnected restores attached with ZERO writes & screen intact
         await push(.reconnecting(attempt: 1, retryInSeconds: 2.0))
         XCTAssertEqual(session.state.link, .reconnecting(attempt: 1, retryIn: 2.0))
+        XCTAssertFalse(source.copyFrame(into: &frame))
+        XCTAssertFalse(frame.lines.isEmpty)
+        XCTAssertEqual(frame.renderGeneration, generation)
         let err2 = AirTTYConnError(code: .routeUnavailable, message: "no route")
         await push(.reconnectFailed(err2))
         XCTAssertEqual(session.state.link, .reconnecting(attempt: 1, retryIn: 2.0))
         XCTAssertEqual(session.lastReconnectFailure, err2)
         XCTAssertEqual(callbacks.reconnectFailures, [err1, err2])
 
+        XCTAssertFalse(source.copyFrame(into: &frame))
+        XCTAssertFalse(frame.lines.isEmpty)
         await push(.reconnected)
         XCTAssertEqual(session.state.link, .attached(info))
 

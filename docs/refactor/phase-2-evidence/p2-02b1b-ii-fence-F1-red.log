@@ -1,0 +1,71 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 590]
+[Planning deferred tasks]
+[1 / 154] SwiftTerm
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/.build/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[33 / 166] SSHMonShared
+[51 / 164] SSHMonPersistence
+[68 / 161] SSHMonTestSupportTests-product
+[77 / 159] SwiftTerm
+[87 / 157] SwiftTerm
+[89 / 155] SSHMonCore
+[91 / 156] SSHMonCore
+[100 / 152] SSHMonCore
+[105 / 152] TerminalCheckpointClient-product
+[117 / 151] SSHMonSSHMac
+[122 / 149] SSHMonSSHMacTests-product
+[123 / 149] SSHMonCoreTests-product
+[126 / 151] SSHMonSSHMacTests-product
+[135 / 151] TerminalSessionBench-product
+[136 / 151] SSHMonSSHMacTests-product
+[138 / 151] SSHMonSSHMacTests-product
+[138 / 149] SSHMonCoreTests-product
+[145 / 149] SSHMonCoreTests-product
+Build complete! (6.95秒)
+Test Suite 'Selected tests' started at 2026-12-18 08:17:02.172.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 08:17:02.173.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 08:17:02.173.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:17:02.173.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:17:02.231.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 08:17:02.232.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 08:17:02.232.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:17:02.232.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:17:02.291.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 08:17:02.292.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 08:17:02.292.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:17:02.292.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:17:02.348.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 08:17:02.349.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 08:17:02.349.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:17:02.349.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:17:02.394.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 08:17:02.395.
+Test Suite 'TerminalCheckpointTransactionTests' started at 2026-12-18 08:17:02.395.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA04ForeignPTYCannotReplace]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:39: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testA04ForeignPTYCannotReplace] : failed - foreign PTY committed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:42: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testA04ForeignPTYCannotReplace] : XCTAssertTrue failed
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testA04ForeignPTYCannotReplace]' failed (0.482 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD01SilentShortWrite]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:28: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD01SilentShortWrite] : failed - short write committed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:31: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD01SilentShortWrite] : XCTAssertTrue failed
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD01SilentShortWrite]' failed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD15PreserveUnknownBackup]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:52: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD15PreserveUnknownBackup] : XCTAssertEqual failed: threw error "Error Domain=NSCocoaErrorDomain Code=260 "未能打开文件“.evict-bak.5BEBAB95-A33C-4A94-8EE0-079287942E04.tmp”，因为它不存在。" UserInfo={NSFilePath=/var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/2013A560-919F-4B5E-B5EA-E0BFC2F5669D/.evict-bak.5BEBAB95-A33C-4A94-8EE0-079287942E04.tmp, NSURL=file:///var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/2013A560-919F-4B5E-B5EA-E0BFC2F5669D/.evict-bak.5BEBAB95-A33C-4A94-8EE0-079287942E04.tmp, NSUnderlyingError=0xbeccb10e0 {Error Domain=NSPOSIXErrorDomain Code=2 "No such file or directory"}}"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD15PreserveUnknownBackup]' failed (0.003 seconds).
+Test Suite 'TerminalCheckpointTransactionTests' failed at 2026-12-18 08:17:02.883.
+	 Executed 3 tests, with 5 failures (1 unexpected) in 0.488 (0.488) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 08:17:02.883.
+	 Executed 3 tests, with 5 failures (1 unexpected) in 0.488 (0.488) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 08:17:02.883.
+	 Executed 3 tests, with 5 failures (1 unexpected) in 0.488 (0.489) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

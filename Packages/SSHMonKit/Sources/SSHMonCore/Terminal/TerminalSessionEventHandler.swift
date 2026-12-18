@@ -2,31 +2,18 @@ import Foundation
 import SwiftTerm
 
 struct TerminalSessionSnapshot: Sendable {
-    let state: TerminalSessionState
-    let metrics: TerminalSessionMetrics
-    let inputNoticeGen: UInt64
-    let restoreGapGen: UInt64
-    let shellReplacedNoticeGen: UInt64
+    let state: TerminalSessionState; let metrics: TerminalSessionMetrics
+    let inputNoticeGen: UInt64; let restoreGapGen: UInt64; let shellReplacedNoticeGen: UInt64
+    let restoreToken: CheckpointGrant?
 }
 
-enum TerminalSessionNoticeKind: Sendable {
-    case inputNotice
-    case restoreGap
-    case shellReplacedNotice
-}
-
-enum TerminalSessionSelectionComputeKind: Sendable {
-    case word(row: Int, col: Int)
-    case line(row: Int)
-}
-
-enum ParseEventOrigin: Sendable {
-    case remote(AirTTYTerminalOutput.Kind)
-    case localResize
-}
+enum TerminalSessionNoticeKind: Sendable { case inputNotice, restoreGap, shellReplacedNotice }
+enum TerminalSessionSelectionComputeKind: Sendable { case word(row: Int, col: Int), line(row: Int) }
+enum ParseEventOrigin: Sendable, Equatable { case remote(AirTTYTerminalOutput.Kind), localResize, restore }
 
 struct TerminalSessionDriverHooks: Sendable {
-    let onSnapshot: @Sendable (TerminalSessionSnapshot, TerminalFeedbackBatch, (@MainActor @Sendable () -> Void)?) -> Void
+    let onSnapshot: @Sendable (TerminalSessionSnapshot, TerminalFeedbackBatch, (@MainActor @Sendable (Bool) -> Void)?) -> Void
+    var onRevoked: (@MainActor @Sendable () -> Void)? = nil
     let onProtocolError: @Sendable (AirTTYConnError) -> Void
     let onSessionEnded: @MainActor @Sendable (Int32?, AirTTYConnError?) -> Void
 }
@@ -42,7 +29,7 @@ extension TerminalSessionParserDriver {
     }
 
     private func canEmitLiveSideEffect(isLive: Bool) -> Bool {
-        guard isLive, !isDetaching, !isEnded else { return false }
+        guard isLive, checkpointController.scope.isLive, !isDetaching, !isEnded else { return false }
         return inputGate.canEmitLiveSideEffect
     }
 
@@ -60,26 +47,28 @@ extension TerminalSessionParserDriver {
         switch origin {
         case .remote(let kind):
             isLive = (kind == .live)
-        case .localResize:
+        case .localResize, .restore:
             isLive = false
         }
 
         var signals: [TerminalSignal] = []
-        signals.reserveCapacity(parseEvents.count + (isLive ? 1 : 0))
+        signals.reserveCapacity(origin == .restore ? 0 : (parseEvents.count + (isLive ? 1 : 0)))
 
         for event in parseEvents {
             switch event {
             case .title(let text):
-                signals.append(.title(text))
+                if origin != .restore { signals.append(.title(text)) }
             case .workingDirectory(let url):
-                signals.append(.workingDirectory(url))
+                if origin != .restore { signals.append(.workingDirectory(url)) }
             case .semanticMark(let mark):
-                signals.append(.semanticMark(Self.convertSemanticMark(mark)))
+                if origin != .restore { signals.append(.semanticMark(Self.convertSemanticMark(mark))) }
             case .alternateScreen(let active):
-                signals.append(.alternateScreen(active))
+                if origin != .restore { signals.append(.alternateScreen(active)) }
             case .synchronizedOutput(let active):
-                if active { probes.cancelProbeTimer() }
-                signals.append(.synchronizedOutput(active))
+                if origin != .restore {
+                    if active { probes.cancelProbeTimer() }
+                    signals.append(.synchronizedOutput(active))
+                }
             case .bell:
                 if canEmitLiveSideEffect(isLive: isLive) {
                     state.bellCount &+= 1
@@ -104,10 +93,14 @@ extension TerminalSessionParserDriver {
                 }
             case .sizeChanged(let cols, let rows):
                 let nextSize = TerminalSize(cols: max(2, cols), rows: max(1, rows))
+                let sizeChanged = (nextSize != currentParsedSize)
                 currentParsedSize = nextSize
-                if case .remote(let kind) = origin, canEmitLiveSideEffect(isLive: kind == .live) {
-                    platformCallbacks.sizeChanged?(nextSize)
-                    writer.enqueueResize(nextSize)
+                if case .remote(let kind) = origin {
+                    if sizeChanged { checkpointController.markDirty(isEnded: isEnded) }
+                    if canEmitLiveSideEffect(isLive: kind == .live) {
+                        platformCallbacks.sizeChanged?(nextSize)
+                        writer.enqueueResize(nextSize)
+                    }
                 }
             }
         }
@@ -115,7 +108,9 @@ extension TerminalSessionParserDriver {
         if isLive && consumedBytes > 0 {
             signals.append(.outputBatch(byteCount: consumedBytes))
         }
-        _ = probes.dispatchSignals(signals, into: &state)
+        if !signals.isEmpty {
+            _ = probes.dispatchSignals(signals, into: &state)
+        }
     }
 
     private static func convertSemanticMark(_ mark: SwiftTerm.TerminalSemanticMark) -> TerminalSemanticMark {
@@ -129,6 +124,7 @@ extension TerminalSessionParserDriver {
 
     func handleBarrierEvent(_ event: AirTTYTerminalEvent) {
         guard !isEnded else { return }
+        guard checkpointController.scope.isLive else { handleStreamEOF(); return }
         inputGate.observeParsedEvent(event)
 
         switch event {
@@ -137,6 +133,7 @@ extension TerminalSessionParserDriver {
 
         case .attached(let info):
             handleAttached(info)
+            stateGuard.authorizeRenderAccess()
 
         case .streamGap(let resumeAt):
             if hasParsedOffset && resumeAt < parsedOffset {
@@ -148,12 +145,14 @@ extension TerminalSessionParserDriver {
             stateGuard.resetParserState()
             _ = stateGuard.drainEvents()
             syncDec2026Timer()
+            hasUncommittedSyntheticOutput = false
             parsedOffset = resumeAt
             hasParsedOffset = true
             restoreGapGen &+= 1
             state.restoreGap = true
             allowLiveProbes = false
             probes.cancelProbeTimer()
+            checkpointController.markDirty(isEnded: isEnded)
             emitFeedback(.restoreGap)
             scheduleCoalescedPublish()
 
@@ -167,21 +166,17 @@ extension TerminalSessionParserDriver {
             state.shellReplacedNotice = true
             allowLiveProbes = false
             probes.cancelProbeTimer()
-            _ = probes.dispatchSignals([.link(.shellReplaced)], into: &state)
+            resetShellMetadata()
+            checkpointController.markDirty(isEnded: isEnded)
             emitFeedback(.shellReplaced)
             scheduleCoalescedPublish()
 
         case .routeChanged(let route):
             guard let info = lastAttachedInfo else { return }
             let updated = AirTTYTerminalAttachedInfo(
-                sessionID: info.sessionID,
-                ptySessionID: info.ptySessionID,
-                route: route,
-                resumed: info.resumed,
-                replayFrom: info.replayFrom,
-                replayUntil: info.replayUntil,
-                shellGeneration: info.shellGeneration,
-                replacedSession: info.replacedSession,
+                sessionID: info.sessionID, ptySessionID: info.ptySessionID, route: route,
+                resumed: info.resumed, replayFrom: info.replayFrom, replayUntil: info.replayUntil,
+                shellGeneration: info.shellGeneration, replacedSession: info.replacedSession,
                 accessScope: info.accessScope
             )
             lastAttachedInfo = updated
@@ -206,12 +201,14 @@ extension TerminalSessionParserDriver {
             scheduleCoalescedPublish()
 
         case .reconnecting(let attempt, let retryInSeconds):
+            stateGuard.pauseRenderAccess()
             state.link = .reconnecting(attempt: attempt, retryIn: retryInSeconds)
             probes.cancelProbeTimer()
             _ = probes.dispatchSignals([.link(.reconnecting)], into: &state)
             scheduleCoalescedPublish()
 
         case .reconnected:
+            stateGuard.authorizeRenderAccess()
             if let info = lastAttachedInfo {
                 state.link = .attached(info)
             }
@@ -236,6 +233,7 @@ extension TerminalSessionParserDriver {
             scheduleCoalescedPublish()
 
         case .daemonRestarting:
+            stateGuard.pauseRenderAccess()
             currentSessionID = nil
             state.link = .daemonRestarting
             state.controlState = nil
@@ -253,6 +251,11 @@ extension TerminalSessionParserDriver {
         case .ended(let exitCode, let error):
             finishSession(exitCode: exitCode, error: error, detachTransport: false)
         }
+    }
+
+    private func resetShellMetadata() {
+        _ = probes.dispatchSignals([.link(.shellReplaced)], into: &state)
+        probes.applyRestoredMetadata(title: "", workingDirectory: nil, into: &state)
     }
 
     private func classifyAttachTransition(info: AirTTYTerminalAttachedInfo) -> AttachTransition {
@@ -311,7 +314,7 @@ extension TerminalSessionParserDriver {
                 allowLiveProbes = false
                 probes.cancelProbeTimer()
                 emitFeedback(.shellReplaced)
-                _ = probes.dispatchSignals([.link(.shellReplaced)], into: &state)
+                resetShellMetadata()
             } else {
                 _ = probes.dispatchSignals([.link(.attached(resumed: info.resumed))], into: &state)
             }
@@ -325,7 +328,7 @@ extension TerminalSessionParserDriver {
                 allowLiveProbes = false
                 probes.cancelProbeTimer()
                 emitFeedback(.shellReplaced)
-                _ = probes.dispatchSignals([.link(.shellReplaced)], into: &state)
+                resetShellMetadata()
             } else {
                 if writableShellGeneration == nil {
                     writableShellGeneration = info.shellGeneration
@@ -334,9 +337,11 @@ extension TerminalSessionParserDriver {
             }
 
         case .replacedWithNewPTY:
+            stateGuard.suspendRenderAccess()
             stateGuard.resetParserState()
             _ = stateGuard.drainEvents()
             syncDec2026Timer()
+            hasUncommittedSyntheticOutput = false
             parsedOffset = info.replayFrom
             hasParsedOffset = true
             writableShellGeneration = info.shellGeneration
@@ -346,8 +351,21 @@ extension TerminalSessionParserDriver {
             allowLiveProbes = false
             probes.cancelProbeTimer()
             emitFeedback(.shellReplaced)
-            _ = probes.dispatchSignals([.link(.shellReplaced)], into: &state)
+            resetShellMetadata()
         }
+
+        let snapshotChanged: Bool
+        switch transition {
+        case .firstAttachAfterRestore(_, let changed), .samePTYReattach(let changed): snapshotChanged = changed
+        case .firstNewAttach, .replacedWithNewPTY: snapshotChanged = true
+        }
+        checkpointController.handleAttached(
+            info,
+            isReplaced: transition == .replacedWithNewPTY,
+            snapshotChanged: snapshotChanged,
+            isEnded: isEnded,
+            into: &state
+        )
 
         scheduleCoalescedPublish()
     }
@@ -364,25 +382,20 @@ extension TerminalSessionParserDriver {
         finishSession(exitCode: nil, error: error, detachTransport: true)
     }
 
-    func finishSession(exitCode: Int32?, error: AirTTYConnError?, detachTransport: Bool) {
-        isEnded = true
-        allowLiveProbes = false
-        currentSessionID = nil
-        probes.cancelProbeTimer()
-        probes.cancelDec2026Timer()
-        probes.cancelFramePublishTimer()
+    func finishSession(
+        exitCode: Int32?, error: AirTTYConnError?, detachTransport: Bool,
+        onPublished: (@MainActor @Sendable () -> Void)? = nil
+    ) {
+        isEnded = true; allowLiveProbes = false; currentSessionID = nil
+        probes.cancelProbeTimer(); probes.cancelDec2026Timer(); probes.cancelFramePublishTimer()
+        checkpointController.cancelTimers(permanently: false)
 
         // B6: Release any unclosed DEC 2026 gate so the final frame commits with zero side effects.
         if let deadline = stateGuard.synchronizedOutputDeadline,
            stateGuard.expireSynchronizedOutput(at: deadline) {
             let finalEvents = stateGuard.drainEvents()
             if !finalEvents.isEmpty {
-                processParseEvents(
-                    finalEvents,
-                    origin: .remote(.replay),
-                    segmentShellGeneration: nil,
-                    consumedBytes: 0
-                )
+                processParseEvents(finalEvents, origin: .remote(.replay), segmentShellGeneration: nil, consumedBytes: 0)
             }
         }
 
@@ -392,20 +405,20 @@ extension TerminalSessionParserDriver {
             let release = writer.detachOnce()
             Task { [self] in
                 await release.value
-                parserQueue.async { [self] in publishEnd(exitCode: exitCode, error: error) }
+                parserQueue.async { [self] in publishEnd(exitCode: exitCode, error: error, onPublished: onPublished) }
             }
         } else {
-            publishEnd(exitCode: exitCode, error: error)
+            publishEnd(exitCode: exitCode, error: error, onPublished: onPublished)
         }
     }
 
-    private func publishEnd(exitCode: Int32?, error: AirTTYConnError?) {
+    private func publishEnd(
+        exitCode: Int32?, error: AirTTYConnError?, onPublished: (@MainActor @Sendable () -> Void)? = nil
+    ) {
         drainInputNotices()
         state.link = .ended(exitCode: exitCode, error: error)
         _ = probes.dispatchSignals([.link(.ended(exitCode: exitCode))], into: &state)
         let hooks = currentHooks()
-        flushImmediately {
-            hooks?.onSessionEnded(exitCode, error)
-        }
+        flushImmediately { _ in hooks?.onSessionEnded(exitCode, error); onPublished?() }
     }
 }

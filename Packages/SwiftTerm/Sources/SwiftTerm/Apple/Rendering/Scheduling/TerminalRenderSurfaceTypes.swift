@@ -147,6 +147,7 @@ struct TerminalSurfacePrePrepareCache {
 struct TerminalSubmissionRecordRing: Sendable {
     let capacity: Int
     private var order: [UInt64] = []
+    private var tickets: [UInt64: TerminalRenderAccessTicket] = [:]
     private var byID: [UInt64: TerminalSubmissionCorrelationRecord] = [:]
 
     init(capacity: Int = 128) {
@@ -154,22 +155,28 @@ struct TerminalSubmissionRecordRing: Sendable {
     }
 
     var allRecords: [TerminalSubmissionCorrelationRecord] {
-        order.compactMap { byID[$0] }
+        order.compactMap { self[$0] }
+    }
+
+    mutating func record(_ ticket: TerminalRenderAccessTicket?, for id: UInt64) {
+        tickets[id] = ticket
     }
 
     subscript(submissionID: UInt64) -> TerminalSubmissionCorrelationRecord? {
-        get { byID[submissionID] }
+        get { tickets[submissionID]?.isCurrent == false ? nil : byID[submissionID] }
         set {
             if let value = newValue {
                 if byID[submissionID] == nil {
                     order.append(submissionID)
                     if order.count > capacity {
                         let evicted = order.removeFirst()
+                        tickets.removeValue(forKey: evicted)
                         byID.removeValue(forKey: evicted)
                     }
                 }
                 byID[submissionID] = value
             } else {
+                tickets.removeValue(forKey: submissionID)
                 byID.removeValue(forKey: submissionID)
                 order.removeAll { $0 == submissionID }
             }

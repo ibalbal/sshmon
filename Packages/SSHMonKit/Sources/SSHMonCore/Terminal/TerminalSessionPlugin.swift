@@ -11,9 +11,10 @@ public protocol TerminalSessionPlugin: Sendable {
     var screenProbeInterval: Duration? { get }
 }
 
-/// Observable cross-platform session state (§3, revised Addendum 1/3/4/5/7).
+/// Observable cross-platform session state (§3, §13.8, §13.9, revised Addendum 1/3/4/5/7).
 public struct TerminalSessionState: Sendable, Equatable {
     public enum Link: Sendable, Equatable {
+        case restored(checkpointDate: Date)
         case connecting
         case attached(AirTTYTerminalAttachedInfo)
         case reconnecting(attempt: Int, retryIn: Double?)
@@ -36,6 +37,8 @@ public struct TerminalSessionState: Sendable, Equatable {
     public var controlRole: TerminalControlRole = .observer
     public var controlState: AirTTYPTYControlState? = nil
     public var inputNotice: TerminalInputNotice? = nil
+    public var checkpoint: TerminalCheckpointStatus = TerminalCheckpointStatus()
+    public var isHistoryOnly: Bool = false
 
     public init() {}
 }

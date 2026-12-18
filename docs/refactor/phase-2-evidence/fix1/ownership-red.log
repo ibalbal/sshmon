@@ -1,0 +1,47 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 10]
+[2 / 5] SSHMonCoreTests-product
+[4 / 7] SSHMonCoreTests-product
+[10 / 12] SSHMonCoreTests-product
+[12 / 12] SSHMonCoreTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-fence-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (3.40秒)
+Test Suite 'Selected tests' started at 2026-12-18 09:52:39.872.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 09:52:39.873.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 09:52:39.873.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:52:39.873.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:52:39.930.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 09:52:39.931.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 09:52:39.931.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:52:39.931.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:52:39.991.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 09:52:39.992.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 09:52:39.992.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:52:39.992.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:52:40.050.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 09:52:40.051.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 09:52:40.051.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:52:40.051.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:52:40.097.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 09:52:40.098.
+Test Suite 'TerminalCheckpointFenceFixTests' started at 2026-12-18 09:52:40.098.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testUnstartedForeignPTYCannotProtectExistingFile]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointCatalog.swift:164: error: -[SSHMonCoreTests.TerminalCheckpointFenceFixTests testUnstartedForeignPTYCannotProtectExistingFile] : failed: caught error: "capacityExceeded"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testUnstartedForeignPTYCannotProtectExistingFile]' failed (0.717 seconds).
+Test Suite 'TerminalCheckpointFenceFixTests' failed at 2026-12-18 09:52:40.816.
+	 Executed 1 test, with 1 failure (1 unexpected) in 0.717 (0.718) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 09:52:40.816.
+	 Executed 1 test, with 1 failure (1 unexpected) in 0.717 (0.718) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 09:52:40.816.
+	 Executed 1 test, with 1 failure (1 unexpected) in 0.717 (0.718) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

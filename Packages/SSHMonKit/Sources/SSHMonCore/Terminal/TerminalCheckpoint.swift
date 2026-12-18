@@ -2,92 +2,314 @@
 import Foundation
 
 public struct TerminalCheckpoint: Sendable, Equatable {
-    public static let formatVersion: UInt16 = 1
+    public static let formatVersion: UInt16 = 2
+
     public let sessionID: UUID
     public let ptySessionID: String?
     public let streamOffset: UInt64
+    public let shellGeneration: UInt64?
+    public let accountID: String
+    public let hostNodeID: String
     public let cols: Int
     public let rows: Int
     public let state: Data
     public let title: String
     public let workingDirectory: String?
     public let savedAt: Date
+    let resetParserOnRestore: Bool
 
     public init(
-        sessionID: UUID, ptySessionID: String?, streamOffset: UInt64, cols: Int, rows: Int,
-        state: Data, title: String, workingDirectory: String?, savedAt: Date
+        sessionID: UUID,
+        ptySessionID: String?,
+        streamOffset: UInt64,
+        shellGeneration: UInt64?,
+        accountID: String,
+        hostNodeID: String,
+        cols: Int,
+        rows: Int,
+        state: Data,
+        title: String,
+        workingDirectory: String?,
+        savedAt: Date
+    ) {
+        self.init(
+            sessionID: sessionID,
+            ptySessionID: ptySessionID,
+            streamOffset: streamOffset,
+            shellGeneration: shellGeneration,
+            accountID: accountID,
+            hostNodeID: hostNodeID,
+            cols: cols,
+            rows: rows,
+            state: state,
+            title: title,
+            workingDirectory: workingDirectory,
+            savedAt: savedAt,
+            resetParserOnRestore: false
+        )
+    }
+
+    init(
+        sessionID: UUID,
+        ptySessionID: String?,
+        streamOffset: UInt64,
+        shellGeneration: UInt64?,
+        accountID: String,
+        hostNodeID: String,
+        cols: Int,
+        rows: Int,
+        state: Data,
+        title: String,
+        workingDirectory: String?,
+        savedAt: Date,
+        resetParserOnRestore: Bool
     ) {
         self.sessionID = sessionID
         self.ptySessionID = ptySessionID
         self.streamOffset = streamOffset
+        self.shellGeneration = shellGeneration
+        self.accountID = accountID
+        self.hostNodeID = hostNodeID
         self.cols = cols
         self.rows = rows
         self.state = state
         self.title = title
         self.workingDirectory = workingDirectory
         self.savedAt = savedAt
+        self.resetParserOnRestore = resetParserOnRestore
     }
 }
 
-// On disk: magic | UInt16 version | UInt32 metadata length | binary plist | raw state.
-// Integers in the fixed header are big endian. The plist preserves dates and UInt64 offsets.
+// On disk: magic (8B) | UInt16 BE version (2) | UInt32 BE metadata length | binary plist | raw state.
+// Binary plist preserves Date and full UInt64 precision (including values > Int64.max).
 extension TerminalCheckpoint {
     private static let magic = Data("AirTTYCP".utf8)
+    private static let versionByteEnd = 8 + MemoryLayout<UInt16>.size
+    private static let lengthByteEnd = versionByteEnd + MemoryLayout<UInt32>.size
     private static let maxStateBytes = 32 * 1024 * 1024
 
-    enum EncodingFailure: Error {
-        case stateTooLarge, invalidDimensions, metadataTooLarge
+    struct MetadataSummary: Sendable {
+        let sessionID: UUID
+        let accountID: String
+        let hostNodeID: String
+        let ptySessionID: String?
+        let stateBytes: Int
     }
 
     private struct Metadata: Codable {
         let sessionID: UUID
         let ptySessionID: String?
         let streamOffset: UInt64
+        let shellGeneration: UInt64?
+        let accountID: String
+        let hostNodeID: String
         let cols: Int
         let rows: Int
         let title: String
         let workingDirectory: String?
         let savedAt: Date
         let stateBytes: Int
+        let resetParserOnRestore: Bool?
+    }
+
+    static func hasIncompatibleVersionHeader(_ data: Data) -> Bool {
+        guard data.count >= versionByteEnd, data.starts(with: magic) else {
+            return false
+        }
+        let base = data.startIndex
+        let version = data[(base + magic.count)..<(base + versionByteEnd)]
+            .reduce(UInt16(0)) { ($0 << 8) | UInt16($1) }
+        return version != formatVersion
     }
 
     func header() throws -> Data {
-        guard state.count <= Self.maxStateBytes else { throw EncodingFailure.stateTooLarge }
-        guard cols > 0, rows > 0 else { throw EncodingFailure.invalidDimensions }
+        guard Self.isValidFields(
+            ptySessionID: ptySessionID,
+            shellGeneration: shellGeneration,
+            accountID: accountID,
+            hostNodeID: hostNodeID,
+            cols: cols,
+            rows: rows,
+            stateCount: state.count
+        ) else {
+            throw TerminalCheckpointStoreError.invalidCheckpoint
+        }
+
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         let metadata = try encoder.encode(Metadata(
-            sessionID: sessionID, ptySessionID: ptySessionID, streamOffset: streamOffset,
-            cols: cols, rows: rows, title: title, workingDirectory: workingDirectory,
-            savedAt: savedAt, stateBytes: state.count
+            sessionID: sessionID,
+            ptySessionID: ptySessionID,
+            streamOffset: streamOffset,
+            shellGeneration: shellGeneration,
+            accountID: accountID,
+            hostNodeID: hostNodeID,
+            cols: cols,
+            rows: rows,
+            title: title,
+            workingDirectory: workingDirectory,
+            savedAt: savedAt,
+            stateBytes: state.count,
+            resetParserOnRestore: resetParserOnRestore ? true : nil
         ))
-        guard let length = UInt32(exactly: metadata.count) else { throw EncodingFailure.metadataTooLarge }
-        var header = Self.magic
+        guard let length = UInt32(exactly: metadata.count), length > 0 else {
+            throw TerminalCheckpointStoreError.invalidCheckpoint
+        }
+
+        var header = Data()
+        header.reserveCapacity(Self.lengthByteEnd + metadata.count)
+        header.append(Self.magic)
         withUnsafeBytes(of: Self.formatVersion.bigEndian) { header.append(contentsOf: $0) }
         withUnsafeBytes(of: length.bigEndian) { header.append(contentsOf: $0) }
         header.append(metadata)
         return header
     }
 
-    /// Only a recognized but incompatible version returns nil. Other failures are read errors.
+    /// Lightweight metadata-only reader for directory catalog scan and ownership checks without
+    /// reading or copying up to 32 MiB of opaque terminal state into memory.
+    static func decodeMetadataSummary(
+        fromFileAt url: URL,
+        sessionID: UUID,
+        fileSize: Int
+    ) throws -> MetadataSummary? {
+        let corrupt = CocoaError(.fileReadCorruptFile)
+        guard fileSize >= versionByteEnd else { throw corrupt }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { do { try handle.close() } catch {} }
+
+        guard let prefix = try handle.read(upToCount: min(fileSize, lengthByteEnd)),
+              prefix.count >= versionByteEnd,
+              prefix.starts(with: magic) else {
+            throw corrupt
+        }
+        let base = prefix.startIndex
+        let version = prefix[(base + magic.count)..<(base + versionByteEnd)]
+            .reduce(UInt16(0)) { ($0 << 8) | UInt16($1) }
+        guard version == formatVersion else { return nil }
+        guard prefix.count >= lengthByteEnd else { throw corrupt }
+
+        let rawLength = prefix[(base + versionByteEnd)..<(base + lengthByteEnd)]
+            .reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        let metadataLength = Int(rawLength)
+        guard metadataLength > 0, metadataLength <= fileSize - lengthByteEnd else {
+            throw corrupt
+        }
+        let stateCount = fileSize - lengthByteEnd - metadataLength
+        guard stateCount > 0, stateCount <= maxStateBytes else {
+            throw corrupt
+        }
+
+        guard let metadataData = try handle.read(upToCount: metadataLength),
+              metadataData.count == metadataLength else {
+            throw corrupt
+        }
+        let metadata = try decodeValidatedMetadata(metadataData, sessionID: sessionID, stateCount: stateCount)
+        return MetadataSummary(
+            sessionID: sessionID,
+            accountID: metadata.accountID,
+            hostNodeID: metadata.hostNodeID,
+            ptySessionID: metadata.ptySessionID,
+            stateBytes: stateCount
+        )
+    }
+
+    /// Returns `nil` ONLY when magic matches `"AirTTYCP"` and version != `formatVersion`.
+    /// All other structural or semantic failures throw `CocoaError(.fileReadCorruptFile)`.
     static func decode(_ data: Data, sessionID: UUID) throws -> Self? {
         let corrupt = CocoaError(.fileReadCorruptFile)
-        let versionEnd = magic.count + MemoryLayout<UInt16>.size
-        let lengthEnd = versionEnd + MemoryLayout<UInt32>.size
-        guard data.starts(with: magic), data.count >= versionEnd else { throw corrupt }
-        let version = data[magic.count..<versionEnd].reduce(UInt16(0)) { ($0 << 8) | UInt16($1) }
-        guard version == formatVersion else { return nil }
-        guard data.count >= lengthEnd else { throw corrupt }
-        let length = data[versionEnd..<lengthEnd].reduce(0) { ($0 << 8) | Int($1) }
-        let stateStart = lengthEnd + length
-        guard stateStart <= data.count, data.count - stateStart <= maxStateBytes else { throw corrupt }
-        let metadata = try PropertyListDecoder().decode(Metadata.self, from: data[lengthEnd..<stateStart])
-        guard metadata.sessionID == sessionID, metadata.stateBytes == data.count - stateStart,
-              metadata.cols > 0, metadata.rows > 0 else { throw corrupt }
+        guard data.count >= versionByteEnd, data.starts(with: magic) else {
+            throw corrupt
+        }
+
+        let base = data.startIndex
+        let version = data[(base + magic.count)..<(base + versionByteEnd)]
+            .reduce(UInt16(0)) { ($0 << 8) | UInt16($1) }
+        guard version == formatVersion else {
+            return nil
+        }
+
+        guard data.count >= lengthByteEnd else {
+            throw corrupt
+        }
+        let rawLength = data[(base + versionByteEnd)..<(base + lengthByteEnd)]
+            .reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        let metadataLength = Int(rawLength)
+        guard metadataLength > 0, metadataLength <= data.count - lengthByteEnd else {
+            throw corrupt
+        }
+
+        let stateOffset = lengthByteEnd + metadataLength
+        let stateCount = data.count - stateOffset
+        guard stateCount > 0, stateCount <= maxStateBytes else {
+            throw corrupt
+        }
+
+        let metadataData = data[(base + lengthByteEnd)..<(base + stateOffset)]
+        let metadata = try decodeValidatedMetadata(metadataData, sessionID: sessionID, stateCount: stateCount)
+        let state = data.subdata(in: (base + stateOffset)..<data.endIndex)
         return Self(
-            sessionID: sessionID, ptySessionID: metadata.ptySessionID, streamOffset: metadata.streamOffset,
-            cols: metadata.cols, rows: metadata.rows, state: Data(data[stateStart...]),
-            title: metadata.title, workingDirectory: metadata.workingDirectory, savedAt: metadata.savedAt
+            sessionID: sessionID,
+            ptySessionID: metadata.ptySessionID,
+            streamOffset: metadata.streamOffset,
+            shellGeneration: metadata.shellGeneration,
+            accountID: metadata.accountID,
+            hostNodeID: metadata.hostNodeID,
+            cols: metadata.cols,
+            rows: metadata.rows,
+            state: state,
+            title: metadata.title,
+            workingDirectory: metadata.workingDirectory,
+            savedAt: metadata.savedAt,
+            resetParserOnRestore: metadata.resetParserOnRestore ?? false
         )
+    }
+
+    private static func decodeValidatedMetadata(
+        _ metadataData: Data,
+        sessionID: UUID,
+        stateCount: Int
+    ) throws -> Metadata {
+        let corrupt = CocoaError(.fileReadCorruptFile)
+        let metadata: Metadata
+        do {
+            metadata = try PropertyListDecoder().decode(Metadata.self, from: metadataData)
+        } catch {
+            throw corrupt
+        }
+        guard metadata.sessionID == sessionID,
+              metadata.stateBytes == stateCount,
+              isValidFields(
+                  ptySessionID: metadata.ptySessionID,
+                  shellGeneration: metadata.shellGeneration,
+                  accountID: metadata.accountID,
+                  hostNodeID: metadata.hostNodeID,
+                  cols: metadata.cols,
+                  rows: metadata.rows,
+                  stateCount: stateCount
+              ) else {
+            throw corrupt
+        }
+        return metadata
+    }
+
+    private static func isValidFields(
+        ptySessionID: String?,
+        shellGeneration: UInt64?,
+        accountID: String,
+        hostNodeID: String,
+        cols: Int,
+        rows: Int,
+        stateCount: Int
+    ) -> Bool {
+        guard stateCount > 0, stateCount <= maxStateBytes else { return false }
+        guard cols > 0, rows > 0 else { return false }
+        guard !accountID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !hostNodeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        if let ptySessionID {
+            return CheckpointTarget(ptySessionID) != .invalid
+        }
+        return shellGeneration == nil
     }
 }

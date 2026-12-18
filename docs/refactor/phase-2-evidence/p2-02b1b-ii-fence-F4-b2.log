@@ -1,0 +1,193 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+Building for debugging...
+[Computing dependencies]
+[2 / 17] SSHMonCore
+[9 / 24] SSHMonCore
+[17 / 32] SSHMonCore
+[19 / 34] SSHMonCore
+[28 / 47] SSHMonCore
+[29 / 47] SSHMonCore
+[31 / 50] SSHMonCore-product
+[36 / 55] TerminalCheckpointClient-product
+[38 / 55] TerminalSessionBench-product
+[40 / 57] TerminalCheckpointClient-product
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[55 / 83] SSHMonCoreTests-product
+[59 / 85] SSHMonCoreTests-product
+[61 / 85] SSHMonCoreTests-product
+[65 / 85] SSHMonCoreTests-product
+[68 / 85] SSHMonCoreTests-product
+[69 / 85] SSHMonSSHMac
+[70 / 84] SSHMonSSHMac
+[74 / 85] SSHMonSSHMac
+[77 / 85] TerminalSessionBench-product
+[78 / 87] TerminalCheckpointClient-product
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:430:18: warning: weak variable 'released' was never mutated; consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]
+428 |         })
+429 |         var owner: TerminalSessionCore? = await start(store)
+430 |         weak var released = owner
+    |                  `- warning: weak variable 'released' was never mutated; consider changing to 'let' constant [#VariableNeverMutated::WeakMutability]
+431 |         owner?.driver.checkpointController.setAfterCommitBeforeSettleHookForTesting { finished.signal() }
+432 |         let shared = try XCTUnwrap(owner?.driver.startSaveCheckpointTaskForBoundary())
+
+[#VariableNeverMutated]: <https://docs.swift.org/compiler/documentation/diagnostics/variable-never-mutated>
+[#WeakMutability]: <https://docs.swift.org/compiler/documentation/diagnostics/weak-mutability>
+[79 / 90] SSHMonCoreTests-product
+[86 / 103] SSHMonSSHMacTests-product
+[87 / 103] SSHMonSSHMacTests-product
+[88 / 103] SSHMonSSHMacTests-product
+[91 / 103] SSHMonSSHMacTests-product
+[92 / 103] SSHMonCoreTests-product
+[92 / 103] SSHMonSSHMacTests-product
+[92 / 103] SSHMonCoreTests-product
+[94 / 103] SSHMonCoreTests-product
+[96 / 103] SSHMonCoreTests-product
+[98 / 102] SSHMonSSHMacTests-product
+[100 / 102] SSHMonSSHMacTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/.build/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (11.51秒)
+Test Suite 'Selected tests' started at 2026-12-18 09:01:03.827.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 09:01:03.827.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 09:01:03.827.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:01:03.828.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:01:03.888.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 09:01:03.889.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 09:01:03.889.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:01:03.889.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:01:03.963.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 09:01:03.964.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 09:01:03.964.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:01:03.964.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:01:04.041.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 09:01:04.042.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 09:01:04.042.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:01:04.042.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:01:04.103.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 09:01:04.103.
+Test Suite 'TerminalCheckpointClosureGroupATests' started at 2026-12-18 09:01:04.103.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01ExpiredCoreAfterRemoveAndRecreateDoesNotDeleteNewCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01ExpiredCoreAfterRemoveAndRecreateDoesNotDeleteNewCheckpoint]' passed (0.017 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01PreStartWrongExplicitPTYForgetDoesNotDeleteDiskCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01PreStartWrongExplicitPTYForgetDoesNotDeleteDiskCheckpoint]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP02PublicStoreSavePausedBeforeCommitCannotResurrectAfterForget]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP02PublicStoreSavePausedBeforeCommitCannotResurrectAfterForget]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP11UnreadableCheckpointOwnershipReturnsRemovalFailedAndSucceedsOnRetry]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP11UnreadableCheckpointOwnershipReturnsRemovalFailedAndSucceedsOnRetry]' passed (0.013 seconds).
+Test Suite 'TerminalCheckpointClosureGroupATests' passed at 2026-12-18 09:01:04.160.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.056 (0.057) seconds
+Test Suite 'TerminalCheckpointClosureGroupBTests' started at 2026-12-18 09:01:04.160.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testNB4ConcurrentExplicitSavesOnUnchangedStateCoalesceIntoSingleCommit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testNB4ConcurrentExplicitSavesOnUnchangedStateCoalesceIntoSingleCommit]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03NoCheckpointExplicitRestoreRevokedBeforeStartNeverLaunchesTransport]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03NoCheckpointExplicitRestoreRevokedBeforeStartNeverLaunchesTransport]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03ReaderQueuedBeforeTransportStartRevocationBlocksStartAcrossRestoreBranches]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP03ReaderQueuedBeforeTransportStartRevocationBlocksStartAcrossRestoreBranches]' passed (0.037 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP14ConcurrentCoreInitAndAccountLogoutNeverLosesRevocationOrRaces]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupBTests testP14ConcurrentCoreInitAndAccountLogoutNeverLosesRevocationOrRaces]' passed (0.064 seconds).
+Test Suite 'TerminalCheckpointClosureGroupBTests' passed at 2026-12-18 09:01:04.282.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.121 (0.121) seconds
+Test Suite 'TerminalCheckpointReworkGroupATests' started at 2026-12-18 09:01:04.282.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB1ForgetAfterFailedOrForeignOwnershipNeverDeletesOtherAccountsCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB1ForgetAfterFailedOrForeignOwnershipNeverDeletesOtherAccountsCheckpoint]' passed (0.066 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB2AccountLogoutPreventsPeriodicExplicitReattachAndDetachResurrection]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB2AccountLogoutPreventsPeriodicExplicitReattachAndDetachResurrection]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DeinitDuringInFlightPeriodicSavePreventsCommit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DeinitDuringInFlightPeriodicSavePreventsCommit]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DowngradeAndPTYReplacementSerializeWithFinalizeCommitCriticalSection]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupATests.swift:311: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DowngradeAndPTYReplacementSerializeWithFinalizeCommitCriticalSection] : XCTAssertFalse failed - B3: permission downgrade must NOT complete concurrently while finalizeCommit holds the commit critical section
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DowngradeAndPTYReplacementSerializeWithFinalizeCommitCriticalSection]' failed (0.661 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB8EvictionFailureDoesNotReportCommittedAndRecreatedStoreConvergesOverCapacity]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB8EvictionFailureDoesNotReportCommittedAndRecreatedStoreConvergesOverCapacity]' passed (0.026 seconds).
+Test Suite 'TerminalCheckpointReworkGroupATests' failed at 2026-12-18 09:01:05.061.
+	 Executed 5 tests, with 1 failure (0 unexpected) in 0.778 (0.779) seconds
+Test Suite 'TerminalCheckpointReworkGroupBTests' started at 2026-12-18 09:01:05.061.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB09InvalidExplicitTargetAndPrestartInput]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB09InvalidExplicitTargetAndPrestartInput]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationBetweenParserRestoreAndMainApplyNeverPublishesRestoredOrLeaksMetadata]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationBetweenParserRestoreAndMainApplyNeverPublishesRestoredOrLeaksMetadata]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationDuringCorruptCheckpointCleanupBlocksFallbackTransportLaunch]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationDuringCorruptCheckpointCleanupBlocksFallbackTransportLaunch]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5PreStartHistoryOnlyAndPendingRestoreBlockInputPasteAndRemoteResize]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5PreStartHistoryOnlyAndPendingRestoreBlockInputPasteAndRemoteResize]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled]' passed (0.042 seconds).
+Test Suite 'TerminalCheckpointReworkGroupBTests' passed at 2026-12-18 09:01:05.155.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.093 (0.094) seconds
+Test Suite 'TerminalColdRestoreAuthorizationTests' started at 2026-12-18 09:01:05.155.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testDoNotPersistStillValidatesExistingCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testDoNotPersistStillValidatesExistingCheckpoint]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testHistoryOnlyRejectsMissingCorruptOrForeignCheckpointWithoutOpeningNew]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testHistoryOnlyRejectsMissingCorruptOrForeignCheckpointWithoutOpeningNew]' passed (0.023 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testHistoryOnlyRestoresVerifiedCheckpointWithoutStartingTransportAndAllowsLocalInspection]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testHistoryOnlyRestoresVerifiedCheckpointWithoutStartingTransportAndAllowsLocalInspection]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testRejectsForeignAccountHostSessionAndPTYBeforeDisplay]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreAuthorizationTests testRejectsForeignAccountHostSessionAndPTYBeforeDisplay]' passed (0.054 seconds).
+Test Suite 'TerminalColdRestoreAuthorizationTests' passed at 2026-12-18 09:01:05.255.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.100 (0.101) seconds
+Test Suite 'TerminalColdRestoreTests' started at 2026-12-18 09:01:05.255.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testColdRestoreRequestsObserveWithoutLease]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testColdRestoreRequestsObserveWithoutLease]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testCorruptOpaqueStateRestoresSamePTYFromZero]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalColdRestoreTests.swift:221: error: -[SSHMonCoreTests.TerminalColdRestoreTests testCorruptOpaqueStateRestoresSamePTYFromZero] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.TerminalCheckpoint(sessionID: 14C37728-9FE3-4099-9CE1-6006D13D5030, ptySessionID: Optional("pty-corrupt"), streamOffset: 1000, shellGeneration: Optional(5), accountID: "acct-test", hostNodeID: "node-local", cols: 80, rows: 24, state: 3246 bytes, title: "SavedTitle", workingDirectory: Optional("/srv/work"), savedAt: 2023-11-14 22:16:00 +0000, resetParserOnRestore: false))") - corrupt cleanup must not delete newer valid checkpoint
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testCorruptOpaqueStateRestoresSamePTYFromZero]' failed (0.028 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testCorruptUnmanagedCheckpointUsesOpeningIntent]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testCorruptUnmanagedCheckpointUsesOpeningIntent]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testMissingHostedSessionEndsWithoutNewShell]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testMissingHostedSessionEndsWithoutNewShell]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testNoCheckpointHonorsExplicitOpeningIntent]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testNoCheckpointHonorsExplicitOpeningIntent]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRepeatedStartAndCancelledRestoreDoNotOpenTwice]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRepeatedStartAndCancelledRestoreDoNotOpenTwice]' passed (0.022 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredDEC2026ExpiresWithoutFurtherOutput]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredDEC2026ExpiresWithoutFurtherOutput]' passed (0.016 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredHintBaselineAllowsOnlyNewLiveHints]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredHintBaselineAllowsOnlyNewLiveHints]' passed (0.017 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoreDoesNotEmitExternalSideEffects]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoreDoesNotEmitExternalSideEffects]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredPluginMetadataSurvivesUnrelatedOutput]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestoredPluginMetadataSurvivesUnrelatedOutput]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestorePreservesPartialParserContinuation]' started.
+Info: SwiftTerm: Unknown APC code: i
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestorePreservesPartialParserContinuation]' passed (0.110 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestorePublishesScreenBeforeTransportStart]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testRestorePublishesScreenBeforeTransportStart]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testValidUnmanagedCheckpointNeverStartsTransport]' started.
+Test Case '-[SSHMonCoreTests.TerminalColdRestoreTests testValidUnmanagedCheckpointNeverStartsTransport]' passed (0.009 seconds).
+Test Suite 'TerminalColdRestoreTests' failed at 2026-12-18 09:01:05.540.
+	 Executed 13 tests, with 1 failure (0 unexpected) in 0.283 (0.285) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 09:01:05.540.
+	 Executed 36 tests, with 2 failures (0 unexpected) in 1.431 (1.437) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 09:01:05.540.
+	 Executed 36 tests, with 2 failures (0 unexpected) in 1.431 (1.438) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

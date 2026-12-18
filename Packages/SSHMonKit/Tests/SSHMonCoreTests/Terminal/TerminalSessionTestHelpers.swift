@@ -21,7 +21,6 @@ final class RecordedPlatformCallbacks: Sendable {
         var onSizeChanged: (@Sendable (TerminalSize) -> Void)?
         var onReconnectFailed: (@Sendable (AirTTYConnError) -> Void)?
     }
-
     private let storage = OSAllocatedUnfairLock(initialState: Storage())
 
     init(
@@ -39,33 +38,17 @@ final class RecordedPlatformCallbacks: Sendable {
     var callbacks: TerminalSessionPlatformCallbacks {
         TerminalSessionPlatformCallbacks(
             clipboardCopy: { [weak self] data in
-                guard let self else { return }
-                let hook = self.storage.withLock { s -> (@Sendable (Data) -> Void)? in
-                    s.clipboardCopies.append(data); return s.onClipboard
-                }
-                hook?(data)
+                self?.storage.withLock { $0.clipboardCopies.append(data); return $0.onClipboard }?(data)
             },
             notification: { [weak self] title, body in
-                guard let self else { return }
                 let note = RecordedNotification(title: title, body: body)
-                let hook = self.storage.withLock { s -> (@Sendable (RecordedNotification) -> Void)? in
-                    s.notifications.append(note); return s.onNotification
-                }
-                hook?(note)
+                self?.storage.withLock { $0.notifications.append(note); return $0.onNotification }?(note)
             },
             sizeChanged: { [weak self] size in
-                guard let self else { return }
-                let hook = self.storage.withLock { s -> (@Sendable (TerminalSize) -> Void)? in
-                    s.sizeChanges.append(size); return s.onSizeChanged
-                }
-                hook?(size)
+                self?.storage.withLock { $0.sizeChanges.append(size); return $0.onSizeChanged }?(size)
             },
             reconnectFailed: { [weak self] error in
-                guard let self else { return }
-                let hook = self.storage.withLock { s -> (@Sendable (AirTTYConnError) -> Void)? in
-                    s.reconnectFailures.append(error); return s.onReconnectFailed
-                }
-                hook?(error)
+                self?.storage.withLock { $0.reconnectFailures.append(error); return $0.onReconnectFailed }?(error)
             }
         )
     }
@@ -79,81 +62,52 @@ final class RecordedPlatformCallbacks: Sendable {
 final class ManualTerminalSessionScheduler: TerminalSessionScheduling {
     private final class Token: TerminalSessionTimerToken {
         let id: UInt64
-        private struct State: @unchecked Sendable {
-            var cancelled = false
-            weak var scheduler: ManualTerminalSessionScheduler?
-        }
+        private struct State: @unchecked Sendable { var cancelled = false; weak var scheduler: ManualTerminalSessionScheduler? }
         private let state: OSAllocatedUnfairLock<State>
-
         init(id: UInt64, scheduler: ManualTerminalSessionScheduler) {
-            self.id = id
-            self.state = OSAllocatedUnfairLock(initialState: State(cancelled: false, scheduler: scheduler))
+            self.id = id; self.state = OSAllocatedUnfairLock(initialState: State(cancelled: false, scheduler: scheduler))
         }
-
         var isCancelled: Bool { state.withLock { $0.cancelled } }
-
         func cancel() {
             let target = state.withLock { s -> ManualTerminalSessionScheduler? in
                 guard !s.cancelled else { return nil }
-                s.cancelled = true
-                let sched = s.scheduler
-                s.scheduler = nil
-                return sched
+                s.cancelled = true; defer { s.scheduler = nil }; return s.scheduler
             }
             target?.remove(id: id)
         }
     }
 
     private struct Entry: Sendable {
-        let id: UInt64
-        let fireAt: ContinuousClock.Instant
-        let queue: DispatchQueue
-        let handler: @Sendable () -> Void
-        let token: Token
+        let id: UInt64; let fireAt: ContinuousClock.Instant
+        let queue: DispatchQueue; let handler: @Sendable () -> Void; let token: Token
     }
-
     private struct State: Sendable {
-        var now: ContinuousClock.Instant
-        var nextID: UInt64 = 0
-        var entries: [Entry] = []
-        var scheduledCount = 0
+        var now: ContinuousClock.Instant; var nextID: UInt64 = 0; var entries: [Entry] = []; var scheduledCount = 0
     }
-
     private let state: OSAllocatedUnfairLock<State>
-
-    init(start: ContinuousClock.Instant = .now) {
-        self.state = OSAllocatedUnfairLock(initialState: State(now: start))
-    }
-
+    init(start: ContinuousClock.Instant = .now) { self.state = OSAllocatedUnfairLock(initialState: State(now: start)) }
     var now: ContinuousClock.Instant { state.withLock { $0.now } }
     var pendingTimerCount: Int { state.withLock { $0.entries.count } }
     var totalScheduledCount: Int { state.withLock { $0.scheduledCount } }
 
     func scheduleOneShot(
-        on queue: DispatchQueue,
-        after delay: Duration,
-        handler: @escaping @Sendable () -> Void
+        on queue: DispatchQueue, after delay: Duration, handler: @escaping @Sendable () -> Void
     ) -> any TerminalSessionTimerToken {
         let clamped = delay < .zero ? .zero : delay
         return state.withLock { current in
-            current.nextID &+= 1
-            current.scheduledCount += 1
+            current.nextID &+= 1; current.scheduledCount += 1
             let token = Token(id: current.nextID, scheduler: self)
             current.entries.append(Entry(
-                id: current.nextID, fireAt: current.now + clamped,
-                queue: queue, handler: handler, token: token
+                id: current.nextID, fireAt: current.now + clamped, queue: queue, handler: handler, token: token
             ))
             return token
         }
     }
 
-    private func remove(id: UInt64) {
-        state.withLock { $0.entries.removeAll { $0.id == id } }
-    }
+    private func remove(id: UInt64) { state.withLock { $0.entries.removeAll { $0.id == id } } }
 
     func advance(by duration: Duration) async {
-        let target = state.withLock { $0.now + max(.zero, duration) }
-        await advance(to: target)
+        await advance(to: state.withLock { $0.now + max(.zero, duration) })
     }
 
     func advance(to target: ContinuousClock.Instant) async {
@@ -257,8 +211,10 @@ final class ReleaseBenchmarkTransport: TerminalPTYTransport {
         AsyncStream(unfolding: { [self] in await self.nextEvent() }, onCancel: { [self] in self.finishStream() })
     }
 
-    func start(_ intent: AirTTYTerminalOpenIntent) async {
-        wakeWaiter { $0.started = true }
+    func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult {
+        let result = state.withLock { value in permit.commit(intent) { value.started = true } }
+        if result == .started { wakeWaiter { _ in } }
+        return result
     }
     func write(_ data: Data) async {}
     func writeImmediately(_ data: Data, forSessionID sessionID: String) async throws -> Bool { sessionID == attachedInfo.sessionID }
@@ -360,7 +316,7 @@ final class TransportSpy: TerminalPTYTransport {
     }
 
     nonisolated var events: AsyncStream<AirTTYTerminalEvent> { fake.events }
-    func start(_ intent: AirTTYTerminalOpenIntent) async { await fake.start(intent); onCall?(.start(intent)) }
+    func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { let result = await fake.start(intent, permit: permit); if result == .started { onCall?(.start(intent)) }; return result }
     func write(_ data: Data) async { await fake.write(data); onCall?(.write(data)) }
     func writeImmediately(_ data: Data, forSessionID sessionID: String) async throws -> Bool {
         let ok = await fake.writeImmediately(data, forSessionID: sessionID)
@@ -484,11 +440,48 @@ func waitUntil(
 }
 
 @MainActor
-func advanceAndSettle(
-    scheduler: ManualTerminalSessionScheduler,
-    session: TerminalSessionCore,
-    by duration: Duration
-) async {
+func advanceAndSettle(scheduler: ManualTerminalSessionScheduler, session: TerminalSessionCore, by duration: Duration) async {
     await scheduler.advance(by: duration)
     await session.waitUntilParserIdle()
+}
+
+struct TestHostingResolver: TerminalHostingResolver {
+    private let resolve: @Sendable (AirTTYTerminalAttachedInfo) -> TerminalHosting
+    init(_ hosting: TerminalHosting) { self.resolve = { _ in hosting } }
+    init(_ resolve: @escaping @Sendable (AirTTYTerminalAttachedInfo) -> TerminalHosting) { self.resolve = resolve }
+    func hosting(for attachment: AirTTYTerminalAttachedInfo) -> TerminalHosting { resolve(attachment) }
+}
+
+final class ManualCheckpointDateClock: Sendable {
+    private let lock: OSAllocatedUnfairLock<Date>
+    init(_ initial: Date = Date(timeIntervalSince1970: 1_700_000_000)) { self.lock = OSAllocatedUnfairLock(initialState: initial) }
+    var now: Date { lock.withLock { $0 } }
+    var provider: @Sendable () -> Date { { [self] in self.now } }
+    func set(_ date: Date) { lock.withLock { $0 = date } }
+    func advance(by seconds: TimeInterval) { lock.withLock { $0 = $0.addingTimeInterval(seconds) } }
+}
+typealias MutableCheckpointDateClock = ManualCheckpointDateClock
+
+func makeIsolatedCheckpointStore(capacity: Int = 256 << 20) -> (store: TerminalCheckpointStore, directory: URL) {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("airtty-cp-test-\(UUID().uuidString)", isDirectory: true)
+    return (TerminalCheckpointStore(directory: dir, capacity: capacity), dir)
+}
+
+struct TestCheckpointSpec: Sendable {
+    let accountID: String
+    let hostNodeID: String
+    let policy: TerminalCheckpointContext.Policy
+
+    func signedIn(to store: TerminalCheckpointStore) -> TerminalCheckpointContext {
+        guard let login = store.signIn(account: accountID) else { preconditionFailure("fixture login blocked") }
+        return TerminalCheckpointContext(login: login, hostNodeID: hostNodeID, policy: policy)
+    }
+}
+
+func makeTestCheckpointContext(
+    accountID: String = "acct-test", hostNodeID: String = "node-local",
+    policy: TerminalCheckpointContext.Policy = .persist
+) -> TestCheckpointSpec {
+    TestCheckpointSpec(accountID: accountID, hostNodeID: hostNodeID, policy: policy)
 }

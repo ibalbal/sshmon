@@ -23,6 +23,7 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
     }
 
     private var script: ArraySlice<AirTTYTerminalEvent>
+    private let onStart: (@Sendable (AirTTYTerminalOpenIntent) async -> Void)?
     private let onDemand: (@Sendable () -> Void)?
     private let onDetach: (@Sendable (FakeTerminalPTYTransport) async -> Void)?
     private let onClose: (@Sendable (FakeTerminalPTYTransport) async -> Void)?
@@ -40,9 +41,11 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
         onDetach: (@Sendable (FakeTerminalPTYTransport) async -> Void)? = nil,
         onClose: (@Sendable (FakeTerminalPTYTransport) async -> Void)? = nil,
         detachEvents: [AirTTYTerminalEvent]? = nil,
-        closeVerdicts: [[AirTTYTerminalEvent]] = []
+        closeVerdicts: [[AirTTYTerminalEvent]] = [],
+        onStart: (@Sendable (AirTTYTerminalOpenIntent) async -> Void)? = nil
     ) {
         self.script = script[...]
+        self.onStart = onStart
         self.onDemand = onDemand
         self.onDetach = onDetach
         self.onClose = onClose
@@ -51,10 +54,18 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
         self.closeVerdicts = closeVerdicts
     }
 
-    public func start(_ intent: AirTTYTerminalOpenIntent) {
-        calls.append(.start(intent))
-        started = true
-        deliverIfReady()
+    @discardableResult
+    public func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult {
+        guard !started else { return .alreadyStarted }
+        let result = permit.commit(intent) {
+            started = true
+            calls.append(.start(intent))
+        }
+        if result == .started {
+            if let onStart { await onStart(intent) }
+            if !finished { deliverIfReady() }
+        }
+        return result
     }
 
     /// A script can be extended between reads. End it with an explicit .ended.

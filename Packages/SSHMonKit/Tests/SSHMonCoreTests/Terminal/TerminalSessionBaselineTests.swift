@@ -26,7 +26,9 @@ final class TerminalSessionBaselineTests: XCTestCase {
             ]
             fake = FakeTerminalPTYTransport(script: script, onDemand: { [demand] in demand.signal() })
             session = TerminalSessionCore(
-                transport: fake, appearance: makeIsolatedAppearance(), opening: .new,
+                transport: fake, appearance: makeIsolatedAppearance(),
+                checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
+                hostingResolver: TestHostingResolver(.localDaemon), opening: .new,
                 plugins: TerminalSessionPlugins.standard + [CountingProbePlugin(recorder: recorder)],
                 initialSize: TerminalSize(cols: 80, rows: 24), platformCallbacks: callbacks.callbacks,
                 scheduler: scheduler

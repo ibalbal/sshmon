@@ -17,6 +17,9 @@ final class TerminalSessionViewportAndSearchTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: fake,
             appearance: makeIsolatedAppearance(scrollbackLines: scrollbackLines),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: size,
             scheduler: scheduler

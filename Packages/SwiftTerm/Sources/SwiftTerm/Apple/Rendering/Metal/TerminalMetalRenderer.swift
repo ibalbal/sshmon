@@ -213,7 +213,7 @@ public final class TerminalMetalRenderer: TerminalSurfaceScopedGPUBackend, @unch
     ) -> TerminalGPUSubmissionOutcome {
         let targetSize = target.pixelSize
         guard !targetSize.isEmpty else { return .skipped(reason: .drawableSizeZero) }
-        guard isSubmissionAllowed(surfaceID: surfaceID, token: token, target: target) else { return .skipped(reason: .staleSession) }
+        guard scene.hasRenderAccess, isSubmissionAllowed(surfaceID: surfaceID, token: token, target: target) else { return .skipped(reason: .staleSession) }
 
         enum SlotReservation {
             case acquired(MTLDevice, MTLCommandQueue, MetalPipelineSet)
@@ -304,28 +304,7 @@ public final class TerminalMetalRenderer: TerminalSurfaceScopedGPUBackend, @unch
         let stampedCorrelation = baseCorrelation
         let completionTimingBox = OSAllocatedUnfairLock(initialState: CompletionTimingState())
 
-        #if canImport(QuartzCore)
-        if let drawable = metalDrawable {
-            #if !targetEnvironment(simulator)
-            drawable.addPresentedHandler { presentedDrawable in
-                let pTime = presentedDrawable.presentedTime
-                let invokedAt = clockRef.now
-                let timing = completionTimingBox.withLock { $0 }
-                var corr = stampedCorrelation
-                corr.gpuCompletedTime = timing.completedTime
-                corr.gpuStartTime = timing.gpuStartTime
-                corr.gpuEndTime = timing.gpuEndTime
-                corr.presentedTime = pTime
-                onPresented(TerminalGPUPresentedEvent(
-                    token: token, presentedTime: pTime, callbackInvokedTime: invokedAt, correlation: corr
-                ))
-            }
-            #endif
-            commandBuffer.present(drawable)
-        }
-        #endif
-
-        commandBuffer.addCompletedHandler { [weak self] completedBuffer in
+        let completed: MTLCommandBufferHandler = { [weak self] completedBuffer in
             _ = retained.textures.count
             imageCacheRef.unpin(keys: pinnedKeys)
             poolRef.recycle(retained.buffers, deviceGeneration: bufferGen)
@@ -356,7 +335,34 @@ public final class TerminalMetalRenderer: TerminalSurfaceScopedGPUBackend, @unch
             }
         }
 
-        commandBuffer.commit()
+        guard scene.commitIfAuthorized({
+            #if canImport(QuartzCore)
+            if let drawable = metalDrawable {
+                #if !targetEnvironment(simulator)
+                drawable.addPresentedHandler { presentedDrawable in
+                    let pTime = presentedDrawable.presentedTime
+                    let invokedAt = clockRef.now
+                    let timing = completionTimingBox.withLock { $0 }
+                    var corr = stampedCorrelation
+                    corr.gpuCompletedTime = timing.completedTime
+                    corr.gpuStartTime = timing.gpuStartTime
+                    corr.gpuEndTime = timing.gpuEndTime
+                    corr.presentedTime = pTime
+                    onPresented(TerminalGPUPresentedEvent(
+                        token: token, presentedTime: pTime, callbackInvokedTime: invokedAt, correlation: corr
+                    ))
+                }
+                #endif
+                commandBuffer.present(drawable)
+            }
+            #endif
+            commandBuffer.addCompletedHandler(completed)
+            commandBuffer.commit()
+        }) else {
+            imageCacheRef.unpin(keys: pinnedKeys)
+            poolRef.recycle(encoded.buffers, deviceGeneration: bufferGen)
+            releaseSlot(); return .skipped(reason: .staleSession)
+        }
         return .submitted(token: token)
     }
 
@@ -395,6 +401,7 @@ public final class TerminalMetalRenderer: TerminalSurfaceScopedGPUBackend, @unch
     public func invalidateSessionResources(sessionID: UInt64) { imageCache.invalidateSession(sessionID: sessionID) }
 
     public func captureOffscreen(scene: TerminalRenderScene, cursorBlinkOn: Bool) throws -> TerminalOffscreenCaptureResult {
+        guard scene.hasRenderAccess else { throw CancellationError() }
         try ensurePreparedForCapture(scene)
         let (device, queue, pipelines) = lock.withLockUnchecked { (storage.device, storage.commandQueue, storage.pipelines) }
         return try TerminalMetalOffscreenCapture.capture(
@@ -409,6 +416,7 @@ public final class TerminalMetalRenderer: TerminalSurfaceScopedGPUBackend, @unch
         scene: TerminalRenderScene, cursorBlinkOn: Bool,
         completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult, Error>) -> Void
     ) {
+        guard scene.hasRenderAccess else { completion(.failure(CancellationError())); return }
         do { try ensurePreparedForCapture(scene) } catch { completion(.failure(error)); return }
         let (device, queue, pipelines) = lock.withLockUnchecked { (storage.device, storage.commandQueue, storage.pipelines) }
         TerminalMetalOffscreenCapture.captureAsync(

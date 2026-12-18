@@ -1,0 +1,157 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 590]
+[Planning deferred tasks]
+[8 / 285]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/.build/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[135 / 285] SwiftTerm_SwiftTerm
+[136 / 285] SwiftTerm_SwiftTerm
+[144 / 292]
+[154 / 292] SSHMonTestSupport
+[167 / 335]
+[170 / 335]
+[175 / 336] SwiftTerm
+[186 / 421] SSHMonTestSupportTests-product
+[194 / 454]
+[203 / 454]
+[209 / 454]
+[213 / 454]
+[216 / 454]
+[226 / 454]
+[232 / 454]
+[237 / 454]
+[246 / 454]
+[250 / 454]
+[252 / 454]
+[272 / 454]
+[274 / 454] SSHMonShared
+[283 / 455]
+[286 / 455]
+[289 / 455]
+[291 / 455]
+[296 / 469]
+[297 / 469] SSHMonPersistence
+[299 / 469]
+[300 / 469]
+[301 / 469]
+[305 / 469] SSHMonPersistence
+[320 / 469] SSHMonPersistence
+[329 / 469]
+[333 / 469] SSHMonPersistence
+[334 / 469]
+[343 / 470] SSHMonTestSupportTests-product
+[348 / 470] SSHMonPersistence
+[354 / 471] SSHMonPersistence-product
+[356 / 471]
+[367 / 478] SwiftTerm
+[370 / 478] SSHMonSharedTests-product
+[375 / 485] SwiftTerm
+[376 / 485] SSHMonPersistenceTests-product
+[387 / 485] SwiftTerm
+[388 / 485] SSHMonTestSupportTests-product
+[391 / 485] SwiftTerm
+[399 / 485] SwiftTerm-product
+[402 / 485] SSHMonPersistenceTests-product
+[403 / 485] SSHMonPersistenceTests-product
+[403 / 485] SSHMonSharedTests-product
+[412 / 486] SSHMonSharedTests-product
+[412 / 486] SSHMonPersistenceTests-product
+[412 / 486] SwiftTerm
+[412 / 487] SSHMonCore
+[422 / 508]
+[423 / 508]
+[433 / 508] SSHMonCore
+[433 / 508] SSHMonPersistenceTests-product
+[436 / 508] SwiftTerm
+[438 / 508] SwiftTerm
+[439 / 508] SSHMonPersistenceTests-product
+[442 / 508] SSHMonCore
+[457 / 511] SSHMonCore
+[457 / 511] TerminalCheckpointClient-product
+[467 / 528] SSHMonSSHMac
+[471 / 528] SSHMonSSHMac
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[475 / 528] TerminalSessionBench-product
+[486 / 528]
+[486 / 528] SSHMonSSHMac
+[486 / 528] SSHMonCore
+[488 / 528] SSHMonCore
+[496 / 529] SSHMonSSHMac
+[504 / 530] SSHMonSSHMac-product
+[504 / 530] TerminalCheckpointClient-product
+[507 / 530] TerminalSessionBench-product
+[520 / 543] SSHMonCoreTests-product
+[521 / 556] SSHMonSSHMacTests-product
+[522 / 556] SSHMonCoreTests-product
+[531 / 556] SSHMonSSHMacTests-product
+[534 / 556] SSHMonSSHMacTests-product
+[535 / 556] SSHMonSSHMacTests-product
+[537 / 556] SSHMonSSHMacTests-product
+[538 / 556] SSHMonSSHMacTests-product
+[539 / 556] SSHMonCoreTests-product
+[539 / 556] SSHMonSSHMacTests-product
+[539 / 556] SSHMonCoreTests-product
+[539 / 556] SSHMonSSHMacTests-product
+[544 / 556] SSHMonCoreTests-product
+[544 / 556] SSHMonSSHMacTests-product
+[546 / 556] SSHMonSSHMacTests-product
+[549 / 556] SSHMonSSHMacTests-product
+[550 / 556] SSHMonCoreTests-product
+[552 / 556] SSHMonCoreTests-product
+[554 / 556] SSHMonCoreTests-product
+Build complete! (30.76秒)
+Test Suite 'Selected tests' started at 2026-12-18 08:08:06.544.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 08:08:06.545.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 08:08:06.545.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:08:06.545.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:08:06.608.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 08:08:06.609.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 08:08:06.609.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:08:06.609.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:08:06.675.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 08:08:06.676.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 08:08:06.676.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:08:06.676.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:08:06.738.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 08:08:06.739.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 08:08:06.739.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:08:06.739.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:08:06.785.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 08:08:06.786.
+Test Suite 'TerminalCheckpointAuthorityTests' started at 2026-12-18 08:08:06.786.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA24IssuerAndOrderBoundary]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointAuthorityTests.swift:14: error: -[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA24IssuerAndOrderBoundary] : XCTAssertFalse failed - new issuer accepted an old ticket
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointAuthorityTests.swift:16: error: -[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA24IssuerAndOrderBoundary] : XCTAssertNotEqual failed: ("0") is equal to ("0") - order wrapped
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA24IssuerAndOrderBoundary]' failed (0.545 seconds).
+Test Suite 'TerminalCheckpointAuthorityTests' failed at 2026-12-18 08:08:07.331.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.545 (0.545) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 08:08:07.331.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.545 (0.545) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 08:08:07.331.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.545 (0.546) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

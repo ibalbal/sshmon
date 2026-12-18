@@ -18,7 +18,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         let first = AirTTYTerminalEvent.output(liveSeg(Data([1, 2, 3, 4]), at: 0))
         let next = AirTTYTerminalEvent.output(liveSeg(Data([5]), at: 4))
         let transport = FakeTerminalPTYTransport(script: [first, next])
-        await transport.start(.new)
+        await transport.start(.new, permit: AirTTYTerminalStartPermit.standalone(.new)!)
         let producer = Task {
             var events = transport.events.makeAsyncIterator()
             if case .output(let segment) = await events.next() { try await coalescer.enqueueWithBackpressure(segment.bytes) }
@@ -54,7 +54,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
             .output(liveSeg(first, at: 0)), .output(liveSeg(large, at: o1)),
             .output(liveSeg(last, at: o2)), .ended(exitCode: 0, error: nil)
         ])
-        await transport.start(.new)
+        await transport.start(.new, permit: AirTTYTerminalStartPermit.standalone(.new)!)
         let producer = Task {
             var events = transport.events.makeAsyncIterator()
             while true {
@@ -447,7 +447,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
 
         let detachTransport = FakeTerminalPTYTransport(script: [pendingOut])
         await detachTransport.setDetachEvents([tailOut, discarded, detachEnded])
-        await detachTransport.start(.new)
+        await detachTransport.start(.new, permit: AirTTYTerminalStartPermit.standalone(.new)!)
         var detachEvents = detachTransport.events.makeAsyncIterator()
         await detachTransport.detach()
         var drainedDetach: [AirTTYTerminalEvent] = []
@@ -458,7 +458,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         let confirmedExit = AirTTYTerminalEvent.ended(exitCode: 130, error: nil)
         let closeTransport = FakeTerminalPTYTransport(script: [pendingOut], closeVerdicts: [[denied]])
         await closeTransport.enqueueCloseVerdict([confirmedExit])
-        await closeTransport.start(.new)
+        await closeTransport.start(.new, permit: AirTTYTerminalStartPermit.standalone(.new)!)
         var closeEvents = closeTransport.events.makeAsyncIterator()
         await closeTransport.close()
         let ev1 = await closeEvents.next(), ev2 = await closeEvents.next()
@@ -468,7 +468,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         XCTAssertEqual(ev3, confirmedExit); XCTAssertNil(ev4)
 
         let hookTransport = FakeTerminalPTYTransport(onClose: { transport in await transport.inject(denied) })
-        await hookTransport.start(.new)
+        await hookTransport.start(.new, permit: AirTTYTerminalStartPermit.standalone(.new)!)
         var hookEvents = hookTransport.events.makeAsyncIterator()
         await hookTransport.close()
         let hookDenied = await hookEvents.next()

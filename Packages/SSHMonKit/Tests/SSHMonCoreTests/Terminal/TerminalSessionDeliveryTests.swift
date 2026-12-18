@@ -18,7 +18,10 @@ final class TerminalSessionDeliveryTests: XCTestCase {
         let driver = TerminalSessionParserDriver(
             id: UUID(), stateGuard: TerminalStateGuard(options: TerminalOptions(cols: 80, rows: 24)),
             transport: transport, plugins: [], initialSize: size, platformCallbacks: callbacks.callbacks,
-            scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .milliseconds(16)
+            scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .milliseconds(16),
+            checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon), restorationMode: .automatic,
+            dateProvider: { Date() }, serializeStateOverride: nil
         )
         let coalescer = TerminalOutputCoalescer(deliveryQueue: driver.parserQueue)
         coalescer.setAsyncSegmentBatchHandler { segments, done in
@@ -26,7 +29,7 @@ final class TerminalSessionDeliveryTests: XCTestCase {
         }
         driver.parserQueue.suspend()
         await TerminalSessionTransportWriter.runEventReader(
-            transport: transport, openingIntent: .new, coalescer: coalescer, driver: driver
+            transport: transport, openingIntent: .new, coalescer: coalescer, driver: driver, permit: AirTTYTerminalStartPermit.standalone(.new)!
         )
         XCTAssertTrue(driver.inputGate.isInputClosed)
         XCTAssertTrue(driver.inputGate.canEmitLiveSideEffect)
@@ -49,7 +52,9 @@ final class TerminalSessionDeliveryTests: XCTestCase {
             finished.signal()
         })
         let session = TerminalSessionCore(
-            transport: fake, appearance: makeIsolatedAppearance(), initialSize: size,
+            transport: fake, appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon), initialSize: size,
             scheduler: ManualTerminalSessionScheduler()
         )
         session.start()
@@ -79,7 +84,10 @@ final class TerminalSessionDeliveryTests: XCTestCase {
         let driver = TerminalSessionParserDriver(
             id: UUID(), stateGuard: TerminalStateGuard(), transport: FakeTerminalPTYTransport(),
             plugins: [], initialSize: size, platformCallbacks: .init(),
-            scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .milliseconds(16)
+            scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .milliseconds(16),
+            checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon), restorationMode: .automatic,
+            dateProvider: { Date() }, serializeStateOverride: nil
         )
         let entered = TestAsyncGate()
         let release = DispatchSemaphore(value: 0)
@@ -111,7 +119,9 @@ final class TerminalSessionDeliveryTests: XCTestCase {
         for i in 0..<80 { events.append(.controlDenied(reason: "reason-\(i)", kind: .write)) }
         let fake = FakeTerminalPTYTransport(script: events, onDemand: { demand.signal() })
         let session = TerminalSessionCore(
-            transport: fake, appearance: makeIsolatedAppearance(), initialSize: size, scheduler: clock
+            transport: fake, appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon), initialSize: size, scheduler: clock
         )
         session.start()
         await demand.wait(count: events.count + 1)
@@ -142,7 +152,9 @@ final class TerminalSessionDeliveryTests: XCTestCase {
             .controlDenied(reason: "close", kind: .close), .controlDenied(reason: "write", kind: .write)
         ]])
         let session = TerminalSessionCore(
-            transport: fake, appearance: makeIsolatedAppearance(), initialSize: size, scheduler: clock
+            transport: fake, appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon), initialSize: size, scheduler: clock
         )
         session.start()
         await demand.wait(count: 1)

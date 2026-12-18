@@ -49,6 +49,8 @@ final class TerminalSessionAdmissionTests: XCTestCase {
         }
         let session = TerminalSessionCore(
             transport: transport, appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             plugins: [CountingProbePlugin(recorder: recorder)], initialSize: .init(cols: 80, rows: 24),
             platformCallbacks: callbacks, scheduler: ManualTerminalSessionScheduler()
         )

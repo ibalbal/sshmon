@@ -1,0 +1,153 @@
+=== git status -sb ===
+## refactor/p2-02b1b-ii
+ M Packages/SSHMonKit/Benchmarks/TerminalSessionBench/main.swift
+ M Packages/SSHMonKit/Package.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/DirectoryTracker.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpoint.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointStore.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCore.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionEventHandler.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionFeedback.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionInputGate.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionParserDriver.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionPlugin.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionProbes.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionStreamReader.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTextAndSearch.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TitleResolver.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeTerminalPTYTransport.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBarrierBudgetTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCloseAndDetachTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionConcurrencyTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCoreTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionReplayIsolationTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1ExtraTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionTestHelpers.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionThroughputTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionViewportAndSearchTests.swift
+ M docs/refactor/cards/P2-02.progress.md
+ M docs/refactor/cards/P2-02.result.md
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointCatalog.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointCoordinator.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointRemoval.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointTypes.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCheckpointController.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCheckpointScheduler.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionLifecycle.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionRestoration.swift
+?? Packages/SSHMonKit/Tests/Fixtures/TerminalCheckpointClient/
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupATests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupBTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupCTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointDriverTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointLifecycleTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdFixture.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdIntegrationTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointPolicyAndSchedulingTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupATests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupCTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreConcurrencyTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalColdRestoreAuthorizationTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalColdRestoreTests.swift
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-audit.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-c1-audit.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-c1-green-closure.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-c1-red-group-a.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-c1-red-group-b.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-c1-red-group-c.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-checkpoint-matrix.md
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-lifecycle.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-netd-detached-gap.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-netd-fixture.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-netd-overflow-crash.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-netd-two-restores.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-audit.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-client-build.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-green-rework.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-netd-r3-child-stderr.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-netd.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-red-group-a.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-red-group-b.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-red-group-c.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-release-build.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-spm.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-swiftterm.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-test-all-direct.run.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-test-all-direct.summary.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-tsan-client-build.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-tsan-r3-child-stderr.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-tsan.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-r1-unwired.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-release-build.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-spm.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-store-races.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-swiftterm.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-test-all-direct.summary.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-tsan.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-ii-unwired.log
+=== Swift file max line count (modified/new) ===
+   17526 total
+     498 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdFixture.swift
+     493 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointDriverTests.swift
+     491 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdIntegrationTests.swift
+     491 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCore.swift
+     487 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionParserDriver.swift
+     486 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift
+     481 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTextAndSearch.swift
+     478 Packages/SSHMonKit/Benchmarks/TerminalSessionBench/main.swift
+     474 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionTestHelpers.swift
+     467 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointPolicyAndSchedulingTests.swift
+     463 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreTests.swift
+     462 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCheckpointScheduler.swift
+     461 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalColdRestoreTests.swift
+     453 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointLifecycleTests.swift
+     452 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreConcurrencyTests.swift
+     448 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCheckpointController.swift
+     443 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointStore.swift
+     442 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCoreTests.swift
+     429 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupATests.swift
+     427 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift
+     414 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionProbes.swift
+     410 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionRestoration.swift
+     409 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupBTests.swift
+     408 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointCatalog.swift
+     406 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionEventHandler.swift
+     401 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift
+     396 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointCoordinator.swift
+     387 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1ExtraTests.swift
+     365 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupCTests.swift
+     336 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupCTests.swift
+     316 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionInputGate.swift
+     315 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpoint.swift
+     280 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCloseAndDetachTests.swift
+     271 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupATests.swift
+     250 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionReplayIsolationTests.swift
+     241 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionLifecycle.swift
+     217 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionThroughputTests.swift
+     209 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalColdRestoreAuthorizationTests.swift
+     197 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointRemoval.swift
+     190 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/DirectoryTracker.swift
+     185 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TitleResolver.swift
+     178 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift
+     174 Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeTerminalPTYTransport.swift
+     169 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointTypes.swift
+     168 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionViewportAndSearchTests.swift
+     156 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionConcurrencyTests.swift
+     141 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift
+     132 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift
+     130 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionFeedback.swift
+     108 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBarrierBudgetTests.swift
+      91 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionPlugin.swift
+      84 Packages/SSHMonKit/Package.swift
+      66 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionStreamReader.swift
+=== Forbidden path check ===
+ZERO_FORBIDDEN_PATHS
+=== try? / sleep / LiveFilteredScreenReader check in modified/new Swift ===
+ZERO_FORBIDDEN_PATTERNS
