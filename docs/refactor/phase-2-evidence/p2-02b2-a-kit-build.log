@@ -1,0 +1,97 @@
+# P2-02b-2 Stage A — SSHMonKit Downstream Build (`p2-02b2-a-kit-build.log`)
+
+- **Worktree**: `/Users/y/data/ios/sshmon-wt/p2-02b2`
+- **Timestamp**: `2026-12-14 18:45:22` – `18:45:50`
+- **Command**:
+  ```sh
+  EXTERNAL_TOOLCHAINS_DIR=/private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0.fs7MLf \
+  swift build --disable-sandbox --package-path Packages/SSHMonKit --scratch-path .build/p2-02b2-a-kit
+  ```
+  *(Note: `EXTERNAL_TOOLCHAINS_DIR` points to Xcode 27's mounted `MetalToolchain`, matching `scripts/test-all.sh:138-142` so `SwiftTerm`'s `Shaders.metal` compiles under standalone SwiftPM.)*
+- **Exit Code**: `0`
+- **Result Summary**: **PASS — Build complete! (19.02s)** across `SwiftTerm`, `SSHMonShared`, `SSHMonPersistence`, `SSHMonCore`, `SSHMonSSHMac`, and `TerminalSessionBench` (Swift 6 strict concurrency; 0 errors; 0 warnings in `SwiftTerm` or `SSHMonCore`; only 2 pre-existing `kSecUseAuthenticationUIFail` deprecation warnings in untouched `CredentialsStore.swift`).
+
+## Verbatim Output
+
+```text
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 416]
+[Planning deferred tasks]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b2/.build/p2-02b2-a-kit/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[7 / 71] SwiftTerm_SwiftTerm
+[11 / 71]
+[16 / 78]
+[24 / 78] SSHMonShared
+[35 / 120]
+[40 / 120]
+[53 / 203]
+[57 / 203]
+[65 / 203]
+[71 / 203]
+[74 / 203]
+[82 / 203]
+[88 / 203]
+[91 / 203]
+[93 / 203]
+[100 / 203]
+[101 / 203]
+[104 / 203]
+[106 / 203]
+[117 / 203] SSHMonShared
+[124 / 204]
+[128 / 204]
+[131 / 204]
+[134 / 218]
+[135 / 218]
+[139 / 218]
+[142 / 218]
+[145 / 218] SSHMonPersistence
+[155 / 218] SSHMonPersistence
+[156 / 218] SSHMonPersistence
+[162 / 218] SSHMonPersistence
+[163 / 218] SSHMonPersistence
+[167 / 218] SSHMonPersistence
+[171 / 218]
+[185 / 218] SwiftTerm
+[192 / 219] SwiftTerm
+[192 / 219] SSHMonCore
+[200 / 269]
+[207 / 269]
+[213 / 269]
+[216 / 269]
+[218 / 269]
+[220 / 269]
+[223 / 269]
+[227 / 269]
+[228 / 269] SwiftTerm
+[229 / 269]
+[244 / 269] SSHMonCore
+[254 / 271] TerminalSessionBench-product
+[263 / 286] SSHMonSSHMac
+[265 / 286] TerminalSessionBench-product
+[267 / 286] SSHMonSSHMac
+[271 / 286] SSHMonSSHMac
+[277 / 286] SSHMonSSHMac
+/Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[277 / 286] SSHMonCore
+[280 / 286] SSHMonCore
+[284 / 286] TerminalSessionBench-product
+Build complete! (19.02秒)
+```

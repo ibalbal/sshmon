@@ -1,0 +1,74 @@
+# P2-02b-2 Stage A — Filtered Key Encoding Tests (`p2-02b2-a-keyboard.log`)
+
+- **Worktree**: `/Users/y/data/ios/sshmon-wt/p2-02b2`
+- **Timestamp**: `2026-12-14 18:42:21`
+- **Command**:
+  ```sh
+  EXTERNAL_TOOLCHAINS_DIR=/private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0.fs7MLf \
+  swift test --disable-sandbox --package-path Packages/SwiftTerm --scratch-path .build/p2-02b2-a-swiftterm --filter TerminalKeyEncoding
+  ```
+  *(Note: `EXTERNAL_TOOLCHAINS_DIR` points to Xcode 27's mounted `MetalToolchain`, matching `scripts/test-all.sh:138-142` so `Shaders.metal` compiles under standalone SwiftPM.)*
+- **Exit Code**: `0`
+- **Result Summary**: **PASS — 20 tests executed, 0 failures (0 unexpected)** in `0.043 (0.046)` seconds
+  - `TerminalKeyEncodingKittyTests`: 8 tests, 0 failures (`0.029s`)
+  - `TerminalKeyEncodingTests`: 12 tests, 0 failures (`0.014s`)
+
+## Verbatim Output
+
+```text
+Building for debugging...
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b2/.build/p2-02b2-a-swiftterm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (0.24秒)
+Test Suite 'Selected tests' started at 2026-12-14 18:42:21.691.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-14 18:42:21.692.
+Test Suite 'TerminalKeyEncodingKittyTests' started at 2026-12-14 18:42:21.692.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyComposingIMECommittedAndEmptyGuards]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyComposingIMECommittedAndEmptyGuards]' passed (0.005 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyDisambiguateAndReportAllKeysSpecials]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyDisambiguateAndReportAllKeysSpecials]' passed (0.003 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyEventTypesPressRepeatRelease]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyEventTypesPressRepeatRelease]' passed (0.005 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyModifiersSuperHyperMetaAndLocks]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyModifiersSuperHyperMetaAndLocks]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyPureModifiersLockMediaAndKeypadCodes]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyPureModifiersLockMediaAndKeypadCodes]' passed (0.005 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyReportAlternatesAndD12]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyReportAlternatesAndD12]' passed (0.003 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyReportTextAndAllFiveFlags]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyReportTextAndAllFiveFlags]' passed (0.004 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyStackOperationsAndAltScreenIsolation]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingKittyTests testKittyStackOperationsAndAltScreenIsolation]' passed (0.001 seconds).
+Test Suite 'TerminalKeyEncodingKittyTests' passed at 2026-12-14 18:42:21.722.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.029 (0.030) seconds
+Test Suite 'TerminalKeyEncodingTests' started at 2026-12-14 18:42:21.722.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testDynamicModeSwitchingOnSingleTerminal]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testDynamicModeSwitchingOnSingleTerminal]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyAltSuperHyperMetaAndLockModifiers]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyAltSuperHyperMetaAndLockModifiers]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyControlTableCtrlShiftAndUnmapped]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyControlTableCtrlShiftAndUnmapped]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyCursorKeysNormalApplicationAndModifiers]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyCursorKeysNormalApplicationAndModifiers]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyEnterTabEscapeBackspace]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyEnterTabEscapeBackspace]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyFunctionKeysF1ToF35]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyFunctionKeysF1ToF35]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyKeypadNormalApplicationNavAndLockMedia]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyKeypadNormalApplicationNavAndLockMedia]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyNavigationAndEditingKeys]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyNavigationAndEditingKeys]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyPlainTextShiftedAndMultiScalarUTF8]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyPlainTextShiftedAndMultiScalarUTF8]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyRepeatReleaseComposingIMEAndNoOps]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testLegacyRepeatReleaseComposingIMEAndNoOps]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testModifyOtherKeysLevels1And2AndPrecedence]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testModifyOtherKeysLevels1And2AndPrecedence]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testPublicAPIConformancesAndDefaults]' started.
+Test Case '-[SwiftTermTests.TerminalKeyEncodingTests testPublicAPIConformancesAndDefaults]' passed (0.000 seconds).
+Test Suite 'TerminalKeyEncodingTests' passed at 2026-12-14 18:42:21.737.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.014 (0.015) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-14 18:42:21.737.
+	 Executed 20 tests, with 0 failures (0 unexpected) in 0.043 (0.045) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:42:21.737.
+	 Executed 20 tests, with 0 failures (0 unexpected) in 0.043 (0.046) seconds
+```
