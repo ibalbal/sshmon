@@ -66,6 +66,9 @@ final class TerminalSessionReplayIsolationTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: spy,
             appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 80, rows: 24),
             platformCallbacks: callbacks.callbacks,
@@ -145,7 +148,7 @@ final class TerminalSessionReplayIsolationTests: XCTestCase {
         await advanceAndSettle(scheduler: scheduler, session: session, by: .milliseconds(350))
 
         let replies: [(String, String)] = await fake.calls.compactMap {
-            guard case .writeImmediately(let data, let sid) = $0 else { return nil }
+            guard case .writeImmediately(let data, let sid, _) = $0 else { return nil }
             return (String(decoding: data, as: UTF8.self), sid)
         }
         XCTAssertEqual(replies.count, 2)
@@ -178,6 +181,9 @@ final class TerminalSessionReplayIsolationTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: fake,
             appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 80, rows: 24),
             platformCallbacks: callbacks.callbacks,
@@ -207,6 +213,9 @@ final class TerminalSessionReplayIsolationTests: XCTestCase {
             let s = TerminalSessionCore(
                 transport: f,
                 appearance: makeIsolatedAppearance(),
+                checkpoints: makeIsolatedCheckpointStore().store,
+                checkpointing: nil,
+                hostingResolver: TestHostingResolver(.localDaemon),
                 opening: .new,
                 initialSize: TerminalSize(cols: 80, rows: 24),
                 platformCallbacks: callbacks.callbacks,

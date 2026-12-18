@@ -35,7 +35,7 @@ type PlannerConfig struct {
 	ResolveIP    func(ctx context.Context, host string) ([]net.IP, error) // optional; default uses net.ParseIP only
 }
 
-// RoutePlanner computes ordered RoutePlans for connection Targets.
+// RoutePlanner computes ordered RoutePlans for ConnectionTargets.
 // All LAN classification, BypassTUN precedence, monitor offloading, and
 // OpenSSH fallback decisions live here.
 type RoutePlanner struct {
@@ -50,13 +50,20 @@ func NewPlanner(cfg PlannerConfig) *RoutePlanner {
 }
 
 // Plan delegates to PlanFor(ctx, t, StreamKindPTY) per P1-00 §8 Q1.
-func (p *RoutePlanner) Plan(ctx context.Context, t Target) (RoutePlan, error) {
+func (p *RoutePlanner) Plan(ctx context.Context, t ConnectionTarget) (RoutePlan, error) {
 	return p.PlanFor(ctx, t, StreamKindPTY)
 }
 
-// PlanFor resolves Target into an ordered list of validated RouteStep candidates
+// PlanFor resolves ConnectionTarget into an ordered list of validated RouteStep candidates
 // tailored to the stream kind and any native Mesh service the peer advertises.
-func (p *RoutePlanner) PlanFor(ctx context.Context, t Target, kind StreamKind) (RoutePlan, error) {
+func (p *RoutePlanner) PlanFor(ctx context.Context, t ConnectionTarget, kind StreamKind) (RoutePlan, error) {
+	// A HOST_SSH route probe must not even contact an SSH agent.
+	probe := t.PeerService == proto.PeerServiceHostSSH && t.Engine.Automatic() &&
+		(kind == StreamKindMonitor || kind == StreamKindSFTP)
+	return p.planFor(ctx, t, kind, &fido2Probe{offline: probe})
+}
+
+func (p *RoutePlanner) planFor(ctx context.Context, t ConnectionTarget, kind StreamKind, fido2 *fido2Probe) (RoutePlan, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -78,7 +85,7 @@ func (p *RoutePlanner) PlanFor(ctx context.Context, t Target, kind StreamKind) (
 		return RoutePlan{}, opensshUnsupported([]EngineReason{EngineReasonPlatformUnsupported})
 	}
 
-	options, jumpAliases, err := p.resolveEngines(ctx, &resolved, p.cfg.SSHConfig)
+	options, jumpAliases, err := p.resolveEngines(ctx, &resolved, p.cfg.SSHConfig, fido2)
 	if err != nil {
 		return RoutePlan{}, err
 	}
@@ -99,13 +106,13 @@ func (p *RoutePlanner) PlanFor(ctx context.Context, t Target, kind StreamKind) (
 	}
 	bypass := resolved.DialCommand == "" && ResolveBypassTUN(p.cfg.Caps, prefs, resolved.ServerID, resolved.BypassOverride)
 
-	plan, err := p.planNetworkRoutes(ctx, resolved, kind, selection.Engine, bypass, selection.Reasons)
+	plan, err := p.planNetworkRoutes(ctx, resolved, kind, selection.Engine, bypass, selection.Reasons, len(fido2.unresolved) != 0)
 	plan.jumpAliases = jumpAliases
 	plan.EngineReasons = selection.Reasons
 	return plan, err
 }
 
-func (p *RoutePlanner) resolveSSHProxy(ctx context.Context, target *Target, cfg SSHConfigResult, lookup SSHConfigResolver) ([]string, error) {
+func (p *RoutePlanner) resolveSSHProxy(ctx context.Context, target *ConnectionTarget, cfg SSHConfigResult, lookup SSHConfigResolver) ([]string, error) {
 	// Explicit Mesh and jump routes take precedence over ssh_config transport.
 	hasExplicitPath := target.PeerNodeID != "" || len(target.JumpChain) != 0
 	if proxy := effectiveProxy(cfg.ProxyCommand); proxy != "" {
@@ -123,7 +130,7 @@ func (p *RoutePlanner) resolveSSHProxy(ctx context.Context, target *Target, cfg 
 	return nil, nil
 }
 
-func (p *RoutePlanner) planNetworkRoutes(ctx context.Context, resolved Target, kind StreamKind, engine Engine, bypass bool, engineReasons []EngineReason) (RoutePlan, error) {
+func (p *RoutePlanner) planNetworkRoutes(ctx context.Context, resolved ConnectionTarget, kind StreamKind, engine Engine, bypass bool, engineReasons []EngineReason, fido2Undetermined bool) (RoutePlan, error) {
 	peerID, svc := resolved.PeerNodeID, resolved.PeerService
 
 	// Snapshot Mesh peer state once for native service selection and route ordering.
@@ -135,7 +142,9 @@ func (p *RoutePlanner) planNetworkRoutes(ctx context.Context, resolved Target, k
 
 	// Native services for hostSSH targets follow P1-00 Q1/Q35.
 	var offloadReason string
-	if svc == proto.PeerServiceHostSSH && engine == proto.EngineSSHCore && resolved.Engine.automatic() && peerFound {
+	// An undetermined FIDO2 identity may still need OpenSSH, which never
+	// offloads: keep the request on local SSH rather than guess a peer.
+	if svc == proto.PeerServiceHostSSH && engine == proto.EngineSSHCore && resolved.Engine.automatic() && peerFound && !fido2Undetermined {
 		switch {
 		case kind == StreamKindMonitor && peerState.SupportsPeerMetrics:
 			offloadReason = "monitor offloaded from hostSSH to peer metrics (netd)"
@@ -154,7 +163,7 @@ func (p *RoutePlanner) planNetworkRoutes(ctx context.Context, resolved Target, k
 	return validatedPlan(resolved, candidates, formatPlanReason(baseReason, offloadReason, engineReasons))
 }
 
-func (p *RoutePlanner) buildCandidates(ctx context.Context, resolved Target, peerID string, svc PeerService, engine Engine, bypass bool, peerState PeerRouteState, peerFound bool) ([]RouteStep, string, error) {
+func (p *RoutePlanner) buildCandidates(ctx context.Context, resolved ConnectionTarget, peerID string, svc PeerService, engine Engine, bypass bool, peerState PeerRouteState, peerFound bool) ([]RouteStep, string, error) {
 	if len(resolved.JumpChain) > 0 {
 		via := make([]string, len(resolved.JumpChain))
 		for i, hop := range resolved.JumpChain {
@@ -226,7 +235,7 @@ func (p *RoutePlanner) buildCandidates(ctx context.Context, resolved Target, pee
 	return []RouteStep{{Kind: routeKind, Engine: engine, BypassTUN: bypass}}, reason, nil
 }
 
-func validatedPlan(resolved Target, candidates []RouteStep, reason string) (RoutePlan, error) {
+func validatedPlan(resolved ConnectionTarget, candidates []RouteStep, reason string) (RoutePlan, error) {
 	for i, step := range candidates {
 		if err := step.Validate(); err != nil {
 			return RoutePlan{}, fmt.Errorf("%w: candidate %d invalid: %v", ErrInvalidTarget, i, err)
@@ -236,7 +245,7 @@ func validatedPlan(resolved Target, candidates []RouteStep, reason string) (Rout
 }
 
 // ResolveBypassTUN computes the effective TUN bypass flag using the frozen
-// precedence: PlatformCaps.BypassTUN -> Target.BypassOverride ->
+// precedence: PlatformCaps.BypassTUN -> ConnectionTarget.BypassOverride ->
 // Preferences.PerHost[serverID] -> Preferences.BypassTUN.
 func ResolveBypassTUN(caps PlatformCaps, prefs Preferences, serverID string, override BypassOverride) bool {
 	if !caps.BypassTUN {

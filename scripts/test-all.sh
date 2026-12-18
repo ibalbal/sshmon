@@ -23,6 +23,9 @@ SSHMON_ROOT="$ROOT"
 source "$ROOT/scripts/lib/dual-track.sh"
 # shellcheck source=lib/test-all-runner.sh
 source "$ROOT/scripts/lib/test-all-runner.sh"
+# shellcheck source=lib/go-toolchain.sh
+source "$ROOT/scripts/lib/go-toolchain.sh"
+sshmon_use_go_toolchain "$ROOT" || exit 1
 
 usage() {
   cat <<'EOF'
@@ -38,7 +41,7 @@ silently drift CI/verification runs.
   swift      swift-sshmonkit, swift-swiftterm
   app        netd-fixture, macos-app
   ios        ios-build
-  required-tests runs automatically after swift-sshmonkit or macos-app; macos-app pulls in netd-fixture.
+  required-tests runs automatically after go-test, swift-sshmonkit or macos-app; macos-app pulls in netd-fixture.
 
 The netd fixture is always built from the current source into the run directory and passed to the
 App tests. Setting TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR (or AIRTTY_NETD_KILL_FIXTURE_DIR) passes
@@ -89,7 +92,7 @@ XCODE_CONFIGURATION="Debug"
 go_env() {
   export GOPATH="$ROOT/.build/gopath"
   export GOMODCACHE="$GOPATH/pkg/mod" GOCACHE="$ROOT/.build/gocache"
-  export GOFLAGS="-mod=readonly" GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+  export GOFLAGS="-mod=readonly"
 }
 
 step_apple_standards() {
@@ -160,9 +163,45 @@ step_netd_fixture() {
   bash "$ROOT/scripts/build-netd-fixture.sh" "$FIXTURE_BUILT_DIR"
 }
 
+# MAS track: the in-process runtime test runs AirTTYMASRemoteProbe against the loopback SSH fixture
+# built with netd. The probe is opt-in inside the test, so the gate starts the fixture, passes its
+# readiness file and requires the probe's completion line; a run without it fails the step.
+MAS_PROBE_MARKER="received airtty-mas-remote. Exec exit 0"
+MAS_FIXTURE_PID=""
+
+start_mas_ssh_fixture() {
+  local dir="$RUN_DIR/mas-ssh-fixture" ready deadline
+  ready="$dir/ready.json"
+  mkdir -p "$dir"
+  "$TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR/connection-ssh" "$ready" >"$dir/fixture.log" 2>&1 &
+  MAS_FIXTURE_PID=$!
+  deadline=$(($(date +%s) + 30))
+  until [[ -s "$ready" ]]; do
+    if ! kill -0 "$MAS_FIXTURE_PID" 2>/dev/null || (($(date +%s) > deadline)); then
+      echo "error: MAS loopback SSH fixture did not become ready (log: $dir/fixture.log)" >&2
+      return 1
+    fi
+    sleep 0.2
+  done
+  export TEST_RUNNER_AIRTTY_MAS_SSH_FIXTURE="$ready"
+  export TEST_RUNNER_AIRTTY_MAS_SSH_FIXTURE_PASSWORD="loopback-fixture-password"
+  echo "MAS loopback SSH fixture ready: $ready"
+}
+
+stop_mas_ssh_fixture() {
+  [[ -n "$MAS_FIXTURE_PID" ]] || return 0
+  kill "$MAS_FIXTURE_PID" 2>/dev/null || true
+  wait "$MAS_FIXTURE_PID" 2>/dev/null || true
+  MAS_FIXTURE_PID=""
+}
+
 step_macos_app() {
-  local bundle="$RUN_DIR/macos-app.xcresult" rc=0 parse_rc=0
+  local bundle="$RUN_DIR/macos-app.xcresult" rc=0 parse_rc=0 probe_rc=0
+  local xcode_log="$RUN_DIR/macos-app.xcodebuild.log"
   echo "netd fixture passed to the App tests: $TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR"
+  if [[ "$SSHMON_TRACK" == "mas" ]]; then
+    start_mas_ssh_fixture || { stop_mas_ssh_fixture; return 1; }
+  fi
   python3 scripts/sync-signing-config.py
   export CLANG_MODULE_CACHE_PATH="$ROOT/.build/xcode-module-cache"
   export SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/xcode-module-cache"
@@ -183,9 +222,15 @@ step_macos_app() {
     "SSHMON_MAS_BUILD=$SSHMON_MAS_BUILD" \
     "SSHMON_SKIP_PREACTION_SYNC=1" \
     "CLANG_MODULE_CACHE_PATH=$CLANG_MODULE_CACHE_PATH" \
-    test || rc=$?
+    test 2>&1 | tee "$xcode_log" || rc=$?
+  stop_mas_ssh_fixture
   "${TA_REPORT[@]}" xcresult "$bundle" "$RUN_DIR/results/macos-app.tsv" macos-app || parse_rc=$?
-  ta_combine_rc "$rc" "$parse_rc"
+  if [[ "$SSHMON_TRACK" == "mas" ]] && ! grep -qF "$MAS_PROBE_MARKER" "$xcode_log"; then
+    echo "error: AirTTYMASRemoteProbe did not complete against the loopback SSH fixture (missing: $MAS_PROBE_MARKER)" >&2
+    probe_rc=1
+  fi
+  ta_combine_rc "$rc" "$parse_rc" || return $?
+  return "$probe_rc"
 }
 
 step_ios_build() {
@@ -224,7 +269,7 @@ else
     esac
   done
   if ta_is_selected macos-app; then ta_select netd-fixture; fi
-  if ta_is_selected macos-app || ta_is_selected swift-sshmonkit; then ta_select required-tests; fi
+  if ta_is_selected go-test || ta_is_selected macos-app || ta_is_selected swift-sshmonkit; then ta_select required-tests; fi
 fi
 selected_count=0
 for flag in "${TA_SELECTED[@]}"; do selected_count=$((selected_count + flag)); done

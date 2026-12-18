@@ -124,7 +124,7 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
                 _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1")
                 try await puller.expect(.daemonRestarting, "restarting")
 
-                await attachment.write(Data("queued-cmd".utf8))
+                await attachment.write(Data("queued-cmd".utf8), token: attachment.testToken(1))
                 try await puller.expect(.input(.queued(totalBytes: 10)), "queued")
 
                 let sse1 = try await server.request(scriptEvents, index: 0, timeout: .seconds(5))
@@ -313,9 +313,9 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
             let pty = try await server.request("GET /v1/conn/stream/pty?ticket=tew", timeout: .seconds(5))
 
             // Exclusive observer: normal write and writeImmediately both rejected locally, never sent on wire!
-            await attachment.write(Data("blocked".utf8))
+            await attachment.write(Data("blocked".utf8), token: attachment.testToken(1))
             guard case .controlDenied = try await puller.next("local denied 1") else { return XCTFail("expected controlDenied") }
-            let immediateSent = try await attachment.writeImmediately(Data("nope".utf8), forSessionID: "s-ew")
+            let immediateSent = try await attachment.writeImmediately(Data("nope".utf8), forSessionID: "s-ew", token: attachment.testToken(1))
             XCTAssertFalse(immediateSent)
             guard case .controlDenied = try await puller.next("local denied 2") else { return XCTFail("expected controlDenied") }
 
@@ -323,8 +323,8 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
             try await pty.write(try AttachmentWireFixture.presenceFrame(yourRole: "observer", writeMode: "shared", controllerDeviceName: "MacHost"))
             try await puller.expect(.controlChanged(.init(role: .observer, writeMode: "shared", controllerDeviceName: "MacHost")), "shared mode")
 
-            await attachment.write(Data("ok".utf8))
-            let sentShared = try await attachment.writeImmediately(Data("!".utf8), forSessionID: "s-ew")
+            await attachment.write(Data("ok".utf8), token: attachment.testToken(1))
+            let sentShared = try await attachment.writeImmediately(Data("!".utf8), forSessionID: "s-ew", token: attachment.testToken(1))
             XCTAssertTrue(sentShared)
 
             let (ft1, p1) = try await pty.readFrame(timeout: .seconds(5))
@@ -388,7 +388,7 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
             try await l2HasDaemonRestarting.wait("L2 has 14 outputs + daemonRestarting", timeout: .seconds(5))
 
             // Queue "old-" while in outage: `.input(.queued(4))` fills slot 16/16 without blocking inputForwarder.
-            await attachment.write(Data("old-".utf8))
+            await attachment.write(Data("old-".utf8), token: attachment.testToken(1))
             try await l2FullWithQueued.wait("L2 full (16/16) including queued notice", timeout: .seconds(5))
 
             // Trigger reconnect: attach() replaces handle with pty2 and parks on enqueue(.attached(info2)) while L2 is full!
@@ -399,13 +399,13 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
             try await l2ParkedOnAttach2.wait("attach 2 parked on full L2 before release", timeout: .seconds(5))
 
             // Deterministically prove concurrent write("new") ACTUALLY ENTERED the handoff barrier BEFORE draining L2!
-            let concurrentWrite = Task { await attachment.write(Data("new".utf8)) }
+            let concurrentWrite = Task { await attachment.write(Data("new".utf8), token: attachment.testToken(1)) }
             defer { concurrentWrite.cancel() }
             try await enteredHandoffBarrier.wait("concurrent write entered handoff barrier", timeout: .seconds(5))
             try await withAirTTYTestDeadline("concurrent write staged", unblock: { concurrentWrite.cancel(); pty2.close() }) {
                 await concurrentWrite.value
             }
-            let immWhileUnreleased = try await attachment.writeImmediately(Data("no".utf8), forSessionID: "s-f2")
+            let immWhileUnreleased = try await attachment.writeImmediately(Data("no".utf8), forSessionID: "s-f2", token: attachment.testToken(1))
             XCTAssertFalse(immWhileUnreleased, "writeImmediately must return false while unreleased")
             XCTAssertEqual(wireWrites.value, 0, "Zero bytes may hit wire before .attached & .controlChanged are consumed")
 

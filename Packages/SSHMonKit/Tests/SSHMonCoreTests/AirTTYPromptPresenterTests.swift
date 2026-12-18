@@ -97,7 +97,7 @@ final class AirTTYPromptPresenterTests: XCTestCase {
 
         await store.disconnected()
         let disconnected = await store.current
-        XCTAssertEqual(disconnected.prompts.count, 2)
+        XCTAssertTrue(disconnected.prompts.isEmpty)
         presenter.update(disconnected)
         XCTAssertNil(presenter.presentation.current)
         XCTAssertEqual(presenter.presentation.needsAttentionCount, 0)
@@ -127,7 +127,32 @@ final class AirTTYPromptPresenterTests: XCTestCase {
         XCTAssertEqual(presenter.presentation.needsAttentionCount, 2)
     }
 
-    func testPasswordConfirmationRequiresConnectedForThePromptSessionAndEpoch() throws {
+    func testPasswordConfirmationSeparatesTargetAndHop() throws {
+        let jump = SSHJumpChannel(name: "jump", host: "jump", username: "ops")
+        var server = ServerDefinition(host: "target", username: "ops", usesSSHConfig: false)
+        server.jumpChannelID = jump.id
+        let registry = AirTTYCredentialBindingRegistry()
+        registry.syncSnapshot(servers: [server], jumps: [jump])
+        let target = try server.sshConfiguration(jumpChain: [jump]).connectionTarget { _ in .init() }
+        let request = AirTTYPromptRequest(context: .init(source: .foreground), target: target,
+                                          snapshot: registry.snapshot(for: target))
+        for index in [nil, 0, 1] as [Int?] {
+            var challenge = prompt("password", host: "target", session: "terminal")
+            challenge.jumpHop = index
+            let state = ConnectionEventState(prompts: [challenge.id: challenge], link: .up(epoch: "one"),
+                                             promptRequests: [challenge.sessionID: request])
+            var presenter = AirTTYPromptPresenter()
+            presenter.update(state)
+            let item = try XCTUnwrap(presenter.presentation.current)
+            XCTAssertEqual(AirTTYPromptPresenter.passwordConfirmation(for: item, in: state,
+                outcome: .init(index: 1, promptID: challenge.id, passwordAccepted: true)), index == nil ? .confirmed : .discard)
+            XCTAssertEqual(AirTTYPromptPresenter.passwordConfirmation(for: item, in: state,
+                outcome: .init(index: 0, promptID: challenge.id, passwordAccepted: true)),
+                index == 0 ? .confirmed : .discard)
+        }
+    }
+
+    func testConnectedAloneNeverConfirmsPasswordAndEpochChangeDiscards() throws {
         let password = prompt("password", host: "prod-1", session: "terminal")
         var presenter = AirTTYPromptPresenter()
         var state = ConnectionEventState(
@@ -146,7 +171,7 @@ final class AirTTYPromptPresenterTests: XCTestCase {
         XCTAssertEqual(AirTTYPromptPresenter.passwordConfirmation(for: item, in: state), .discard)
 
         state.sessions[password.sessionID] = .init(state: .connected)
-        XCTAssertEqual(AirTTYPromptPresenter.passwordConfirmation(for: item, in: state), .confirmed)
+        XCTAssertEqual(AirTTYPromptPresenter.passwordConfirmation(for: item, in: state), .waiting)
 
         state.link = .up(epoch: "second")
         XCTAssertEqual(AirTTYPromptPresenter.passwordConfirmation(for: item, in: state), .discard)
@@ -179,8 +204,11 @@ final class AirTTYPromptPresenterTests: XCTestCase {
         XCTAssertNil(presenter.presentation.current)
         XCTAssertEqual(presenter.presentation.needsAttentionCount, 0)
 
-        // Same-epoch link-up reconnect with retained store prompts must NOT re-auto-present.
+        // Reconnect alone does not restore prompts. Only a directed redelivery can do that.
         await store.updateLink(.up(epoch: "e1"))
+        applyUpdate(await store.current)
+        XCTAssertTrue(presenter.presentation.waiting.isEmpty)
+        await store.apply(.prompt(p1))
         applyUpdate(await store.current)
         XCTAssertNil(presenter.presentation.current)
         XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [p1])

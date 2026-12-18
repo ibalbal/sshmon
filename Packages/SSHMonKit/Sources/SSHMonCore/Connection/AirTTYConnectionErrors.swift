@@ -21,6 +21,7 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
     case outputLimitExceeded
     case scriptTooLarge
     case sessionNotFound
+    case sessionTerminated
     case trustReadOnly
     case invalidRequest
     case `internal`
@@ -52,6 +53,7 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
              .scriptTooLarge,
              .outputLimitExceeded,
              .sessionNotFound,
+             .sessionTerminated,
              .cancelled,
              .trustReadOnly,
              .upgradeRequired,
@@ -78,6 +80,12 @@ public enum AirTTYConnectionErrorStage: String, Codable, CaseIterable, Hashable,
     case auth
     case channel
     case peer
+}
+
+public enum AirTTYAuthRequiredReason: String, Codable, CaseIterable, Hashable, Sendable {
+    case credentialsRequired
+    case configChanged
+    case transportUnavailable
 }
 
 public enum AirTTYDenyReason: String, Codable, CaseIterable, Hashable, Sendable {
@@ -132,9 +140,13 @@ public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendabl
         code == .invalidRequest ? wireReason : nil
     }
     private var wireReason: String?
+    /// Why an `authRequired` failed (`nil` for other codes or an unknown reason — never guessed from `message`).
+    public var authRequiredReason: AirTTYAuthRequiredReason? {
+        code == .authRequired ? wireReason.flatMap(AirTTYAuthRequiredReason.init(rawValue:)) : nil
+    }
     public var reason: AirTTYDenyReason? {
         get {
-            guard code != .invalidRequest, let wireReason else { return nil }
+            guard code != .invalidRequest, code != .authRequired, let wireReason else { return nil }
             return AirTTYDenyReason(rawValue: wireReason) ?? .notPermitted
         }
         set { wireReason = newValue?.rawValue }
@@ -177,6 +189,25 @@ public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendabl
         wireReason = reason?.rawValue
         self.upgrade = upgrade
         detailPayload = engineReasons.isEmpty ? detail.map(Detail.denial) : .engine(engineReasons)
+    }
+
+    public static func authRequired(_ reason: AirTTYAuthRequiredReason, message: String) -> AirTTYConnError {
+        var error = AirTTYConnError(code: .authRequired, message: message, retryable: false, stage: .auth)
+        error.wireReason = reason.rawValue
+        return error
+    }
+
+    public static func credentialsNotAllowed(
+        message: String = "credentials are not allowed for this request"
+    ) -> AirTTYConnError {
+        var error = AirTTYConnError(
+            code: .invalidRequest,
+            message: message,
+            retryable: false,
+            stage: .channel
+        )
+        error.wireReason = "credentialsNotAllowed"
+        return error
     }
 
     public init(from decoder: Decoder) throws {

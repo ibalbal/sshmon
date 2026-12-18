@@ -137,6 +137,8 @@ func collectorLines(ctx context.Context, proc remoteProcess, script string) (<-c
 	}
 }
 
+var errMonitorControl = errors.New("invalid or reserved monitor collector line")
+
 var errMonitorLineLimit = conn.APIError{
 	Code: conn.ErrCodeOutputLimitExceeded, Message: "stream line exceeded maximum size", Stage: conn.StageChannel,
 }
@@ -150,8 +152,10 @@ func scanMonitorSamples(r io.Reader, emit func(string) error) error {
 		var sample struct {
 			Kind monitorSampleKind `json:"kind"`
 		}
-		if json.Unmarshal([]byte(payload), &sample) == nil && sample.Kind.reserved {
-			return errors.New("monitor collector emitted a reserved error line")
+		if json.Unmarshal([]byte(payload), &sample) != nil || sample.Kind.reserved {
+			// Route and error lines are netd's own: a remote
+			// collector or a peer can never inject them.
+			return errMonitorControl
 		}
 		return emit(line)
 	})
@@ -161,7 +165,8 @@ type monitorSampleKind struct{ reserved bool }
 
 func (k *monitorSampleKind) UnmarshalJSON(raw []byte) error {
 	var value string
-	if json.Unmarshal(raw, &value) == nil && value == conn.MonitorKindError {
+	if json.Unmarshal(raw, &value) == nil &&
+		(value == conn.MonitorKindError || value == conn.MonitorKindRoute) {
 		// Preserve the match even when the collector sends duplicate keys.
 		k.reserved = true
 	}

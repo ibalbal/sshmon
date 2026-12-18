@@ -39,17 +39,57 @@ final class AirTTYPortForwardStore {
         ephemeral.removeValue(forKey: serverID)
     }
 
+    func hasPendingOperation(for serverID: UUID) -> Bool { operations[serverID] != nil }
+
+    /// Serialize revocation with listener updates, including any already queued sync.
+    func disconnect(service: any ConnectionService, serverID: UUID, evict: Bool) -> Task<[AirTTYForwardStatus], Error> {
+        discardEphemeral(serverID: serverID)
+        return submit(for: serverID) {
+            if evict { try await service.evictIdle(serverID: serverID.uuidString) }
+            return try await service.syncForwards(
+                serverID: serverID.uuidString, target: nil, rules: [], interactive: true,
+                credentialSource: nil, mayAuthenticate: false, requestContext: .init(source: .background)
+            )
+        }
+    }
+
     func sync(
-        service: any ConnectionService, serverID: UUID, target: AirTTYTarget?,
-        rules: [SSHPortForwardRule], interactive: Bool, requestContext: AirTTYConnectionRequestContext
+        service: any ConnectionService, serverID: UUID, target: AirTTYConnectionTarget?,
+        rules: [SSHPortForwardRule], interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?, mayAuthenticate: Bool = true,
+        requestContext: AirTTYConnectionRequestContext
     ) -> Task<[AirTTYForwardStatus], Error> {
         let specs = rules.map(\.connectionSpec)
         return submit(for: serverID) {
             try await service.syncForwards(
-                serverID: serverID.uuidString, target: target, rules: specs,
-                sessionID: nil, interactive: interactive, requestContext: requestContext
+                serverID: serverID.uuidString, target: target, rules: specs, interactive: interactive,
+                credentialSource: credentialSource, mayAuthenticate: mayAuthenticate, requestContext: requestContext
             )
         }
+    }
+
+    /// Keep this in the same queue as successful edits. Enabled rules without a
+    /// target revoke admission while existing streams finish on the old route.
+    func failReplacement(
+        service: any ConnectionService, serverID: UUID, rules: [SSHPortForwardRule], planningError: Error
+    ) async {
+        let specs = rules.map(\.connectionSpec)
+        let task = submit(for: serverID) { [weak self] in
+            do {
+                _ = try await service.syncForwards(
+                    serverID: serverID.uuidString, target: nil, rules: specs, interactive: false,
+                    credentialSource: nil, mayAuthenticate: false, requestContext: .init(source: .background)
+                )
+            } catch let error as AirTTYConnError where error.code == .invalidRequest {
+                // netd reports the missing target after draining the route.
+            }
+            let message = SSHOutputSanitizer.clean(planningError.localizedDescription)
+            self?.statuses[serverID] = specs.map {
+                AirTTYForwardStatus(ruleID: $0.id, state: $0.enabled ? .error : .stopped, error: $0.enabled ? message : "")
+            }
+            throw planningError
+        }
+        _ = await task.result
     }
 
     func refresh(service: any ConnectionService, for serverID: UUID) async {
@@ -59,7 +99,7 @@ final class AirTTYPortForwardStore {
 
     private func submit(
         for serverID: UUID,
-        _ request: @escaping @Sendable () async throws -> [AirTTYForwardStatus]
+        _ request: @escaping @MainActor @Sendable () async throws -> [AirTTYForwardStatus]
     ) -> Task<[AirTTYForwardStatus], Error> {
         let previous = operations[serverID]?.task
         let id = UUID()

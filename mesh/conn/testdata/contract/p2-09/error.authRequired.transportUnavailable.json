@@ -1,0 +1,7 @@
+{
+  "code": "authRequired",
+  "stage": "auth",
+  "reason": "transportUnavailable",
+  "retryable": false,
+  "message": "the SSH transport is unavailable"
+}

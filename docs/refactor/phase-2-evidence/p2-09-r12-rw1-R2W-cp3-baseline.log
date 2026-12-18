@@ -1,0 +1,418 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 472]
+[Planning deferred tasks]
+[1 / 1]
+[3 / 46] SSHMonTestSupport
+[6 / 49]
+[14 / 52] SSHMonTestSupport-product
+[14 / 52] SSHMonShared
+[22 / 85]
+[25 / 85]
+[36 / 119]
+[37 / 119]
+[39 / 119] SSHMonTestSupportTests-product
+[39 / 119]
+[44 / 119]
+[47 / 119]
+[49 / 119]
+[51 / 119]
+[56 / 119]
+[59 / 119]
+[61 / 119]
+[62 / 119]
+[72 / 119]
+[74 / 119] SSHMonShared
+[85 / 127]
+[87 / 127]
+[89 / 127] SSHMonPersistence
+[92 / 129] SSHMonSharedTests-product
+[94 / 132] SSHMonSharedTests-product
+[94 / 132] SSHMonPersistence
+[100 / 142] SSHMonPersistence
+[111 / 142]
+[113 / 142]
+[114 / 142] SSHMonPersistenceTests-product
+[122 / 152] SSHMonCore
+[133 / 155] SSHMonTestSupportTests-product
+[135 / 156] SSHMonCore
+[138 / 167] SSHMonCore
+[139 / 167] SSHMonCore
+[142 / 167] SSHMonCore
+[144 / 167] SSHMonCore
+[145 / 167] SSHMonCore
+[146 / 167] SSHMonCore
+[147 / 167] SSHMonCore
+[147 / 167]
+[153 / 170] SSHMonPersistenceTests-product
+[153 / 170] SSHMonCore
+[158 / 173] SSHMonCore
+[159 / 176] SSHMonSSHMac
+[164 / 189] SSHMonSSHMac
+[165 / 189] SSHMonSSHMac
+[169 / 189] SSHMonSSHMac
+[171 / 190] SSHMonSSHMac
+[172 / 190] SSHMonSSHMac
+[175 / 193] SSHMonSSHMac
+[175 / 193] SSHMonCore
+[175 / 193] SSHMonSSHMac
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:36:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 34 |             kSecReturnAttributes as String: true,
+ 35 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 36 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 37 |         ]
+ 38 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:70:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 68 |                 // of UI; actual desktop authorization remains an integration test.
+ 69 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 70 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 71 |             }
+ 72 |         }
+
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:106:52: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+104 |         query[kSecReturnAttributes as String] = true
+105 |         query[kSecMatchLimit as String] = kSecMatchLimitOne
+106 |         query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                    `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+107 |         var item: CFTypeRef?
+108 |         let status = SecItemCopyMatching(query as CFDictionary, &item)
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[175 / 193] SSHMonCore
+[175 / 193] SSHMonSSHMac
+[176 / 193] SSHMonCore
+[178 / 193] SSHMonCore
+[185 / 193] SSHMonSSHMacTests-product
+[185 / 193] SSHMonSSHMac-product
+[185 / 193] SSHMonSSHMacTests-product
+[197 / 206] SSHMonSSHMacTests-product
+[198 / 219] SSHMonCoreTests-product
+[200 / 219] SSHMonCoreTests-product
+[201 / 219] SSHMonCoreTests-product
+[201 / 219] SSHMonSSHMacTests-product
+[204 / 219] SSHMonCoreTests-product
+[207 / 219] SSHMonCoreTests-product
+[209 / 219] SSHMonCoreTests-product
+[211 / 219] SSHMonCoreTests-product
+[211 / 219] SSHMonSSHMacTests-product
+[217 / 223] SSHMonCoreTests-product
+[219 / 223] SSHMonCoreTests-product
+[219 / 223] SSHMonSSHMacTests-product
+[221 / 224] SSHMonSSHMacTests-product
+[221 / 224] SSHMonCoreTests-product
+[223 / 227] SSHMonCoreTests-product
+Build complete! (30.77秒)
+Test Suite 'Selected tests' started at 2026-12-16 08:14:53.291.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 08:14:53.292.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 08:14:53.292.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:14:53.292.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:14:53.386.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 08:14:53.388.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 08:14:53.388.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:14:53.388.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:14:53.488.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 08:14:53.489.
+Test Suite 'P209Rework1MacTests' started at 2026-12-16 08:14:53.489.
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testR1_MacExternalSignReconstructsBareAndCertRFC4252PayloadAndRejectsMismatchedKeyOrFingerprint]' started.
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testR1_MacExternalSignReconstructsBareAndCertRFC4252PayloadAndRejectsMismatchedKeyOrFingerprint]' passed (0.005 seconds).
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testR2_MacCredentialSourceRejectsMismatchedTargetIdentity]' started.
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testR2_MacCredentialSourceRejectsMismatchedTargetIdentity]' passed (0.001 seconds).
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testR3_S6_MacCredentialSourceConsumesManualOverridesOnlyOnce]' started.
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testR3_S6_MacCredentialSourceConsumesManualOverridesOnlyOnce]' passed (0.001 seconds).
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testR3_S6_SSHCoordinatorMonitorConsumesOneTimeOverrideWithoutRetainingWhileAlive]' started.
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testR3_S6_SSHCoordinatorMonitorConsumesOneTimeOverrideWithoutRetainingWhileAlive]' passed (0.004 seconds).
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testR9_MacTargetIdentityMetadataPopulatesInlinePublicKeyOnTargetAndHopsWithZeroSecretReads]' started.
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testR9_MacTargetIdentityMetadataPopulatesInlinePublicKeyOnTargetAndHopsWithZeroSecretReads]' passed (0.002 seconds).
+Test Suite 'P209Rework1MacTests' passed at 2026-12-16 08:14:53.504.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.013 (0.015) seconds
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-16 08:14:53.504.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.013 (0.015) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:14:53.504.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.013 (0.016) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:14:53.595.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 08:14:53.597.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 08:14:53.597.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:14:53.597.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:14:53.683.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 08:14:53.685.
+Test Suite 'ConnectionControlNegotiationTests' started at 2026-12-16 08:14:53.685.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testEpochReplacementNegotiatesAgainBeforePublishingNewSSE]' started.
+SSE epoch=before->after hello=2 degraded->unnegotiated->negotiating->compatible
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testEpochReplacementNegotiatesAgainBeforePublishingNewSSE]' passed (0.260 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testFirstSSEAndConcurrentJSONShareOneHelloAndVersionAllRequests]' started.
+ConnectionClient GET /v1/conn/hello airtty-protocol: 1.0 upgrade: -
+ConnectionClient GET /v1/conn/events airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/ticket airtty-protocol: 1.0 upgrade: -
+ConnectionClient GET /v1/conn/stream/sftp airtty-protocol: 1.0 upgrade: sshmon-bridge
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testFirstSSEAndConcurrentJSONShareOneHelloAndVersionAllRequests]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testInstanceChangeOnBusinessResponseRechecksCapabilitiesWithoutReplaying]' started.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testInstanceChangeOnBusinessResponseRechecksCapabilitiesWithoutReplaying]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testOldNetdWrongVersionMissingCapabilityAndOldAppStopBeforeSSEOrBusiness]' started.
+control target=localNetd missing=[] hello=1 SSE=0 plan=0
+control target=localNetd missing=[] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.shellGeneration"] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.replayUntil"] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.outputGeneration"] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.resumeIntent"] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.closeRequest"] hello=1 SSE=0 plan=0
+control target=localNetd missing=["conn.credentialSplit"] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.replayUntil", "pty.outputGeneration"] hello=1 SSE=0 plan=0
+control target=app missing=[] hello=1 SSE=0 plan=0
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testOldNetdWrongVersionMissingCapabilityAndOldAppStopBeforeSSEOrBusiness]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testPeerUpgradeFailurePreservesTargetAndDoesNotDisableLocalControl]' started.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testPeerUpgradeFailurePreservesTargetAndDoesNotDisableLocalControl]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testUnavailableHelloUsesExistingSSERecovery]' started.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testUnavailableHelloUsesExistingSSERecovery]' passed (0.001 seconds).
+Test Suite 'ConnectionControlNegotiationTests' passed at 2026-12-16 08:14:53.973.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.285 (0.288) seconds
+Test Suite 'ConnectionNetdIntegrationTests' started at 2026-12-16 08:14:53.973.
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' started.
+Real netd +2.0958e-05 seconds: building loopback SSH fixture
+Real netd +1.159722916 seconds: loopback SSH fixture built; building netd
+Real netd +3.539753666 seconds: netd built; starting loopback SSH fixture
+Real netd +4.08012375 seconds: loopback SSH fixture ready; starting netd
+Real netd +4.697059166 seconds: netd ready
+Real netd +4.697238583000001 seconds: trust.accept started
+Real netd +4.70138225 seconds: trust.accept completed; plan started
+Real netd +4.701965416 seconds: plan completed; openPTY started
+Real netd +4.709158583000001 seconds: openPTY completed; awaiting first frame
+Real netd +4.709579291000001 seconds: first PTY frame
+Real netd +4.709894458 seconds: starting pty.write, SSE phase=Optional(SSHMonCore.AirTTYSessionPhase.connected), route present=true
+Real netd +4.709974624999999 seconds: pty.write returned
+Real netd +4.7101812910000005 seconds: PTY reply
+Real netd +4.711356541 seconds: pty.close started
+Real netd +4.711573625 seconds: pty.close returned
+Real netd +4.711989208 seconds: closed SSE observed; openExec started
+Real netd +4.714723083000001 seconds: openExec completed
+Real netd +4.7149115 seconds: stdout finished; waitExit started
+Real netd +4.715010916 seconds: waitExit completed
+Real netd +4.715058208 seconds: invalid credentials openPTY started
+Real netd +4.7181595409999995 seconds: invalid credentials openPTY threw authFailed
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.751 seconds).
+Test Suite 'ConnectionNetdIntegrationTests' passed at 2026-12-16 08:14:58.725.
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.751 (4.752) seconds
+Test Suite 'P209Closure1CoreTests' started at 2026-12-16 08:14:58.725.
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testPoint3_QuickConnectCredentialSourcePreservesInlineIdentityAndAuthMethodAfterConsumption]' started.
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testPoint3_QuickConnectCredentialSourcePreservesInlineIdentityAndAuthMethodAfterConsumption]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR2_CredentialBindingRegistryWriteVerifiedPasswordGuardsAgainstEditDeleteABAAndJumpMutation]' started.
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR2_CredentialBindingRegistryWriteVerifiedPasswordGuardsAgainstEditDeleteABAAndJumpMutation]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelAfterHeadersReceivedClosesSessionAndThrowsCancellationError]' started.
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelAfterHeadersReceivedClosesSessionAndThrowsCancellationError]' passed (0.056 seconds).
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelMidBodyReadClosesSessionAndThrowsCancellationError]' started.
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelMidBodyReadClosesSessionAndThrowsCancellationError]' passed (0.059 seconds).
+Test Suite 'P209Closure1CoreTests' passed at 2026-12-16 08:14:58.842.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.117 (0.118) seconds
+Test Suite 'P209R2AuthorizationTests' started at 2026-12-16 08:14:58.843.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2ConcurrentChannelsResolveCredentialsOnce]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2ConcurrentChannelsResolveCredentialsOnce]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2EpochAccountAndColdStartInvalidateProofs]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2EpochAccountAndColdStartInvalidateProofs]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2FakeAndActorRetainNoCredentialsOrProofs]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2FakeAndActorRetainNoCredentialsOrProofs]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2HandleAndCredentialsCannotBeEncodedTogether]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2HandleAndCredentialsCannotBeEncodedTogether]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2HostSSHStillAllowsAuthorizedAuthentication]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2HostSSHStillAllowsAuthorizedAuthentication]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2IdenticalEndpointsWithDifferentServerIDsNeverShareGrant]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2IdenticalEndpointsWithDifferentServerIDsNeverShareGrant]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MissingGrantCapabilityFailsBeforeReadingSecrets]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MissingGrantCapabilityFailsBeforeReadingSecrets]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MonitorTaskRetainsNoSecretOverrides]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MonitorTaskRetainsNoSecretOverrides]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MonitorThenPTYUsesActivatedHandle]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MonitorThenPTYUsesActivatedHandle]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectConsumedSourceCanBorrowSFTP]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectConsumedSourceCanBorrowSFTP]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectSeparatesConsumedTargetAndSavedHop]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectSeparatesConsumedTargetAndSavedHop]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2RevokeCancelsPendingAndLateOperations]' started.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2RevokeCancelsPendingAndLateOperations]' passed (0.001 seconds).
+Test Suite 'P209R2AuthorizationTests' passed at 2026-12-16 08:14:58.866.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.022 (0.023) seconds
+Test Suite 'P209R2GrantLifecycleTests' started at 2026-12-16 08:14:58.866.
+Test Case '-[SSHMonCoreTests.P209R2GrantLifecycleTests testR2ConfigurationChangeRevokesOldHandleExplicitly]' started.
+Test Case '-[SSHMonCoreTests.P209R2GrantLifecycleTests testR2ConfigurationChangeRevokesOldHandleExplicitly]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2GrantLifecycleTests testR2PeerPlannedOfferIsVoidedNotActivated]' started.
+Test Case '-[SSHMonCoreTests.P209R2GrantLifecycleTests testR2PeerPlannedOfferIsVoidedNotActivated]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209R2GrantLifecycleTests testR2RejectedBorrowRevokesHandleAndReauthenticatesOnce]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionEventStore.swift:144: error: -[SSHMonCoreTests.P209R2GrantLifecycleTests testR2RejectedBorrowRevokesHandleAndReauthenticatesOnce] : failed: caught error: "CancellationError()"
+Test Case '-[SSHMonCoreTests.P209R2GrantLifecycleTests testR2RejectedBorrowRevokesHandleAndReauthenticatesOnce]' failed (0.646 seconds).
+Test Suite 'P209R2GrantLifecycleTests' failed at 2026-12-16 08:14:59.515.
+	 Executed 3 tests, with 1 failure (1 unexpected) in 0.649 (0.649) seconds
+Test Suite 'P209R2RegistryEndpointTests' started at 2026-12-16 08:14:59.515.
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testEditedAliasRetiresTheOldSnapshot]' started.
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testEditedAliasRetiresTheOldSnapshot]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testEmptyAndPaddedUsernamesMatchTheWireUsername]' started.
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testEmptyAndPaddedUsernamesMatchTheWireUsername]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testIdentityProfileUsernameFallbackIsCurrent]' started.
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testIdentityProfileUsernameFallbackIsCurrent]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testJumpHopUsernameFallbackIsCurrent]' started.
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testJumpHopUsernameFallbackIsCurrent]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testSSHConfigAliasServerWithDefaultPortIsCurrent]' started.
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testSSHConfigAliasServerWithDefaultPortIsCurrent]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testSSHConfigAliasServerWithExplicitPortIsCurrent]' started.
+Test Case '-[SSHMonCoreTests.P209R2RegistryEndpointTests testSSHConfigAliasServerWithExplicitPortIsCurrent]' passed (0.000 seconds).
+Test Suite 'P209R2RegistryEndpointTests' passed at 2026-12-16 08:14:59.517.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'P209R2TicketAndMetadataTests' started at 2026-12-16 08:14:59.517.
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2ExternalSignRebuildsAndVerifiesBoundCertificatePayload]' started.
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2ExternalSignRebuildsAndVerifiesBoundCertificatePayload]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2ForbiddenRoutesPerformZeroCredentialReadsEncodesAndWrites]' started.
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2ForbiddenRoutesPerformZeroCredentialReadsEncodesAndWrites]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2GoldenConfigVersionPresenceMatchesRequestMode]' started.
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2GoldenConfigVersionPresenceMatchesRequestMode]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2LegacyEncryptedRSAPEMRequiresPassphraseAndDecrypts]' started.
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2LegacyEncryptedRSAPEMRequiresPassphraseAndDecrypts]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2TargetAndHopMetadataRequireNoPEMRead]' started.
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2TargetAndHopMetadataRequireNoPEMRead]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2TicketAndUpgradeDoNotActivatePendingOffer]' started.
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2TicketAndUpgradeDoNotActivatePendingOffer]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2TicketCancellationBeforeHeadersAfterHeadersAndMidBody]' started.
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2TicketCancellationBeforeHeadersAfterHeadersAndMidBody]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2UpgradeFailureRevokesUnconsumedTicket]' started.
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2UpgradeFailureRevokesUnconsumedTicket]' passed (0.001 seconds).
+Test Suite 'P209R2TicketAndMetadataTests' passed at 2026-12-16 08:14:59.530.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.012 (0.013) seconds
+Test Suite 'P209Rework1CoreTests' started at 2026-12-16 08:14:59.530.
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR11_GoldenRegistryCoversEveryP209GoldenOnDisk]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1CoreTests.swift:697: error: -[SSHMonCoreTests.P209Rework1CoreTests testR11_GoldenRegistryCoversEveryP209GoldenOnDisk] : XCTAssertEqual failed: ("["p2-09/monitor.auth.json", "p2-09/deploy-key.response.authOutcome.json", "p2-09/ticket.sftp.routeProbe.request.json", "p2-09/test.response.authOutcome.json", "p2-09/exec.frame.auth.json", "p2-09/events.state.sftp.authOutcome.json", "p2-09/error.needsSSHAuthorization.json", "p2-09/error.authRequired.credentialsRequired.json", "p2-09/exec.frame.auth.void.json", "p2-09/ticket.authHandle.credentialRevision.missingHop.request.json", "p2-09/target.certificateFingerprint.json", "p2-09/forwards.sync.authHandle.request.json", "p2-09/error.policyDenied.authGrant.json", "p2-09/prompt.externalSign.cert.json", "p2-09/error.invalidRequest.credentialRevision.json", "p2-09/error.authCapacityExceeded.json", "p2-09/error.authRequired.transportRecovering.json", "p2-09/error.authRequired.transportUnavailable.json", "p2-09/auth.revoke.request.json", "p2-09/forwards.sync.response.authOutcome.json", "p2-09/pty.control.session.authOutcome.json", "p2-09/target.inlineIdentity.json", "p2-09/ticket.authOffer.credentialRevision.invalid.request.json", "p2-09/error.invalidRequest.credentialsNotAllowed.json", "p2-09/ticket.authHandle.request.json", "p2-09/ticket.authOffer.request.json", "p2-09/ticket.monitor.routeProbe.request.json", "p2-09/error.authRequired.configVersionChanged.json", "p2-09/hello.response.authOutcome.json", "p2-09/deploy-key.authHandle.request.json", "p2-09/test.authHandle.request.json", "p2-09/ticket.request.credentials.json", "p2-09/error.upgradeRequired.authGrant.json", "p2-09/target.credentialRevision.json"]") is not equal to ("["p2-09/ticket.authOffer.credentialRevision.invalid.request.json", "p2-09/prompt.externalSign.cert.json", "p2-09/error.invalidRequest.credentialRevision.json", "p2-09/ticket.monitor.routeProbe.request.json", "p2-09/error.authRequired.transportRecovering.json", "p2-09/exec.frame.auth.json", "p2-09/test.response.authOutcome.json", "p2-09/ticket.authOffer.request.json", "p2-09/deploy-key.authHandle.request.json", "p2-09/monitor.auth.json", "p2-09/auth.revoke.request.json", "p2-09/error.authRequired.credentialsRequired.json", "p2-09/events.state.sftp.authOutcome.json", "p2-09/error.upgradeRequired.authGrant.json", "p2-09/ticket.authHandle.request.json", "p2-09/target.certificateFingerprint.json", "p2-09/target.credentialRevision.json", "p2-09/error.invalidRequest.credentialsNotAllowed.json", "p2-09/hello.response.authOutcomeMissing.json", "p2-09/exec.frame.auth.void.json", "p2-09/error.authRequired.transportUnavailable.json", "p2-09/test.authHandle.request.json", "p2-09/error.authCapacityExceeded.json", "p2-09/forwards.sync.authHandle.request.json", "p2-09/pty.control.session.authOutcome.json", "p2-09/error.policyDenied.authGrant.json", "p2-09/hello.response.authOutcome.json", "p2-09/ticket.authHandle.credentialRevision.missingHop.request.json", "p2-09/error.needsSSHAuthorization.json", "p2-09/target.inlineIdentity.json", "p2-09/forwards.sync.response.authOutcome.json", "p2-09/ticket.request.credentials.json", "p2-09/ticket.sftp.routeProbe.request.json", "p2-09/deploy-key.response.authOutcome.json", "p2-09/error.authRequired.configVersionChanged.json"]")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1CoreTests.swift:698: error: -[SSHMonCoreTests.P209Rework1CoreTests testR11_GoldenRegistryCoversEveryP209GoldenOnDisk] : XCTAssertEqual failed: ("35") is not equal to ("34")
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR11_GoldenRegistryCoversEveryP209GoldenOnDisk]' failed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR1_ExternalSignPayloadBuildsExactRFC4252BytesForBareKeyAndCertificateAndRejectsMismatch]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR1_ExternalSignPayloadBuildsExactRFC4252BytesForBareKeyAndCertificateAndRejectsMismatch]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR1_ExternalSignPromptWireContractRejectsPromptTextAndRequiresSignRequest]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR1_ExternalSignPromptWireContractRejectsPromptTextAndRequiresSignRequest]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR2_S2_BoundCredentialSourceInvalidatesOnHostReaddressUsernameChangeJumpEditAndDelete]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR2_S2_BoundCredentialSourceInvalidatesOnHostReaddressUsernameChangeJumpEditAndDelete]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR3_S6_FakeConnectionServiceRetainsZeroDialCredentialsOnSuccessAndError]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR3_S6_FakeConnectionServiceRetainsZeroDialCredentialsOnSuccessAndError]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR3_S7_ConnectionClientClosesUnconsumedTicketOnUpgradeFailureAndCancel]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR3_S7_ConnectionClientClosesUnconsumedTicketOnUpgradeFailureAndCancel]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR5_S8_ForbiddenRoutesReadNoSourceAndSendNoAuthority]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR5_S8_ForbiddenRoutesReadNoSourceAndSendNoAuthority]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR7_B4_QuickConnectRetainsSavedJumpCredentialsAfterOneTimeTargetConsumed]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR7_B4_QuickConnectRetainsSavedJumpCredentialsAfterOneTimeTargetConsumed]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR9_InlineIdentityValidationRequiresNonCertPublicKeyMatchingKeyType]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR9_InlineIdentityValidationRequiresNonCertPublicKeyMatchingKeyType]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR9_OpenSSHPublicKeyExtractorParsesEncryptedOpenSSHV1HeaderAndCertificates]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR9_OpenSSHPublicKeyExtractorParsesEncryptedOpenSSHV1HeaderAndCertificates]' passed (0.000 seconds).
+Test Suite 'P209Rework1CoreTests' failed at 2026-12-16 08:14:59.550.
+	 Executed 10 tests, with 2 failures (0 unexpected) in 0.019 (0.020) seconds
+Test Suite 'P209Rework1K1RevisionTests' started at 2026-12-16 08:14:59.550.
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1GoldenTargetDecodesAndEncodesEveryEndpointRevision]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1GoldenTargetDecodesAndEncodesEveryEndpointRevision]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1GoResolvedProxyJumpHopsAreAcceptedAndNeverRewritten]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1GoResolvedProxyJumpHopsAreAcceptedAndNeverRewritten]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1ProofRequestGoldensCarryTheTargetRevision]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1ProofRequestGoldensCarryTheTargetRevision]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1ProofRequestsDeclareTheSnapshotRevisionsAndPlainRequestsDoNot]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1ProofRequestsDeclareTheSnapshotRevisionsAndPlainRequestsDoNot]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1RegistryRevisionsAreStableAndFollowTheChangeTable]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1RegistryRevisionsAreStableAndFollowTheChangeTable]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1ReverseGoldensAreViolationsOfTheSameCanonicalRule]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1ReverseGoldensAreViolationsOfTheSameCanonicalRule]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1TemporaryActionsEachGetTheirOwnRevisionStableAcrossBusinesses]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K1RevisionTests testK1TemporaryActionsEachGetTheirOwnRevisionStableAcrossBusinesses]' passed (0.000 seconds).
+Test Suite 'P209Rework1K1RevisionTests' passed at 2026-12-16 08:14:59.556.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'P209Rework1K24ProtocolTests' started at 2026-12-16 08:14:59.556.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK2RouteProbeApplicabilityAndConversion]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK2RouteProbeApplicabilityAndConversion]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4DispositionMatrix]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4DispositionMatrix]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4FakeNetdOutcomesAreTheGoldenShapes]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4FakeNetdOutcomesAreTheGoldenShapes]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4OutcomeStrictDecoding]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4OutcomeStrictDecoding]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4ReverseGoldensAreAllRejected]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4ReverseGoldensAreAllRejected]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK6FakeNetdErrorsAreTheGoldenShapes]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK6FakeNetdErrorsAreTheGoldenShapes]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK6RetryMatrix]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK6RetryMatrix]' passed (0.001 seconds).
+Test Suite 'P209Rework1K24ProtocolTests' passed at 2026-12-16 08:14:59.562.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.006 (0.006) seconds
+Test Suite 'P209Rework1K92SaveTransactionTests' started at 2026-12-16 08:14:59.562.
+Test Case '-[SSHMonCoreTests.P209Rework1K92SaveTransactionTests testK92_TransactionSavesOnceOnConfirmationAndDestroysOtherwise]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K92SaveTransactionTests testK92_TransactionSavesOnceOnConfirmationAndDestroysOtherwise]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K92SaveTransactionTests testK92_Window4_MaterialWriteBeforeConfirmationDiscards]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K92SaveTransactionTests testK92_Window4_MaterialWriteBeforeConfirmationDiscards]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K92SaveTransactionTests testK96_IdentityProfileAndJumpOwnersRetireEveryBoundRecord]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K92SaveTransactionTests testK96_IdentityProfileAndJumpOwnersRetireEveryBoundRecord]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K92SaveTransactionTests testK98_PromptCarriesTheIssuingOperationSnapshot]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K92SaveTransactionTests testK98_PromptCarriesTheIssuingOperationSnapshot]' passed (0.001 seconds).
+Test Suite 'P209Rework1K92SaveTransactionTests' passed at 2026-12-16 08:14:59.564.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'P209Rework1K96MaterialTests' started at 2026-12-16 08:14:59.564.
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_DisplayOnlyEditDoesNotRetire]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_DisplayOnlyEditDoesNotRetire]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_JumpMaterialWriteRetiresDependentServers]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_JumpMaterialWriteRetiresDependentServers]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_PartialWriteStillRetires]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_PartialWriteStillRetires]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_SameURIPasswordReplaceRotatesRevisionAndRetires]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_SameURIPasswordReplaceRotatesRevisionAndRetires]' passed (0.000 seconds).
+Test Suite 'P209Rework1K96MaterialTests' passed at 2026-12-16 08:14:59.566.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'P209Rework1K99LeaderPreparationTests' started at 2026-12-16 08:14:59.566.
+Test Case '-[SSHMonCoreTests.P209Rework1K99LeaderPreparationTests testK99_FailedPreparationFailsBeforeAnyRead]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K99LeaderPreparationTests testK99_FailedPreparationFailsBeforeAnyRead]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K99LeaderPreparationTests testK99_LeaderMigratesBeforeItsReadAndKeepsItsLease]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K99LeaderPreparationTests testK99_LeaderMigratesBeforeItsReadAndKeepsItsLease]' passed (0.001 seconds).
+Test Suite 'P209Rework1K99LeaderPreparationTests' passed at 2026-12-16 08:14:59.567.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'P209Rework1K99MigrationTests' started at 2026-12-16 08:14:59.567.
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_JumpMigrationKeepsDependentServerSnapshot]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_JumpMigrationKeepsDependentServerSnapshot]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_LaterMaterialWriteRetiresTheReplacedSnapshot]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_LaterMaterialWriteRetiresTheReplacedSnapshot]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_MigrationKeepsLegacySnapshotAndSharesItsVersion]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_MigrationKeepsLegacySnapshotAndSharesItsVersion]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_MigrationWithAnotherChangeRetires]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_MigrationWithAnotherChangeRetires]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_RevisionToRevisionIsNotAMigration]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_RevisionToRevisionIsNotAMigration]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_UnscopedRevisionChangeRetires]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K99MigrationTests testK99_UnscopedRevisionChangeRetires]' passed (0.000 seconds).
+Test Suite 'P209Rework1K99MigrationTests' passed at 2026-12-16 08:14:59.569.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'P209Rework1K9AuthorizationTests' started at 2026-12-16 08:14:59.569.
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9_1_SFTPHandleAwaitingFirstByteRetainsNoMaterial]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9_1_SFTPHandleAwaitingFirstByteRetainsNoMaterial]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9_3_RetirementRevokesInFlightOfferAndRefusesLateMaintenanceSuccess]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9_3_RetirementRevokesInFlightOfferAndRefusesLateMaintenanceSuccess]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9Window1_RetirementDuringMaterialReadSendsNothing]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9Window1_RetirementDuringMaterialReadSendsNothing]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9Window2_RetirementAfterConnectBeforeWriteSendsNothing]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9Window2_RetirementAfterConnectBeforeWriteSendsNothing]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9Window3_LateStreamSuccessClosesStreamAndSessionAndRevokesOffer]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9Window3_LateStreamSuccessClosesStreamAndSessionAndRevokesOffer]' passed (0.001 seconds).
+Test Suite 'P209Rework1K9AuthorizationTests' passed at 2026-12-16 08:14:59.579.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.009 (0.010) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-16 08:14:59.579.
+	 Executed 85 tests, with 3 failures (1 unexpected) in 5.882 (5.894) seconds
+Test Suite 'Selected tests' failed at 2026-12-16 08:14:59.579.
+	 Executed 85 tests, with 3 failures (1 unexpected) in 5.882 (5.896) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

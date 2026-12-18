@@ -188,7 +188,7 @@ func newHostedTestService(t *testing.T) (*Service, *ptyhost.Host, *testkit.FakeP
 func requestHostedTicket(t *testing.T, s *Service, resume *conn.PTYResumeOptions) conn.TicketResponse {
 	t.Helper()
 	params := conn.TicketRequest{
-		Target: conn.Target{Local: true},
+		Target: conn.ConnectionTarget{Local: true},
 		Kind:   conn.StreamKindPTY,
 		PTY:    &conn.PTYTicketOptions{Cols: 80, Rows: 24, Term: "xterm-256color", Resume: resume},
 	}

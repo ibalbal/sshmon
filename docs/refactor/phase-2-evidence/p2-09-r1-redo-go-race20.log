@@ -1,0 +1,5 @@
+$ go test -race -count=20 -run 'TestP209R1(Waiter|Concurrent|Cancelled|Revoke|Abort|NativeAgent|HungAgent|PasswordCancel|TransitPrefix)' ./sshcore/... ./connsvc/...
+ok  	sshmon/mesh/sshcore	33.182s
+ok  	sshmon/mesh/connsvc	1.073s
+ok  	sshmon/mesh/connsvc/openssh	1.632s [no tests to run]
+exit=0

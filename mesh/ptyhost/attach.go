@@ -147,7 +147,7 @@ func rejectAttach(stream io.ReadWriteCloser, handshake func(proto.StreamOpenResp
 	if handshake != nil {
 		code := proto.StreamOpenInvalidRequest
 		if errors.Is(err, ErrSessionClosed) {
-			code = proto.StreamOpenSessionNotFound
+			code = proto.StreamOpenSessionTerminated
 		}
 		_ = handshake(proto.StreamOpenResponse{Error: err.Error(), ErrorCode: code})
 	}

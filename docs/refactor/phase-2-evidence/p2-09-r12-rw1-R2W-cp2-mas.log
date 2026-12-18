@@ -1,0 +1,11 @@
+# cp2 MAS: mas-build.sh build-for-testing (SSHMON_MAS_BUILD=YES, DD .build/rw1-r2w-mas-dd) exit 0; probe vs .build/rw1-r2w-fixture/connection-ssh
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testDirectEditionUsesExternalNetdInsteadOfSandboxedInProcessBridge]' passed (0.305 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessMeshIPCClientDispatchesStatusViaMockBackend]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessTerminalStreamAndDebouncedResizeOnSSHShellView]' passed (0.322 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testMacAppStoreBuildFlagsAndPrivacyManifestIntegrity]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealCBridgeRefreshesSettingsFromDaemonStatusEvent]' passed (0.059 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealInProcessRuntimeSharesMeshAndLocalPTY]' passed (2.028 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testSSHConfigImportIntoAppModelWithKeychainKeyAndDeduplication]' passed (1.128 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 3.853 (3.857) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 3.853 (3.857) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 3.853 (3.858) seconds

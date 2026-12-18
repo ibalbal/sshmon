@@ -33,7 +33,7 @@ func TestConnPeerSFTPTicketFileOperationsAndHalfClose(t *testing.T) {
 	t.Cleanup(server.Close)
 	request := conn.TicketRequest{
 		Kind:   conn.StreamKindSFTP,
-		Target: conn.Target{PeerNodeID: peerB.SelfNodeID(), PeerService: proto.PeerServicePeer},
+		Target: conn.ConnectionTarget{PeerNodeID: peerB.SelfNodeID(), PeerService: proto.PeerServicePeer},
 	}
 
 	states := openPeerTicketEvents(t, server)
@@ -114,7 +114,7 @@ func TestConnPeerSFTPTicketSharePolicyAndRevocation(t *testing.T) {
 	states := openPeerTicketEvents(t, server)
 	request := conn.TicketRequest{
 		Kind:   conn.StreamKindSFTP,
-		Target: conn.Target{PeerNodeID: peerB.SelfNodeID(), PeerService: proto.PeerServicePeer},
+		Target: conn.ConnectionTarget{PeerNodeID: peerB.SelfNodeID(), PeerService: proto.PeerServicePeer},
 	}
 	setGrant("sftp-denied", false)
 	denied, ticket := openPeerTicketWire(t, server, request)

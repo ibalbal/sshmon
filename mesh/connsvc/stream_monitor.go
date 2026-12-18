@@ -16,8 +16,8 @@ import (
 
 func (s *Service) streamMonitor(st *activeStream) (*int, error) {
 	options := conn.MonitorTicketOptions{}
-	if st.ticket.request.Monitor != nil {
-		options = *st.ticket.request.Monitor
+	if st.ticket.monitor != nil {
+		options = *st.ticket.monitor
 	}
 	ctrl := readMonitorControls(st.ctx, st.wire, options.DetailInitiallyActive)
 	defer ctrl.cancel(nil)
@@ -67,6 +67,10 @@ func streamRemoteMonitor(st *activeStream, ctrl *monitorControls, options conn.M
 	defer func() { leg.close() }()
 	var hooks conn.SessionHooks
 	if leg.pc != nil {
+		entry := st.ticket.session
+		entry.business.recoveryState = func(state conn.SessionState, api *conn.APIError) {
+			st.service.lifecycle.PublishState(conn.StateEvent{SessionID: entry.id, State: state, Error: api})
+		}
 		hooks.Reconnect = func(ctx context.Context) (conn.RouteInfo, error) {
 			next, nextRoute, err := st.openRemote(ctx, false)
 			if err != nil {
@@ -106,7 +110,7 @@ func streamRemoteMonitor(st *activeStream, ctrl *monitorControls, options conn.M
 func monitorTransportLost(leg *remoteLeg, err error) bool {
 	var missingExit *ssh.ExitMissingError
 	var wireError monitorWriteError
-	return leg.pc != nil && !errors.As(err, &wireError) &&
+	return leg.pc != nil && !errors.As(err, &wireError) && !errors.Is(err, errMonitorControl) &&
 		(!leg.pc.IsAlive() || errors.As(err, &missingExit))
 }
 
@@ -176,7 +180,7 @@ func relayMonitor(ctrl *monitorControls, wire net.Conn, leg *remoteLeg, basicScr
 		case line := <-slow:
 			if line.finished {
 				var classified conn.APIError
-				if line.exit != nil && errors.As(line.err, &classified) {
+				if errors.Is(line.err, errMonitorControl) || (line.exit != nil && errors.As(line.err, &classified)) {
 					return line.exit, line.err
 				}
 				stopSlow()

@@ -50,6 +50,7 @@ func (s *Service) handleStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, t *ticket) {
+
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	st := &activeStream{service: s, ctx: ctx, ticket: t}
@@ -80,11 +81,11 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, t *ticket)
 	}
 	st.wire = wire
 	defer wire.Close()
-	if t.request.Kind == conn.StreamKindPTY {
+	if t.kind == conn.StreamKindPTY {
 		st.preparePTYWire()
 	}
 	stop := context.AfterFunc(ctx, func() {
-		switch t.request.Kind {
+		switch t.kind {
 		case conn.StreamKindPTY:
 			st.interruptPTYIO()
 		case conn.StreamKindMonitor:
@@ -102,7 +103,7 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, t *ticket)
 	}
 	// SFTP is a byte relay. Commit its SSE state before exposing EOF on the fd.
 	st.finish(exitCode, streamErr)
-	switch t.request.Kind {
+	switch t.kind {
 	case conn.StreamKindPTY:
 		st.writePTYEnd(exitCode, streamErr)
 	case conn.StreamKindExec:
@@ -114,7 +115,7 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, t *ticket)
 
 func (s *Service) streamHandler(t *ticket) streamHandler {
 	step := t.session.plan.Candidates[0]
-	switch t.request.Kind {
+	switch t.kind {
 	case conn.StreamKindPTY:
 		switch {
 		case step.Kind == proto.RouteLocal:
@@ -158,7 +159,8 @@ func (st *activeStream) finish(exitCode *int, err error) {
 		if err != nil && !st.adminClosed() {
 			s.lifecycle.FailSession(id, st.apiError(err))
 		}
-		s.removeSessionLocked(id, exitCode)
+		entry := s.removeSessionLocked(id, exitCode)
+		defer entry.business.Close()
 	}
 	s.mu.Unlock()
 }

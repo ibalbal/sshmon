@@ -110,7 +110,8 @@ public final class TerminalStore {
             title: target.title,
             subtitle: target.subtitle,
             serverID: hostID,
-            target: target.connectionTarget
+            target: target.connectionTarget,
+            credentialSource: target.credentialSource
         )
         wireSession(session)
         sessions.append(session)
@@ -140,7 +141,8 @@ public final class TerminalStore {
         title: String,
         subtitle: String,
         serverID: UUID?,
-        target: AirTTYTarget,
+        target: AirTTYConnectionTarget,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
         presentImmediately: Bool = true
     ) {
         if let serverID { recordRecentHost(serverID) }
@@ -148,7 +150,8 @@ public final class TerminalStore {
             title: title,
             subtitle: subtitle,
             serverID: serverID,
-            target: target
+            target: target,
+            credentialSource: credentialSource
         )
         wireSession(session)
         sessions.append(session)
@@ -171,7 +174,8 @@ public final class TerminalStore {
             title: "\(source.title) #2",
             subtitle: source.subtitle,
             serverID: source.serverID,
-            target: source.target
+            target: source.target,
+            credentialSource: source.credentialSource
         )
         wireSession(dup)
         sessions.append(dup)
@@ -233,7 +237,8 @@ public final class TerminalStore {
             title: record.title.isEmpty ? target.title : record.title,
             subtitle: target.subtitle,
             serverID: record.hostID,
-            target: target.connectionTarget
+            target: target.connectionTarget,
+            credentialSource: target.credentialSource
         )
         wireSession(session)
         sessions.append(session)
@@ -321,7 +326,7 @@ public final class TerminalStore {
     }
 }
 
-extension AirTTYTarget {
+extension AirTTYConnectionTarget {
     var persistentPeerID: String? {
         guard peerService == .peer, let peerNodeID, !peerNodeID.isEmpty else { return nil }
         return peerNodeID

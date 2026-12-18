@@ -1,0 +1,22 @@
+{
+  "protocol": {
+    "protocolVersion": "2.0",
+    "minProtocolVersion": "2.0",
+    "clientKind": "netd",
+    "clientVersion": "test",
+    "capabilities": [
+      "pty.hosted",
+      "pty.sessions",
+      "pty.shellGeneration",
+      "pty.inputDropped",
+      "pty.replayFrom",
+      "events.ptySession",
+      "pty.replayUntil",
+      "pty.outputGeneration",
+      "pty.resumeIntent",
+      "pty.closeRequest",
+      "conn.credentialSplit"
+    ]
+  },
+  "instanceId": "epoch-1"
+}

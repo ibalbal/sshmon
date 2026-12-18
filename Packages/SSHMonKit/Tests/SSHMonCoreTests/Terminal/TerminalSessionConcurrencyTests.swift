@@ -68,6 +68,9 @@ final class TerminalSessionConcurrencyTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: transport,
             appearance: makeIsolatedAppearance(scrollbackLines: 4_000),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 80, rows: 24)
         )
@@ -123,6 +126,9 @@ final class TerminalSessionConcurrencyTests: XCTestCase {
         let session = TerminalSessionCore(
             transport: transport,
             appearance: makeIsolatedAppearance(scrollbackLines: 2_000),
+            checkpoints: makeIsolatedCheckpointStore().store,
+            checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon),
             opening: .new,
             initialSize: TerminalSize(cols: 100, rows: 30)
         )

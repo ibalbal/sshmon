@@ -37,7 +37,7 @@ func TestOpenSSHAuxiliaryStreams(t *testing.T) {
 	t.Run("monitor", func(t *testing.T) { checkOpenSSHMonitor(t, s, target) })
 }
 
-func checkOpenSSHExec(t *testing.T, s *Service, target conn.Target) {
+func checkOpenSSHExec(t *testing.T, s *Service, target conn.ConnectionTarget) {
 	t.Helper()
 	w := requestAuxiliaryTicket(t, s, conn.TicketRequest{
 		Kind: conn.StreamKindExec, Target: target, Exec: &conn.ExecTicketOptions{Command: "test exec"},
@@ -46,7 +46,8 @@ func checkOpenSSHExec(t *testing.T, s *Service, target conn.Target) {
 	if err := wire.(*bufferedTestStream).Conn.(*net.TCPConn).CloseWrite(); err != nil {
 		t.Fatal(err)
 	}
-	assertOpenSSHStreamRoute(t, decodeHTTPContract[conn.RouteInfo](t, readHostedFrame(t, wire, conn.ExecFrameRoute)))
+	raw := readExecPreamble(t, wire)
+	assertOpenSSHStreamRoute(t, decodeHTTPContract[conn.RouteInfo](t, raw))
 	var stdout, stderr strings.Builder
 	for {
 		kind, raw, err := frame.Read(wire)
@@ -72,7 +73,7 @@ func checkOpenSSHExec(t *testing.T, s *Service, target conn.Target) {
 	}
 }
 
-func checkOpenSSHSFTP(t *testing.T, s *Service, target conn.Target) {
+func checkOpenSSHSFTP(t *testing.T, s *Service, target conn.ConnectionTarget) {
 	t.Helper()
 	_, events := s.events.subscribe(eventCursor{})
 	defer s.events.disconnect(events)
@@ -131,7 +132,7 @@ func logOpenSSHStates(t *testing.T, events *eventSubscriber, id string) {
 	}
 }
 
-func checkOpenSSHMonitor(t *testing.T, s *Service, target conn.Target) {
+func checkOpenSSHMonitor(t *testing.T, s *Service, target conn.ConnectionTarget) {
 	t.Helper()
 	w := requestAuxiliaryTicket(t, s, conn.TicketRequest{
 		Kind: conn.StreamKindMonitor, Target: target,
@@ -139,7 +140,8 @@ func checkOpenSSHMonitor(t *testing.T, s *Service, target conn.Target) {
 	})
 	wire := openTestStream(t, s, conn.StreamKindMonitor, w.Ticket)
 	lines := bufio.NewReader(wire)
-	route := decodeHTTPContract[conn.MonitorRouteMessage](t, readMonitorTestLine(t, lines))
+	raw := readMonitorPreamble(t, lines)
+	route := decodeHTTPContract[conn.MonitorRouteMessage](t, raw)
 	if route.Kind != conn.MonitorKindRoute {
 		t.Fatalf("first monitor frame = %+v, want route", route)
 	}
@@ -179,7 +181,7 @@ func TestOpenSSHMaintenance(t *testing.T) {
 
 	resp := requestHTTP(t, s, http.MethodPost, "test", marshalHTTPFixture(t, conn.TestRequest{Target: target}))
 	reasons := []conn.EngineReason{conn.EngineReasonGSSAPI}
-	report := assertHTTPGolden[conn.TestResponse](t, resp, http.StatusOK, "test.openssh")
+	report := assertHTTPGolden[conn.TestResponse](t, resp, http.StatusOK,"test.openssh")
 	if !report.OK || !report.Authenticated || report.RemoteSystemSummary != "fixture-os 1.0 arm64" ||
 		report.Engine != proto.EngineOpenSSH || !slices.Equal(report.EngineReasons, reasons) || report.Route == nil {
 		t.Fatalf("test connection report = %+v", report)
@@ -201,7 +203,7 @@ func TestOpenSSHMaintenance(t *testing.T) {
 	req := conn.DeployKeyRequest{Target: target, PublicKey: pair.PublicKey}
 	for _, already := range []bool{false, true} {
 		resp := requestHTTP(t, s, http.MethodPost, "deploy-key", marshalHTTPFixture(t, req))
-		result := assertHTTPGolden[conn.DeployKeyResponse](t, resp, http.StatusOK, "deploy-key")
+		result := assertHTTPGolden[conn.DeployKeyResponse](t, resp, http.StatusOK,"deploy-key")
 		if !result.OK || result.AlreadyInstalled != already || result.Fingerprint != pair.Fingerprint {
 			t.Fatalf("deploy-key result = %+v, want alreadyInstalled=%t", result, already)
 		}
@@ -222,13 +224,13 @@ func TestOpenSSHTrustResetOnlyEvictsCanonicalEndpoint(t *testing.T) {
 	seedSSHFixtureTrust(t, s, first, firstKey)
 	seedSSHFixtureTrust(t, s, other, otherKey)
 	interactive := false
-	probe := func(target conn.Target) *httptest.ResponseRecorder {
+	probe := func(target conn.ConnectionTarget) *httptest.ResponseRecorder {
 		return requestHTTP(t, s, http.MethodPost, "test", marshalHTTPFixture(t, conn.TestRequest{
 			Target: target, Interactive: &interactive,
 		}))
 	}
-	for _, target := range []conn.Target{first, other} {
-		if result := assertHTTPGolden[conn.TestResponse](t, probe(target), http.StatusOK, "test.openssh"); !result.OK {
+	for _, target := range []conn.ConnectionTarget{first, other} {
+		if result := assertHTTPGolden[conn.TestResponse](t, probe(target), http.StatusOK,"test.openssh"); !result.OK {
 			t.Fatalf("initial probe for %s:%d = %+v", target.Host, target.Port, result)
 		}
 	}
@@ -243,7 +245,7 @@ func TestOpenSSHTrustResetOnlyEvictsCanonicalEndpoint(t *testing.T) {
 		t.Fatalf("reset result = %d %s", reset.Code, reset.Body)
 	}
 	assertHTTPAPIError(t, probe(first), http.StatusBadRequest, conn.ErrCodeHostKeyUnknown)
-	if result := assertHTTPGolden[conn.TestResponse](t, probe(other), http.StatusOK, "test.openssh"); !result.OK {
+	if result := assertHTTPGolden[conn.TestResponse](t, probe(other), http.StatusOK,"test.openssh"); !result.OK {
 		t.Fatalf("probe for the unrelated endpoint after reset = %+v", result)
 	}
 	select {

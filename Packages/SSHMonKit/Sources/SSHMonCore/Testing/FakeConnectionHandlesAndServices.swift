@@ -127,9 +127,9 @@ public final class FakeTrustService: TrustService, @unchecked Sendable {
     private let now: @Sendable () -> Date
     private var entries: [AirTTYTrustEntry]
     private var errors: [any Error] = []
-    private var resetRequests: [AirTTYTarget] = []
+    private var resetRequests: [AirTTYConnectionTarget] = []
 
-    public var resetTargets: [AirTTYTarget] { lock.airttySync { resetRequests } }
+    public var resetTargets: [AirTTYConnectionTarget] { lock.airttySync { resetRequests } }
 
     public init(entries: [AirTTYTrustEntry] = [], now: @escaping @Sendable () -> Date = { Date(timeIntervalSince1970: 1_765_171_200) }) {
         self.entries = entries; self.now = now
@@ -172,7 +172,7 @@ public final class FakeTrustService: TrustService, @unchecked Sendable {
         }
     }
 
-    public func reset(target: AirTTYTarget) async throws {
+    public func reset(target: AirTTYConnectionTarget) async throws {
         try lock.airttySync {
             resetRequests.append(target)
             if let error = airttyPopFirst(&errors) { throw error }
@@ -234,37 +234,8 @@ public final class FakeConnectionPreferencesService: ConnectionPreferencesServic
 public final class FakeConnectionMaintenanceService: ConnectionMaintenanceService, @unchecked Sendable {
     public enum Operation: Hashable, Sendable { case engineOptions, test, generateKey, deployKey, cwd, agents }
 
-    public struct TestCall: Equatable, Sendable {
-        public let target: AirTTYTarget
-        public let sessionID: String?
-        public let timeoutSeconds: Int?
-        public let interactive: Bool
-        public init(target: AirTTYTarget, sessionID: String? = nil, timeoutSeconds: Int? = nil, interactive: Bool = true) {
-            self.target = target; self.sessionID = sessionID; self.timeoutSeconds = timeoutSeconds; self.interactive = interactive
-        }
-    }
-
-    public struct KeygenCall: Equatable, Sendable {
-        public let comment: String
-        public let savePath: String?
-        public let overwrite: Bool
-        public init(comment: String, savePath: String? = nil, overwrite: Bool = false) {
-            self.comment = comment; self.savePath = savePath; self.overwrite = overwrite
-        }
-    }
-
-    public struct DeployKeyCall: Equatable, Sendable {
-        public let target: AirTTYTarget
-        public let publicKey: String
-        public let sessionID: String?
-        public let interactive: Bool
-        public init(target: AirTTYTarget, publicKey: String, sessionID: String? = nil, interactive: Bool = true) {
-            self.target = target; self.publicKey = publicKey; self.sessionID = sessionID; self.interactive = interactive
-        }
-    }
-
     private struct State {
-        var engineOptionsCalls: [AirTTYTarget] = []
+        var engineOptionsCalls: [AirTTYConnectionTarget] = []
         var testCalls: [TestCall] = []
         var keygenCalls: [KeygenCall] = []
         var deployKeyCalls: [DeployKeyCall] = []
@@ -294,7 +265,7 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
         self.cwdAction = cwdAction
     }
 
-    public var engineOptionsCalls: [AirTTYTarget] { lock.airttySync { state.engineOptionsCalls } }
+    public var engineOptionsCalls: [AirTTYConnectionTarget] { lock.airttySync { state.engineOptionsCalls } }
     public var testCalls: [TestCall] { lock.airttySync { state.testCalls } }
     public var keygenCalls: [KeygenCall] { lock.airttySync { state.keygenCalls } }
     public var deployKeyCalls: [DeployKeyCall] { lock.airttySync { state.deployKeyCalls } }
@@ -312,7 +283,7 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
     public func enqueueError(_ error: any Error, for operation: Operation) { lock.airttySync { state.errors[operation, default: []].append(error) } }
     public func reset() { lock.airttySync { state = State() } }
 
-    public func engineOptions(target: AirTTYTarget) async throws -> AirTTYEngineOptions {
+    public func engineOptions(target: AirTTYConnectionTarget) async throws -> AirTTYEngineOptions {
         try lock.airttySync {
             state.engineOptionsCalls.append(target)
             if let error = state.popError(for: .engineOptions) { throw error }
@@ -341,9 +312,21 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
         }
     }
 
-    public func test(_ target: AirTTYTarget, sessionID: String?, timeoutSeconds: Int?, interactive: Bool, requestContext: AirTTYConnectionRequestContext) async throws -> AirTTYProbeReport {
-        try lock.airttySync {
-            state.testCalls.append(TestCall(target: target, sessionID: sessionID, timeoutSeconds: timeoutSeconds, interactive: interactive))
+    public func test(
+        _ target: AirTTYConnectionTarget,
+        timeoutSeconds: Int?,
+        interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
+        requestContext: AirTTYConnectionRequestContext
+    ) async throws -> AirTTYProbeReport {
+        let target = try airttyFakeTarget(target, source: credentialSource)
+        return try lock.airttySync {
+            state.testCalls.append(TestCall(
+                target: target,
+                sessionID: nil,
+                timeoutSeconds: timeoutSeconds,
+                interactive: interactive
+            ))
             if let error = state.popError(for: .test) { throw error }
             if let scripted = airttyPopFirst(&state.testResults) { return try scripted.get() }
             if target.peerService == .peer {
@@ -391,9 +374,21 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
         }
     }
 
-    public func deployKey(_ target: AirTTYTarget, publicKey: String, sessionID: String?, interactive: Bool, requestContext: AirTTYConnectionRequestContext) async throws -> AirTTYDeployKeyResult {
-        try lock.airttySync {
-            state.deployKeyCalls.append(DeployKeyCall(target: target, publicKey: publicKey, sessionID: sessionID, interactive: interactive))
+    public func deployKey(
+        _ target: AirTTYConnectionTarget,
+        publicKey: String,
+        interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
+        requestContext: AirTTYConnectionRequestContext
+    ) async throws -> AirTTYDeployKeyResult {
+        let target = try airttyFakeTarget(target, source: credentialSource)
+        return try lock.airttySync {
+            state.deployKeyCalls.append(DeployKeyCall(
+                target: target,
+                publicKey: publicKey,
+                sessionID: nil,
+                interactive: interactive
+            ))
             if let error = state.popError(for: .deployKey) { throw error }
             if let scripted = airttyPopFirst(&state.deployKeyResults) { return try scripted.get() }
             guard target.peerService != .peer else {

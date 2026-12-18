@@ -81,6 +81,12 @@ func ConnServiceHooks(resolve func() (*Daemon, error), base connsvc.Hooks) conns
 		}
 		return proto.LocalForwardStatus{}, errMeshNotConnected
 	}
+	base.DrainLocalForward = func(id string) error {
+		if d := current(); d != nil {
+			return d.forwardManager.Drain(id)
+		}
+		return errMeshNotConnected
+	}
 	base.StopLocalForward = func(id string, localPort int) error {
 		if d := current(); d != nil {
 			return d.StopLocalForward(id, localPort)
@@ -211,6 +217,8 @@ func connPeerStreamError(err error, grant peerGrantRef) error {
 			code = conn.ErrCodeInvalidRequest
 		case proto.StreamOpenSessionNotFound:
 			code = conn.ErrCodeSessionNotFound
+		case proto.StreamOpenSessionTerminated:
+			code = conn.ErrCodeSessionTerminated
 		}
 	case errors.As(err, &rejected):
 		code, stage = conn.ErrCodeInternal, conn.StageChannel

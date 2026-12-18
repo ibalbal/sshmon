@@ -1,0 +1,80 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 590]
+[Planning deferred tasks]
+[1 / 73] SSHMonCore
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/.build/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[33 / 166] SSHMonTestSupportTests-product
+[41 / 164] SSHMonShared
+[51 / 164] SSHMonPersistence
+[61 / 161] SSHMonSharedTests-product
+[68 / 161] SSHMonTestSupportTests-product
+[78 / 159] SwiftTerm
+[87 / 157] SwiftTerm
+[89 / 155] SSHMonCore
+[91 / 156] SSHMonCore
+[100 / 152] SSHMonCore
+[105 / 152] SSHMonCore-product
+[105 / 152] TerminalCheckpointClient-product
+[118 / 149] SSHMonSSHMac
+[123 / 149] SSHMonSSHMac-product
+[123 / 149] SSHMonCoreTests-product
+[125 / 151] SSHMonSSHMacTests-product
+[134 / 151] TerminalCheckpointClient-product
+[136 / 151] SSHMonCoreTests-product
+[136 / 151] SSHMonSSHMacTests-product
+[138 / 151] SSHMonSSHMacTests-product
+[138 / 149] SSHMonCoreTests-product
+[145 / 149] SSHMonCoreTests-product
+Build complete! (7.00秒)
+Test Suite 'Selected tests' started at 2026-12-18 08:30:31.707.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 08:30:31.708.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 08:30:31.708.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:30:31.708.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:30:31.769.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 08:30:31.770.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 08:30:31.770.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:30:31.770.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:30:31.831.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 08:30:31.832.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 08:30:31.832.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:30:31.832.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:30:31.890.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 08:30:31.890.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 08:30:31.890.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:30:31.891.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:30:31.938.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 08:30:31.939.
+Test Suite 'TerminalCheckpointBoundedTests' started at 2026-12-18 08:30:31.939.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE01E02E03E04E07NewAdmission]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:77: error: -[SSHMonCoreTests.TerminalCheckpointBoundedTests testE01E02E03E04E07NewAdmission] : XCTAssertEqual failed: ("1") is not equal to ("2")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:78: error: -[SSHMonCoreTests.TerminalCheckpointBoundedTests testE01E02E03E04E07NewAdmission] : XCTUnwrap failed: expected non-nil value of type "TerminalCheckpoint"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE01E02E03E04E07NewAdmission]' failed (0.529 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE03DirectReplacement]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:77: error: -[SSHMonCoreTests.TerminalCheckpointBoundedTests testE03DirectReplacement] : XCTAssertEqual failed: ("1") is not equal to ("2")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:82: error: -[SSHMonCoreTests.TerminalCheckpointBoundedTests testE03DirectReplacement] : XCTAssertNil failed: "/tmp"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE03DirectReplacement]' failed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04SamePTYReplacement]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:77: error: -[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04SamePTYReplacement] : XCTAssertEqual failed: ("1") is not equal to ("2")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:82: error: -[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04SamePTYReplacement] : XCTAssertNil failed: "/tmp"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE04SamePTYReplacement]' failed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE09BoundedCaptures]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:103: error: -[SSHMonCoreTests.TerminalCheckpointBoundedTests testE09BoundedCaptures] : XCTAssertLessThanOrEqual failed: ("8") is greater than ("2")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointBoundedTests.swift:107: error: -[SSHMonCoreTests.TerminalCheckpointBoundedTests testE09BoundedCaptures] : XCTAssertEqual failed: ("Optional(1)") is not equal to ("Optional(8)")
+Test Case '-[SSHMonCoreTests.TerminalCheckpointBoundedTests testE09BoundedCaptures]' failed (0.012 seconds).
+Test Suite 'TerminalCheckpointBoundedTests' failed at 2026-12-18 08:30:32.499.
+	 Executed 4 tests, with 8 failures (0 unexpected) in 0.559 (0.560) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 08:30:32.499.
+	 Executed 4 tests, with 8 failures (0 unexpected) in 0.559 (0.560) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 08:30:32.499.
+	 Executed 4 tests, with 8 failures (0 unexpected) in 0.559 (0.561) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

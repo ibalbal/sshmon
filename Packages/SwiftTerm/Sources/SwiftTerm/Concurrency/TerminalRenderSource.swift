@@ -112,6 +112,25 @@ public struct TerminalFrameLine: Sendable {
 /// Private to one render thread. Reuse this value across calls. Treat the
 /// public fields as read-only between calls to preserve the incremental cache.
 public struct TerminalRenderFrame: Sendable {
+    public private(set) var renderGeneration: UInt64 = 0
+    public private(set) var isAccessRevoked = false
+    private(set) var renderTicket: TerminalRenderAccessTicket?
+
+    fileprivate mutating func beginRead(_ ticket: TerminalRenderAccessTicket) {
+        if renderTicket?.owner !== ticket.owner || renderGeneration != ticket.generation {
+            self = TerminalRenderFrame()
+            renderTicket = ticket
+            renderGeneration = ticket.generation
+        }
+    }
+
+    fileprivate mutating func invalidate(_ snapshot: TerminalRenderAccess.Snapshot) -> Bool {
+        self = TerminalRenderFrame()
+        renderGeneration = snapshot.generation
+        isAccessRevoked = snapshot.mode == .revoked
+        return true
+    }
+
     public var cols = 0
     public var rows = 0
     public var lines: [TerminalFrameLine] = []
@@ -347,6 +366,7 @@ public struct TerminalRenderFrame: Sendable {
 
 public struct TerminalRenderSource: Sendable {
     private let state: TerminalStateGuard
+    var renderAccess: TerminalRenderAccess { state.renderAccess }
 
     public init(state: TerminalStateGuard) {
         self.state = state
@@ -380,6 +400,23 @@ public struct TerminalRenderSource: Sendable {
         onLock: () -> Void,
         onUnlock: () -> Void
     ) -> Bool {
+        copyFrame(into: &frame, onLock: onLock, onUnlock: onUnlock, beforeMaterialization: {})
+    }
+
+    func copyFrame(
+        into frame: inout TerminalRenderFrame, onLock: () -> Void,
+        onUnlock: () -> Void, beforeMaterialization: () -> Void
+    ) -> Bool {
+        let access = renderAccess.snapshot
+        guard access.mode == .allowed else { return frame.invalidate(access) }
+        let ticket = TerminalRenderAccessTicket(owner: renderAccess, generation: access.generation)
+        // A different source must never inherit the previous session's visible frame.
+        let replacingContent = !frame.lines.isEmpty &&
+            (frame.renderTicket?.owner !== renderAccess || frame.renderGeneration != access.generation)
+        frame.beginRead(ticket)
+        guard !access.paused else { return false }
+        // Retain the last presented frame until the handoff, including a pause racing materialization.
+        var pending = frame
         var retiredImages: TerminalFrameImages?
         var retiredLines: [TerminalFrameLine] = []
         var scratch = FrameCopyScratch()
@@ -391,7 +428,8 @@ public struct TerminalRenderSource: Sendable {
         let changed = state.withViewportLock { terminal in
             onLock()
             defer { onUnlock() }
-            return frame.update(
+            guard ticket.isCurrent else { return false }
+            return pending.update(
                 from: terminal,
                 guardState: state,
                 scratch: &scratch,
@@ -399,7 +437,13 @@ public struct TerminalRenderSource: Sendable {
                 retiredLines: &retiredLines
             )
         }
-        frame.materializePendingLines(using: scratch)
-        return changed
+        beforeMaterialization()
+        pending.materializePendingLines(using: scratch)
+        guard ticket.commit({ swap(&pending, &frame) }) else {
+            let current = renderAccess.snapshot
+            guard !current.displays(access.generation) else { return false }
+            return frame.invalidate(current)
+        }
+        return changed || replacingContent
     }
 }

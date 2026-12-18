@@ -369,7 +369,7 @@ func testE2ECrossAccountShare(t *testing.T, cliB, cliC *e2eControlClient, nodeBI
 			}
 			return true
 		})
-		request := conn.TicketRequest{Target: conn.Target{PeerNodeID: nodeBID, PeerService: proto.PeerServicePeer}, Kind: conn.StreamKindMonitor}
+		request := conn.TicketRequest{Target: conn.ConnectionTarget{PeerNodeID: nodeBID, PeerService: proto.PeerServicePeer}, Kind: conn.StreamKindMonitor}
 		if code := doUnixJSON(t, cliC, http.MethodPost, "/v1/conn/ticket", request, nil); code != http.StatusBadGateway {
 			t.Fatalf("expected the revoked peer to be unavailable for a new monitor ticket, got HTTP %d", code)
 		}
@@ -627,7 +627,7 @@ func openE2EPeerStream(t *testing.T, cli *e2eControlClient, peerID string, kind 
 	t.Helper()
 	cli.ensureHello(t)
 	var ticket conn.TicketResponse
-	request := conn.TicketRequest{Target: conn.Target{PeerNodeID: peerID, PeerService: proto.PeerServicePeer}, Kind: kind}
+	request := conn.TicketRequest{Target: conn.ConnectionTarget{PeerNodeID: peerID, PeerService: proto.PeerServicePeer}, Kind: kind}
 	if status := doUnixJSON(t, cli, http.MethodPost, "/v1/conn/ticket", request, &ticket); status != http.StatusOK {
 		t.Fatalf("issue peer %s ticket: HTTP %d", kind, status)
 	}

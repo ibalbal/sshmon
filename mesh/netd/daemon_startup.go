@@ -61,6 +61,10 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		d.cancel()
 		return nil, err
 	}
+	// Bind the loaded account before either a fresh or host-owned service
+	// starts serving this daemon's requests.
+	disconnect := d.Service.AdvanceAccount(sess.accountUserID())
+	disconnect()
 	if err := d.startMeshTransport(); err != nil {
 		d.cancel()
 		if cfg.ConnService == nil {

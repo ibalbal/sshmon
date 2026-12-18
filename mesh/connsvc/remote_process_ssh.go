@@ -13,12 +13,12 @@ import (
 
 // The SSH channel API has no context. A late channel is closed without
 // evicting the transport used by the other sessions on this connection.
-func openStreamSSHSession(ctx context.Context, pc *sshcore.PooledClient) (*ssh.Session, error) {
+func openStreamSSHSession(ctx context.Context, pc *sshcore.PooledClient) (*sshcore.Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	type result struct {
-		session *ssh.Session
+		session *sshcore.Session
 		err     error
 	}
 	opened := make(chan result)
@@ -44,7 +44,7 @@ func openStreamSSHSession(ctx context.Context, pc *sshcore.PooledClient) (*ssh.S
 }
 
 type sshCoreProcess struct {
-	session   *ssh.Session
+	session   *sshcore.Session
 	stdin     io.WriteCloser
 	stdout    io.Reader
 	stderr    io.Reader
@@ -84,6 +84,9 @@ func openSSHCoreProcess(ctx context.Context, pc *sshcore.PooledClient, subsystem
 		return nil, err
 	}
 	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err = pc.Publish(); err != nil {
 		return nil, err
 	}
 	return p, nil

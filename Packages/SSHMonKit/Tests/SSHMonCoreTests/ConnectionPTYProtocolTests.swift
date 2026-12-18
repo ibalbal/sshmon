@@ -421,7 +421,7 @@ final class ConnectionPTYProtocolTests: XCTestCase {
         let client = ConnectionClient(transport: server)
         let opened = try await client.openPTYForAttachment(
             connectionTestTarget, size: connectionTestSize, term: "xterm", name: nil, labels: [:],
-            resume: nil, interactive: false, requestContext: .init(source: .background)
+            resume: nil, interactive: false, credentialSource: nil, requestContext: .init(source: .background)
         )
         let pty = try XCTUnwrap(opened as? AirTTYClientPTY)
         for _ in 0..<80 { try await pty.write(Data("x".utf8)) }

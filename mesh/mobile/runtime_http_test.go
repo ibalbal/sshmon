@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"sshmon/mesh/conn"
 	"sshmon/mesh/frame"
 	"sshmon/mesh/proto"
+	"sshmon/mesh/sshcore"
 )
 
 const (
@@ -47,22 +49,19 @@ func TestRuntimeConnectSSHExecAndPrompt(t *testing.T) {
 	if len(plan.Candidates) != 1 || plan.Candidates[0].Kind != proto.RouteLAN || plan.Candidates[0].Engine != proto.EngineSSHCore {
 		t.Fatalf("SSH plan candidates = %+v", plan.Candidates)
 	}
-	var ticket conn.TicketResponse
-	runtimeJSON(t, client, http.MethodPost, "ticket", conn.TicketRequest{
-		Kind: conn.StreamKindExec, Target: target, Exec: &conn.ExecTicketOptions{Command: runtimeExecScript},
-	}, http.StatusOK, &ticket)
+	events := runtimeEvents(t, client)
+	ticket := runtimeExecTicket(t, client, target)
 	if ticket.Ticket == "" || ticket.SessionID == "" {
 		t.Fatalf("invalid exec ticket: %+v", ticket)
 	}
 
-	events := runtimeEvents(t, client)
 	state := runtimeEvent[conn.StateEvent](t, events, string(conn.SSEEventState))
 	if state.SessionID != ticket.SessionID || state.State != conn.SessionStateConnecting {
 		t.Fatalf("SSE connection snapshot = %+v", state)
 	}
 
 	stream := openRuntimeStream(t, client, conn.StreamKindExec, ticket.Ticket)
-	prompt := runtimeEvent[conn.PromptEvent](t, events, string(conn.SSEEventPrompt))
+	prompt := runtimeEvent[runtimeHostPrompt](t, events, string(conn.SSEEventPrompt))
 	if prompt.SessionID != ticket.SessionID || prompt.Kind != string(conn.ErrCodeHostKeyUnknown) ||
 		prompt.PromptID == "" || prompt.Fingerprint != fingerprint {
 		t.Fatalf("unexpected host-key prompt: %+v", prompt)
@@ -73,6 +72,7 @@ func TestRuntimeConnectSSHExecAndPrompt(t *testing.T) {
 	if closed.SessionID != ticket.SessionID || closed.PromptID != prompt.PromptID || closed.Reason != conn.PromptClosedAnswered {
 		t.Fatalf("host-key prompt closed event = %+v", closed)
 	}
+	answerRuntimeCredential(t, client, events)
 	assertRuntimeExecFrames(t, stream)
 }
 
@@ -155,7 +155,40 @@ func runtimeHTTPClient(t *testing.T, rt *Runtime) *http.Client {
 		},
 	}
 	t.Cleanup(transport.CloseIdleConnections)
-	return &http.Client{Transport: transport}
+	client := &http.Client{Transport: transport}
+	runtimeJSON(t, client, http.MethodGet, "hello", nil, http.StatusOK, nil)
+	return client
+}
+
+type runtimeHostPrompt struct {
+	SessionID, PromptID, Kind, Fingerprint string
+}
+
+const runtimeRevision = "2b9f3c1e-6d4a-4e8b-9a7c-5f1e0d2c3b4a"
+
+func runtimeExecTicket(t *testing.T, client *http.Client, target conn.ConnectionTarget) conn.TicketResponse {
+	t.Helper()
+	target.CredentialRevision = runtimeRevision
+	var ticket conn.TicketResponse
+	runtimeJSON(t, client, http.MethodPost, "ticket", conn.TicketRequest{
+		RequestID: "runtime-exec", Target: target, Kind: conn.StreamKindExec,
+		Exec: &conn.ExecTicketOptions{Command: runtimeExecScript},
+	}, http.StatusOK, &ticket)
+	return ticket
+}
+
+func answerRuntimeCredential(t *testing.T, client *http.Client, events *bufio.Scanner) {
+	t.Helper()
+	prompt := runtimeEvent[conn.CredentialPrompt](t, events, string(conn.SSEEventPrompt))
+	if prompt.Kind != "credential" || prompt.PromptID == "" || prompt.FlightID == "" || prompt.CredentialRevision != runtimeRevision || !slices.Equal(prompt.RequestIDs, []string{"runtime-exec"}) || !slices.Equal(prompt.Need, []string{"password"}) {
+		t.Fatalf("unexpected credential prompt: %+v", prompt)
+	}
+	runtimeJSON(t, client, http.MethodPost, "prompts/"+url.PathEscape(prompt.PromptID),
+		conn.PromptRespondRequest{Result: sshcore.CredentialAvailable, Password: runtimeExecPassword}, http.StatusNoContent, nil)
+	result := runtimeEvent[conn.AuthResult](t, events, string(conn.SSEEventAuthResult))
+	if result.FlightID != prompt.FlightID || !slices.Equal(result.Endpoints, []conn.AuthResultEndpoint{{Index: 0, PromptID: prompt.PromptID, PasswordAccepted: true}}) {
+		t.Fatalf("unexpected exec auth result: %+v", result)
+	}
 }
 
 func runtimeJSON(t *testing.T, client *http.Client, method, path string, request any, status int, response any) {
@@ -187,6 +220,8 @@ func runtimeJSON(t *testing.T, client *http.Client, method, path string, request
 func runtimeRequest(t *testing.T, client *http.Client, req *http.Request, status int) *http.Response {
 	t.Helper()
 	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
+	req.Header.Set("AirTTY-Instance", "mobile-runtime")
+	req.Header.Set(proto.ControlClientHeader, "app")
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", req.Method, req.URL.Path, err)
@@ -204,7 +239,7 @@ func runtimeRequest(t *testing.T, client *http.Client, req *http.Request, status
 
 func runtimeEvents(t *testing.T, client *http.Client) *bufio.Scanner {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, runtimeHTTPBase+"events", nil)
+	req, err := http.NewRequest(http.MethodGet, runtimeHTTPBase+"events?provider=1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +270,11 @@ func runtimeEvent[T any](t *testing.T, lines *bufio.Scanner, want string) T {
 		case strings.HasPrefix(line, "data: "):
 			data = strings.TrimPrefix(line, "data: ")
 		case line == "":
-			if kind == want && hasID {
+			if kind == want {
+				directed := kind == string(conn.SSEEventPrompt) || kind == string(conn.SSEEventPromptClosed) || kind == string(conn.SSEEventAuthResult)
+				if directed == hasID {
+					t.Fatalf("unexpected SSE id presence for %s", kind)
+				}
 				return decodeRuntimeFrame[T](t, []byte(data))
 			}
 			kind, data, hasID = "", "", false
@@ -310,7 +349,7 @@ func assertRuntimeExecFrames(t *testing.T, stream io.Reader) {
 	}
 }
 
-func startRuntimeSSHFixture(t *testing.T) (conn.Target, string) {
+func startRuntimeSSHFixture(t *testing.T) (conn.ConnectionTarget, string) {
 	t.Helper()
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -348,9 +387,9 @@ func startRuntimeSSHFixture(t *testing.T) (conn.Target, string) {
 		<-done
 	})
 	addr := listener.Addr().(*net.TCPAddr)
-	return conn.Target{
+	return conn.ConnectionTarget{
 		ServerID: "mobile-exec-fixture", Host: addr.IP.String(), Port: addr.Port,
-		Username: runtimeExecUser, AuthMethod: "password", Password: runtimeExecPassword,
+		Username: runtimeExecUser, AuthMethod: "password",
 	}, ssh.FingerprintSHA256(signer.PublicKey())
 }
 

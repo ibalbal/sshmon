@@ -3,40 +3,58 @@ package sshcore
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/asn1"
 	"encoding/base64"
-	"encoding/binary"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
 type externalSSHSigner struct {
+	mu     sync.Mutex
 	ctx    context.Context
 	pub    ssh.PublicKey
 	keyRef string
 	signFn ExternalSignFunc
+	state  *endpointAuth
+}
+
+func (s *externalSSHSigner) revoke() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.signFn = nil
+	s.mu.Unlock()
 }
 
 // NewExternalSSHSigner creates an ssh.AlgorithmSigner backed by an external hardware signer
 // (such as Apple Secure Enclave P-256 or a FIDO2 sk-* hardware token).
 func NewExternalSSHSigner(ctx context.Context, pub ssh.PublicKey, keyRef string, signFn ExternalSignFunc) ssh.Signer {
+	return newExternalSSHSignerWithState(ctx, pub, keyRef, signFn, nil)
+}
+
+func newExternalSSHSignerWithState(ctx context.Context, pub ssh.PublicKey, keyRef string, signFn ExternalSignFunc, state *endpointAuth) ssh.Signer {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &externalSSHSigner{
+	signer := &externalSSHSigner{
 		ctx:    ctx,
 		pub:    pub,
 		keyRef: strings.TrimSpace(keyRef),
 		signFn: signFn,
+		state:  state,
 	}
+	state.noteExternal(signer, signer.keyRef)
+	return signer
 }
 
 func (s *externalSSHSigner) PublicKey() ssh.PublicKey {
@@ -48,22 +66,36 @@ func (s *externalSSHSigner) Sign(rand io.Reader, data []byte) (*ssh.Signature, e
 }
 
 func (s *externalSSHSigner) SignWithAlgorithm(_ io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
-	if s.signFn == nil {
-		return nil, errors.New("external SSH signer callback is not configured")
+	if aerr := s.state.abortedErr(); aerr != nil {
+		return nil, aerr
+	}
+	s.mu.Lock()
+	signFn := s.signFn
+	s.mu.Unlock()
+	if signFn == nil {
+		if aerr := s.state.abortedErr(); aerr != nil {
+			return nil, aerr
+		}
+		return nil, fmt.Errorf("%w: external SSH signer callback is not configured", ErrAuthFailed)
 	}
 	algo := strings.TrimSpace(algorithm)
 	if algo == "" {
 		algo = s.pub.Type()
 	}
-	sig, err := s.signFn(s.ctx, s.keyRef, s.pub, data, algo)
+	sig, err := signFn(s.ctx, s.keyRef, s.pub, data, algo)
 	if err != nil {
+		s.state.abort(err)
 		return nil, err
 	}
 	if sig == nil {
-		return nil, errors.New("external SSH signer returned nil signature")
+		err = fmt.Errorf("%w: external SSH signer returned nil signature", ErrAuthFailed)
+		s.state.abort(err)
+		return nil, err
 	}
 	if err := s.pub.Verify(data, sig); err != nil {
-		return nil, fmt.Errorf("external signature verification failed for %s: %w", s.keyRef, err)
+		verifyErr := fmt.Errorf("%w: external signature verification failed for %s: %v", ErrAuthFailed, s.keyRef, err)
+		s.state.abort(verifyErr)
+		return nil, verifyErr
 	}
 	return sig, nil
 }
@@ -96,9 +128,30 @@ func brokerExternalSignFuncWithMeta(
 	sid := strings.TrimSpace(serverID)
 	hopCopy := cloneIntPtr(jumpHop)
 	return func(ctx context.Context, keyRef string, pub ssh.PublicKey, data []byte, algorithm string) (*ssh.Signature, error) {
-		algo := strings.TrimSpace(algorithm)
-		if algo == "" {
-			algo = pub.Type()
+		parsedData, err := parseRFC4252PublicKeySignPayload(data)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrAuthFailed, err)
+		}
+		presentedKey, err := ssh.ParsePublicKey(parsedData.KeyBlob)
+		if err != nil {
+			return nil, fmt.Errorf("%w: invalid key blob in signing payload: %v", ErrAuthFailed, err)
+		}
+		if cert, isCert := presentedKey.(*ssh.Certificate); isCert {
+			if cert.Key == nil || !bytes.Equal(cert.Key.Marshal(), pub.Marshal()) {
+				return nil, fmt.Errorf("%w: certificate in signing payload does not match external key %s", ErrAuthFailed, keyRef)
+			}
+		} else if !bytes.Equal(parsedData.KeyBlob, pub.Marshal()) {
+			return nil, fmt.Errorf("%w: key blob in signing payload does not match external key %s", ErrAuthFailed, keyRef)
+		}
+		sum := sha256.Sum256(parsedData.KeyBlob)
+		fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
+		signReq := &ExternalSignRequest{
+			SessionIdentifier: base64.StdEncoding.EncodeToString(parsedData.SessionID),
+			User:              parsedData.User,
+			Service:           parsedData.Service,
+			Algorithm:         parsedData.Algorithm,
+			KeyRef:            keyRef,
+			Fingerprint:       fp,
 		}
 		resp, err := broker.Ask(ctx, PromptItem{
 			SessionID:   sessionID,
@@ -109,11 +162,11 @@ func brokerExternalSignFuncWithMeta(
 			Port:        port,
 			Username:    username,
 			KeyRef:      keyRef,
-			Algorithm:   algo,
-			Fingerprint: ssh.FingerprintSHA256(pub),
+			Algorithm:   parsedData.Algorithm,
+			Fingerprint: fp,
 			Title:       "使用硬件安全密钥签名",
 			Instruction: keyRef,
-			PromptText:  base64.StdEncoding.EncodeToString(data),
+			SignRequest: signReq,
 			Echo:        false,
 		})
 		if err != nil {
@@ -124,9 +177,20 @@ func brokerExternalSignFuncWithMeta(
 		}
 		rawBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(resp.Secret))
 		if err != nil || len(rawBytes) == 0 {
-			return nil, fmt.Errorf("decode external signature payload: %w", err)
+			return nil, fmt.Errorf("%w: decode external signature payload", ErrAuthFailed)
 		}
-		return DecodeExternalSSHSignature(pub, algo, rawBytes)
+		signAlgo := strings.TrimSpace(algorithm)
+		if signAlgo == "" {
+			signAlgo = pub.Type()
+		}
+		sig, err := DecodeExternalSSHSignature(pub, signAlgo, rawBytes)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrAuthFailed, err)
+		}
+		if err := pub.Verify(data, sig); err != nil {
+			return nil, fmt.Errorf("%w: external signature verification failed", ErrAuthFailed)
+		}
+		return sig, nil
 	}
 }
 
@@ -182,6 +246,8 @@ func buildExternalKeySigners(
 	ctx context.Context,
 	specs []ExternalKeySpec,
 	signFn ExternalSignFunc,
+	state *endpointAuth,
+	certs map[string]string,
 ) ([]ssh.Signer, error) {
 	if len(specs) == 0 || signFn == nil {
 		return nil, nil
@@ -196,33 +262,23 @@ func buildExternalKeySigners(
 		if err != nil {
 			return nil, fmt.Errorf("parse external public key %q: %w", item.KeyRef, err)
 		}
-		basePub := parsed
-		var inlineCert *ssh.Certificate
-		if cert, ok := parsed.(*ssh.Certificate); ok {
-			if cert.CertType != ssh.UserCert {
-				return nil, fmt.Errorf("external certificate %q is not an SSH user certificate", item.KeyRef)
-			}
-			inlineCert = cert
-			basePub = cert.Key
+		if _, isCert := parsed.(*ssh.Certificate); isCert {
+			return nil, fmt.Errorf("%w: external key %q publicKey must not contain a certificate", ErrInvalidRequest, item.KeyRef)
 		}
-		signer := NewExternalSSHSigner(ctx, basePub, item.KeyRef, signFn)
-		if inlineCert != nil {
-			certSigner, cerr := ssh.NewCertSigner(inlineCert, signer)
-			if cerr != nil {
-				return nil, fmt.Errorf("wrap inline external certificate %q: %w", item.KeyRef, cerr)
-			}
-			out = append(out, certSigner)
-			continue
-		}
-		if certText := strings.TrimSpace(item.Certificate); certText != "" {
+		signer := newExternalSSHSignerWithState(ctx, parsed, item.KeyRef, signFn, state)
+		if certText := strings.TrimSpace(certs[item.KeyRef]); strings.TrimSpace(item.CertificateFingerprint) != "" {
 			cert, cerr := parseUserCertificateAuthorizedKey([]byte(certText))
 			if cerr != nil {
 				return nil, fmt.Errorf("parse external certificate %q: %w", item.KeyRef, cerr)
+			}
+			if want := strings.TrimSpace(item.CertificateFingerprint); want != "" && ssh.FingerprintSHA256(cert) != want {
+				return nil, fmt.Errorf("%w: external key %q certificate does not match the declared certificateFingerprint", ErrInvalidRequest, item.KeyRef)
 			}
 			certSigner, cerr := ssh.NewCertSigner(cert, signer)
 			if cerr != nil {
 				return nil, fmt.Errorf("wrap external certificate %q: %w", item.KeyRef, cerr)
 			}
+			state.noteExternal(certSigner, item.KeyRef)
 			out = append(out, certSigner)
 			continue
 		}
@@ -234,25 +290,25 @@ func buildExternalKeySigners(
 func parseUserCertificateAuthorizedKey(raw []byte) (*ssh.Certificate, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return nil, errors.New("SSH certificate is empty")
+		return nil, fmt.Errorf("%w: SSH certificate is empty", ErrAuthRequired)
 	}
 	pub, _, _, _, err := ssh.ParseAuthorizedKey(trimmed)
 	if err != nil {
-		return nil, fmt.Errorf("parse SSH certificate: %w", err)
+		return nil, fmt.Errorf("%w: parse SSH certificate: %v", ErrAuthRequired, err)
 	}
 	cert, ok := pub.(*ssh.Certificate)
 	if !ok {
-		return nil, errors.New("public key is not an OpenSSH certificate")
+		return nil, fmt.Errorf("%w: public key is not an OpenSSH certificate", ErrAuthRequired)
 	}
 	if cert.CertType != ssh.UserCert {
-		return nil, fmt.Errorf("unexpected SSH certificate type %d (expected user certificate)", cert.CertType)
+		return nil, fmt.Errorf("%w: unexpected SSH certificate type %d (expected user certificate)", ErrAuthRequired, cert.CertType)
 	}
 	now := uint64(time.Now().Unix())
 	if cert.ValidAfter != 0 && now < cert.ValidAfter {
-		return nil, errors.New("SSH user certificate is not yet valid")
+		return nil, fmt.Errorf("%w: SSH user certificate is not yet valid", ErrAuthRequired)
 	}
 	if cert.ValidBefore != ssh.CertTimeInfinity && cert.ValidBefore != 0 && now >= cert.ValidBefore {
-		return nil, errors.New("SSH user certificate has expired")
+		return nil, fmt.Errorf("%w: SSH user certificate has expired", ErrAuthRequired)
 	}
 	return cert, nil
 }
@@ -265,8 +321,12 @@ func resolveExplicitCertificate(certPEM, certPath string) (*ssh.Certificate, err
 		expanded := ExpandPath(certPath)
 		raw, err := os.ReadFile(expanded)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) || isDirPath(expanded) {
+				return nil, fmt.Errorf("%w: read SSH certificate %s: %v", ErrAuthRequired, expanded, err)
+			}
 			return nil, fmt.Errorf("read SSH certificate %s: %w", expanded, err)
 		}
+		defer clear(raw)
 		return parseUserCertificateAuthorizedKey(raw)
 	}
 	return nil, nil
@@ -282,6 +342,7 @@ func discoverCompanionUserCert(privateKeyPath string, basePub ssh.PublicKey) *ss
 	if err != nil {
 		return nil
 	}
+	defer clear(raw)
 	cert, err := parseUserCertificateAuthorizedKey(raw)
 	if err != nil {
 		return nil
@@ -319,8 +380,9 @@ func attachExplicitCertificateToSigners(signers []ssh.Signer, cert *ssh.Certific
 			if err != nil {
 				return nil, fmt.Errorf("bind SSH user certificate: %w", err)
 			}
+			// The certificate replaces the bare key: a declared certificate
+			// is never downgraded to its key (K1-4).
 			out = append(out, cs)
-			out = append(out, s)
 			matched = true
 		} else {
 			out = append(out, s)
@@ -330,88 +392,4 @@ func attachExplicitCertificateToSigners(signers []ssh.Signer, cert *ssh.Certific
 		return nil, fmt.Errorf("%w: SSH user certificate public key (%s) does not match any configured private/hardware key", ErrAuthFailed, ssh.FingerprintSHA256(cert.Key))
 	}
 	return out, nil
-}
-
-func extractFIDO2SKPublicKeyFromPrivateKeyStub(pemBytes []byte, privateKeyPath string) (ssh.PublicKey, bool) {
-	if pub, ok := ParseFIDO2PublicKey(pemBytes); ok {
-		return pub, true
-	}
-	expanded := ExpandPath(privateKeyPath)
-	if expanded != "" {
-		pubPath := expanded
-		if !strings.HasSuffix(pubPath, ".pub") {
-			pubPath += ".pub"
-		}
-		if rawPub, err := os.ReadFile(pubPath); err == nil {
-			return ParseFIDO2PublicKey(rawPub)
-		}
-	}
-	return nil, false
-}
-
-// ParseFIDO2PublicKey extracts a security-key public identity from an OpenSSH
-// private key stub, certificate, or public key file.
-func ParseFIDO2PublicKey(raw []byte) (ssh.PublicKey, bool) {
-	if block, _ := pem.Decode(raw); block != nil && block.Type == "OPENSSH PRIVATE KEY" {
-		pub, ok := parseOpenSSHKeyV1FirstPublicKey(block.Bytes)
-		return pub, ok && isFIDO2SecurityKeyType(pub.Type())
-	}
-	if pub, _, _, _, err := ssh.ParseAuthorizedKey(bytes.TrimSpace(raw)); err == nil {
-		if cert, ok := pub.(*ssh.Certificate); ok {
-			pub = cert.Key
-		}
-		if isFIDO2SecurityKeyType(pub.Type()) {
-			return pub, true
-		}
-	}
-	return nil, false
-}
-
-func isFIDO2SecurityKeyType(keyType string) bool {
-	return keyType == ssh.KeyAlgoSKED25519 || keyType == ssh.KeyAlgoSKECDSA256
-}
-
-func parseOpenSSHKeyV1FirstPublicKey(raw []byte) (ssh.PublicKey, bool) {
-	const magic = "openssh-key-v1\x00"
-	if !bytes.HasPrefix(raw, []byte(magic)) {
-		return nil, false
-	}
-	r := raw[len(magic):]
-	// ciphername (string), kdfname (string), kdfoptions (string), numKeys (uint32), pubKey0 (string)
-	for i := 0; i < 3; i++ {
-		var ok bool
-		_, r, ok = readSSHWireBytes(r)
-		if !ok {
-			return nil, false
-		}
-	}
-	if len(r) < 4 {
-		return nil, false
-	}
-	numKeys := binary.BigEndian.Uint32(r[:4])
-	r = r[4:]
-	if numKeys < 1 {
-		return nil, false
-	}
-	pubBlob, _, ok := readSSHWireBytes(r)
-	if !ok || len(pubBlob) == 0 {
-		return nil, false
-	}
-	pub, err := ssh.ParsePublicKey(pubBlob)
-	if err != nil {
-		return nil, false
-	}
-	return pub, true
-}
-
-func readSSHWireBytes(b []byte) ([]byte, []byte, bool) {
-	if len(b) < 4 {
-		return nil, nil, false
-	}
-	n := binary.BigEndian.Uint32(b[:4])
-	b = b[4:]
-	if uint64(len(b)) < uint64(n) {
-		return nil, nil, false
-	}
-	return b[:n], b[n:], true
 }

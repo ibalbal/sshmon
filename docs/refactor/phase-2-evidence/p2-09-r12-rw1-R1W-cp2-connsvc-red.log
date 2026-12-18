@@ -1,0 +1,43 @@
+# P2-09 R12 rework1 R1-W checkpoint 2 — connsvc-red
+# worktree: /Users/y/data/ios/sshmon-wt/p2-09 (RED = pre-checkpoint-2 snapshot of mesh/ + the same test bodies + RED adapter)
+
+=== RUN   TestP209RW1CP2GrantBorrowsOnlyItsOwnGeneration
+    p2_09_rw1_cp2_test.go:238: H2 borrowed a transport other than its own generation T2
+--- FAIL: TestP209RW1CP2GrantBorrowsOnlyItsOwnGeneration (0.02s)
+=== RUN   TestP209RW1CP2SessionParametersPerLease
+=== RUN   TestP209RW1CP2SessionParametersPerLease/monitor_then_tmux_PTY
+    p2_09_rw1_cp2_test.go:306: borrowed PTY started "shell", want tmux session work-b
+=== RUN   TestP209RW1CP2SessionParametersPerLease/tmux_A_then_tmux_B
+    p2_09_rw1_cp2_test.go:323: borrowed PTY started "exec:export LANG='en_US.UTF-8' LC_CTYPE='en_US.UTF-8'; if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s 'alpha'; else exec \"${SHELL:-/bin/sh}\" -l; fi", want tmux session beta
+=== RUN   TestP209RW1CP2SessionParametersPerLease/different_locales
+    p2_09_rw1_cp2_test.go:347: LANG first="de_DE.UTF-8" second="de_DE.UTF-8", want each lease's own locale
+--- FAIL: TestP209RW1CP2SessionParametersPerLease (0.07s)
+    --- FAIL: TestP209RW1CP2SessionParametersPerLease/monitor_then_tmux_PTY (0.02s)
+    --- FAIL: TestP209RW1CP2SessionParametersPerLease/tmux_A_then_tmux_B (0.03s)
+    --- FAIL: TestP209RW1CP2SessionParametersPerLease/different_locales (0.02s)
+=== RUN   TestP209RW1CP2RevokeDuringAuthenticationMethod
+    p2_09_rw1_cp2_test.go:391: no SSE event received: context deadline exceeded
+--- FAIL: TestP209RW1CP2RevokeDuringAuthenticationMethod (10.01s)
+=== RUN   TestP209RW1CP2RevokeBeforeOfferTombstone
+    p2_09_rw1_cp2_test.go:412: revoke of an unregistered value: HTTP 403, want 204
+--- FAIL: TestP209RW1CP2RevokeBeforeOfferTombstone (0.02s)
+=== RUN   TestP209RW1CP2CapacityExhaustion
+    p2_09_rw1_cp2_test.go:462: offer past capacity: HTTP 200 {"ticket":"55005b731e28a9cbfb9ca6e5dfcf68133497507fce99a9961e0a4308621aa038","sessionId":"8c8aec49-d8d5-414e-b15a-57f148a476c4","expiresAt":"2026-12-15T19:19:23.178799Z","plan":{"target":{"serverId":"srv-cp2-cap","credentialRevision":"2b9f3c1e-6d4a-4e8b-9a7c-5f1e0d2c3b4a","host":"198.51.100.77","port":22,"username":"ops","authMethod":"password","timeoutSeconds":0,"bypassOverride":"inherit"},"candidates":[{"kind":"direct","engine":"sshcore","bypassTUN":false}],"reason":"direct TCP"}}
+        , want 503
+--- FAIL: TestP209RW1CP2CapacityExhaustion (0.02s)
+=== RUN   TestP209RW1CP2HandshakeHostKeyReplacement
+    p2_09_rw1_cp2_test.go:531: grant verified under the replaced key: HTTP 200 {"ticket":"9e0c2e9c1517297764113ed1b2588b1a0c4eaaae44ac5ac2fe8c7b8b2ed195a0","sessionId":"0ff9dfbb-deea-400b-a596-3b09771171c8","expiresAt":"2026-12-15T19:19:23.200315Z","plan":{"target":{"serverId":"srv-cp2-hk","credentialRevision":"2b9f3c1e-6d4a-4e8b-9a7c-5f1e0d2c3b4a","host":"198.51.100.78","port":22,"username":"ops","authMethod":"password","timeoutSeconds":0,"bypassOverride":"inherit"},"candidates":[{"kind":"direct","engine":"sshcore","bypassTUN":false}],"reason":"direct TCP"}}
+        , want 403
+--- FAIL: TestP209RW1CP2HandshakeHostKeyReplacement (0.02s)
+=== RUN   TestP209RW1CP2ConcurrentAndConsecutiveRecovery
+--- PASS: TestP209RW1CP2ConcurrentAndConsecutiveRecovery (3.04s)
+=== RUN   TestP209RW1CP2PasswordWithCertificateRefusedAtDeclaration
+    p2_09_rw1_cp2_test.go:595: password with a required certificate: HTTP 200 {"ticket":"a83e6c08f25501b6c61bc495070bf937efa90dda238084c4ef92335720c3aef8","sessionId":"75078a7b-97d7-4d78-9fb2-2bceb900cc36","expiresAt":"2026-12-15T19:19:26.251638Z","plan":{"target":{"serverId":"srv-cp2-cert","credentialRevision":"2b9f3c1e-6d4a-4e8b-9a7c-5f1e0d2c3b4a","host":"198.51.100.80","port":22,"username":"ops","authMethod":"password","certificatePath":"/nonexistent/id-cert.pub","timeoutSeconds":0,"bypassOverride":"inherit"},"candidates":[{"kind":"direct","engine":"sshcore","bypassTUN":false}],"reason":"direct TCP"}}
+        , want 400 invalidRequest
+--- FAIL: TestP209RW1CP2PasswordWithCertificateRefusedAtDeclaration (0.01s)
+=== RUN   TestP209RW1CP2RevokeDuringExternalSignature
+    p2_09_rw1_cp2_test.go:633: no SSE event received: context deadline exceeded
+--- FAIL: TestP209RW1CP2RevokeDuringExternalSignature (10.01s)
+FAIL
+FAIL	sshmon/mesh/connsvc	23.509s
+FAIL

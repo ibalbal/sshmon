@@ -27,20 +27,33 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     let inputGate: TerminalSessionInputGate
     let probes: TerminalSessionProbes
     let writer: TerminalSessionTransportWriter
+    let checkpointController: TerminalSessionCheckpointController
 
     private let queueKey = DispatchSpecificKey<Void>()
-    private let searchGenLock = OSAllocatedUnfairLock(initialState: UInt64(0))
+    let searchGenLock = OSAllocatedUnfairLock(initialState: UInt64(0))
     private let resizeLock = OSAllocatedUnfairLock(initialState: ResizeState())
     private let hooksLock = OSAllocatedUnfairLock<TerminalSessionDriverHooks?>(initialState: nil)
+    private let afterSliceHookLock = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+    private let beforePublishRestoreHookLock = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+    #if DEBUG
+    private let beforeTransportStartHookLock = OSAllocatedUnfairLock<(@Sendable () async -> Void)?>(initialState: nil)
+    #endif
 
     // Strictly confined to `parserQueue`.
-    var state: TerminalSessionState
+    var state: TerminalSessionState {
+        didSet {
+            if state.title != oldValue.title || state.workingDirectory != oldValue.workingDirectory {
+                checkpointController.markDirty(isEnded: isEnded)
+            }
+        }
+    }
     var feedback = TerminalFeedbackBatch()
     let closeRequested = OSAllocatedUnfairLock(initialState: false)
     var inputNoticeGen: UInt64 = 0
     var restoreGapGen: UInt64 = 0
     var shellReplacedNoticeGen: UInt64 = 0
 
+    let syntheticTrace = TerminalSyntheticTrace()
     var parsedOffset: UInt64 = 0
     var hasParsedOffset = false
     var totalParsedBytes: UInt64 = 0
@@ -55,8 +68,11 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     var allowLiveProbes = false
     var isDetaching = false
     var isEnded = false
+    var hasUncommittedSyntheticOutput = false
+    var pendingRestorePublishToken: CheckpointGrant?
     var currentParsedSize: TerminalSize
     private var activeBatch: ActiveBatchState?
+    private var needsPostHooksPublish = false
 
     init(
         id: UUID,
@@ -67,7 +83,14 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         platformCallbacks: TerminalSessionPlatformCallbacks,
         scheduler: any TerminalSessionScheduling,
         framePublishInterval: Duration,
-        restoredBaseline: TerminalSessionRestoredBaseline? = nil
+        checkpoints: TerminalCheckpointStore,
+        checkpointing: TerminalCheckpointContext?,
+        scope: TerminalSessionScope? = nil,
+        hostingResolver: any TerminalHostingResolver,
+        restorationMode: TerminalRestorationMode,
+        hasPendingRestoreCheckpoint: Bool = false,
+        dateProvider: @escaping @Sendable () -> Date,
+        serializeStateOverride: (@Sendable () throws -> Data)?
     ) {
         let queue = DispatchQueue(label: "com.airtty.terminal.parser.\(id.uuidString)", qos: .userInitiated)
         queue.setSpecific(key: queueKey, value: ())
@@ -76,32 +99,86 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         self.platformCallbacks = platformCallbacks
         self.currentParsedSize = initialSize
 
-        if let baseline = restoredBaseline {
-            self.parsedOffset = baseline.streamOffset
-            self.hasParsedOffset = true
-            self.parsedShellGeneration = baseline.shellGeneration
-            self.writableShellGeneration = baseline.shellGeneration
-            self.currentPTYSessionID = baseline.ptySessionID
-            self.pendingRestoredBaseline = baseline
-        }
+        let scope = scope ?? TerminalSessionScope(id: id, store: checkpoints, context: checkpointing,
+                                                  guardState: stateGuard)
+        let checkpointController = TerminalSessionCheckpointController(
+            sessionID: id, parserQueue: queue, queueKey: queueKey, stateGuard: stateGuard,
+            checkpoints: checkpoints, checkpointing: checkpointing, scope: scope,
+            hostingResolver: hostingResolver, restorationMode: restorationMode, scheduler: scheduler,
+            dateProvider: dateProvider, serializeStateOverride: serializeStateOverride
+        )
+        self.checkpointController = checkpointController
 
         var initialState = TerminalSessionState()
         initialState.scroll = stateGuard.scrollState
+        initialState.checkpoint = checkpointController.currentStatus
         self.state = initialState
 
-        let gate = TerminalSessionInputGate()
+        let gate = TerminalSessionInputGate(
+            startsInRestorePreparation: restorationMode == .automatic && hasPendingRestoreCheckpoint,
+            startsInHistoryOnly: restorationMode == .historyOnly, scope: scope
+        )
         self.inputGate = gate
-        self.writer = TerminalSessionTransportWriter(transport: transport, inputGate: gate)
+        let writer = TerminalSessionTransportWriter(transport: transport, inputGate: gate)
+        if restorationMode == .historyOnly {
+            writer.closeWithoutStart()
+        }
+        self.writer = writer
         self.probes = TerminalSessionProbes(
             parserQueue: queue, queueKey: queueKey, stateGuard: stateGuard,
             plugins: plugins, scheduler: scheduler, framePublishInterval: framePublishInterval
         )
+        checkpointController.installPeriodicCaptureHandler { [weak self] in
+            self?.runPeriodicCheckpointCapture()
+        }
         writer.writes.onNoticesPending { [weak self] in
             queue.async { [weak self] in self?.drainInputNotices() }
         }
+        checkpointController.activateRegistration { [weak self] in
+            guard let self else { return }
+            self.publishRevocation()
+            if let pendingToken = self.pendingRestorePublishToken,
+               !self.checkpointController.canPublishRestore(pendingToken) {
+                self.resetRestoredParserState()
+                return
+            }
+            let waiters = self.checkpointController.applyRevocationOnParserQueue(into: &self.state)
+            self.flushImmediately { _ in for waiter in waiters { waiter.finish() } }
+        }
     }
 
-    func installHooks(_ hooks: TerminalSessionDriverHooks) { hooksLock.withLock { $0 = hooks } }
+    func setAfterSliceHookForTesting(_ hook: (@Sendable () -> Void)?) {
+        afterSliceHookLock.withLock { $0 = hook }
+    }
+
+    func setBeforePublishRestoreHookForTesting(_ hook: (@Sendable () -> Void)?) {
+        beforePublishRestoreHookLock.withLock { $0 = hook }
+    }
+
+    func invokeBeforePublishRestoreHook() {
+        beforePublishRestoreHookLock.withLock { $0 }?()
+    }
+
+    #if DEBUG
+    func setBeforeTransportStartHookForTesting(_ hook: (@Sendable () async -> Void)?) {
+        beforeTransportStartHookLock.withLock { $0 = hook }
+    }
+
+    func invokeBeforeTransportStartHookIfSet() async {
+        if let hook = beforeTransportStartHookLock.withLock({ $0 }) {
+            await hook()
+        }
+    }
+    #endif
+
+    func installHooks(_ hooks: TerminalSessionDriverHooks) {
+        hooksLock.withLock { $0 = hooks }
+        parserQueue.async { [weak self] in
+            guard let self, self.needsPostHooksPublish else { return }
+            self.needsPostHooksPublish = false
+            self.flushImmediately()
+        }
+    }
     func currentHooks() -> TerminalSessionDriverHooks? { hooksLock.withLock { $0 } }
 
     @discardableResult
@@ -140,7 +217,6 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
                     probes.cancelProbeTimer()
                 }
                 if segment.bytes.isEmpty {
-                    if segment.kind != .synthetic { parsedShellGeneration = segment.shellGeneration }
                     batch.segmentIndex += 1
                     continue
                 }
@@ -148,6 +224,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
                 batch.currentSegmentPrepared = true
             }
 
+            if segment.kind == .synthetic { syntheticTrace.begin(parsedOffset, parsedShellGeneration) }
             let consumed = stateGuard.feed(batch.remaining, budget: TerminalParseBudget())
             guard consumed > 0 else {
                 triggerProtocolError("Terminal parser made no progress on non-empty output slice")
@@ -161,6 +238,10 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
                 parsedOffset &+= UInt64(consumed)
                 hasParsedOffset = true
                 parsedShellGeneration = segment.shellGeneration
+                hasUncommittedSyntheticOutput = false
+            } else {
+                syntheticTrace.end(parsedOffset, parsedShellGeneration)
+                hasUncommittedSyntheticOutput = true
             }
 
             let parseEvents = stateGuard.drainEvents()
@@ -171,6 +252,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
                 consumedBytes: consumed
             )
             syncDec2026Timer()
+            checkpointController.markDirty(isEnded: isEnded)
 
             if batch.remaining.isEmpty {
                 batch.segmentIndex += 1
@@ -180,6 +262,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
 
             if batch.currentSegmentPrepared || batch.segmentIndex < batch.segments.count {
                 activeBatch = batch
+                if let hook = afterSliceHookLock.withLock({ $0 }) { hook() }
                 parserQueue.async { [weak self] in self?.processNextBatchSlice() }
                 return
             }
@@ -230,7 +313,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     // MARK: - Stamped Inputs, Paste & Coalesced Resize (B1, B7, Structural #4)
 
     func enqueueResize(_ target: TerminalSize) {
-        guard !inputGate.isInputClosed else { return }
+        guard inputGate.allowsLocalResize else { return }
         let shouldSchedule: Bool = resizeLock.withLock { state in
             state.pendingTarget = target
             guard !state.scheduled else { return false }
@@ -248,7 +331,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
             state.pendingTarget = nil
             return pending
         }
-        guard let target, !isDetaching, !isEnded, !inputGate.isInputClosed, target != currentParsedSize else { return }
+        guard let target, !isDetaching, !isEnded, inputGate.allowsLocalResize, target != currentParsedSize else { return }
         currentParsedSize = target
         stateGuard.resize(cols: target.cols, rows: target.rows)
         let events = stateGuard.drainEvents()
@@ -256,80 +339,11 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
             processParseEvents(events, origin: .localResize, segmentShellGeneration: nil, consumedBytes: 0)
         }
         syncDec2026Timer()
-        writer.enqueueResize(target)
+        checkpointController.markDirty(isEnded: isEnded)
+        if !inputGate.isHistoryOnly && !state.isHistoryOnly && !inputGate.isInputClosed {
+            writer.enqueueResize(target)
+        }
         scheduleCoalescedPublish()
-    }
-
-    // MARK: - Selection, Search, Screen Text & Notices
-
-    func computeSelection(
-        kind: TerminalSessionSelectionComputeKind,
-        completion: @escaping @Sendable (TerminalSelectionRange?) -> Void
-    ) {
-        parserQueue.async { [stateGuard] in
-            let range = stateGuard.readContent { terminal in
-                switch kind {
-                case .word(let row, let col):
-                    return TerminalSessionTextAndSearch.computeWordSelection(terminal: terminal, row: row, col: col)
-                case .line(let row):
-                    return TerminalSessionTextAndSearch.computeLineSelection(terminal: terminal, row: row)
-                }
-            }
-            completion(range)
-        }
-    }
-
-    func selectedText() async -> String? {
-        await withCheckedContinuation { cont in
-            parserQueue.async { [stateGuard] in
-                guard let selection = stateGuard.selectionSnapshot() else { cont.resume(returning: nil); return }
-                let text = stateGuard.readContent { TerminalSessionTextAndSearch.extractText(terminal: $0, range: selection) }
-                cont.resume(returning: text)
-            }
-        }
-    }
-
-    func screenText(range: TerminalTextRange) async -> String {
-        await withCheckedContinuation { cont in
-            parserQueue.async { [stateGuard] in
-                let text = stateGuard.readContent { TerminalSessionTextAndSearch.extractText(terminal: $0, range: range) }
-                cont.resume(returning: text)
-            }
-        }
-    }
-
-    func recordSearchGeneration(_ generation: UInt64) { searchGenLock.withLock { $0 = generation } }
-
-    func search(_ query: TerminalSearchQuery?, generation: UInt64) async -> TerminalSearchSummary {
-        await withCheckedContinuation { cont in
-            parserQueue.async { [stateGuard, searchGenLock] in
-                guard searchGenLock.withLock({ $0 == generation }) else {
-                    cont.resume(returning: TerminalSearchSummary(matchCount: 0, truncated: false))
-                    return
-                }
-                guard let query, !query.text.isEmpty else {
-                    if searchGenLock.withLock({ $0 == generation }) { stateGuard.setSearchHighlights([], current: nil) }
-                    cont.resume(returning: TerminalSearchSummary(matchCount: 0, truncated: false))
-                    return
-                }
-                let result = stateGuard.readContent { TerminalSessionTextAndSearch.performSearch(terminal: $0, query: query) }
-                if searchGenLock.withLock({ $0 == generation }) {
-                    stateGuard.setSearchHighlights(result.matches, current: result.matches.first)
-                }
-                cont.resume(returning: TerminalSearchSummary(matchCount: result.matches.count, truncated: result.truncated))
-            }
-        }
-    }
-
-    func clearNotice(_ kind: TerminalSessionNoticeKind, expectedGen: UInt64) {
-        parserQueue.async { [weak self] in
-            guard let self else { return }
-            switch kind {
-            case .inputNotice: if self.inputNoticeGen == expectedGen { self.state.inputNotice = nil }
-            case .restoreGap: if self.restoreGapGen == expectedGen { self.state.restoreGap = false }
-            case .shellReplacedNotice: if self.shellReplacedNoticeGen == expectedGen { self.state.shellReplacedNotice = false }
-            }
-        }
     }
 
     // MARK: - Lifecycle Control & Deterministic Idle Drain
@@ -344,18 +358,6 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
             self.probes.cancelProbeTimer()
         }
         return shouldSendDetach
-    }
-
-    func markEndedWithoutStart() {
-        inputGate.closeWithoutStart()
-        writer.closeWithoutStart()
-        probes.cancelAllTimers(permanently: true)
-        parserQueue.async { [weak self] in
-            guard let self else { return }
-            self.isDetaching = true
-            self.isEnded = true
-            self.state.link = .ended(exitCode: nil, error: nil)
-        }
     }
 
     func drainIdle(coalescer: TerminalOutputCoalescer) async {
@@ -388,8 +390,12 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
 
     func shutdownOnDeinit() {
         hooksLock.withLock { $0 = nil }
+        #if DEBUG
+        beforeTransportStartHookLock.withLock { $0 = nil }
+        #endif
         inputGate.shutdownOnDeinit()
         probes.cancelAllTimers(permanently: true)
+        checkpointController.cancelTimers(permanently: true)
         writer.shutdownOnDeinit()
     }
 
@@ -397,7 +403,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
 
     var isDisconnected: Bool {
         switch state.link {
-        case .reconnecting, .daemonRestarting, .ended: return true
+        case .restored, .reconnecting, .daemonRestarting, .ended: return true
         case .connecting, .attached: return false
         }
     }
@@ -410,6 +416,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
 
     private func handleDec2026Expired(at expiry: ContinuousClock.Instant) {
         guard !isEnded, stateGuard.expireSynchronizedOutput(at: expiry) else { return }
+        checkpointController.markDirty(isEnded: isEnded)
         let events = stateGuard.drainEvents()
         if !events.isEmpty {
             let kind: AirTTYTerminalOutput.Kind = allowLiveProbes ? .live : .replay
@@ -441,12 +448,19 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         if probes.consumePendingPublishFlag() { publishCurrentSnapshot(completion: nil) }
     }
 
-    func flushImmediately(completion: (@MainActor @Sendable () -> Void)? = nil) {
+    func flushImmediately(
+        restoreToken: CheckpointGrant? = nil,
+        completion: (@MainActor @Sendable (Bool) -> Void)? = nil
+    ) {
         _ = probes.consumePendingPublishFlag()
-        publishCurrentSnapshot(completion: completion)
+        publishCurrentSnapshot(restoreToken: restoreToken, completion: completion)
     }
 
-    private func publishCurrentSnapshot(completion: (@MainActor @Sendable () -> Void)?) {
+    private func publishCurrentSnapshot(
+        restoreToken: CheckpointGrant? = nil,
+        completion: (@MainActor @Sendable (Bool) -> Void)?
+    ) {
+        let effectiveRestoreToken = restoreToken ?? pendingRestorePublishToken
         let snapshot = TerminalSessionSnapshot(
             state: state,
             metrics: TerminalSessionMetrics(
@@ -455,14 +469,19 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
             ),
             inputNoticeGen: inputNoticeGen,
             restoreGapGen: restoreGapGen,
-            shellReplacedNoticeGen: shellReplacedNoticeGen
+            shellReplacedNoticeGen: shellReplacedNoticeGen,
+            restoreToken: effectiveRestoreToken
         )
         if let hooks = currentHooks() {
+            needsPostHooksPublish = false
             let pending = feedback
             feedback = TerminalFeedbackBatch()
             hooks.onSnapshot(snapshot, pending, completion)
-        } else if let completion {
-            DispatchQueue.main.async { MainActor.assumeIsolated { completion() } }
+        } else {
+            needsPostHooksPublish = true
+            if let completion {
+                DispatchQueue.main.async { MainActor.assumeIsolated { completion(false) } }
+            }
         }
     }
 }

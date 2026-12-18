@@ -206,7 +206,7 @@ func TestClause6PeerLegSwitchCloseVerdictRedeliveryDupAndReclose(t *testing.T) {
 	})
 
 	ticket := requestAuxiliaryTicket(t, s, conn.TicketRequest{
-		Kind: conn.StreamKindPTY, Target: conn.Target{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
+		Kind: conn.StreamKindPTY, Target: conn.ConnectionTarget{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
 		PTY: &conn.PTYTicketOptions{Resume: &conn.PTYResumeOptions{
 			PTYSessionID: "peer-c6-leg", ResumeOffset: 0, AttachIntent: conn.PTYAttachIntentObserve,
 		}},

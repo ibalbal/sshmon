@@ -34,7 +34,7 @@ public actor FakePTYSessionService: PTYSessionService {
     }
 
     func opened(
-        _ handle: FakePTYHandle, target: AirTTYTarget, size: TerminalSize, name: String?, labels: [String: String]
+        _ handle: FakePTYHandle, target: AirTTYConnectionTarget, size: TerminalSize, name: String?, labels: [String: String]
     ) async {
         guard let id = handle.ptySessionID else { return }
         let host = handle.route.engine == .netd ? target.peerNodeID ?? "" : ""

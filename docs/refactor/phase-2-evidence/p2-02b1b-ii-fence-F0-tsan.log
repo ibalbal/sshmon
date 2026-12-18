@@ -1,0 +1,158 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 590]
+[Planning deferred tasks]
+[1 / 226] SSHMonTestSupportTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/.build/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[54 / 210] SSHMonTestSupport
+[72 / 218] SSHMonTestSupport
+[76 / 218] SSHMonShared
+[84 / 217] SSHMonShared
+[96 / 230] SSHMonShared
+[99 / 246] SSHMonTestSupportTests-product
+[101 / 246] SwiftTerm
+[107 / 246] SSHMonTestSupportTests-product
+[113 / 246] SSHMonPersistence
+[115 / 246] SSHMonPersistence
+[122 / 246] SwiftTerm
+[123 / 246] SSHMonTestSupportTests-product
+[125 / 246] SSHMonShared
+[131 / 246] SSHMonTestSupportTests-product
+[132 / 246] SSHMonPersistence
+[135 / 245] SSHMonShared
+[142 / 245] SSHMonPersistence
+[142 / 245] SSHMonTestSupportTests-product
+[155 / 252] SSHMonTestSupportTests-product
+[161 / 250]
+[167 / 270] SSHMonPersistenceTests-product
+[171 / 270] SSHMonPersistenceTests-product
+[180 / 270] SSHMonSharedTests-product
+[181 / 270] SSHMonSharedTests-product
+[183 / 270] SSHMonCore
+[184 / 270] SwiftTerm
+[187 / 270] SSHMonCore
+[189 / 270] SSHMonCore
+[190 / 270] SSHMonPersistenceTests-product
+[192 / 270] SSHMonPersistenceTests-product
+[192 / 270]
+[200 / 268] SSHMonSharedTests-product
+[203 / 265] SSHMonCore-product
+[205 / 263] TerminalCheckpointClient-product
+[210 / 280] SSHMonSSHMac
+[211 / 280] TerminalCheckpointClient-product
+[215 / 280] SSHMonSSHMac
+[216 / 280] SSHMonSSHMac
+[218 / 280] TerminalCheckpointClient-product
+[222 / 280] TerminalSessionBench-product
+[226 / 280] SSHMonSSHMac
+[227 / 280] SSHMonSSHMac
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[232 / 278] SSHMonSSHMac
+[232 / 278] SSHMonCore
+[232 / 278] SSHMonSSHMac
+[233 / 278] SSHMonCore
+[235 / 278] SSHMonCore
+[252 / 278] SSHMonSSHMac-product
+[252 / 278] SSHMonSSHMacTests-product
+[264 / 304] SSHMonCoreTests-product
+[266 / 304] SSHMonSSHMacTests-product
+[269 / 304] SSHMonCoreTests-product
+[270 / 304] SSHMonCoreTests-product
+[272 / 304] SSHMonCoreTests-product
+[275 / 304] SSHMonCoreTests-product
+[276 / 304] SSHMonCoreTests-product
+[277 / 304] SSHMonCoreTests-product
+[279 / 304] SSHMonCoreTests-product
+[283 / 304] SSHMonCoreTests-product
+[289 / 304] TerminalCheckpointClient-product
+[291 / 304] TerminalCheckpointClient-product
+[292 / 304] SSHMonCoreTests-product
+[292 / 304] SSHMonSSHMacTests-product
+[294 / 304] SSHMonCoreTests-product
+[295 / 304] SSHMonSSHMacTests-product
+[296 / 304] SSHMonSSHMacTests-product
+[296 / 302] SSHMonCoreTests-product
+[298 / 302] SSHMonCoreTests-product
+[300 / 302] SSHMonCoreTests-product
+Build complete! (26.74秒)
+Test Suite 'Selected tests' started at 2026-12-18 08:14:27.845.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 08:14:27.847.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 08:14:27.847.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:14:27.847.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:14:30.081.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 08:14:30.083.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 08:14:30.083.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:14:30.083.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:14:32.321.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 08:14:32.323.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 08:14:32.323.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:14:32.323.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:14:34.569.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 08:14:34.571.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 08:14:34.571.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:14:34.571.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:14:36.778.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 08:14:36.780.
+Test Suite 'TerminalCheckpointAuthorityTests' started at 2026-12-18 08:14:36.780.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA01A02InvalidTargetCannotAcquireSave]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA01A02InvalidTargetCannotAcquireSave]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA03A04A05A17SlotConflictAndBothReplacementOrders]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA03A04A05A17SlotConflictAndBothReplacementOrders]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA06A07ForeignForgetPreservesOtherOwner]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA06A07ForeignForgetPreservesOtherOwner]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA08OldCoreCannotDeleteRecreatedFile]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA08OldCoreCannotDeleteRecreatedFile]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA09A10A13A21FailureRetryOnlyOriginalAndConfirmedExit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA09A10A13A21FailureRetryOnlyOriginalAndConfirmedExit]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA10CorruptRemovalDerivesOnlyBoundFallback]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA10CorruptRemovalDerivesOnlyBoundFallback]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA11ReplacementCannotBeDeletedByRetry]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA11ReplacementCannotBeDeletedByRetry]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA12A18ForgetOrReleaseWithoutDisk]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA12A18ForgetOrReleaseWithoutDisk]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA14HostingAndScope]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA14HostingAndScope]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA15A19A20A25RevokeQuarantineAndRelogin]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA15A19A20A25RevokeQuarantineAndRelogin]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA15RevokeReadDisplayAndStartIncludingNoFile]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA15RevokeReadDisplayAndStartIncludingNoFile]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA16OwnerGuestOwner]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA16OwnerGuestOwner]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA20SaveJoinAndEvictionRevalidateTogether]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA20SaveJoinAndEvictionRevalidateTogether]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA22DeniedAndUnknownPreserveEligibility]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA22DeniedAndUnknownPreserveEligibility]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA23DirectoryAlias]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA23DirectoryAlias]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA24IssuerAndOrderBoundary]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA24IssuerAndOrderBoundary]' passed (0.001 seconds).
+Test Suite 'TerminalCheckpointAuthorityTests' passed at 2026-12-18 08:14:36.807.
+	 Executed 16 tests, with 0 failures (0 unexpected) in 0.025 (0.027) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-18 08:14:36.807.
+	 Executed 16 tests, with 0 failures (0 unexpected) in 0.025 (0.027) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:14:36.807.
+	 Executed 16 tests, with 0 failures (0 unexpected) in 0.025 (0.029) seconds

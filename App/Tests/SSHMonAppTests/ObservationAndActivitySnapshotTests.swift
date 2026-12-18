@@ -97,7 +97,7 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
     func testTerminalTabStateIsIsolatedFromViewportScrollAndLatencyUpdates() {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "tab-obs", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.showPreview()
 
         let tabChipInvalidations = FlagBox()
@@ -134,7 +134,7 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
     func testActivityStateMachineSnapshotAcrossShellBatchInteractiveTUIAndCompletion() {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "activity-snap", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
 
         // 1. Unstarted idle state
         XCTAssertEqual(session.tabActivityState, .unstarted)

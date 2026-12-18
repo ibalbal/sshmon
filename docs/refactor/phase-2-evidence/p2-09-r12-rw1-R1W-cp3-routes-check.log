@@ -1,0 +1,30 @@
+=== RUN   TestP209RW1CP3RouteProbeZeroPrivateReads
+--- PASS: TestP209RW1CP3RouteProbeZeroPrivateReads (0.00s)
+PASS
+ok  	sshmon/mesh/conn	1.542s
+=== RUN   TestP209RW1CP3ProbeDefersEngineToAuthorization
+--- PASS: TestP209RW1CP3ProbeDefersEngineToAuthorization (0.03s)
+=== RUN   TestP209RW1CP3FIDO2AfterOfferAdmission
+--- PASS: TestP209RW1CP3FIDO2AfterOfferAdmission (0.03s)
+=== RUN   TestP209RW1CP3HandleKeepsGrantedEngine
+--- PASS: TestP209RW1CP3HandleKeepsGrantedEngine (0.02s)
+=== RUN   TestP209RW1CP3OffloadNeverForwardsProofOrMaterial
+=== RUN   TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/monitor
+=== RUN   TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/sftp
+--- PASS: TestP209RW1CP3OffloadNeverForwardsProofOrMaterial (0.02s)
+    --- PASS: TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/monitor (0.01s)
+    --- PASS: TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/sftp (0.01s)
+=== RUN   TestP209RW1CP3OpenSSHRejectsEmptyControlMasterRecord
+--- PASS: TestP209RW1CP3OpenSSHRejectsEmptyControlMasterRecord (0.01s)
+=== RUN   TestP209RW1CP3RouteProbe
+--- PASS: TestP209RW1CP3RouteProbe (0.01s)
+=== RUN   TestP209RW1CP3UndeterminedIdentityProbeStaysLocal
+--- PASS: TestP209RW1CP3UndeterminedIdentityProbeStaysLocal (0.01s)
+=== RUN   TestP209RW1CP3OfferPlansFIDO2WithoutPublicHalf
+--- PASS: TestP209RW1CP3OfferPlansFIDO2WithoutPublicHalf (0.01s)
+=== RUN   TestP209RW1CP3OffloadedOfferVoidedAndMaterialCleared
+--- PASS: TestP209RW1CP3OffloadedOfferVoidedAndMaterialCleared (0.01s)
+=== RUN   TestP209RW1CP3OffloadedHandleValidatedNotConsumed
+--- PASS: TestP209RW1CP3OffloadedHandleValidatedNotConsumed (0.02s)
+PASS
+ok  	sshmon/mesh/connsvc	1.806s

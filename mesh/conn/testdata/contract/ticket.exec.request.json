@@ -10,6 +10,7 @@
     "peerNodeId": "peer-example",
     "peerService": "hostSSH"
   },
+  "requestId": "8995b92a-8495-4400-b8aa-74063f602c17",
   "kind": "exec",
   "exec": {
     "command": "uname -a",

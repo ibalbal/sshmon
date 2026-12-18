@@ -77,6 +77,8 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: victimURL, encoding: .utf8), "untouched")
     }
 
+    #if !SSHMON_MAS
+    // Only the direct build launches an external netd and redirects its stderr.
     @MainActor
     func testDaemonStderrWritesOver64KBWithoutPipeDeadlockAndReadsFailureDiagnosticFromOffset() async throws {
         let tempDir = URL(fileURLWithPath: "/tmp/sm-netdproc-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -169,6 +171,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         XCTAssertTrue(failController.bannerMessage.contains("FATAL_BIND_ERROR: address already in use"))
         XCTAssertTrue(failController.bannerMessage.contains(String(repeating: "Z", count: 300)))
     }
+    #endif
 
     // MARK: - 2. Notification Click Routing (RuntimeOptions & AppModel)
 

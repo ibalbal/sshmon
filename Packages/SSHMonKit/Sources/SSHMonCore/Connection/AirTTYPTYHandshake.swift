@@ -315,7 +315,9 @@ protocol AirTTYPTYHandshake: PTYHandle {
     var localFeedbackEvents: AsyncStream<AirTTYTerminalEvent> { get }
     var l1Metrics: AirTTYStreamBufferMetrics? { get }
 
-    func writeImmediately(_ data: Data) async throws -> Bool
+    func discardInput(bytes: Int)
+    func write(_ data: Data, canQueue: Bool, forGeneration: UInt64?) async throws -> Bool
+    func claimControl(_ claim: AirTTYControlClaim, size: TerminalSize) async throws -> Bool
     /// Requests host termination with a unique `requestID` without locally closing the wire (Clause 6).
     func requestHostClose() async -> AirTTYHostCloseSendResult
     /// Reports whether the host has already delivered an accepted close verdict (exit or matched denial).
@@ -350,13 +352,14 @@ extension AirTTYPTYHandshake {
 /// and to keep wire `inputDropped` strictly inside `orderedEvents`.
 protocol AirTTYDeferredHandoffService: ConnectionService {
     func openPTYForAttachment(
-        _ target: AirTTYTarget,
+        _ target: AirTTYConnectionTarget,
         size: TerminalSize,
         term: String,
         name: String?,
         labels: [String: String],
         resume: AirTTYPTYResume?,
         interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle
 }

@@ -16,7 +16,12 @@ public extension CredentialsStoring {
     }
 
     func saveIdentityPrivateKey(_ pem: String, for identityID: UUID) throws {
-        try save(pem, reference: CredentialsStore.identityPrivateKeyReference(for: identityID))
+        let ref = CredentialsStore.identityPrivateKeyReference(for: identityID)
+        if let metaStore = self as? any CredentialsPublicKeyMetadataProviding {
+            try metaStore.save(pem, reference: ref, publicKeyMetadata: AirTTYOpenSSHPublicKey.extractPublicKeyLine(fromPEM: pem))
+        } else {
+            try save(pem, reference: ref)
+        }
     }
 
     func readIdentityPrivateKey(for identityID: UUID) throws -> String? {
@@ -60,7 +65,12 @@ public extension CredentialsStoring {
     }
 
     func saveJumpPrivateKey(_ pem: String, for channelID: UUID) throws {
-        try save(pem, reference: CredentialsStore.jumpPrivateKeyReference(for: channelID))
+        let ref = CredentialsStore.jumpPrivateKeyReference(for: channelID)
+        if let metaStore = self as? any CredentialsPublicKeyMetadataProviding {
+            try metaStore.save(pem, reference: ref, publicKeyMetadata: AirTTYOpenSSHPublicKey.extractPublicKeyLine(fromPEM: pem))
+        } else {
+            try save(pem, reference: ref)
+        }
     }
 
     func readJumpPrivateKey(for channelID: UUID) throws -> String? {
@@ -122,11 +132,19 @@ public extension CredentialsStore {
         for configuration: SSHConnectionConfiguration,
         credentialStore: (any CredentialsStoring)?
     ) -> String? {
+        try? resolveIdentityOrKeychainPEM(for: configuration, credentialStore: credentialStore, bookmarks: .system)
+    }
+
+    internal static func resolveIdentityOrKeychainPEM(
+        for configuration: SSHConnectionConfiguration,
+        credentialStore: (any CredentialsStoring)?,
+        bookmarks: CredentialBookmarkResolver
+    ) throws -> String? {
         if let override = configuration.privateKeyPEMOverride, !override.isEmpty {
             return override
         }
 
-        if let store = credentialStore {
+        if let store = configuration.revisionStore(credentialStore) {
             if let identityID = configuration.identityID,
                let pem = try? store.readIdentityPrivateKey(for: identityID),
                !pem.isEmpty {
@@ -147,7 +165,7 @@ public extension CredentialsStore {
             }
         }
 
-        return resolvePrivateKeyPEM(for: configuration, credentialStore: credentialStore)
+        return try resolvePrivateKeyPEM(for: configuration, credentialStore: credentialStore, bookmarks: bookmarks)
     }
 }
 #endif

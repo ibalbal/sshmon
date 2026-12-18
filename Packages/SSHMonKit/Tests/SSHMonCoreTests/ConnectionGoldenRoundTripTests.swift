@@ -76,19 +76,21 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             "Golden contract fixture mismatch — unmapped on disk: \(unmapped), stale in registry: \(stale)"
         )
 
-        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 121)
-        XCTAssertEqual(ConnectionContractHarness.expectedRootGoldenCount, 76)
-        XCTAssertEqual(ConnectionContractHarness.expectedP2GoldenCount, 18)
+        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 149)
+        XCTAssertEqual(ConnectionContractHarness.expectedRootGoldenCount, 78)
+        XCTAssertEqual(ConnectionContractHarness.expectedP2GoldenCount, 19)
+        XCTAssertEqual(ConnectionContractHarness.expectedP209GoldenCount, 25)
         XCTAssertEqual(diskFiles.count, ConnectionContractHarness.expectedGoldenCount)
         XCTAssertEqual(diskFiles.filter { !$0.contains("/") }.count, ConnectionContractHarness.expectedRootGoldenCount)
 
         let nullCount = registry.filter(\.isNullPlaceholder).count
-        XCTAssertEqual(ConnectionContractHarness.expectedNullPlaceholderCount, 14)
+        XCTAssertEqual(ConnectionContractHarness.expectedNullPlaceholderCount, 15)
         XCTAssertEqual(nullCount, ConnectionContractHarness.expectedNullPlaceholderCount)
-        XCTAssertEqual(registry.filter { !$0.filename.contains("/") && !$0.isNullPlaceholder }.count, 62)
-        XCTAssertEqual(registry.count - nullCount, 107)
+        XCTAssertEqual(registry.filter { !$0.filename.contains("/") && !$0.isNullPlaceholder }.count, 63)
+        XCTAssertEqual(registry.count - nullCount, 134)
         XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2/") }.count, ConnectionContractHarness.expectedP2GoldenCount)
         XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2-11/") }.count, 10)
+        XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2-09/") }.count, ConnectionContractHarness.expectedP209GoldenCount)
 
         for entry in registry {
             let data = try ConnectionContractHarness.loadContractFixture(named: entry.filename)
@@ -399,8 +401,8 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         let encoder = AirTTYConnectionJSON.makeEncoder(sortedKeys: true)
         let decoder = AirTTYConnectionJSON.makeDecoder()
 
-        // 1. AirTTYTarget.local (`omitempty`: false omitted, true encoded, absent decodes false).
-        let remoteTarget = AirTTYTarget(
+        // 1. AirTTYConnectionTarget.local (`omitempty`: false omitted, true encoded, absent decodes false).
+        let remoteTarget = AirTTYConnectionTarget(
             serverID: "srv-remote",
             local: false,
             host: "192.0.2.10",
@@ -409,18 +411,18 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         )
         let remoteData = try encoder.encode(remoteTarget)
         guard case let .object(remoteObj) = try ContractJSONValue.parse(remoteData) else {
-            return XCTFail("Expected object for remote AirTTYTarget")
+            return XCTFail("Expected object for remote AirTTYConnectionTarget")
         }
         XCTAssertNil(remoteObj["local"], "local == false must be omitted when encoded")
-        XCTAssertFalse(try decoder.decode(AirTTYTarget.self, from: remoteData).local)
+        XCTAssertFalse(try decoder.decode(AirTTYConnectionTarget.self, from: remoteData).local)
 
-        let localTarget = AirTTYTarget(serverID: "srv-local", local: true, host: "", port: 0, username: "")
+        let localTarget = AirTTYConnectionTarget(serverID: "srv-local", local: true, host: "", port: 0, username: "")
         let localData = try encoder.encode(localTarget)
         guard case let .object(localObj) = try ContractJSONValue.parse(localData) else {
-            return XCTFail("Expected object for local AirTTYTarget")
+            return XCTFail("Expected object for local AirTTYConnectionTarget")
         }
         XCTAssertEqual(localObj["local"], .bool(true))
-        XCTAssertTrue(try ConnectionContractHarness.assertStrictRoundTrip(AirTTYTarget.self, data: localData).local)
+        XCTAssertTrue(try ConnectionContractHarness.assertStrictRoundTrip(AirTTYConnectionTarget.self, data: localData).local)
 
         // 2. AirTTYTrustEntry.hashed (`omitempty`: false omitted, true encoded, absent decodes false).
         let addedAt = try XCTUnwrap(AirTTYConnectionJSON.parseRFC3339("2026-12-08T00:00:00Z"))

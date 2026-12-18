@@ -1,0 +1,19 @@
+# P2-09 返工1 R2-W cp1 MAS probe GREEN — migrated to the credential-source interface
+# date: 2026-12-15T09:17:48Z
+## 1. --track mas test build (xcodebuild -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/rw1-r2w-mas-dd CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=YES build-for-testing; Go 1.25 toolchain)
+** TEST BUILD SUCCEEDED **
+## 2. behaviour: MAS in-process runtime against the real loopback fixture (Packages/SSHMonKit/Tests/Fixtures/connection-ssh.go, built by scripts/build-netd-fixture.sh .build/rw1-r2w-fixture, started outside the test host; readiness file passed as TEST_RUNNER_AIRTTY_MAS_SSH_FIXTURE, password TEST_RUNNER_AIRTTY_MAS_SSH_FIXTURE_PASSWORD)
+# cmd: <same xcodebuild flags> test-without-building -only-testing:SSHMonAppTests/MacAppStoreSandboxComplianceTests ; exit=0
+# probe assertions: PTY Offer reads the one-time password exactly once (readCount==1); exec borrows the PTY grant with zero material reads (readCount stays 1); PTY reply + exec stdout/exit over real SSH
+	 Executed 8 tests, with 0 failures (0 unexpected) in 3.211 (3.215) seconds
+** TEST EXECUTE SUCCEEDED **
+MAS loopback SSH on 127.0.0.1:57387 received airtty-mas-remote. Exec exit 0, stdout airtty-mas-exec.
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testDefaultServerURLMigration]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testDirectEditionUsesExternalNetdInsteadOfSandboxedInProcessBridge]' passed (0.308 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessMeshIPCClientDispatchesStatusViaMockBackend]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessTerminalStreamAndDebouncedResizeOnSSHShellView]' passed (0.320 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testMacAppStoreBuildFlagsAndPrivacyManifestIntegrity]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealCBridgeRefreshesSettingsFromDaemonStatusEvent]' passed (0.055 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealInProcessRuntimeSharesMeshAndLocalPTY]' passed (1.467 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testSSHConfigImportIntoAppModelWithKeychainKeyAndDeduplication]' passed (1.050 seconds).
+## note: before adapting the PTY step to the fixture protocol (shell answers pty-reply:<line>, no real shell), the migrated probe timed out on 'echo' (30 s) — the old probe's PTY step never matched this fixture; exec 'echo <marker>' is served by the fixture's sh -s handler

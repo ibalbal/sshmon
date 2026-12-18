@@ -60,7 +60,7 @@ func (c *sshChannelConn) SetReadDeadline(_ time.Time) error  { return nil }
 func (c *sshChannelConn) SetWriteDeadline(_ time.Time) error { return nil }
 
 // DialStreamLocal opens an OpenSSH `direct-streamlocal@openssh.com` channel to remoteSocketPath.
-func DialStreamLocal(ctx context.Context, client *ssh.Client, remoteSocketPath string) (net.Conn, error) {
+func DialStreamLocal(ctx context.Context, client SSHChannels, remoteSocketPath string) (net.Conn, error) {
 	if client == nil {
 		return nil, ErrNotConnected
 	}
@@ -77,7 +77,7 @@ func DialStreamLocal(ctx context.Context, client *ssh.Client, remoteSocketPath s
 
 // ListenStreamLocal requests remote Unix domain socket forwarding (`streamlocal-forward@openssh.com`)
 // on client for remoteSocketPath and returns a standard net.Listener.
-func ListenStreamLocal(client *ssh.Client, remoteSocketPath string) (net.Listener, error) {
+func ListenStreamLocal(client SSHChannels, remoteSocketPath string) (net.Listener, error) {
 	if client == nil {
 		return nil, ErrNotConnected
 	}

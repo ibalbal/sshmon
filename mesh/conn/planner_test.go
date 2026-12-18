@@ -2,7 +2,6 @@ package conn
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -69,55 +68,55 @@ func TestPlannerRouteKinds(t *testing.T) {
 	}
 	cases := []struct {
 		name     string
-		target   Target
+		target   ConnectionTarget
 		want     []RouteStep
 		wantPort int
 	}{
-		{"local explicit", Target{Local: true, BypassOverride: proto.BypassOn}, []RouteStep{{Kind: proto.RouteLocal}}, 0},
-		{"local self node id", Target{PeerNodeID: "node-self", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{{Kind: proto.RouteLocal}}, 0},
-		{"direct public ipv4", Target{Host: "203.0.113.10", Username: "a"}, []RouteStep{sSSH(proto.RouteDirect, "")}, 22},
-		{"direct public ipv6", Target{Host: "2606:4700::1", Port: 2222, Username: "a"}, []RouteStep{sSSH(proto.RouteDirect, "")}, 2222},
-		{"direct public dns", Target{Host: "public.example.com", Username: "a"}, []RouteStep{sSSH(proto.RouteDirect, "")}, 22},
-		{"direct unresolved dns", Target{Host: "unknown.example.com", Username: "a"}, []RouteStep{sSSH(proto.RouteDirect, "")}, 22},
-		{"lan 10/8", Target{Host: "10.0.0.5", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
-		{"lan 172.16/12", Target{Host: "172.16.4.2", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
-		{"lan 192.168/16", Target{Host: "192.168.1.50", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
-		{"lan ipv6 ula", Target{Host: "[fd12:3456:789a::1]", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
-		{"lan ipv4 link-local", Target{Host: "169.254.10.20", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
-		{"lan ipv6 link-local zone", Target{Host: "[fe80::1%en0]", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
-		{"lan loopback", Target{Host: "127.0.0.1", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
-		{"lan resolved dns", Target{Host: "nas.local", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
-		{"lan resolved dual-stack", Target{Host: "dual.local", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
-		{"lan magicsock peer", Target{PeerNodeID: "peer-lan", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, proto.PeerServiceHostSSH, "peer-lan")}, 22},
-		{"meshDirect hostSSH", Target{PeerNodeID: "peer-direct", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{sSSH(proto.RouteMeshDirect, proto.PeerServiceHostSSH, "peer-direct")}, 22},
-		{"meshDirect default subnet", Target{PeerNodeID: "peer-direct", Host: "10.20.0.8", Username: "a"}, []RouteStep{sSSH(proto.RouteMeshDirect, proto.PeerServiceSubnet, "peer-direct")}, 22},
-		{"meshRelay with region", Target{PeerNodeID: "peer-relay", PeerService: proto.PeerServiceSubnet, Host: "10.20.0.9", Username: "a"}, []RouteStep{sSSH(proto.RouteMeshRelay, proto.PeerServiceSubnet, "sin-1", "peer-relay")}, 22},
-		{"meshRelay no region", Target{PeerNodeID: "peer-relay0", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{sSSH(proto.RouteMeshRelay, proto.PeerServiceHostSSH, "peer-relay0")}, 22},
-		{"mesh lan->direct->relay", Target{PeerNodeID: "peer-all", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{
+		{"local explicit", ConnectionTarget{Local: true, BypassOverride: proto.BypassOn}, []RouteStep{{Kind: proto.RouteLocal}}, 0},
+		{"local self node id", ConnectionTarget{PeerNodeID: "node-self", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{{Kind: proto.RouteLocal}}, 0},
+		{"direct public ipv4", ConnectionTarget{Host: "203.0.113.10", Username: "a"}, []RouteStep{sSSH(proto.RouteDirect, "")}, 22},
+		{"direct public ipv6", ConnectionTarget{Host: "2606:4700::1", Port: 2222, Username: "a"}, []RouteStep{sSSH(proto.RouteDirect, "")}, 2222},
+		{"direct public dns", ConnectionTarget{Host: "public.example.com", Username: "a"}, []RouteStep{sSSH(proto.RouteDirect, "")}, 22},
+		{"direct unresolved dns", ConnectionTarget{Host: "unknown.example.com", Username: "a"}, []RouteStep{sSSH(proto.RouteDirect, "")}, 22},
+		{"lan 10/8", ConnectionTarget{Host: "10.0.0.5", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
+		{"lan 172.16/12", ConnectionTarget{Host: "172.16.4.2", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
+		{"lan 192.168/16", ConnectionTarget{Host: "192.168.1.50", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
+		{"lan ipv6 ula", ConnectionTarget{Host: "[fd12:3456:789a::1]", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
+		{"lan ipv4 link-local", ConnectionTarget{Host: "169.254.10.20", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
+		{"lan ipv6 link-local zone", ConnectionTarget{Host: "[fe80::1%en0]", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
+		{"lan loopback", ConnectionTarget{Host: "127.0.0.1", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
+		{"lan resolved dns", ConnectionTarget{Host: "nas.local", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
+		{"lan resolved dual-stack", ConnectionTarget{Host: "dual.local", Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, "")}, 22},
+		{"lan magicsock peer", ConnectionTarget{PeerNodeID: "peer-lan", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{sSSH(proto.RouteLAN, proto.PeerServiceHostSSH, "peer-lan")}, 22},
+		{"meshDirect hostSSH", ConnectionTarget{PeerNodeID: "peer-direct", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{sSSH(proto.RouteMeshDirect, proto.PeerServiceHostSSH, "peer-direct")}, 22},
+		{"meshDirect default subnet", ConnectionTarget{PeerNodeID: "peer-direct", Host: "10.20.0.8", Username: "a"}, []RouteStep{sSSH(proto.RouteMeshDirect, proto.PeerServiceSubnet, "peer-direct")}, 22},
+		{"meshRelay with region", ConnectionTarget{PeerNodeID: "peer-relay", PeerService: proto.PeerServiceSubnet, Host: "10.20.0.9", Username: "a"}, []RouteStep{sSSH(proto.RouteMeshRelay, proto.PeerServiceSubnet, "sin-1", "peer-relay")}, 22},
+		{"meshRelay no region", ConnectionTarget{PeerNodeID: "peer-relay0", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{sSSH(proto.RouteMeshRelay, proto.PeerServiceHostSSH, "peer-relay0")}, 22},
+		{"mesh lan->direct->relay", ConnectionTarget{PeerNodeID: "peer-all", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{
 			sSSH(proto.RouteLAN, proto.PeerServiceHostSSH, "peer-all"),
 			sSSH(proto.RouteMeshDirect, proto.PeerServiceHostSSH, "peer-all"),
 			sSSH(proto.RouteMeshRelay, proto.PeerServiceHostSSH, "tok-2", "peer-all"),
 		}, 22},
-		{"mesh online unprobed", Target{PeerNodeID: "peer-online", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{
+		{"mesh online unprobed", ConnectionTarget{PeerNodeID: "peer-online", PeerService: proto.PeerServiceHostSSH, Username: "a"}, []RouteStep{
 			sSSH(proto.RouteMeshDirect, proto.PeerServiceHostSSH, "peer-online"),
 			sSSH(proto.RouteMeshRelay, proto.PeerServiceHostSSH, "fra-1", "peer-online"),
 		}, 22},
-		{"mesh native peer service", Target{PeerNodeID: "peer-direct", PeerService: proto.PeerServicePeer, BypassOverride: proto.BypassOn}, []RouteStep{
+		{"mesh native peer service", ConnectionTarget{PeerNodeID: "peer-direct", PeerService: proto.PeerServicePeer, BypassOverride: proto.BypassOn}, []RouteStep{
 			{Kind: proto.RouteMeshDirect, Engine: proto.EngineNetd, Via: []string{"peer-direct"}, BypassTUN: false, PeerService: proto.PeerServicePeer},
 		}, 0},
-		{"jump single hop", Target{Host: "10.0.1.5", Username: "app", JumpChain: []sshcore.JumpConfig{{Host: "bastion.example.com", Username: "ops"}}}, []RouteStep{
+		{"jump single hop", ConnectionTarget{Host: "10.0.1.5", Username: "app", JumpChain: []ConnectionHop{{ID: "hop-1", Host: "bastion.example.com", Username: "ops"}}}, []RouteStep{
 			sSSH(proto.RouteJump, "", "bastion.example.com:22"),
 		}, 22},
-		{"jump multi hop outer->inner", Target{Host: "db.internal", Port: 2202, Username: "dba", JumpChain: []sshcore.JumpConfig{
-			{Host: "edge.example.com", Port: 2222, Username: "u1"},
-			{Host: "core.internal", Username: "u2"},
-			{Host: "[fd00::10]", Port: 2200, Username: "u3"},
+		{"jump multi hop outer->inner", ConnectionTarget{Host: "db.internal", Port: 2202, Username: "dba", JumpChain: []ConnectionHop{
+			{ID: "hop-1", Host: "edge.example.com", Port: 2222, Username: "u1"},
+			{ID: "hop-2", Host: "core.internal", Username: "u2"},
+			{ID: "hop-3", Host: "[fd00::10]", Port: 2200, Username: "u3"},
 		}}, []RouteStep{
 			sSSH(proto.RouteJump, "", "edge.example.com:2222", "core.internal:22", "[fd00::10]:2200"),
 		}, 2202},
-		{"jump via hostSSH empty hop0", Target{PeerNodeID: "peer-gw", PeerService: proto.PeerServiceHostSSH, Host: "10.0.9.9", Username: "app", JumpChain: []sshcore.JumpConfig{
-			{Username: "gw"},
-			{Host: "inner.internal", Port: 2222, Username: "mid"},
+		{"jump via hostSSH empty hop0", ConnectionTarget{PeerNodeID: "peer-gw", PeerService: proto.PeerServiceHostSSH, Host: "10.0.9.9", Username: "app", JumpChain: []ConnectionHop{
+			{ID: "hop-gw", Username: "gw"},
+			{ID: "hop-mid", Host: "inner.internal", Port: 2222, Username: "mid"},
 		}}, []RouteStep{
 			sSSH(proto.RouteJump, proto.PeerServiceHostSSH, "peer-gw", "inner.internal:2222"),
 		}, 22},
@@ -139,7 +138,7 @@ func TestPlannerRouteKinds(t *testing.T) {
 	}
 
 	// nil PeerLookup defaults to meshDirect -> meshRelay.
-	plan, err := NewPlanner(PlannerConfig{}).Plan(context.Background(), Target{PeerNodeID: "peer-x", PeerService: proto.PeerServiceHostSSH, Username: "a"})
+	plan, err := NewPlanner(PlannerConfig{}).Plan(context.Background(), ConnectionTarget{PeerNodeID: "peer-x", PeerService: proto.PeerServiceHostSSH, Username: "a"})
 	if err != nil {
 		t.Fatalf("nil PeerLookup error: %v", err)
 	}
@@ -163,28 +162,27 @@ func TestPlannerOpenSSHFallback(t *testing.T) {
 	if err := os.WriteFile(sidecarBase+".pub", []byte("sk-ssh-ed25519@openssh.com AAAAtest u@h\n"), 0o600); err != nil {
 		t.Fatalf("write sidecar pub: %v", err)
 	}
-	encodedSKBody := base64.StdEncoding.EncodeToString([]byte("openssh-key-v1\x00sk-ecdsa-sha2-nistp256@openssh.com"))
-	encodedSKPEM := "-----BEGIN OPENSSH PRIVATE KEY-----\n" + encodedSKBody + "\n-----END OPENSSH PRIVATE KEY-----\n"
 	managed := func(h string) bool { return h == "bastion1.corp" || h == "fd00::2" }
 
 	triggers := []struct {
 		name        string
-		target      Target
+		target      ConnectionTarget
 		cfgRes      SSHConfigResult
 		managedFn   func(string) bool
 		wantTrigger EngineReason
 	}{
-		{"ProxyJump unmanaged", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "ops@unmanaged.corp:2222"}, managed, EngineReasonProxyJump},
-		{"ProxyJump nil ManagedHosts", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "bastion1.corp"}, nil, EngineReasonProxyJump},
-		{"ProxyJump mixed hops", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "bastion1.corp,ssh://ops@[fd00::99]:2222"}, managed, EngineReasonProxyJump},
-		{"SK path id_ed25519_sk", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPath: "~/.ssh/id_ed25519_sk"}, SSHConfigResult{}, nil, EngineReasonFIDO2},
-		{"SK IdentityFiles _sk", Target{Host: "203.0.113.1", Username: "u", IdentityFiles: []string{"/keys/yubikey_sk"}}, SSHConfigResult{}, nil, EngineReasonFIDO2},
-		{"SK ssh_config id_ecdsa_sk", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", IdentityFiles: []string{"~/.ssh/id_ecdsa_sk"}}, nil, EngineReasonFIDO2},
-		{"SK PEM literal", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPEM: "sk-ssh-ed25519@openssh.com"}, SSHConfigResult{}, nil, EngineReasonFIDO2},
-		{"SK PEM base64 block", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPEM: encodedSKPEM}, SSHConfigResult{}, nil, EngineReasonFIDO2},
-		{"SK pub sidecar", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPath: sidecarBase}, SSHConfigResult{}, nil, EngineReasonFIDO2},
-		{"GSSAPI", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", GSSAPIAuthentication: true}, nil, EngineReasonGSSAPI},
-		{"PKCS11", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", PKCS11Provider: "/usr/lib/opensc-pkcs11.so"}, nil, EngineReasonPKCS11},
+		{"ProxyJump unmanaged", ConnectionTarget{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "ops@unmanaged.corp:2222"}, managed, EngineReasonProxyJump},
+		{"ProxyJump nil ManagedHosts", ConnectionTarget{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "bastion1.corp"}, nil, EngineReasonProxyJump},
+		{"ProxyJump mixed hops", ConnectionTarget{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "bastion1.corp,ssh://ops@[fd00::99]:2222"}, managed, EngineReasonProxyJump},
+		{"SK path id_ed25519_sk", ConnectionTarget{Host: "203.0.113.1", Username: "u", PrivateKeyPath: "~/.ssh/id_ed25519_sk"}, SSHConfigResult{}, nil, EngineReasonFIDO2},
+		{"SK IdentityFiles _sk", ConnectionTarget{Host: "203.0.113.1", Username: "u", IdentityFiles: []string{"/keys/yubikey_sk"}}, SSHConfigResult{}, nil, EngineReasonFIDO2},
+		{"SK ssh_config id_ecdsa_sk", ConnectionTarget{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", IdentityFiles: []string{"~/.ssh/id_ecdsa_sk"}}, nil, EngineReasonFIDO2},
+		{"SK InlineIdentity ed25519_sk", ConnectionTarget{Host: "203.0.113.1", Username: "u", IdentityAgent: "none", InlineIdentity: &InlineIdentity{Kind: InlineIdentityPrivateKey, KeyType: "sk-ssh-ed25519@openssh.com", PublicKey: "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fAAAABHNzaDo="}}, SSHConfigResult{}, nil, EngineReasonFIDO2},
+		{"SK InlineIdentity ecdsa_sk", ConnectionTarget{Host: "203.0.113.1", Username: "u", IdentityAgent: "none", InlineIdentity: &InlineIdentity{Kind: InlineIdentityNone, KeyType: "sk-ecdsa-sha2-nistp256@openssh.com", HasCertificate: true, CertificateFingerprint: "SHA256:GVOl36vdibt4iCp/DHr/WYKGBJCwSptJZcp31hzSlQw"}}, SSHConfigResult{}, nil, EngineReasonFIDO2},
+		{"SK InlineIdentity cert-only", ConnectionTarget{Host: "203.0.113.1", Username: "u", IdentityAgent: "none", InlineIdentity: &InlineIdentity{Kind: InlineIdentityNone, KeyType: "sk-ssh-ed25519@openssh.com", HasCertificate: true, CertificateFingerprint: "SHA256:GVOl36vdibt4iCp/DHr/WYKGBJCwSptJZcp31hzSlQw"}}, SSHConfigResult{}, nil, EngineReasonFIDO2},
+		{"SK pub sidecar", ConnectionTarget{Host: "203.0.113.1", Username: "u", PrivateKeyPath: sidecarBase}, SSHConfigResult{}, nil, EngineReasonFIDO2},
+		{"GSSAPI", ConnectionTarget{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", GSSAPIAuthentication: true}, nil, EngineReasonGSSAPI},
+		{"PKCS11", ConnectionTarget{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", PKCS11Provider: "/usr/lib/opensc-pkcs11.so"}, nil, EngineReasonPKCS11},
 	}
 
 	for _, tc := range triggers {
@@ -211,14 +209,15 @@ func TestPlannerOpenSSHFallback(t *testing.T) {
 	t.Setenv("HOME", tmpDir)
 	staySSHCore := []struct {
 		name   string
-		target Target
+		target ConnectionTarget
 		cfgRes SSHConfigResult
 	}{
-		{"directives none", Target{SSHConfigAlias: "p", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.2", ProxyCommand: "none", ProxyJump: "NONE", SecurityKeyProvider: "None", PKCS11Provider: "none"}},
-		{"provider without sk key", Target{SSHConfigAlias: "p", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.2", SecurityKeyProvider: "/usr/local/lib/libsk.dylib"}},
-		{"managed ProxyJump", Target{SSHConfigAlias: "m", Username: "u"}, SSHConfigResult{Hostname: "10.0.0.5", ProxyJump: "alice@bastion1.corp:22,bob@[fd00::2]:2222"}},
-		{"ExternalKeys skips sk", Target{Host: "203.0.113.3", Username: "u", PrivateKeyPath: "~/.ssh/id_ed25519_sk", ExternalKeys: []sshcore.ExternalKeySpec{{KeyRef: "se-1", PublicKey: "ssh-ed25519 AAAA"}}}, SSHConfigResult{}},
-		{"default ssh -G placeholders", Target{SSHConfigAlias: "d", Username: "u"}, SSHConfigResult{
+		{"directives none", ConnectionTarget{SSHConfigAlias: "p", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.2", ProxyCommand: "none", ProxyJump: "NONE", SecurityKeyProvider: "None", PKCS11Provider: "none"}},
+		{"provider without sk key", ConnectionTarget{SSHConfigAlias: "p", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.2", SecurityKeyProvider: "/usr/local/lib/libsk.dylib"}},
+		{"managed ProxyJump", ConnectionTarget{SSHConfigAlias: "m", Username: "u"}, SSHConfigResult{Hostname: "10.0.0.5", ProxyJump: "alice@bastion1.corp:22,bob@[fd00::2]:2222"}},
+		{"ExternalKeys skips sk", ConnectionTarget{Host: "203.0.113.3", Username: "u", PrivateKeyPath: "~/.ssh/id_ed25519_sk", ExternalKeys: []ExternalKey{{KeyRef: "se-1", PublicKey: "ssh-ed25519 AAAA"}}}, SSHConfigResult{}},
+		{"non-SK InlineIdentity", ConnectionTarget{Host: "203.0.113.3", Username: "u", InlineIdentity: &InlineIdentity{Kind: InlineIdentityPrivateKey, KeyType: "ssh-ed25519", PublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"}}, SSHConfigResult{}},
+		{"default ssh -G placeholders", ConnectionTarget{SSHConfigAlias: "d", Username: "u"}, SSHConfigResult{
 			Hostname:            "203.0.113.4",
 			SecurityKeyProvider: "$SSH_SK_PROVIDER",
 			IdentityFiles:       []string{"~/.ssh/id_rsa", "~/.ssh/id_ecdsa", "~/.ssh/id_ecdsa_sk", "~/.ssh/id_ed25519", "~/.ssh/id_ed25519_sk"},
@@ -244,7 +243,7 @@ func TestPlannerOpenSSHFallback(t *testing.T) {
 		SSHConfig:  &stubSSHConfigResolver{result: SSHConfigResult{ProxyCommand: "nc %h %p"}},
 		PeerLookup: func(string) (PeerRouteState, bool) { return PeerRouteState{Online: true, Direct: true}, true },
 	})
-	plan, err := peerPlanner.Plan(context.Background(), Target{PeerNodeID: "peer-1", PeerService: proto.PeerServicePeer, SSHConfigAlias: "ignored"})
+	plan, err := peerPlanner.Plan(context.Background(), ConnectionTarget{PeerNodeID: "peer-1", PeerService: proto.PeerServicePeer, SSHConfigAlias: "ignored"})
 	if err != nil || plan.Candidates[0].Engine != proto.EngineNetd {
 		t.Fatalf("PeerServicePeer got plan=%+v err=%v, want netd", plan, err)
 	}
@@ -286,11 +285,11 @@ func TestResolveBypassTUNPrecedence(t *testing.T) {
 			return Preferences{BypassTUN: true, PerHost: map[string]BypassOverride{"srv-off": proto.BypassOff}}
 		},
 	})
-	plan, err := p.Plan(context.Background(), Target{ServerID: "srv-off", Host: "203.0.113.1", Username: "u"})
+	plan, err := p.Plan(context.Background(), ConnectionTarget{ServerID: "srv-off", Host: "203.0.113.1", Username: "u"})
 	if err != nil || plan.Candidates[0].BypassTUN {
 		t.Fatalf("want perHost BypassTUN=false, got plan=%+v err=%v", plan, err)
 	}
-	plan, err = p.Plan(context.Background(), Target{ServerID: "srv-off", Host: "203.0.113.1", Username: "u", BypassOverride: proto.BypassOn})
+	plan, err = p.Plan(context.Background(), ConnectionTarget{ServerID: "srv-off", Host: "203.0.113.1", Username: "u", BypassOverride: proto.BypassOn})
 	if err != nil || !plan.Candidates[0].BypassTUN {
 		t.Fatalf("want override BypassTUN=true, got plan=%+v err=%v", plan, err)
 	}
@@ -305,7 +304,7 @@ func TestPlannerMonitorOffload(t *testing.T) {
 			PeerLookup:  func(string) (PeerRouteState, bool) { return st, true },
 		})
 	}
-	base := Target{PeerNodeID: "peer-1", PeerService: proto.PeerServiceHostSSH, Username: "alice"}
+	base := ConnectionTarget{PeerNodeID: "peer-1", PeerService: proto.PeerServiceHostSSH, Username: "alice"}
 	p := newP(PeerRouteState{Online: true, Direct: true, SupportsPeerMetrics: true}, SSHConfigResult{})
 
 	// Monitor on hostSSH offloads to peer/netd/bypass=false.
@@ -324,7 +323,7 @@ func TestPlannerMonitorOffload(t *testing.T) {
 		t.Fatalf("no-metrics peer should not offload: plan=%+v err=%v", plan, err)
 	}
 	// Subnet target does not offload.
-	plan, err = p.PlanFor(context.Background(), Target{PeerNodeID: "peer-1", PeerService: proto.PeerServiceSubnet, Host: "10.0.0.5", Username: "alice"}, StreamKindMonitor)
+	plan, err = p.PlanFor(context.Background(), ConnectionTarget{PeerNodeID: "peer-1", PeerService: proto.PeerServiceSubnet, Host: "10.0.0.5", Username: "alice"}, StreamKindMonitor)
 	if err != nil || plan.Candidates[0].PeerService != proto.PeerServiceSubnet || plan.Candidates[0].Engine != proto.EngineSSHCore {
 		t.Fatalf("subnet should not offload: plan=%+v err=%v", plan, err)
 	}
@@ -338,12 +337,12 @@ func TestPlannerMonitorOffload(t *testing.T) {
 }
 
 func TestPlannerPeerSFTPRoutes(t *testing.T) {
-	explicit := Target{PeerNodeID: "peer", PeerService: proto.PeerServicePeer}
-	hostSSH := Target{PeerNodeID: "peer", PeerService: proto.PeerServiceHostSSH, Username: "alice"}
-	subnet := Target{PeerNodeID: "peer", PeerService: proto.PeerServiceSubnet, Host: "192.168.1.2", Username: "alice"}
+	explicit := ConnectionTarget{PeerNodeID: "peer", PeerService: proto.PeerServicePeer}
+	hostSSH := ConnectionTarget{PeerNodeID: "peer", PeerService: proto.PeerServiceHostSSH, Username: "alice"}
+	subnet := ConnectionTarget{PeerNodeID: "peer", PeerService: proto.PeerServiceSubnet, Host: "192.168.1.2", Username: "alice"}
 	for _, tc := range []struct {
 		name       string
-		target     Target
+		target     ConnectionTarget
 		advertised bool
 		engine     Engine
 		service    PeerService
@@ -352,7 +351,7 @@ func TestPlannerPeerSFTPRoutes(t *testing.T) {
 		{"advertised native", hostSSH, true, proto.EngineNetd, proto.PeerServicePeer},
 		{"host SSH fallback", hostSSH, false, proto.EngineSSHCore, proto.PeerServiceHostSSH},
 		{"subnet SSH", subnet, true, proto.EngineSSHCore, proto.PeerServiceSubnet},
-		{"ordinary SSH", Target{Host: "203.0.113.10", Username: "alice"}, true, proto.EngineSSHCore, ""},
+		{"ordinary SSH", ConnectionTarget{Host: "203.0.113.10", Username: "alice"}, true, proto.EngineSSHCore, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			planner := NewPlanner(PlannerConfig{PeerLookup: func(string) (PeerRouteState, bool) {
@@ -370,11 +369,11 @@ func TestPlannerPeerSFTPRoutes(t *testing.T) {
 }
 
 func TestPlannerValidationAndErrors(t *testing.T) {
-	maxChain := make([]sshcore.JumpConfig, sshcore.MaxJumpChainHops)
+	maxChain := make([]ConnectionHop, sshcore.MaxJumpChainHops)
 	for i := range maxChain {
-		maxChain[i] = sshcore.JumpConfig{Host: fmt.Sprintf("j%d.example", i), Username: "u"}
+		maxChain[i] = ConnectionHop{ID: fmt.Sprintf("hop-%d", i), Host: fmt.Sprintf("j%d.example", i), Username: "u"}
 	}
-	tooDeep := append(append([]sshcore.JumpConfig(nil), maxChain...), sshcore.JumpConfig{Host: "extra.example", Username: "u"})
+	tooDeep := append(append([]ConnectionHop(nil), maxChain...), ConnectionHop{ID: "hop-extra", Host: "extra.example", Username: "u"})
 
 	planner := NewPlanner(PlannerConfig{
 		PeerLookup: func(id string) (PeerRouteState, bool) {
@@ -388,32 +387,35 @@ func TestPlannerValidationAndErrors(t *testing.T) {
 	cases := []struct {
 		name   string
 		kind   StreamKind
-		target Target
+		target ConnectionTarget
 		want   error
 	}{
-		{"invalid stream kind", StreamKind("bogus"), Target{Local: true}, ErrInvalidTarget},
-		{"invalid bypassOverride", StreamKindPTY, Target{Host: "1.1.1.1", Username: "u", BypassOverride: "maybe"}, ErrInvalidTarget},
-		{"invalid peerService", StreamKindPTY, Target{PeerNodeID: "p", PeerService: "bogus"}, ErrInvalidTarget},
-		{"negative port", StreamKindPTY, Target{Host: "1.1.1.1", Port: -1, Username: "u"}, ErrInvalidTarget},
-		{"port over 65535", StreamKindPTY, Target{Host: "1.1.1.1", Port: 70000, Username: "u"}, ErrInvalidTarget},
-		{"local with host", StreamKindPTY, Target{Local: true, Host: "127.0.0.1"}, ErrInvalidTarget},
-		{"local with peerNodeId", StreamKindPTY, Target{Local: true, PeerNodeID: "p1"}, ErrInvalidTarget},
-		{"local with peerService", StreamKindPTY, Target{Local: true, PeerService: proto.PeerServiceHostSSH}, ErrInvalidTarget},
-		{"local with jumpChain", StreamKindPTY, Target{Local: true, JumpChain: []sshcore.JumpConfig{{Host: "j", Username: "u"}}}, ErrInvalidTarget},
-		{"non-mesh with peerService", StreamKindPTY, Target{Host: "1.1.1.1", Username: "u", PeerService: proto.PeerServiceHostSSH}, ErrInvalidTarget},
-		{"missing host and peer", StreamKindPTY, Target{Username: "u"}, ErrInvalidTarget},
-		{"mesh without service or host", StreamKindPTY, Target{PeerNodeID: "p1", Username: "u"}, ErrInvalidTarget},
-		{"subnet without host or jump", StreamKindPTY, Target{PeerNodeID: "p1", PeerService: proto.PeerServiceSubnet, Username: "u"}, ErrInvalidTarget},
-		{"peer service with jumpChain", StreamKindPTY, Target{PeerNodeID: "p1", PeerService: proto.PeerServicePeer, JumpChain: []sshcore.JumpConfig{{Host: "j", Username: "u"}}}, ErrInvalidTarget},
-		{"missing username without alias", StreamKindPTY, Target{Host: "203.0.113.1"}, ErrInvalidTarget},
-		{"host leading dash", StreamKindPTY, Target{Host: "-oEvil", Username: "u"}, ErrInvalidTarget},
-		{"host newline", StreamKindPTY, Target{Host: "a\nb", Username: "u"}, ErrInvalidTarget},
-		{"peerNodeId space", StreamKindPTY, Target{PeerNodeID: "p 1", PeerService: proto.PeerServiceHostSSH, Username: "u"}, ErrInvalidTarget},
-		{"jump chain too deep", StreamKindPTY, Target{Host: "1.1.1.1", Username: "u", JumpChain: tooDeep}, ErrInvalidTarget},
-		{"jump empty host non-hostSSH", StreamKindPTY, Target{Host: "1.1.1.1", Username: "u", JumpChain: []sshcore.JumpConfig{{Username: "u"}}}, ErrInvalidTarget},
-		{"jump empty username", StreamKindPTY, Target{Host: "1.1.1.1", Username: "u", JumpChain: []sshcore.JumpConfig{{Host: "j.example"}}}, ErrInvalidTarget},
-		{"offline peer", StreamKindPTY, Target{PeerNodeID: "peer-offline", PeerService: proto.PeerServiceHostSSH, Username: "u"}, ErrRouteUnavailable},
-		{"unknown peer", StreamKindPTY, Target{PeerNodeID: "peer-missing", PeerService: proto.PeerServiceHostSSH, Username: "u"}, ErrRouteUnavailable},
+		{"invalid stream kind", StreamKind("bogus"), ConnectionTarget{Local: true}, ErrInvalidTarget},
+		{"invalid bypassOverride", StreamKindPTY, ConnectionTarget{Host: "1.1.1.1", Username: "u", BypassOverride: "maybe"}, ErrInvalidTarget},
+		{"invalid peerService", StreamKindPTY, ConnectionTarget{PeerNodeID: "p", PeerService: "bogus"}, ErrInvalidTarget},
+		{"negative port", StreamKindPTY, ConnectionTarget{Host: "1.1.1.1", Port: -1, Username: "u"}, ErrInvalidTarget},
+		{"port over 65535", StreamKindPTY, ConnectionTarget{Host: "1.1.1.1", Port: 70000, Username: "u"}, ErrInvalidTarget},
+		{"local with host", StreamKindPTY, ConnectionTarget{Local: true, Host: "127.0.0.1"}, ErrInvalidTarget},
+		{"local with peerNodeId", StreamKindPTY, ConnectionTarget{Local: true, PeerNodeID: "p1"}, ErrInvalidTarget},
+		{"local with peerService", StreamKindPTY, ConnectionTarget{Local: true, PeerService: proto.PeerServiceHostSSH}, ErrInvalidTarget},
+		{"local with jumpChain", StreamKindPTY, ConnectionTarget{Local: true, JumpChain: []ConnectionHop{{ID: "h1", Host: "j", Username: "u"}}}, ErrInvalidTarget},
+		{"non-mesh with peerService", StreamKindPTY, ConnectionTarget{Host: "1.1.1.1", Username: "u", PeerService: proto.PeerServiceHostSSH}, ErrInvalidTarget},
+		{"missing host and peer", StreamKindPTY, ConnectionTarget{Username: "u"}, ErrInvalidTarget},
+		{"mesh without service or host", StreamKindPTY, ConnectionTarget{PeerNodeID: "p1", Username: "u"}, ErrInvalidTarget},
+		{"subnet without host or jump", StreamKindPTY, ConnectionTarget{PeerNodeID: "p1", PeerService: proto.PeerServiceSubnet, Username: "u"}, ErrInvalidTarget},
+		{"peer service with jumpChain", StreamKindPTY, ConnectionTarget{PeerNodeID: "p1", PeerService: proto.PeerServicePeer, JumpChain: []ConnectionHop{{ID: "h1", Host: "j", Username: "u"}}}, ErrInvalidTarget},
+		{"missing username without alias", StreamKindPTY, ConnectionTarget{Host: "203.0.113.1"}, ErrInvalidTarget},
+		{"host leading dash", StreamKindPTY, ConnectionTarget{Host: "-oEvil", Username: "u"}, ErrInvalidTarget},
+		{"host newline", StreamKindPTY, ConnectionTarget{Host: "a\nb", Username: "u"}, ErrInvalidTarget},
+		{"peerNodeId space", StreamKindPTY, ConnectionTarget{PeerNodeID: "p 1", PeerService: proto.PeerServiceHostSSH, Username: "u"}, ErrInvalidTarget},
+		{"jump chain too deep", StreamKindPTY, ConnectionTarget{Host: "1.1.1.1", Username: "u", JumpChain: tooDeep}, ErrInvalidTarget},
+		{"jump missing id", StreamKindPTY, ConnectionTarget{Host: "1.1.1.1", Username: "u", JumpChain: []ConnectionHop{{Host: "j.example", Username: "u"}}}, ErrInvalidTarget},
+		{"jump duplicate id", StreamKindPTY, ConnectionTarget{Host: "1.1.1.1", Username: "u", JumpChain: []ConnectionHop{{ID: "dup", Host: "j1.example", Username: "u"}, {ID: "dup", Host: "j2.example", Username: "u"}}}, ErrInvalidTarget},
+		{"jump empty host non-hostSSH", StreamKindPTY, ConnectionTarget{Host: "1.1.1.1", Username: "u", JumpChain: []ConnectionHop{{ID: "h1", Username: "u"}}}, ErrInvalidTarget},
+		{"jump empty username", StreamKindPTY, ConnectionTarget{Host: "1.1.1.1", Username: "u", JumpChain: []ConnectionHop{{ID: "h1", Host: "j.example"}}}, ErrInvalidTarget},
+		{"external key cert rejected", StreamKindPTY, ConnectionTarget{Host: "1.1.1.1", Username: "u", ExternalKeys: []ExternalKey{{KeyRef: "k1", PublicKey: "ssh-ed25519-cert-v01@openssh.com AAAA"}}}, ErrInvalidTarget},
+		{"offline peer", StreamKindPTY, ConnectionTarget{PeerNodeID: "peer-offline", PeerService: proto.PeerServiceHostSSH, Username: "u"}, ErrRouteUnavailable},
+		{"unknown peer", StreamKindPTY, ConnectionTarget{PeerNodeID: "peer-missing", PeerService: proto.PeerServiceHostSSH, Username: "u"}, ErrRouteUnavailable},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -423,15 +425,15 @@ func TestPlannerValidationAndErrors(t *testing.T) {
 		})
 	}
 
-	if _, err := planner.Plan(context.Background(), Target{Host: "1.1.1.1", Username: "u", JumpChain: maxChain}); err != nil {
+	if _, err := planner.Plan(context.Background(), ConnectionTarget{Host: "1.1.1.1", Username: "u", JumpChain: maxChain}); err != nil {
 		t.Fatalf("MaxJumpChainHops (%d) should succeed: %v", sshcore.MaxJumpChainHops, err)
 	}
 
 	// Caller slices must not be mutated.
-	origJump := []sshcore.JumpConfig{{Host: " j.example ", Username: " u "}}
+	origJump := []ConnectionHop{{ID: " h1 ", Host: " j.example ", Username: " u "}}
 	origIDs := []string{"~/.ssh/id_ed25519"}
-	origExt := []sshcore.ExternalKeySpec{{KeyRef: "k1", PublicKey: "ssh-ed25519 AAAA"}}
-	plan, err := planner.Plan(context.Background(), Target{Host: " 203.0.113.1 ", Username: " alice ", JumpChain: origJump, IdentityFiles: origIDs, ExternalKeys: origExt})
+	origExt := []ExternalKey{{KeyRef: "k1", PublicKey: "ssh-ed25519 AAAA"}}
+	plan, err := planner.Plan(context.Background(), ConnectionTarget{Host: " 203.0.113.1 ", Username: " alice ", JumpChain: origJump, IdentityFiles: origIDs, ExternalKeys: origExt})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

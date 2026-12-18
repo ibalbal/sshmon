@@ -156,6 +156,10 @@ extension SSHTerminalSession {
             if (baseDir?.isEmpty ?? true) && !path.hasPrefix("/") && !path.hasPrefix("~/") {
                 baseDir = await self.resolveCurrentRemoteDirectory()
             }
+            do { try self.originalBinding?.validate(in: AirTTYConnectionPresentation.shared.bindingRegistry) } catch {
+                self.showStatusToast(error.localizedDescription)
+                return
+            }
             let sftp = self.resolveOrCreateSFTPSession()
             let outcome = await sftp.openRemotePathFromTerminal(
                 path,
@@ -245,6 +249,7 @@ extension SSHTerminalSession {
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
+                try self.originalBinding?.validate(in: AirTTYConnectionPresentation.shared.bindingRegistry)
                 guard let forwarder = self.ephemeralPortForwarder else {
                     throw SSHError.invalidConfiguration("此会话尚未接入端口转发服务。")
                 }

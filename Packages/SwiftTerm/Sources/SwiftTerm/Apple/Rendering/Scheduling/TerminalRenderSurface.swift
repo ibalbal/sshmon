@@ -15,6 +15,7 @@ public final class TerminalRenderSurface: @unchecked Sendable {
     public let layerIsolator: TerminalCrossSessionLayerIsolator
     public var onCrossSessionIsolation: (@Sendable (_ oldSessionID: UInt64, _ newSessionID: UInt64) -> Void)?
 
+    private let accessBinding = TerminalSurfaceRenderAccess()
     private let mailbox: TerminalSurfaceMailbox
     private var submitter: TerminalSurfaceSubmitter
     private let rowModel: any TerminalRowModeling
@@ -65,16 +66,17 @@ public final class TerminalRenderSurface: @unchecked Sendable {
         mailbox.submissionRecord(forSubmissionID: id)
     }
 
-    public func bind(to source: TerminalRenderSource, clearColor: TerminalLinearColor? = nil) { bind(toProvider: source, clearColor: clearColor) }
-    func bind(to source: any TerminalFrameProviding, clearColor: TerminalLinearColor? = nil) { bind(toProvider: source, clearColor: clearColor) }
+    public func bind(to source: TerminalRenderSource, clearColor: TerminalLinearColor? = nil) { accessBinding.bind(source, color: clearColor, to: self) }
+    func bind(to source: any TerminalFrameProviding, clearColor: TerminalLinearColor? = nil) { accessBinding.bind(source, color: clearColor, to: self) }
     public func installLayerSwapDriver(_ driver: any TerminalLayerSwapDriver) { layerIsolator.installDriver(driver) }
-    public func captureOffscreen(on windowThread: TerminalWindowRenderThread, completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void) { windowThread.captureOffscreen(surface: self, completion: completion) }
     func captureOffscreenOnRenderThread(completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void) {
         submitter.captureOffscreenAsync(scene: rt.sceneState.latestScene, cursorBlinkOn: scheduler.cursorBlinkOn, completion: completion)
     }
 
-    private func bind(toProvider source: any TerminalFrameProviding, clearColor: TerminalLinearColor?) {
-        let result = mailbox.beginBind(source: source, clearColor: clearColor)
+    func applyBind(
+        _ source: any TerminalFrameProviding, clearColor: TerminalLinearColor?, ticket: TerminalRenderAccessTicket? = nil
+    ) {
+        let result = mailbox.beginBind(source: source, clearColor: clearColor, ticket: ticket)
         guard result.accepted else { return }
         if sessionGate.current.bindingGeneration == result.tuple.bindingGeneration {
             if (result.isCrossSession && result.previousSessionID != 0) || layerIsolator.activeLayerID == 0 {
@@ -89,7 +91,9 @@ public final class TerminalRenderSurface: @unchecked Sendable {
         invalidation.invalidate([.content, .surface])
     }
 
-    public func unbind() {
+    public func unbind() { accessBinding.unbind(self) }
+
+    func applyUnbind() {
         let result = mailbox.unbind(diagnostics: diagnostics)
         if result.previousSessionID != 0 && sessionGate.current.bindingGeneration == result.tuple.bindingGeneration {
             _ = layerIsolator.isolateForSessionSwitch(from: result.previousSessionID, to: 0, clearColor: .black)
@@ -119,6 +123,7 @@ public final class TerminalRenderSurface: @unchecked Sendable {
     public func noteSurfaceChanged() { syncDiagnosticsGenerations(sessionGate.update { $0.surfaceGeneration &+= 1 }); invalidation.invalidate(.surface) }
     public func noteDeviceInvalidated(newDeviceGeneration: UInt64) { syncDiagnosticsGenerations(mailbox.noteDeviceInvalidated(newDeviceGeneration)); invalidation.invalidate(.surface) }
     public func invalidate() {
+        accessBinding.unbind(self, closing: true)
         if let scoped = gpuBackend as? any TerminalSurfaceScopedGPUBackend { scoped.unregisterSurfaceWakeHandler(surfaceID: surfaceID) }
         rt.endActiveResumeSignpostIfNeeded(diagnostics: diagnostics); mailbox.close(diagnostics: diagnostics)?.unbind(); invalidation.close()
     }

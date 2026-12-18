@@ -13,16 +13,21 @@ import (
 type session struct {
 	id          string
 	kind        conn.StreamKind
-	target      conn.Target
+	target      conn.ConnectionTarget
 	plan        conn.RoutePlan
 	interactive bool
 	ctx         context.Context
 	cancel      context.CancelFunc
 
+	provider      conn.ProviderKey
+	requestID     string
 	pendingTicket string
-	close         func(admin bool)
-	ssh           *sshcore.PooledClient
-	hosted        *sshCorePTY
+	business      *sshBusiness
+	// openSSHDeclarationKey selects a reusable master within this session’s scope.
+	openSSHDeclarationKey string
+	close                 func(admin bool)
+	ssh                   *sshcore.PooledClient
+	hosted                *sshCorePTY
 }
 
 func (s *Service) sessionSSH(id string) (*session, *sshcore.PooledClient) {
@@ -45,6 +50,7 @@ func (s *Service) removeSessionLocked(id string, exitCode *int) *session {
 	}
 	if t := s.tickets[entry.pendingTicket]; t != nil {
 		t.timer.Stop()
+
 		delete(s.tickets, entry.pendingTicket)
 	}
 	delete(s.sessions, id)
@@ -56,14 +62,16 @@ func (s *Service) removeSessionLocked(id string, exitCode *int) *session {
 
 func (s *Service) closeSession(id string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	entry := s.removeSessionLocked(id, nil)
+	s.mu.Unlock()
 	if entry == nil {
 		return false
 	}
 	if entry.close != nil {
 		entry.close(true)
 	}
+	// Reaping a process may release a helper under s.mu.
+	entry.business.Close()
 	return true
 }
 

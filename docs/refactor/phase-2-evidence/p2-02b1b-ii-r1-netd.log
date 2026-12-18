@@ -1,0 +1,63 @@
+Building for debugging...
+[Computing dependencies]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[2 / 54] SwiftTerm_SwiftTerm
+Build complete! (0.46秒)
+Test Suite 'Selected tests' started at 2026-12-14 18:49:37.850.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 18:49:37.851.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 18:49:37.851.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:49:37.851.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:49:37.910.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 18:49:37.911.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 18:49:37.911.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:49:37.911.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:49:37.976.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 18:49:37.977.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 18:49:37.977.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:49:37.977.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:49:38.045.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 18:49:38.046.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 18:49:38.046.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:49:38.046.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:49:38.099.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 18:49:38.100.
+Test Suite 'TerminalCheckpointNetdIntegrationTests' started at 2026-12-14 18:49:38.100.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdDetachedReplayGapResumesAtAdvertisedOffset]' started.
+=== P2-02b-1b-ii R2 Evidence ===
+pty_session_id=mpty-92acb10879a4e431ebbbd61a host_pid=63036 client_pid=63034 exit_mode=clean_detach
+c1_offset=386 ring_base_after_burst=755825 clientB_replay=[755852,1804401) clientB_gaps=[755852] clientB_synth_bytes=0 clientB_real_bytes=1048549
+c2_offset=1804625 clientC_replay=[1804625,1804625) clientC_gaps=[] final_parsed_offset=1804790 output_gen=1 writable_gen=1 shell_count=1
+================================
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdDetachedReplayGapResumesAtAdvertisedOffset]' passed (3.578 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdObserverOverflowCrashAndColdRestore]' started.
+=== P2-02b-1b-ii R3 Evidence ===
+pty_session_id=mpty-0e8b544567bf54e187e2b99f host_pid=63058 subject_client_pid=63063 exit_mode=SIGKILL(9)
+observer_role=observer access_scope=owner paused_offset=316 parked=true l2_wait=L2_CAPACITY_WAIT count=1 peakBytes=44625 l2_wait_count=1 l2_peak_bytes=44625 ring_base_after_burst=3201759
+observer_replay=[0,316) stream_gaps=[3201841] synthetic_segments=1 synthetic_bytes=19 synthetic_anchors=[3201841] synthetic_offset=3201841->3201841
+pre_gap_offset=633226 post_gap_offset_range=3201841..<4250713 observer_real_bytes=1682098 child_stderr_bytes=0 child_tsan_warnings=0
+saved_cp_offset=4250713 reloaded_cp_offset=4250713 cp_gen=1
+clientC_replay=[4250713,4250713) clientC_gaps=[] clientC_real_bytes=251 final_parsed_offset=4250964 output_gen=1 writable_gen=1 shell_count=1
+================================
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdObserverOverflowCrashAndColdRestore]' passed (2.682 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdTwoColdRestoresKeepSameHostedPTY]' started.
+=== P2-02b-1b-ii R1 Evidence ===
+pty_session_id=mpty-60e0c3d2dd0e10215c7cc95c host_pid=63089 client_pid=63034 exit_mode=clean_detach
+c1_offset=335 c1_gen=1 clientB_replay=[335,650) clientB_gaps=[] clientB_synth_bytes=0 clientB_real_bytes=569
+c2_offset=904 c2_gen=1 clientC_replay=[904,1219) clientC_gaps=[] clientC_synth_bytes=0 clientC_real_bytes=569
+final_parsed_offset=1473 output_gen=1 writable_gen=1 shell_count=1
+================================
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdTwoColdRestoresKeepSameHostedPTY]' passed (0.173 seconds).
+Test Suite 'TerminalCheckpointNetdIntegrationTests' passed at 2026-12-14 18:49:44.532.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 6.432 (6.433) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-14 18:49:44.532.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 6.432 (6.433) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:49:44.532.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 6.432 (6.434) seconds

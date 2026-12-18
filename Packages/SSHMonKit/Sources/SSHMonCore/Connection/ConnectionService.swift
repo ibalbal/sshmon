@@ -4,40 +4,49 @@ import Foundation
 
 /// 由 `ConnectionClient` 在 macOS 和 iOS 上提供，测试可使用 `FakeConnectionService`。
 public protocol ConnectionService: Sendable {
-    func plan(_ target: AirTTYTarget) async throws -> AirTTYRoutePlan
+    func plan(_ target: AirTTYConnectionTarget) async throws -> AirTTYRoutePlan
     func openPTY(
-        _ target: AirTTYTarget,
+        _ target: AirTTYConnectionTarget,
         size: TerminalSize,
         term: String,
         name: String?,
         labels: [String: String],
         resume: AirTTYPTYResume?,
         interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle
     func openExec(
-        _ target: AirTTYTarget,
+        _ target: AirTTYConnectionTarget,
         command: String,
         timeoutSeconds: Int,
         interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> any ExecHandle
     func openSFTP(
-        _ target: AirTTYTarget, interactive: Bool, requestContext: AirTTYConnectionRequestContext
+        _ target: AirTTYConnectionTarget,
+        interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any SFTPHandle
     func openMonitor(
-        _ target: AirTTYTarget,
+        _ target: AirTTYConnectionTarget,
         options: AirTTYMonitorOptions,
         interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> any MonitorHandle
     /// 声明式同步指定主机的 SSH 端口转发规则（`target == nil, rules == []` 表示清空，P1-00 §8 Q4）。
+    /// 每次同步使用独立操作 ID；绝不传入活终端 / monitor 的 sessionID 作为复用依据（R2 C1 P1-1）。
+    /// `mayAuthenticate == false`（自动转发）不弹出交互提示。
     func syncForwards(
         serverID: String,
-        target: AirTTYTarget?,
+        target: AirTTYConnectionTarget?,
         rules: [ForwardSpec],
-        sessionID: String?,
         interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
+        mayAuthenticate: Bool,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> [AirTTYForwardStatus]
     /// 查询 SSH 端口转发实时状态（`serverID == nil` 查询全部主机，P1-00 §8 Q4）。
@@ -59,95 +68,81 @@ public protocol ConnectionService: Sendable {
 
 public extension ConnectionService {
     func openPTY(
-        _ target: AirTTYTarget,
+        _ target: AirTTYConnectionTarget,
         size: TerminalSize,
         term: String,
         name: String? = nil,
         labels: [String: String] = [:],
         resume: AirTTYPTYResume? = nil,
         interactive: Bool = true,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle {
         try await openPTY(
             target, size: size, term: term, name: name, labels: labels, resume: resume,
-            interactive: interactive, requestContext: requestContext
+            interactive: interactive, credentialSource: credentialSource, requestContext: requestContext
         )
     }
 
     func openExec(
-        _ target: AirTTYTarget,
+        _ target: AirTTYConnectionTarget,
         command: String,
         timeoutSeconds: Int = AirTTYConnectionWireConstants.execDefaultTimeoutSeconds,
-        requestContext: AirTTYConnectionRequestContext
-    ) async throws -> any ExecHandle {
-        try await openExec(target, command: command, timeoutSeconds: timeoutSeconds, interactive: true, requestContext: requestContext)
-    }
-
-    func openExec(
-        _ target: AirTTYTarget,
-        command: String,
-        interactive: Bool,
+        interactive: Bool = true,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> any ExecHandle {
         try await openExec(
             target,
             command: command,
-            timeoutSeconds: AirTTYConnectionWireConstants.execDefaultTimeoutSeconds,
+            timeoutSeconds: timeoutSeconds,
             interactive: interactive,
+            credentialSource: credentialSource,
             requestContext: requestContext
         )
     }
 
-    func openSFTP(_ target: AirTTYTarget, requestContext: AirTTYConnectionRequestContext) async throws -> any SFTPHandle {
-        try await openSFTP(target, interactive: true, requestContext: requestContext)
+    func openSFTP(
+        _ target: AirTTYConnectionTarget,
+        interactive: Bool = true,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
+        requestContext: AirTTYConnectionRequestContext
+    ) async throws -> any SFTPHandle {
+        try await openSFTP(target, interactive: interactive, credentialSource: credentialSource, requestContext: requestContext)
     }
 
     func openMonitor(
-        _ target: AirTTYTarget,
+        _ target: AirTTYConnectionTarget,
         options: AirTTYMonitorOptions = AirTTYMonitorOptions(),
+        interactive: Bool = true,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> any MonitorHandle {
-        try await openMonitor(target, options: options, interactive: true, requestContext: requestContext)
-    }
-
-    func openMonitor(
-        _ target: AirTTYTarget,
-        interactive: Bool,
-        requestContext: AirTTYConnectionRequestContext
-    ) async throws -> any MonitorHandle {
-        try await openMonitor(target, options: AirTTYMonitorOptions(), interactive: interactive, requestContext: requestContext)
-    }
-
-    func syncForwards(
-        serverID: String,
-        target: AirTTYTarget?,
-        rules: [ForwardSpec],
-        sessionID: String? = nil,
-        requestContext: AirTTYConnectionRequestContext
-    ) async throws -> [AirTTYForwardStatus] {
-        try await syncForwards(
-            serverID: serverID,
-            target: target,
-            rules: rules,
-            sessionID: sessionID,
-            interactive: true,
+        try await openMonitor(
+            target,
+            options: options,
+            interactive: interactive,
+            credentialSource: credentialSource,
             requestContext: requestContext
         )
     }
 
     func syncForwards(
         serverID: String,
-        target: AirTTYTarget?,
+        target: AirTTYConnectionTarget?,
         rules: [ForwardSpec],
-        interactive: Bool,
+        interactive: Bool = true,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
+        mayAuthenticate: Bool = true,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> [AirTTYForwardStatus] {
         try await syncForwards(
             serverID: serverID,
             target: target,
             rules: rules,
-            sessionID: nil,
             interactive: interactive,
+            credentialSource: credentialSource,
+            mayAuthenticate: mayAuthenticate,
             requestContext: requestContext
         )
     }
@@ -162,12 +157,12 @@ public extension ConnectionService {
 /// 运维与诊断辅助服务（对应 `/v1/conn/{test,engine-options,keygen,deploy-key,cwd,agents}`）。
 /// 注：`GET /v1/conn/agents` 无请求体（`agents.request.json == null`），发现本机 SSH Agent socket 候选。
 public protocol ConnectionMaintenanceService: Sendable {
-    func engineOptions(target: AirTTYTarget) async throws -> AirTTYEngineOptions
+    func engineOptions(target: AirTTYConnectionTarget) async throws -> AirTTYEngineOptions
     func test(
-        _ target: AirTTYTarget,
-        sessionID: String?,
+        _ target: AirTTYConnectionTarget,
         timeoutSeconds: Int?,
         interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> AirTTYProbeReport
     func generateKey(
@@ -176,10 +171,10 @@ public protocol ConnectionMaintenanceService: Sendable {
         overwrite: Bool
     ) async throws -> AirTTYGeneratedKeyPair
     func deployKey(
-        _ target: AirTTYTarget,
+        _ target: AirTTYConnectionTarget,
         publicKey: String,
-        sessionID: String?,
         interactive: Bool,
+        credentialSource: (any AirTTYCredentialSource)?,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> AirTTYDeployKeyResult
     /// 按 `sessionID` 查询会话当前工作目录（已删除按 `serverId` 查询，P1-00 §8 Q12）。
@@ -189,12 +184,19 @@ public protocol ConnectionMaintenanceService: Sendable {
 
 public extension ConnectionMaintenanceService {
     func test(
-        _ target: AirTTYTarget,
-        sessionID: String? = nil,
+        _ target: AirTTYConnectionTarget,
         timeoutSeconds: Int? = nil,
+        interactive: Bool = true,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> AirTTYProbeReport {
-        try await test(target, sessionID: sessionID, timeoutSeconds: timeoutSeconds, interactive: true, requestContext: requestContext)
+        try await test(
+            target,
+            timeoutSeconds: timeoutSeconds,
+            interactive: interactive,
+            credentialSource: credentialSource,
+            requestContext: requestContext
+        )
     }
 
     func generateKey(
@@ -205,12 +207,19 @@ public extension ConnectionMaintenanceService {
     }
 
     func deployKey(
-        _ target: AirTTYTarget,
+        _ target: AirTTYConnectionTarget,
         publicKey: String,
-        sessionID: String? = nil,
+        interactive: Bool = true,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> AirTTYDeployKeyResult {
-        try await deployKey(target, publicKey: publicKey, sessionID: sessionID, interactive: true, requestContext: requestContext)
+        try await deployKey(
+            target,
+            publicKey: publicKey,
+            interactive: interactive,
+            credentialSource: credentialSource,
+            requestContext: requestContext
+        )
     }
 }
 
@@ -283,7 +292,7 @@ public protocol MonitorHandle: Sendable {
 public protocol TrustService: Sendable {
     func list() async throws -> [AirTTYTrustEntry]
     func accept(host: String, port: Int, publicKey: String, replace: Bool) async throws
-    func reset(target: AirTTYTarget) async throws
+    func reset(target: AirTTYConnectionTarget) async throws
     func remove(id: String) async throws
 }
 

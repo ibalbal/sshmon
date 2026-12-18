@@ -24,9 +24,8 @@ final class AirTTYInProcessRuntime: Sendable {
     let connectionClient: ConnectionClient
 
     private init() {
-        connectionClient = ConnectionClient(
-            transport: CBridgeTransport { SMConn_Connect() }
-        )
+        let bridge = CBridgeTransport { SMConn_Connect() }
+        connectionClient = ConnectionClient(transport: bridge)
     }
 
     static func start(

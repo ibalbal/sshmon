@@ -7,7 +7,7 @@ All workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Packages/SSHMonKit/Sou
 ---
 
 ## 1. Go Environment & Build Cache Convention
-- Module root: `<repo>/mesh` (`module sshmon/mesh`, Go `1.24`, `quic-go v0.50.0`, pure-Go SQLite via `github.com/ncruces/go-sqlite3` + `gormlite` / `wazero` with no CGO `mattn/go-sqlite3` driver)
+- Module root: `<repo>/mesh` (`module sshmon/mesh`, Go `1.25`, `quic-go v0.50.0`, pure-Go SQLite via `github.com/ncruces/go-sqlite3` + `gormlite` / `wazero` with no CGO `mattn/go-sqlite3` driver)
 - Always run Go commands with workspace-local cache so sandboxed/offline builds succeed without network:
   ```sh
   ROOT="$(git rev-parse --show-toplevel)"

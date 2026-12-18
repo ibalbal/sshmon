@@ -1,0 +1,15 @@
+Building for debugging...
+[Planning 9 / 183]
+[Planning deferred tasks]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-tsan/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[6 / 18]
+[7 / 17] SSHMonCore
+[20 / 30] SSHMonCore
+[20 / 31] SSHMonCore
+[24 / 34] SSHMonCore
+[32 / 35] SSHMonCore
+[32 / 36] TerminalCheckpointClient-product
+[34 / 38] TerminalCheckpointClient-product
+[35 / 38] TerminalCheckpointClient-product
+[37 / 38] TerminalCheckpointClient-product
+Build complete! (4.96秒)

@@ -1,0 +1,11 @@
+{
+  "publishSeq": 3,
+  "serverId": "airtty-example",
+  "credentialRevision": "7e4cc243-fd77-4819-9b83-328ab803e124",
+  "host": "192.0.2.10",
+  "port": 22,
+  "username": "example",
+  "authMethod": "automatic",
+  "timeoutSeconds": 15,
+  "bypassOverride": "inherit"
+}

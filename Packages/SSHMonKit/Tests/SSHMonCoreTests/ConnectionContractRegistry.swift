@@ -2,13 +2,38 @@ import Foundation
 @testable import SSHMonCore
 
 extension ConnectionContractHarness {
-    static let expectedGoldenCount = 121
-    static let expectedRootGoldenCount = 76
-    static let expectedNullPlaceholderCount = 14
-    static let expectedP2GoldenCount = 18
-
+    static let expectedGoldenCount = 149
+    static let expectedRootGoldenCount = 78
+    static let expectedNullPlaceholderCount = 15
+    static let expectedP2GoldenCount = 19
+    static let expectedP209GoldenCount = 25
     static var goldenFixtureRegistry: [GoldenFixtureEntry] {
         [
+            .object("p2-09/error.authRequired.configChanged.json", as: AirTTYConnError.self),
+            .object("p2-09/error.authRequired.credentialsRequired.json", as: AirTTYConnError.self),
+            .object("p2-09/error.authRequired.transportUnavailable.json", as: AirTTYConnError.self),
+            .object("p2-09/error.invalidRequest.credentialRevision.json", as: AirTTYConnError.self),
+            .object("p2-09/error.invalidRequest.credentialsNotAllowed.json", as: AirTTYConnError.self),
+            .object("p2-09/events.authResult.json", as: AirTTYAuthResult.self),
+            .object("p2-09/events.prompt.credential.json", as: AirTTYCredentialPrompt.self),
+            .object("p2-09/hello.response.providerMissing.json", as: AirTTYControlHello.self),
+            .object("p2-09/prompt.externalSign.cert.json", as: AirTTYPrompt.self),
+            .credentialAnswer("available.certificatePEM", .available([.certificatePEM("fixture-only")])),
+            .credentialAnswer("available.externalKeyCertificates", .available([.externalKeyCertificates(["key-ref": "fixture-only"])])),
+            .credentialAnswer("available.passphrase", .available([.passphrase("fixture-only")])),
+            .credentialAnswer("available.privateKey", .available([.privateKey("fixture-only")])),
+            .credentialAnswer("available", .available([.password("fixture-only")])),
+            .credentialAnswer("cancelled", .cancelled),
+            .credentialAnswer("missing", .missing),
+            .credentialAnswer("stale", .stale),
+            .credentialAnswer("unavailable", .unavailable),
+            .object("p2-09/target.certificateFingerprint.json", as: AirTTYConnectionTarget.self),
+            .object("p2-09/target.credentialRevision.json", as: AirTTYConnectionTarget.self),
+            .object("p2-09/target.inlineIdentity.json", as: AirTTYConnectionTarget.self),
+            .object("p2-09/ticket.credentialRevision.invalid.request.json", as: AirTTYTicketRequest.self),
+            .object("p2-09/ticket.credentialRevision.missingHop.request.json", as: AirTTYTicketRequest.self),
+            .object("p2-09/ticket.pty.request.json", as: AirTTYTicketRequest.self),
+            .object("p2-09/ticket.sftp.request.json", as: AirTTYTicketRequest.self),
             .object("p2-11/peer.hello.request.json", as: AirTTYPeerHelloRequest.self),
             .object("p2-11/peer.hello.response.json", as: AirTTYControlHello.self),
             .object("p2-11/peer.open.upgradeRequired.json", as: AirTTYPeerUpgradeResponse.self),
@@ -19,8 +44,8 @@ extension ConnectionContractHarness {
             .object("p2-11/error.upgradeRequired.peerNetd.json", as: AirTTYConnError.self),
             .object("p2-11/hello.response.degraded.json", as: AirTTYControlHello.self),
             .object("p2-11/hello.response.json", as: AirTTYControlHello.self),
-            .object("plan.request.json", as: AirTTYTarget.self),
-            .object("plan.local.request.json", as: AirTTYTarget.self),
+            .object("plan.request.json", as: AirTTYConnectionTarget.self),
+            .object("plan.local.request.json", as: AirTTYConnectionTarget.self),
             .object("plan.response.json", as: AirTTYRoutePlan.self),
             .object("ticket.pty.request.json", as: AirTTYTicketRequest.self),
             .object("ticket.exec.request.json", as: AirTTYTicketRequest.self),
@@ -39,6 +64,7 @@ extension ConnectionContractHarness {
             .object("p2/pty-sessions.patch.request.json", as: AirTTYPTYSessionRename.self),
             .object("p2/pty-sessions.patch.response.json", as: AirTTYPTYSessionInfo.self),
             .object("p2/pty-sessions.delete.error.json", as: AirTTYConnError.self),
+            .object("p2/pty-resume.terminated.error.json", as: AirTTYConnError.self),
             .object("p2/events.ptySession.json", as: AirTTYPTYSessionInfo.self),
             .object("p2/events.ptySessionRemoved.json", as: AirTTYPTYSessionRemoved.self),
             .object("p2/pty.control.session.replay.json", as: AirTTYPTYControlMessage.self),
@@ -89,6 +115,7 @@ extension ConnectionContractHarness {
             .object("forwards.sync.openssh.response.json", as: AirTTYForwardsSyncResponse.self),
             .object("sessions.close.response.json", as: AirTTYSessionCloseResponse.self),
             .object("servers.evict.response.json", as: AirTTYEvictResponse.self),
+            .object("servers.retire.request.json", as: AirTTYRetireRequest.self),
             .object("test.request.json", as: AirTTYTestRequest.self),
             .object("test.response.json", as: AirTTYProbeReport.self),
             .object("test.mesh.response.json", as: AirTTYProbeReport.self),
@@ -129,6 +156,7 @@ extension ConnectionContractHarness {
             .nullPlaceholder("sessions.reconnect.request.json"),
             .nullPlaceholder("sessions.reconnect.response.json"),
             .nullPlaceholder("servers.evict.request.json"),
+            .nullPlaceholder("servers.retire.response.json"),
             .nullPlaceholder("agents.request.json"),
         ]
     }

@@ -244,7 +244,7 @@ final class AirTTYTerminalAttachmentClause5RoleTests: XCTestCase {
 
             _ = try await puller.next("att1"); _ = try await puller.next("ctrl1"); _ = try await puller.next("end1")
             try await puller.expect(.daemonRestarting, "restarting 1")
-            await attachment.write(Data("old-queued".utf8))
+            await attachment.write(Data("old-queued".utf8), token: attachment.testToken(1))
             try await puller.expect(.input(.queued(totalBytes: 10)), "queued")
             try await server.request(scriptEvents, index: 0, timeout: .seconds(5)).close()
 
@@ -273,7 +273,7 @@ final class AirTTYTerminalAttachmentClause5RoleTests: XCTestCase {
             try await withAttachmentServer { server in
                 let caps = AirTTYProtocolHandshake.baseline.filter { $0 != omitted }
                 let handshake = AirTTYProtocolHandshake(
-                    protocolVersion: "1.0", minProtocolVersion: "1.0",
+                    protocolVersion: "2.0", minProtocolVersion: "2.0",
                     clientKind: "netd", clientVersion: "test", capabilities: caps
                 )
                 await server.enqueue(scriptHello, try .hello(instance: "old-\(omitted)", handshake: handshake))

@@ -1,0 +1,7 @@
+{
+  "code": "authRequired",
+  "stage": "auth",
+  "reason": "configChanged",
+  "retryable": false,
+  "message": "the authentication configuration changed"
+}

@@ -1,0 +1,46 @@
+=== RUN   TestHTTPNonInteractiveSSH
+--- PASS: TestHTTPNonInteractiveSSH (0.07s)
+=== RUN   TestP209R1ConfigVersionMismatchBorrowIsAuthRequired
+--- PASS: TestP209R1ConfigVersionMismatchBorrowIsAuthRequired (0.03s)
+=== RUN   TestP209PasswordAReconnectScenario
+--- PASS: TestP209PasswordAReconnectScenario (1.50s)
+=== RUN   TestP209RW1CP2ConcurrentAndConsecutiveRecovery
+--- PASS: TestP209RW1CP2ConcurrentAndConsecutiveRecovery (3.07s)
+=== RUN   TestP209RW1CP3RecoveryBudget
+--- PASS: TestP209RW1CP3RecoveryBudget (0.00s)
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/revoke
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/account
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/cancel
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/businessEnded
+--- PASS: TestP209RW1CP3RecoveryBorrowInterrupted (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/revoke (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/account (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/cancel (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/businessEnded (0.00s)
+=== RUN   TestP209RW1CP3RecoveryReplacement
+--- PASS: TestP209RW1CP3RecoveryReplacement (0.00s)
+=== RUN   TestP209RW1CP3RecoveryCredentialErrors
+=== RUN   TestP209RW1CP3RecoveryCredentialErrors/passwordRequired
+=== RUN   TestP209RW1CP3RecoveryCredentialErrors/askpass
+--- PASS: TestP209RW1CP3RecoveryCredentialErrors (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryCredentialErrors/passwordRequired (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryCredentialErrors/askpass (0.00s)
+=== RUN   TestP209RW1CP3RecoveryMaintenance
+=== RUN   TestP209RW1CP3RecoveryMaintenance/newSnapshotAndRevision
+=== RUN   TestP209RW1CP3RecoveryMaintenance/interactive
+=== RUN   TestP209RW1CP3RecoveryMaintenance/forwardCannotRecoverBeforeAcquisition
+--- PASS: TestP209RW1CP3RecoveryMaintenance (0.03s)
+    --- PASS: TestP209RW1CP3RecoveryMaintenance/newSnapshotAndRevision (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryMaintenance/interactive (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryMaintenance/forwardCannotRecoverBeforeAcquisition (0.00s)
+=== RUN   TestP209RW1CP3RecoveryRightRetiredWithForward
+--- PASS: TestP209RW1CP3RecoveryRightRetiredWithForward (0.02s)
+=== RUN   TestP209RW1CP3RecoveryRightRetiredAfterPTYStartFailure
+--- PASS: TestP209RW1CP3RecoveryRightRetiredAfterPTYStartFailure (0.02s)
+=== RUN   TestP209RW1CP3RecoveryLateCommit
+--- PASS: TestP209RW1CP3RecoveryLateCommit (0.03s)
+=== RUN   TestP209RW1CP3AuthRequiredReasons
+--- PASS: TestP209RW1CP3AuthRequiredReasons (0.02s)
+PASS
+ok  	sshmon/mesh/connsvc	6.432s

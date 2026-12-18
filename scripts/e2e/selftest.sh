@@ -13,7 +13,10 @@ trap 'rm -rf "$scratch"' EXIT
 cd "$root/mesh" || fail "cannot enter mesh"
 
 # Share the repository build caches without requiring a global Go profile.
-export GOSUMDB=${GOSUMDB:-off} GOTOOLCHAIN=${GOTOOLCHAIN:-local} GOFLAGS=${GOFLAGS:--mod=mod}
+# shellcheck source=../lib/go-toolchain.sh
+source "$root/scripts/lib/go-toolchain.sh"
+sshmon_use_go_toolchain "$root" || fail "Go toolchain required by mesh/go.mod not found"
+export GOSUMDB=${GOSUMDB:-off} GOFLAGS=${GOFLAGS:--mod=mod}
 export GOPATH=${GOPATH:-"$root/.build/gopath"}
 export GOMODCACHE=${GOMODCACHE:-"$GOPATH/pkg/mod"} GOCACHE=${GOCACHE:-"$root/.build/gocache"}
 export AIRTTY_E2E_SELFTEST_DIR="$scratch" AIRTTY_E2E_SELFTEST_SCRIPTS="$root/scripts/e2e"

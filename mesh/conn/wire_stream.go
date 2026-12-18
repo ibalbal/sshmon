@@ -214,11 +214,14 @@ type MonitorTicketOptions struct {
 // TicketRequest is the JSON request body for POST /v1/conn/ticket.
 // SFTP tickets supply no additional option struct.
 type TicketRequest struct {
-	Target  Target                `json:"target"`
-	Kind    StreamKind            `json:"kind"`
-	PTY     *PTYTicketOptions     `json:"pty,omitempty"`
-	Exec    *ExecTicketOptions    `json:"exec,omitempty"`
-	Monitor *MonitorTicketOptions `json:"monitor,omitempty"`
+	Target ConnectionTarget `json:"target"`
+
+	RequestID            string                `json:"requestId,omitempty"`
+	QuickConnectActionID string                `json:"quickConnectActionId,omitempty"`
+	Kind                 StreamKind            `json:"kind"`
+	PTY                  *PTYTicketOptions     `json:"pty,omitempty"`
+	Exec                 *ExecTicketOptions    `json:"exec,omitempty"`
+	Monitor              *MonitorTicketOptions `json:"monitor,omitempty"`
 	// Interactive defaults to true; false fails fast with authRequired /
 	// hostKeyUnknown instead of raising prompts.
 	Interactive *bool `json:"interactive,omitempty"`

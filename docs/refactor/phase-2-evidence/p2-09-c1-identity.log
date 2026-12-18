@@ -1,0 +1,15 @@
+P2-09 Closure-1 Identity, Q47 Isolation, Jump Reuse & FIDO2 Matrix Evidence (NO RAW SECRETS)
+shared_transport_pty_sftp_monitor: tcp_dials=1 ssh_auths=1
+different_target_credential_isolation: total_dials=2 total_pw_attempts=2 reused=false
+target_only_disconnect_jump_reuse: jump_pw_attempts=1 target_dials=2 jump_reauth=0
+two_hop_credential_isolation: hop1_diff_fingerprint_distinct=true hop2_diff_fingerprint_distinct=true
+engine_matrix.explicit_inline_key_priority: identity_files_suppressed=true engine=sshcore
+engine_matrix.gssapi: engine=openssh reasons=[gssapi]
+engine_matrix.pkcs11: engine=openssh reasons=[pkcs11]
+engine_matrix.sshconfig_proxy_jump: engine=openssh reasons=[proxyJump]
+engine_matrix.explicit_jump_chain: engine=sshcore jump_hops=1
+engine_matrix.target_fido2_not_in_agent: engine=openssh reasons=[fido2] (matches pre-refactor target check)
+engine_matrix.target_fido2_in_agent: engine=sshcore reasons=[]
+engine_matrix.hop_fido2_not_in_agent: engine=openssh reasons=[fido2] (new B6/B.9-3 per-hop extension; pre-refactor checked target only)
+engine_matrix.hop_fido2_in_agent: engine=sshcore reasons=[] (new B6/B.9-3 per-hop extension)
+verdict=PASS

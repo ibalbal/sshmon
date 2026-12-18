@@ -390,12 +390,12 @@ public struct AirTTYRouteStep: Codable, Hashable, Sendable, Equatable {
 
 /// Planner 输出的有序候选路由计划（对应 Go `conn.RoutePlan`）。
 public struct AirTTYRoutePlan: Codable, Hashable, Sendable, Equatable {
-    public var target: AirTTYTarget
+    public var target: AirTTYConnectionTarget
     public var candidates: [AirTTYRouteStep]
     public var reason: String
 
     public init(
-        target: AirTTYTarget,
+        target: AirTTYConnectionTarget,
         candidates: [AirTTYRouteStep],
         reason: String
     ) {

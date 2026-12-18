@@ -29,7 +29,8 @@ final class TerminalInputLatencyAndCoalescingTests: XCTestCase {
         )
         let session = SSHTerminalSession(
             server: server, isDemo: false,
-            connectionService: service
+            connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
         )
         session.shellIntegrationAutoInject = false
         defer { session.stop() }

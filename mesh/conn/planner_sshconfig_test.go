@@ -20,7 +20,7 @@ import (
 func TestPlannerSSHConfigResolution(t *testing.T) {
 	// Empty SSHConfigAlias must NEVER invoke SSHConfigResolver (P1-00 §8 Q19).
 	stub := &stubSSHConfigResolver{result: SSHConfigResult{Hostname: "wrong.example", ProxyCommand: "evil"}}
-	plan, err := NewPlanner(PlannerConfig{SSHConfig: stub}).Plan(context.Background(), Target{Host: "203.0.113.5", Username: "alice"})
+	plan, err := NewPlanner(PlannerConfig{SSHConfig: stub}).Plan(context.Background(), ConnectionTarget{Host: "203.0.113.5", Username: "alice"})
 	if err != nil || stub.calls != 0 || plan.Target.Host != "203.0.113.5" || plan.Target.Port != 22 {
 		t.Fatalf("calls=%d plan=%+v err=%v", stub.calls, plan, err)
 	}
@@ -36,7 +36,7 @@ func TestPlannerSSHConfigResolution(t *testing.T) {
 		},
 	}
 	plannerMerge := NewPlanner(PlannerConfig{SSHConfig: stubMerge})
-	plan, err = plannerMerge.Plan(context.Background(), Target{SSHConfigAlias: "prod"})
+	plan, err = plannerMerge.Plan(context.Background(), ConnectionTarget{SSHConfigAlias: "prod"})
 	if err != nil {
 		t.Fatalf("merge error: %v", err)
 	}
@@ -49,8 +49,8 @@ func TestPlannerSSHConfigResolution(t *testing.T) {
 		t.Fatalf("unexpected merged plan: %+v", plan)
 	}
 
-	// Explicit Target fields override ssh -G values.
-	plan, err = plannerMerge.Plan(context.Background(), Target{
+	// Explicit ConnectionTarget fields override ssh -G values.
+	plan, err = plannerMerge.Plan(context.Background(), ConnectionTarget{
 		SSHConfigAlias: "prod",
 		Host:           "203.0.113.8",
 		Port:           2200,
@@ -67,10 +67,10 @@ func TestPlannerSSHConfigResolution(t *testing.T) {
 		t.Fatalf("explicit fields were overwritten: %+v", plan.Target)
 	}
 
-	// Explicit PrivateKeyPath or PrivateKeyPEM suppresses merging ssh -G IdentityFiles.
-	for _, tgt := range []Target{
+	// Explicit PrivateKeyPath or InlineIdentity(privateKey) suppresses merging ssh -G IdentityFiles.
+	for _, tgt := range []ConnectionTarget{
 		{SSHConfigAlias: "prod", PrivateKeyPath: "~/.ssh/id_custom"},
-		{SSHConfigAlias: "prod", PrivateKeyPEM: "-----BEGIN OPENSSH PRIVATE KEY-----\n"},
+		{SSHConfigAlias: "prod", InlineIdentity: &InlineIdentity{Kind: InlineIdentityPrivateKey, KeyType: "ssh-ed25519", PublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"}},
 	} {
 		if plan, err = plannerMerge.Plan(context.Background(), tgt); err != nil || len(plan.Target.IdentityFiles) != 0 {
 			t.Fatalf("expected empty IdentityFiles, got files=%v err=%v", plan.Target.IdentityFiles, err)
@@ -79,7 +79,7 @@ func TestPlannerSSHConfigResolution(t *testing.T) {
 
 	// Alias allows empty username even when ssh -G omits User; port defaults to 22.
 	plan, err = NewPlanner(PlannerConfig{SSHConfig: &stubSSHConfigResolver{result: SSHConfigResult{Hostname: "203.0.113.9"}}}).
-		Plan(context.Background(), Target{SSHConfigAlias: "nouser"})
+		Plan(context.Background(), ConnectionTarget{SSHConfigAlias: "nouser"})
 	if err != nil || plan.Target.Port != 22 || plan.Target.Username != "" {
 		t.Fatalf("got port=%d user=%q err=%v", plan.Target.Port, plan.Target.Username, err)
 	}
@@ -87,7 +87,7 @@ func TestPlannerSSHConfigResolution(t *testing.T) {
 	// Resolver error is wrapped and returned.
 	wantErr := errors.New("ssh -G failed")
 	if _, err := NewPlanner(PlannerConfig{SSHConfig: &stubSSHConfigResolver{err: wantErr}}).
-		Plan(context.Background(), Target{SSHConfigAlias: "broken"}); !errors.Is(err, wantErr) {
+		Plan(context.Background(), ConnectionTarget{SSHConfigAlias: "broken"}); !errors.Is(err, wantErr) {
 		t.Fatalf("err = %v, want %v", err, wantErr)
 	}
 }

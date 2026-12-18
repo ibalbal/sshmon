@@ -6,6 +6,7 @@ import SSHMonSSHMac
 /// Extracted manual private-key & Secure Enclave controls for `IdentityCredentialSelectorSection`
 /// so both SwiftUI View files stay compact (`<= 350` lines).
 struct IdentityCredentialManualKeyControls: View {
+    @Environment(\.sshKeyWriteEditor) private var keyEditor
     var model: AppModel
     @Binding var authentication: AuthenticationMethod
     @Binding var privateKeyPath: String
@@ -142,9 +143,9 @@ struct IdentityCredentialManualKeyControls: View {
             do {
                 let info: AirTTYGeneratedKeyPair
                 if let sid = ownerServerIDForKeygen {
-                    info = try await model.generateEd25519SSHKey(for: sid, displayName: ownerDisplayName)
+                    info = try await model.generateEd25519SSHKey(for: sid, displayName: ownerDisplayName, editor: keyEditor)
                 } else if let jid = ownerJumpIDForKeygen {
-                    info = try await model.generateEd25519KeyForJumpChannel(channelID: jid, displayName: ownerDisplayName)
+                    info = try await model.generateEd25519KeyForJumpChannel(channelID: jid, displayName: ownerDisplayName, editor: keyEditor)
                 } else { return }
                 privateKeyPath = info.privateKeyPath
                 privateKeyBookmarkBase64 = nil
@@ -162,9 +163,9 @@ struct IdentityCredentialManualKeyControls: View {
         do {
             let info: AirTTYGeneratedKeyPair
             if let sid = ownerServerIDForKeygen {
-                info = try model.generateSecureEnclaveSSHKey(for: sid, displayName: ownerDisplayName)
+                info = try model.generateSecureEnclaveSSHKey(for: sid, displayName: ownerDisplayName, editor: keyEditor)
             } else if let jid = ownerJumpIDForKeygen {
-                info = try model.generateSecureEnclaveKeyForJumpChannel(channelID: jid, displayName: ownerDisplayName)
+                info = try model.generateSecureEnclaveKeyForJumpChannel(channelID: jid, displayName: ownerDisplayName, editor: keyEditor)
             } else { return }
             privateKeyPath = info.privateKeyPath
             privateKeyBookmarkBase64 = nil

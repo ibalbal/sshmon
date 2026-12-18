@@ -10,7 +10,10 @@ struct ServerKeyVaultSection: View {
 
     let draftPassword: String
     let serverLabel: String
-    let makeDeployTarget: (_ overridePassword: String?) throws -> AirTTYTarget
+    let makeDeployTarget: (_ overridePassword: String?) throws -> (
+        target: AirTTYConnectionTarget,
+        credentialSource: any AirTTYCredentialSource
+    )
 
     @State private var generatedKey: AirTTYGeneratedKeyPair?
     @State private var publicKeyText: String = ""
@@ -236,11 +239,12 @@ struct ServerKeyVaultSection: View {
         deployTask = Task {
             defer { if !Task.isCancelled { deployTask = nil } }
             do {
-                let target = try makeDeployTarget(oneTimePassword.isEmpty ? nil : oneTimePassword)
+                let (target, credentialSource) = try makeDeployTarget(oneTimePassword.isEmpty ? nil : oneTimePassword)
                 let result: AirTTYDeployKeyResult
                 do {
                     result = try await MobileBridgeClient.connectionClient().maintenance.deployKey(
                         target, publicKey: publicKey,
+                        credentialSource: credentialSource,
                         requestContext: .init(source: .foreground, owner: connectionPromptOwner)
                     )
                 } catch let error as AirTTYConnError {

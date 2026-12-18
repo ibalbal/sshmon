@@ -227,9 +227,9 @@ final class ConnectionPTYSessionsTests: XCTestCase {
             _ = try await puller.next("controlChanged")
             _ = try await puller.next("replayEnded")
 
-            await attachment.write(Data("blocked-live".utf8))
+            await attachment.write(Data("blocked-live".utf8), token: attachment.testToken(1))
             guard case .controlDenied = try await puller.next("denied live write") else { return XCTFail("expected controlDenied") }
-            let immResult = try await attachment.writeImmediately(Data("blocked-imm".utf8), forSessionID: info.sessionID)
+            let immResult = try await attachment.writeImmediately(Data("blocked-imm".utf8), forSessionID: info.sessionID, token: attachment.testToken(info.shellGeneration))
             XCTAssertFalse(immResult, "Exclusive observer writeImmediately must return false")
             guard case .controlDenied = try await puller.next("denied immediate") else { return XCTFail("expected controlDenied") }
 
@@ -237,7 +237,7 @@ final class ConnectionPTYSessionsTests: XCTestCase {
             let sse = try await server.request(scriptEvents)
             try await sse.sendSSE("state", "\(epoch):1", try AttachmentWireFixture.sseState(sessionID: info.sessionID, phase: "reconnecting", attempt: 1))
             try await nextAirTTYTestEvent(await client.events.session(info.sessionID), "reconnecting state") { $0?.state.phase == .reconnecting }
-            await attachment.write(Data("blocked-queued".utf8))
+            await attachment.write(Data("blocked-queued".utf8), token: attachment.testToken(1))
             try await withAirTTYTestDeadline("denied during reconnecting") {
                 while true {
                     guard let ev = try await puller.next("denied during reconnecting") else {
@@ -263,7 +263,7 @@ final class ConnectionPTYSessionsTests: XCTestCase {
             try await nextAirTTYTestEvent(await client.events.session(info.sessionID), "connected state") { $0?.state.phase == .connected }
 
             let fresh = Data("allowed-now".utf8)
-            let allowedNow = try await attachment.writeImmediately(fresh, forSessionID: info.sessionID)
+            let allowedNow = try await attachment.writeImmediately(fresh, forSessionID: info.sessionID, token: attachment.testToken(info.shellGeneration))
             XCTAssertTrue(allowedNow)
             let (frameType, payload) = try await pty.readFrame(timeout: .seconds(2))
             XCTAssertEqual(frameType, AirTTYPTYFrame.data)
@@ -295,8 +295,8 @@ final class ConnectionPTYSessionsTests: XCTestCase {
             guard case .attached(let info) = try await sharedPuller.next("shared attached") else { return XCTFail("expected attached") }
             _ = try await sharedPuller.next("shared ctrl")
             _ = try await sharedPuller.next("shared replayEnd")
-            await sharedAttachment.write(Data("sh-1".utf8))
-            let sharedImm = try await sharedAttachment.writeImmediately(Data("sh-2".utf8), forSessionID: info.sessionID)
+            await sharedAttachment.write(Data("sh-1".utf8), token: sharedAttachment.testToken(info.shellGeneration))
+            let sharedImm = try await sharedAttachment.writeImmediately(Data("sh-2".utf8), forSessionID: info.sessionID, token: sharedAttachment.testToken(info.shellGeneration))
             XCTAssertTrue(sharedImm)
             let pty = try await sharedServer.request("GET /v1/conn/stream/pty?ticket=tshared")
             let f1 = try await pty.readFrame(timeout: .seconds(2))
@@ -356,7 +356,7 @@ final class ConnectionPTYSessionsTests: XCTestCase {
             _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1")
             try await l2FullBeforeRestart.wait("L2 full on handle #1 EOF", timeout: .seconds(5))
             _ = try await puller.next("first output freeing slot for daemonRestarting")
-            await attachment.write(Data("OLD-STAGED".utf8))
+            await attachment.write(Data("OLD-STAGED".utf8), token: attachment.testToken(1))
             _ = try await puller.next("second output freeing slot for queued notice")
 
             let sse1 = try await server.request(scriptEvents, index: 0)
@@ -371,11 +371,11 @@ final class ConnectionPTYSessionsTests: XCTestCase {
 
             // Deterministically prove concurrent write ACTUALLY ENTERED the handoff barrier before draining L2,
             // and verify writeImmediately returns false without queueing while unreleased (Clause 3).
-            let writeNew1 = Task { await attachment.write(Data("NEW-1".utf8)) }
+            let writeNew1 = Task { await attachment.write(Data("NEW-1".utf8), token: attachment.testToken(1)) }
             defer { writeNew1.cancel() }
             try await enteredHandoffBarrier.wait("concurrent write entered handoff barrier", timeout: .seconds(5))
             try await withAirTTYTestDeadline("concurrent write staged", unblock: { writeNew1.cancel() }) { await writeNew1.value }
-            let immWhileUnreleased = try await attachment.writeImmediately(Data("NEW-2".utf8), forSessionID: "s-f2")
+            let immWhileUnreleased = try await attachment.writeImmediately(Data("NEW-2".utf8), forSessionID: "s-f2", token: attachment.testToken(1))
             XCTAssertFalse(immWhileUnreleased, "writeImmediately must return false while handoff is unreleased")
             XCTAssertEqual(wireWrites.value, 0, "Zero bytes may reach wire before .attached & .controlChanged are consumed")
 
@@ -388,7 +388,7 @@ final class ConnectionPTYSessionsTests: XCTestCase {
                     if event == .input(.flushed(bytes: 15)) { return }
                 }
             }
-            let immAfterRelease = try await attachment.writeImmediately(Data("AFTER".utf8), forSessionID: "s-f2")
+            let immAfterRelease = try await attachment.writeImmediately(Data("AFTER".utf8), forSessionID: "s-f2", token: attachment.testToken(1))
             XCTAssertTrue(immAfterRelease, "writeImmediately must succeed once .controlChanged is consumed")
             let pty2 = try await server.request("GET /v1/conn/stream/pty?ticket=tf2")
             let receivedWire: Data = try await withAirTTYTestDeadline("FIFO wire frames on handle #2", unblock: { pty2.close() }) {
@@ -453,7 +453,7 @@ final class ConnectionPTYSessionsTests: XCTestCase {
                 try await puller.expect(.replayEnded(at: 0), "replayEnd 1")
                 try await puller.expect(.daemonRestarting, "daemonRestarting 1")
                 if mode != .writeAfterEOF {
-                    await attachment.write(Data("pending-5".utf8))
+                    await attachment.write(Data("pending-5".utf8), token: attachment.testToken(1))
                     try await puller.expect(.input(.queued(totalBytes: 9)), "queued before recovery")
                 }
 
@@ -474,7 +474,7 @@ final class ConnectionPTYSessionsTests: XCTestCase {
                         guard case .attached(let info) = events.first, info.resumed, info.sessionID == "s2-\(tag)" else {
                             throw ConnectionTestFailure.unexpectedEOF
                         }
-                        await attachment.write(Data("pending-5".utf8))
+                        await attachment.write(Data("pending-5".utf8), token: attachment.testToken(1))
                         try await puller.expect(.input(.queued(totalBytes: 9)), "queued after recovery and EOF")
                     }
                     await attachment.detach()

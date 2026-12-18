@@ -99,7 +99,7 @@ if [[ ! -x "$askpass_dst" && -x "$askpass_src" ]]; then
   echo "note: Restored Contents/Helpers/SSHMonAskpass for Direct Developer ID track"
 fi
 
-fingerprint="${ARCHS:-}|${CONFIGURATION:-}|${ACTION:-}|${MACOSX_DEPLOYMENT_TARGET:-}|${SDKROOT:-}|$signing_allowed|$sign_id|$askpass_bundle_id|$netd_bundle_id"
+fingerprint="${ARCHS:-}|${CONFIGURATION:-}|${ACTION:-}|${MACOSX_DEPLOYMENT_TARGET:-}|${SDKROOT:-}|$signing_allowed|$sign_id|$askpass_bundle_id|$netd_bundle_id|$(go env GOVERSION)"
 
 # Fast path: Go sources and scripts unchanged since the last signed helper -> nothing to rebuild or re-sign.
 if [[ -x "$helper" && -f "$stamp" \
@@ -112,13 +112,13 @@ if [[ -x "$helper" && -f "$stamp" \
 fi
 rm -f "$stamp"
 
-if ! command -v go >/dev/null 2>&1; then
+if [[ -n "$SSHMON_GO_MISSING" ]]; then
   if [[ -x "$SRCROOT/build/sshmon-netd" ]]; then
     cp -f "$SRCROOT/build/sshmon-netd" "$helper"
   elif [[ -x "$SRCROOT/.build/mesh/sshmon-netd" ]]; then
     cp -f "$SRCROOT/.build/mesh/sshmon-netd" "$helper"
   else
-    echo "error: 未检测到 Go 编译环境（需 Go 1.24+），请先执行 'brew install go' 后重新编译。" >&2
+    echo "error: 未检测到 mesh/go.mod 要求的 Go 版本，安装方法见上一行提示，装好后重新编译。" >&2
     exit 1
   fi
 else

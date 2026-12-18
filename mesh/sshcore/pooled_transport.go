@@ -34,10 +34,7 @@ func (d *dialedSSH) boundInterface() (string, bool) {
 	if bound, ok := d.rawConn.(interface{ BoundInterface() (string, bool) }); ok {
 		return bound.BoundInterface()
 	}
-	if d.jumpPooled != nil {
-		return d.jumpPooled.BoundInterface()
-	}
-	return d.jumpStandalone.boundInterface()
+	return d.jumpPooled.BoundInterface()
 }
 
 // ObserveMeshRoute returns the actual Mesh route and a channel closed when its
@@ -58,8 +55,5 @@ func (d *dialedSSH) observeMeshRoute() (proto.RouteInfo, <-chan struct{}) {
 	}); ok {
 		return provider.ObserveMeshRoute()
 	}
-	if d.jumpPooled != nil {
-		return d.jumpPooled.ObserveMeshRoute()
-	}
-	return d.jumpStandalone.observeMeshRoute()
+	return d.jumpPooled.ObserveMeshRoute()
 }

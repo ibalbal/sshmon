@@ -1,0 +1,71 @@
+=== RUN   TestP209R1NativeAgentRefusalStopsPasswordFallback
+=== RUN   TestP209R1NativeAgentRefusalStopsPasswordFallback/automatic
+2026/12/14 19:02:50 agent 13: agent refused to sign
+    p2_09_r1_redo_attempt_test.go:65: agent refusal: err=<nil>, want ErrAuthFailed
+    p2_09_r1_redo_attempt_test.go:68: fallback auth packets after agent refusal = 1, want 0 (server log map[none:1 password:1])
+    p2_09_r1_redo_attempt_test.go:71: handshakes=1 sessions=0 after agent refusal, want 0/0
+=== RUN   TestP209R1NativeAgentRefusalStopsPasswordFallback/agent
+    p2_09_r1_redo_attempt_test.go:65: agent refusal: err=<nil>, want ErrAuthFailed
+    p2_09_r1_redo_attempt_test.go:68: fallback auth packets after agent refusal = 1, want 0 (server log map[none:1 password:1])
+    p2_09_r1_redo_attempt_test.go:71: handshakes=1 sessions=0 after agent refusal, want 0/0
+--- FAIL: TestP209R1NativeAgentRefusalStopsPasswordFallback (0.01s)
+    --- FAIL: TestP209R1NativeAgentRefusalStopsPasswordFallback/automatic (0.00s)
+    --- FAIL: TestP209R1NativeAgentRefusalStopsPasswordFallback/agent (0.00s)
+=== RUN   TestP209R1HungAgentSignTimeoutAbortsAttempt
+2026/12/14 19:02:51 agent 13: released
+--- PASS: TestP209R1HungAgentSignTimeoutAbortsAttempt (1.50s)
+=== RUN   TestP209R1BadOrEmptyExternalSignatureIsTerminal
+=== RUN   TestP209R1BadOrEmptyExternalSignatureIsTerminal/empty
+=== RUN   TestP209R1BadOrEmptyExternalSignatureIsTerminal/forged
+    p2_09_r1_redo_attempt_test.go:149: fallback auth packets after forged signature = 2, want 0
+--- FAIL: TestP209R1BadOrEmptyExternalSignatureIsTerminal (0.01s)
+    --- PASS: TestP209R1BadOrEmptyExternalSignatureIsTerminal/empty (0.00s)
+    --- FAIL: TestP209R1BadOrEmptyExternalSignatureIsTerminal/forged (0.00s)
+=== RUN   TestP209R1PasswordCancelSendsNoKeyboardInteractivePacket
+    p2_09_r1_redo_attempt_test.go:182: keyboard-interactive packets after password cancel = 1, want 0
+--- FAIL: TestP209R1PasswordCancelSendsNoKeyboardInteractivePacket (0.00s)
+=== RUN   TestP209R1HopAbortStopsDownstreamAuthentication
+--- PASS: TestP209R1HopAbortStopsDownstreamAuthentication (0.00s)
+=== RUN   TestP209R1IdentitySeparatesServerIDs
+    p2_09_r1_redo_pool_test.go:59: server handshakes = 1, want 2 (record Y must authenticate separately)
+--- FAIL: TestP209R1IdentitySeparatesServerIDs (0.00s)
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/anonymousForwardWaiter
+    p2_09_r1_redo_pool_test.go:152: recovery of A published the transport authenticated as B
+    p2_09_r1_redo_pool_test.go:155: recovery A→B: err=<nil>, want ErrAuthRequired
+    p2_09_r1_redo_pool_test.go:161: waiter (sid="") received a transport after A→B
+    p2_09_r1_redo_pool_test.go:164: waiter (sid="") err=nil, want failure
+    p2_09_r1_redo_pool_test.go:170: pool holds 1 transports after A→B, want 0
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/sameSessionID
+    p2_09_r1_redo_pool_test.go:152: recovery of A published the transport authenticated as B
+    p2_09_r1_redo_pool_test.go:155: recovery A→B: err=<nil>, want ErrAuthRequired
+    p2_09_r1_redo_pool_test.go:161: waiter (sid="sess-init") received a transport after A→B
+    p2_09_r1_redo_pool_test.go:164: waiter (sid="sess-init") err=nil, want failure
+    p2_09_r1_redo_pool_test.go:170: pool holds 1 transports after A→B, want 0
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/otherSessionSameServerID
+    p2_09_r1_redo_pool_test.go:152: recovery of A published the transport authenticated as B
+    p2_09_r1_redo_pool_test.go:155: recovery A→B: err=<nil>, want ErrAuthRequired
+    p2_09_r1_redo_pool_test.go:170: pool holds 1 transports after A→B, want 0
+--- FAIL: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing (0.93s)
+    --- FAIL: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/anonymousForwardWaiter (0.31s)
+    --- FAIL: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/sameSessionID (0.31s)
+    --- FAIL: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/otherSessionSameServerID (0.31s)
+=== RUN   TestP209R1AnonymousForwardWaiterCannotFollowB
+    p2_09_r1_redo_pool_test.go:152: recovery of A published the transport authenticated as B
+    p2_09_r1_redo_pool_test.go:155: recovery A→B: err=<nil>, want ErrAuthRequired
+    p2_09_r1_redo_pool_test.go:161: waiter (sid="") received a transport after A→B
+    p2_09_r1_redo_pool_test.go:164: waiter (sid="") err=nil, want failure
+    p2_09_r1_redo_pool_test.go:170: pool holds 1 transports after A→B, want 0
+--- FAIL: TestP209R1AnonymousForwardWaiterCannotFollowB (0.31s)
+=== RUN   TestP209R1WaiterAKeepsIdentityWhenRecoveryReceivesB
+    p2_09_r1_redo_pool_test.go:152: recovery of A published the transport authenticated as B
+    p2_09_r1_redo_pool_test.go:155: recovery A→B: err=<nil>, want ErrAuthRequired
+    p2_09_r1_redo_pool_test.go:170: pool holds 1 transports after A→B, want 0
+--- FAIL: TestP209R1WaiterAKeepsIdentityWhenRecoveryReceivesB (0.31s)
+=== RUN   TestP209R1UnresolvedRequestsNeverCoalesce
+    p2_09_r1_redo_pool_test.go:216: second unresolved request prompts = 0, want 1 (it must not follow the first request's flight)
+    p2_09_r1_redo_pool_test.go:219: server handshakes = 1, want 2 independent attempts
+--- FAIL: TestP209R1UnresolvedRequestsNeverCoalesce (0.31s)
+FAIL
+FAIL	sshmon/mesh/sshcore	3.954s
+FAIL

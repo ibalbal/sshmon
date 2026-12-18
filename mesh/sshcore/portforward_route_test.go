@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func TestForwardSyncReplacesRouteAndRetiresItsStreams(t *testing.T) {
+func TestForwardSyncReplacesRouteAndDrainsItsStreams(t *testing.T) {
 	network := newMemNet()
 	first := startTestSSHServer(t, network, "first-user", "first-password", "", nil)
 	second := startTestSSHServer(t, network, "second-user", "second-password", "", nil)
@@ -33,13 +33,12 @@ func TestForwardSyncReplacesRouteAndRetiresItsStreams(t *testing.T) {
 	firstHost, firstPort := first.addr()
 	firstRoute := ConnectionRequest{
 		ServerID: serverID, Host: firstHost, Port: firstPort,
-		Username: "first-user", AuthMethod: "password", Password: "first-password",
+		Username: "first-user", AuthMethod: "password",
 		KnownHostsPath: filepath.Join(t.TempDir(), "known_hosts"),
 	}
 	secondRoute := firstRoute
 	secondRoute.Host, secondRoute.Port = second.addr()
 	secondRoute.Username = "second-user"
-	secondRoute.Password = "second-password"
 	rules := []PortForwardRule{{
 		ID: "local", Kind: ForwardKindLocal, Enabled: true,
 		TargetHost: targetHost, TargetPort: targetPort,
@@ -56,19 +55,22 @@ func TestForwardSyncReplacesRouteAndRetiresItsStreams(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	syncActive := func(route *ConnectionRequest) string {
+	syncActive := func(route *ConnectionRequest, password string) string {
 		t.Helper()
-		statuses, err := manager.SyncForwards(ctx, serverID, route, rules, opts)
+		statuses, err := manager.SyncForwards(ctx, serverID, poolForwardTransport(pool, route, fixtureCredentials(opts, CredentialResult{Password: password})), rules)
 		if err != nil || len(statuses) != 1 || statuses[0].State != ForwardStateActive {
 			t.Fatalf("sync forward: statuses=%+v, err=%v", statuses, err)
 		}
 		return statuses[0].BoundAddress
 	}
-	firstBind := syncActive(&firstRoute)
-	if bound := syncActive(&firstRoute); bound != firstBind || first.connCount.Load() != 1 {
-		t.Fatalf("same route should reuse listener and SSH transport: address=%q, dials=%d", bound, first.connCount.Load())
+	initialBind := syncActive(&firstRoute, "first-password")
+	// A repeated sync with material is a new authentication (P2-11 B.12); the
+	// resulting generation must replace the route even for the same identity.
+	firstBind := syncActive(&firstRoute, "first-password")
+	if firstBind == initialBind || first.connCount.Load() != 2 {
+		t.Fatalf("new generation should replace the route listener: address=%q, dials=%d", firstBind, first.connCount.Load())
 	}
-	sharedLease, err := pool.Acquire(ctx, firstRoute, opts)
+	sharedLease, err := pool.Authenticate(ctx, firstRoute, fixtureCredentials(opts, fixturePassword("first-password")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,31 +89,59 @@ func TestForwardSyncReplacesRouteAndRetiresItsStreams(t *testing.T) {
 		t.Fatalf("echo stream: %q, err=%v", buf, err)
 	}
 
-	secondBind := syncActive(&secondRoute)
+	target, portText, err := net.SplitHostPort(startEchoServer(t, network, "next:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules[0].TargetHost = target
+	rules[0].TargetPort, err = strconv.Atoi(portText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondBind := syncActive(&secondRoute, "second-password")
 	if secondBind == firstBind || second.connCount.Load() != 1 {
 		t.Fatalf("updated route should use replacement transport: address=%q, dials=%d", secondBind, second.connCount.Load())
+	}
+	next, err := network.Dial(ctx, secondBind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if _, err := io.WriteString(next, "ping"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(next, buf); err != nil || string(buf) != "next:ping" {
+		t.Fatalf("new inbound stream used stale configuration: %q, err=%v", buf, err)
 	}
 	if !sharedLease.IsAlive() {
 		t.Fatal("route replacement should only release the forwards' lease on a shared SSH transport")
 	}
-	readDone := make(chan error, 1)
-	go func() {
-		var b [1]byte
-		_, err := stream.Read(b[:])
-		readDone <- err
-	}()
-	select {
-	case err := <-readDone:
-		if err == nil {
-			t.Fatal("retired route's active stream remained readable")
-		}
-	case <-ctx.Done():
-		t.Fatal("retired route's active stream remained open")
+	if err := stream.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(stream, "pong"); err != nil {
+		t.Fatalf("established stream interrupted on route change: %v", err)
+	}
+	if _, err := io.ReadFull(stream, buf); err != nil || string(buf) != "echo:pong" {
+		t.Fatalf("old stream after route switch: %q, err=%v", buf, err)
+	}
+	if c, err := network.Dial(ctx, firstBind); err == nil {
+		c.Close()
+		t.Fatal("old route accepted a new stream")
 	}
 
 	unreachable := secondRoute
 	unreachable.Host = "unavailable.example"
-	statuses, err := manager.SyncForwards(ctx, serverID, &unreachable, rules, opts)
+	replacement := poolForwardTransport(pool, &unreachable, fixtureCredentials(opts, fixturePassword("second-password")))
+	acquire := replacement.Acquire
+	replacement.Acquire = func(ctx context.Context) (*PooledClient, error) {
+		if c, err := network.Dial(ctx, secondBind); err == nil {
+			c.Close()
+			t.Fatal("old listener accepted inbound during configuration change")
+		}
+		return acquire(ctx)
+	}
+	statuses, err := manager.SyncForwards(ctx, serverID, replacement, rules)
 	if err == nil || len(statuses) != 1 || statuses[0].State != ForwardStateError {
 		t.Fatalf("failed replacement should report failure: statuses=%+v, err=%v", statuses, err)
 	}
@@ -133,7 +163,7 @@ func TestForwardCloseCancelsPendingRouteSync(t *testing.T) {
 	const serverID = "pending-forward"
 	request := ConnectionRequest{
 		ServerID: serverID, Host: "pending.example", Username: "user",
-		AuthMethod: "password", Password: "password",
+		AuthMethod: "password",
 	}
 	rules := []PortForwardRule{{ID: "local", Kind: ForwardKindLocal, Enabled: true, TargetPort: 22}}
 	started := make(chan struct{})
@@ -141,13 +171,13 @@ func TestForwardCloseCancelsPendingRouteSync(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	go func() {
-		_, err := manager.SyncForwards(ctx, serverID, &request, rules, DialOptions{
+		_, err := manager.SyncForwards(ctx, serverID, poolForwardTransport(pool, &request, fixtureCredentials(DialOptions{
 			Transport: tcpTransport(func(dialCtx context.Context, _ string) (net.Conn, error) {
 				close(started)
 				<-dialCtx.Done()
 				return nil, dialCtx.Err()
 			}),
-		})
+		}, fixturePassword("password"))), rules)
 		finished <- err
 	}()
 	select {
@@ -167,5 +197,42 @@ func TestForwardCloseCancelsPendingRouteSync(t *testing.T) {
 	}
 	if got := manager.ListForwards(serverID); len(got) != 0 {
 		t.Fatalf("closed server still has forwards: %+v", got)
+	}
+}
+
+func TestForwardInvalidationDuringListen(t *testing.T) {
+	network := newMemNet()
+	server := startTestSSHServer(t, network, "ops", "password", "", nil)
+	host, port := server.addr()
+	req := ConnectionRequest{ServerID: "listen", Host: host, Port: port, Username: "ops", AuthMethod: "password"}
+	opts := fixtureCredentials(DialOptions{Transport: tcpTransport(network.Dial), HostKeyCallback: acceptAnyHostKey}, fixturePassword("password"))
+	pool := NewPool()
+	defer pool.Close()
+	manager := NewForwardManager(pool, testForwardReconnectPolicy())
+	defer manager.CloseAll()
+	owner, err := pool.BeginBusiness(req, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	opts.Owner = owner
+	var address string
+	manager.LocalListen = func(n, addr string) (net.Listener, error) {
+		ln, err := network.Listen(n, addr)
+		if err == nil {
+			address = ln.Addr().String()
+			pool.Invalidate(owner.Key())
+		}
+		return ln, err
+	}
+	ctx := context.Background()
+	rules := []PortForwardRule{{ID: "listener", Kind: ForwardKindLocal, Enabled: true, TargetHost: "localhost", TargetPort: 22}}
+	status, err := manager.SyncForwards(ctx, req.ServerID, poolForwardTransport(pool, &req, opts), rules)
+	if address == "" || err == nil || len(status) != 1 || status[0].State == ForwardStateActive {
+		t.Fatalf("invalidated during listener creation: %q %v %v", address, status, err)
+	}
+	if c, err := network.Dial(ctx, address); err == nil {
+		c.Close()
+		t.Fatal("late listener was published")
 	}
 }

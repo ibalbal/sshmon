@@ -23,7 +23,7 @@ func (*peerHelloBuffer) Close() error { return nil }
 
 func testHelloLine(instance string, caps ...string) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 	wire := new(peerHelloBuffer)
-	hello := proto.ControlHello{InstanceID: instance, Protocol: proto.ControlProtocolHandshake("netd", "test", caps...)}
+	hello := proto.ControlHello{InstanceID: instance, Protocol: proto.PeerControlProtocolHandshake("netd", "test", caps...)}
 	if err := frame.WriteJSONLine(wire, hello); err != nil {
 		return nil, proto.StreamOpenResponse{}, err
 	}
@@ -33,11 +33,11 @@ func testHelloLine(instance string, caps ...string) (io.ReadWriteCloser, proto.S
 func scriptedPeerControl(t *testing.T, open func(context.Context, string, proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error)) func(context.Context, string, proto.StreamOpenRequest) (PeerControlLink, error) {
 	return func(_ context.Context, id string, _ proto.StreamOpenRequest) (PeerControlLink, error) {
 		return PeerControlLink{Lifetime: t.Context(), Release: func() {}, Open: func(ctx context.Context, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
-			if req.ControlProtocol != proto.ControlProtocolVersion {
+			if req.ControlProtocol != proto.PeerControlProtocolVersion {
 				t.Error("missing control version")
 			}
 			if req.Kind == proto.StreamPeerHello {
-				return testHelloLine("test", proto.ControlCapabilities()...)
+				return testHelloLine("test", proto.PeerControlCapabilities()...)
 			}
 			return open(ctx, id, req)
 		}}, nil
@@ -108,7 +108,7 @@ func TestAirTTYPeerResumeNegotiatesBeforeReattach(t *testing.T) {
 	defer stop()
 	events := make(chan string, 6)
 	s := newPeerPTYService(t, Hooks{BindPeerControl: func(context.Context, string, proto.StreamOpenRequest) (PeerControlLink, error) {
-		life, instance, caps := old, "epoch-A", proto.ControlCapabilities()
+		life, instance, caps := old, "epoch-A", proto.PeerControlCapabilities()
 		if old.Err() != nil {
 			life, instance = t.Context(), "epoch-B"
 			caps = slices.DeleteFunc(caps, func(c string) bool { return c == "pty.replayFrom" })

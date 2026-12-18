@@ -1,0 +1,46 @@
+ok  	sshmon/mesh	12.958s
+ok  	sshmon/mesh/agent	14.674s
+ok  	sshmon/mesh/agent/adapters	5.696s
+ok  	sshmon/mesh/agent/adapters/agy	8.300s
+ok  	sshmon/mesh/agent/adapters/claude	2.290s
+ok  	sshmon/mesh/agent/adapters/codex	2.692s
+ok  	sshmon/mesh/agent/adapters/gemini	4.261s
+ok  	sshmon/mesh/agent/adapters/opencode	7.104s
+ok  	sshmon/mesh/agent/transport	5.551s
+ok  	sshmon/mesh/aiops	6.233s
+ok  	sshmon/mesh/autopilot	4.919s
+ok  	sshmon/mesh/cmd/airtty	3.755s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	5.959s
+--- FAIL: TestAirTTYContractGoldens (0.09s)
+    --- FAIL: TestAirTTYContractGoldens/p2-09/exec.frame.auth.json (0.00s)
+        contract_test.go:239: expected unknown-field error for {"airttyUnknownField":true,"grant":"active","hopPasswordAccepted":["bastion-outer"],"passwordAccepted":true}, got unknown or duplicate authentication field "airttyUnknownField"
+    --- FAIL: TestAirTTYContractGoldens/p2-09/exec.frame.auth.void.json (0.00s)
+        contract_test.go:239: expected unknown-field error for {"airttyUnknownField":true,"grant":"void"}, got unknown or duplicate authentication field "airttyUnknownField"
+    --- FAIL: TestAirTTYContractGoldens/p2-09/monitor.auth.json (0.00s)
+        contract_test.go:239: expected unknown-field error for {"airttyUnknownField":true,"authOutcome":{"grant":"active"},"kind":"auth"}, got unknown or duplicate authentication field "airttyUnknownField"
+FAIL
+FAIL	sshmon/mesh/conn	10.233s
+ok  	sshmon/mesh/conn/bypass	14.194s
+ok  	sshmon/mesh/conn/sockopt	5.243s
+ok  	sshmon/mesh/connectors	5.013s
+ok  	sshmon/mesh/connsvc	38.423s
+ok  	sshmon/mesh/connsvc/openssh	6.050s
+ok  	sshmon/mesh/diff	6.231s
+ok  	sshmon/mesh/dispatch	5.274s
+ok  	sshmon/mesh/frame	5.308s
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	5.095s
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	11.923s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	55.075s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.999s
+ok  	sshmon/mesh/proto	2.945s
+ok  	sshmon/mesh/ptyhost	3.571s
+ok  	sshmon/mesh/sandbox	4.530s
+ok  	sshmon/mesh/server	25.918s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	15.593s
+ok  	sshmon/mesh/worktree	6.482s
+FAIL
+EXIT=1

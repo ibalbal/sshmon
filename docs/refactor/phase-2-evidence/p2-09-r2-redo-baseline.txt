@@ -1,0 +1,298 @@
+HEAD: 378a7e59dfd678ef6d0951f691db94f8d38504f3
+branch: refactor/p2-09
+date: Mon Dec 14 18:53:07 +08 2026
+--- git status --short ---
+ M App/Shared/InProcess/AirTTYConnectionPresentation.swift
+ M App/Shared/InProcess/Prototypes/AirTTYConnectionPromptFixtures.swift
+ M App/Tests/Prototypes/AirTTYIPhoneAppHostedSnapshots.swift
+ M App/Tests/SSHMonAppTests/AirTTYConcurrentAuthenticationScenario.swift
+ M App/Tests/SSHMonAppTests/AirTTYMASRemoteProbe.swift
+ M App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift
+ M App/Tests/SSHMonAppTests/AirTTYWorkbenchPromptScreenshotTests.swift
+ M App/Tests/SSHMonAppTests/HybridSSHEngineAndOperationsTests.swift
+ M App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift
+ M App/Tests/SSHMonAppTests/TerminalPerformanceBaselineBench.swift
+ M App/iOS/Cockpit/TerminalSplitCompanionPanes.swift
+ M App/iOS/Fleet/FleetHostDetailView.swift
+ M App/iOS/Fleet/FleetListView.swift
+ M App/iOS/Fleet/List/FleetDeviceIdentity.swift
+ M App/iOS/MobileAppModel.swift
+ M App/iOS/MobileKeychainStore.swift
+ M App/iOS/MobileTerminalSessionController+BridgeAndPreview.swift
+ M App/iOS/MobileTerminalSessionController.swift
+ M App/iOS/PortForward/MobilePortForwardSheet+Operations.swift
+ M App/iOS/PortForward/MobilePortForwardSheet.swift
+ M App/iOS/SFTP/MobileSFTPBrowserSheet+Operations.swift
+ M App/iOS/SFTP/MobileSFTPBrowserSheet.swift
+ M App/iOS/SSHMonIOSApp.swift
+ M App/iOS/Settings/AirTTYServerEngineSection.swift
+ M App/iOS/Settings/LocalServersView.swift
+ M App/iOS/Settings/ServerConnectionTestSection.swift
+ M App/iOS/Settings/ServerEditorView.swift
+ M App/iOS/Settings/ServerKeyVaultSection.swift
+ M App/iOS/Stores/FleetStore+Targets.swift
+ M App/iOS/Stores/FleetStore.swift
+ M App/iOS/Stores/TerminalStore.swift
+ M App/iOS/Terminal/NewSessionSheet.swift
+ M App/iOS/Terminal/TerminalSessionPage.swift
+ M App/iOS/Testing/MobileIOSFeatureVerificationSuite.swift
+ M App/macOS/App/AppModel+ConnectionMaintenance.swift
+ M App/macOS/App/AppModel+Identities.swift
+ M App/macOS/App/AppModel+ServerManagement.swift
+ M App/macOS/App/AppModel.swift
+ M App/macOS/App/ApplicationDelegate.swift
+ M App/macOS/Fleet/AirTTYPortForwardStore.swift
+ M App/macOS/Fleet/ConnectionController.swift
+ M App/macOS/SFTP/Session/SSHSFTPSession+ConnectionAndNavigation.swift
+ M App/macOS/Settings/Servers/ServerInspectorPortForwardsSection.swift
+ M App/macOS/Terminal/Session/AppModel+PortForwards.swift
+ M App/macOS/Terminal/Session/SSHTerminalSession+Connection.swift
+ M App/macOS/Terminal/Session/SSHTerminalSession+ConnectionTarget.swift
+ M App/macOS/Terminal/Session/TerminalConnectionDriver.swift
+ M App/macOS/Workbench/Bots/AppModel+WorkbenchBotIO.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYConnectionErrors.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYConnectionHTTP.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYConnectionRequestContext.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYControlNegotiator.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYControlProtocol.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYEngineOptions.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYHTTPClient.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPTYHandshake.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPromptPresenter.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYRoute.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYTarget+Configuration.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYTerminalAttachment.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionDomainModels.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionEventStore.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionOperationsWireTypes.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionTargetModels.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionWireTypes.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Metrics/AirTTYMonitorStreamRunner.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Models/AirTTYExec.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Models/SSHConnectionConfiguration.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionHandlesAndServices.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionRequests.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionService.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakePTYSessionService.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/AirTTYConnectionCredentials.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore+IdentityVault.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore+SSHKeyVault.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/SSHConnectionConfiguration+Target.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/SecureEnclaveKeyManager.swift
+ M Packages/SSHMonKit/Sources/SSHMonSSHMac/SSH/SSHCoordinator.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYAttachmentSocketTestHelpers.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionClientSocketTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionContractRegistry.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionControlNegotiationTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionEngineTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionGoldenRoundTripTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionInvariantTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionNetdIntegrationTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionPTYProtocolTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionScriptPrimitives.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionUnknownFieldTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/FakeConnectionServiceTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/AirTTYSSHCoordinatorTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/HybridSSHEngineTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/IdentityVaultResolutionTests.swift
+ M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshCoreTests+DaemonIPC.swift
+ M mesh/conn/WIRE.md
+ M mesh/conn/contract_test.go
+ M mesh/conn/dialer.go
+ M mesh/conn/engine.go
+ M mesh/conn/errors.go
+ M mesh/conn/interfaces.go
+ M mesh/conn/lifecycle.go
+ M mesh/conn/planner.go
+ M mesh/conn/planner_engine_test.go
+ M mesh/conn/planner_sshconfig_test.go
+ M mesh/conn/planner_target.go
+ M mesh/conn/planner_test.go
+ M mesh/conn/prompts.go
+ M mesh/conn/prompts_test.go
+ M mesh/conn/proxycommand.go
+ M mesh/conn/proxycommand_test.go
+ M mesh/conn/proxycommand_unix_test.go
+ M mesh/conn/proxyjump.go
+ M mesh/conn/sshconfig.go
+ M mesh/conn/sshconfig_agent_unix_test.go
+ M mesh/conn/sshconfig_offline_test.go
+ M mesh/conn/target.go
+ M mesh/conn/testdata/contract/events.prompt.json
+ M mesh/conn/testdata/contract/p2-11/hello.response.degraded.json
+ M mesh/conn/testdata/contract/p2-11/hello.response.json
+ M mesh/conn/testdata/contract/p2-11/peer.hello.response.json
+ M mesh/conn/testdata/contract/plan.request.json
+ M mesh/conn/testdata/contract/plan.response.json
+ M mesh/conn/trust_name.go
+ M mesh/conn/trust_test.go
+ M mesh/conn/wire.go
+ M mesh/conn/wire_stream.go
+ M mesh/connsvc/contract_maintenance_test.go
+ M mesh/connsvc/contract_test.go
+ M mesh/connsvc/events.go
+ M mesh/connsvc/helper_grant.go
+ M mesh/connsvc/http_internal.go
+ M mesh/connsvc/http_internal_darwin_test.go
+ M mesh/connsvc/http_maint.go
+ M mesh/connsvc/http_plan_ticket.go
+ M mesh/connsvc/http_pty_sessions_test.go
+ M mesh/connsvc/http_stream.go
+ M mesh/connsvc/http_stream_test.go
+ M mesh/connsvc/http_trust_prompts.go
+ M mesh/connsvc/http_util.go
+ M mesh/connsvc/maintenance.go
+ M mesh/connsvc/maintenance_authentication_test.go
+ M mesh/connsvc/maintenance_forwards.go
+ M mesh/connsvc/maintenance_managed_forwards.go
+ M mesh/connsvc/maintenance_mesh.go
+ M mesh/connsvc/maintenance_preferences_test.go
+ M mesh/connsvc/maintenance_routes_test.go
+ M mesh/connsvc/openssh/argv.go
+ M mesh/connsvc/openssh/argv_test.go
+ M mesh/connsvc/openssh/control.go
+ M mesh/connsvc/openssh/control_test.go
+ M mesh/connsvc/openssh/helper_test.go
+ M mesh/connsvc/openssh/identity.go
+ M mesh/connsvc/openssh/known_hosts_test.go
+ M mesh/connsvc/openssh/master.go
+ M mesh/connsvc/openssh/master_identity.go
+ M mesh/connsvc/openssh/process.go
+ M mesh/connsvc/openssh/result.go
+ M mesh/connsvc/openssh_integration_test.go
+ M mesh/connsvc/openssh_runtime.go
+ M mesh/connsvc/remote_process.go
+ M mesh/connsvc/remote_process_maintenance.go
+ M mesh/connsvc/service.go
+ M mesh/connsvc/sessions.go
+ M mesh/connsvc/stream_aux_test.go
+ M mesh/connsvc/stream_end_test.go
+ M mesh/connsvc/stream_exec.go
+ M mesh/connsvc/stream_lifecycle.go
+ M mesh/connsvc/stream_monitor.go
+ M mesh/connsvc/stream_openssh_test.go
+ M mesh/connsvc/stream_pty.go
+ M mesh/connsvc/stream_pty_clause5_test.go
+ M mesh/connsvc/stream_pty_clause6_test.go
+ M mesh/connsvc/stream_pty_demo_test.go
+ M mesh/connsvc/stream_pty_hosted.go
+ M mesh/connsvc/stream_pty_hosted_test.go
+ M mesh/connsvc/stream_pty_openssh.go
+ M mesh/connsvc/stream_pty_openssh_test.go
+ M mesh/connsvc/stream_pty_peer.go
+ M mesh/connsvc/stream_pty_peer_errors_test.go
+ M mesh/connsvc/stream_pty_peer_host_test.go
+ M mesh/connsvc/stream_pty_reconnect.go
+ M mesh/connsvc/stream_pty_resize_test.go
+ M mesh/connsvc/stream_pty_restore_test.go
+ M mesh/connsvc/stream_pty_ssh_open.go
+ M mesh/connsvc/stream_pty_ssh_test.go
+ M mesh/connsvc/stream_regression_test.go
+ M mesh/connsvc/stream_sftp.go
+ M mesh/connsvc/stream_sftp_test.go
+ M mesh/connsvc/tickets.go
+ M mesh/e2e_integration_test.go
+ M mesh/internal/testkit/e2e/conn_maintenance_test.go
+ M mesh/internal/testkit/e2e/conn_shared_transport_test.go
+ M mesh/mobile/runtime_http_test.go
+ M mesh/mobile/runtime_lifecycle_test.go
+ M mesh/mobile/runtime_pty_darwin_test.go
+ M mesh/netd/conn_runtime_test.go
+ M mesh/netd/connsvc_maintenance_test.go
+ M mesh/netd/connsvc_policy_test.go
+ M mesh/netd/connsvc_sftp_test.go
+ M mesh/netd/host_ssh_test.go
+ M mesh/netd/netd_test.go
+ M mesh/netd/pty_sessions_test.go
+ M mesh/proto/control_protocol.go
+ M mesh/sshcore/agent_other.go
+ M mesh/sshcore/agent_unix.go
+ M mesh/sshcore/auth.go
+ M mesh/sshcore/crypto_agent_unix_test.go
+ M mesh/sshcore/crypto_interactive_test.go
+ M mesh/sshcore/external_signer.go
+ M mesh/sshcore/forward_reconnect_test.go
+ M mesh/sshcore/forward_selfheal_unix_test.go
+ M mesh/sshcore/interactive.go
+ M mesh/sshcore/multihop_jump_test.go
+ M mesh/sshcore/pool.go
+ M mesh/sshcore/pool_fingerprint.go
+ M mesh/sshcore/pool_lifecycle_test.go
+ M mesh/sshcore/portforward.go
+ M mesh/sshcore/portforward_reconnect.go
+ M mesh/sshcore/probe.go
+ M mesh/sshcore/probe_handshake.go
+ M mesh/sshcore/sshcore_test.go
+ M mesh/sshcore/types.go
+ M scripts/go-file-size-allowlist.txt
+?? App/Tests/SSHMonAppTests/P209Closure1AppTests.swift
+?? App/iOS/Testing/MobileIOSFeatureVerificationSuite+P209Closure1Tests.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYCredentialBinding.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYCredentialIdentityBinding.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYDialCredentials.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYExternalSignPayload.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYOpenSSHPublicKey.swift
+?? Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/AirTTYExternalSignMac.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionCredentialSplitTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Closure1CoreTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1CoreTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonSSHMacTests/P209Rework1MacTests.swift
+?? docs/refactor/cards/P2-09.progress.md
+?? docs/refactor/cards/P2-09.result.md
+?? docs/refactor/phase-2-evidence/p2-09-c1-baseline.patch
+?? docs/refactor/phase-2-evidence/p2-09-c1-canary.log
+?? docs/refactor/phase-2-evidence/p2-09-c1-identity.log
+?? docs/refactor/phase-2-evidence/p2-09-c1-prefix-go.log
+?? docs/refactor/phase-2-evidence/p2-09-c1-prefix-swift.log
+?? docs/refactor/phase-2-evidence/p2-09-c1-reconnect.log
+?? docs/refactor/phase-2-evidence/p2-09-canary.log
+?? docs/refactor/phase-2-evidence/p2-09-identity.log
+?? docs/refactor/phase-2-evidence/p2-09-r1-canary.log
+?? docs/refactor/phase-2-evidence/p2-09-r1-identity.log
+?? docs/refactor/phase-2-evidence/p2-09-r1-reconnect.log
+?? docs/refactor/phase-2-evidence/p2-09-r2-redo-baseline.txt
+?? docs/refactor/phase-2-evidence/p2-09-reconnect.log
+?? mesh/conn/credential_structure_test.go
+?? mesh/conn/credentials.go
+?? mesh/conn/p2_09_r1_b6_inline_identity_test.go
+?? mesh/conn/request_builder.go
+?? mesh/conn/sshconfig_fido2.go
+?? mesh/conn/testdata/contract/p2-09/
+?? mesh/connsvc/credentials.go
+?? mesh/connsvc/openssh/p2_09_c1_hardening_test.go
+?? mesh/connsvc/openssh/p2_09_r1_s4_s5_test.go
+?? mesh/connsvc/openssh/stderr_stream.go
+?? mesh/connsvc/p2_09_askpass_scan_test.go
+?? mesh/connsvc/p2_09_c1_adopt_test.go
+?? mesh/connsvc/p2_09_c1_openssh_lifecycle_test.go
+?? mesh/connsvc/p2_09_canary_test.go
+?? mesh/connsvc/p2_09_fixture_test.go
+?? mesh/connsvc/p2_09_identity_test.go
+?? mesh/connsvc/p2_09_r1_regression_test.go
+?? mesh/connsvc/p2_09_reconnect_test.go
+?? mesh/connsvc/p2_09_release_test.go
+?? mesh/connsvc/p2_09_scanner_test.go
+?? mesh/connsvc/p2_09_schema_test.go
+?? mesh/connsvc/p2_09_sshserver_test.go
+?? mesh/connsvc/session_adopt.go
+?? mesh/sshcore/auth_keys.go
+?? mesh/sshcore/auth_session.go
+?? mesh/sshcore/auth_spec.go
+?? mesh/sshcore/key_inspect.go
+?? mesh/sshcore/p2_09_c1_auth_abort_test.go
+?? mesh/sshcore/p2_09_c1_pool_waiter_test.go
+?? mesh/sshcore/p2_09_c1_r8_test.go
+?? mesh/sshcore/p2_09_r1_auth_release_test.go
+?? mesh/sshcore/p2_09_r1_b1_b2_b3_b5_test.go
+?? mesh/sshcore/p2_09_r1_b3_b5_extra_test.go
+?? mesh/sshcore/p2_09_r1_external_sign_test.go
+?? mesh/sshcore/pool_client.go
+?? mesh/sshcore/pool_dial.go
+?? mesh/sshcore/pool_entry.go
+?? mesh/sshcore/pool_handshake.go
+?? mesh/sshcore/pool_lookup.go
+?? mesh/sshcore/portforward_spec.go
+?? mesh/sshcore/prompt_json.go

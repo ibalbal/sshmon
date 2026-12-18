@@ -1,0 +1,11 @@
+# RED (pre-change code snapshot; same test files) 2026-12-15T08:17:19Z
+$ go test -race ./sshcore -run TestP209RW1Transit -count=1 -v
+=== RUN   TestP209RW1TransitUnrestrictedAgentNeedsNewAuth
+    p2_09_rw1_transit_test.go:172: bastion handshakes = 1, want 2: a hop whose only factor came from an unrestricted agent must authenticate again
+--- FAIL: TestP209RW1TransitUnrestrictedAgentNeedsNewAuth (0.05s)
+=== RUN   TestP209RW1TransitEncryptedPEMUnverifiable
+    p2_09_rw1_transit_test.go:202: borrowed the bastion transit for an unverifiable encrypted PEM
+--- FAIL: TestP209RW1TransitEncryptedPEMUnverifiable (1.23s)
+FAIL
+FAIL	sshmon/mesh/sshcore	1.810s
+FAIL

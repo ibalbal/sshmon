@@ -41,6 +41,24 @@ enum AirTTYConcurrentAuthenticationScenario {
         }
     }
 
+    #if !os(macOS)
+    /// Fixture-service password store for the iPhone cbridge test app. Production iOS commits confirmed passwords as
+    /// immutable revisions through `FleetStore`; this isolated fixture service only proves the prompt flow.
+    private struct FixtureKeychainPasswordStore: AirTTYCredentialStore {
+        let keychain: MobileKeychainStore
+        var isAvailable: Bool { keychain.isAvailable }
+        func save(password: String, for reference: AirTTYCredentialRef) throws {
+            try keychain.saveString(password, account: reference.passwordAccount)
+        }
+        func readPassword(for reference: AirTTYCredentialRef) -> String? {
+            keychain.readString(account: reference.passwordAccount)
+        }
+        func deletePassword(for reference: AirTTYCredentialRef) throws {
+            keychain.delete(account: reference.passwordAccount)
+        }
+    }
+    #endif
+
     private enum PasswordChoice {
         case doNotRemember
         case remember
@@ -59,20 +77,43 @@ enum AirTTYConcurrentAuthenticationScenario {
         #if os(macOS)
         let store = CredentialsStore(service: storeService, allowInteraction: false)
         #else
-        let store = MobileKeychainStore(service: storeService)
+        let store = FixtureKeychainPasswordStore(keychain: MobileKeychainStore(service: storeService))
         #endif
-        let writes = AsyncStream<AirTTYCredentialRef>.makeStream()
-        model.observe(service, credentialStore: RecordingStore(store: store, writes: writes.continuation))
-        defer { writes.continuation.finish() }
         let server = ServerDefinition(
             id: serverID, host: "127.0.0.1", port: port, username: "fixture",
             authentication: .password, identityAgent: "none", usesSSHConfig: false
         )
+        let bindingRegistry = AirTTYCredentialBindingRegistry()
+        bindingRegistry.syncSnapshot(servers: [server], jumps: [])
+        let writes = AsyncStream<AirTTYCredentialRef>.makeStream()
+        model.observe(
+            service,
+            bindingRegistry: bindingRegistry,
+            passwordCommitter: TestPasswordCommitter(
+                store: RecordingStore(store: store, writes: writes.continuation), registry: bindingRegistry
+            )
+        )
+        // The fixture registry names only this server: hand the shared presentation back unobserved, or every
+        // later terminal in the same test process would see its saved server as retired.
+        defer {
+            writes.continuation.finish()
+            model.stopObserving(service)
+        }
         let configuration = server.sshConfiguration()
         let target = try configuration.connectionTarget { _ in .init(identityAgent: "none") }
         guard target.credentialRef == reference else { throw Failure("Missing configured Keychain owner") }
+        // Each channel asks its platform for an independent source. Only a leader reads the password.
+        let source: @Sendable () -> any AirTTYCredentialSource = {
+            #if os(macOS)
+            configuration.credentialSource(target: target, registry: bindingRegistry, credentialStore: store)
+            #else
+            AirTTYBoundCredentialSource(snapshot: bindingRegistry.snapshot(for: target), registry: bindingRegistry) { _, _ in
+                AirTTYDialCredentials(target: AirTTYEndpointCredentials(password: store.readPassword(for: reference))).normalizedForWire
+            }
+            #endif
+        }
         let initial = try await runRound(
-            service, target: target, expected: [.hostKeyUnknown, .password],
+            service, target: target, makeSource: source, expected: [.hostKeyUnknown, .password],
             choice: .doNotRemember, evidence: evidence
         )
         print("\(platform) initial connection: \(initial)")
@@ -90,20 +131,14 @@ enum AirTTYConcurrentAuthenticationScenario {
 
         try await evictFixtureConnection(service, target: target)
         do {
-            let promptedAgain = try await runRound(service, target: target, expected: [.password], choice: .remember)
+            let promptedAgain = try await runRound(service, target: target, makeSource: source, expected: [.password], choice: .remember)
             let written = try await nextAirTTYTestEvent(writes.stream, "write confirmed fixture password to Keychain")
             guard written == reference else { throw Failure("Keychain write used a different credential owner") }
             guard try savedPassword() == fixturePassword else { throw Failure("Confirmed password missing from Keychain") }
             try await evictFixtureConnection(service, target: target)
-            #if os(macOS)
-            let savedTarget = try configuration.connectionTarget {
-                AirTTYConnectionCredentials.resolve(configuration: $0, credentialStore: store)
-            }
-            #else
-            var savedTarget = target
-            savedTarget.password = try savedPassword()
-            #endif
-            let reused = try await runRound(service, target: savedTarget, expected: [], choice: .useSaved)
+            let reused = try await runRound(
+                service, target: target, makeSource: source, expected: [], choice: .useSaved
+            )
             try store.deletePassword(for: reference)
             return "\(platform): \(initial) Reconnect after leaving Remember off: \(promptedAgain) "
                 + "Reconnect with confirmed Keychain password: \(reused)"
@@ -113,30 +148,41 @@ enum AirTTYConcurrentAuthenticationScenario {
         }
     }
 
-    private static func evictFixtureConnection(_ service: ConnectionClient, target: AirTTYTarget) async throws {
+    private static func evictFixtureConnection(_ service: ConnectionClient, target: AirTTYConnectionTarget) async throws {
         guard try await service.evictIdle(serverID: target.serverID) == 1 else {
             throw Failure("Expected to evict one shared SSH transport before authenticating again")
         }
     }
 
     private static func runRound(
-        _ service: ConnectionClient, target: AirTTYTarget, expected: [AirTTYPromptKind],
+        _ service: ConnectionClient, target: AirTTYConnectionTarget,
+        makeSource: @escaping @Sendable () -> any AirTTYCredentialSource,
+        expected: [AirTTYPromptKind],
         choice: PasswordChoice, evidence: URL? = nil
     ) async throws -> String {
         let events = await service.events.updates()
         return try await withAirTTYTestDeadline("concurrent Terminal, SFTP and Fleet authentication", timeout: airTTYRealProcessTestHangLimit) {
-            try await verify(service, target: target, events: events, expected: expected, choice: choice, evidence: evidence)
+            try await verify(
+                service, target: target, makeSource: makeSource, events: events,
+                expected: expected, choice: choice, evidence: evidence
+            )
         }
     }
 
     private static func verify(
-        _ service: ConnectionClient, target: AirTTYTarget, events: AsyncStream<ConnectionEventState>,
+        _ service: ConnectionClient, target: AirTTYConnectionTarget,
+        makeSource: @escaping @Sendable () -> any AirTTYCredentialSource,
+        events: AsyncStream<ConnectionEventState>,
         expected: [AirTTYPromptKind], choice: PasswordChoice, evidence: URL?
     ) async throws -> String {
         try await withThrowingTaskGroup(of: Verified.self) { group in
-            group.addTask { .terminal(try await verifyTerminal(service, target: target)) }
-            group.addTask { .files(try await verifyFiles(service, target: target)) }
-            group.addTask { .fleet(try await verifyFleet(service, target: target)) }
+            group.addTask { .terminal(try await verifyTerminal(service, target: target, credentialSource: makeSource())) }
+            // Saving immediately retires the issuing snapshot. Run this write on its own,
+            // then start all three businesses against the committed revision below.
+            if choice != .remember {
+                group.addTask { .files(try await verifyFiles(service, target: target, credentialSource: makeSource())) }
+                group.addTask { .fleet(try await verifyFleet(service, target: target, credentialSource: makeSource())) }
+            }
             group.addTask { .prompts(try await verifyPrompts(events, target: target, expected: expected, choice: choice, evidence: evidence)) }
 
             var prompts: [AirTTYPromptKind] = []
@@ -155,6 +201,10 @@ enum AirTTYConcurrentAuthenticationScenario {
                     print("Concurrent authentication fixture: Fleet sample ready")
                 }
             }
+            if choice == .remember {
+                guard sessionIDs.count == 1, prompts == expected else { throw Failure("Expected a single password confirmation") }
+                return "Password accepted for the terminal."
+            }
             guard Set(sessionIDs).count == 3, prompts == expected else {
                 throw Failure("Expected three ready sessions and broker prompts \(expected), received \(prompts)")
             }
@@ -165,7 +215,7 @@ enum AirTTYConcurrentAuthenticationScenario {
     }
 
     private static func verifyPrompts(
-        _ events: AsyncStream<ConnectionEventState>, target: AirTTYTarget,
+        _ events: AsyncStream<ConnectionEventState>, target: AirTTYConnectionTarget,
         expected: [AirTTYPromptKind], choice: PasswordChoice, evidence: URL?
     ) async throws -> [AirTTYPromptKind] {
         var states = events.makeAsyncIterator()
@@ -189,9 +239,10 @@ enum AirTTYConcurrentAuthenticationScenario {
                       prompt.host == target.host, prompt.port == target.port, prompt.jumpHop == nil else {
                     throw Failure("Unexpected broker prompt \(prompt.kind.rawValue) after \(kinds)")
                 }
-                // Each request creates a session before upgrading. Keep the fingerprint prompt
-                // open until all three requests have issued their tickets.
-                guard issued.count == 3 else { continue }
+                // Each operation owns a ticket. Authentication is shared by netd.
+                guard issued.count <= (choice == .remember ? 1 : 3) else {
+                    throw Failure("Unexpected additional business ticket")
+                }
                 let item = try await presentedPrompt(prompt.id)
                 if let evidence { try capture(item, in: evidence) }
                 let response = AirTTYPromptAnswer(
@@ -203,7 +254,7 @@ enum AirTTYConcurrentAuthenticationScenario {
                 answered.insert(prompt.id)
                 kinds.append(prompt.kind)
             }
-            if connected.count == 3, state.prompts.isEmpty, issued.allSatisfy({ id in
+            if connected.count == (choice == .remember ? 1 : 3), state.prompts.isEmpty, issued.allSatisfy({ id in
                 guard let session = state.sessions[id] else { return true }
                 return session.state.phase == .closed
             }) { return kinds }
@@ -291,10 +342,13 @@ enum AirTTYConcurrentAuthenticationScenario {
         #endif
     }
 
-    private nonisolated static func verifyTerminal(_ service: ConnectionClient, target: AirTTYTarget) async throws -> String {
+    private nonisolated static func verifyTerminal(
+        _ service: ConnectionClient, target: AirTTYConnectionTarget, credentialSource: any AirTTYCredentialSource
+    ) async throws -> String {
         let context = AirTTYConnectionRequestContext(source: .foreground)
         let handle = try await service.openPTY(
-            target, size: TerminalSize(cols: 80, rows: 24), term: "xterm-256color", requestContext: context
+            target, size: TerminalSize(cols: 80, rows: 24), term: "xterm-256color",
+            credentialSource: credentialSource, requestContext: context
         )
         do {
             try await handle.write(Data("concurrent-auth-fixture\n".utf8))
@@ -314,9 +368,11 @@ enum AirTTYConcurrentAuthenticationScenario {
         }
     }
 
-    private nonisolated static func verifyFiles(_ service: ConnectionClient, target: AirTTYTarget) async throws -> String {
+    private nonisolated static func verifyFiles(
+        _ service: ConnectionClient, target: AirTTYConnectionTarget, credentialSource: any AirTTYCredentialSource
+    ) async throws -> String {
         let context = AirTTYConnectionRequestContext(source: .foreground)
-        let handle = try await service.openSFTP(target, requestContext: context)
+        let handle = try await service.openSFTP(target, credentialSource: credentialSource, requestContext: context)
         let files = SFTPStreamClient(handle: handle)
         defer { files.close() }
         try await files.performHandshake()
@@ -327,9 +383,12 @@ enum AirTTYConcurrentAuthenticationScenario {
         return handle.sessionID
     }
 
-    private nonisolated static func verifyFleet(_ service: ConnectionClient, target: AirTTYTarget) async throws -> String {
+    private nonisolated static func verifyFleet(
+        _ service: ConnectionClient, target: AirTTYConnectionTarget, credentialSource: any AirTTYCredentialSource
+    ) async throws -> String {
         let handle = try await service.openMonitor(
             target, options: AirTTYMonitorOptions(basicScript: "airtty fixture monitor"),
+            credentialSource: credentialSource,
             requestContext: .init(source: .background)
         )
         do {
@@ -347,6 +406,23 @@ enum AirTTYConcurrentAuthenticationScenario {
         } catch {
             await handle.close()
             throw error
+        }
+    }
+}
+
+@MainActor
+final class TestPasswordCommitter: AirTTYConfirmedPasswordCommitter {
+    let store: any AirTTYCredentialStore
+    let registry: AirTTYCredentialBindingRegistry
+    init(store: any AirTTYCredentialStore, registry: AirTTYCredentialBindingRegistry) {
+        self.store = store
+        self.registry = registry
+    }
+    var canCommitConfirmedPasswords: Bool { store.isAvailable }
+    func commitConfirmedPassword(_ password: String, transaction: AirTTYPasswordSaveTransaction) throws -> AirTTYVerifiedCredentialWrite {
+        try registry.writeConfirmedPassword(snapshot: transaction.snapshot, target: transaction.target,
+                                            reference: transaction.reference, jumpHop: transaction.jumpHop) {
+            try store.save(password: password, for: transaction.reference)
         }
     }
 }

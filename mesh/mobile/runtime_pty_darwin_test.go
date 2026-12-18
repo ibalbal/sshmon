@@ -69,7 +69,7 @@ func openRuntimeLocalPTY(t *testing.T, client *http.Client, resume *conn.PTYResu
 	t.Helper()
 	var ticket conn.TicketResponse
 	runtimeJSON(t, client, http.MethodPost, "ticket", conn.TicketRequest{
-		Kind: conn.StreamKindPTY, Target: conn.Target{Local: true},
+		Kind: conn.StreamKindPTY, Target: conn.ConnectionTarget{Local: true},
 		PTY: &conn.PTYTicketOptions{Cols: 80, Rows: 24, Term: "xterm", Resume: resume},
 	}, http.StatusOK, &ticket)
 	return openRuntimeStream(t, client, conn.StreamKindPTY, ticket.Ticket)

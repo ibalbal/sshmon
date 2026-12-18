@@ -1,0 +1,26 @@
+go version go1.25.14 darwin/arm64
+OpenSSH_10.3p1, LibreSSL 3.3.6
+=== RUN   TestConnScripts
+=== RUN   TestConnScripts/direct
+    conn_selftest_test.go:40: /Users/y/data/ios/sshmon-wt/p2-09/scripts/e2e/conn-direct.sh: exit status 1
+        FAIL: /v1/conn/ticket returned HTTP 400 (invalidRequest)
+=== RUN   TestConnScripts/openssh
+    conn_selftest_test.go:46: /Users/y/data/ios/sshmon-wt/p2-09/scripts/e2e/conn-openssh.sh: exit status 1
+        Plan reason: direct TCP; openssh fallback: fido2
+        FAIL: /v1/conn/ticket returned HTTP 400 (invalidRequest)
+=== RUN   TestConnScripts/shared-password-transport
+    conn_shared_transport_test.go:101: POST /ticket: 400 Bad Request (invalidRequest)
+=== RUN   TestConnScripts/openssh-maintenance
+    conn_selftest_test.go:55: POST /ticket: 400 Bad Request (invalidRequest)
+=== RUN   TestConnScripts/scoped-trust-reset
+    conn_selftest_test.go:58: POST /ticket: 400 Bad Request (invalidRequest)
+--- FAIL: TestConnScripts (1.36s)
+    --- FAIL: TestConnScripts/direct (1.18s)
+    --- FAIL: TestConnScripts/openssh (0.09s)
+    --- FAIL: TestConnScripts/shared-password-transport (0.03s)
+    --- FAIL: TestConnScripts/openssh-maintenance (0.02s)
+    --- FAIL: TestConnScripts/scoped-trust-reset (0.01s)
+FAIL
+FAIL	sshmon/mesh/internal/testkit/e2e	1.695s
+FAIL
+FAIL: connection scripts selftest

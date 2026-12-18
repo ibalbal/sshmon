@@ -95,7 +95,7 @@ final class AirTTYIPhoneAppHostedSnapshots: XCTestCase {
         }
         capture("background", window: window) { terminalWorkspace() }
 
-        let target = AirTTYTarget(serverID: UUID().uuidString, host: "prod-1", username: "deploy")
+        let target = AirTTYConnectionTarget(serverID: UUID().uuidString, host: "prod-1", username: "deploy")
         await store.registerPromptRequest("prod", target: target, context: .init(source: .foreground, owner: pageOwner))
         await store.replace(with: .init(prompts: prompts, link: epoch))
         await waitForDisplay { presenter.presentation.current?.prompt.id == prod.id }

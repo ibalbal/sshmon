@@ -5,24 +5,38 @@ public actor AirTTYTerminalAttachment {
     public nonisolated let events: AsyncStream<AirTTYTerminalEvent>
     let buffer: AirTTYStreamBuffer<AirTTYTerminalEvent>
     private let service: any ConnectionService
-    private let target: AirTTYTarget
+    private let target: AirTTYConnectionTarget
+    private let credentialSource: (any AirTTYCredentialSource)?
     private let term: String
     private let name: String?
     private let labels: [String: String]
     private let requestContext: AirTTYConnectionRequestContext
     private var size: TerminalSize
-    var phase = Phase.idle
+    #if DEBUG
+    var beforeCommit: (@Sendable () async -> Void)?
+    var handleBarrier: (@Sendable () async -> Void)?
+    var startBarrier: (@Sendable () async -> Void)?
+    #endif
+    var lifecycle: AirTTYTerminalStartPermit?
+    var pendingClaim: (request: AirTTYControlClaim, task: Task<Bool, any Error>)?
+    var phase = Phase.idle {
+        didSet { invalidateClaim() }
+    }
     static let defaultCloseOutcomeTimeout: Duration = .seconds(10)
 
-    private var hasEverAttached = false
+    private(set) var hasEverAttached = false
     private var deliveredOffset: UInt64 = 0
     private var confirmedControl: AirTTYPTYControlState?
     private var monotonic = AirTTYAttachmentMonotonicTracker()
-    var pendingClose: PendingHostClose?
+    var pendingClose: PendingHostClose? {
+        didSet { if pendingClose != nil { invalidateClaim() } }
+    }
     var closeOutcomeWaiter: (@Sendable () async -> Void)?
     var pendingTerminal: (exitCode: Int32?, error: AirTTYConnError?)?
     var activeEdges: AirTTYAttachmentLinkEdges?
-    var handle: (any PTYHandle)?
+    var handle: (any PTYHandle)? {
+        didSet { invalidateClaim() }
+    }
     private var onInstalled: (@Sendable (String) -> Void)?
     func setInstallationHook(_ hook: @escaping @Sendable (String) -> Void) { onInstalled = hook }
     var lastL1Metrics: AirTTYStreamBufferMetrics?
@@ -34,15 +48,12 @@ public actor AirTTYTerminalAttachment {
     var handoffReleaseTask: Task<Void, Never>?
 
     public init(
-        service: any ConnectionService,
-        target: AirTTYTarget,
-        size: TerminalSize,
-        term: String,
-        name: String? = nil,
-        labels: [String: String] = [:],
+        service: any ConnectionService, target: AirTTYConnectionTarget, size: TerminalSize,
+        term: String, name: String? = nil, labels: [String: String] = [:],
+        credentialSource: (any AirTTYCredentialSource)? = nil,
         requestContext: AirTTYConnectionRequestContext
     ) {
-        self.service = service; self.target = target; self.size = size
+        self.service = service; self.target = target; self.credentialSource = credentialSource; self.size = size
         self.term = term; self.name = name; self.labels = labels
         self.requestContext = requestContext
         let buffer = AirTTYStreamBuffer<AirTTYTerminalEvent>(
@@ -69,43 +80,13 @@ public actor AirTTYTerminalAttachment {
     func setCloseOutcomeWaiter(_ waiter: (@Sendable () async -> Void)?) { closeOutcomeWaiter = waiter }
     func l1BufferMetrics() -> AirTTYStreamBufferMetrics? { (handle as? any AirTTYPTYHandshake)?.l1Metrics ?? lastL1Metrics }
 
-    public func start(_ intent: AirTTYTerminalOpenIntent) async {
-        guard case .idle = phase else { return }
-        buffer.setOnConsumerCancel { [weak self] in Task { await self?.consumerAbandoned() } }
-        phase = .opening
-        task = Task {
-            await run(initialIntent: intent)
-            // An interrupted installation can still register a new forwarder in attach's defer.
-            return inputForwarder
-        }
-    }
-
-    public func write(_ data: Data) async {
-        switch phase { case .idle, .draining, .stopped, .finished: return; case .opening, .attached, .waiting: await write(data, to: handle) }
-    }
-    /// Writes input derived from one attachment only while its handle is current.
-    public func write(_ data: Data, forSessionID sessionID: String) async {
-        guard case .attached = phase, let handle, handle.sessionID == sessionID else { return }
-        await write(data, to: handle)
-    }
-    /// Returns whether these bytes were written to the control channel without queueing.
-    public func writeImmediately(_ data: Data, forSessionID sessionID: String) async throws -> Bool {
-        guard case .attached = phase, let handshake = handle as? any AirTTYPTYHandshake, handshake.sessionID == sessionID else { return false }
-        do { return try await handshake.writeImmediately(data) }
-        catch { await propagateWriteFailure(error, on: handshake); throw error }
-    }
-    private func write(_ data: Data, to handle: (any PTYHandle)?) async {
-        guard let handle else { return }
-        do { try await handle.write(data) } catch { await propagateWriteFailure(error, on: handle) }
-    }
-
     public func resize(_ size: TerminalSize) async {
         self.size = size
-        guard !isDrainingOrTerminal, let handle else { return }
+        guard lifecycle?.whileLive() == true, !isDrainingOrTerminal, let handle else { return }
         do { try await handle.resize(size) } catch { await propagateWriteFailure(error, on: handle) }
     }
 
-    private func propagateWriteFailure(_ error: any Error, on targetHandle: any PTYHandle) async {
+    func propagateWriteFailure(_ error: any Error, on targetHandle: any PTYHandle) async {
         if error is CancellationError { return }
         let failure = connectionError(error)
         if failure.code == .invalidRequest || failure.code == .policyDenied { return }
@@ -115,6 +96,7 @@ public actor AirTTYTerminalAttachment {
     }
 
     public func reconnectNow() async {
+        guard lifecycle?.whileLive() == true else { return }
         if case .waiting(let edges) = phase { edges.requestReconnect(); return }
         guard case .attached = phase, let handle else { return }
         do {
@@ -139,7 +121,7 @@ public actor AirTTYTerminalAttachment {
     /// client sends `PTYFrameClose{"requestID"}`, waits with bounded cancellable deadline, and lets host outcome decide.
     public func close() async { await requestClose() }
 
-    private func run(initialIntent: AirTTYTerminalOpenIntent) async {
+    func run(initialIntent: AirTTYTerminalOpenIntent) async {
         defer { task = nil; openingTask?.cancel(); openingTask = nil; activeEdges?.cancel(); activeEdges = nil }
         var resume: AirTTYPTYResume? = switch initialIntent {
         case .new: nil
@@ -182,6 +164,9 @@ public actor AirTTYTerminalAttachment {
                     openingTask = nil
                     throw error
                 }
+                #if DEBUG
+                await handleBarrier?()
+                #endif
                 resume = updatedResume
                 guard let handshake = try await attach(opened, attemptedResume: attemptedResume) else {
                     if case .draining = phase { await completeDrainTermination() }
@@ -250,7 +235,7 @@ public actor AirTTYTerminalAttachment {
                 case .success(let reason):
                     trigger = reason
                 }
-                phase = .opening
+                guard lifecycle?.whileLive({ phase = .opening }) == true else { return }
                 if let interrupted {
                     if let id = interrupted.ptySessionID {
                         let latestControl = await (interrupted as? any AirTTYPTYHandshake)?.latestControlState
@@ -313,7 +298,10 @@ public actor AirTTYTerminalAttachment {
         }
 
         let previous = handle
-        handle = opened
+        guard lifecycle?.whileLive({ handle = opened }) == true else {
+            await Shutdown.detach.end(opened)
+            return nil
+        }
         onInstalled?(opened.sessionID)
         // Opening can return a live reader after upgrade has already stopped
         // the previous handle. Preserve everything this reader admitted.
@@ -333,13 +321,14 @@ public actor AirTTYTerminalAttachment {
         monotonic.recordAttach(handshake: handshake, resumedSameSession: resumedSameSession)
         let instanceID = opened.clientInstanceID; let attachedFlag = AirTTYDeliveryFlag()
         handoffHeaderHandleID = nil; handoffDeliveredHandleID = nil; handoffReleaseTask?.cancel(); handoffReleaseTask = nil
-        let info = AirTTYTerminalAttachedInfo(
+        var info = AirTTYTerminalAttachedInfo(
             sessionID: opened.sessionID, ptySessionID: opened.ptySessionID, route: opened.route,
             resumed: opened.resumed, replayFrom: handshake.replayFrom, replayUntil: handshake.replayUntil,
             shellGeneration: handshake.shellGeneration,
             replacedSession: (previous != nil || attemptedResume != nil) && !resumedSameSession,
             accessScope: handshake.accessScope
         )
+        info.writeHandleID = instanceID
         do {
             guard try await buffer.enqueue(.attached(info), onDelivered: { attachedFlag.markDelivered() }),
                   try await buffer.enqueue(.controlChanged(handshake.initialControl), onDelivered: { [weak self, handshake] in
@@ -450,20 +439,18 @@ public actor AirTTYTerminalAttachment {
         }
     }
 
-    private func openHandle(
-        size: TerminalSize,
-        resume: AirTTYPTYResume?,
-        context: AirTTYConnectionRequestContext
-    ) async throws -> any PTYHandle {
+    /// A cold resume needs a source for future recovery, without reading it on attach.
+    private func openHandle(size: TerminalSize, resume: AirTTYPTYResume?, context: AirTTYConnectionRequestContext) async throws -> any PTYHandle {
+        guard lifecycle?.whileLive() == true else { throw CancellationError() }
         if let deferred = service as? any AirTTYDeferredHandoffService {
             return try await deferred.openPTYForAttachment(
                 target, size: size, term: term, name: name, labels: labels,
-                resume: resume, interactive: true, requestContext: context
+                resume: resume, interactive: true, credentialSource: credentialSource, requestContext: context
             )
         }
         return try await service.openPTY(
             target, size: size, term: term, name: name, labels: labels,
-            resume: resume, interactive: true, requestContext: context
+            resume: resume, interactive: true, credentialSource: credentialSource, requestContext: context
         )
     }
 

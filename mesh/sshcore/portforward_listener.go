@@ -10,8 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 type activeForward struct {
@@ -20,15 +18,28 @@ type activeForward struct {
 	listener    net.Listener
 	boundAddr   string
 	activeConns atomic.Int64
+	streams     sync.WaitGroup
+	draining    bool
 	state       string
 	lastErr     string
 	ctx         context.Context
 	cancel      context.CancelFunc
 }
 
+func (f *activeForward) Close() error {
+	f.stop()
+	f.setState(ForwardStateStopped, "")
+	return nil
+}
+
 func (f *activeForward) stop() {
 	f.cancel()
+	f.stopAccepting()
+}
+
+func (f *activeForward) stopAccepting() {
 	f.mu.Lock()
+	f.draining = true
 	ln := f.listener
 	f.listener = nil
 	f.mu.Unlock()
@@ -43,7 +54,7 @@ func (f *activeForward) isStopped() bool {
 
 func (f *activeForward) swapRemoteListener(ln net.Listener, bound string) bool {
 	f.mu.Lock()
-	if f.isStopped() {
+	if f.draining || f.isStopped() {
 		f.mu.Unlock()
 		if ln != nil {
 			_ = ln.Close()
@@ -64,7 +75,7 @@ func (f *activeForward) swapRemoteListener(ln net.Listener, bound string) bool {
 	return true
 }
 
-func (m *ForwardManager) openRemoteListener(client *ssh.Client, rule PortForwardRule) (net.Listener, string, error) {
+func (m *ForwardManager) openRemoteListener(client SSHChannels, rule PortForwardRule) (net.Listener, string, error) {
 	if client == nil {
 		return nil, "", ErrNotConnected
 	}
@@ -99,7 +110,8 @@ func newActiveForward(ctx context.Context, rule PortForwardRule, ln net.Listener
 	}
 }
 
-func (m *ForwardManager) startForward(sf *serverForwards, client *ssh.Client, rule PortForwardRule) (*activeForward, error) {
+func (m *ForwardManager) startForward(sf *serverForwards, pooled *PooledClient, rule PortForwardRule) (*activeForward, error) {
+	client := pooled.Client()
 	if client == nil {
 		return nil, ErrNotConnected
 	}
@@ -140,7 +152,24 @@ func (m *ForwardManager) startForward(sf *serverForwards, client *ssh.Client, ru
 	}
 
 	af := newActiveForward(sf.ctx, rule, ln, bound)
-	switch rule.Kind {
+	// An explicit business survives transport recovery. Bind local listeners
+	// as well as remote ones before any accept goroutine may run.
+	if !pooled.ownsOwner {
+		if err := pooled.Register(af); err != nil {
+			return nil, err
+		}
+	}
+	return af, nil
+}
+
+func (m *ForwardManager) serveForward(sf *serverForwards, af *activeForward) {
+	af.mu.Lock()
+	ln := af.listener
+	af.mu.Unlock()
+	if ln == nil {
+		return
+	}
+	switch af.rule.Kind {
 	case ForwardKindRemote, ForwardKindRemoteUnix:
 		go m.serveRemoteForward(af, ln)
 	case ForwardKindDynamicSOCKS5:
@@ -150,7 +179,6 @@ func (m *ForwardManager) startForward(sf *serverForwards, client *ssh.Client, ru
 	default:
 		go m.serveLocalForward(sf, af, ln)
 	}
-	return af, nil
 }
 
 func (m *ForwardManager) dialRemoteTarget(ctx context.Context, sf *serverForwards, rule PortForwardRule) (net.Conn, error) {
@@ -188,8 +216,17 @@ func (f *activeForward) serve(ln net.Listener, handle func(net.Conn)) {
 		if err != nil {
 			return
 		}
+		f.mu.Lock()
+		if f.draining || f.listener != ln {
+			f.mu.Unlock()
+			conn.Close()
+			return
+		}
+		f.streams.Add(1)
 		f.activeConns.Add(1)
+		f.mu.Unlock()
 		go func(conn net.Conn) {
+			defer f.streams.Done()
 			defer f.activeConns.Add(-1)
 			defer conn.Close()
 			stopClose := context.AfterFunc(f.ctx, func() { _ = conn.Close() })

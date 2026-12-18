@@ -2,8 +2,6 @@ import Foundation
 import SwiftTerm
 
 /// Pure `readContent`-based text extraction, word/line selection, buffer search, and paste encoding.
-/// Uses ONLY `terminal.getScrollInvariantLine(row:)` and `terminal.getCharacter(for:)`; never calls
-/// `terminal.getText(start:end:)` or mutating `CircularList` subscripts, and never accesses `yDisp`.
 enum TerminalSessionTextAndSearch {
     static let defaultMaxSearchMatches = 10_000
 
@@ -44,83 +42,32 @@ enum TerminalSessionTextAndSearch {
         return terminal.getScrollInvariantLine(row: terminal.buffer.linesTop + localRow)
     }
 
-    // MARK: - Text Extraction
-
-    static func extractText(terminal: Terminal, range: TerminalTextRange) -> String {
-        let totalRows = lineCount(in: terminal)
-        let cols = max(0, terminal.cols)
-        guard totalRows > 0, cols > 0 else { return "" }
-
-        let p1 = (row: range.startRow, col: range.startCol)
-        let p2 = (row: range.endRow, col: range.endCol)
-        var (start, end) = p1 <= p2 ? (p1, p2) : (p2, p1)
-
-        if end.row < 0 || start.row >= totalRows {
-            return ""
-        }
-        if start.row < 0 {
-            start = (0, 0)
-        }
-        if end.row >= totalRows {
-            end = (totalRows - 1, cols)
-        }
-        start.col = max(0, min(cols, start.col))
-        end.col = max(0, min(cols, end.col))
-
-        if start.row == end.row && start.col >= end.col {
-            return ""
-        }
-
-        var outputLines: [String] = []
-        outputLines.reserveCapacity(end.row - start.row + 1)
-
-        for row in start.row...end.row {
-            guard let line = bufferLine(in: terminal, localRow: row) else {
-                outputLines.append("")
-                continue
-            }
-            let rowStart = (row == start.row) ? start.col : 0
-            let rowEnd = (row == end.row) ? min(end.col, line.count) : line.count
-            if rowStart >= rowEnd {
-                outputLines.append("")
-                continue
-            }
-            var text = line.translateToString(
-                trimRight: true,
-                startCol: rowStart,
-                endCol: rowEnd,
-                skipNullCellsFollowingWide: true
-            ) { TerminalSessionScreenReader.cellCharacter($0, in: terminal) }
-            if row < end.row || end.col >= line.getTrimmedLength() {
-                while text.last == " " {
-                    text.removeLast()
-                }
-            }
-            outputLines.append(text)
-        }
-
-        while outputLines.count > 1, outputLines.last?.isEmpty == true {
-            outputLines.removeLast()
-        }
-        return outputLines.joined(separator: "\n")
-    }
-
     // MARK: - Word & Line Selection
 
-    static func computeLineSelection(terminal: Terminal, row: Int) -> TerminalSelectionRange? {
-        let totalRows = lineCount(in: terminal)
-        guard totalRows > 0 else { return nil }
-        let clampedRow = max(0, min(totalRows - 1, row))
-        let endCol = max(0, bufferLine(in: terminal, localRow: clampedRow)?.count ?? terminal.cols)
-        return TerminalSelectionRange(
-            startRow: clampedRow,
-            startCol: 0,
-            endRow: clampedRow,
-            endCol: endCol
+    static func computedRequest(
+        terminal: Terminal, kind: TerminalSessionSelectionComputeKind
+    ) -> TerminalAnchoredSelectionRequest? {
+        let range: TerminalSelectionRange
+        switch kind {
+        case .word(let row, let col):
+            guard let word = computeWordSelection(terminal: terminal, row: row, col: col) else { return nil }
+            range = word
+        case .line(let row):
+            range = .init(startRow: row, startCol: 0, endRow: row, endCol: terminal.cols)
+        }
+        guard let row = terminal.sessionRow(at: range.startRow) else { return nil }
+        // Both computations are single-row. Pin the oldest retained row as the
+        // additional anchor so even a trim above the target invalidates the result.
+        // Omit remapping hints: a reflow must reject this computation under the same lock.
+        return TerminalAnchoredSelectionRequest(
+            bufferGeneration: row.bufferGeneration, historyTrimBaseline: row.historyTrimBaseline,
+            startHistoryRow: row.historyRow, startCol: range.startCol,
+            endHistoryRow: row.historyRow, endCol: range.endCol,
+            startReflowGeneration: row.reflowGeneration, anchorHistoryRow: row.historyTrimBaseline
         )
     }
 
-    static func computeWordSelection(terminal: Terminal, row: Int, col: Int) -> TerminalSelectionRange? {
+    private static func computeWordSelection(terminal: Terminal, row: Int, col: Int) -> TerminalSelectionRange? {
         let totalRows = lineCount(in: terminal)
         guard totalRows > 0, row >= 0, row < totalRows,
               let line = bufferLine(in: terminal, localRow: row),
@@ -405,5 +352,73 @@ enum TerminalSessionTextAndSearch {
         }
         let kind: TerminalInputKind = (!bracketedPasteMode && normalized.contains("\r")) ? .enter : .typing
         return (Data(bytes), kind)
+    }
+}
+
+extension TerminalSessionParserDriver {
+    func computeSelection(
+        kind: TerminalSessionSelectionComputeKind,
+        completion: @escaping @Sendable (TerminalAnchoredSelectionRequest?) -> Void
+    ) {
+        parserQueue.async { [stateGuard] in
+            completion(stateGuard.readContent { TerminalSessionTextAndSearch.computedRequest(terminal: $0, kind: kind) })
+        }
+    }
+
+    func selectedText() async -> String? {
+        await withCheckedContinuation { cont in
+            parserQueue.async { [stateGuard] in
+                guard let selection = stateGuard.selectionSnapshot() else { cont.resume(returning: nil); return }
+                let text = stateGuard.readContent { terminal -> String? in
+                    guard terminal.sessionRow(at: selection.startRow) != nil,
+                          terminal.sessionRow(at: selection.endRow) != nil else { return nil }
+                    return terminal.logicalText(in: selection)
+                }
+                cont.resume(returning: text)
+            }
+        }
+    }
+
+    func screenText(range: TerminalTextRange) async -> String {
+        await withCheckedContinuation { cont in
+            parserQueue.async { [stateGuard] in
+                let text = stateGuard.readContent { $0.logicalText(in: range) }
+                cont.resume(returning: text)
+            }
+        }
+    }
+
+    func recordSearchGeneration(_ generation: UInt64) { searchGenLock.withLock { $0 = generation } }
+
+    func search(_ query: TerminalSearchQuery?, generation: UInt64) async -> TerminalSearchSummary {
+        await withCheckedContinuation { cont in
+            parserQueue.async { [stateGuard, searchGenLock, scope = checkpointController.scope] in
+                guard searchGenLock.withLock({ $0 == generation }) else {
+                    cont.resume(returning: TerminalSearchSummary(matchCount: 0, truncated: false))
+                    return
+                }
+                guard let query, !query.text.isEmpty else {
+                    if searchGenLock.withLock({ $0 == generation }) { stateGuard.setSearchHighlights([], current: nil) }
+                    cont.resume(returning: TerminalSearchSummary(matchCount: 0, truncated: false))
+                    return
+                }
+                let result = stateGuard.readContent { TerminalSessionTextAndSearch.performSearch(terminal: $0, query: query) }
+                if scope.isLive && searchGenLock.withLock({ $0 == generation }) {
+                    stateGuard.setSearchHighlights(result.matches, current: result.matches.first)
+                }
+                cont.resume(returning: TerminalSearchSummary(matchCount: result.matches.count, truncated: result.truncated))
+            }
+        }
+    }
+
+    func clearNotice(_ kind: TerminalSessionNoticeKind, expectedGen: UInt64) {
+        parserQueue.async { [weak self] in
+            guard let self else { return }
+            switch kind {
+            case .inputNotice: if self.inputNoticeGen == expectedGen { self.state.inputNotice = nil }
+            case .restoreGap: if self.restoreGapGen == expectedGen { self.state.restoreGap = false }
+            case .shellReplacedNotice: if self.shellReplacedNoticeGen == expectedGen { self.state.shellReplacedNotice = false }
+            }
+        }
     }
 }

@@ -1,18 +1,25 @@
 package ptyhost
 
 import (
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"sshmon/mesh/proto"
 )
 
+const terminatedSessionLimit = 1024
+
 // Host owns every persistent PTY session on this machine: creation under memory and grant
 // budgets, lookup, listing, multi-client attachment, detach/resume, and teardown.
 type Host struct {
 	mu                  sync.Mutex
 	sessions            map[string]*Session
+	idPrefix            string
+	terminated          [terminatedSessionLimit]string
+	nextTerminated      int
 	pendingSessions     int
 	pendingRingBytes    int64
 	pendingByGrant      map[string]int
@@ -78,6 +85,7 @@ func WithCloseVerdictTTL(d time.Duration) Option {
 func NewHost(opts ...Option) *Host {
 	h := &Host{
 		sessions:          make(map[string]*Session),
+		idPrefix:          GenerateSessionID() + "-",
 		now:               time.Now,
 		afterFunc:         func(d time.Duration, f func()) timer { return time.AfterFunc(d, f) },
 		pendingShares:     make(map[*shareLaunch]struct{}),
@@ -117,6 +125,23 @@ func (m *Host) Lookup(sessionID string) *Session {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.sessions[sessionID]
+}
+
+// NewSessionID scopes ticket-created IDs to this host's lifetime. A removed
+// ID in this namespace stays terminal even after arbitrary session churn.
+func (m *Host) NewSessionID() string {
+	return m.idPrefix + strings.TrimPrefix(GenerateSessionID(), "mpty-")
+}
+
+// LookupForResume distinguishes a terminal ID from one lost on restart.
+// Caller-supplied IDs have no epoch prefix, so retain a bounded history for them.
+func (m *Host) LookupForResume(id string) (session *Session, terminated bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if session = m.sessions[id]; session != nil || id == "" {
+		return session, false
+	}
+	return nil, strings.HasPrefix(id, m.idPrefix) || slices.Contains(m.terminated[:], id)
 }
 
 func (m *Host) List(caller Caller) []proto.ManagedPTYSessionInfo {
@@ -181,6 +206,10 @@ func (m *Host) removeSessionLocked(sessionID string, target *Session) *Session {
 		return nil
 	}
 	delete(m.sessions, sessionID)
+	if !strings.HasPrefix(sessionID, m.idPrefix) {
+		m.terminated[m.nextTerminated] = sessionID
+		m.nextTerminated = (m.nextTerminated + 1) % len(m.terminated)
+	}
 	sess.mu.Lock()
 	if sess.observer != nil {
 		sess.observer(proto.PTYSessionInfo{PTYSessionID: sessionID}, true)

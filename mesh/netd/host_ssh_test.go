@@ -477,7 +477,7 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 	}
 
 	// 3. PEER_PTY and PEER_SFTP stay strictly blocked in SandboxInProcess mode!
-	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion}); err == nil {
+	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, ControlProtocol: proto.PeerControlProtocolVersion}); err == nil {
 		t.Fatal("SECURITY FAILURE: PEER_PTY must stay blocked on SandboxInProcess daemon")
 	}
 	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerSFTP}); err == nil {
@@ -741,16 +741,22 @@ func TestHostSSHLegacyServerCompatAndExplicitError(t *testing.T) {
 
 func assertConnServiceHostSSH(t *testing.T, ctx context.Context, d *Daemon, peerID string) {
 	t.Helper()
-	target := conn.Target{
-		ServerID: "mac-b-hostssh", Host: "127.0.0.1", Port: 22,
-		Username: "macuser", AuthMethod: "password", Password: "macpass",
+	target := conn.ConnectionTarget{
+		ServerID: "mac-b-hostssh", CredentialRevision: hostSSHRevision, Host: "127.0.0.1", Port: 22,
+		Username: "macuser", AuthMethod: "password",
 		TimeoutSeconds: 10, PeerNodeID: peerID, PeerService: proto.PeerServiceHostSSH,
 	}
+	const hostSSHPass = "macpass"
 	// The destination port belongs to the peer policy. The target deliberately specifies 22
 	// while the peer's SSH server listens on its ephemeral policy port.
 	server := httptest.NewServer(d.ControlHandler())
 	defer server.Close()
-	report := probeAndTrustHostSSH(t, ctx, server, target)
+	stop := serveHostSSHProvider(t, ctx, server, target, hostSSHPass)
+	defer stop()
+	var report conn.TestResponse
+	connControlJSONWithHeader(t, server.Config.Handler, http.MethodPost, "test", conn.TestRequest{
+		Target: target, SessionID: hostSSHProbeID, RequestID: "probe",
+	}, hostSSHHeaders(), http.StatusOK, &report)
 	if !report.OK || !report.Authenticated || report.ServerVersion != "SSH-2.0-MacHostSSHD_1.0" ||
 		!strings.Contains(report.RemoteSystemSummary, "Darwin") {
 		t.Fatalf("expected successful HOST_SSH probe, got %+v", report)
@@ -784,68 +790,91 @@ func assertConnServiceHostSSH(t *testing.T, ctx context.Context, d *Daemon, peer
 	}
 }
 
-func probeAndTrustHostSSH(t *testing.T, ctx context.Context, server *httptest.Server, target conn.Target) conn.TestResponse {
+const hostSSHProbeID = "6d9b8c63-f221-459d-ab5e-dc83f74cfb34"
+
+func serveHostSSHProvider(t *testing.T, parent context.Context, server *httptest.Server, target conn.ConnectionTarget, password string) func() {
 	t.Helper()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	eventsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/conn/events", nil)
+	declareHostSSHClient(t, server.Config.Handler)
+	ctx, cancel := context.WithCancel(parent)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/conn/events?provider=1", nil)
 	if err != nil {
+		cancel()
 		t.Fatal(err)
 	}
-	eventsReq.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
-	events, err := server.Client().Do(eventsReq)
+	req.Header = hostSSHHeaders()
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
+	events, err := server.Client().Do(req)
 	if err != nil {
+		cancel()
 		t.Fatal(err)
 	}
-	defer events.Body.Close()
 	if events.StatusCode != http.StatusOK {
-		t.Fatalf("events HTTP %d", events.StatusCode)
+		cancel()
+		events.Body.Close()
+		t.Fatalf("provider HTTP %d", events.StatusCode)
 	}
-	const sid = "6d9b8c63-f221-459d-ab5e-dc83f74cfb34"
-	report := make(chan *httptest.ResponseRecorder, 1)
-	body, err := json.Marshal(conn.TestRequest{Target: target, SessionID: sid})
-	if err != nil {
-		t.Fatal(err)
-	}
+	done := make(chan struct{})
 	go func() {
-		res := httptest.NewRecorder()
-		req := controlTestRequest(http.MethodPost, "/v1/conn/test", bytes.NewReader(body)).WithContext(ctx)
-		server.Config.Handler.ServeHTTP(res, req)
-		report <- res
+		defer close(done)
+		scanner := bufio.NewScanner(events.Body)
+		for scanner.Scan() {
+			if scanner.Text() != "event: prompt" {
+				continue
+			}
+			var p struct {
+				PromptID, Kind, SessionID, ServerID, CredentialRevision string
+				RequestIDs, Need                                        []string
+				Endpoint                                                conn.ProviderEndpoint
+			}
+			if !scanner.Scan() || json.Unmarshal([]byte(strings.TrimPrefix(scanner.Text(), "data: ")), &p) != nil || p.PromptID == "" || len(p.RequestIDs) != 1 {
+				t.Error("invalid HOST_SSH prompt")
+				return
+			}
+			var answer conn.PromptRespondRequest
+			switch p.Kind {
+			case sshcore.PromptHostKeyUnknown:
+				if p.SessionID != hostSSHProbeID || p.RequestIDs[0] != "probe" {
+					t.Error("unexpected trust prompt")
+					return
+				}
+				answer.Accepted = true
+			case "credential":
+				if p.ServerID != target.ServerID || p.CredentialRevision != target.CredentialRevision || p.Endpoint.Username != target.Username || len(p.Need) != 1 || p.Need[0] != "password" {
+					t.Errorf("unexpected credential prompt %+v", p)
+					return
+				}
+				answer.Result, answer.Password = sshcore.CredentialAvailable, password
+			default:
+				t.Errorf("unexpected prompt %q", p.Kind)
+				return
+			}
+			raw, err := json.Marshal(answer)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			r := controlTestRequest(http.MethodPost, "/v1/conn/prompts/"+p.PromptID, bytes.NewReader(raw)).WithContext(ctx)
+			r.Header.Set("AirTTY-Instance", req.Header.Get("AirTTY-Instance"))
+			rec := httptest.NewRecorder()
+			server.Config.Handler.ServeHTTP(rec, r)
+			if rec.Code != http.StatusNoContent {
+				t.Errorf("provider reply HTTP %d", rec.Code)
+				return
+			}
+		}
 	}()
-	scanner := bufio.NewScanner(events.Body)
-	var prompt conn.PromptEvent
-	for scanner.Scan() {
-		if scanner.Text() != "event: prompt" {
-			continue
-		}
-		if !scanner.Scan() || json.Unmarshal([]byte(strings.TrimPrefix(scanner.Text(), "data: ")), &prompt) != nil {
-			t.Fatalf("invalid prompt SSE data: %s", scanner.Text())
-		}
-		break
-	}
-	if prompt.PromptID == "" || prompt.SessionID != sid || scanner.Err() != nil {
-		t.Fatalf("expected correlated HOST_SSH prompt, got %+v (%v)", prompt, scanner.Err())
-	}
-	connControlJSON(t, server.Config.Handler, http.MethodPost, "prompts/"+prompt.PromptID,
-		conn.PromptRespondRequest{Accepted: true}, http.StatusNoContent, nil)
-	select {
-	case res := <-report:
-		var got conn.TestResponse
-		if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil || res.Code != http.StatusOK {
-			t.Fatalf("HOST_SSH probe: %d %s (%v)", res.Code, res.Body, err)
-		}
-		return got
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-		return conn.TestResponse{}
-	}
+	return func() { cancel(); events.Body.Close(); <-done }
 }
 
 func openConnIntegrationStream(t *testing.T, ctx context.Context, server *httptest.Server, request conn.TicketRequest) io.ReadWriteCloser {
 	t.Helper()
 	var ticket conn.TicketResponse
-	connControlJSON(t, server.Config.Handler, http.MethodPost, "ticket", request, http.StatusOK, &ticket)
+	var header http.Header
+	if request.Target.PeerService == proto.PeerServiceHostSSH {
+		header = hostSSHHeaders()
+		request.RequestID = string(request.Kind)
+	}
+	connControlJSONWithHeader(t, server.Config.Handler, http.MethodPost, "ticket", request, header, http.StatusOK, &ticket)
 	path := server.URL + "/v1/conn/stream/" + string(request.Kind) + "?ticket=" + url.QueryEscape(ticket.Ticket)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	if err != nil {

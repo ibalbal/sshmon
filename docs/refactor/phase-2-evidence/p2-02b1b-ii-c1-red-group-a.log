@@ -1,0 +1,65 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 590]
+[Planning deferred tasks]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[1 / 2] SwiftTerm_SwiftTerm
+[2 / 2]
+[5 / 51] SSHMonTestSupportTests-product
+[16 / 27] SSHMonCoreTests-product
+[18 / 34]
+[19 / 34]
+[23 / 34] SSHMonCoreTests-product
+[30 / 34] SSHMonCoreTests-product
+[32 / 34] SSHMonCoreTests-product
+Build complete! (3.84秒)
+Test Suite 'Selected tests' started at 2026-12-14 19:22:51.169.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 19:22:51.170.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 19:22:51.170.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:22:51.170.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:22:51.239.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 19:22:51.240.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 19:22:51.240.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:22:51.240.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:22:51.310.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 19:22:51.311.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 19:22:51.311.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:22:51.311.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:22:51.376.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 19:22:51.377.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 19:22:51.377.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 19:22:51.377.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 19:22:51.424.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 19:22:51.425.
+Test Suite 'TerminalCheckpointClosureGroupATests' started at 2026-12-14 19:22:51.425.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01ExpiredCoreAfterRemoveAndRecreateDoesNotDeleteNewCheckpoint]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupATests.swift:127: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01ExpiredCoreAfterRemoveAndRecreateDoesNotDeleteNewCheckpoint] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.TerminalCheckpoint(sessionID: 2B3B0D12-97E3-4F2D-B260-C7519EC960AE, ptySessionID: Optional("pty-new"), streamOffset: 999, shellGeneration: Optional(1), accountID: "acct-a", hostNodeID: "node-a", cols: 80, rows: 24, state: 3252 bytes, title: "T-acct-a", workingDirectory: Optional("/acct-a"), savedAt: 2023-11-19 13:20:00 +0000, resetParserOnRestore: false))") - P01: expired core created before remove(sessionID:) must NOT delete recreated checkpoint
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupATests.swift:129: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01ExpiredCoreAfterRemoveAndRecreateDoesNotDeleteNewCheckpoint] : XCTAssertTrue failed - P01: expired core forget must NOT invalidate recreated restore token
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01ExpiredCoreAfterRemoveAndRecreateDoesNotDeleteNewCheckpoint]' failed (0.736 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01PreStartWrongExplicitPTYForgetDoesNotDeleteDiskCheckpoint]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupATests.swift:96: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01PreStartWrongExplicitPTYForgetDoesNotDeleteDiskCheckpoint] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.TerminalCheckpoint(sessionID: B210669C-E218-4140-B666-0BEB5490DA64, ptySessionID: Optional("pty-A"), streamOffset: 42, shellGeneration: Optional(1), accountID: "acct-a", hostNodeID: "node-a", cols: 80, rows: 24, state: 3361 bytes, title: "T-acct-a", workingDirectory: Optional("/acct-a"), savedAt: 2023-11-19 13:20:00 +0000, resetParserOnRestore: false))") - P01: pre-start forget with mismatched explicit PTY must NOT delete disk checkpoint
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupATests.swift:98: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01PreStartWrongExplicitPTYForgetDoesNotDeleteDiskCheckpoint] : XCTAssertTrue failed - P01: pre-start forget must NOT invalidate bound ticket for Account A
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP01PreStartWrongExplicitPTYForgetDoesNotDeleteDiskCheckpoint]' failed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP02PublicStoreSavePausedBeforeCommitCannotResurrectAfterForget]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupATests.swift:185: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP02PublicStoreSavePausedBeforeCommitCannotResurrectAfterForget] : failed - P02: in-flight public store.save(cpA) must throw staleWrite after same-owner forget
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupATests.swift:193: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP02PublicStoreSavePausedBeforeCommitCannotResurrectAfterForget] : XCTAssertNil failed: "TerminalCheckpoint(sessionID: 5EA3186D-D05C-4256-89C8-85CA7A0F5D04, ptySessionID: Optional("pty-A"), streamOffset: 42, shellGeneration: Optional(1), accountID: "acct-a", hostNodeID: "node-a", cols: 80, rows: 24, state: 3366 bytes, title: "T-acct-a", workingDirectory: Optional("/acct-a"), savedAt: 2023-11-19 13:20:00 +0000, resetParserOnRestore: false)" - P02: forgotten session must NOT be resurrected by paused public store.save(_:)
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP02PublicStoreSavePausedBeforeCommitCannotResurrectAfterForget]' failed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP11UnreadableCheckpointOwnershipReturnsRemovalFailedAndSucceedsOnRetry]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupATests.swift:233: error: -[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP11UnreadableCheckpointOwnershipReturnsRemovalFailedAndSucceedsOnRetry] : XCTAssertEqual failed: ("forgotten") is not equal to ("removalFailed(hostExitConfirmed: false)") - P11: unreadable checkpoint during ownership check must fail removal instead of reporting forgotten
+Test Case '-[SSHMonCoreTests.TerminalCheckpointClosureGroupATests testP11UnreadableCheckpointOwnershipReturnsRemovalFailedAndSucceedsOnRetry]' failed (0.006 seconds).
+Test Suite 'TerminalCheckpointClosureGroupATests' failed at 2026-12-14 19:22:52.183.
+	 Executed 4 tests, with 7 failures (0 unexpected) in 0.758 (0.758) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-14 19:22:52.183.
+	 Executed 4 tests, with 7 failures (0 unexpected) in 0.758 (0.759) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 19:22:52.183.
+	 Executed 4 tests, with 7 failures (0 unexpected) in 0.758 (0.759) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

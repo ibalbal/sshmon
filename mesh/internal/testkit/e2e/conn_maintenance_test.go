@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/ssh"
 
 	"sshmon/mesh/conn"
@@ -89,27 +90,29 @@ func testOpenSSHMaintenance(t *testing.T, root string) {
 			serveMaintenanceForward(t.Context(), channel, destinationPort)
 		})
 	addr := listener.Addr().(*net.TCPAddr)
-	target := conn.Target{
-		ServerID: "open-maintenance", Host: addr.IP.String(), Port: addr.Port, Username: "fixture",
+	target := conn.ConnectionTarget{
+		ServerID: "open-maintenance", CredentialRevision: uuid.NewString(), Host: addr.IP.String(), Port: addr.Port, Username: "fixture",
 		Engine: conn.EnginePreferOpenSSH, AuthMethod: "password", BypassOverride: proto.BypassOff,
 	}
 	maintenanceTrust(t, client, target, signer.PublicKey())
 	events := maintenanceEvents(t, client)
 	pty, ticket := maintenancePTY(t, client, target)
-	prompts, err := completeSharedTransportAuth(t.Context(), client, events.Body, map[string]conn.StreamKind{ticket.SessionID: conn.StreamKindPTY})
+	scanner := bufio.NewScanner(events.Body)
+	prompts, err := completeSharedTransportAuth(t.Context(), client, scanner, map[string]conn.StreamKind{ticket.SessionID: conn.StreamKindPTY})
 	if err != nil || prompts != 1 {
 		t.Fatalf("interactive OpenSSH startup: %d prompts, %v", prompts, err)
 	}
+	readPTYSession(t, pty)
 	maintenanceReadPTY(t, pty)
 
 	interactive := false
 	var probe conn.TestResponse
-	req := conn.TestRequest{Target: target, Interactive: &interactive}
+	req := conn.TestRequest{RequestID: uuid.NewString(), Target: target, Interactive: &interactive}
 	if err := sharedTransportPost(t.Context(), client, "/test", req, &probe); err != nil || !probe.OK ||
 		probe.Engine != proto.EngineOpenSSH || len(probe.Stages) == 0 || probe.RemoteSystemSummary != "fixture system" {
 		t.Fatalf("OpenSSH probe: %+v, %v", probe, err)
 	}
-	deploy := conn.DeployKeyRequest{Target: target, PublicKey: pair.PublicKey, Interactive: &interactive}
+	deploy := conn.DeployKeyRequest{RequestID: uuid.NewString(), Target: target, PublicKey: pair.PublicKey, Interactive: &interactive}
 	for _, installed := range []bool{false, true} {
 		var deployed conn.DeployKeyResponse
 		if err := sharedTransportPost(t.Context(), client, "/deploy-key", deploy, &deployed); err != nil ||
@@ -162,12 +165,30 @@ func testOpenSSHMaintenance(t *testing.T, root string) {
 	t.Logf("forced OpenSSH: terminal, probe, deploy, idempotent deploy, TCP forwarding, empty sync and master exit passed on one TCP dial, one password callback and one SSE prompt")
 
 	keyTarget := target
-	keyTarget.AuthMethod, keyTarget.PrivateKeyPEM = "privateKey", pair.PrivateKeyPEM
-	req.Target = keyTarget
-	if err := sharedTransportPost(t.Context(), client, "/test", req, &probe); err != nil || !probe.OK || publicKeyLogins.Load() != 1 ||
+	keyTarget.CredentialRevision = uuid.NewString()
+	keyTarget.AuthMethod = "privateKey"
+	keyTarget.InlineIdentity = &conn.InlineIdentity{Kind: conn.InlineIdentityPrivateKey, KeyType: ssh.KeyAlgoED25519, PublicKey: strings.TrimSpace(pair.PublicKey)}
+	keyTestReq := conn.TestRequest{Target: keyTarget, RequestID: uuid.NewString(), Interactive: req.Interactive}
+	answered := make(chan error, 1)
+	go func() {
+		prompt, err := maintenanceReadPrompt(scanner)
+		if err == nil {
+			if prompt.Kind != "credential" || len(prompt.Need) != 1 || prompt.Need[0] != "privateKey" || prompt.CredentialRevision != keyTarget.CredentialRevision {
+				err = fmt.Errorf("unexpected key prompt %s %v", prompt.Kind, prompt.Need)
+			} else {
+				err = sharedTransportPost(t.Context(), client, "/prompts/"+url.PathEscape(prompt.PromptID), conn.PromptRespondRequest{Result: sshcore.CredentialAvailable, PrivateKeyPEM: pair.PrivateKeyPEM}, nil)
+			}
+		}
+		answered <- err
+	}()
+	probe = conn.TestResponse{}
+	if err := sharedTransportPost(t.Context(), client, "/test", keyTestReq, &probe); err != nil || !probe.OK || publicKeyLogins.Load() != 1 ||
 		dials.Load() != 2 || passwordCalls.Load() != 1 {
 		t.Fatalf("fresh OpenSSH login with deployed key: report=%+v, err=%v, dials=%d, password=%d, publickey=%d",
 			probe, err, dials.Load(), passwordCalls.Load(), publicKeyLogins.Load())
+	}
+	if err := <-answered; err != nil {
+		t.Fatal(err)
 	}
 	t.Log("fresh OpenSSH login using only the deployed key succeeded on a second transport with no additional password authentication")
 }
@@ -193,7 +214,7 @@ func maintenanceDaemon(t *testing.T, root string, hooks connsvc.Hooks) (string, 
 	return dir, fixtureSocketClient(t, socket)
 }
 
-func maintenanceTrust(t *testing.T, client *fixtureControlClient, target conn.Target, key ssh.PublicKey) {
+func maintenanceTrust(t *testing.T, client *fixtureControlClient, target conn.ConnectionTarget, key ssh.PublicKey) {
 	t.Helper()
 	host, port, _ := conn.TrustName(target)
 	trust := conn.TrustAcceptRequest{Host: host, Port: port, PublicKey: string(ssh.MarshalAuthorizedKey(key))}
@@ -204,7 +225,7 @@ func maintenanceTrust(t *testing.T, client *fixtureControlClient, target conn.Ta
 
 func maintenanceEvents(t *testing.T, client *fixtureControlClient) *http.Response {
 	t.Helper()
-	events, err := client.do(sharedTransportRequest(t.Context(), "/events", nil))
+	events, err := client.do(sharedTransportRequest(t.Context(), "/events?provider=1", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,10 +239,10 @@ func maintenanceEvents(t *testing.T, client *fixtureControlClient) *http.Respons
 	return events
 }
 
-func maintenancePTY(t *testing.T, client *fixtureControlClient, target conn.Target) (io.ReadWriteCloser, conn.TicketResponse) {
+func maintenancePTY(t *testing.T, client *fixtureControlClient, target conn.ConnectionTarget) (io.ReadWriteCloser, conn.TicketResponse) {
 	t.Helper()
 	req := conn.TicketRequest{
-		Target: target, Kind: conn.StreamKindPTY,
+		RequestID: uuid.NewString(), Target: target, Kind: conn.StreamKindPTY,
 		PTY: &conn.PTYTicketOptions{Cols: 80, Rows: 24, Term: "xterm"},
 	}
 	var ticket conn.TicketResponse
@@ -260,6 +281,7 @@ func maintenanceAwaitPTYExit(t *testing.T, wire io.Reader) {
 func maintenanceSync(t *testing.T, client *fixtureControlClient, req conn.ForwardsSyncRequest) string {
 	t.Helper()
 	var result conn.ForwardsSyncResponse
+	req.RequestID = uuid.NewString()
 	if err := sharedTransportPost(t.Context(), client, "/forwards/sync", req, &result); err != nil || !result.OK {
 		t.Fatalf("OpenSSH forward sync: %+v, %v", result, err)
 	}
@@ -385,114 +407,4 @@ func serveMaintenanceForward(ctx context.Context, incoming ssh.NewChannel, expec
 	_, _ = io.Copy(wire, local)
 	_ = wire.CloseWrite()
 	<-upstream
-}
-
-func testScopedTrustReset(t *testing.T, root string) {
-	t.Helper()
-	const peerID, privateHost = "subnet-fixture", "192.168.47.19"
-	listener, signer := startSSHFixture(t, &ssh.ServerConfig{NoClientAuth: true}, nil, serveSharedTransportChannel, nil)
-	var dials atomic.Int32
-	_, client := maintenanceDaemon(t, root, connsvc.Hooks{
-		PeerLookup: func(peer string) (conn.PeerRouteState, bool) {
-			return conn.PeerRouteState{LAN: true, Online: true}, peer == peerID
-		},
-		DialPeerSubnet: func(ctx context.Context, peer, addr string) (net.Conn, error) {
-			if peer != peerID || addr != privateHost+":22" {
-				return nil, fmt.Errorf("unexpected subnet endpoint %s on %s", addr, peer)
-			}
-			dials.Add(1)
-			var dialer net.Dialer
-			return dialer.DialContext(ctx, "tcp4", listener.Addr().String())
-		},
-	})
-	target := conn.Target{
-		ServerID: "private-subnet-maintenance", Host: privateHost, Port: 22, Username: "fixture",
-		PeerNodeID: peerID, PeerService: proto.PeerServiceSubnet, Engine: conn.EnginePreferSSHCore,
-	}
-	canonical, _, scope := conn.TrustName(target)
-	if canonical == privateHost || scope == "" {
-		t.Fatalf("fixture target has no separate subnet trust scope: %s (%s)", canonical, scope)
-	}
-	maintenanceTrust(t, client, target, signer.PublicKey())
-	direct := target
-	direct.PeerNodeID, direct.PeerService = "", ""
-	maintenanceTrust(t, client, direct, signer.PublicKey())
-	first, ticket := maintenancePTY(t, client, target)
-	maintenanceReadPTY(t, first)
-	closePTY := sharedTransportRequest(t.Context(), "/sessions/"+ticket.SessionID+"/close", nil)
-	closePTY.Method = http.MethodPost
-	var closed conn.SessionCloseResponse
-	if err := maintenanceResponse(client, closePTY, http.StatusOK, &closed); err != nil || !closed.Closed {
-		t.Fatalf("close trusted subnet terminal: %+v, %v", closed, err)
-	}
-	maintenanceAwaitPTYExit(t, first)
-
-	resetTarget := target
-	resetTarget.ServerID = "" // The canonical trust scope, not the App's server ID, owns the key.
-	payload, err := json.Marshal(struct {
-		Target conn.Target `json:"target"`
-	}{resetTarget})
-	if err != nil {
-		t.Fatal(err)
-	}
-	reset := sharedTransportRequest(t.Context(), "/trust", payload)
-	reset.Method = http.MethodDelete
-	if err := maintenanceResponse(client, reset, http.StatusNoContent, nil); err != nil {
-		t.Fatal(err)
-	}
-	req := sharedTransportRequest(t.Context(), "/trust", nil)
-	var trusted []conn.TrustEntry
-	if err := maintenanceResponse(client, req, http.StatusOK, &trusted); err != nil {
-		t.Fatal(err)
-	}
-	directTrustPresent := false
-	for _, entry := range trusted {
-		if entry.Host == canonical {
-			t.Fatalf("scoped entry remained trusted: %+v", entry)
-		}
-		if entry.Host == privateHost && entry.Port == target.Port && entry.FingerprintSHA256 == ssh.FingerprintSHA256(signer.PublicKey()) {
-			directTrustPresent = true
-		}
-	}
-	if !directTrustPresent {
-		t.Fatal("reset removed the direct trust entry for the same address")
-	}
-
-	events := maintenanceEvents(t, client)
-	reconnected, ticket := maintenancePTY(t, client, target)
-	wantFingerprint := ssh.FingerprintSHA256(signer.PublicKey())
-	prompt, err := maintenanceReadPrompt(events.Body, ticket.SessionID)
-	if err != nil || prompt.Kind != sshcore.PromptHostKeyUnknown || prompt.Fingerprint != wantFingerprint {
-		t.Fatalf("subnet host key prompt: %+v, %v", prompt, err)
-	}
-	answer := conn.PromptRespondRequest{Accepted: true}
-	if err := sharedTransportPost(t.Context(), client, "/prompts/"+url.PathEscape(prompt.PromptID), answer, nil); err != nil {
-		t.Fatal(err)
-	}
-	maintenanceReadPTY(t, reconnected)
-	if dials.Load() != 2 {
-		t.Fatalf("expected one trusted dial and one verification dial, got %d", dials.Load())
-	}
-	t.Log("private subnet fixture: real netd reset by target without a server ID removed only the scoped trust record; the next SSH connection requested the same host fingerprint again")
-}
-
-func maintenanceReadPrompt(events io.Reader, sessionID string) (conn.PromptEvent, error) {
-	scanner := bufio.NewScanner(events)
-	inPrompt := false
-	for scanner.Scan() {
-		line := scanner.Text()
-		if name, ok := strings.CutPrefix(line, "event: "); ok {
-			inPrompt = name == string(conn.SSEEventPrompt)
-		}
-		if data, ok := strings.CutPrefix(line, "data: "); inPrompt && ok {
-			var prompt conn.PromptEvent
-			if err := json.Unmarshal([]byte(data), &prompt); err != nil {
-				return conn.PromptEvent{}, err
-			}
-			if prompt.SessionID == sessionID {
-				return prompt, nil
-			}
-		}
-	}
-	return conn.PromptEvent{}, errors.Join(scanner.Err(), io.ErrUnexpectedEOF)
 }

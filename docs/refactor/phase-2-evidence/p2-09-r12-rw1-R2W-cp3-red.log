@@ -1,0 +1,104 @@
+Another instance of SwiftPM (PID: 12156) is already running using '/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/.build', waiting until that process has finished execution...Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 472]
+[Planning deferred tasks]
+[1 / 1]
+[8 / 34] SSHMonSSHMac-product
+[15 / 26] SSHMonCoreTests-product
+[17 / 28] SSHMonCoreTests-product
+[23 / 27] SSHMonCoreTests-product
+Build complete! (2.99秒)
+Test Suite 'Selected tests' started at 2026-12-16 08:15:59.227.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 08:15:59.228.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 08:15:59.228.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:15:59.228.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:15:59.294.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 08:15:59.295.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 08:15:59.295.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:15:59.295.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:15:59.365.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 08:15:59.366.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-16 08:15:59.366.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:15:59.366.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:15:59.434.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 08:15:59.435.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 08:15:59.435.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:15:59.435.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:15:59.487.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 08:15:59.488.
+Test Suite 'AirTTYCheckpoint3Tests' started at 2026-12-16 08:15:59.488.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundProbeWaitsWithoutReading]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:130: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundProbeWaitsWithoutReading] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.AirTTYAuthRequiredReason.credentialsRequired)")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:133: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundProbeWaitsWithoutReading] : XCTAssertEqual failed: ("2") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:134: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundProbeWaitsWithoutReading] : XCTAssertEqual failed: ("1") is not equal to ("0")
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundProbeWaitsWithoutReading]' failed (0.370 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:97: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:100: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:103: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:106: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:114: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain] : XCTAssertFalse failed
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain]' failed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMaintenanceNeedsOutcome]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:33: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testMaintenanceNeedsOutcome] : failed - missing disposition accepted
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:36: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testMaintenanceNeedsOutcome] : XCTAssertEqual failed: ("0") is not equal to ("1")
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMaintenanceNeedsOutcome]' failed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:18: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial] : XCTAssertEqual failed: ("internal") is not equal to ("upgradeRequired")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:19: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(["conn.authOutcome"])")
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial]' failed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:71: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : failed - monitor accepted missing or out of order authorization
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:74: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : XCTAssertEqual failed: ("0") is not equal to ("1") - monitor
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:76: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:71: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : failed - monitor accepted missing or out of order authorization
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:74: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : XCTAssertEqual failed: ("0") is not equal to ("1") - monitor
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:76: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:71: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : failed - exec accepted missing or out of order authorization
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:74: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : XCTAssertEqual failed: ("0") is not equal to ("1") - exec
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:76: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:71: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : failed - exec accepted missing or out of order authorization
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:74: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : XCTAssertEqual failed: ("0") is not equal to ("1") - exec
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:76: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:71: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : failed - pty accepted missing or out of order authorization
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:74: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : XCTAssertEqual failed: ("0") is not equal to ("1") - pty
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:76: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation] : XCTAssertFalse failed
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation]' failed (0.010 seconds).
+Test Suite 'AirTTYCheckpoint3Tests' failed at 2026-12-16 08:15:59.875.
+	 Executed 5 tests, with 27 failures (0 unexpected) in 0.386 (0.386) seconds
+Test Suite 'AirTTYPromptPresenterTests' started at 2026-12-16 08:15:59.875.
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testCommittedSnapshotDismissesActivePromptAndRemovesMissingWaitingPrompt]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testCommittedSnapshotDismissesActivePromptAndRemovesMissingWaitingPrompt]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testEachBrokerPromptRemainsVisibleEvenIfItsHostMatchesAnotherPrompt]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testEachBrokerPromptRemainsVisibleEvenIfItsHostMatchesAnotherPrompt]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testEpochAdvanceClearsAutoPresentedHistoryAndKeepsStateBounded]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testEpochAdvanceClearsAutoPresentedHistoryAndKeepsStateBounded]' passed (0.037 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testForegroundPromptsPrecedeEarlierBackgroundPromptsAndKeepArrivalOrder]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testForegroundPromptsPrecedeEarlierBackgroundPromptsAndKeepArrivalOrder]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testLegitimateNewChallengeAutoPresentsOnceAndReplayedClosedPromptDoesNot]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testLegitimateNewChallengeAutoPresentsOnceAndReplayedClosedPromptDoesNot]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testNewEpochClearsOldPromptsAndDoesNotReuseSelectedIdentity]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testNewEpochClearsOldPromptsAndDoesNotReuseSelectedIdentity]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testPassiveDismissalLeavesPromptPendingUntilBrokerClosesCancelledPrompt]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testPassiveDismissalLeavesPromptPendingUntilBrokerClosesCancelledPrompt]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testPasswordConfirmationRequiresConnectedForThePromptSessionAndEpoch]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYPromptPresenterTests.swift:149: error: -[SSHMonCoreTests.AirTTYPromptPresenterTests testPasswordConfirmationRequiresConnectedForThePromptSessionAndEpoch] : XCTAssertEqual failed: ("confirmed") is not equal to ("waiting")
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testPasswordConfirmationRequiresConnectedForThePromptSessionAndEpoch]' failed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testSameEpochDisconnectAndReconnectDoesNotReAutoPresentButAllowsExplicitReview]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testSameEpochDisconnectAndReconnectDoesNotReAutoPresentButAllowsExplicitReview]' passed (0.001 seconds).
+Test Suite 'AirTTYPromptPresenterTests' failed at 2026-12-16 08:15:59.918.
+	 Executed 9 tests, with 1 failure (0 unexpected) in 0.042 (0.044) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-16 08:15:59.918.
+	 Executed 14 tests, with 28 failures (0 unexpected) in 0.428 (0.430) seconds
+Test Suite 'Selected tests' failed at 2026-12-16 08:15:59.918.
+	 Executed 14 tests, with 28 failures (0 unexpected) in 0.428 (0.431) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

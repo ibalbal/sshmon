@@ -84,29 +84,34 @@ extension TerminalSessionParserDriver {
 }
 
 /// Keep one main-queue delivery outstanding even when a stalled UI misses multiple frames.
-/// Only the terminal snapshot has a completion, which must run after feedback settlement.
+/// Preserves every completion callback (restore publication, explicit save flush, terminal end)
+/// in submission order so coalesced snapshots never drop an awaiting barrier.
 final class TerminalFrameDelivery: Sendable {
-    typealias Completion = @MainActor @Sendable () -> Void
+    typealias Completion = @MainActor @Sendable (Bool) -> Void
     private struct Frame: Sendable {
         var snapshot: TerminalSessionSnapshot
         var feedback: TerminalFeedbackBatch
-        var completion: Completion?
+        var completions: [Completion]
     }
 
     private let pending = OSAllocatedUnfairLock<Frame?>(initialState: nil)
 
     func submit(
         _ snapshot: TerminalSessionSnapshot, feedback: TerminalFeedbackBatch, completion: Completion?,
-        apply: @escaping @MainActor @Sendable (TerminalSessionSnapshot, TerminalFeedbackBatch) -> Void
+        apply: @escaping @MainActor @Sendable (TerminalSessionSnapshot, TerminalFeedbackBatch) -> Bool
     ) {
         let schedule = pending.withLock { frame in
             if frame == nil {
-                frame = Frame(snapshot: snapshot, feedback: feedback, completion: completion)
+                frame = Frame(
+                    snapshot: snapshot,
+                    feedback: feedback,
+                    completions: completion.map { [$0] } ?? []
+                )
                 return true
             }
             frame?.snapshot = snapshot
             frame?.feedback.append(contentsOf: feedback)
-            if let completion { frame?.completion = completion }
+            if let completion { frame?.completions.append(completion) }
             return false
         }
         guard schedule else { return }
@@ -116,8 +121,10 @@ final class TerminalFrameDelivery: Sendable {
                 return value
             }
             guard let frame else { return }
-            apply(frame.snapshot, frame.feedback)
-            frame.completion?()
+            let applied = apply(frame.snapshot, frame.feedback)
+            for completion in frame.completions {
+                completion(applied)
+            }
         }
     }
 }

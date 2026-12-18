@@ -1,0 +1,143 @@
+# P2-09 返工1 R2-W cp1a P0-4 GREEN (new state machine; all phases: inprocess + manifest + restart)
+# date: 2026-12-15T08:18:21Z
+# cmd: App/Tests/Prototypes/run-ios-p209-r2.sh BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 <dir>   (AIRTTY_R2_PHASES default = inprocess,manifest,restart)
+# runner exit=0; PASS=41 FAIL=0; compiler warnings in output: 0
+# implementation files (sha256):
+# 12b7e1b23896e3f47e4e96a8963bd2664a4bed3ca0a4cb54b608f2e9d3fcdf6e  App/iOS/Stores/FleetConfigurationManifest.swift
+# 51735576941848c7653e6bf95876aa9c6f63cd163e47eb5220d531215aac606a  App/iOS/Stores/FleetCredentialVault.swift
+# a7b28d1850bd6f4fab6c3703aba062a9b06151100b56c61a60e473119b713858  App/iOS/Stores/FleetConfigurationStore.swift
+# 069605da29e88fc27b67de7ec4b23c6ca92ab79bdf5897aa77f3d1201d1c3bce  App/iOS/MobileKeychainStore+Revisions.swift
+$ AIRTTY_R2_PHASE=inprocess AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99580
+AIRTTY-R2 PASS testR2PassphraseWriteFailureKeepsCompletePreviousRevision
+AIRTTY-R2 PASS testR2JumpEditAtomicallyUpdatesAllDependentServers
+AIRTTY-R2 PASS testR2SameUUIDIdentityChangesInvalidateOldSources
+AIRTTY-R2 PASS testR2LatePasswordConfirmationCannotOverwriteNewRevision
+AIRTTY-R2 PASS testR2TemporaryKeychainFailureNeverPersistsUnavailableMarker
+AIRTTY-R2 PASS testR2AuthorizedMigrationOfRealEncryptedLegacyRSAPEM
+AIRTTY-R2 PASS testR2RenderingAndPlanningReadZeroRawSecrets
+AIRTTY-R2 PASS testR2OldTerminalCannotSendNewServerPasswordToOldEndpoint
+AIRTTY-R2 PASS testR2OldTerminalCannotReadReplacementJumpSecrets
+AIRTTY-R2 PASS testR2ManifestWriteFailureKeepsPreviousDiskAndMemoryState
+AIRTTY-R2 PASS testR2PartialJumpKeychainWriteNeverCrossesRevision
+AIRTTY-R2 PASS testR2SavedHostForwardFromLiveTerminalUsesGrantOnly
+AIRTTY-R2 PASS testR2SavedHostForwardFromLiveMonitorUsesIndependentOperationID
+AIRTTY-R2 PASS testR2LegacyMetadataLookupNeverReadsPEMDuringRendering
+AIRTTY-R2 PASS testR2LegacyKeyMigrationRetriesAfterUnlock
+AIRTTY-R2 DONE inprocess
+
+$ AIRTTY_R2_PHASE=manifest AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99599
+AIRTTY-R2 PASS testP04CorruptManifestZeroDeletion
+AIRTTY-R2 PASS testP04DecodableIncompleteManifestZeroDeletion.materials-dropped
+AIRTTY-R2 PASS testP04DecodableIncompleteManifestZeroDeletion.revision-mismatch
+AIRTTY-R2 PASS testP04DecodableIncompleteManifestZeroDeletion.servers-dropped
+AIRTTY-R2 PASS testP04DecodableIncompleteManifestZeroDeletion.scope-mismatch
+AIRTTY-R2 PASS testP04DecodableIncompleteManifestZeroDeletion.version-missing
+AIRTTY-R2 PASS testP04LockedManifestZeroDeletion
+AIRTTY-R2 PASS testP04LockedKeychainGCZeroDeletion
+AIRTTY-R2 PASS testP04OtherAccountAndUnprovenLegacyMaterialSurviveGC
+AIRTTY-R2 PASS testP04ManifestVanishingWhileRunningZeroDeletion
+AIRTTY-R2 PASS testP04GCDuringInFlightCommitZeroDeletion
+AIRTTY-R2 PASS testP04StaleVaultNeverCollectsNewerCommit
+AIRTTY-R2 PASS testP04FirstInstallSavesFirstServer
+AIRTTY-R2 PASS testP04LegacyFileReadFailureIsNotFirstInstall.servers-corrupt
+AIRTTY-R2 PASS testP04LegacyFileReadFailureIsNotFirstInstall.servers-unreadable
+AIRTTY-R2 PASS testP04LegacyFileReadFailureIsNotFirstInstall.jumps-corrupt
+AIRTTY-R2 PASS testP04TrustedLegacyConfigurationKeepsUnconfirmedMaterial
+AIRTTY-R2 DONE manifest
+
+$ AIRTTY_R2_PHASE=crash:testR2RestartAfterWritingNewPassword AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99641
+AIRTTY-R2 CRASHPOINT testR2RestartAfterWritingNewPassword
+
+$ AIRTTY_R2_PHASE=verify:testR2RestartAfterWritingNewPassword AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99663
+AIRTTY-R2 INFO testR2RestartAfterWritingNewPassword committed=R0 revisionItemsBeforeGC=2 afterGC=1
+AIRTTY-R2 PASS testR2RestartAfterWritingNewPassword
+AIRTTY-R2 DONE verify:testR2RestartAfterWritingNewPassword
+
+$ AIRTTY_R2_PHASE=crash:testR2RestartAfterWritingNewPrivateKey AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99684
+AIRTTY-R2 CRASHPOINT testR2RestartAfterWritingNewPrivateKey
+
+$ AIRTTY_R2_PHASE=verify:testR2RestartAfterWritingNewPrivateKey AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99708
+AIRTTY-R2 INFO testR2RestartAfterWritingNewPrivateKey committed=R0 revisionItemsBeforeGC=2 afterGC=1
+AIRTTY-R2 PASS testR2RestartAfterWritingNewPrivateKey
+AIRTTY-R2 DONE verify:testR2RestartAfterWritingNewPrivateKey
+
+$ AIRTTY_R2_PHASE=crash:testR2RestartBeforeManifestCommit AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99732
+AIRTTY-R2 CRASHPOINT testR2RestartBeforeManifestCommit
+
+$ AIRTTY_R2_PHASE=verify:testR2RestartBeforeManifestCommit AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99752
+AIRTTY-R2 INFO testR2RestartBeforeManifestCommit committed=R0 revisionItemsBeforeGC=2 afterGC=1
+AIRTTY-R2 PASS testR2RestartBeforeManifestCommit
+AIRTTY-R2 DONE verify:testR2RestartBeforeManifestCommit
+
+$ AIRTTY_R2_PHASE=crash:testR2RestartAfterManifestCommitBeforeGC AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99773
+AIRTTY-R2 CRASHPOINT testR2RestartAfterManifestCommitBeforeGC
+
+$ AIRTTY_R2_PHASE=verify:testR2RestartAfterManifestCommitBeforeGC AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99792
+AIRTTY-R2 INFO testR2RestartAfterManifestCommitBeforeGC committed=R1 revisionItemsBeforeGC=2 afterGC=1
+AIRTTY-R2 PASS testR2RestartAfterManifestCommitBeforeGC
+AIRTTY-R2 DONE verify:testR2RestartAfterManifestCommitBeforeGC
+
+$ AIRTTY_R2_PHASE=crash:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.fieldWritten AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99835
+AIRTTY-R2 CRASHPOINT testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.fieldWritten
+
+$ AIRTTY_R2_PHASE=verify:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.fieldWritten AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99857
+AIRTTY-R2 INFO testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.fieldWritten committed=R0 revisionItemsBeforeGC=2 afterGC=1
+AIRTTY-R2 PASS testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.fieldWritten
+AIRTTY-R2 DONE verify:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.fieldWritten
+
+$ AIRTTY_R2_PHASE=crash:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.materialsVerified AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99876
+AIRTTY-R2 CRASHPOINT testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.materialsVerified
+
+$ AIRTTY_R2_PHASE=verify:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.materialsVerified AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99904
+AIRTTY-R2 INFO testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.materialsVerified committed=R0 revisionItemsBeforeGC=2 afterGC=1
+AIRTTY-R2 PASS testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.materialsVerified
+AIRTTY-R2 DONE verify:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.materialsVerified
+
+$ AIRTTY_R2_PHASE=crash:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeManifestCommit AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99923
+AIRTTY-R2 CRASHPOINT testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeManifestCommit
+
+$ AIRTTY_R2_PHASE=verify:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeManifestCommit AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99943
+AIRTTY-R2 INFO testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeManifestCommit committed=R0 revisionItemsBeforeGC=2 afterGC=1
+AIRTTY-R2 PASS testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeManifestCommit
+AIRTTY-R2 DONE verify:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeManifestCommit
+
+$ AIRTTY_R2_PHASE=crash:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.manifestCommitted AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 99963
+AIRTTY-R2 CRASHPOINT testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.manifestCommitted
+
+$ AIRTTY_R2_PHASE=verify:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.manifestCommitted AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 195
+AIRTTY-R2 INFO testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.manifestCommitted committed=R1 revisionItemsBeforeGC=2 afterGC=1
+AIRTTY-R2 PASS testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.manifestCommitted
+AIRTTY-R2 DONE verify:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.manifestCommitted
+
+$ AIRTTY_R2_PHASE=crash:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeGC AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 226
+AIRTTY-R2 CRASHPOINT testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeGC
+
+$ AIRTTY_R2_PHASE=verify:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeGC AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 247
+AIRTTY-R2 INFO testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeGC committed=R1 revisionItemsBeforeGC=2 afterGC=1
+AIRTTY-R2 PASS testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeGC
+AIRTTY-R2 DONE verify:testR2CrashAtEveryPersistenceBoundaryNeverCrossesEndpoint.beforeGC
+
+$ AIRTTY_R2_PHASE=cleanup AIRTTY_R2_RUN=30c7d07f7a83 xcrun simctl launch --console-pty --terminate-running-process BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 com.airtty.p209r2-transaction-test
+com.airtty.p209r2-transaction-test: 266
+AIRTTY-R2 DONE cleanup
+

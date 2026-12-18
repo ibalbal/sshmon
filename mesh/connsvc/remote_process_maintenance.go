@@ -27,10 +27,9 @@ type openSSHMaintenanceResult struct {
 	exit          *int
 }
 
-func (s *Service) testOpenSSH(ctx context.Context, sid string, plan conn.RoutePlan, interactive bool) (sshcore.ProbeReport, *proto.RouteInfo, error) {
+func (s *Service) testOpenSSH(ctx context.Context, sid string, plan conn.RoutePlan, business *sshBusiness, interactive bool) (sshcore.ProbeReport, *proto.RouteInfo, error) {
 	start := time.Now()
-	result, cause := s.runOpenSSHMaintenance(ctx, sid, plan, interactive, openssh.Command, "uname -srm", "")
-	secrets := targetSecrets(plan.Target)
+	result, cause := s.runOpenSSHMaintenance(ctx, sid, plan, business, interactive, openssh.Command, "uname -srm", "")
 	report := sshcore.ProbeReport{
 		OK: cause == nil, Authenticated: result.authenticated, TotalMs: time.Since(start).Milliseconds(),
 		AvailableAuthMethods: []string{},
@@ -38,7 +37,7 @@ func (s *Service) testOpenSSH(ctx context.Context, sid string, plan conn.RoutePl
 	if cause == nil {
 		report.RemoteSystemSummary = result.stdout
 	} else {
-		api := conn.ToAPIError(cause, "", secrets...)
+		api := conn.ToAPIError(cause, "")
 		report.Error = api.Message
 		report.FailedStage = openSSHFailedProbeStage(api.Stage, result)
 	}
@@ -87,50 +86,55 @@ func openSSHProbeStages(report sshcore.ProbeReport, result openSSHMaintenanceRes
 	return stages
 }
 
-func (s *Service) deployOpenSSH(ctx context.Context, sid string, plan conn.RoutePlan, publicKey string, interactive bool) (conn.DeployKeyResponse, error) {
-	return sshcore.DeployPublicKeyWithCommand(publicKey, func(command, input string) (string, error) {
-		result, err := s.runOpenSSHMaintenance(ctx, sid, plan, interactive, openssh.Command, command, input)
+func (s *Service) deployOpenSSH(ctx context.Context, sid string, plan conn.RoutePlan, business *sshBusiness, publicKey string, interactive bool) (conn.DeployKeyResponse, error) {
+	result, err := sshcore.DeployPublicKeyWithCommand(publicKey, func(command, input string) (string, error) {
+		result, err := s.runOpenSSHMaintenance(ctx, sid, plan, business, interactive, openssh.Command, command, input)
 		return result.stdout, err
 	})
+	return conn.DeployKeyResponse{DeployKeyResult: result}, err
 }
 
-func (s *Service) openSSHForwardIdentity(plan conn.RoutePlan) (string, error) {
+func (s *Service) openSSHForwardDeclarationKey(plan conn.RoutePlan) (string, error) {
 	if err := s.openSSHAvailable(""); err != nil {
 		return "", err
 	}
-	return openssh.ForwardIdentity(plan.Target, plan.OpenSSHJumpAliases()), nil
+	return openssh.ForwardDeclarationKey(plan.Target, plan.OpenSSHJumpAliases())
 }
 
-func (s *Service) openSSHForwardMaster(ctx context.Context, sid string, plan conn.RoutePlan, interactive bool) (*openssh.Master, error) {
-	result, err := s.runOpenSSHMaintenance(ctx, sid, plan, interactive, openssh.MasterOnly, "", "")
+func (s *Service) openSSHForwardMaster(ctx context.Context, sid string, plan conn.RoutePlan, business *sshBusiness, interactive bool) (*openssh.Master, error) {
+	result, err := s.runOpenSSHMaintenance(ctx, sid, plan, business, interactive, openssh.MasterOnly, "", "")
 	return result.master, err
 }
 
-func (s *Service) runOpenSSHMaintenance(ctx context.Context, sid string, plan conn.RoutePlan, interactive bool, mode openssh.Mode, command, input string) (result openSSHMaintenanceResult, cause error) {
+func (s *Service) runOpenSSHMaintenance(ctx context.Context, sid string, plan conn.RoutePlan, business *sshBusiness, interactive bool, mode openssh.Mode, command, input string) (result openSSHMaintenanceResult, cause error) {
+
 	if err := s.openSSHAvailable(""); err != nil {
-		return result, err
+		return result, conn.ToAPIError(err, "")
 	}
 	ctx, entry, finish, err := s.registerMaintenance(ctx, sid, plan, interactive)
 	if err != nil {
-		return result, err
+		return result, conn.ToAPIError(err, "")
 	}
 	defer func() { finish(result.exit, cause) }()
 	connectStart := time.Now()
-	inv, grant, err := s.prepareOpenSSH(ctx, entry, mode, command)
+	inv, grant, err := s.prepareScopedOpenSSH(ctx, entry, business, "", mode, command)
 	if err != nil {
-		return result, err
+		return result, conn.ToAPIError(err, "")
 	}
 	result.master, result.reused = inv.Master, inv.Reused
 	if mode == openssh.MasterOnly && inv.Reused {
+
 		defer inv.Cleanup()
 		return s.finishOpenSSHMaintenance(ctx, entry, grant, result, connectStart, nil, nil)
 	}
-	proc, err := inv.Start(ctx, targetSecrets(entry.target)...)
+	proc, err := inv.Start(ctx, grant.auth.secretsSnapshot)
 	if err != nil {
-		return result, err
+		grant.clearAuthAll()
+		return result, conn.ToAPIError(err, "")
 	}
+	grant.watchAuth(inv.Master, proc.FinishAuthPhase)
 	defer proc.Close()
-	remote := &recordedOpenSSHProcess{Process: proc, service: s, grant: grant}
+	remote := &recordedOpenSSHProcess{Process: proc, service: s, grant: grant, declarationKey: inv.DeclarationKey}
 	return s.finishOpenSSHMaintenance(ctx, entry, grant, result, connectStart, remote, collectOpenSSHMaintenance(remote, input))
 }
 
@@ -146,6 +150,7 @@ func (s *Service) finishOpenSSHMaintenance(ctx context.Context, entry *session, 
 	result.authenticated = authenticated
 	result.connectMs = time.Since(connectStart).Milliseconds()
 	if authenticated {
+
 		s.maintenanceConnected(entry, route)
 	}
 	if proc != nil {
@@ -159,6 +164,10 @@ func (s *Service) finishOpenSSHMaintenance(ctx context.Context, entry *session, 
 		if err == nil {
 			err = output.err
 		}
+	}
+	if err != nil {
+		err = conn.ToAPIError(err, "")
+
 	}
 	if ctx.Err() != nil {
 		return result, ctx.Err()

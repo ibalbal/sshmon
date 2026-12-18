@@ -28,22 +28,26 @@ extension FakeConnectionServiceTests {
         try await eq(proto.test(target, requestContext: .init(source: .background)), probe)
         await assertThrowsConnError(code: .timedOut, stage: .tcp) {
             _ = try await proto.test(
-                target, sessionID: "sess-t", timeoutSeconds: 10, interactive: false,
+                target, timeoutSeconds: 10, interactive: false,
                 requestContext: .init(source: .background)
             )
         }
-        XCTAssertEqual(maint.testCalls, [.init(target: target, sessionID: nil, timeoutSeconds: nil, interactive: true), .init(target: target, sessionID: "sess-t", timeoutSeconds: 10, interactive: false)])
+        XCTAssertEqual(maint.testCalls.count, 2)
+        XCTAssertEqual(maint.testCalls, [.init(target: declared(target, like: maint.testCalls[0].target), sessionID: nil, timeoutSeconds: nil, interactive: true),
+            .init(target: declared(target, like: maint.testCalls[1].target), sessionID: nil, timeoutSeconds: 10, interactive: false)])
         try await eq(proto.generateKey(comment: "dev@example"), keyPair)
         await assertThrowsConnError(code: .policyDenied) { _ = try await proto.generateKey(comment: "ops@example", savePath: "/tmp/id_ed25519", overwrite: true) }
         XCTAssertEqual(maint.keygenCalls, [.init(comment: "dev@example", savePath: nil, overwrite: false), .init(comment: "ops@example", savePath: "/tmp/id_ed25519", overwrite: true)])
         try await eq(proto.deployKey(target, publicKey: pubKey, requestContext: .init(source: .background)), deploy)
         await assertThrowsConnError(code: .authFailed, stage: .auth) {
             _ = try await proto.deployKey(
-                target, publicKey: pubKey, sessionID: "sess-d", interactive: false,
+                target, publicKey: pubKey, interactive: false,
                 requestContext: .init(source: .background)
             )
         }
-        XCTAssertEqual(maint.deployKeyCalls, [.init(target: target, publicKey: pubKey, sessionID: nil, interactive: true), .init(target: target, publicKey: pubKey, sessionID: "sess-d", interactive: false)])
+        XCTAssertEqual(maint.deployKeyCalls.count, 2)
+        XCTAssertEqual(maint.deployKeyCalls, [.init(target: declared(target, like: maint.deployKeyCalls[0].target), publicKey: pubKey, sessionID: nil, interactive: true),
+            .init(target: declared(target, like: maint.deployKeyCalls[1].target), publicKey: pubKey, sessionID: nil, interactive: false)])
         try await eq(proto.cwd(sessionID: "sess-1"), cwd)
         await assertThrowsConnError(code: .sessionNotFound) { _ = try await proto.cwd(sessionID: "sess-2") }
         XCTAssertEqual(maint.cwdSessionIDs, ["sess-1", "sess-2"])
@@ -152,6 +156,6 @@ extension FakeConnectionServiceTests {
         XCTAssertTrue(service.recordedReconnectSessionIDs.isEmpty && service.recordedEvictServerIDs.isEmpty && service.recordedEnvironmentEvents.isEmpty)
         XCTAssertTrue(service.ptyHandles.isEmpty && service.execHandles.isEmpty && service.sftpHandles.isEmpty && service.monitorHandles.isEmpty)
         _ = try await service.openSFTP(target, requestContext: .init(source: .background))
-        XCTAssertEqual(service.openedSFTPTargets, [target])
+        XCTAssertEqual(service.openedSFTPTargets, [declared(target, like: try XCTUnwrap(service.openedSFTPTargets.first))])
     }
 }

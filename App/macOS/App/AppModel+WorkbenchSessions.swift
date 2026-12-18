@@ -32,7 +32,8 @@ extension AppModel {
             request: request,
             isDemo: false,
             isDark: resolvedWorkbenchIsDark,
-            defaults: defaults
+            defaults: defaults,
+            appearanceStore: terminalAppearanceStore
         )
         let sessionID = session.id
         session.onStateChanged = { [weak self, weak session] in

@@ -56,6 +56,26 @@ final class TerminalSessionProbes: @unchecked Sendable {
         self.minProbeInterval = intervals.min().map { max($0, Self.minimumProbeInterval) }
     }
 
+    /// Restores parser-side title and working directory metadata into both observable state
+    /// and the corresponding plugins without dispatching signals or side effects.
+    func applyRestoredMetadata(
+        title: String,
+        workingDirectory: String?,
+        into state: inout TerminalSessionState
+    ) {
+        state.title = title
+        state.workingDirectory = workingDirectory
+        for index in plugins.indices {
+            if var resolver = plugins[index] as? TitleResolver {
+                resolver.restore(title: title, directory: workingDirectory)
+                plugins[index] = resolver
+            } else if var tracker = plugins[index] as? DirectoryTracker {
+                tracker.restore(directory: workingDirectory)
+                plugins[index] = tracker
+            }
+        }
+    }
+
     /// On the parser queue before the first live byte, snapshot the hint plugins' own
     /// matches. No synthetic probe tick is dispatched and no activity deadline advances.
     func captureHintBaseline(into state: inout TerminalSessionState) {

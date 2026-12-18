@@ -1,0 +1,53 @@
+# R1-W checkpoint 1 full verification 2026-12-15T09:09:10Z go version go1.25.14 darwin/arm64
+$ go test -race ./sshcore/... ./conn/... ./connsvc/... ./mobile/... -count=1
+ok  	sshmon/mesh/sshcore	15.302s
+ok  	sshmon/mesh/conn	5.755s
+ok  	sshmon/mesh/conn/bypass	13.149s
+ok  	sshmon/mesh/conn/sockopt	4.637s
+ok  	sshmon/mesh/connsvc	32.212s
+ok  	sshmon/mesh/connsvc/openssh	3.222s
+ok  	sshmon/mesh/mobile	9.437s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+$ go test -race ./netd -count=1
+ok  	sshmon/mesh/netd	53.811s
+$ go vet ./...
+vet: ok
+$ go test ./... -count=1
+ok  	sshmon/mesh	12.021s
+ok  	sshmon/mesh/agent	21.433s
+ok  	sshmon/mesh/agent/adapters	0.567s
+ok  	sshmon/mesh/agent/adapters/agy	5.030s
+ok  	sshmon/mesh/agent/adapters/claude	2.188s
+ok  	sshmon/mesh/agent/adapters/codex	7.085s
+ok  	sshmon/mesh/agent/adapters/gemini	5.030s
+ok  	sshmon/mesh/agent/adapters/opencode	8.056s
+ok  	sshmon/mesh/agent/transport	6.826s
+ok  	sshmon/mesh/aiops	5.399s
+ok  	sshmon/mesh/autopilot	6.026s
+ok  	sshmon/mesh/cmd/airtty	8.004s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	8.288s
+ok  	sshmon/mesh/conn	18.701s
+ok  	sshmon/mesh/conn/bypass	7.329s
+ok  	sshmon/mesh/conn/sockopt	7.417s
+ok  	sshmon/mesh/connectors	7.549s
+ok  	sshmon/mesh/connsvc	38.990s
+ok  	sshmon/mesh/connsvc/openssh	9.590s
+ok  	sshmon/mesh/diff	11.474s
+ok  	sshmon/mesh/dispatch	10.664s
+ok  	sshmon/mesh/frame	10.538s
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	9.991s
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	9.724s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	54.518s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	5.651s
+ok  	sshmon/mesh/proto	6.068s
+ok  	sshmon/mesh/ptyhost	6.211s
+ok  	sshmon/mesh/sandbox	5.248s
+ok  	sshmon/mesh/server	10.108s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	11.156s
+ok  	sshmon/mesh/worktree	7.051s
+$ ./scripts/check-go-file-size.sh
+PASS: Go file size limits (381 non-test files scanned, 69 legacy exceptions).

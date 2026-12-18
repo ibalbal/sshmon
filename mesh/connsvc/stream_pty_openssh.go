@@ -2,6 +2,7 @@ package connsvc
 
 import (
 	"context"
+	"os"
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/connsvc/openssh"
@@ -10,10 +11,10 @@ import (
 )
 
 type openSSHPTY struct {
+	token   string
 	service *Service
 	grant   *helperGrant
-	stderr  openssh.StderrBuffer
-	token   string // Redact the helper credential from process diagnostics.
+	stderr  *openssh.StderrPipeConsumer
 }
 
 func (p *openSSHPTY) matches(entry *session) bool {
@@ -30,12 +31,12 @@ func (p *openSSHPTY) route(ctx context.Context, done <-chan struct{}) (proto.Rou
 }
 
 func (p *openSSHPTY) exitError(code int) error {
-	secrets := append(targetSecrets(p.grant.target), p.token)
-	err := openssh.ClassifyExit(code, p.stderr.String(), secrets...)
+	p.stderr.FinishOnExit()
+	err := openssh.ClassifyExit(code, p.stderr.Diagnostics())
 	return p.service.openSSHExitError(p.grant, code, err)
 }
 
-func sameHostedTarget(a, b conn.Target) bool {
+func sameHostedTarget(a, b conn.ConnectionTarget) bool {
 	ah, ap, as := conn.TrustName(a)
 	bh, bp, bs := conn.TrustName(b)
 	return a.ServerID == b.ServerID && a.Host == b.Host && a.Port == b.Port && a.Username == b.Username &&
@@ -45,29 +46,68 @@ func sameHostedTarget(a, b conn.Target) bool {
 
 func (st *activeStream) startHostedOpenSSH(host *ptyhost.Host, caller ptyhost.Caller, opts ptyhost.CreateOptions) (*ptyhost.Session, error) {
 	s, entry := st.service, st.ticket.session
-	inv, grant, err := s.prepareOpenSSH(st.ctx, entry, openssh.PTY, "")
+	inv, grant, err := s.prepareOpenSSH(st.ctx, entry, "", openssh.PTY, "")
 	if err != nil {
 		return nil, err
 	}
-	metadata := &openSSHPTY{service: s, grant: grant, token: inv.Env["AIRTTY_HELPER_TOKEN"]}
-	opts.AttachmentMetadata = metadata
-	opts.Spec.Command, opts.Spec.Args = inv.Executable, inv.Args
-	opts.Spec.ProcessEnv, opts.Spec.Stderr = inv.Environment(opts.Spec.Term), &metadata.stderr
-	opts.Spec.TerminateProcessOnly = true
-	pty, err := createHostedPTY(host, caller, opts)
+	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
 		inv.Cleanup()
+		return nil, err
+	}
+	token := inv.Env["AIRTTY_HELPER_TOKEN"]
+	consumer := inv.StderrConsumer(stderrR, grant.auth.secretsSnapshot)
+	metadata := &openSSHPTY{service: s, grant: grant, stderr: consumer, token: token}
+	grant.watchAuth(inv.Master, metadata.stderr.FinishAuthPhase)
+	opts.AttachmentMetadata = metadata
+	opts.Spec.Command, opts.Spec.Args = inv.Executable, inv.Args
+	opts.Spec.ProcessEnv, opts.Spec.Stderr = inv.Environment(opts.Spec.Term), stderrW
+	opts.Spec.TerminateProcessOnly = true
+	// Transfer ownership before starting the external process. Detaching
+	// cancels the prompt binding, while the PTY keeps the business alive.
+	s.mu.Lock()
+	b := entry.business
+	if s.sessions[entry.id] != entry || grant.ctx.Err() != nil {
+		s.mu.Unlock()
+		_ = stderrW.Close()
+		consumer.FinishOnExit()
+		inv.Cleanup()
+		return nil, context.Canceled
+	}
+	entry.business = nil
+	s.mu.Unlock()
+	var pty *ptyhost.Session
+	if err = b.owner.Enter(); err == nil {
+		pty, err = createHostedPTY(host, caller, opts)
+		if err != nil {
+			b.owner.Exit()
+		}
+	}
+	_ = stderrW.Close()
+	if err != nil {
+		metadata.stderr.FinishOnExit()
+		inv.Cleanup()
+		b.Close()
 		return nil, err
 	}
 
 	s.mu.Lock()
 	grant.processDone = pty.Done()
 	s.mu.Unlock()
-	stop := context.AfterFunc(s.ctx, func() { host.TerminateIfMatch(pty.ID(), pty) })
+	terminate := func() { host.TerminateIfMatch(pty.ID(), pty) }
+	stop := context.AfterFunc(s.ctx, terminate)
+	_, err = b.owner.Track(ticketCancellation(terminate))
+	b.owner.Exit()
 	go func() {
 		defer stop()
 		<-pty.Done()
+		// Unified S4/R4 order: drain & sanitize auth-phase stderr BEFORE revoking grant/secrets!
+		metadata.stderr.FinishOnExit()
 		inv.Cleanup()
+		b.Close()
 	}()
+	if err != nil {
+		return nil, err
+	}
 	return pty, nil
 }

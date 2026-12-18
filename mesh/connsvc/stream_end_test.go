@@ -28,7 +28,7 @@ func TestExecCommandInterruptionsCarryExitCodeAndError(t *testing.T) {
 				Exec: &conn.ExecTicketOptions{Command: tc.command, TimeoutSeconds: tc.timeout},
 			})
 			wire := openTestStream(t, s, conn.StreamKindExec, issued.Ticket)
-			readHostedFrame(t, wire, conn.ExecFrameRoute)
+			readExecPreamble(t, wire)
 			exit := readExecTermination(t, wire)
 			if exit.ExitCode == nil || *exit.ExitCode != tc.exit ||
 				exit.Error == nil || exit.Error.Code != tc.code || exit.Error.Message == "" {
@@ -64,7 +64,8 @@ func TestMonitorCollectorExitEndsWithError(t *testing.T) {
 	})
 	wire := openTestStream(t, s, conn.StreamKindMonitor, issued.Ticket)
 	lines := bufio.NewReader(wire)
-	route := decodeHTTPContract[conn.MonitorRouteMessage](t, readMonitorTestLine(t, lines))
+	routeRaw := readMonitorPreamble(t, lines)
+	route := decodeHTTPContract[conn.MonitorRouteMessage](t, routeRaw)
 	if route.Kind != conn.MonitorKindRoute {
 		t.Fatalf("first line = %+v, want route", route)
 	}
@@ -88,7 +89,7 @@ func TestPeerMonitorOpenDenialIsTerminal(t *testing.T) {
 		},
 	})
 	issued := requestAuxiliaryTicket(t, s, conn.TicketRequest{
-		Kind: conn.StreamKindMonitor, Target: conn.Target{PeerNodeID: peerID, PeerService: proto.PeerServicePeer},
+		Kind: conn.StreamKindMonitor, Target: conn.ConnectionTarget{PeerNodeID: peerID, PeerService: proto.PeerServicePeer},
 	})
 	wire := openTestStream(t, s, conn.StreamKindMonitor, issued.Ticket)
 	assertMonitorFailureAndEOF(t, bufio.NewReader(wire), conn.ErrCodePolicyDenied, proto.DenyExpired)
@@ -102,7 +103,7 @@ func TestMonitorCollectorCannotEmitTerminalError(t *testing.T) {
 	})
 	wire := openTestStream(t, s, conn.StreamKindMonitor, issued.Ticket)
 	lines := bufio.NewReader(wire)
-	_ = decodeHTTPContract[conn.MonitorRouteMessage](t, readMonitorTestLine(t, lines))
+	readMonitorPreamble(t, lines)
 	assertMonitorFailureAndEOF(t, lines, conn.ErrCodeInternal, "")
 }
 

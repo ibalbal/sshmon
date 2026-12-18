@@ -1,0 +1,73 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 11]
+[2 / 11] SSHMonCoreTests-product
+[5 / 14] SSHMonCoreTests-product
+[11 / 13] SSHMonCoreTests-product
+[13 / 13] SSHMonCoreTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-fence-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (3.05秒)
+Test Suite 'Selected tests' started at 2026-12-18 09:34:01.389.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 09:34:01.390.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 09:34:01.390.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:34:01.390.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:34:01.457.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 09:34:01.458.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 09:34:01.458.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:34:01.458.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:34:01.531.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 09:34:01.532.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 09:34:01.532.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:34:01.532.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:34:01.600.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 09:34:01.601.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 09:34:01.601.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:34:01.601.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:34:01.654.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 09:34:01.655.
+Test Suite 'TerminalCheckpointFenceFixTests' started at 2026-12-18 09:34:01.655.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testCorruptCleanupReopensAfterPermissionRestored]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointFenceFixTests.swift:139: error: -[SSHMonCoreTests.TerminalCheckpointFenceFixTests testCorruptCleanupReopensAfterPermissionRestored] : XCTUnwrap failed: expected non-nil value of type "AirTTYCheckpointRead"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testCorruptCleanupReopensAfterPermissionRestored]' failed (0.753 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testDisplayedFirstSaveAndMigrationResistEviction]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointFenceFixTests.swift:59: error: -[SSHMonCoreTests.TerminalCheckpointFenceFixTests testDisplayedFirstSaveAndMigrationResistEviction] : failed - evicted visible A
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointFenceFixTests.swift:62: error: -[SSHMonCoreTests.TerminalCheckpointFenceFixTests testDisplayedFirstSaveAndMigrationResistEviction] : XCTAssertNotNil failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointFenceFixTests.swift:56: error: -[SSHMonCoreTests.TerminalCheckpointFenceFixTests testDisplayedFirstSaveAndMigrationResistEviction] : XCTUnwrap failed: expected non-nil value of type "TerminalCheckpoint"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testDisplayedFirstSaveAndMigrationResistEviction]' failed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testInFlightCommitKeepsPeriodicDeadline]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointFenceFixTests.swift:95: error: -[SSHMonCoreTests.TerminalCheckpointFenceFixTests testInFlightCommitKeepsPeriodicDeadline] : XCTAssertEqual failed: ("Optional(Swift.ContinuousClock.Instant(_value: 1173476.824864 seconds))") is not equal to ("Optional(Swift.ContinuousClock.Instant(_value: 1173475.824864 seconds))")
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testInFlightCommitKeepsPeriodicDeadline]' failed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testOldContextAfterReloginCannotForget]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointFenceFixTests.swift:28: error: -[SSHMonCoreTests.TerminalCheckpointFenceFixTests testOldContextAfterReloginCannotForget] : XCTAssertNil failed: "AirTTYCheckpointAccess(login: SSHMonCore.CheckpointLogin(issuer: 08F82B4F-5235-4D0D-B4D5-30120111CB5F, account: "a", epoch: 4), context: SSHMonCore.TerminalCheckpointContext(accountID: "a", hostNodeID: "n", policy: SSHMonCore.TerminalCheckpointContext.Policy.persist))"
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointFenceFixTests.swift:30: error: -[SSHMonCoreTests.TerminalCheckpointFenceFixTests testOldContextAfterReloginCannotForget] : XCTAssertEqual failed: ("forgotten") is not equal to ("removalFailed(hostExitConfirmed: false)")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointFenceFixTests.swift:32: error: -[SSHMonCoreTests.TerminalCheckpointFenceFixTests testOldContextAfterReloginCannotForget] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.TerminalCheckpoint(sessionID: 35A69C2B-7985-4FF8-B50E-0DAC3DF4A9DB, ptySessionID: Optional("pty"), streamOffset: 0, shellGeneration: Optional(1), accountID: "a", hostNodeID: "n", cols: 80, rows: 24, state: 1 bytes, title: "", workingDirectory: nil, savedAt: 2026-12-18 01:34:02 +0000, resetParserOnRestore: false))")
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testOldContextAfterReloginCannotForget]' failed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testSensitiveOwnerForgetsWithoutWriting]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointFenceFixTests.swift:122: error: -[SSHMonCoreTests.TerminalCheckpointFenceFixTests testSensitiveOwnerForgetsWithoutWriting] : XCTAssertNil failed: "TerminalCheckpoint(sessionID: 919B0B64-04F5-4A63-B97E-D32EC444A951, ptySessionID: Optional("pty"), streamOffset: 0, shellGeneration: Optional(1), accountID: "a", hostNodeID: "n", cols: 80, rows: 24, state: 3214 bytes, title: "", workingDirectory: nil, savedAt: 2026-12-18 01:34:02 +0000, resetParserOnRestore: false)"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointFenceFixTests testSensitiveOwnerForgetsWithoutWriting]' failed (0.010 seconds).
+Test Suite 'TerminalCheckpointFenceFixTests' failed at 2026-12-18 09:34:02.456.
+	 Executed 5 tests, with 9 failures (0 unexpected) in 0.800 (0.801) seconds
+Test Suite 'TerminalSessionAddendumTests' started at 2026-12-18 09:34:02.456.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift:419: error: -[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift:420: error: -[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift:421: error: -[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes] : XCTAssertEqual failed: ("2") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift:428: error: -[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift:429: error: -[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes] : XCTAssertFalse failed
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes]' failed (0.005 seconds).
+Test Suite 'TerminalSessionAddendumTests' failed at 2026-12-18 09:34:02.461.
+	 Executed 1 test, with 5 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 09:34:02.461.
+	 Executed 6 tests, with 14 failures (0 unexpected) in 0.806 (0.807) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 09:34:02.462.
+	 Executed 6 tests, with 14 failures (0 unexpected) in 0.806 (0.808) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

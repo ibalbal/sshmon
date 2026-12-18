@@ -34,17 +34,17 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
             socketPath: fixture.socketPath,
             stateDirectory: fixture.stateDirectory.path
         ))
-        let target = AirTTYTarget(
+        let target = AirTTYConnectionTarget(
             serverID: "swift-netd-integration",
             host: "127.0.0.1",
             port: endpoint.port,
             username: "fixture",
             authMethod: "password",
-            password: "loopback-fixture-password",
             identityAgent: "none",
             timeoutSeconds: netdTestOperationSeconds,
             bypassOverride: .off
         )
+        let targetCredentials = AirTTYEndpointCredentials(password: "loopback-fixture-password")
 
         trace("trust.accept started")
         try await withAirTTYTestDeadline("netd trust accept", timeout: airTTYRealProcessTestHangLimit) {
@@ -65,6 +65,7 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
             try await client.openPTY(
                 target, size: TerminalSize(cols: 100, rows: 30), term: "xterm",
                 name: "loopback", labels: ["airtty.workspaceId": "swift-fixture"], interactive: false,
+                credentialSource: fixedSource(targetCredentials, target: target),
                 requestContext: .init(source: .background)
             )
         }
@@ -130,6 +131,7 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
         let exec = try await withAirTTYTestDeadline("netd openExec handshake", timeout: airTTYRealProcessTestHangLimit) {
             try await client.openExec(
                 target, command: "echo \(marker)", timeoutSeconds: netdTestOperationSeconds, interactive: false,
+                credentialSource: fixedSource(targetCredentials, target: target),
                 requestContext: .init(source: .background)
             )
         }
@@ -149,22 +151,23 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
         XCTAssertEqual(exitCode, 0)
         await exec.close()
 
-        let invalidCredentials = AirTTYTarget(
+        let invalidCredentialsTarget = AirTTYConnectionTarget(
             serverID: "swift-netd-integration-bad-auth",
             host: target.host,
             port: target.port,
             username: "unauthorized",
             authMethod: "password",
-            password: "wrong-fixture-password",
             identityAgent: "none",
             timeoutSeconds: netdTestOperationSeconds,
             bypassOverride: .off
         )
+        let wrongCredentials = AirTTYEndpointCredentials(password: "wrong-fixture-password")
         do {
             trace("invalid credentials openPTY started")
             _ = try await withAirTTYTestDeadline("netd PTY authentication rejection", timeout: airTTYRealProcessTestHangLimit) {
                 try await client.openPTY(
-                    invalidCredentials, size: connectionTestSize, term: "xterm", interactive: false,
+                    invalidCredentialsTarget, size: connectionTestSize, term: "xterm", interactive: false,
+                    credentialSource: fixedSource(wrongCredentials, target: invalidCredentialsTarget),
                     requestContext: .init(source: .background)
                 )
             }
@@ -221,6 +224,10 @@ private final class NetdIntegrationFixture {
         let ready = scratch.appendingPathComponent("ssh.json")
         try await launchReady(ssh, arguments: [ready.path], log: "ssh", readyPath: ready.path)
         let endpoint = try JSONDecoder().decode(Endpoint.self, from: Data(contentsOf: ready))
+        // Provider registration needs a nonempty account scope, even with a local fixture.
+        let session = stateDirectory.appendingPathComponent("session.json")
+        try Data(#"{"loggedIn":false,"user":{"id":"swift-loopback"}}"#.utf8).write(to: session)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: session.path)
         trace("loopback SSH fixture ready; starting netd")
 
         try await launchReady(

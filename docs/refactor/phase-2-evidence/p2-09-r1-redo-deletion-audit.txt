@@ -1,0 +1,25 @@
+# P2-09-R1 重做 · 删除审计（2026-12-15 06:55 +0800）
+# 工作区：/Users/y/data/ios/sshmon-wt/p2-09（分支 refactor/p2-09，未提交）
+# 命令：git grep --untracked -n -E '<PAT>' -- mesh
+# PAT=ConnectionFingerprint|ConnectionHopFingerprints|connectionFingerprintParts|followSessionRecovery|canFollowRecovery|canFollowInitialPrompt|coalescePrompted|recoverySessionID|resolvedFP|actualFP|hopIdentityChanged|PoolOnly|HopFingerprints|authAttemptState|adoptLiveSession|liveConnectedSessionIdentityLocked|hopCredsMatchAdopted|sameTargetAuthIdentity|sameHopAuthIdentity|validateTargetStructureOnly|issueTicketWithAdopted|adoptedPoolOnly|sshReconnectIdentity|maintenanceWithAdoption|HasActiveFingerprint|activeClientWithFingerprint|UsedPasswordFallback|AllowPasswordFallback|usedPasswordFallback|collectAgentSigners\(\)|RequiredExternalCertRefs|OnPoolHit|acquireInternal|jumpStandalone|adoptedSessionIdentity|applyToReconnectRequest|pool\.Acquire\(|func \(p \*Pool\) Acquire
+
+## 结果（空 = 已删除且无残留，含未跟踪新文件）
+exit=1 (1 = 无匹配)
+
+## 删除的文件（git status）
+ D mesh/sshcore/pool_fingerprint.go
+ D mesh/sshcore/pool_fingerprint_test.go
+
+## 被删除符号清单
+sshcore: ConnectionFingerprint, ConnectionHopFingerprints, connectionFingerprintParts（pool_fingerprint.go 整文件删除）
+sshcore: Pool.Acquire, acquireInternal, followSessionRecovery/canFollowRecovery/canFollowInitialPrompt/coalescePrompted, recoverySessionID, resolvedFP/actualFP 换键, hopIdentityChanged, jumpStandalone
+sshcore: DialOptions.ConnectionFingerprint / HopFingerprints / PoolOnly / OnPoolHit
+sshcore: PooledClient.Fingerprint / HopFingerprints / UsedPasswordFallback, Pool.HasActiveFingerprint, activeClientWithFingerprint
+sshcore: authAttemptState（由 authAttempt + endpointAuth 取代）, AllowPasswordFallback / canFallbackToPassword / usedPasswordFallback
+sshcore: collectAgentSigners()（无 ctx、无包装的 agent 签名路径；agent_unix.go / agent_other.go）
+sshcore: RequiredExternalCertRefs（ConnectionRequest / JumpConfig / authSpec / forwardReconnectSpec）、collectRequiredExternalCertRefs —— 由 externalKeys[].certificateFingerprint 声明规则取代
+connsvc: session_adopt.go 整文件（adoptLiveSessionByID / adoptLiveSessionByServerID / liveConnectedSessionIdentityLocked / hopCredsMatchAdopted / sameTargetAuthIdentity / sameHopAuthIdentity / validateTargetStructureOnly / adoptedSessionIdentity）
+connsvc: issueTicketWithAdopted, maintenanceWithAdoption, session.fingerprint / sshIdentity / adoptedPoolOnly, sshCorePTY.fingerprint / sshIdentity / snapshotIdentity
+connsvc: sshReconnectIdentity（recordCredentials / recordClient / clone / applyToReconnectRequest）、sortedNonEmptyMapKeys
+tests: sshcore/pool_fingerprint_test.go 整文件；TestP209C1R6ExplicitWaiterDoesNotAdoptPromptedPasswordB（由 TestP209R1WaiterAKeepsIdentityWhenRecoveryReceivesB 取代）
+注：mesh/connsvc/session_adopt.go 是起点中未跟踪（未提交）的文件，已从磁盘删除，故不出现在 git status 的 D 列；ls 确认不存在。

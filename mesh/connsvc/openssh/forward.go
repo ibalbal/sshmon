@@ -20,12 +20,29 @@ type forwardSpec struct {
 // The same control path can be reused by a later master, which does not own it.
 type Forward struct {
 	master  *Master
+	unlink  func()
 	spec    forwardSpec
 	ruleID  string
 	address string
 }
 
-func (m *Master) StartForward(ctx context.Context, rule sshcore.PortForwardRule) (*Forward, error) {
+func (m *Master) StartForward(ctx context.Context, owner *sshcore.BusinessOwner, rule sshcore.PortForwardRule) (*Forward, error) {
+	if err := owner.Enter(); err != nil {
+		return nil, err
+	}
+	defer owner.Exit()
+	f, err := m.startForward(ctx, rule)
+	if err != nil {
+		return nil, err
+	}
+	unlink, err := owner.Track(f)
+	if err != nil {
+		return nil, err
+	}
+	f.unlink = unlink
+	return f, nil
+}
+func (m *Master) startForward(ctx context.Context, rule sshcore.PortForwardRule) (*Forward, error) {
 	m.forwardMu.Lock()
 	defer m.forwardMu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -70,6 +87,7 @@ func (f *Forward) Status() sshcore.PortForwardStatus {
 	return status
 }
 
+func (f *Forward) Close() error { return f.Stop(context.Background()) }
 func (f *Forward) Stop(ctx context.Context) error {
 	m := f.master
 	m.forwardMu.Lock()
@@ -86,16 +104,18 @@ func (f *Forward) Stop(ctx context.Context) error {
 		}
 	}
 	delete(m.forwards, f.spec)
+	if f.unlink != nil {
+		f.unlink()
+	}
 	return nil
 }
 
 func (m *Master) forwardControl(action string, spec forwardSpec) (string, error) {
-	// Let the local mux transaction finish once sent. Killing the command
-	// between installing a listener and reading its acknowledgement would
-	// lose track of a live listener after request cancellation.
+	// Only scope invalidation tears down the master. Cancelling a single
+	// caller could otherwise orphan a listener between install and ack.
 	args := controlArguments(m.path, action)
 	args = append(args, spec.option, spec.argument, "--", "localhost")
-	cmd := exec.Command(m.manager.executable, args...)
+	cmd := exec.CommandContext(m.scope, m.manager.executable, args...)
 	cmd.Env = controlEnvironment()
 	output, err := cmd.Output()
 	if err != nil {

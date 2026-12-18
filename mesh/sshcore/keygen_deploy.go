@@ -234,7 +234,7 @@ func (key PublicKeyDeployment) deployWithCommand(run func(command, input string)
 	}, nil
 }
 
-func runDeploySSHCommand(ctx context.Context, client *ssh.Client, command, input string) (string, error) {
+func runDeploySSHCommand(ctx context.Context, client SSHChannels, command, input string) (string, error) {
 	sess, err := client.NewSession()
 	if err != nil {
 		return "", err

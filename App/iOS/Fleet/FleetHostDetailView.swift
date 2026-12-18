@@ -31,8 +31,12 @@ struct MobileHostDetailView: View {
     @State private var liveMetrics: LinuxMetricsSnapshot?
     @State private var liveStreamTask: Task<Void, Never>?
     @State private var showingConfigureSSH = false
-    @State private var showingSFTPSheet = false
-    @State private var showingPortForwardSheet = false
+    private struct SheetAction: Identifiable {
+        let id = UUID()
+        let target: FleetStore.ConnectionTarget
+    }
+    @State private var sftpAction: SheetAction?
+    @State private var forwardAction: SheetAction?
     @State private var showingDeleteConfirm = false
     @State private var sharingText: ShareTextItem?
     @State private var isManualRefreshing = false
@@ -46,12 +50,16 @@ struct MobileHostDetailView: View {
         fleetStore.localServers.first(where: { $0.id == hostID })
     }
 
-    private var metricsTarget: FleetStore.ConnectionTarget? {
-        fleetStore.resolveConnectionTarget(for: hostID, daemonStatus: authStore.daemonStatus, purpose: .metrics)
+    private var metricsTarget: FleetConfigurationStore.Endpoint? {
+        fleetStore.configuration.endpoint(for: hostID, daemonStatus: authStore.daemonStatus, purpose: .metrics)
     }
 
-    private var terminalTarget: FleetStore.ConnectionTarget? {
-        fleetStore.resolveConnectionTarget(for: hostID, daemonStatus: authStore.daemonStatus, purpose: .terminal)
+    private var terminalTarget: FleetConfigurationStore.Endpoint? {
+        fleetStore.configuration.endpoint(for: hostID, daemonStatus: authStore.daemonStatus, purpose: .terminal)
+    }
+
+    private func terminalAction() -> SheetAction? {
+        fleetStore.resolveConnectionTarget(for: hostID, daemonStatus: authStore.daemonStatus).map { SheetAction(target: $0) }
     }
 
     private var health: HostHealth {
@@ -162,8 +170,8 @@ struct MobileHostDetailView: View {
                 canConnect: terminalTarget != nil,
                 isManualRefreshing: isManualRefreshing,
                 onOpenTerminal: { _ = model.openTerminalForHost(hostID) },
-                onOpenSFTP: { showingSFTPSheet = true },
-                onOpenPortForwards: { showingPortForwardSheet = true },
+                onOpenSFTP: { sftpAction = terminalAction() },
+                onOpenPortForwards: { forwardAction = terminalAction() },
                 onConfigureSSH: { showingConfigureSSH = true },
                 onRefresh: { Task { await refreshHostNow() } }
             )
@@ -203,29 +211,31 @@ struct MobileHostDetailView: View {
         .sheet(isPresented: $showingConfigureSSH) {
             ServerEditorSheet(existing: localServer, prefillID: hostID, prefillName: host.name)
         }
-        .sheet(isPresented: $showingSFTPSheet) {
-            if let target = terminalTarget {
-                MobileSFTPBrowserSheet(
-                    title: host.name,
-                    target: target.connectionTarget
-                )
-            }
+        .sheet(item: $sftpAction) { action in
+            MobileSFTPBrowserSheet(
+                title: action.target.title,
+                target: action.target.connectionTarget,
+                credentialSource: action.target.credentialSource
+            )
         }
-        .sheet(isPresented: $showingPortForwardSheet) {
-            if let target = terminalTarget {
-                MobilePortForwardSheet(
-                    title: host.name,
-                    target: target.connectionTarget
-                )
-            }
+        .sheet(item: $forwardAction) { action in
+            MobilePortForwardSheet(
+                title: action.target.title,
+                target: action.target.connectionTarget,
+                credentialSource: action.target.credentialSource
+            )
         }
         .sheet(item: $sharingText) { item in
             ActivityShareSheet(items: [item.text]).presentationDetents([.medium, .large])
         }
         .confirmationDialog("确认删除此主机？", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
             Button("删除主机与凭据", role: .destructive) {
-                model.deleteServer(id: hostID)
-                dismiss()
+                do {
+                    try model.deleteServer(id: hostID)
+                    dismiss()
+                } catch {
+                    fleetStore.setPollError(error.localizedDescription)
+                }
             }
             Button("取消", role: .cancel) {}
         }
@@ -236,10 +246,10 @@ struct MobileHostDetailView: View {
     private var moreActionsMenu: some View {
         Menu {
             if terminalTarget != nil {
-                Button { showingSFTPSheet = true } label: {
+                Button { sftpAction = terminalAction() } label: {
                     Label("SFTP 文件浏览与传输", systemImage: "folder")
                 }
-                Button { showingPortForwardSheet = true } label: {
+                Button { forwardAction = terminalAction() } label: {
                     Label("端口转发与本地 Web 预览", systemImage: "globe")
                 }
                 Divider()
@@ -309,7 +319,8 @@ struct MobileHostDetailView: View {
     }
 
     private func startLiveStream() {
-        guard liveStreamTask == nil, let target = metricsTarget else { return }
+        guard liveStreamTask == nil else { return }
+        guard let target = fleetStore.resolveConnectionTarget(for: hostID, daemonStatus: authStore.daemonStatus, purpose: .metrics) else { return }
         isLiveStreaming = true
         liveStreamError = nil
         liveStreamDenial = nil
@@ -335,11 +346,14 @@ struct MobileHostDetailView: View {
                 try await runner.run(
                     target: target.connectionTarget,
                     interactive: true,
+                    credentialSource: target.credentialSource,
                     requestContext: context,
-                    onOpen: { opened in
+                    onOpen: {
                         await MainActor.run {
                             guard !Task.isCancelled else { return }
-                            fleetStore.activeStreams[monitorID] = .init(hostID: hostID, peerID: opened.destinationPeerID)
+                            fleetStore.activeStreams[monitorID] = .init(
+                                hostID: hostID, peerID: target.connectionTarget.destinationPeerID
+                            )
                             liveStreamStatus = "已连接，正在等待采样…"
                         }
                     },

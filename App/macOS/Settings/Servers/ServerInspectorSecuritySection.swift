@@ -129,6 +129,7 @@ struct ServerHostKeyChangedBannerCard: View {
 }
 
 struct ServerPeerSelfInspectorCard: View {
+    @Environment(\.serverEditorBinding) private var editor
     var model: AppModel
     let peerID: String
     @Binding var draft: ServerDefinition
@@ -168,7 +169,7 @@ struct ServerPeerSelfInspectorCard: View {
                 AirTTYPublicKeyDeployButton(
                     publicKey: model.identity(for: draft.identityID)?.publicKey,
                     isDeploying: $isDeployingKey,
-                    onDeploy: { try await model.deploySSHPublicKey(draft: draft, publicKey: $0) },
+                    onDeploy: { try await model.deploySSHPublicKey(draft: draft, publicKey: $0, editor: editor) },
                     onFeedback: { deploymentFeedback = ($0, $1) }
                 )
                 .disabled(engineInspection.options?.auto.engine != .sshcore

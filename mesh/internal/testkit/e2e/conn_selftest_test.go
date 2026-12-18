@@ -25,6 +25,7 @@ import (
 	"sshmon/mesh/conn/bypass"
 	"sshmon/mesh/connsvc"
 	"sshmon/mesh/netd"
+	"sshmon/mesh/proto"
 )
 
 const fixtureHost = "192.0.2.10" // TEST-NET-1, intercepted before any OS dial.
@@ -45,6 +46,7 @@ func TestConnScripts(t *testing.T) {
 		}
 		runScenario(t, "openssh", socket, writeSecurityKeyFixture(t, root))
 	})
+	t.Run("script-wire", testScriptWire)
 	t.Run("shared-password-transport", func(t *testing.T) {
 		testSharedPasswordTransport(t, root)
 	})
@@ -106,6 +108,9 @@ func startFixtureDaemon(t *testing.T, config netd.Config) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = daemon.Close() })
+	if config.ConnService == nil {
+		daemon.SetOwnerUserForTest(proto.UserInfo{ID: "fixture-owner"})
+	}
 	if err := daemon.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,2 @@
+rg -n -g '*.swift' 'login\(account:|TerminalCheckpointContext\(accountID:|isOwnCommit|dirtyOrigin|authorityDisplay|displayed\.removeAll|\?\.displayed\.insert|slots\[session, default:|return failedRemoval == nil|guard context\.allowsPersistence, info\.accessScope' Packages/SSHMonKit/{Sources,Tests}
+rg exit=1

@@ -21,7 +21,9 @@ extension MobileSFTPBrowserSheet {
         do {
             let context = AirTTYConnectionRequestContext(source: .foreground, owner: connectionPromptOwner)
             let service = try MobileBridgeClient.connectionClient()
-            let handle = try await service.openSFTP(target, requestContext: context)
+            let handle = try await service.openSFTP(
+                target, credentialSource: credentialSource, requestContext: context
+            )
             try await runSFTP(handle: handle, events: service.events)
         } catch {
             guard !Task.isCancelled else { return }

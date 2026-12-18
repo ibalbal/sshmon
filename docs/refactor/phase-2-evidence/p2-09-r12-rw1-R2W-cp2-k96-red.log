@@ -1,0 +1,15 @@
+# P2-09 返工1 R2-W cp2 K9-6 registry (P1-8) — RED (checkpoint-1 implementation in scratch copy; same test file)
+# date: 2026-12-15T19:12:02Z
+# cmd (scratch copy): swift test --package-path Packages/SSHMonKit --filter P209Rework1K96MaterialTests
+# DisplayOnlyEdit = BASELINE GREEN (B.19-4)
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_DisplayOnlyEditDoesNotRetire]' passed (0.002 seconds).
+/private/tmp/claude-501/s/992969116150/scratchpad/oldpkg/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K96MaterialTests.swift:60: error: -[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_JumpMaterialWriteRetiresDependentServers] : XCTAssertFalse failed - a jump material write retires the server behind it
+/private/tmp/claude-501/s/992969116150/scratchpad/oldpkg/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K96MaterialTests.swift:61: error: -[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_JumpMaterialWriteRetiresDependentServers] : XCTAssertTrue failed
+/private/tmp/claude-501/s/992969116150/scratchpad/oldpkg/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K96MaterialTests.swift:63: error: -[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_JumpMaterialWriteRetiresDependentServers] : XCTAssertNotEqual failed: ("["f66213f9-87ae-4bdf-b16a-94070e68e2f2": "9091cdcf-1113-460a-b578-c8d859aaa014"]") is equal to ("["f66213f9-87ae-4bdf-b16a-94070e68
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_JumpMaterialWriteRetiresDependentServers]' failed (0.900 seconds).
+/private/tmp/claude-501/s/992969116150/scratchpad/oldpkg/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K96MaterialTests.swift:77: error: -[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_PartialWriteStillRetires] : XCTAssertTrue failed
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_PartialWriteStillRetires]' failed (0.001 seconds).
+/private/tmp/claude-501/s/992969116150/scratchpad/oldpkg/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K96MaterialTests.swift:48: error: -[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_SameURIPasswordReplaceRotatesRevisionAndRetires] : XCTAssertFalse failed - a material write retires the old snapshot
+/private/tmp/claude-501/s/992969116150/scratchpad/oldpkg/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K96MaterialTests.swift:49: error: -[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_SameURIPasswordReplaceRotatesRevisionAndRetires] : XCTAssertTrue failed - observers revoke its grant
+/private/tmp/claude-501/s/992969116150/scratchpad/oldpkg/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K96MaterialTests.swift:51: error: -[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_SameURIPasswordReplaceRotatesRevisionAndRetires] : XCTAssertNotEqual failed: ("Optional("dc57ad96-b51d-4d7a-a846-c9a1b0912b13")") is equal to ("Optional("dc57ad96-b51d-4d7a-a846-c9a1b0912b13")") - the en
+Test Case '-[SSHMonCoreTests.P209Rework1K96MaterialTests testK96_SameURIPasswordReplaceRotatesRevisionAndRetires]' failed (0.001 seconds).

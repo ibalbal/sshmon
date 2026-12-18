@@ -17,7 +17,8 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         window.isReleasedWhenClosed = false
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "copy-host", host: "demo.invalid"),
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         let clipboard = session.useInMemoryClipboardForTesting()
         session.terminal.frame = NSRect(x: 0, y: 0, width: 720, height: 360)
@@ -69,7 +70,8 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         window.isReleasedWhenClosed = false
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "autosel", host: "demo.invalid"),
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         let clipboard = session.useInMemoryClipboardForTesting()
         XCTAssertTrue(session.copyOnSelect, "Copy-on-select must default ON")
@@ -152,7 +154,8 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         window.isReleasedWhenClosed = false
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "claude-copy", host: "demo.invalid"),
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         let clipboard = session.useInMemoryClipboardForTesting()
         session.terminal.frame = NSRect(x: 0, y: 0, width: 720, height: 360)
@@ -209,7 +212,8 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "osc52", host: "demo.invalid"),
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         let clipboard = session.useInMemoryClipboardForTesting()
         XCTAssertTrue(session.allowOSC52Clipboard)
@@ -319,7 +323,8 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "stream-sel", host: "demo.invalid"),
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         session.terminal.frame = NSRect(x: 0, y: 0, width: 720, height: 360)
         session.refreshDimensions()
@@ -343,7 +348,8 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "osc52-e2e", host: "demo.invalid"),
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         let clipboard = session.useInMemoryClipboardForTesting()
         session.terminal.frame = NSRect(x: 0, y: 0, width: 720, height: 360)
@@ -382,7 +388,8 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         let server = ServerDefinition(name: "relay-box", host: "10.0.0.2", peerNodeID: "peer-1", isPeerSelfHost: true)
         let session = SSHTerminalSession(
             server: server,
-            isDemo: false
+            isDemo: false,
+            appearanceStore: makeTestAppearanceStore()
         )
         session.sessionSnapshot = .init(route: .init(kind: .meshRelay, observedAt: .now), state: .connected)
         session.onOpenSFTP = {}

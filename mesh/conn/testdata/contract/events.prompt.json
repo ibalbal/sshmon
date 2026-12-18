@@ -10,6 +10,13 @@
   "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
   "title": "Approve hardware signing",
   "instruction": "example-hardware-key",
-  "promptText": "ZXhhbXBsZS1jaGFsbGVuZ2U=",
-  "echo": false
+  "echo": false,
+  "signRequest": {
+    "sessionIdentifier": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+    "user": "example",
+    "service": "ssh-connection",
+    "algorithm": "ssh-ed25519",
+    "keyRef": "example-hardware-key",
+    "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA"
+  }
 }

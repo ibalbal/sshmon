@@ -1,0 +1,62 @@
+Another instance of SwiftPM (PID: 59284) is already running using '/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/.build', waiting until that process has finished execution...Building for debugging...
+[Computing dependencies]
+[1 / 1]
+[1 / 30] SSHMonSharedTests-product
+[2 / 8] SSHMonCoreTests-product
+[6 / 12] SSHMonCoreTests-product
+[17 / 24] SSHMonCoreTests-product
+[18 / 24] SSHMonCoreTests-product
+[22 / 26] SSHMonCoreTests-product
+[24 / 26] SSHMonCoreTests-product
+[26 / 28] SSHMonCoreTests-product
+Build complete! (7.72秒)
+Test Suite 'Selected tests' started at 2026-12-16 08:58:28.050.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 08:58:28.051.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 08:58:28.051.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:58:28.051.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:58:28.119.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 08:58:28.120.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 08:58:28.120.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:58:28.120.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:58:28.189.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 08:58:28.190.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-16 08:58:28.190.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:58:28.190.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:58:28.254.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 08:58:28.255.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 08:58:28.255.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:58:28.255.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:58:28.307.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 08:58:28.307.
+Test Suite 'AirTTYCheckpoint3Tests' started at 2026-12-16 08:58:28.307.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundProbeWaitsWithoutReading]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundProbeWaitsWithoutReading]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundUsesActiveHandleBeforeProbe]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:160: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundUsesActiveHandleBeforeProbe] : XCTAssertEqual failed: ("2") is not equal to ("1")
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundUsesActiveHandleBeforeProbe]' failed (0.662 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testLateExecOutcomeInvalidatesOnlyItsGrant]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testLateExecOutcomeInvalidatesOnlyItsGrant]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMaintenanceNeedsOutcome]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMaintenanceNeedsOutcome]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation]' passed (0.009 seconds).
+Test Suite 'AirTTYCheckpoint3Tests' failed at 2026-12-16 08:58:28.989.
+	 Executed 7 tests, with 1 failure (0 unexpected) in 0.681 (0.682) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-16 08:58:28.989.
+	 Executed 7 tests, with 1 failure (0 unexpected) in 0.681 (0.682) seconds
+Test Suite 'Selected tests' failed at 2026-12-16 08:58:28.990.
+	 Executed 7 tests, with 1 failure (0 unexpected) in 0.681 (0.683) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

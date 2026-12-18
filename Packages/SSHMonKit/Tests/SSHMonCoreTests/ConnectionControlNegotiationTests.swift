@@ -15,7 +15,7 @@ final class ConnectionControlNegotiationTests: XCTestCase {
             await server.enqueue(plan, .response(body: try wireFixture("plan.response.json")))
         }
         await server.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
-        await server.enqueue(scriptUpgrade("sftp"), .upgrade())
+        await server.enqueue(scriptUpgrade("sftp"), try sftpReadyReply(server, epoch: "first"))
         let client = ConnectionClient(transport: server)
         try await withThrowingTaskGroup(of: AirTTYRoutePlan.self) { group in
             for _ in 0..<count {
@@ -24,13 +24,14 @@ final class ConnectionControlNegotiationTests: XCTestCase {
             for try await result in group { XCTAssertFalse(result.candidates.isEmpty) }
         }
         let sftp = try await client.openSFTP(
-            connectionTestTarget, interactive: false, requestContext: .init(source: .background)
+            connectionTestTarget, interactive: false, requestContext: .init(source: .foreground)
         )
         let negotiated = await client.protocolState.hello?.protocol.capabilities ?? []
         XCTAssertTrue(negotiated.contains("pty.replayUntil"))
         XCTAssertTrue(negotiated.contains("pty.outputGeneration"))
         XCTAssertTrue(negotiated.contains("pty.resumeIntent"))
         XCTAssertTrue(negotiated.contains("pty.closeRequest"))
+        XCTAssertTrue(negotiated.contains("conn.credentialSplit"))
         for (key, expected) in [(scriptHello, 1), (scriptEvents, 1), (plan, count), (scriptTicket, 1),
                                 (scriptUpgrade("sftp"), 1)] {
             for index in 0..<expected {
@@ -38,7 +39,10 @@ final class ConnectionControlNegotiationTests: XCTestCase {
                     try await server.request(key, index: index)
                 }
                 let version = request.headers["airtty-protocol"]
-                XCTAssertEqual(version, "1.0")
+                XCTAssertEqual(version, "2.0")
+                if key == scriptHello {
+                    XCTAssertEqual(request.headers["airtty-client"], "app")
+                }
                 let route = key.prefix(while: { $0 != "?" })
                 print("ConnectionClient \(route) airtty-protocol: \(version ?? "missing") upgrade: \(request.headers["upgrade"] ?? "-")")
             }
@@ -66,6 +70,7 @@ final class ConnectionControlNegotiationTests: XCTestCase {
             (try .hello(instance: "missing-outgen", handshake: handshakeWithout(["pty.outputGeneration"])), .localNetd, ["pty.outputGeneration"]),
             (try .hello(instance: "missing-resume-intent", handshake: handshakeWithout(["pty.resumeIntent"])), .localNetd, ["pty.resumeIntent"]),
             (try .hello(instance: "missing-close-req", handshake: handshakeWithout(["pty.closeRequest"])), .localNetd, ["pty.closeRequest"]),
+            (try .hello(instance: "missing-cred-split", handshake: handshakeWithout(["conn.credentialSplit"])), .localNetd, ["conn.credentialSplit"]),
             (try .hello(instance: "missing-both", handshake: handshakeWithout(["pty.replayUntil", "pty.outputGeneration"])),
              .localNetd, ["pty.replayUntil", "pty.outputGeneration"]),
             (.response(status: "412 Precondition Failed", body: try wireFixture("p2-11/error.upgradeRequired.app.json")), .app, nil),
@@ -108,7 +113,7 @@ final class ConnectionControlNegotiationTests: XCTestCase {
     func testEpochReplacementNegotiatesAgainBeforePublishingNewSSE() async throws {
         let server = ConnectionSocketScript()
         var future = AirTTYProtocolHandshake.local
-        future.protocolVersion = "1.1"
+        future.protocolVersion = "2.1"
         await server.enqueue(scriptHello, try .hello(instance: "before", handshake: future))
         await server.enqueue(scriptEvents, .stream(epoch: "before"))
         let client = ConnectionClient(transport: server)
@@ -139,7 +144,7 @@ final class ConnectionControlNegotiationTests: XCTestCase {
     }
 
     func testInstanceChangeOnBusinessResponseRechecksCapabilitiesWithoutReplaying() async throws {
-        for dropped in ["pty.replayFrom", "pty.replayUntil", "pty.outputGeneration", "pty.resumeIntent", "pty.closeRequest"] {
+        for dropped in ["pty.replayFrom", "pty.replayUntil", "pty.outputGeneration", "pty.resumeIntent", "pty.closeRequest", "conn.credentialSplit"] {
             let server = ConnectionSocketScript()
             let http = AirTTYConnectionHTTP(transport: server)
             var response = ConnectionScriptReply.response(status: "204 No Content")
@@ -207,7 +212,7 @@ final class ConnectionControlNegotiationTests: XCTestCase {
         let subscription = try await withAirTTYTestDeadline("restored SSE") {
             try await server.request(scriptEvents)
         }
-        XCTAssertEqual(subscription.headers["airtty-protocol"], "1.0")
+        XCTAssertEqual(subscription.headers["airtty-protocol"], "2.0")
         await server.stop()
     }
 }

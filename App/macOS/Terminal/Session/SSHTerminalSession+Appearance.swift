@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Observation
 import SSHMonCore
 
 extension SSHTerminalSession {
@@ -82,84 +83,31 @@ extension SSHTerminalSession {
     }
 
     func setFontLigaturesEnabled(_ enabled: Bool) {
-        guard fontLigaturesEnabled != enabled || terminal.fontLigaturesEnabled != enabled else { return }
-        fontLigaturesEnabled = enabled
-        terminal.fontLigaturesEnabled = enabled
-        terminal.performSurfaceActivationRefresh(forceFullRedraw: true)
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.fontLigaturesEnabled != enabled {
-                companion.fontLigaturesEnabled = enabled
-                companion.terminal.fontLigaturesEnabled = enabled
-                companion.terminal.performSurfaceActivationRefresh(forceFullRedraw: true)
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredFontLigaturesEnabled(enabled)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
+        appearanceStore.ligaturesEnabled = enabled
+        syncAppearanceFromStore()
     }
 
     func toggleFontLigatures() {
-        setFontLigaturesEnabled(!fontLigaturesEnabled)
+        setFontLigaturesEnabled(!appearanceStore.ligaturesEnabled)
     }
 
     func selectScrollbackLimit(_ nextLimit: Int) {
-        let clamped = SSHTerminalAppearance.clampScrollbackLimit(nextLimit)
-        guard scrollbackLimit != clamped || terminal.getTerminal().options.scrollback != clamped else { return }
-        scrollbackLimit = clamped
-        terminal.changeScrollback(clamped)
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.scrollbackLimit != clamped {
-                companion.scrollbackLimit = clamped
-                companion.terminal.changeScrollback(clamped)
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredScrollbackLimit(clamped)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
+        appearanceStore.scrollbackLines = nextLimit
+        syncAppearanceFromStore()
     }
 
     func setOSC52Policy(_ policy: TerminalOSC52Policy) {
-        guard osc52Policy != policy || terminal.osc52Policy != policy else { return }
-        osc52Policy = policy
-        terminal.osc52Policy = policy
-        if policy == .block {
-            overlayState.pendingOSC52Clipboard = nil
-        }
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.osc52Policy != policy {
-                companion.osc52Policy = policy
-                companion.terminal.osc52Policy = policy
-                if policy == .block {
-                    companion.overlayState.pendingOSC52Clipboard = nil
-                }
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredOSC52Policy(policy)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
+        appearanceStore.osc52Policy = policy
+        syncAppearanceFromStore()
     }
 
     func setVisualBellEnabled(_ enabled: Bool) {
-        guard visualBellEnabled != enabled || terminal.visualBellEnabled != enabled else { return }
-        visualBellEnabled = enabled
-        terminal.visualBellEnabled = enabled
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.visualBellEnabled != enabled {
-                companion.visualBellEnabled = enabled
-                companion.terminal.visualBellEnabled = enabled
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredVisualBellEnabled(enabled)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
+        appearanceStore.visualBell = enabled
+        syncAppearanceFromStore()
     }
 
     func toggleVisualBell() {
-        setVisualBellEnabled(!visualBellEnabled)
+        setVisualBellEnabled(!appearanceStore.visualBell)
     }
 
     func setShellIntegrationAutoInject(_ enabled: Bool) {
@@ -198,71 +146,158 @@ extension SSHTerminalSession {
     }
 
     func changeFont(by amount: CGFloat) {
-        let next = min(22, max(10, fontSize + amount))
-        guard next != fontSize else { return }
-        fontSize = next
+        let baseSize = CGFloat(appearanceStore.fontSize)
+        let currentEffective = SSHTerminalAppearance.effectiveFontSize(
+            baseSize: appearanceStore.fontSize,
+            delta: temporaryFontSizeDelta
+        )
+        let nextEffective = SSHTerminalAppearance.effectiveFontSize(
+            baseSize: Double(currentEffective),
+            delta: amount
+        )
+        let nextDelta = nextEffective - baseSize
+        guard nextEffective != fontSize || nextDelta != temporaryFontSizeDelta else { return }
+        temporaryFontSizeDelta = nextDelta
+        fontSize = nextEffective
         terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: fontSize)
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.fontSize != next {
-                companion.fontSize = next
-                companion.terminal.font = SSHTerminalAppearance.resolvedFont(family: companion.fontFamily, size: next)
-                companion.refreshDimensions()
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredFontSize(fontSize)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
         refreshDimensions()
     }
 
     func resetFont() {
-        changeFont(by: SSHTerminalAppearance.defaultFontSize - fontSize)
-    }
-
-    func selectTheme(_ next: TerminalColorTheme) {
-        guard colorTheme != next else { return }
-        colorTheme = next
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.colorTheme != next {
-                companion.colorTheme = next
-                companion.refreshAppearance()
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredTheme(next)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
-        refreshAppearance()
-    }
-
-    func selectFontFamily(_ next: String) {
-        guard fontFamily != next else { return }
-        fontFamily = next
-        terminal.font = SSHTerminalAppearance.resolvedFont(family: next, size: fontSize)
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.fontFamily != next {
-                companion.fontFamily = next
-                companion.terminal.font = SSHTerminalAppearance.resolvedFont(family: next, size: companion.fontSize)
-                companion.refreshDimensions()
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredFontFamily(next)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
+        let target = SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize, delta: 0)
+        guard temporaryFontSizeDelta != 0 || fontSize != target else { return }
+        temporaryFontSizeDelta = 0
+        fontSize = target
+        terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: fontSize)
         refreshDimensions()
     }
 
-    func syncSharedPreferences() {
-        let savedSize = SSHTerminalAppearance.preferredFontSize()
-        let savedTheme = SSHTerminalAppearance.preferredTheme()
-        let savedFamily = SSHTerminalAppearance.preferredFontFamily()
-        let savedLigatures = SSHTerminalAppearance.preferredFontLigaturesEnabled()
-        let savedScrollback = SSHTerminalAppearance.preferredScrollbackLimit()
-        let savedVisualBell = SSHTerminalAppearance.preferredVisualBellEnabled()
+    func selectTheme(_ next: TerminalColorTheme) {
+        appearanceStore.themeIDLight = next.rawValue
+        appearanceStore.themeIDDark = next.rawValue
+        syncAppearanceFromStore()
+    }
+
+    func selectFontFamily(_ next: String) {
+        appearanceStore.fontFamily = SSHTerminalAppearance.normalizedFontFamily(next)
+        syncAppearanceFromStore()
+    }
+
+    func observeAppearanceStore() {
+        withObservationTracking {
+            _ = appearanceStore.version
+        } onChange: { [weak self] in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.handleAppearanceStoreDidChange()
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.handleAppearanceStoreDidChange()
+                }
+            }
+        }
+    }
+
+    private func handleAppearanceStoreDidChange() {
+        observeAppearanceStore()
+        syncAppearanceFromStore()
+    }
+
+    func syncAppearanceFromStore() {
+        var needsFontUpdate = false
+        var needsDimensionsRefresh = false
+
+        let nextFamily = appearanceStore.fontFamily
+        if fontFamily != nextFamily {
+            fontFamily = nextFamily
+            needsFontUpdate = true
+        }
+
+        let nextFontSize = SSHTerminalAppearance.effectiveFontSize(
+            baseSize: appearanceStore.fontSize,
+            delta: temporaryFontSizeDelta
+        )
+        if fontSize != nextFontSize {
+            fontSize = nextFontSize
+            needsFontUpdate = true
+        }
+
+        if needsFontUpdate {
+            terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: fontSize)
+            needsDimensionsRefresh = true
+        }
+
+        let nextStoreLineHeight = appearanceStore.lineHeightMultiplier
+        if nextStoreLineHeight != lastAppliedStoreLineHeight {
+            lastAppliedStoreLineHeight = nextStoreLineHeight
+            let nextCGLineHeight = CGFloat(nextStoreLineHeight)
+            if lineHeightMultiplier != nextCGLineHeight {
+                lineHeightMultiplier = nextCGLineHeight
+            }
+            if abs(terminal.lineHeightMultiplier - nextCGLineHeight) > 0.0001 {
+                terminal.lineHeightMultiplier = nextCGLineHeight
+                needsDimensionsRefresh = true
+            }
+        }
+
+        let nextLigatures = appearanceStore.ligaturesEnabled
+        if fontLigaturesEnabled != nextLigatures || terminal.fontLigaturesEnabled != nextLigatures {
+            fontLigaturesEnabled = nextLigatures
+            terminal.fontLigaturesEnabled = nextLigatures
+            terminal.performSurfaceActivationRefresh(forceFullRedraw: true)
+        }
+
+        let nextScrollback = appearanceStore.scrollbackLines
+        if scrollbackLimit != nextScrollback || terminal.getTerminal().options.scrollback != nextScrollback {
+            scrollbackLimit = nextScrollback
+            terminal.changeScrollback(nextScrollback)
+        }
+
+        let nextVisualBell = appearanceStore.visualBell
+        if visualBellEnabled != nextVisualBell {
+            visualBellEnabled = nextVisualBell
+        }
+        if terminal.visualBellEnabled != nextVisualBell {
+            terminal.visualBellEnabled = nextVisualBell
+        }
+
+        let nextOSC52 = appearanceStore.osc52Policy
+        if osc52Policy != nextOSC52 {
+            osc52Policy = nextOSC52
+        }
+        if terminal.osc52Policy != nextOSC52 {
+            terminal.osc52Policy = nextOSC52
+        }
+        if nextOSC52 == .block, overlayState.pendingOSC52Clipboard != nil {
+            overlayState.pendingOSC52Clipboard = nil
+        }
+
+        let nextCursorStyle = appearanceStore.cursorStyle
+        if nextCursorStyle != lastAppliedStoreCursorStyle {
+            lastAppliedStoreCursorStyle = nextCursorStyle
+            if cursorStyle != nextCursorStyle {
+                cursorStyle = nextCursorStyle
+            }
+            terminal.getTerminal().setCursorStyle(SSHTerminalAppearance.swiftTermCursorStyle(for: nextCursorStyle))
+        }
+
+        let dark = resolvedAppIsDark()
+        let nextTheme = SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: dark)
+        if colorTheme != nextTheme || terminal.appliedColorKey?.theme != nextTheme {
+            if colorTheme != nextTheme {
+                colorTheme = nextTheme
+            }
+            SSHTerminalAppearance.applyColors(to: terminal, theme: nextTheme, isDark: dark)
+        }
+
+        if needsDimensionsRefresh {
+            refreshDimensions()
+        }
+    }
+
+    func syncPlatformPreferences() {
         let savedShellHook = SSHTerminalAppearance.preferredShellIntegrationAutoInject()
-        let savedOSC52Policy = SSHTerminalAppearance.preferredOSC52Policy()
         let savedMeta = SSHTerminalAppearance.preferredOptionAsMeta()
         let savedConfirmPaste = SSHTerminalAppearance.preferredConfirmMultilinePaste()
         let savedCopyOnSelect = SSHTerminalAppearance.preferredCopyOnSelect()
@@ -271,32 +306,8 @@ extension SSHTerminalSession {
         let savedMetal = Self.preferredMetalRendererEnabled(
             hardwareSupported: metalDeviceAvailableOverrideForTesting ?? Self.isMetalHardwareSupported
         )
-        var fontChanged = false
-        if fontSize != savedSize { fontSize = savedSize; fontChanged = true }
-        if fontFamily != savedFamily { fontFamily = savedFamily; fontChanged = true }
-        if fontLigaturesEnabled != savedLigatures {
-            fontLigaturesEnabled = savedLigatures
-            terminal.fontLigaturesEnabled = savedLigatures
-            fontChanged = true
-        }
-        if fontChanged {
-            terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: fontSize)
-            refreshDimensions()
-        }
-        if scrollbackLimit != savedScrollback {
-            scrollbackLimit = savedScrollback
-            terminal.changeScrollback(savedScrollback)
-        }
-        if visualBellEnabled != savedVisualBell {
-            visualBellEnabled = savedVisualBell
-            terminal.visualBellEnabled = savedVisualBell
-        }
         if shellIntegrationAutoInject != savedShellHook {
             shellIntegrationAutoInject = savedShellHook
-        }
-        if osc52Policy != savedOSC52Policy {
-            osc52Policy = savedOSC52Policy
-            terminal.osc52Policy = savedOSC52Policy
         }
         if optionAsMeta != savedMeta {
             optionAsMeta = savedMeta
@@ -323,18 +334,28 @@ extension SSHTerminalSession {
             terminal.metalRendererEnabled = savedMetal
             applyMetalRendererPreference()
         }
-        if colorTheme != savedTheme {
-            colorTheme = savedTheme
-            refreshAppearance()
+    }
+
+    func resolvedAppIsDark() -> Bool {
+        if let explicit = lastExplicitIsDarkAppearance {
+            return explicit
         }
+        return AppAppearanceStore.shared.resolvedIsDark(for: terminal.window?.contentView)
     }
 
     func refreshAppearance(isDark: Bool? = nil) {
-        let dark = isDark ?? AppAppearanceStore.shared.resolvedIsDark(for: terminal)
-        SSHTerminalAppearance.applyColors(to: terminal, theme: colorTheme, isDark: dark)
+        if let isDark {
+            lastExplicitIsDarkAppearance = isDark
+        }
+        let dark = isDark ?? resolvedAppIsDark()
+        let resolvedTheme = SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: dark)
+        if colorTheme != resolvedTheme {
+            colorTheme = resolvedTheme
+        }
+        SSHTerminalAppearance.applyColors(to: terminal, theme: resolvedTheme, isDark: dark)
         if let companions = _splitContainer?.companions {
             for companion in companions {
-                companion.refreshAppearance(isDark: dark)
+                companion.refreshAppearance(isDark: isDark)
             }
         }
     }

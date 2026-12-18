@@ -52,7 +52,7 @@ final class AirTTYWorkbenchPromptScreenshotTests: XCTestCase {
         let client = ConnectionClient(transport: ScreenshotTransport())
         presenter.observe(client)
         let store = client.events
-        let target = AirTTYTarget(serverID: workspace.server.id.uuidString, host: workspace.server.host, username: workspace.server.username)
+        let target = AirTTYConnectionTarget(serverID: workspace.server.id.uuidString, host: workspace.server.host, username: workspace.server.username)
         let surfaceID = UUID()
         presenter.activateSurface(surfaceID, owner: nil)
         defer { presenter.deactivateSurface(surfaceID) }

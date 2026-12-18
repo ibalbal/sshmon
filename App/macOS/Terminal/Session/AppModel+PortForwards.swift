@@ -12,26 +12,52 @@ extension AppModel {
         await portForwards.refresh(service: connectionService, for: serverID)
     }
 
+    func refreshEditedForwards(for server: ServerDefinition) async {
+        guard !isShuttingDown, !isDemo,
+              !portForwardStatuses(for: server.id).isEmpty || portForwards.hasPendingOperation(for: server.id)
+        else { return }
+        do { _ = try await syncPortForwards(for: server, source: .background) }
+        catch { states[server.id]?.diagnostic = SSHOutputSanitizer.clean(error.localizedDescription) }
+    }
+
     @discardableResult
     func syncPortForwards(
         for server: ServerDefinition, source: AirTTYPromptPresenter.Source
     ) async throws -> [AirTTYForwardStatus] {
         let service = try requireConnectionService()
-        let rules = portForwards.rules(for: server)
-        let target: AirTTYTarget?
+        // A foreground sync can explicitly preview unsaved forwarding rules.
+        // Always resolve their destination and credentials from the live record.
+        let saved = states[server.id]?.server ?? server
+        let rules = portForwards.rules(for: source == .foreground ? server : saved)
+        let server = saved
+        let target: AirTTYConnectionTarget?
+        let credentialSource: (any AirTTYCredentialSource)?
         if rules.contains(where: \.enabled) {
-            let configuration = try maintenanceConfiguration(
-                for: server, useSavedCredentials: states[server.id]?.useSavedCredentials ?? true, interactive: true
-            )
-            requestConnectionNetworkAccess(for: configuration)
-            target = try configuration.connectionTarget(peerNodeID: server.isPeerSelfHost ? server.peerNodeID : nil)
+            do {
+                let configuration = try maintenanceConfiguration(
+                    for: server, useSavedCredentials: states[server.id]?.useSavedCredentials ?? true, interactive: source == .foreground
+                )
+                requestConnectionNetworkAccess(for: configuration)
+                let directPeerID = server.isPeerSelfHost ? server.peerNodeID : nil
+                let resolved = try configuration.connectionTarget(peerNodeID: directPeerID)
+                target = resolved
+                credentialSource = configuration.credentialSource(
+                    target: resolved, registry: credentialBindingRegistry, peerNodeID: directPeerID
+                )
+            } catch {
+                await portForwards.failReplacement(
+                    service: service, serverID: server.id, rules: rules, planningError: error
+                )
+                throw error
+            }
         } else {
             target = nil
+            credentialSource = nil
         }
         do {
             return try await portForwards.sync(
                 service: service, serverID: server.id, target: target, rules: rules,
-                interactive: true, requestContext: .init(source: source)
+                interactive: source == .foreground, credentialSource: credentialSource, requestContext: .init(source: source)
             ).value
         } catch let error as AirTTYConnError {
             if source == .foreground {

@@ -17,6 +17,7 @@ const maxJSONBodyBytes = 8 << 20
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBodyBytes))
+	defer clear(raw)
 	if err != nil || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
 		writeError(w, invalidRequest("expected a JSON object"))
 		return false
@@ -28,12 +29,26 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 		return false
 	}
 	// encoding/json also matches fields case-insensitively. The wire format uses
-	// exact spellings, including privateKeyPEM in target and jumpChain.
+	// exact spellings across request fields.
 	if !exactJSONFields(raw, reflect.TypeOf(dst).Elem()) {
 		writeError(w, invalidRequest("unknown JSON field"))
 		return false
 	}
 	return true
+}
+
+func clearRawMessageMap(fields map[string]json.RawMessage) {
+	for k, v := range fields {
+		clear(v)
+		delete(fields, k)
+	}
+}
+
+func clearRawMessageSlice(values []json.RawMessage) {
+	for i := range values {
+		clear(values[i])
+		values[i] = nil
+	}
 }
 
 var jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
@@ -51,6 +66,7 @@ func exactJSONFields(raw json.RawMessage, typ reflect.Type) bool {
 		if json.Unmarshal(raw, &fields) != nil {
 			return false
 		}
+		defer clearRawMessageMap(fields)
 		for key, value := range fields {
 			fieldType := jsonFieldType(typ, key)
 			if fieldType == nil || !exactJSONFields(value, fieldType) {
@@ -65,6 +81,7 @@ func exactJSONFields(raw json.RawMessage, typ reflect.Type) bool {
 		if json.Unmarshal(raw, &values) != nil {
 			return false
 		}
+		defer clearRawMessageSlice(values)
 		for _, value := range values {
 			if !exactJSONFields(value, typ.Elem()) {
 				return false
@@ -138,10 +155,14 @@ func sessionNotFound() error {
 	return conn.APIError{Code: conn.ErrCodeSessionNotFound, Message: "session not found"}
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+func sessionTerminated() error {
+	return conn.APIError{Code: conn.ErrCodeSessionTerminated, Message: "session terminated"}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) error {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	return json.NewEncoder(w).Encode(v)
 }
 
 func writeError(w http.ResponseWriter, err error, secrets ...string) {
@@ -169,6 +190,8 @@ func errorStatus(code conn.ErrorCode) int {
 		return http.StatusPreconditionFailed
 	case conn.ErrCodeSessionNotFound:
 		return http.StatusNotFound
+	case conn.ErrCodeSessionTerminated:
+		return http.StatusGone
 	case conn.ErrCodeTrustReadOnly, conn.ErrCodeHostKeyChanged, conn.ErrCodeMaxSessions:
 		return http.StatusConflict
 	case conn.ErrCodePolicyDenied:
@@ -181,39 +204,5 @@ func errorStatus(code conn.ErrorCode) int {
 		return http.StatusInternalServerError
 	default:
 		return http.StatusBadRequest
-	}
-}
-
-func targetSecrets(t conn.Target) []string {
-	secrets := []string{t.Password, t.Passphrase, t.PrivateKeyPEM}
-	for _, hop := range t.JumpChain {
-		secrets = append(secrets, hop.Password, hop.Passphrase, hop.PrivateKeyPEM)
-	}
-	return secrets
-}
-
-// interactionError forwards peer denials and noninteractive authentication and
-// host identity failures as HTTP API errors.
-func interactionError(cause error, target *conn.Target, interactive bool) error {
-	if cause == nil {
-		return nil
-	}
-	api := conn.ToAPIError(cause, "")
-	if api.Code == conn.ErrCodePolicyDenied && api.Reason != "" {
-		return api
-	}
-	if interactive {
-		return nil
-	}
-	switch api.Code {
-	case conn.ErrCodeAuthFailed:
-		if target == nil || target.Password == "" {
-			api.Code, api.Message = conn.ErrCodeAuthRequired, "SSH authentication requires user interaction"
-		}
-		return api
-	case conn.ErrCodeAuthRequired, conn.ErrCodeHostKeyUnknown, conn.ErrCodeHostKeyChanged, conn.ErrCodeHostKeyRevoked:
-		return api
-	default:
-		return nil
 	}
 }

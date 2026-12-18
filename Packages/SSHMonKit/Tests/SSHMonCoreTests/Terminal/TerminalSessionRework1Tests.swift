@@ -42,9 +42,12 @@ private final class HookedTransport: TerminalPTYTransport {
     private let onWrite: (@Sendable (Data) async -> Void)?
     init(fake: FakeTerminalPTYTransport, onWrite: (@Sendable (Data) async -> Void)? = nil) { self.fake = fake; self.onWrite = onWrite }
     nonisolated var events: AsyncStream<AirTTYTerminalEvent> { fake.events }
-    func start(_ intent: AirTTYTerminalOpenIntent) async { await fake.start(intent) }
-    func write(_ data: Data) async { if let onWrite { await onWrite(data) }; await fake.write(data) }
-    func writeImmediately(_ data: Data, forSessionID sid: String) async throws -> Bool { await fake.writeImmediately(data, forSessionID: sid) }
+    func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { await fake.start(intent, permit: permit) }
+    func write(_ data: Data, token: TerminalWriteToken) async { if let onWrite { await onWrite(data) }; await fake.write(data, token: token) }
+    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
+        await fake.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, size: size)
+    }
+    func writeImmediately(_ data: Data, forSessionID sid: String, token: TerminalWriteToken) async throws -> Bool { await fake.writeImmediately(data, forSessionID: sid, token: token) }
     func resize(_ size: TerminalSize) async { await fake.resize(size) }
     func reconnectNow() async { await fake.reconnectNow() }
     func detach() async { await fake.detach() }
@@ -84,7 +87,9 @@ final class TerminalSessionRework1Tests: XCTestCase {
         framePublishInterval: Duration = .milliseconds(16)
     ) -> TerminalSessionCore {
         TerminalSessionCore(
-            transport: transport, appearance: makeIsolatedAppearance(), opening: .new, plugins: plugins,
+            transport: transport, appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon), opening: .new, plugins: plugins,
             initialSize: TerminalSize(cols: 80, rows: 24), platformCallbacks: callbacks,
             scheduler: scheduler, framePublishInterval: framePublishInterval
         )
@@ -125,16 +130,23 @@ final class TerminalSessionRework1Tests: XCTestCase {
     }
 
     private func writes(of fake: FakeTerminalPTYTransport) async -> [Data] {
-        await fake.calls.compactMap { if case .write(let d) = $0 { return d }; return nil }
+        await fake.calls.compactMap { if case .write(let d, _) = $0 { return d }; return nil }
     }
     private func replies(of fake: FakeTerminalPTYTransport) async -> [Data] {
-        await fake.calls.compactMap { if case .writeImmediately(let d, _) = $0 { return d }; return nil }
+        await fake.calls.compactMap { if case .writeImmediately(let d, _, _) = $0 { return d }; return nil }
     }
     private func resizes(of fake: FakeTerminalPTYTransport) async -> [TerminalSize] {
         await fake.calls.compactMap { if case .resize(let s) = $0 { return s }; return nil }
     }
 
     // MARK: - B1: Stale queued writes/replies & protocol-error detach not blocked by pending write
+
+    private func assertFirstWriteRejected(_ fake: FakeTerminalPTYTransport) async {
+        let accepted = await fake.acceptedWrites
+        let discarded = await fake.discardedWrites
+        XCTAssertTrue(accepted.isEmpty)
+        XCTAssertEqual(discarded, [Data("w1".utf8).count])
+    }
 
     func testB1BlockedFirstWriteThenShellReplacedPreventsStaleSecondWriteAndReply() async {
         let h = await startBlockedWriteSession(attached: makeTestAttachedInfo(sessionID: "sess-b1-1", shellGeneration: 1))
@@ -149,9 +161,10 @@ final class TerminalSessionRework1Tests: XCTestCase {
         _ = await h.session.screenText(range: Self.row0)
 
         h.release.open(); await h.session.waitUntilParserIdle()
-        let sentWrites = await writes(of: h.fake); let sentReplies = await replies(of: h.fake)
-        XCTAssertEqual(sentWrites, [Data("w1".utf8)], "stale2/stalePaste queued before shellReplaced must not be sent")
+        let attempts = await writes(of: h.fake); let sentReplies = await replies(of: h.fake)
+        XCTAssertEqual(attempts, [Data("w1".utf8)], "stale2/stalePaste queued before shellReplaced must not be sent")
         XCTAssertTrue(sentReplies.isEmpty, "G1 DA reply queued before shellReplaced must not be sent")
+        await assertFirstWriteRejected(h.fake)
         await h.session.detach()
     }
 
@@ -164,8 +177,9 @@ final class TerminalSessionRework1Tests: XCTestCase {
         await h.demand.wait(count: 5); _ = await h.session.screenText(range: Self.row0)
 
         h.release.open(); await h.session.waitUntilParserIdle()
-        let sentWrites = await writes(of: h.fake)
-        XCTAssertFalse(sentWrites.contains(Data("staleQ44".utf8)), "staleQ44 queued before replacedSession must not be sent")
+        let attempts = await writes(of: h.fake)
+        XCTAssertFalse(attempts.contains(Data("staleQ44".utf8)), "staleQ44 queued before replacedSession must not be sent")
+        await assertFirstWriteRejected(h.fake)
         await h.session.detach()
     }
 
@@ -179,8 +193,9 @@ final class TerminalSessionRework1Tests: XCTestCase {
         await h.demand.wait(count: 5); _ = await h.session.screenText(range: Self.row0)
 
         h.release.open(); await h.session.waitUntilParserIdle()
-        let sentWrites = await writes(of: h.fake)
-        XCTAssertFalse(sentWrites.contains(Data("staleRevoked".utf8)), "staleRevoked queued before revoke must not be sent")
+        let attempts = await writes(of: h.fake)
+        XCTAssertFalse(attempts.contains(Data("staleRevoked".utf8)), "staleRevoked queued before revoke must not be sent")
+        await assertFirstWriteRejected(h.fake)
         await h.session.detach()
     }
 

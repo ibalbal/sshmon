@@ -1,0 +1,40 @@
+Building for production...
+[Pre-planning 1 / 183]
+[Planning deferred tasks]
+[52 / 81] SwiftTerm_SwiftTerm
+[53 / 81] SwiftTerm_SwiftTerm
+[55 / 81]
+[57 / 83] SSHMonShared
+[68 / 118]
+[83 / 189]
+[90 / 189]
+[99 / 189]
+[101 / 189]
+[105 / 189]
+[107 / 189]
+[116 / 189]
+[123 / 189]
+[126 / 189]
+[133 / 189]
+[134 / 189]
+[140 / 189]
+[141 / 189]
+[142 / 189]
+[155 / 189]
+[156 / 189]
+[160 / 189]
+[162 / 189]
+[165 / 189] SSHMonShared
+[171 / 189] SwiftTerm
+[178 / 190] SSHMonCore
+[198 / 228]
+[203 / 228]
+[206 / 228]
+[211 / 228]
+[214 / 228]
+[217 / 228] SSHMonCore
+[224 / 229] TerminalSessionBench-product
+[226 / 230] TerminalSessionBench-product
+[228 / 230] TerminalSessionBench-product
+[229 / 230] TerminalSessionBench-product
+Build complete! (101.21秒)

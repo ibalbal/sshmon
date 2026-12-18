@@ -105,7 +105,8 @@ final class TerminalRowCacheIdentityTests: XCTestCase {
         let session = SSHTerminalSession(
             instanceNumber: 1,
             server: ServerDefinition(name: "test-mac", host: "demo.invalid"),
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         let largeChunk = String(repeating: "x", count: 800) + "\r\n"
 

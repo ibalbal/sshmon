@@ -197,6 +197,8 @@ extension AirTTYTerminalAttachment {
     /// Non-blocking with respect to the L2 consumer: stops new reads/inputs/flushing/ACK/recovery immediately,
     /// preserves L1 + cross-layer in-flight + must-deliver feedback, and lets `run()` drain them before `.ended`.
     func beginDrainTermination(exitCode: Int32?, error: AirTTYConnError?) async {
+        // A hosted PTY terminated elsewhere has ended normally, with no known exit status.
+        let error = error?.code == .sessionTerminated ? nil : error
         switch phase {
         case .stopped, .finished:
             return

@@ -1,0 +1,118 @@
+Another instance of SwiftPM (PID: 50031) is already running using '/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/.build', waiting until that process has finished execution...Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 472]
+[Planning deferred tasks]
+[1 / 27] SSHMonPersistenceTests-product
+[12 / 34] SSHMonCore
+[14 / 36] SSHMonCore
+[22 / 39] SSHMonCore
+[25 / 38] SSHMonSSHMac
+[37 / 51] SSHMonSSHMac
+[42 / 64] SSHMonCoreTests-product
+[44 / 64] SSHMonCoreTests-product
+[46 / 64] SSHMonCoreTests-product
+[48 / 64] SSHMonCoreTests-product
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:36:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 34 |             kSecReturnAttributes as String: true,
+ 35 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 36 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 37 |         ]
+ 38 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:70:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 68 |                 // of UI; actual desktop authorization remains an integration test.
+ 69 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 70 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 71 |             }
+ 72 |         }
+
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:106:52: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+104 |         query[kSecReturnAttributes as String] = true
+105 |         query[kSecMatchLimit as String] = kSecMatchLimitOne
+106 |         query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                    `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+107 |         var item: CFTypeRef?
+108 |         let status = SecItemCopyMatching(query as CFDictionary, &item)
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[49 / 64] SSHMonCoreTests-product
+[50 / 64] SSHMonSSHMac
+[52 / 64] SSHMonSSHMac
+[57 / 65] SSHMonSSHMacTests-product
+[64 / 78] SSHMonSSHMacTests-product
+[67 / 78] SSHMonSSHMacTests-product
+[69 / 78] SSHMonSSHMacTests-product
+[70 / 78] SSHMonSSHMacTests-product
+[70 / 78] SSHMonCoreTests-product
+[72 / 78] SSHMonCoreTests-product
+[76 / 81] SSHMonSSHMacTests-product
+[78 / 81] SSHMonSSHMacTests-product
+[80 / 81] SSHMonSSHMacTests-product
+Build complete! (10.17秒)
+Test Suite 'Selected tests' started at 2026-12-16 08:50:00.447.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 08:50:00.449.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 08:50:00.449.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:00.449.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:00.521.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 08:50:00.523.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 08:50:00.523.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:00.523.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:00.598.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 08:50:00.599.
+Test Suite 'P209Rework1MacTests' started at 2026-12-16 08:50:00.599.
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testCP3OverridesNeverBorrowSavedOrFallback]' started.
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testCP3OverridesNeverBorrowSavedOrFallback]' passed (0.003 seconds).
+Test Suite 'P209Rework1MacTests' passed at 2026-12-16 08:50:00.602.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-16 08:50:00.603.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.003 (0.004) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:00.603.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.003 (0.005) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:00.675.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 08:50:00.676.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 08:50:00.676.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:00.676.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:00.752.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 08:50:00.753.
+Test Suite 'AirTTYCheckpoint3Tests' started at 2026-12-16 08:50:00.753.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundProbeWaitsWithoutReading]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testBackgroundProbeWaitsWithoutReading]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMaintenanceNeedsOutcome]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMaintenanceNeedsOutcome]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testStreamOrderAndRevocation]' passed (0.012 seconds).
+Test Suite 'AirTTYCheckpoint3Tests' passed at 2026-12-16 08:50:00.775.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.020 (0.021) seconds
+Test Suite 'P209Rework1K24ProtocolTests' started at 2026-12-16 08:50:00.775.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK2RouteProbeApplicabilityAndConversion]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK2RouteProbeApplicabilityAndConversion]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4DispositionMatrix]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4DispositionMatrix]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4FakeNetdOutcomesAreTheGoldenShapes]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4FakeNetdOutcomesAreTheGoldenShapes]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4OutcomeStrictDecoding]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4OutcomeStrictDecoding]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4ReverseGoldensAreAllRejected]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4ReverseGoldensAreAllRejected]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK6FakeNetdErrorsAreTheGoldenShapes]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK6FakeNetdErrorsAreTheGoldenShapes]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK6RetryMatrix]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK6RetryMatrix]' passed (0.001 seconds).
+Test Suite 'P209Rework1K24ProtocolTests' passed at 2026-12-16 08:50:00.788.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.012 (0.013) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-16 08:50:00.788.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.032 (0.034) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:00.788.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.032 (0.035) seconds

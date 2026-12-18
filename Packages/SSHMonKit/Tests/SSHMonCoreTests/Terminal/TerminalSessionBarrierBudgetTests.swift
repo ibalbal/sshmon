@@ -25,13 +25,16 @@ final class TerminalSessionBarrierBudgetTests: XCTestCase {
         let driver = TerminalSessionParserDriver(
             id: UUID(), stateGuard: TerminalStateGuard(), transport: transport, plugins: [],
             initialSize: TerminalSize(cols: 80, rows: 24), platformCallbacks: .init(),
-            scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .milliseconds(16)
+            scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .milliseconds(16),
+            checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon), restorationMode: .automatic,
+            dateProvider: { Date() }, serializeStateOverride: nil
         )
         let coalescer = TerminalOutputCoalescer(highWaterBytes: expected, deliveryQueue: driver.parserQueue)
         driver.parserQueue.suspend()
         // The reader returns only after admitting .ended. No parser work can have run yet.
         await TerminalSessionTransportWriter.runEventReader(
-            transport: transport, openingIntent: .new, coalescer: coalescer, driver: driver
+            transport: transport, openingIntent: .new, coalescer: coalescer, driver: driver, permit: AirTTYTerminalStartPermit.standalone(.new)!
         )
         XCTAssertEqual(coalescer.inFlightBarrierCount, script.count - 1)
         XCTAssertEqual(coalescer.inFlightByteCount, expected)
@@ -81,7 +84,9 @@ final class TerminalSessionBarrierBudgetTests: XCTestCase {
             .ended(exitCode: 0, error: nil)
         ])
         let session = TerminalSessionCore(
-            transport: transport, appearance: makeIsolatedAppearance(), plugins: [],
+            transport: transport, appearance: makeIsolatedAppearance(),
+            checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
+            hostingResolver: TestHostingResolver(.localDaemon), plugins: [],
             initialSize: TerminalSize(cols: 80, rows: 24)
         )
         session.start()

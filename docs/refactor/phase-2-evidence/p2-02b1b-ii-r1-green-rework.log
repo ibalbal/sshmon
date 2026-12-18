@@ -1,0 +1,89 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 6] SSHMonCore
+[2 / 6] SSHMonCore
+[3 / 7] SSHMonCore
+[9 / 11] SSHMonCore
+[18 / 20] SSHMonCore
+[20 / 21] SSHMonCore
+[21 / 24] SSHMonCoreTests-product
+[24 / 33]
+[30 / 33] SSHMonCoreTests-product
+[32 / 33] SSHMonCoreTests-product
+[36 / 36] SSHMonCoreTests-product
+[37 / 41] SSHMonSSHMac
+[40 / 42] SSHMonSSHMacTests-product
+[42 / 44] SSHMonSSHMacTests-product
+[45 / 46] SSHMonSSHMacTests-product
+[48 / 48] SSHMonCore-product
+[51 / 57] TerminalCheckpointClient-product
+[57 / 59] TerminalCheckpointClient-product
+[58 / 59] TerminalSessionBench-product
+[61 / 61] TerminalCheckpointClient-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (10.91秒)
+Test Suite 'Selected tests' started at 2026-12-14 18:48:51.477.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 18:48:51.478.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 18:48:51.478.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:48:51.478.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:48:51.535.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 18:48:51.536.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 18:48:51.536.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:48:51.536.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:48:51.595.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 18:48:51.596.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 18:48:51.596.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:48:51.596.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:48:51.654.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 18:48:51.655.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 18:48:51.655.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:48:51.655.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:48:51.701.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 18:48:51.701.
+Test Suite 'TerminalCheckpointReworkGroupATests' started at 2026-12-14 18:48:51.701.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB1ForgetAfterFailedOrForeignOwnershipNeverDeletesOtherAccountsCheckpoint]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB1ForgetAfterFailedOrForeignOwnershipNeverDeletesOtherAccountsCheckpoint]' passed (0.035 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB2AccountLogoutPreventsPeriodicExplicitReattachAndDetachResurrection]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB2AccountLogoutPreventsPeriodicExplicitReattachAndDetachResurrection]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DeinitDuringInFlightPeriodicSavePreventsCommit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DeinitDuringInFlightPeriodicSavePreventsCommit]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DowngradeAndPTYReplacementSerializeWithFinalizeCommitCriticalSection]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DowngradeAndPTYReplacementSerializeWithFinalizeCommitCriticalSection]' passed (0.238 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB8EvictionFailureDoesNotReportCommittedAndRecreatedStoreConvergesOverCapacity]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB8EvictionFailureDoesNotReportCommittedAndRecreatedStoreConvergesOverCapacity]' passed (0.013 seconds).
+Test Suite 'TerminalCheckpointReworkGroupATests' passed at 2026-12-14 18:48:52.006.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.304 (0.305) seconds
+Test Suite 'TerminalCheckpointReworkGroupBTests' started at 2026-12-14 18:48:52.006.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationBetweenParserRestoreAndMainApplyNeverPublishesRestoredOrLeaksMetadata]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationBetweenParserRestoreAndMainApplyNeverPublishesRestoredOrLeaksMetadata]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationDuringCorruptCheckpointCleanupBlocksFallbackTransportLaunch]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationDuringCorruptCheckpointCleanupBlocksFallbackTransportLaunch]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5PreStartHistoryOnlyAndPendingRestoreBlockInputPasteAndRemoteResize]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5PreStartHistoryOnlyAndPendingRestoreBlockInputPasteAndRemoteResize]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled]' passed (0.019 seconds).
+Test Suite 'TerminalCheckpointReworkGroupBTests' passed at 2026-12-14 18:48:52.059.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.052 (0.052) seconds
+Test Suite 'TerminalCheckpointReworkGroupCTests' started at 2026-12-14 18:48:52.059.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6OldSuccessAfterNewFailureUpdatesLastSavedAtWhileKeepingNewerFailure]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6OldSuccessAfterNewFailureUpdatesLastSavedAtWhileKeepingNewerFailure]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6PostCommitDowngradeRevocationStillReflectsCommittedDiskTimestamp]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB6PostCommitDowngradeRevocationStillReflectsCommittedDiskTimestamp]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB9MidSyntheticRecoveryCheckpointRestoresCleanlyForSubsequentRealOutput]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupCTests testB9MidSyntheticRecoveryCheckpointRestoresCleanlyForSubsequentRealOutput]' passed (0.015 seconds).
+Test Suite 'TerminalCheckpointReworkGroupCTests' passed at 2026-12-14 18:48:52.098.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.039 (0.039) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-14 18:48:52.098.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.394 (0.397) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:48:52.098.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.394 (0.397) seconds

@@ -58,9 +58,9 @@ final class AirTTYPTYInputSafetyTests: XCTestCase {
             // 1. ZERO ackShellGeneration frames sent.
             // 2. Both write() and writeImmediately() are rejected (NEVER forwarded to G2).
             XCTAssertEqual(ackSentCount.value, 0, "ACK must NOT be sent before consumer dequeues .shellReplaced(2)")
-            let frozenImm = try await attachment.writeImmediately(Data("imm-frozen".utf8), forSessionID: "s-c2")
+            let frozenImm = try await attachment.writeImmediately(Data("imm-frozen".utf8), forSessionID: "s-c2", token: attachment.testToken(1))
             XCTAssertFalse(frozenImm, "writeImmediately must return false while frozen")
-            await attachment.write(Data("norm-frozen".utf8))
+            await attachment.write(Data("norm-frozen".utf8), token: attachment.testToken(1))
             XCTAssertEqual(dataSentCount.value, 0, "Frozen writes must NOT reach wire")
             XCTAssertEqual(ackSentCount.value, 0, "Still zero ACKs while .shellReplaced(2) unconsumed")
 
@@ -75,11 +75,11 @@ final class AirTTYPTYInputSafetyTests: XCTestCase {
             let ack = try AirTTYConnectionJSON.makeDecoder().decode(AirTTYPTYAckShellGenerationControlMessage.self, from: ackPayload)
             XCTAssertEqual(ack, .init(shellGeneration: 2))
 
-            // Verify frozen normal write emitted ONE .discarded(11) notice.
+            try await puller.expect(.input(.discarded(bytes: 10)), "frozen immediate discarded once")
             try await puller.expect(.input(.discarded(bytes: 11)), "frozen write discarded once")
 
             // After ACK completes, G2 input succeeds and ONLY post-ACK input reaches the wire.
-            let okAfterAck = try await attachment.writeImmediately(Data("g2-ok".utf8), forSessionID: "s-c2")
+            let okAfterAck = try await attachment.writeImmediately(Data("g2-ok".utf8), forSessionID: "s-c2", token: attachment.testToken(2))
             XCTAssertTrue(okAfterAck)
             let (ft, payload) = try await pty.readFrame(timeout: .seconds(5))
             XCTAssertEqual(ft, AirTTYPTYFrame.data); XCTAssertEqual(payload, Data("g2-ok".utf8))
@@ -148,9 +148,9 @@ final class AirTTYPTYInputSafetyTests: XCTestCase {
             )
 
             // G2 ACK succeeded, yet G3 is NOT yet consumed/acked -> writes MUST STILL BE FROZEN!
-            let blockedImm = try await attachment.writeImmediately(Data("stale-g2".utf8), forSessionID: "s-g3")
+            let blockedImm = try await attachment.writeImmediately(Data("stale-g2".utf8), forSessionID: "s-g3", token: attachment.testToken(2))
             XCTAssertFalse(blockedImm, "Old G2 ACK must NOT release G3 freeze")
-            await attachment.write(Data("stale-norm".utf8))
+            await attachment.write(Data("stale-norm".utf8), token: attachment.testToken(2))
 
             // Now consume .shellReplaced(3) -> G3 ACK is sent and G3 unlocks!
             try await puller.expect(.shellReplaced(generation: 3), "shellReplaced 3")
@@ -160,9 +160,10 @@ final class AirTTYPTYInputSafetyTests: XCTestCase {
                 try AirTTYConnectionJSON.makeDecoder().decode(AirTTYPTYAckShellGenerationControlMessage.self, from: ack3Payload),
                 .init(shellGeneration: 3)
             )
+            try await puller.expect(.input(.discarded(bytes: 8)), "stale G2 immediate discarded once")
             try await puller.expect(.input(.discarded(bytes: 10)), "frozen write during G3 discarded once")
 
-            let g3Sent = try await attachment.writeImmediately(Data("g3-ok".utf8), forSessionID: "s-g3")
+            let g3Sent = try await attachment.writeImmediately(Data("g3-ok".utf8), forSessionID: "s-g3", token: attachment.testToken(3))
             XCTAssertTrue(g3Sent)
             let (ft, payload) = try await pty.readFrame(timeout: .seconds(5))
             XCTAssertEqual(ft, AirTTYPTYFrame.data); XCTAssertEqual(payload, Data("g3-ok".utf8))
@@ -200,7 +201,7 @@ final class AirTTYPTYInputSafetyTests: XCTestCase {
             try await pty.write(try AttachmentWireFixture.shellReplacedFrame(2))
             try await puller.expect(.shellReplaced(generation: 2), "shellReplaced 2 delivered before ACK EPIPE")
             try await ackAttempted.wait("ACK write attempted onto half-closed socket", timeout: .seconds(5))
-            let immResult = try? await attachment.writeImmediately(Data("nope".utf8), forSessionID: "s-afs")
+            let immResult = try? await attachment.writeImmediately(Data("nope".utf8), forSessionID: "s-afs", token: attachment.testToken(2))
             XCTAssertNotEqual(immResult, true, "Failed ACK must never unlock generation")
             try await puller.expect(.daemonRestarting, "ACK EPIPE alone unblocked silent read side via M4")
             await attachment.detach(); try await puller.expect(.ended(exitCode: nil, error: nil), "ended after detach")
@@ -275,7 +276,7 @@ final class AirTTYPTYInputSafetyTests: XCTestCase {
             let pty = try await server.request("GET /v1/conn/stream/pty?ticket=tu2a", timeout: .seconds(5))
 
             // Hold input lane with an authorized in-flight write, then demote to exclusive observer.
-            let blockerTask = Task { await attachment.write(Data("blocker".utf8)) }
+            let blockerTask = Task { await attachment.write(Data("blocker".utf8), token: attachment.testToken(1)) }
             defer { blockerTask.cancel() }
             try await blockerInFlight.wait("blocker holding input lane", timeout: .seconds(5))
 
@@ -283,25 +284,24 @@ final class AirTTYPTYInputSafetyTests: XCTestCase {
             try await puller.expect(.controlChanged(.init(role: .observer, writeMode: "exclusive", controllerDeviceName: "Other")), "demoted")
 
             // Write while unauthorized & lane busy: MUST reject synchronously before entering input lane!
-            await attachment.write(Data("unauth".utf8))
+            await attachment.write(Data("unauth".utf8), token: attachment.testToken(1))
             XCTAssertEqual(laneWaitCount.value, 0, "Unauthorized write must reject BEFORE waiting on input lane")
             guard case .controlDenied(_, .write) = try await puller.next("controlDenied write") else {
                 return XCTFail("Expected .controlDenied(kind: .write)")
             }
 
-            // Re-promote to controller, release blocker, send fresh write -> ONLY blocker + fresh reach wire!
+            // Re-promote to controller, release blocker, send fresh write -> only fresh reaches the wire.
             try await pty.write(try AttachmentWireFixture.presenceFrame(yourRole: "controller", writeMode: "exclusive", controllerDeviceName: "MacBook"))
             try await puller.expect(.controlChanged(Self.controller), "re-promoted")
             releaseBlocker.release()
             try await withAirTTYTestDeadline("blocker task finished", unblock: { releaseBlocker.release(); blockerTask.cancel() }) {
                 await blockerTask.value
             }
-            await attachment.write(Data("fresh".utf8))
+            try await puller.expect(.input(.discarded(bytes: 7)), "parked blocker was revoked")
+            await attachment.write(Data("fresh".utf8), token: attachment.testToken(1))
 
-            let f1 = try await pty.readFrame(timeout: .seconds(5))
-            let f2 = try await pty.readFrame(timeout: .seconds(5))
-            XCTAssertEqual(f1.1, Data("blocker".utf8))
-            XCTAssertEqual(f2.1, Data("fresh".utf8), "Unauthorized write must NEVER send after promotion")
+            let frame = try await pty.readFrame(timeout: .seconds(5))
+            XCTAssertEqual(frame.1, Data("fresh".utf8), "Only fresh input may reach the wire")
             try await pty.write(try AttachmentWireFixture.exitControlFrame(0))
             try await puller.expect(.ended(exitCode: 0, error: nil), "ended")
         }
@@ -342,12 +342,12 @@ final class AirTTYPTYInputSafetyTests: XCTestCase {
             _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd")
             let pty = try await server.request("GET /v1/conn/stream/pty?ticket=taua", timeout: .seconds(5))
 
-            let blockerTask = Task { await attachment.write(Data("blocker".utf8)) }
+            let blockerTask = Task { await attachment.write(Data("blocker".utf8), token: attachment.testToken(1)) }
             defer { blockerTask.cancel() }
             try await blockerInFlight.wait("blocker holding input lane", timeout: .seconds(5))
 
             // Start victim write while AUTHORIZED -> deterministically confirm it parked on input lane!
-            let victimTask = Task { await attachment.write(Data("victim".utf8)) }
+            let victimTask = Task { await attachment.write(Data("victim".utf8), token: attachment.testToken(1)) }
             defer { victimTask.cancel() }
             try await victimParked.wait("authorized victim parked waiting on input lane", timeout: .seconds(5))
 
@@ -367,13 +367,12 @@ final class AirTTYPTYInputSafetyTests: XCTestCase {
                 await blockerTask.value
                 await victimTask.value
             }
+            try await puller.expect(.input(.discarded(bytes: 7)), "parked blocker was revoked")
             try await puller.expect(.input(.discarded(bytes: 6)), "revoked-then-regained input discarded ONCE")
 
-            await attachment.write(Data("post-ok".utf8))
-            let f1 = try await pty.readFrame(timeout: .seconds(5))
-            let f2 = try await pty.readFrame(timeout: .seconds(5))
-            XCTAssertEqual(f1.1, Data("blocker".utf8))
-            XCTAssertEqual(f2.1, Data("post-ok".utf8), "Revoked victim must NEVER reach wire even after re-promotion")
+            await attachment.write(Data("post-ok".utf8), token: attachment.testToken(1))
+            let frame = try await pty.readFrame(timeout: .seconds(5))
+            XCTAssertEqual(frame.1, Data("post-ok".utf8), "Only fresh input may reach the wire")
             try await pty.write(try AttachmentWireFixture.exitControlFrame(0))
             try await puller.expect(.ended(exitCode: 0, error: nil), "ended")
         }

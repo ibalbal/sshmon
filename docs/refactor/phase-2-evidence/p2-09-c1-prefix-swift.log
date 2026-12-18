@@ -1,0 +1,88 @@
+# P2-09 Closure 1 — Pre-Fix Swift Raw Failure Evidence
+# Executed against UNMODIFIED production code BEFORE any Swift fixes.
+# Covers ALL 5 Swift items: Item 1 (R2 password confirm), Item 2 (R2 iOS FleetStore persistence),
+# Item 3 (R5 ticket cancel after 200 headers / mid-body), Item 4 (Point 3 monitor->forward sessionID & quick-connect),
+# Item 5 (R9 legacy iOS Keychain key without kSecAttrGeneric).
+
+=== [1/3] SSHMonCoreTests (Items 3 & 4b) ===
+$ swift test --disable-sandbox --build-system native --package-path Packages/SSHMonKit --scratch-path .build/p2-09-c1-spm --filter P209Closure1CoreTests
+
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+[0/1] Planning build
+Building for debugging...
+[0/4] Write sources
+[1/4] Write swift-version--58304C5D6DBC2206.txt
+[3/6] Emitting module SSHMonCoreTests
+[4/6] Compiling SSHMonCoreTests P209Closure1CoreTests.swift
+[4/6] Write Objects.LinkFileList
+[5/6] Linking SSHMonKitPackageTests
+Build complete! (2.76s)
+Test Suite 'Selected tests' started at 2026-12-14 12:14:09.162.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-14 12:14:09.163.
+Test Suite 'P209Closure1CoreTests' started at 2026-12-14 12:14:09.163.
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testPoint3_QuickConnectCredentialSourcePreservesInlineIdentityAndAuthMethodAfterConsumption]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Closure1CoreTests.swift:216: error: -[SSHMonCoreTests.P209Closure1CoreTests testPoint3_QuickConnectCredentialSourcePreservesInlineIdentityAndAuthMethodAfterConsumption] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.AirTTYInlineIdentity(kind: SSHMonCore.AirTTYInlineIdentityKind.privateKey, keyType: Optional("ssh-ed25519"), publicKey: Optional("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"), hasCertificate: false))") - Quick-connect must preserve inlineIdentity after one-time consumption so Go can match live pooled session
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Closure1CoreTests.swift:221: error: -[SSHMonCoreTests.P209Closure1CoreTests testPoint3_QuickConnectCredentialSourcePreservesInlineIdentityAndAuthMethodAfterConsumption] : XCTAssertEqual failed: ("automatic") is not equal to ("privateKey") - Quick-connect must NOT downgrade authMethod to automatic after one-time consumption
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Closure1CoreTests.swift:226: error: -[SSHMonCoreTests.P209Closure1CoreTests testPoint3_QuickConnectCredentialSourcePreservesInlineIdentityAndAuthMethodAfterConsumption] : XCTAssertEqual failed: ("AirTTYConnectionTarget(serverID: "quick-point3-1", credentialRef: nil, local: false, host: "192.0.2.42", port: 22, username: "ops", authMethod: "automatic", privateKeyPath: nil, identityFiles: nil, certificatePath: nil, identityAgent: nil, externalKeys: nil, inlineIdentity: nil, timeoutSeconds: 15, engine: SSHMonCore.AirTTYEnginePreference.auto, bypassOverride: SSHMonCore.AirTTYBypassOverride.inherit, peerNodeID: nil, peerService: nil, sshConfigAlias: nil, jumpChain: Optional([SSHMonCore.AirTTYConnectionHop(id: "dbd27032-44f1-43c0-b851-b44268e53e83", credentialRef: Optional(SSHMonCore.AirTTYCredentialRef.jump(DBD27032-44F1-43C0-B851-B44268E53E83)), host: "198.51.100.10", port: 2222, username: "jump", authMethod: "password", privateKeyPath: nil, identityFiles: nil, certificatePath: nil, identityAgent: nil, externalKeys: nil, inlineIdentity: nil)]), preferredLocale: nil, persistentSessionMode: nil, persistentSessionName: nil)") is not equal to ("AirTTYConnectionTarget(serverID: "quick-point3-1", credentialRef: nil, local: false, host: "192.0.2.42", port: 22, username: "ops", authMethod: "privateKey", privateKeyPath: nil, identityFiles: nil, certificatePath: nil, identityAgent: nil, externalKeys: nil, inlineIdentity: Optional(SSHMonCore.AirTTYInlineIdentity(kind: SSHMonCore.AirTTYInlineIdentityKind.privateKey, keyType: Optional("ssh-ed25519"), publicKey: Optional("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"), hasCertificate: false)), timeoutSeconds: 15, engine: SSHMonCore.AirTTYEnginePreference.auto, bypassOverride: SSHMonCore.AirTTYBypassOverride.inherit, peerNodeID: nil, peerService: nil, sshConfigAlias: nil, jumpChain: Optional([SSHMonCore.AirTTYConnectionHop(id: "dbd27032-44f1-43c0-b851-b44268e53e83", credentialRef: Optional(SSHMonCore.AirTTYCredentialRef.jump(DBD27032-44F1-43C0-B851-B44268E53E83)), host: "198.51.100.10", port: 2222, username: "jump", authMethod: "password", privateKeyPath: nil, identityFiles: nil, certificatePath: nil, identityAgent: nil, externalKeys: nil, inlineIdentity: nil)]), preferredLocale: nil, persistentSessionMode: nil, persistentSessionName: nil)")
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testPoint3_QuickConnectCredentialSourcePreservesInlineIdentityAndAuthMethodAfterConsumption]' failed (0.181 seconds).
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelAfterHeadersReceivedClosesSessionAndThrowsCancellationError]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Closure1CoreTests.swift:71: error: -[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelAfterHeadersReceivedClosesSessionAndThrowsCancellationError] : XCTAssertEqual failed: ("0") is not equal to ("1") - Client cancelled after receiving ticket 200 OK headers MUST read sessionId and POST /sessions/{id}/close
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelAfterHeadersReceivedClosesSessionAndThrowsCancellationError]' failed (0.061 seconds).
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelMidBodyReadClosesSessionAndThrowsCancellationError]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Closure1CoreTests.swift:140: error: -[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelMidBodyReadClosesSessionAndThrowsCancellationError] : XCTAssertEqual failed: ("0") is not equal to ("1") - Client cancelled mid-body on ticket 200 OK MUST finish bounded body read and POST /sessions/{id}/close
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelMidBodyReadClosesSessionAndThrowsCancellationError]' failed (0.054 seconds).
+Test Suite 'P209Closure1CoreTests' failed at 2026-12-14 12:14:09.458.
+	 Executed 3 tests, with 5 failures (0 unexpected) in 0.295 (0.295) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' failed at 2026-12-14 12:14:09.458.
+	 Executed 3 tests, with 5 failures (0 unexpected) in 0.295 (0.295) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 12:14:09.459.
+	 Executed 3 tests, with 5 failures (0 unexpected) in 0.295 (0.296) seconds
+Note: Some test targets reported failures:
+  - SSHMonKitPackageTests (XCTest)
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+
+=== [2/3] SSHMonAppTests (Items 1a, 1b & 4a) ===
+$ xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/p2-09-c1-macos -only-testing:SSHMonAppTests/P209Closure1AppTests test
+
+Test Suite 'Selected tests' started at 2026-12-14 12:18:47.879.
+Test Suite 'SSHMonAppTests.xctest' started at 2026-12-14 12:18:47.879.
+Test Suite 'P209Closure1AppTests' started at 2026-12-14 12:18:47.879.
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testPoint3_ConnectionControllerMonitorToForwardSyncPassesLiveSessionIDWithNilCredentials]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209Closure1AppTests.swift:166: error: -[SSHMonAppTests.P209Closure1AppTests testPoint3_ConnectionControllerMonitorToForwardSyncPassesLiveSessionIDWithNilCredentials] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("fake-session-1")") - Auto port-forward sync after monitor open MUST pass live monitor sessionID for single-auth reuse
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testPoint3_ConnectionControllerMonitorToForwardSyncPassesLiveSessionIDWithNilCredentials]' failed (0.157 seconds).
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209Closure1AppTests.swift:120: error: -[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword] : XCTAssertEqual failed: ("Optional("tag:host-a")") is not equal to ("Optional("tag:host-b")") - Late one-time password confirmation from ConnectionController MUST NOT overwrite mutated host B's Keychain entry
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' failed (0.158 seconds).
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/P209Closure1AppTests.swift:70: error: -[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword] : XCTAssertEqual failed: ("Optional("tag:host-a")") is not equal to ("Optional("tag:host-b")") - Late password confirmation for mutated server A MUST NOT overwrite host B's Keychain entry
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' failed (0.158 seconds).
+Test Suite 'P209Closure1AppTests' failed at 2026-12-14 12:18:48.354.
+	 Executed 3 tests, with 3 failures (0 unexpected) in 0.473 (0.474) seconds
+Test Suite 'SSHMonAppTests.xctest' failed at 2026-12-14 12:18:48.354.
+	 Executed 3 tests, with 3 failures (0 unexpected) in 0.473 (0.475) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 12:18:48.354.
+	 Executed 3 tests, with 3 failures (0 unexpected) in 0.473 (0.476) seconds
+2026-12-14 12:18:59.546 xcodebuild[62046:41143000] [MT] IDETestOperationsObserverDebug: 13.067 elapsed -- Testing started completed.
+2026-12-14 12:18:59.546 xcodebuild[62046:41143000] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-14 12:18:59.546 xcodebuild[62046:41143000] [MT] IDETestOperationsObserverDebug: 13.067 sec, +13.067 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/y/data/ios/sshmon-wt/p2-09/.build/p2-09-c1-macos/Logs/Test/Test-SSHMon-2026.12.14_12-18-38-+0800.xcresult
+
+Failing tests:
+	P209Closure1AppTests.testPoint3_ConnectionControllerMonitorToForwardSyncPassesLiveSessionIDWithNilCredentials()
+	P209Closure1AppTests.testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword()
+	P209Closure1AppTests.testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword()
+
+** TEST FAILED **
+
+=== [3/3] iOS FleetStore & MobileKeychainStore Pre-Fix Runner (Items 2 & 5) ===
+$ CFFIXED_USER_HOME=/tmp/p2-09-c1-ios-prefix-home ios_c1_prefix_runner
+
+Test Case 'P209Closure1IOSTests.testR2_FleetStorePersistenceFailurePropagatesWithoutDivergedState' started.
+FAIL [Item 2 / R2]: FleetStore.upsertServer swallowed persistence write failure (localServers.count=1 diverged from disk)
+FAIL [Item 2 / R2]: FleetStore.upsertJumpChannel swallowed persistence write failure (jumpChannels.count=1 diverged from disk)
+Test Case 'P209Closure1IOSTests.testR9_LegacyKeychainPrivateKeyWithoutGenericAttrBackfillsMetadataAndEncodesTarget' started.
+FAIL [Item 5 / R9]: MobileKeychainStore.readInlineKeyMetadata on legacy item without kSecAttrGeneric returned hasPrivateKey=true keyType=nil publicKeyPresent=false (expected ssh-ed25519 backfilled publicKey)
+FAIL [Item 5 / R9]: AirTTYConnectionTarget encoding failed for legacy Keychain key: EncodingError.invalidValue: nil (Optional<String>). Path: inlineIdentity. Debug description: inlineIdentity kind "privateKey" requires non-empty single-line OpenSSH publicKey

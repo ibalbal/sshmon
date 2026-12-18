@@ -1,0 +1,66 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 10]
+[2 / 5] SSHMonCoreTests-product
+[4 / 10]
+[5 / 10]
+[7 / 10] SSHMonCoreTests-product
+[12 / 14] SSHMonCoreTests-product
+[14 / 14] SSHMonCoreTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (4.37秒)
+Test Suite 'Selected tests' started at 2026-12-14 18:36:02.564.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 18:36:02.565.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 18:36:02.565.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:36:02.565.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:36:02.635.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 18:36:02.636.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 18:36:02.636.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:36:02.636.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:36:02.704.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 18:36:02.705.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 18:36:02.705.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:36:02.706.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:36:02.770.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 18:36:02.771.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 18:36:02.771.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 18:36:02.771.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 18:36:02.817.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 18:36:02.818.
+Test Suite 'TerminalCheckpointReworkGroupBTests' started at 2026-12-14 18:36:02.818.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationBetweenParserRestoreAndMainApplyNeverPublishesRestoredOrLeaksMetadata]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationBetweenParserRestoreAndMainApplyNeverPublishesRestoredOrLeaksMetadata]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationDuringCorruptCheckpointCleanupBlocksFallbackTransportLaunch]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:202: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationDuringCorruptCheckpointCleanupBlocksFallbackTransportLaunch] : XCTAssertTrue failed - B4 corrupt: revoked corrupt restore must end with policyDenied
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:204: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationDuringCorruptCheckpointCleanupBlocksFallbackTransportLaunch] : XCTAssertTrue failed - B4 corrupt: revoked corrupt restore must NEVER launch .restore(0) or .new
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB4RevocationDuringCorruptCheckpointCleanupBlocksFallbackTransportLaunch]' failed (5.509 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:280: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport] : XCTAssertNil failed: "SSHMonCore.TerminalSessionCore" - B5: restore task must NOT strongly retain Core across async restore wait
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:289: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport] : XCTAssertTrue failed - B5: releasing Core during blocked restore must never launch transport late, got [SSHMonCore.FakeTerminalPTYTransport.Call.start(SSHMonCore.AirTTYTerminalOpenIntent.restore(SSHMonCore.AirTTYPTYResume(ptySessionID: "pty-b5d", resumeOffset: 50, attachIntent: SSHMonCore.AirTTYPTYAttachIntent.observe, controlLease: nil)))]
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport]' failed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5PreStartHistoryOnlyAndPendingRestoreBlockInputPasteAndRemoteResize]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:227: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5PreStartHistoryOnlyAndPendingRestoreBlockInputPasteAndRemoteResize] : XCTAssertTrue failed - B5: pre-start .historyOnly must NEVER call transport.resize or transport.write, got [SSHMonCore.FakeTerminalPTYTransport.Call.resize(SSHMonCore.TerminalSize(cols: 110, rows: 35))]
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:241: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5PreStartHistoryOnlyAndPendingRestoreBlockInputPasteAndRemoteResize] : XCTAssertTrue failed - B5: pre-start pending restore must NOT send/paste/resize to transport, got [SSHMonCore.FakeTerminalPTYTransport.Call.write(10 bytes), SSHMonCore.FakeTerminalPTYTransport.Call.write(11 bytes), SSHMonCore.FakeTerminalPTYTransport.Call.resize(SSHMonCore.TerminalSize(cols: 100, rows: 30))]
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5PreStartHistoryOnlyAndPendingRestoreBlockInputPasteAndRemoteResize]' failed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:338: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled] : XCTAssertEqual failed: ("removalFailed(hostExitConfirmed: false)") is not equal to ("removalFailed(hostExitConfirmed: true)") - B7: natural confirmed exit + forget(false) removal failure must preserve hostExitConfirmed == true
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:339: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled] : XCTAssertEqual failed: ("enabled") is not equal to ("disabled") - B7: post-ended revocation must publish .disabled
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:390: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled] : XCTAssertEqual failed: ("enabled") is not equal to ("disabled") - B7: post-ended revocation must publish .disabled even after .io failure
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointReworkGroupBTests.swift:391: error: -[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled] : XCTAssertNil failed: "io" - B7: post-ended revocation must clear stale .io failure warning
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB7NaturalExitAndFailureStateRemovalFailurePreserveHostExitAndPublishDisabled]' failed (0.015 seconds).
+Test Suite 'TerminalCheckpointReworkGroupBTests' failed at 2026-12-14 18:36:08.376.
+	 Executed 5 tests, with 10 failures (0 unexpected) in 5.557 (5.558) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-14 18:36:08.376.
+	 Executed 5 tests, with 10 failures (0 unexpected) in 5.557 (5.558) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 18:36:08.376.
+	 Executed 5 tests, with 10 failures (0 unexpected) in 5.557 (5.559) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

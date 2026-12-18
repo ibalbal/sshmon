@@ -1,0 +1,33 @@
+# P2-09 返工1 R2-W cp2 K9-1..5 — GREEN (worktree)
+# date: 2026-12-15T14:35:13Z
+# cmd: swift test --package-path Packages/SSHMonKit --filter 'P209Rework1K9AuthorizationTests|P209R2AuthorizationTests|P209R2TicketAndMetadataTests'
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2ConcurrentChannelsResolveCredentialsOnce]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2EpochAccountAndColdStartInvalidateProofs]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2FakeAndActorRetainNoCredentialsOrProofs]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2HandleAndCredentialsCannotBeEncodedTogether]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2HostSSHStillAllowsAuthorizedAuthentication]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2IdenticalEndpointsWithDifferentServerIDsNeverShareGrant]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MissingGrantCapabilityFailsBeforeReadingSecrets]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MonitorTaskRetainsNoSecretOverrides]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MonitorThenPTYUsesActivatedHandle]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectConsumedSourceCanBorrowSFTP]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectSeparatesConsumedTargetAndSavedHop]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2RevokeCancelsPendingAndLateOperations]' passed (0.001 seconds).
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.025 (0.026) seconds
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2ExternalSignRebuildsAndVerifiesBoundCertificatePayload]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2ForbiddenRoutesPerformZeroCredentialReadsEncodesAndWrites]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2GoldenConfigVersionPresenceMatchesRequestMode]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2LegacyEncryptedRSAPEMRequiresPassphraseAndDecrypts]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2TargetAndHopMetadataRequireNoPEMRead]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2TicketAndUpgradeDoNotActivatePendingOffer]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2TicketCancellationBeforeHeadersAfterHeadersAndMidBody]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2UpgradeFailureRevokesUnconsumedTicket]' passed (0.001 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.014 (0.015) seconds
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9_1_SFTPHandleAwaitingFirstByteRetainsNoMaterial]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9_3_RetirementRevokesInFlightOfferAndRefusesLateMaintenanceSuccess]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9Window1_RetirementDuringMaterialReadSendsNothing]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9Window2_RetirementAfterConnectBeforeWriteSendsNothing]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9Window3_LateStreamSuccessClosesStreamAndSessionAndRevokesOffer]' passed (0.001 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+	 Executed 25 tests, with 0 failures (0 unexpected) in 0.046 (0.049) seconds
+	 Executed 25 tests, with 0 failures (0 unexpected) in 0.046 (0.050) seconds

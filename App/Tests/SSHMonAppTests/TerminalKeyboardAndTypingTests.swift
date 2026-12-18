@@ -12,7 +12,8 @@ final class TerminalKeyboardAndTypingTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "shift-keys", host: "demo.invalid"),
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         session.showPreview()
         let shell = session.terminal
@@ -211,12 +212,14 @@ final class TerminalKeyboardAndTypingTests: SSHTerminalTestCase {
         let session = SSHTerminalSession(
             instanceNumber: 1,
             server: serverA,
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         let tab2 = SSHTerminalSession(
             instanceNumber: 2,
             server: serverA,
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         let shell = session.terminal
         shell.frame = NSRect(x: 0, y: 0, width: 720, height: 360)

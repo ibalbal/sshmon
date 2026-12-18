@@ -17,8 +17,7 @@ final class SSHSFTPSession: Identifiable {
     let server: ServerDefinition
     let isDemo: Bool
     @ObservationIgnored let connectionService: (any ConnectionService)?
-    let jumpHost: SSHJumpChannel?
-    @ObservationIgnored let useSavedCredentials: () -> Bool
+    let connectionParameters: Result<(AirTTYConnectionTarget, any AirTTYCredentialSource), any Error>
 
     var status: Status = .idle
     var sessionSnapshot: AirTTYSessionSnapshot?
@@ -177,10 +176,28 @@ final class SSHSFTPSession: Identifiable {
         self.server = server
         self.isDemo = isDemo
         self.connectionService = connectionService
-        self.jumpHost = jumpHost
         self.rootAnchorPath = rootAnchorPath.map(SFTPPath.normalize)
         self.isLockedToRoot = isLockedToRoot
-        self.useSavedCredentials = useSavedCredentials
+        // Freeze the authority at creation, before a later edit can rotate credentials under this tab.
+        self.connectionParameters = Result {
+            let configuration = server.sshConfiguration(
+                useSavedCredentials: useSavedCredentials(),
+                jumpHost: jumpHost
+            )
+            let isLocal = server.id == WorkbenchNodeItem.localMacNodeID
+            let directPeerID = server.isPeerSelfHost ? server.peerNodeID : nil
+            let target = try configuration.connectionTarget(
+                local: isLocal,
+                peerNodeID: directPeerID
+            )
+            let source = configuration.credentialSource(
+                target: target,
+                registry: AirTTYConnectionPresentation.shared.bindingRegistry,
+                local: isLocal,
+                peerNodeID: directPeerID
+            )
+            return (target, source)
+        }
         self.showHiddenFiles = isDemo ? false : UserDefaults.standard.bool(forKey: Self.showHiddenKey)
         self.autoFollowTerminal = isDemo ? false : UserDefaults.standard.bool(forKey: Self.autoFollowKey)
         self.quickLookController = SFTPQuickLookController(sessionID: id)

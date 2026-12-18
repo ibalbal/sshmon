@@ -1,0 +1,6 @@
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2LegacyEncryptedRSAPEMRequiresPassphraseAndDecrypts]' passed (0.002 seconds).
+AIRTTY-R2 PASS testR2TemporaryKeychainFailureNeverPersistsUnavailableMarker
+AIRTTY-R2 PASS testR2AuthorizedMigrationOfRealEncryptedLegacyRSAPEM
+AIRTTY-R2 PASS testR2LegacyMetadataLookupNeverReadsPEMDuringRendering
+AIRTTY-R2 PASS testR2LegacyKeyMigrationRetriesAfterUnlock
+# fixture: openssl genrsa -aes128 / -des3 traditional 'Proc-Type: 4,ENCRYPTED' PEM — Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2KeyFixtures.swift

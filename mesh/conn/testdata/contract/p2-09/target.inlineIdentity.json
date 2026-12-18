@@ -1,0 +1,42 @@
+{
+  "serverId": "airtty-inline-identity",
+  "host": "192.0.2.20",
+  "port": 22,
+  "username": "ops",
+  "authMethod": "privateKey",
+  "inlineIdentity": {
+    "kind": "privateKey",
+    "keyType": "sk-ssh-ed25519@openssh.com",
+    "publicKey": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fAAAABHNzaDo=",
+    "hasCertificate": true,
+    "certificateFingerprint": "SHA256:GVOl36vdibt4iCp/DHr/WYKGBJCwSptJZcp31hzSlQw"
+  },
+  "timeoutSeconds": 15,
+  "bypassOverride": "inherit",
+  "jumpChain": [
+    {
+      "id": "bastion-outer",
+      "host": "198.51.100.10",
+      "port": 2222,
+      "username": "jump-outer",
+      "authMethod": "agent",
+      "inlineIdentity": {
+        "kind": "none",
+        "hasCertificate": false
+      }
+    },
+    {
+      "id": "bastion-inner",
+      "host": "203.0.113.10",
+      "port": 2222,
+      "username": "jump-inner",
+      "authMethod": "privateKey",
+      "inlineIdentity": {
+        "kind": "privateKey",
+        "keyType": "ssh-ed25519",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
+        "hasCertificate": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,437 @@
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testBypassWritesMergeWithFreshServicePreferencesAndRespectSupport]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testEnginePickerDisablesUnavailableChoicesFromService]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testEngineReasonsHaveChineseAndEnglishDescriptions]' passed (0.012 seconds).
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testInspectorSendsDraftEngineAndSurfacesTheServiceError]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testMaintenanceUsesMeshPeerAndOpenSSHTargets]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testRenderConnectionSettingsWhenRequested]' passed (0.001 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.028 (0.030) seconds
+	 Executed 4 tests, with 4 tests skipped and 0 failures (0 unexpected) in 0.014 (0.015) seconds
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeRenderingTests testRenderAppViewsWhenRequested]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testActiveSessionTakesPrecedenceEvenBeforeFirstRoute]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testIdleMeshConsumesQ52AndOrdinaryHostHasNoBadge]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testLastRouteReceiptWinsRegardlessOfObservedTimeStateOrSessionOrder]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testReconnectWaitStartsOnceAndTerminalStateDropsRoute]' passed (0.103 seconds).
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testRTTDoesNotFabricateMeasurementOrHideZero]' passed (0.001 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.110 (0.111) seconds
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testAttachmentRendersRouteOutputAndNormalExitAndForwardsInput]' passed (0.135 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testDaemonRejectionRendersAsFailureWithChannelError]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testDaemonRestartAndReplacementRenderWithRetainedOutputAndDiscardNotice]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testDisconnectedStatesStartNewPTYAndFirstConnectionCannotReconnect]' passed (0.010 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testReconnectNowDuringDaemonOutageAttemptsResumeBeforeReady]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testReconnectNowReportsServiceErrorWithoutEndingSession]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testReplacementShellDiscardsOldReadinessAndItsPendingWrite]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testSessionSnapshotRendersReconnectAndInputEventsRenderQueueStatus]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShellStartupSendsQueuedCommandAfterOSC133PromptRenders]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShellStartupUsesFirstUnmarkedOutputAndRunsOnce]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShutdownCancelsWaitingForDaemonReady]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShutdownDetachesManagedPTYBeforeReturning]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testStreamDenialPreservesOutputAndDisablesInputWithReason]' passed (0.005 seconds).
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.206 (0.209) seconds
+Test Case '-[SSHMonAppTests.AirTTYTerminalDirectoryTests testLateDirectoryFromOldShellIsIgnoredAfterAutomaticReplacement]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultOpenFailuresWhenRequested]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultQueueAndPromptFormsWhenRequested]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultStreamFailuresAndRecoveryWhenRequested]' passed (0.004 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testApplicationDidBecomeActiveGuardsNilModelAndCustomDefaultsPreservesStandardAppearance]' passed (0.337 seconds).
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testAppModelObservationFiresForPanelDefaultsAndPendingPasswords]' passed (0.337 seconds).
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testAppModelObservationFiresWhenWorkspaceTabsAndSFTPOpenOrClose]' passed (0.164 seconds).
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testMeshPolicyRefreshTokenIncrementsOnAuthDenialCancellationAndIPCFailure]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testSendShellCommandRoutesToActiveCompanionDisplaySessionAfterSplitSwitchOrPrimaryClose]' passed (0.014 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.857 (0.858) seconds
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testAutonomyStoreCLIDiscoveryCachingAndDemoFixtures]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testClaudeQuotaHookRealUnixSocketEnforcesProtocolHeader]' passed (2.202 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testClaudeSnippetValidJSONAndSetupCommandShellSafe]' passed (0.214 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testDaemonSyncPullsCanonicalDefaultsWhenOnline]' passed (0.219 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testDockTableHeaderAndAutonomyViewRespectTenPointFontFloor]' passed (0.229 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testFallbackOrderReorderingAndBackoffMinuteClamping]' passed (0.209 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testGlobalSettingsPageAutonomyMetadataAndWindowTitle]' passed (0.206 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testLegacyThreeEngineJSONUpgradesToCanonicalFiveEngines]' passed (0.208 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testLocalPersistenceDefaultsNormalizationAndCorruptFallback]' passed (0.213 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testOfflineEditPersistsLocallyAndReplaysPutOnReconnect]' passed (0.216 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testQuotaCoordinatorFiveEngineDiscoveryTTLAndPriority]' passed (0.159 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testQuotaOverviewEmptyWithoutRealDataAndPopulatesDualWindowSnapshots]' passed (0.208 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testStaleInFlightFetchDoesNotOverwriteNewerLocalEdit]' passed (0.214 seconds).
+	 Executed 13 tests, with 0 failures (0 unexpected) in 4.502 (4.511) seconds
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testLiveBilingualSwitchingUpdatesMainMenuStatusBarCatalogAndSummaryPillsWithoutRestart]' passed (0.024 seconds).
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testSelfNodeFilteringCleanBrandDirsAndSilentMeshServerSyncWithoutAutoMonitoring]' passed (0.565 seconds).
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testSplitTerminalRoutesFollowTheirOwnServiceEventsAfterMeshUpgrade]' passed (0.020 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.609 (0.611) seconds
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testAtomicPersistenceRoundTripEnforces0600PermissionsAndRejectsSymlinks]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testDefaultPolicyInheritsBalancedAndSameEngineResumeAndSupportsPerBotOverrides]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testDistinctSpriteAssignmentAcrossEightBotsAndPersistentFollowUpReuse]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testSpritePoseMappingHeadlinesAndMachineSummary]' passed (0.001 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.011 (0.012) seconds
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testApplyPopulatesCPUAndMemoryHistoryAcrossSamplesAndSkipsDuplicateTimestamps]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testApplyTrimsSamplesOlderThanSixtySeconds]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testDemoSparklinePointsProducesChronologicalFinitePointsWithinWindow]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testRebootResetsHistoryAndInvalidateConnectionRetainsHistory]' passed (0.001 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Case '-[SSHMonAppTests.HybridSSHEngineAndOperationsTests testDualEngineSSHConnectionConfigurationPropagation]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.HybridSSHEngineAndOperationsTests testPortForwardRuleValidationCLISummaryAndAppModelRoundTrip]' passed (0.676 seconds).
+Test Case '-[SSHMonAppTests.HybridSSHEngineAndOperationsTests testServerEnginePreferenceDefaultsToAutoAndRoundTrips]' passed (0.001 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.678 (0.679) seconds
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testLiveResizeSIGWINCHCoalescingHUDPillLifecycleAndViewportDimensionsIsolation]' passed (0.568 seconds).
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testOpaqueBackingStoreHardwarePartialRedrawContainerSyncAndTenThousandLineScrollback]' passed (0.014 seconds).
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testSubRowSmoothTrackpadScrollingClampingAndITermKeyboardNavigation]' passed (0.027 seconds).
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testWorkspaceDividerGrabNSViewCursorSafetyAndSubagentBusyTitleLease]' passed (2.465 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 3.075 (3.077) seconds
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testExternalEditDefaultStagingRootLivesInsideTemporaryDirectoryWith0700AndRejectsSymlink]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testOrphanSweeperCleansDeadAirttyEditStagingDirectories]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testSFTPSessionsKeyedByWorkspaceWhilePreservingHostSingletonForwarding]' passed (0.011 seconds).
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testTerminalForwardUsesConnectionServiceAndClearsOwnedRules]' passed (0.319 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.342 (0.344) seconds
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testAirttyConfigRiskAnalyzerCatchesWhitespaceDoubleStarBareShellAndAllHookFindings]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testAutopilotPlanDigestCoversTierAndSubtaskRetriesAndPreventsDelimiterCollision]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testAutopilotStorePreventsDoubleStartCleansUpOrphanedRunAndCancelsTasks]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testEditorLineJumpPreventsOptionInjectionAndDeepLinkAuthorityConfusion]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testSecretRedactionScrubsPKCS8TruncatedPEMProviderTokensAndStaysLinear]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testWorktreeDeleteGuardResetsForceConfirmOnSwitchAndDetectsMutatedDirtyState]' passed (0.102 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testWorktreeValidatorRejectsHEADAndUnsafeBaseRefs]' passed (0.102 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.210 (0.212) seconds
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAirttyConfigTrustDraftFlagsRiskyWildcardsAndRejectsYoloPreset]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAutopilotAcceptanceReportActionsAndSecretRedaction]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAutopilotRaceFanoutValidationRejectsInvalidInputsAndAccepts2To4Slots]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAutopilotSimpleVsMultiWavePlanGenerationAndApproveAndStart]' passed (0.105 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testEditorLineJumpDescriptorsAndArgumentsForXcodeAndAntigravity]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testQuickLookDefaultStagingRootLivesInsideTemporaryDirectoryWith0700AndRejectsSymlink]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testWorktreeBranchValidatorRejectsUnsafeInputsAndAcceptsValidRefs]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testWorktreeDeleteHardGuardProtectsDirtyUnpushedAndArchiveHookFailures]' passed (0.104 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.224 (0.228) seconds
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testDiffReviewStoreSQLiteRoundTripAndSanitizedSendToAgent]' passed (0.015 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testDiffReviewStoreSwitchModesAndExpandCollapsedLargeFile]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testSnippetMeshSyncServiceLWWMergeAndTombstonePersistence]' passed (0.117 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testSourceControlCommitPushPRGuardsAndChecksVisibility]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testSSHOrphanSweeperCleansDeadAirttyQLAndCarryoversWork]' passed (0.108 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.247 (0.250) seconds
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testAccountSwitchAndLogoutRejectSuspendedSyncAndIsolateVaults]' passed (0.012 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testBatchLimitsIncludeTombstonesEscapedJSONAndInvalidItemError]' passed (0.508 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testEditsAdditionsAndDeletionsSurviveFetchAndPushAwaits]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testMutationQueuesFreshStatusAndRejectsOldResult]' passed (0.101 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testPersistenceFailureIsReportedAndRetryCanBecomeDurable]' passed (0.011 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testReviewPasteRequiresBracketedModeForMultilineAndFramesExactlyOnce]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testSyncBatches501DirtyRemoteIDsAndAcknowledgesOnlyExactEcho]' passed (0.882 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testSyntaxCacheIncludesExactTextAndComposerIncludesFullAnchor]' passed (0.102 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testTruncatedExpansionPreservesPartialMetadata]' passed (0.001 seconds).
+	 Executed 9 tests, with 0 failures (0 unexpected) in 1.629 (1.632) seconds
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testAIOpsDualGateBlocksPolicyOffAndUnsafeCommands]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testAIOpsFixCommandAlwaysRequiresEd25519AndNeverAutoExecutes]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testConcentricRadiusAndReduceMotionTokens]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testDecisionGateRejects409Conflict410GoneAndLocalExpiryAndDoubleSubmit]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testDecisionGateSigningApprovalAndValidationErrors]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testEntryPlacementDefaultsToSidebarBottomCollapsedAndPersistsToggle]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testFiveNodeCrossMachineDAGLayoutAndLineageOrdering]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testHandoffSuggestionBatteryAndLongTaskAndEnvHintFiltering]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testMASSandboxBackendFailsClosedSafely]' passed (0.103 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testNodeDispatchScoreRankingWithGpuToggleAndPressureWarning]' passed (0.104 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testWCAGContrastFixesForTertiaryTextMintAndCoral]' passed (0.002 seconds).
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.224 (0.228) seconds
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testAIOpsFixSanitizerExplicitDraftAndDoubleSubmitGuard]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testGoWireParityRuneCount404_429HandoffBranchBotRelookupAnd64KiBCap]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testIdentityLoaderAcceptsValidGo64ByteIdentityAndSignsVerifiably]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testIdentityLoaderRejectsSymlinkOversizedAndMismatchedKeysWith401]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testToggleBotAutoTriggerSafelyRelooksUpAfterConcurrentShrink]' passed (0.102 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.125 (0.128) seconds
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testConcurrentTeamSwitchPreventsCrossTeamLeakAndMapsHTTP402]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testDemoAuditHashChainsVerifyAndTamperedEntryFlagsBrokenSeq]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testMASSandboxBackendReportsUnavailableAndRejectsLivePlan]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testSandboxPreflightRejectsDangerousPathsAndFlagInjectionImages]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testShareCollabPolicyEnforcesReadonlyAndPermanentTierCLock]' passed (0.031 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testTeamRolePermissionsAndSoleOwnerGuard]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testTranscriptFilteringSanitizerRedactionAndTruncatedState]' passed (0.104 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.160 (0.164) seconds
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testCrossShareCollabPolicyNeverMutatesWrongShareID]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testDualAuditStatusLocalOnlyServerOnlyAndLeadingAtActorFilter]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testGovernanceURLAndSessionFileSecurityGuards]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testIsLoadingAuditResetsWhenRefreshGovernanceInterruptsReload]' passed (0.104 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testIsSavingCollabNeverFreezesWhenInterruptedMidSave]' passed (0.104 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testMultiEntryRedactedCopyExceedsSingleEntry4KiBCap]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testRefreshGovernanceClearsSelectedTeamWhenRemoved]' passed (0.003 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.228 (0.231) seconds
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testDefaultServerURLMigration]' passed (0.111 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testDirectEditionUsesExternalNetdInsteadOfSandboxedInProcessBridge]' passed (0.350 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessMeshIPCClientDispatchesStatusViaMockBackend]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessTerminalStreamAndDebouncedResizeOnSSHShellView]' passed (0.300 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testMacAppStoreBuildFlagsAndPrivacyManifestIntegrity]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testSSHConfigImportIntoAppModelWithKeychainKeyAndDeduplication]' passed (1.096 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 1.861 (1.864) seconds
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testBridgeUpgradePendingSurvivesRoutineEnsureAndUpdatesZeroCountWhenNotDeferred]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testConcurrentRestartNowAndEnsureDaemonAreSerializedWithoutDoubleShutdown]' passed (0.104 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (1.748 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringReadinessConfirmationReportsExitCode]' passed (0.747 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeTimesOutWhileEventRefreshIsHeld]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkObservationStopsBeforeShutdownCanTriggerANewEnsure]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkPreservesAnOperationErrorAcrossEpochs]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkReportsEnsureFailureThenRetriesOnNextDown]' passed (0.011 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.561 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDeferredUpgradeAbortsWhenFreshStatusShowsActivePTY]' passed (0.029 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.837 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testHotUpgradePrecheckDefersUntilIdleAndSupportsRestartNow]' passed (0.150 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testIdleSleepAssertionControllerLifecycleWithMockBackend]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentControllerRegistrationAndFallbackStates]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentStartHandlesFreshRegistrationAndAlreadyEnabledService]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testMainMenuHasQuitAndStopBackgroundDaemonOptCmdQAndPreservesCmdK]' passed (0.014 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testNewDaemonSocketStatusFailureReturnsWhileProcessIsRunning]' passed (0.469 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.358 seconds).
+	 Executed 20 tests, with 0 failures (0 unexpected) in 6.055 (6.064) seconds
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testInProcessMeshIPCClientThrowsMeshTOTPChallengeErrorOnTotpRequired]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testPasteableSecureFieldSingleLineConfigAndNewlineStripping]' passed (0.052 seconds).
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testSidebarAccountModalSheetPresentsTwoFactorModalAndAutoSubmitsOnPaste]' passed (0.891 seconds).
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testTwoStepTOTPModalStateSeparationErrorAndValidCompletion]' passed (0.006 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.952 (0.953) seconds
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testClosingAndReopeningSettingsTracksMeshVisibility]' passed (0.438 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonLogCreationPermissionsRotationAndSymlinkProtection]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonStderrWritesOver64KBWithoutPipeDeadlockAndReadsFailureDiagnosticFromOffset]' passed (1.558 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testMainMenuShortcutsAndSmartWorkspaceRouting]' passed (0.061 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testNotificationUserInfoParsesUUIDAndAppModelBringsTargetHostFront]' passed (0.164 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testWorkspaceColumnWidthsAndMonitorCollapsePersistAcrossTabSwitchesAndUserDefaultsReload]' passed (1.052 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 3.279 (3.282) seconds
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testBidirectionalFluidReflowPullsScrollbackDownWithoutBottomGap]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testCJKWideCharacterBidirectionalReflowAcrossOddAndEvenColumns]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testContinuousLiveResizeTrailingDebounceSuppressesMidDragSIGWINCHStorm]' passed (0.355 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testSubColumnResizePaintsExposedStripAndMetalPresentsWithTransaction]' passed (0.042 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testZshPromptSpacesAndClearedScreenDoNotCreatePhantomBlankRowsOrJumpPrompt]' passed (0.007 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.411 (0.413) seconds
+Test Case '-[SSHMonAppTests.MeshAppTests testAllowHostPTYRequiresDeviceOwnerAuthenticationBeforeUpdatingPolicy]' passed (0.012 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testAppModelPrivacyRedactionAndImmediateDebouncedPushOnStateChange]' passed (0.094 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testCrossDeviceSettingsPageRendersCloudSyncCardCleanly]' passed (0.121 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testDemoMeshControllerPopulatesDirectAndRelayPeers]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testIdentitiesRouteUnifiedAccountSheetArchiveAndServerEditorIntegration]' passed (0.808 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testNetdBinaryLookupAndIdleSleepConnectorToggle]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testOneClickPeerSelfAndSubnetChannelAndDeepLinkAndArchiveRoundTrip]' passed (0.071 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testPeerSelfDirectSFTPShowsDenialFromConnectionService]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testPeerSelfDirectTerminalUsesManagedPTYInSwiftTerm]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testPlanAAdaptiveSyncLoopAdjustsInterval15sTo3sAndPersistsToggle]' passed (0.185 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testSettingsViewRendersMeshCenterAndPeerRoutesCleanly]' passed (0.366 seconds).
+	 Executed 11 tests, with 0 failures (0 unexpected) in 1.681 (1.685) seconds
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testAllowHostSSHAndPortChangesRequireOwnerAuthWhileDisableIsInstant]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testEditionIndicatorAndRemoteLoginSettingsFallback]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testHostSSHServerRoutesMonitoringToPeerMetricsWhileKeepingTerminalAndSFTPOnHostSSH]' passed (0.010 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testInProcessMeshIPCClientDispatchesHostSSHProbe]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testLocalizableCatalogContainsCompleteBilingualHostSSHEntries]' passed (0.010 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testLocalizableCatalogRetiresAppleWatchCopyAndCoversCrossDeviceIPhoneIPadEntries]' passed (0.056 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testMonitorTerminalErrorsRetainOfflineSnapshotWithoutReopening]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testPeerSyncRoutesSandboxedHostSSHPeersAndSanitizesAdvisoryUsername]' passed (0.290 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testPeerUpgradeFromHostSSHToDirectPeerSelfMigratesInPlaceWithoutDuplicates]' passed (0.323 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testProbeHostSSHAndHostSSHOnlyShareCreation]' passed (0.004 seconds).
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.703 (0.705) seconds
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testAppModelCleansStaleAutoSyncedPeerServersOnDeleteAndDisappearanceWhileSignalConnected]' passed (0.291 seconds).
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testInProcessMeshIPCClientDispatchesDeletePeerNodeAndApproveNode]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testMacOSAndIOSLocalizableCatalogsContainBilingualNodeManagementEntries]' passed (0.013 seconds).
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testMeshDaemonControllerApproveDeleteAndSelfNodeProtection]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testTerminalForExplicitLocalTargetUsesManagedPTY]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testTerminalForSelfNodeUsesServiceLocalRoute]' passed (0.004 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.318 (0.320) seconds
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testDemoModeNeverMarksHostsStaleRegardlessOfTimestampAge]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testExplicitAlertMessageCountsTowardAlertCountIndependentlyOfStaleness]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testFrameZeroAlertCountIsSynchronouslyAccurateWhenMonitoredHostIsAlreadyStale]' passed (0.000 seconds).
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testStaleHostIDsTransitionsFromEmptyToStaleAndBackToEmptyImmediatelyOnFreshSnapshot]' passed (0.001 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testActivityStateMachineSnapshotAcrossShellBatchInteractiveTUIAndCompletion]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testEdgeDockHoverRevealsAndRetractsWithoutClosingPinnedDetail]' passed (1.374 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testHostConnectionStateIsIsolatedFromSteady1HzTelemetryUpdates]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testPureTerminalActivityStateMachineValueTransitionsAndEchoFiltering]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testServerSidebarUsesOneWindowAndStartsCollapsedWithoutPolling]' passed (0.083 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testSidebarRowHoverPreviewsAndAllowsMovingIntoMonitoring]' passed (1.441 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testSidebarShortcutKeepsTheHandleVisibleAndDoesNotRestoreDetachedWindows]' passed (0.075 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testTerminalTabStateIsIsolatedFromViewportScrollAndLatencyUpdates]' passed (0.004 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 2.982 (2.984) seconds
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.165 seconds).
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.393 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.557 (0.559) seconds
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacCertificateMetadataPreservesFullFingerprint]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacIdentityRotationInvalidatesPendingSave]' passed (0.175 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorStartsForwardWithoutCredentialReread]' passed (0.012 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorThenPTYUsesSameAuthorization]' passed (0.029 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacOneTimeOverrideIsConsumedAndReleased]' passed (0.134 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacSFTPAndExecDoNotInferAuthorityFromSessionID]' passed (0.001 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.356 (0.361) seconds
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testExternalEditorInPlaceAndAtomicRenameAutoReuploadDebouncingAndStopCleanup]' passed (1.670 seconds).
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testQuickLookSelectionSwitchingMultiWatchStopAndSymlinkSwapDefense]' passed (0.507 seconds).
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testQuickLookStagingPermissionsOversizeGuardDemoPreviewAndCleanupOnStop]' passed (0.012 seconds).
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testStreamDenialStopsRunningAndQueuedTransfers]' passed (0.016 seconds).
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testSystemSleepPreventionDuringQueuedRunningCancelledCompletedAndStoppedTransfers]' passed (0.038 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.244 (2.247) seconds
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testExternalEditSurfacesDisconnectWithoutReopeningOrRetrying]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testQuickLookAndExternalEditStampOwnerRecordAndPreserveOwnerAcrossSlotPruning]' passed (0.203 seconds).
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testStreamingFileInspectorRejectsSymlinksAndOversizeAndHashesMultiMegabyteFileOffMainThread]' passed (0.388 seconds).
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testSweepStagingDirectoriesRemovesDeadPIDSecretsAndEmptyParentsWhilePreservingLiveSessions]' passed (0.005 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.602 (0.604) seconds
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testDetachingThreeColumnWorkspaceHandsOffBothTerminalAndSFTPAndPreservesCustomColumnOrder]' passed (0.342 seconds).
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testFollowTerminalLongPathAutoFollowAndDemoFileOperations]' passed (0.062 seconds).
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testMacClientOptimizationsTabShortcutsMultilinePasteRecursiveFolderDragAndOpsBridge]' passed (0.412 seconds).
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testSFTPOpensRightOfMonitorAndRightOfTerminalAndClosesIndependently]' passed (0.330 seconds).
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testUploadConflictResolutionChmodOnlineTextEditorDragOutPromiseAndDividerResize]' passed (0.331 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 1.476 (1.477) seconds
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testAICLIHiddenCursorFooterPromptScanNoiseRejectionAndAltScreenTitles]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testInteractiveCLIPromptExtractionSlashCommandsAndGreetingUpgrade]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testObservedRelayAndBottomTelemetryStripLayout]' passed (0.035 seconds).
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testOfficialOSCTitleLocksConversationAndClearResetsForNewTopic]' passed (0.004 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.053 (0.054) seconds
+Test Case '-[SSHMonAppTests.ServerSpritePersistenceTests testFleetRowUsesCalmSFSymbolsAndLayoutsWithoutCollapse]' passed (0.303 seconds).
+Test Case '-[SSHMonAppTests.ServerSpritePersistenceTests testLegacyServerJSONContainingSpriteIDDecodesHarmlesslyAndOmitsKeyOnSave]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.ServerSpritePersistenceTests testSavingDisplayNamePreservesLiveSSHAndSFTPSessions]' passed (0.303 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.606 (0.607) seconds
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testAddServerOnEmptyFleetOpensEditorWhileDeletingLastServerStaysEmpty]' passed (1.242 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testConnectionParametersChangedDistinguishesMetadataFromTransport]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testMintAndTerminalActivityPaletteMeetWCAGAAAcrossAppearances]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testMonitorControlStyleMeetsHIGDesktopHitTargets]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSaveWithOpenTerminalSelectsNewHostInWorkbenchAndCTATitles]' passed (0.455 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSavingDisplayNamePreservesActiveTerminalAndNeverResurrectsDockPanel]' passed (0.439 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSettingsWindowButtonsDynamicTitleAndLastPaneRestoration]' passed (1.361 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSheetContentFittingSizesDoNotCollapse]' passed (0.346 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 3.848 (3.850) seconds
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testAlternateScreenDistinguishesVimFromAltScreenAICLIAndTmux]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testAltScreenAICLIInterruptClearsBusyWhilePlainVimStaysInteractiveTUI]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndClaudeCodeAndGeminiCLILiveTurnsToolPausesAndAliasedLaunch]' passed (2.682 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndCodexAndClaudeSessionsStayOscillationFreeAcrossStatusBarAndTabChip]' passed (4.217 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testPreTypingWhileAIFinishesAndExitOrCtrlDWithRecentTypingNeverStickState]' passed (3.027 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testScreenActivityProbeClassifiesClaudeCodexGeminiOpenCodeAiderAndIgnoresProse]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testStateMachineZeroOscillationAcrossThinkingPausesApprovalsAndHighRTTEchoes]' passed (0.001 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 9.942 (9.946) seconds
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testAICLIOrthogonalActivityStateMachineUnreadCompletionAndSilentBatchCommands]' passed (1.324 seconds).
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testAICLISynchronizedOutputScrollbackClearAndTitleSpinnerStayStable]' passed (0.021 seconds).
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testSynchronizedOutputScrollbackHistoryIntegrityAndNormalScreenMouseModeTrackpadScroll]' passed (0.018 seconds).
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testTerminalProtocolCPRClampingXTVersionAndCaretSubviewStability]' passed (0.120 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.483 (1.485) seconds
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testCommandPaletteSnippetsCrossServerSplitsBroadcastInputAndPersistentSessionModes]' passed (0.037 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testMetalDefaultFallbackLigaturesScrollbackOSC52PolicyAndVisualBell]' passed (0.206 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testOSC133PromptJumpCopyOutputGutterStickyBannerAndZeroInvasionShellHooks]' passed (0.023 seconds).
+/tmp/claude-501/s/352434035451/scratchpad/macbuild/App/Tests/SSHMonAppTests/TerminalArchitectureUpgradeTests.swift:266: error: -[SSHMonAppTests.TerminalArchitectureUpgradeTests testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward] : failed: caught error: "Error Domain=NSCocoaErrorDomain Code=4 "未能移除“6E814952-B87C-4615-8C25-7F046A4279C6”。" UserInfo={NSUserStringVariant=(
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward]' failed (0.245 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testWaitingApprovalFirstClassStateNotificationsAndExactPaneFocusRouting]' passed (0.514 seconds).
+	 Executed 5 tests, with 1 failure (1 unexpected) in 1.025 (1.027) seconds
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testCommandCCopyDoesNotWipeSelectionAndRespectsFindFieldFocus]' passed (0.011 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testCopyOnSelectAutoCopiesOnMouseUpAndCanBeDisabledInMenu]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testInteractiveTerminalActivityAssertion]' passed (0.000 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testLocalNetworkClassificationAndMeshExecutablePathCheck]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testNormalScreenSelectionIgnoresStaleMouseModeAndOptionBypassesAlternateScreenMouseMode]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testOSC52EndToEndEscapeSequencesWritePasteboardAndRejectReadQuery]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testRightClickContextMenuAlwaysAvailableInMouseModeWithITermActions]' passed (0.015 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testSafeWriteOnlyOSC52ClipboardSupportRespectsToggleAndMaxLimit]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testSelectionSurvivesStreamingOutputInMouseModeAndResizeSubviews]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testWorkspaceWindowDockLifecycleMergesByDefaultAndSupportsNewWindow]' passed (0.383 seconds).
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.438 (0.440) seconds
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testClearScreenErasesScrollbackAndPreservesAlternateScreenContent]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testContextMenuRespectsMouseReportingAndURLWhitelistBlocksUnsafeSchemes]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testDefaultBarCursorHasARealBlinkAnimationAfterFontChanges]' passed (0.040 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testDemoNeverStartsAShellOrAcceptsInputAndDoesNotDuplicateOutput]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testEmulatorSupportsAlternateScreenAndCursorPositioning]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testFindFieldCountsAsTerminalInputFocus]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testFontAndLineSpacingKeepAlternateScreenAndPTYGridConsistent]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testHistoryStaysAnchoredDuringOutputAndReturningResumesFollowing]' passed (0.073 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testInverseVideoRendersOpaquePillOverTransparentTerminalBacking]' passed (0.033 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testMonospaceFontCascadeExcludesProportionalNerdFontsAndRendersCLISpinnersCleanly]' passed (0.014 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testRealPTYRoundTripAndTerminalSize]' passed (0.086 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testReturnTriggersReconnectWhenDisconnectedAndOSC7DirectoryIsSanitized]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testSanitizedConfigurationArchiveRoundTripsAndDeduplicatesWithoutSecrets]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testStreamingOutputKeepsManualSelectionInANormalShell]' passed (0.003 seconds).
+	 Executed 14 tests, with 0 failures (0 unexpected) in 0.288 (0.291) seconds
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testContainerReattachRefreshDeferredFocusAndSafeDismantle]' passed (0.048 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testDisconnectAndManualResetClearStuckAICLIModesWhilePreservingScrollback]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testPrepareViewportSkipsAttachedTerminalAndSyncPtyDeduplicates]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testReturnToLatestSyncOutputTrackingAndSendSessionBytesAutoSnap]' passed (0.066 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testViewportOverlayStateIsolatesScrollPillsFromPerLineScrollOffsetUpdates]' passed (0.004 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.128 (0.130) seconds
+Test Case '-[SSHMonAppTests.TerminalInputLatencyAndCoalescingTests testCoreGraphicsPlainRowSkipsDefaultBackgroundFillsWhileStyledRowPreservesThem]' passed (0.005 seconds).
+/private/tmp/claude-501/s/352434035451/scratchpad/macbuild/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:58: error: -[SSHMonAppTests.TerminalInputLatencyAndCoalescingTests testManagedPTYKeepsInputResponsiveAndReportsItsOwnRoute] : failed: caught error: "Timed out waiting for PTY open after 3.003476083 seconds"
+Test Case '-[SSHMonAppTests.TerminalInputLatencyAndCoalescingTests testManagedPTYKeepsInputResponsiveAndReportsItsOwnRoute]' failed (3.103 seconds).
+	 Executed 2 tests, with 1 failure (1 unexpected) in 3.107 (3.108) seconds
+Test Case '-[SSHMonAppTests.TerminalKeyboardAndTypingTests testHiddenCursorInteractiveTypingZeroDelayAndServerFreeDynamicTabLabel]' passed (0.038 seconds).
+Test Case '-[SSHMonAppTests.TerminalKeyboardAndTypingTests testShiftKeyCombinationsAcrossKittyModifyOtherKeysStandardVTAndFocusRing]' passed (0.011 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.049 (0.050) seconds
+Test Case '-[SSHMonAppTests.TerminalPerformanceBaselineBench testRunTerminalPerformanceBaselineWhenRequested]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testCancelledStreamQuietTaskDeferDoesNotClearReplacementTaskReference]' passed (0.069 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testHighRTTHiddenCursorInlineEraseFlushesImmediatelyAndScrollToCancelsPendingDisplay]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testHistoryScrollbackPartialUpdateCoversShiftedViewportRow]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testReflowWiderPreservesWrappedScrollbackLines]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testScrolledLinesHaveDistinctCacheKeys]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testScrolledUpDEC2026PreservesCacheIdentityAndViewportBounds]' passed (0.015 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testSnapshotPreservesIdentityWhileCopyAndClearAllocateFreshIdentity]' passed (0.002 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.105 (0.106) seconds
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testMacTerminalViewPasteInBracketedPasteModeNeverEmitsNestedEndMarker]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testMetalRendererPreferenceTogglePersistenceAndCrossSessionSync]' passed (0.173 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testResponderChainSelectorsAndContextMenuSplitAndMetalItems]' passed (0.011 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSanitizePastedTextStripsBracketedPasteAndControlEscapesPreservingUTF8]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSplitContainerHorizontalVerticalCWDInheritanceFocusCyclingRatioAndCloseLifecycle]' passed (0.021 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSSHShellViewPasteRoutesBreakoutAttemptToConfirmationWithSanitizedText]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSSHTerminalPaneRendersSplitTreeAndUpdatesChildDimensionsOnRatioChange]' passed (0.265 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testStopCleansUpAllCompanionSessionsAndEnforcesMaxPanesCap]' passed (0.016 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.493 (0.495) seconds
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testClosePrimaryPanePreservesSurvivingCompanionOnSinglePaneStopAndDirectorySync]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testPreferenceTogglesSyncImmediatelyToCompanionPanesInDemoMode]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testSplitDividerGrabNSViewCleansUpDragAndCursorWithoutLeakingCursorStack]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testUnreadOutputBellAndCompletedTaskAggregateAndClearAcrossCompanionPanes]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testWorkspaceWindowControllerActiveConnectionsAndInputFocusAcrossSurvivingCompanion]' passed (0.073 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.102 (0.104) seconds
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testCircularBufferWrapUpdatesLinesTopAndNeverDisplaysStaleBottomSubagentRows]' passed (0.025 seconds).
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testFluidWidthShrinkAndEnlargeReflowPreservesHistoryAndActiveCursorLine]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testResizeWiderFromDefault80To120ExpandsMarginRightAndScrollsLongLines]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testSubagentStatusFooterBelowCursorSurvivesHeightShrinkAndEnlarge]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testTmuxDECLRMMBottomLeftSubagentPaneScrollsFullWidthLinesWithoutDisappearing]' passed (0.023 seconds).
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testWideCJKBoundaryOverwriteCleansOrphanHalfCellsInSplitPane]' passed (0.002 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.058 (0.060) seconds
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testAICLITabTitleSurvivesZshPreexecOSC2AndOSC1AndNeverShowsBarePath]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testChineseInputMethodMarkedTextAndWideCharacterCursorAlignmentInAICLI]' passed (0.034 seconds).
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testMultiTabSameServerCrossServerMonitorSyncAndMonitorCollapse]' passed (0.288 seconds).
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testOpenTabInCurrentDirectoryContextMenuPartialDirtyRectAndLiveLatency]' passed (0.205 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.535 (0.536) seconds
+Test Case '-[SSHMonAppTests.TerminalTrailingProbeTests testThrottledInteractiveCLIPromptReturnResolvesWithin150msDuringPhase2DwellAndEchoDoesNotBumpActivity]' passed (0.555 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testAnimatedExpandPreSizesPTYWithoutMidStartupResizeOrOrphanZshPercent]' passed (0.311 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testClosingWorkspaceWindowDetachesLiveSessionsWithoutStoppingThem]' passed (0.056 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testDockPanelPreservesFloatingMonitorPanelSuperclassAfterN3Retirement]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testDroppedWorkspaceKeepsPositionAcrossSwitchCollapseAndReset]' passed (0.621 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testGlobalAppearancePropagatesToDockPanelsAndTerminal]' passed (0.084 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testHiddenDetachedPanelsStayUnmountedAndSteadyMetricsDoNotInvalidateAppModel]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testPinnedTerminalSurvivesAppSwitchAndDetachHandsOffExpandedSession]' passed (0.208 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testSharedDetailsSwitchHostsWithoutNewWindowsOrStartingUnopenedConnections]' passed (0.378 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testSwitchingToAnotherApplicationKeepsExpandedTerminalVisibleAndDismissesMonitorOnlyPreview]' passed (0.259 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testTerminalReopensWithMonitorUntilExplicitlyClosed]' passed (0.269 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testWorkspaceMonitorTogglePreservesShellAndOutput]' passed (0.049 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testWorkspaceWindowLaysOutBeforeFeedingItsFirstPrompt]' passed (0.196 seconds).
+	 Executed 12 tests, with 0 failures (0 unexpected) in 2.435 (2.439) seconds
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testBrokerCoordinatorDemoModeNeverCallsIPC]' passed (0.014 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testBrokerCoordinatorHandlesDeallocatedStateSafely]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testBrokerCoordinatorSyncsAuthoritativeCountsResolvesAndDowngradesTierC]' passed (0.407 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testCanonicalAgentEventDecodingAndVendorRejection]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testLocalPTYSessionDemoModeGuardAndProxyEnvPreservation]' passed (0.007 seconds).
+	 Executed 6 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.431 (0.433) seconds
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testDetachedSessionAppearsInWorkbenchNodesAfterWindowClose]' passed (0.046 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testHostRowUsesLatestRouteAcrossTerminalAndMonitorUntilEachCloses]' passed (0.389 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testInlineApprovalDoesNotLeakAcrossSiblingSessionsOnSameNode]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testNodeBadgesUseObservedRoutesAndIgnoreHostSuffixes]' passed (0.423 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testQuickLauncherSupportsLocalMacPresetsAndWave2PlugInHook]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testResolveApprovalClearsLocalSessionAndProbeRegistryAndLazySFTPStaysPure]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testThisMacIsAlwaysPinnedFirstEvenWithoutRemoteServers]' passed (0.400 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testTierCApprovalDisallowsWorkspaceGrantAndDowngradesSafely]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testWorkbenchAndWorkspaceSharingSessionStayStableAcrossLayoutPasses]' passed (0.180 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testWorkbenchDetachBreaksHostingCycleAndTracksSessionPresentation]' passed (0.201 seconds).
+	 Executed 10 tests, with 0 failures (0 unexpected) in 1.652 (1.655) seconds
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testConversationTurnStreamsAssistantAndSubtaskCardsWithoutPastingIntoShell]' passed (0.030 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testDemoFixturesSeedRichMultiTurnMessagesAndSimulateStreaming]' passed (0.441 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testLegacyTargetNodeIDsDecodePreservesPrimaryNodeAndClearsTransientStreaming]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testManualAndAutoChildTerminalSyncRedactsSecretsAndDeduplicates]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testQuotaLimitStreamEventAndManualCancel]' passed (0.038 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testSwitchingConversationChildCLITabsAndSplitToggle]' passed (0.089 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.608 (0.611) seconds
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testBotAutonomousApprovalUpgradesTierBAndNeverWeakensTierC]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testBotOwnedSessionsAreHiddenFromStandaloneTerminalsAndCanBePromoted]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testCommandKTogglesSummonBarInTerminalAndFocusesComposerInBot]' passed (0.399 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testRemainingPercentQuotaFormattingAndExhaustionRouting]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testSidebarMetricsMatchV3CompactDefaultsAnd760ptFloor]' passed (0.000 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testSingleClickNodeDirectConnectsPureTerminalWithoutLandingModal]' passed (0.067 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.482 (0.483) seconds
+Test Case '-[SSHMonAppTests.WorkbenchV3ScreenshotTests testRenderV3WorkbenchScreenshotsWhenRequested]' passed (0.017 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testApprovalBarShortcutsDoNotCollideWithCommandReturn]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testColumnResolutionEnforcesNarrowMutexAnd420ptTerminalFloor]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testContextualInspectorTabsFilterByNodeCapabilityAndFixToggleSwitch]' passed (0.075 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testDualGroupSidebarSortsByStatusAndSwitchesToByNodeWithSpritePoses]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testFooterHasZeroSyncFileSystemCallAndLocalSamplerUpdatesAsync]' passed (0.029 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testInstantShellCloseTabFirstAndSingleWindowRouting]' passed (0.289 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testUpdatingBotSpritePersistsWithoutDiscardingLiveTerminal]' passed (0.386 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.781 (0.783) seconds
+Test Case '-[SSHMonAppTests.WorkbenchWave2ScreenshotTests testRenderWave2ScreenshotsWhenRequested]' passed (0.005 seconds).
+	 Executed 380 tests, with 6 tests skipped and 2 failures (2 unexpected) in 66.212 (66.362) seconds
+	 Executed 380 tests, with 6 tests skipped and 2 failures (2 unexpected) in 66.212 (66.363) seconds
+** TEST EXECUTE FAILED **

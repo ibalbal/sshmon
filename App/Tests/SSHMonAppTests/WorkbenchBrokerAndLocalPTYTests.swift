@@ -253,7 +253,7 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
             preset: .claudeCode,
             customCommand: ""
         )
-        let demoSession = LocalPTYSession(request: request, isDemo: true, isDark: true)
+        let demoSession = LocalPTYSession(request: request, isDemo: true, isDark: true, appearanceStore: makeTestAppearanceStore())
         XCTAssertTrue(demoSession.isScaffoldOnly)
         XCTAssertFalse(demoSession.start())
         XCTAssertFalse(demoSession.isRunning)

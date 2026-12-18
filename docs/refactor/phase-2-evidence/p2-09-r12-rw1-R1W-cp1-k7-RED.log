@@ -1,0 +1,61 @@
+# RED (pre-change code snapshot; same test files) 2026-12-15T08:15:57Z
+$ go test -race ./sshcore -run TestP209RW1 -count=1 -v
+=== RUN   TestP209RW1CertificateRequiredNoDowngrade
+    p2_09_rw1_auth_test.go:111: privateKey: certificate-required authentication succeeded without the certificate
+    p2_09_rw1_auth_test.go:111: automatic: certificate-required authentication succeeded without the certificate
+    p2_09_rw1_auth_test.go:111: agent: certificate-required authentication succeeded without the certificate
+    p2_09_rw1_auth_test.go:116: downgrade packets: bare-key offers=3 password=0 (certificate offers=3)
+--- FAIL: TestP209RW1CertificateRequiredNoDowngrade (0.06s)
+=== RUN   TestP209RW1MFARejectedPasswordNotInIdentity
+    p2_09_rw1_auth_test.go:168: rejected password entered the identity: [{method:publickey source: keyFP:SHA256:r3VcLQj3v3HInpXsbukDd+cIJ/uL+LefIzyx+Z70shE certFP: keyRef: password:[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]} {method:password source:password keyFP: certFP: keyRef: password:[245 127 201 185 230 194 67 34 27 59 118 98 128 100 223 67 180 128 183 118 221 3 238 59 62 221 31 59 101 187 186 185]} {method:keyboard-interactive source:otp keyFP: certFP: keyRef: password:[0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]}]
+--- FAIL: TestP209RW1MFARejectedPasswordNotInIdentity (0.01s)
+=== RUN   TestP209RW1RejectedPasswordThenKeySucceeds
+    p2_09_rw1_auth_test.go:231: authentication after a rejected password: Authentication failed: ssh: handshake failed: ssh: unable to authenticate, attempted methods [none password keyboard-interactive], no supported methods remain (keyboard-interactive answers ["stale-pw"])
+--- FAIL: TestP209RW1RejectedPasswordThenKeySucceeds (0.01s)
+=== RUN   TestP209RW1NoFallbackAfterTermination
+--- PASS: TestP209RW1NoFallbackAfterTermination (0.01s)
+=== RUN   TestP209RW1AttemptCancelledParentPublishesStop
+    p2_09_rw1_auth_test.go:295: attempt from a cancelled parent: check = <nil>
+--- FAIL: TestP209RW1AttemptCancelledParentPublishesStop (0.00s)
+=== RUN   TestP209RW1SignerMetadataRevokeRace
+==================
+WARNING: DATA RACE
+Write at 0x00c000360780 by goroutine 102:
+  runtime.mapIterNext()
+      /opt/homebrew/Cellar/go@1.25/1.25.14/libexec/src/runtime/map_swiss.go:172 +0x5c
+  sshmon/mesh/sshcore.(*endpointAuth).revoke()
+      /private/tmp/claude-501/s/992969116150/scratchpad/rw1red/mesh/sshcore/auth_session.go:366 +0x3e8
+  sshmon/mesh/sshcore.TestP209RW1SignerMetadataRevokeRace.func3()
+      /private/tmp/claude-501/s/992969116150/scratchpad/rw1red/mesh/sshcore/p2_09_rw1_auth_test.go:319 +0x7c
+
+Previous read at 0x00c000360780 by goroutine 101:
+  runtime.mapdelete_faststr()
+      /opt/homebrew/Cellar/go@1.25/1.25.14/libexec/src/internal/runtime/maps/runtime_faststr_swiss.go:401 +0x8c
+  sshmon/mesh/sshcore.(*endpointAuth).trackSigners()
+      /private/tmp/claude-501/s/992969116150/scratchpad/rw1red/mesh/sshcore/auth_session.go:211 +0x2c0
+  sshmon/mesh/sshcore.rw1BuildSignerCandidates()
+      /private/tmp/claude-501/s/992969116150/scratchpad/rw1red/mesh/sshcore/p2_09_rw1_adapter_test.go:11 +0x9c
+  sshmon/mesh/sshcore.TestP209RW1SignerMetadataRevokeRace.func2()
+      /private/tmp/claude-501/s/992969116150/scratchpad/rw1red/mesh/sshcore/p2_09_rw1_auth_test.go:318 +0x1c
+
+Goroutine 102 (running) created at:
+  sshmon/mesh/sshcore.TestP209RW1SignerMetadataRevokeRace()
+      /private/tmp/claude-501/s/992969116150/scratchpad/rw1red/mesh/sshcore/p2_09_rw1_auth_test.go:319 +0x2e4
+  testing.tRunner()
+      /opt/homebrew/Cellar/go@1.25/1.25.14/libexec/src/testing/testing.go:1934 +0x164
+  testing.(*T).Run.gowrap1()
+      /opt/homebrew/Cellar/go@1.25/1.25.14/libexec/src/testing/testing.go:1997 +0x3c
+
+Goroutine 101 (running) created at:
+  sshmon/mesh/sshcore.TestP209RW1SignerMetadataRevokeRace()
+      /private/tmp/claude-501/s/992969116150/scratchpad/rw1red/mesh/sshcore/p2_09_rw1_auth_test.go:318 +0x214
+  testing.tRunner()
+      /opt/homebrew/Cellar/go@1.25/1.25.14/libexec/src/testing/testing.go:1934 +0x164
+  testing.(*T).Run.gowrap1()
+      /opt/homebrew/Cellar/go@1.25/1.25.14/libexec/src/testing/testing.go:1997 +0x3c
+==================
+    testing.go:1617: race detected during execution of test
+--- FAIL: TestP209RW1SignerMetadataRevokeRace (0.12s)
+FAIL
+FAIL	sshmon/mesh/sshcore	0.771s
+FAIL

@@ -1,0 +1,28 @@
+=== RUN   TestP209RW1CP3MonitorWireSequence
+=== RUN   TestP209RW1CP3MonitorWireSequence/accepted
+=== RUN   TestP209RW1CP3MonitorWireSequence/noOffer
+=== RUN   TestP209RW1CP3MonitorWireSequence/missing
+=== RUN   TestP209RW1CP3MonitorWireSequence/duplicate
+=== RUN   TestP209RW1CP3MonitorWireSequence/late
+=== RUN   TestP209RW1CP3MonitorWireSequence/duplicateAfterRoute
+=== RUN   TestP209RW1CP3MonitorWireSequence/unexpected
+=== RUN   TestP209RW1CP3MonitorWireSequence/noRoute
+--- PASS: TestP209RW1CP3MonitorWireSequence (0.00s)
+    --- PASS: TestP209RW1CP3MonitorWireSequence/accepted (0.00s)
+    --- PASS: TestP209RW1CP3MonitorWireSequence/noOffer (0.00s)
+    --- PASS: TestP209RW1CP3MonitorWireSequence/missing (0.00s)
+    --- PASS: TestP209RW1CP3MonitorWireSequence/duplicate (0.00s)
+    --- PASS: TestP209RW1CP3MonitorWireSequence/late (0.00s)
+    --- PASS: TestP209RW1CP3MonitorWireSequence/duplicateAfterRoute (0.00s)
+    --- PASS: TestP209RW1CP3MonitorWireSequence/unexpected (0.00s)
+    --- PASS: TestP209RW1CP3MonitorWireSequence/noRoute (0.00s)
+=== RUN   TestP209RW1CP3PeerSFTPSnapshotAndReplay
+=== RUN   TestP209RW1CP3PeerSFTPSnapshotAndReplay/noOffer
+=== RUN   TestP209RW1CP3PeerSFTPSnapshotAndReplay/void
+--- PASS: TestP209RW1CP3PeerSFTPSnapshotAndReplay (0.05s)
+    --- PASS: TestP209RW1CP3PeerSFTPSnapshotAndReplay/noOffer (0.04s)
+    --- PASS: TestP209RW1CP3PeerSFTPSnapshotAndReplay/void (0.01s)
+=== RUN   TestP209RW1CP3SFTPRevokedAfterTicket
+--- PASS: TestP209RW1CP3SFTPRevokedAfterTicket (0.03s)
+PASS
+ok  	sshmon/mesh/connsvc	1.811s

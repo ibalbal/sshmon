@@ -44,6 +44,7 @@ type Hooks struct {
 	ProbePeer              func(context.Context, string) (proto.RouteInfo, error)
 	StartLocalForward      func(ctx context.Context, peerID string, remotePort, localPort int) (proto.LocalForwardStatus, error)
 	StopLocalForward       func(id string, localPort int) error
+	DrainLocalForward      func(id string) error
 	ListLocalForwards      func(peerID string) []proto.LocalForwardStatus
 	LocalPTYCaller         func() (ptyhost.Caller, error)
 	PTYHost                *ptyhost.Host
@@ -59,6 +60,7 @@ type Service struct {
 	hooks        Hooks
 	prefs        *preferenceStore
 	pool         *sshcore.Pool
+	businesses   businessRegistry
 	forwards     *sshcore.ForwardManager
 	forwardRules forwardRegistry
 	prompts      *conn.Broker
@@ -78,10 +80,10 @@ type Service struct {
 	cancel    context.CancelFunc
 	closeOnce sync.Once
 
-	mu         sync.Mutex
-	sessions   map[string]*session
-	tickets    map[string]*ticket
-	helpers    map[[32]byte]*helperGrant
+	mu                    sync.Mutex
+	sessions              map[string]*session
+	tickets               map[string]*ticket
+	helpers               map[[32]byte]*helperGrant
 	sshWork               sync.WaitGroup
 	streamWork            sync.WaitGroup
 	now                   func() time.Time
@@ -120,7 +122,8 @@ func New(h Hooks) (*Service, error) {
 		OnNetworkChanged: pool.TriggerProbeNow,
 	})
 	s := &Service{
-		hooks: h, prefs: prefs, pool: pool, trust: trust, lifecycle: lifecycle,
+		businesses: businessRegistry{account: accountBinding{scope: "local", gen: 1}},
+		hooks:      h, prefs: prefs, pool: pool, trust: trust, lifecycle: lifecycle,
 		forwards: sshcore.NewForwardManager(pool, lifecycle.ForwardReconnectPolicy()),
 		prompts:  conn.NewPromptBroker(),
 		dialer: conn.NewNetDialer(conn.NetDialerConfig{
@@ -131,12 +134,15 @@ func New(h Hooks) (*Service, error) {
 		tickets:  make(map[string]*ticket),
 		helpers:  make(map[[32]byte]*helperGrant),
 	}
+	// The trust store's write entry is the single trust revision commit
+	// point; invalidate every dependent scope.
+	trust.SetRevisionObserver(func(c conn.TrustRevisionChange) { s.pool.DisconnectTrust(c.Host, c.Port) })
 	s.initOpenSSH()
 	s.planner = conn.NewPlanner(conn.PlannerConfig{
 		Caps: h.Caps, SSHConfig: h.SSHConfig, SelfNodeID: h.SelfNodeID,
 		PeerLookup: h.PeerLookup, Preferences: s.Preferences,
 	})
-	s.events = newEventHub(s.prompts, s.lifecycle)
+	s.events = newEventHub(s.lifecycle)
 	s.ptyLifecycle = conn.NewLifecycle(conn.LifecycleConfig{})
 	s.sshHost = h.PTYHost
 	if h.PTYHost != nil {
@@ -162,7 +168,21 @@ func (s *Service) Close() {
 				s.removeSessionLocked(id, nil)
 			}
 		}
+		for token, t := range s.tickets {
+			if t.timer != nil {
+				t.timer.Stop()
+			}
+
+			delete(s.tickets, token)
+		}
+		var helpers []*helperGrant
+		for _, g := range s.helpers {
+			helpers = append(helpers, g)
+		}
 		s.mu.Unlock()
+		for _, g := range helpers {
+			g.clearAuthAll()
+		}
 		// Closing pooled transports unblocks channel I/O while stream handlers
 		// finish publishing their terminal events.
 		s.pool.Close()
@@ -213,5 +233,6 @@ func (s *Service) dialOptions(req sshcore.ConnectionRequest, sid string) sshcore
 		opts.PromptSessionID = sid
 	}
 	opts.HostKeyCallback = s.trust.HostKeyCallbackForRequest(req, broker, sid, sid != "")
+	opts.BackgroundHostKeyCallback = s.trust.HostKeyCallbackForRequest(req, nil, "", false)
 	return opts
 }

@@ -2,6 +2,7 @@ import SwiftUI
 import SSHMonCore
 
 struct ServerLinkTopologySection: View {
+    @Environment(\.serverEditorBinding) private var editor
     var model: AppModel
     let draft: ServerDefinition
     var password: String = ""
@@ -33,7 +34,7 @@ struct ServerLinkTopologySection: View {
         let pp = passphrase.isEmpty ? nil : passphrase
         probeTask = Task {
             do {
-                let res = try await model.testServerConnection(draft: targetDraft, password: pw, passphrase: pp)
+                let res = try await model.testServerConnection(draft: targetDraft, password: pw, passphrase: pp, editor: editor)
                 if !Task.isCancelled { report = res; isTesting = false }
             } catch {
                 if !Task.isCancelled { errorMessage = SSHOutputSanitizer.clean(error.localizedDescription); isTesting = false }

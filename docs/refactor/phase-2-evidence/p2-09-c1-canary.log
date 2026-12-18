@@ -1,0 +1,10 @@
+P2-09 Closure-1 Canary Scan, Strict JSON Whitelist & Live Holder Evidence (NO RAW SECRETS)
+canaries_exercised_and_authenticated=7/7 (target.password=1, target.key+passphrase+cert=1, externalKeyCertificates=1, hop1.password=1, hop2.privateKeyPEM=1, final.password=1)
+sse_exemptions=0 strict_structural_json_whitelist=true (all SSE event types & HTTP routes; unknown nested keys rejected)
+routes_scanned=17 sse_live=30 sse_replay=27 sse_snapshot=2 sse_slow=28 pending_ext_snapshot=6 pending_pw_snapshot=6
+live_holders_traversed_while_connected: sshPTYLeg=2 PooledClient=10 poolEntry=24 dialedSSH=24 Pool=4 ForwardManager=1 ptyhostSession=2
+unexpected_canary_hits=0
+positive_controls: nested_json=7/7 b64_cert_binary=1/1 unknown_nested_key=1/1 malformed_json=1/1 atomic_pointer_holder=2/2
+allowlist_b2_keygen: response_body=1 sse_and_all_holders_and_slog=0
+allowlist_b2_askpass: real_openssh_process_lifecycle_auto_release=true helper_response=1 post_wait_grant_stderr_sse_slog=0
+verdict=PASS

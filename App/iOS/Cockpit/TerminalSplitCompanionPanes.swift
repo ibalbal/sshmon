@@ -183,6 +183,7 @@ struct TerminalSplitSFTPCompanionPane: View {
                 MobileSFTPBrowserSheet(
                     title: session.title,
                     target: session.target,
+                    credentialSource: session.credentialSource,
                     initialPath: session.requestedSFTPInitialPath,
                     isEmbedded: true
                 )

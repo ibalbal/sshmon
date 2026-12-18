@@ -1,0 +1,14 @@
+=== RUN   TestP209RW1CP3OutcomeCapability
+--- PASS: TestP209RW1CP3OutcomeCapability (0.00s)
+=== RUN   TestP209RW1CP3StrictOutcome
+    p2_09_rw1_k24_wire_test.go:162: accepted invalid outcome {"grant":"void","passwordAccepted":null}
+    p2_09_rw1_k24_wire_test.go:162: accepted invalid outcome {"grant":"void","hopPasswordAccepted":null}
+    p2_09_rw1_k24_wire_test.go:162: accepted invalid outcome {"grant":"active","grant":"void"}
+    p2_09_rw1_k24_wire_test.go:162: accepted invalid outcome {"grant":"active","passwordAccepted":false,"passwordAccepted":true}
+    p2_09_rw1_k24_wire_test.go:162: accepted invalid outcome {"Grant":"active"}
+    p2_09_rw1_k24_wire_test.go:168: accepted ambiguous monitor auth {"kind":"route","kind":"auth","authOutcome":{"grant":"active"}}
+    p2_09_rw1_k24_wire_test.go:168: accepted ambiguous monitor auth {"kind":"auth","authOutcome":{"grant":"void"},"authOutcome":{"grant":"active"}}
+--- FAIL: TestP209RW1CP3StrictOutcome (0.00s)
+FAIL
+FAIL	sshmon/mesh/conn	0.834s
+FAIL

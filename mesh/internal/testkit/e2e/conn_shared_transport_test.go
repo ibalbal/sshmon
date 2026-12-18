@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,22 +11,23 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/frame"
-	"sshmon/mesh/netd"
 	"sshmon/mesh/proto"
+	"sshmon/mesh/sshcore"
 )
 
 const (
@@ -50,8 +50,16 @@ func testSharedPasswordTransport(t *testing.T, root string) {
 			return nil, nil
 		},
 	}
-	listener, signer := startSSHFixture(t, config, func() { dials.Add(1) }, serveSharedTransportChannel, nil)
-	target := conn.Target{
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "via shared SSH")
+	}))
+	t.Cleanup(destination.Close)
+	port := destination.Listener.Addr().(*net.TCPAddr).Port
+	listener, signer := startSSHFixture(t, config, func() { dials.Add(1) }, serveSharedTransportChannel, func(channel ssh.NewChannel) {
+		serveMaintenanceForward(t.Context(), channel, port)
+	})
+	target := conn.ConnectionTarget{
+		ServerID: "shared-password", CredentialRevision: uuid.NewString(),
 		Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, Username: "fixture",
 		AuthMethod: "password", BypassOverride: proto.BypassOff,
 	}
@@ -70,7 +78,7 @@ func testSharedPasswordTransport(t *testing.T, root string) {
 	if err := sharedTransportPost(ctx, client, "/trust", trust, nil); err != nil {
 		t.Fatal(err)
 	}
-	events, err := client.do(sharedTransportRequest(ctx, "/events", nil))
+	events, err := client.do(sharedTransportRequest(ctx, "/events?provider=1", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,8 +90,15 @@ func testSharedPasswordTransport(t *testing.T, root string) {
 		t.Fatalf("events AirTTY-Event-Epoch = %q, want %q", epoch, client.instanceID)
 	}
 
+	// The first PTY authenticates once. Subsequent streams reuse its transport.
+	pty, ticket := maintenancePTY(t, client, target)
+	scanner := bufio.NewScanner(events.Body)
+	prompts, err := completeSharedTransportAuth(ctx, client, scanner, map[string]conn.StreamKind{ticket.SessionID: conn.StreamKindPTY})
+	if err != nil || prompts != 1 {
+		t.Fatalf("shared PTY startup: prompts=%d, err=%v", prompts, err)
+	}
+	readPTYSession(t, pty)
 	tickets := []conn.TicketRequest{
-		{Target: target, Kind: conn.StreamKindPTY, PTY: &conn.PTYTicketOptions{Cols: 80, Rows: 24, Term: "xterm"}},
 		{Target: target, Kind: conn.StreamKindSFTP},
 		{Target: target, Kind: conn.StreamKindMonitor, Monitor: &conn.MonitorTicketOptions{BasicScript: monitorMarker}},
 		{Target: target, Kind: conn.StreamKindExec, Exec: &conn.ExecTicketOptions{Command: execMarker}},
@@ -97,6 +112,7 @@ func testSharedPasswordTransport(t *testing.T, root string) {
 	pending := make(map[string]conn.StreamKind, len(tickets))
 	for _, request := range tickets {
 		var ticket conn.TicketResponse
+		request.RequestID = uuid.NewString()
 		if err := sharedTransportPost(ctx, client, "/ticket", request, &ticket); err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +125,7 @@ func testSharedPasswordTransport(t *testing.T, root string) {
 			opened <- upgradeResult{wire, kind, err}
 		}(request.Kind, ticket.Ticket)
 	}
-	streams := make(map[conn.StreamKind]io.ReadWriteCloser, len(tickets))
+	streams := map[conn.StreamKind]io.ReadWriteCloser{conn.StreamKindPTY: pty}
 	for range tickets {
 		select {
 		case result := <-opened:
@@ -122,173 +138,45 @@ func testSharedPasswordTransport(t *testing.T, root string) {
 			t.Fatal(ctx.Err())
 		}
 	}
-	// None of the four concurrent upgrades was given a password in its ticket.
-	// Only answer prompts once all four streams have reached netd.
-	prompts, err := completeSharedTransportAuth(ctx, client, events.Body, pending)
+	extra, err := completeSharedTransportAuth(ctx, client, scanner, pending)
+	prompts += extra
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkSharedTransportTraffic(t, streams)
-	t.Logf("concurrent PTY, SFTP, monitor, exec via real netd on Unix socket: TCP dials=%d, SSH password callbacks=%d, SSE password prompts=%d", dials.Load(), authCalls.Load(), prompts)
+	checkSharedForward(t, ctx, client, target, port)
+	t.Logf("PTY, concurrent SFTP, monitor, exec and forward on real netd on Unix socket: TCP dials=%d, SSH password callbacks=%d, SSE password prompts=%d", dials.Load(), authCalls.Load(), prompts)
 	if dials.Load() != 1 || authCalls.Load() != 1 || prompts != 1 {
 		t.Fatal("expected one TCP connection, one SSH authentication, and one password prompt")
 	}
 }
 
-type fixtureControlClient struct {
-	httpClient *http.Client
-	once       sync.Once
-	instanceID string
-	helloErr   error
-}
-
-func sharedTransportClient(t *testing.T, dir, socket string) *fixtureControlClient {
+func checkSharedForward(t *testing.T, ctx context.Context, client *fixtureControlClient, target conn.ConnectionTarget, port int) {
 	t.Helper()
-	startFixtureDaemon(t, netd.Config{
-		StateDir: dir, ControlSocket: socket, LANMulticastPort: -1, DisableHardwareMachineID: true,
-	})
-	return fixtureSocketClient(t, socket)
-}
-
-func fixtureSocketClient(t *testing.T, socket string) *fixtureControlClient {
-	t.Helper()
-	var dialer net.Dialer
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			wire, err := dialer.DialContext(ctx, "unix", socket)
-			if err == nil {
-				// Bound reads on hijacked connections too.
-				_ = wire.SetDeadline(time.Now().Add(15 * time.Second))
-			}
-			return wire, err
-		},
+	rule := sshcore.PortForwardRule{ID: "shared", Enabled: true, Kind: "local", BindHost: "127.0.0.1", TargetHost: "127.0.0.1", TargetPort: port}
+	req := conn.ForwardsSyncRequest{ServerID: target.ServerID, Target: &target, RequestID: uuid.NewString(), Rules: []sshcore.PortForwardRule{rule}}
+	var result conn.ForwardsSyncResponse
+	if err := sharedTransportPost(ctx, client, "/forwards/sync", req, &result); err != nil || !result.OK || len(result.Statuses) != 1 || result.Statuses[0].State != "active" {
+		t.Fatalf("shared forward: %+v, err=%v", result, err)
 	}
-	t.Cleanup(transport.CloseIdleConnections)
-	client := &fixtureControlClient{httpClient: &http.Client{Transport: transport}}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	if err := client.ensureHello(ctx); err != nil {
+	url := "http://" + result.Statuses[0].BoundAddress
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return client
-}
-
-func newControlRequest(ctx context.Context, method, fullPath string, payload []byte) *http.Request {
-	var body io.Reader
-	if payload != nil {
-		body = bytes.NewReader(payload)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+fullPath, body)
+	resp, err := http.DefaultClient.Do(request)
 	if err != nil {
-		panic(err)
+		t.Fatal(err)
 	}
-	proto.SetControlRequestHeaders(req.Header, fixtureClientKind, fixtureClientVersion)
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil || string(data) != "via shared SSH" {
+		t.Fatalf("shared forward: %q %v", data, err)
 	}
-	return req
+	maintenanceSync(t, client, conn.ForwardsSyncRequest{ServerID: target.ServerID, Rules: []sshcore.PortForwardRule{}})
 }
 
-func (c *fixtureControlClient) ensureHello(ctx context.Context) error {
-	c.once.Do(func() {
-		req := newControlRequest(ctx, http.MethodGet, proto.ControlHelloPath, nil)
-		res, err := c.httpClient.Do(req)
-		if err != nil {
-			c.helloErr = fmt.Errorf("control hello failed: %w", err)
-			return
-		}
-		defer res.Body.Close()
-		if res.StatusCode != http.StatusOK {
-			var api conn.APIError
-			_ = json.NewDecoder(res.Body).Decode(&api)
-			c.helloErr = fmt.Errorf("GET %s: %s (%s)", proto.ControlHelloPath, res.Status, api.Code)
-			return
-		}
-		var hello proto.ControlHello
-		if err := json.NewDecoder(res.Body).Decode(&hello); err != nil {
-			c.helloErr = fmt.Errorf("decode control hello: %w", err)
-			return
-		}
-		instance := res.Header.Get(proto.ControlInstanceHeader)
-		upgrade, err := proto.ValidateControlHello(
-			proto.ControlProtocolHandshake(fixtureClientKind, fixtureClientVersion),
-			hello,
-			instance,
-		)
-		if err != nil {
-			c.helloErr = err
-			return
-		}
-		if upgrade != nil {
-			c.helloErr = fmt.Errorf("control hello upgrade required: %+v", *upgrade)
-			return
-		}
-		c.instanceID = instance
-	})
-	return c.helloErr
-}
-
-func (c *fixtureControlClient) do(req *http.Request) (*http.Response, error) {
-	if err := c.ensureHello(req.Context()); err != nil {
-		return nil, err
-	}
-	res, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	if got := res.Header.Get(proto.ControlInstanceHeader); got != c.instanceID {
-		_ = res.Body.Close()
-		return nil, fmt.Errorf("%s %s: %s = %q, want %q", req.Method, req.URL.Path, proto.ControlInstanceHeader, got, c.instanceID)
-	}
-	return res, nil
-}
-
-func sharedTransportRequest(ctx context.Context, path string, payload []byte) *http.Request {
-	method := http.MethodGet
-	if payload != nil {
-		method = http.MethodPost
-	}
-	return newControlRequest(ctx, method, "/v1/conn"+path, payload)
-}
-
-func sharedTransportPost(ctx context.Context, client *fixtureControlClient, path string, value, out any) error {
-	payload, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	res, err := client.do(sharedTransportRequest(ctx, path, payload))
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if out == nil && res.StatusCode == http.StatusNoContent {
-		return nil
-	}
-	if out != nil && res.StatusCode == http.StatusOK {
-		return json.NewDecoder(res.Body).Decode(out)
-	}
-	var api conn.APIError
-	_ = json.NewDecoder(res.Body).Decode(&api)
-	return fmt.Errorf("POST %s: %s (%s)", path, res.Status, api.Code)
-}
-
-func openSharedTransportStream(ctx context.Context, client *fixtureControlClient, kind conn.StreamKind, token string) (io.ReadWriteCloser, error) {
-	req := sharedTransportRequest(ctx, "/stream/"+string(kind)+"?ticket="+url.QueryEscape(token), nil)
-	req.Header.Set("Connection", "Upgrade")
-	req.Header.Set("Upgrade", "sshmon-bridge")
-	res, err := client.do(req)
-	if err != nil {
-		return nil, err
-	}
-	if stream, ok := res.Body.(io.ReadWriteCloser); ok && res.StatusCode == http.StatusSwitchingProtocols && res.Header.Get("Upgrade") == "sshmon-bridge" {
-		return stream, nil
-	}
-	_ = res.Body.Close()
-	return nil, fmt.Errorf("invalid stream upgrade: %s", res.Status)
-}
-
-func completeSharedTransportAuth(ctx context.Context, client *fixtureControlClient, events io.Reader, pending map[string]conn.StreamKind) (int, error) {
-	scanner := bufio.NewScanner(events)
+func completeSharedTransportAuth(ctx context.Context, client *fixtureControlClient, scanner *bufio.Scanner, pending map[string]conn.StreamKind) (int, error) {
 	var event string
 	var prompts int
 	for scanner.Scan() {
@@ -302,15 +190,15 @@ func completeSharedTransportAuth(ctx context.Context, client *fixtureControlClie
 		}
 		switch event {
 		case string(conn.SSEEventPrompt):
-			var prompt conn.PromptEvent
+			var prompt conn.CredentialPrompt
 			if err := json.Unmarshal([]byte(data), &prompt); err != nil {
 				return prompts, err
 			}
-			if _, ok := pending[prompt.SessionID]; !ok || prompt.Kind != "password" {
-				return prompts, fmt.Errorf("unexpected prompt %q for %s", prompt.Kind, prompt.SessionID)
+			if prompt.Kind != "credential" || len(prompt.Need) != 1 || prompt.Need[0] != "password" || len(prompt.RequestIDs) == 0 {
+				return prompts, fmt.Errorf("unexpected prompt %q, need %v", prompt.Kind, prompt.Need)
 			}
 			prompts++
-			answer := conn.PromptRespondRequest{Accepted: true, Secret: fixturePassword}
+			answer := conn.PromptRespondRequest{Result: sshcore.CredentialAvailable, Password: fixturePassword}
 			if err := sharedTransportPost(ctx, client, "/prompts/"+url.PathEscape(prompt.PromptID), answer, nil); err != nil {
 				return prompts, err
 			}

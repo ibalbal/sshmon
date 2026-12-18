@@ -204,7 +204,8 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
         let service = FakeConnectionService(defaultRoute: relay)
         let session = SSHTerminalSession(
             server: peerServer, isDemo: false,
-            connectionService: service
+            connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
         )
         model.terminalSessions.append(session)
         defer { session.stop() }

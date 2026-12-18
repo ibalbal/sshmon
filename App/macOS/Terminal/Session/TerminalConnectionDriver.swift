@@ -5,8 +5,7 @@ import SSHMonCore
 @MainActor
 final class TerminalConnectionDriver {
     private enum Input: Sendable {
-        case bytes(Data)
-        case attachmentBytes(Data, sessionID: String)
+        case bytes(TerminalAdmittedInput)
         case size(TerminalSize)
     }
 
@@ -14,6 +13,7 @@ final class TerminalConnectionDriver {
     private(set) var generation = UUID()
     private(set) var attached: AirTTYTerminalAttachedInfo?
 
+    private var admission = TerminalSessionInputAdmission()
     private var attachment: AirTTYTerminalAttachment?
     private var eventTask: Task<Void, Never>?
     private var stateTask: Task<Void, Never>?
@@ -39,7 +39,10 @@ final class TerminalConnectionDriver {
     }
 
     func open(
-        _ target: AirTTYTarget, size: TerminalSize, for session: SSHTerminalSession,
+        _ target: AirTTYConnectionTarget,
+        size: TerminalSize,
+        for session: SSHTerminalSession,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
         requestContext: AirTTYConnectionRequestContext
     ) {
         close()
@@ -51,7 +54,12 @@ final class TerminalConnectionDriver {
         }
 
         let attachment = AirTTYTerminalAttachment(
-            service: service, target: target, size: size, term: "xterm-256color", requestContext: requestContext
+            service: service,
+            target: target,
+            size: size,
+            term: "xterm-256color",
+            credentialSource: credentialSource,
+            requestContext: requestContext
         )
         self.attachment = attachment
         bindInput(to: attachment, terminal: session.terminal)
@@ -76,12 +84,16 @@ final class TerminalConnectionDriver {
                 return self?.attachment === attachment
             },
             sendData: { [weak self] bytes, scope in
+                guard let self else { return }
+                let sessionID: String?
                 switch scope {
-                case .interactive:
-                    inputs.yield(.bytes(Data(bytes)))
+                case .interactive: sessionID = nil
                 case .currentAttachment:
-                    guard let sessionID = self?.attached?.sessionID else { return }
-                    inputs.yield(.attachmentBytes(Data(bytes), sessionID: sessionID))
+                    guard let attached else { return }
+                    sessionID = attached.sessionID
+                }
+                if let input = admission.admit(Data(bytes), forSessionID: sessionID) {
+                    inputs.yield(.bytes(input))
                 }
             },
             resize: { inputs.yield(.size(TerminalSize(cols: $0, rows: $1))) },
@@ -90,8 +102,7 @@ final class TerminalConnectionDriver {
         inputTask = Task {
             for await input in stream {
                 switch input {
-                case .bytes(let bytes): await attachment.write(bytes)
-                case .attachmentBytes(let bytes, let sessionID): await attachment.write(bytes, forSessionID: sessionID)
+                case .bytes(let input): _ = try? await input.submit(to: attachment)
                 case .size(let size): await attachment.resize(size)
                 }
             }
@@ -102,6 +113,7 @@ final class TerminalConnectionDriver {
         _ event: AirTTYTerminalEvent, in session: SSHTerminalSession, events: ConnectionEventStore,
         requestContext: AirTTYConnectionRequestContext
     ) {
+        admission.observe(event)
         switch event {
         case .attached(let info):
             generation = UUID()
@@ -112,9 +124,7 @@ final class TerminalConnectionDriver {
             session.receiveAttachedOutput(segment.bytes, generation: generation)
         case .input(let notice):
             session.applyInputNotice(notice)
-        case .shellReplaced:
-            break // Input notices already report discarded keystrokes. Keep the terminal history.
-        case .streamGap, .replayEnded, .routeChanged, .controlChanged, .controlDenied, .reconnecting, .reconnected:
+        case .shellReplaced, .streamGap, .replayEnded, .routeChanged, .controlChanged, .controlDenied, .reconnecting, .reconnected:
             break // P2-05/06 接入
         case .daemonRestarting:
             stateTask?.cancel()
@@ -190,6 +200,7 @@ final class TerminalConnectionDriver {
         eventTask = nil
         attachment = nil
         attached = nil
+        admission = TerminalSessionInputAdmission()
     }
 
     func currentDirectory() async -> String? {

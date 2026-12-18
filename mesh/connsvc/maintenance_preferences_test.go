@@ -57,7 +57,7 @@ func TestHTTPProbeReportsUnavailableMeshRoute(t *testing.T) {
 	s := newHTTPContractService(t, Hooks{PeerLookup: func(string) (conn.PeerRouteState, bool) {
 		return conn.PeerRouteState{}, false
 	}})
-	request := conn.TestRequest{Target: conn.Target{
+	request := conn.TestRequest{Target: conn.ConnectionTarget{
 		PeerNodeID: "offline", PeerService: proto.PeerServiceHostSSH, Username: "example",
 	}}
 	res := requestHTTP(t, s, http.MethodPost, "test", marshalHTTPFixture(t, request))

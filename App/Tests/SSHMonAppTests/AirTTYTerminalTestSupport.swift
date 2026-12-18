@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SSHMonTestSupport
 import SwiftTerm
+import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore
 
@@ -53,4 +54,31 @@ func observeAirTTYTerminalOutput(_ terminal: SSHShellView, containing token: Str
         continuation.finish()
     }
     return output
+}
+
+extension XCTestCase {
+    @MainActor
+    func makeTestAppearanceStore() -> TerminalAppearanceStore {
+        let ephemeral = SSHTerminalAppearance.makeEphemeralDemoStore(tag: "test.\(UUID().uuidString)")
+        addTeardownBlock {
+            SSHTerminalAppearance.discardEphemeralDemoStore(suiteName: ephemeral.suiteName)
+        }
+        return ephemeral.store
+    }
+
+    /// Points the process-wide prompt presentation at a test client and hands it back unobserved at teardown.
+    /// `SSHTerminalSession` resolves its binding registry through this singleton, so a fixture registry left behind
+    /// would make every later test's saved server look retired.
+    @MainActor
+    func observeSharedPresentation(
+        _ client: ConnectionClient,
+        credentialStore: (any AirTTYCredentialStore)?,
+        bindingRegistry: AirTTYCredentialBindingRegistry
+    ) {
+        AirTTYConnectionPresentation.shared.observe(
+            client, bindingRegistry: bindingRegistry,
+            passwordCommitter: credentialStore.map { TestPasswordCommitter(store: $0, registry: bindingRegistry) }
+        )
+        addTeardownBlock { @MainActor in AirTTYConnectionPresentation.shared.stopObserving(client) }
+    }
 }

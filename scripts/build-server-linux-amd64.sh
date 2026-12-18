@@ -3,6 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/go/bin:$PATH"
+# shellcheck source=lib/go-toolchain.sh
+source "$PWD/scripts/lib/go-toolchain.sh"
+sshmon_use_go_toolchain "$PWD"
 
 out_dir="$PWD/build/sshmon-server-linux-amd64"
 archive="$PWD/build/sshmon-server-linux-amd64.tar.gz"
@@ -19,7 +22,6 @@ cp -R "$PWD/mesh/web/dist" "$out_dir/web"
 (
   cd "$PWD/mesh"
   export GOSUMDB="${GOSUMDB:-off}"
-  export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
   export GOPROXY="${GOPROXY:-https://mirrors.aliyun.com/goproxy/,https://goproxy.cn,direct}"
   export GOCACHE="$OLDPWD/.build/gocache"
   if [[ -d "$OLDPWD/.build/gopath/pkg/mod" ]]; then

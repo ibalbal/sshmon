@@ -103,7 +103,7 @@ struct JumpChannelsSubpage: View {
             Button("删除「\(jump.displayName)」", role: .destructive) {
                 pendingDeleteJump = nil
                 do {
-                    try fleetStore.deleteJumpChannel(id: jump.id)
+                    try fleetStore.configuration.deleteJumpChannel(id: jump.id)
                 } catch {
                     deleteError = error.localizedDescription
                 }
@@ -136,6 +136,9 @@ struct JumpChannelEditorSheet: View {
     @State private var privateKeyPEM: String = ""
     @State private var passphrase: String = ""
     @State private var errorText: String = ""
+    /// What the form opened with (P1-7): saves are computed against it; `.unreadable` blocks saving.
+    @State private var didPopulate = false
+    @State private var credentialBasis = FleetCredentialEditor.unsaved
 
     var body: some View {
         NavigationStack {
@@ -187,14 +190,23 @@ struct JumpChannelEditorSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("保存") { save() }.fontWeight(.bold) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { save() }.fontWeight(.bold).disabled(credentialBasis.isUnreadable)
+                }
             }
             .onAppear {
+                guard !didPopulate else { return }
+                didPopulate = true
                 if let j = existing {
                     name = j.name; host = j.host; port = String(j.port); username = j.username
                     auth = j.authentication == .privateKey ? .privateKey : .password
-                    let sec = MobileKeychainStore.shared.readJumpSecrets(jumpID: j.id)
+                    // The committed material populates the form; a failed read blocks saving (P1-7).
+                    credentialBasis = fleetStore.configuration.editor(for: j)
+                    let sec = credentialBasis.material
                     password = sec.password; privateKeyPEM = sec.privateKeyPEM; passphrase = sec.passphrase
+                    if credentialBasis.isUnreadable {
+                        errorText = FleetCredentialVault.Refusal.editBasisUnreadable.localizedDescription
+                    }
                 }
             }
             .onChange(of: host) { clearPasswordForChangedAddress() }
@@ -231,7 +243,9 @@ struct JumpChannelEditorSheet: View {
             parentJumpChannelID: existing?.parentJumpChannelID
         )
         do {
-            try fleetStore.upsertJumpChannel(ch, secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase))
+            try fleetStore.configuration.upsertJumpChannel(
+                ch, basis: credentialBasis, secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase)
+            )
             dismiss()
         } catch {
             errorText = error.localizedDescription

@@ -6,25 +6,35 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"slices"
 	"sync"
 	"time"
+
+	"sshmon/mesh/sshcore"
 )
 
 type Process struct {
-	cmd                   *exec.Cmd
-	stdin, stdout, stderr *os.File
-	diagnostics           StderrBuffer
-	secrets               []string
-	done                  chan struct{}
-	closeOnce             sync.Once
-	waitErr               error
+	cmd           *exec.Cmd
+	input         io.WriteCloser
+	stdin, stdout *os.File
+	stderr        *os.File
+	stderrPipe    *StderrPipeConsumer
+
+	done      chan struct{}
+	closeOnce sync.Once
+	waitErr   error
 }
 
-func (i Invocation) Start(ctx context.Context, secrets ...string) (*Process, error) {
+// Start launches the prepared OpenSSH process and immediately begins draining
+// stderr via the unified StderrPipeConsumer, strictly separating auth-phase
+// stderr from post-auth stderr (S4 / R4).
+func (i Invocation) Start(ctx context.Context, authSecrets func() []string) (*Process, error) {
 	if err := ctx.Err(); err != nil {
 		i.cleanup()
 		return nil, err
+	}
+	if i.Owner == nil {
+		i.cleanup()
+		return nil, sshcore.ErrScopeInvalidated
 	}
 	cmd := exec.Command(i.Executable, i.Args...)
 	cmd.Env = i.Environment("")
@@ -45,28 +55,71 @@ func (i Invocation) Start(ctx context.Context, secrets ...string) (*Process, err
 		}
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = child[0], child[1], child[2]
-	err := cmd.Start()
-	closeFiles(child[:])
-	if err != nil {
+	if err := i.Owner.Enter(); err != nil {
+		closeFiles(child[:])
 		closeFiles(parent[:])
 		i.cleanup()
 		return nil, err
 	}
-	p := &Process{cmd: cmd, stdin: parent[0], stdout: parent[1], stderr: parent[2],
-		done: make(chan struct{}), secrets: append(slices.Clone(secrets), i.Env[helperTokenEnv])}
+	defer i.Owner.Exit()
+	stderr := i.StderrConsumer(parent[2], authSecrets)
+	err := cmd.Start()
+	closeFiles(child[:])
+	if err != nil {
+		stderr.FinishOnExit()
+		closeFiles(parent[:])
+		i.cleanup()
+		return nil, err
+	}
+	p := &Process{
+		cmd:        cmd,
+		stdin:      parent[0],
+		input:      i.Owner.CommandInput(parent[0]),
+		stdout:     parent[1],
+		stderr:     parent[2],
+		stderrPipe: stderr,
+		done:       make(chan struct{}),
+	}
+
 	stop := context.AfterFunc(ctx, func() { _ = p.Close() })
 	go func() {
 		defer stop()
 		p.waitErr = cmd.Wait()
-		i.cleanup()
-		close(p.done)
-		// ControlMaster retains copies of the mux client's stdio. An
-		// already-blocked reader may not see EOF when the client exits.
+		// ControlMaster retains copies of the mux client's stdio. Set a short
+		// drain deadline synchronized with stderrMu so FinishAuthPhase cannot clear it.
 		deadline := time.Now().Add(processDrainWindow)
 		_ = p.stdout.SetReadDeadline(deadline)
-		_ = p.stderr.SetReadDeadline(deadline)
+		p.stderrPipe.MarkExited(deadline)
+		// Unified S4 cleanup order:
+		// (1) finish draining auth-phase stderr & sanitize + zero raw buffer,
+		// (2) ONLY THEN invoke i.cleanup() (which revokes helper grant & clears secrets),
+		// (3) ONLY THEN close(p.done) to expose Wait() / exit diagnostics.
+		<-p.stderrPipe.Done()
+		p.stderrPipe.ReleaseAuthSecretsProvider()
+		i.cleanup()
+		close(p.done)
 	}()
+	unlink, err := i.Owner.Track(p)
+	if err != nil {
+		return nil, err
+	}
+	go func() { <-p.done; unlink() }()
 	return p, nil
+}
+
+// FinishAuthPhase drains and sanitizes all auth-phase stderr and drops the
+// auth secret provider reference before callers release helper grants/secrets (S4).
+func (p *Process) FinishAuthPhase() {
+	if p == nil {
+		return
+	}
+	p.stderrPipe.FinishAuthPhase()
+}
+
+// SanitizeAndReleaseAuthSecrets finishes auth-phase stderr sanitization and
+// drops the auth secret provider reference.
+func (p *Process) SanitizeAndReleaseAuthSecrets() {
+	p.FinishAuthPhase()
 }
 
 func (i Invocation) cleanup() {
@@ -75,11 +128,9 @@ func (i Invocation) cleanup() {
 	}
 }
 
-func (p *Process) Stdin() io.WriteCloser { return p.stdin }
+func (p *Process) Stdin() io.WriteCloser { return p.input }
 func (p *Process) Stdout() io.Reader     { return processOutput{p.stdout, p.done} }
-func (p *Process) Stderr() io.Reader {
-	return io.TeeReader(processOutput{p.stderr, p.done}, &p.diagnostics)
-}
+func (p *Process) Stderr() io.Reader     { return p.stderrPipe.Reader() }
 func (p *Process) Done() <-chan struct{} { return p.done }
 
 // MuxClientExitGrace bounds SFTP teardown after stdout closes. ControlMaster
@@ -109,14 +160,15 @@ func (output processOutput) Read(buf []byte) (int, error) {
 }
 
 // Wait returns a normal remote exit status or an error from the local SSH
-// client. Callers drain stderr before waiting to include its diagnostics.
+// client. Auth-phase stderr has already been drained and sanitized before
+// p.done closes.
 func (p *Process) Wait() (int, error) {
 	<-p.done
 	code := p.cmd.ProcessState.ExitCode()
 	if code < 0 {
 		return code, p.waitErr
 	}
-	return code, ClassifyExit(code, p.diagnostics.String(), p.secrets...)
+	return code, ClassifyExit(code, p.stderrPipe.Diagnostics())
 }
 
 func (p *Process) Close() error {
@@ -129,8 +181,11 @@ func (p *Process) Close() error {
 			// Stop this command's mux client without signalling those helpers.
 			_ = p.cmd.Process.Kill()
 		}
-		closeFiles([]*os.File{p.stdin, p.stdout, p.stderr})
+		_ = p.stdin.Close()
+		_ = p.stdout.Close()
+		// Wait for p.done (which waits for stderr drain + sanitize + cleanup) BEFORE closing p.stderr!
 		<-p.done
+		_ = p.stderr.Close()
 	})
 	return nil
 }

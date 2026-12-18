@@ -29,6 +29,7 @@ const ptyGreeting = "ssh-pty-ready\n"
 type ptySSHFixture struct {
 	addr    string
 	key     ssh.PublicKey
+	signer  ssh.Signer
 	colors  chan string
 	starts  chan [2]uint32
 	resizes chan [2]uint32
@@ -46,6 +47,19 @@ func newPTYSSHFixture(t *testing.T, password string, exitCode *uint32) *ptySSHFi
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newPTYSSHFixtureWithHostKey(t, password, exitCode, signer)
+}
+
+// newPTYSSHFixtureLike replaces a backend server without changing the host
+// key, so the trust revision (and every transport verified under it) stays valid
+// (P2-11 B.21 K5-4).
+func newPTYSSHFixtureLike(t *testing.T, like *ptySSHFixture, password string, exitCode *uint32) *ptySSHFixture {
+	t.Helper()
+	return newPTYSSHFixtureWithHostKey(t, password, exitCode, like.signer)
+}
+
+func newPTYSSHFixtureWithHostKey(t *testing.T, password string, exitCode *uint32, signer ssh.Signer) *ptySSHFixture {
+	t.Helper()
 	config := &ssh.ServerConfig{NoClientAuth: password == ""}
 	if password != "" {
 		config.PasswordCallback = func(_ ssh.ConnMetadata, supplied []byte) (*ssh.Permissions, error) {
@@ -61,7 +75,7 @@ func newPTYSSHFixture(t *testing.T, password string, exitCode *uint32) *ptySSHFi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	f := &ptySSHFixture{addr: ln.Addr().String(), key: signer.PublicKey(), colors: make(chan string, 8), starts: make(chan [2]uint32, 8), resizes: make(chan [2]uint32, 8), shells: make(chan ssh.Channel, 32), closed: make(chan struct{}, 32)}
+	f := &ptySSHFixture{addr: ln.Addr().String(), key: signer.PublicKey(), signer: signer, colors: make(chan string, 8), starts: make(chan [2]uint32, 8), resizes: make(chan [2]uint32, 8), shells: make(chan ssh.Channel, 32), closed: make(chan struct{}, 32)}
 	go func() {
 		for {
 			raw, err := ln.Accept()
@@ -245,7 +259,12 @@ func TestSSHPTYReconnectStopsOnAuthAndHostIdentityErrors(t *testing.T) {
 			if tc.code == conn.ErrCodeAuthRequired {
 				password = "server-password"
 			}
+			// The auth case keeps the host key (only the server's
+			// authentication changes); the host identity case changes it.
 			targetAfter := newPTYSSHFixture(t, password, nil)
+			if tc.code == conn.ErrCodeAuthRequired {
+				targetAfter = newPTYSSHFixtureLike(t, first, password, nil)
+			}
 			var next atomic.Pointer[ptySSHFixture]
 			next.Store(first)
 			s, target := newPTYStreamService(t, next.Load)
@@ -288,7 +307,7 @@ func TestSSHPTYInitialAuthFailureOnStream(t *testing.T) {
 	assertHostedEOF(t, wire)
 }
 
-func newPTYStreamService(t *testing.T, backend func() *ptySSHFixture) (*Service, conn.Target) {
+func newPTYStreamService(t *testing.T, backend func() *ptySSHFixture) (*Service, conn.ConnectionTarget) {
 	t.Helper()
 	svc := newHTTPContractService(t, Hooks{Caps: conn.PlatformCaps{BypassTUN: true}, DialTCP: func(ctx context.Context, _, _ string, opts bypass.DialOptions) (net.Conn, bypass.Bound, error) {
 		var d net.Dialer
@@ -298,10 +317,10 @@ func newPTYStreamService(t *testing.T, backend func() *ptySSHFixture) (*Service,
 		wire, err := d.DialContext(ctx, "tcp", backend().addr)
 		return wire, bypass.Bound{Index: 1, Name: "en0"}, err
 	}})
-	return svc, conn.Target{Host: "192.0.2.1", Username: "pty", ServerID: "ssh-pty", Port: 22, BypassOverride: proto.BypassOn}
+	return svc, conn.ConnectionTarget{Host: "192.0.2.1", Username: "pty", ServerID: "ssh-pty", Port: 22, BypassOverride: proto.BypassOn}
 }
 
-func trustPTYFixture(t *testing.T, s *Service, target conn.Target, f *ptySSHFixture) {
+func trustPTYFixture(t *testing.T, s *Service, target conn.ConnectionTarget, f *ptySSHFixture) {
 	t.Helper()
 	if err := s.trust.Accept(target.Host, target.Port, f.key, true); err != nil {
 		t.Fatal(err)
@@ -400,7 +419,7 @@ func breakPTYSSHTransport(t *testing.T, s *Service, ticket conn.TicketResponse) 
 	if pc == nil {
 		t.Fatal("SSH transport missing from session")
 	}
-	_ = pc.Client().Close()
+	pc.Invalidate()
 }
 
 type testSSHMeshPath struct {
@@ -433,7 +452,7 @@ func TestSSHPTYAnnouncesMeshMigrationWithoutReopeningShell(t *testing.T) {
 		}
 		return &testSSHMeshTransport{Conn: wire, path: &path}, nil
 	}})
-	target := conn.Target{Host: "192.0.2.1", Username: "pty", Port: 22, PeerNodeID: "peer", PeerService: proto.PeerServiceSubnet}
+	target := conn.ConnectionTarget{Host: "192.0.2.1", Username: "pty", Port: 22, PeerNodeID: "peer", PeerService: proto.PeerServiceSubnet}
 	trustPTYFixture(t, s, target, f)
 	events := subscribeStreamEvents(t, s)
 	ticket := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: target})

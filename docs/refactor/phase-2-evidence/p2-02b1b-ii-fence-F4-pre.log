@@ -1,0 +1,23 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 590]
+[Planning deferred tasks]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-fence-spm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[38 / 285] SSHMonTestSupport-product
+error: unable to open output file '/Users/y/.cache/clang/ModuleCache/3C2KMF5MEJV84/metal_types-IP8T4W5TF1KV.pcm': 'Operation not permitted'
+1 error generated.
+<built-in>:1:10: fatal error: could not build module 'metal_types'
+#include "metal_types"
+ ~~~~~~~~^~~~~~~~~~~~~
+error: unable to open output file '/Users/y/.cache/clang/ModuleCache/3C2KMF5MEJV84/metal_stdlib-IP8T4W5TF1KV.pcm': 'Operation not permitted'
+1 error generated.
+3 errors generated.
+error: CompileMetalFile /Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/Shaders.metal failed with a nonzero exit code. Command line:     cd /Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm
+    /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0.fs7MLf/Metal.xctoolchain/usr/bin/metal -c -target air64-apple-macos15.0 -I/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-fence-spm/out/Products/Debug/include -F/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-fence-spm/out/Products/Debug -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -fmetal-math-mode\=fast -fmetal-math-fp32-functions\=fast -serialize-diagnostics /Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-fence-spm/out/Intermediates.noindex/SwiftTerm.build/Debug/SwiftTerm_SwiftTerm-b.build/Metal/Shaders.dia -o /Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-fence-spm/out/Intermediates.noindex/SwiftTerm.build/Debug/SwiftTerm_SwiftTerm-b.build/Metal/Shaders.air -MMD -MT dependencies -MF /Users/y/data/ios/sshmon-wt/p2-02b1b-ii/.build/p2-02b1b-ii-fence-spm/out/Intermediates.noindex/SwiftTerm.build/Debug/SwiftTerm_SwiftTerm-b.build/Metal/Shaders.dat /Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/Shaders.metal
+error: Build failed
+error: fatalError

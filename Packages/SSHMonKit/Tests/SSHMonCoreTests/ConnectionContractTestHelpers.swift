@@ -131,6 +131,33 @@ struct GoldenFixtureEntry {
         )
     }
 
+    // Credential answers are outbound only. Compare the production encoder directly with Go.
+    static func credentialAnswer(_ suffix: String, _ result: AirTTYCredentialAnswer.Result) -> GoldenFixtureEntry {
+        let answer = AirTTYCredentialAnswer(promptID: "pr-1", result: result)
+        func encoded() throws -> ContractJSONValue {
+            try ContractJSONValue.parse(AirTTYConnectionJSON.makeEncoder().encode(answer))
+        }
+        return GoldenFixtureEntry(
+            filename: "p2-09/prompts.credential.\(suffix).request.json",
+            isNullPlaceholder: false,
+            verifyRoundTrip: { data, file, line in
+                try ConnectionContractHarness.assertSemanticallyEqual(encoded(), ContractJSONValue.parse(data), file: file, line: line)
+            },
+            verifyUnknownField: { data, file, line in
+                do {
+                    guard case .object(var fields) = try ContractJSONValue.parse(data) else {
+                        return XCTFail("Expected a credential answer object", file: file, line: line)
+                    }
+                    fields["__unknownContractField__"] = .bool(true)
+                    let paths = try ConnectionContractHarness.collectUnknownKeyPaths(original: .object(fields), reencoded: encoded())
+                    XCTAssertEqual(paths, ["$.__unknownContractField__"], file: file, line: line)
+                } catch {
+                    XCTFail("Credential answer validation failed: \(error)", file: file, line: line)
+                }
+            }
+        )
+    }
+
     static func arrayOfObjects<T: Codable>(_ filename: String, element: T.Type) -> GoldenFixtureEntry {
         GoldenFixtureEntry(
             filename: filename,

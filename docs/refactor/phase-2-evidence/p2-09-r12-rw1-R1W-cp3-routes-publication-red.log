@@ -1,0 +1,8 @@
+=== RUN   TestP209RW1CP3FIDO2OnOpenSSHPlatform
+    p2_09_rw1_cp3_route_guard_test.go:192: OpenSSH Offer disposition = <nil>, want void
+--- FAIL: TestP209RW1CP3FIDO2OnOpenSSHPlatform (0.01s)
+=== RUN   TestP209RW1CP3HostSSHJumpNoPeerLookup
+--- PASS: TestP209RW1CP3HostSSHJumpNoPeerLookup (0.01s)
+FAIL
+FAIL	sshmon/mesh/connsvc	0.790s
+FAIL

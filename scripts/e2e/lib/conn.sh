@@ -19,7 +19,7 @@ conn_run() {
     local scenario=$1 name lib_dir
     shift
     for name in AIRTTY_E2E_CONTROL_SOCKET "$@"; do
-        if [[ -z ${!name:-} ]]; then
+        if [[ -z ${!name+x} || ( $name != AIRTTY_E2E_JUMP_CHAIN && -z ${!name:-} ) ]]; then
             printf 'SKIP: missing %s\n' "$name"
             exit 77
         fi
@@ -35,7 +35,7 @@ conn_run() {
 
     # Read the HTTP upgrade and binary stream from a single buffered socket.
     # The shell never handles binary payloads or secrets in command arguments.
-    exec python3 - "$scenario" "$lib_dir" <<'PY'
+    exec python3 -B - "$scenario" "$lib_dir" <<'PY'
 import contextlib
 import difflib
 import http.client
@@ -52,6 +52,9 @@ import sys
 import time
 import urllib.parse
 import uuid
+
+sys.path.insert(0, sys.argv[2])
+from conn_auth import credential_provider, jump_via, ssh_target
 
 
 CONTROL_HELLO_PATH = "/v1/conn/hello"
@@ -78,6 +81,7 @@ def discover_protocol_version(lib_dir):
     if cli:
         proc = subprocess.run(
             [cli, "version", "--json"],
+            env={k: os.environ[k] for k in os.environ if not k.startswith("AIRTTY_E2E_")},
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -119,11 +123,13 @@ def validate_hello(response, hello):
     remote_min = protocol.get("minProtocolVersion")
     if not is_protocol_version(remote_version) or not is_protocol_version(remote_min):
         raise RuntimeError(f"{CONTROL_HELLO_PATH} returned invalid protocol version")
+    if remote_version.split(".")[0] != "2" or tuple(map(int, remote_min.split("."))) > (2, 0, 0):
+        raise RuntimeError("unsupported control protocol (upgradeRequired)")
     capabilities = protocol.get("capabilities")
     if (
         not isinstance(capabilities, list)
         or not all(isinstance(cap, str) for cap in capabilities)
-        or "pty.hosted" not in capabilities
+        or not {"pty.hosted", "conn.credentialSplit", "conn.credentialProvider"}.issubset(capabilities)
     ):
         raise RuntimeError(f"{CONTROL_HELLO_PATH} missing required capabilities (upgradeRequired)")
     instance_id = hello.get("instanceId")
@@ -142,6 +148,7 @@ class Control:
         self.tcp = False
         self.protocol_version = ""
         self.instance_id = ""
+        self.client_instance = str(uuid.uuid4())
         if os.path.isfile(endpoint):
             with open(endpoint, encoding="utf-8") as file:
                 endpoint = file.read(1024).strip()
@@ -178,6 +185,7 @@ class Control:
             if protocol_version:
                 headers.append(f"AirTTY-Protocol: {protocol_version}")
             headers.append("AirTTY-Client: cli/e2e")
+            headers.append(f"AirTTY-Instance: {self.client_instance}")
             payload = b""
             if body is not None:
                 payload = json.dumps(body).encode()
@@ -247,51 +255,13 @@ class Control:
 def check_status(response, expected, path):
     if response.status == expected:
         return
-    # Print only the API code. Plans echo target credentials.
+    # Keep response bodies and ticket tokens out of diagnostics.
     code = ""
     with contextlib.suppress(ValueError, AttributeError):
         supplied = json.loads(response.read(65536)).get("code", "")
         if isinstance(supplied, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9]+", supplied):
             code = f" ({supplied})"
     raise RuntimeError(f"{path.partition('?')[0]} returned HTTP {response.status}{code}")
-
-
-def ssh_target(scenario):
-    target = {
-        "host": os.environ["AIRTTY_E2E_HOST"],
-        "port": int(os.environ.get("AIRTTY_E2E_PORT", "22")),
-        "username": os.environ["AIRTTY_E2E_USER"],
-        "authMethod": os.environ.get("AIRTTY_E2E_AUTH_METHOD", "automatic"),
-        "timeoutSeconds": 15,
-        "bypassOverride": "on" if scenario == "bypass-tun" else "off",
-    }
-    for field, suffix in (
-        ("privateKeyPath", "IDENTITY_FILE"),
-        ("identityAgent", "IDENTITY_AGENT"),
-        ("password", "PASSWORD"),
-        ("sshConfigAlias", "SSH_CONFIG_ALIAS"),
-    ):
-        value = os.environ.get(f"AIRTTY_E2E_{suffix}")
-        if value:
-            target[field] = value
-    return target
-
-
-def jump_via(target):
-    chain = json.loads(os.environ["AIRTTY_E2E_JUMP_CHAIN"])
-    if not isinstance(chain, list) or not chain:
-        raise ValueError("AIRTTY_E2E_JUMP_CHAIN must be a nonempty JSON array")
-    via = []
-    for hop in chain:
-        if not isinstance(hop, dict) or not isinstance(hop.get("host"), str):
-            raise ValueError("each jump must have a host")
-        host = hop["host"].strip()
-        if host.startswith("[") and host.endswith("]"):
-            host = host[1:-1]
-        port = hop.get("port") or 22
-        via.append(f"[{host}]:{port}" if ":" in host else f"{host}:{port}")
-    target["jumpChain"] = chain
-    return via
 
 
 def scenario_target(scenario):
@@ -345,18 +315,19 @@ def read_frame(reader):
 
 def stream_output(wire, reader, stream, nonce, route_expectation):
     pty = stream == "pty"
-    if pty:
-        kind, data = read_frame(reader)
-        if kind != 8 or json.loads(data).get("type") != "session":
-            raise RuntimeError("expected initial PTY session control frame")
     kind, data = read_frame(reader)
+    if pty:
+        session = json.loads(data) if kind == 8 else {}
+        if session.get("type") != "session":
+            raise RuntimeError("expected initial PTY session control frame")
+        kind, data = read_frame(reader)
     route = json.loads(data)
     if pty:
         if kind != 8 or route.get("type") != "route":
             raise RuntimeError("expected initial PTY route control frame")
         route = route["route"]
     elif kind != 4:
-        raise RuntimeError("expected first exec frame to carry RouteInfo")
+        raise RuntimeError("expected initial exec RouteInfo")
     check_route(route, *route_expectation)
     if pty:
         # Split the marker so the terminal's echo of the input cannot pass.
@@ -385,6 +356,8 @@ def stream_output(wire, reader, stream, nonce, route_expectation):
                 raise RuntimeError("command stdout exceeds 4 MiB")
         elif pty and kind == 5:
             wire.sendall(struct.pack("!BI", 6, 0))
+        elif kind == 5:
+            raise RuntimeError("unexpected exec frame")
     raise RuntimeError("timed out waiting for the command exit frame")
 
 
@@ -404,9 +377,19 @@ def run_connection(control, target, stream, route_expectation):
     request = {"target": target, "kind": stream, "interactive": False}
     if stream == "pty":
         request["pty"] = {"cols": 120, "rows": 24, "term": "xterm"}
+        ticket = control.post(base + "/ticket", request)
+        run_ticket(control, ticket, stream, nonce, marker, route_expectation)
     else:
         request["exec"] = {"command": f"echo {marker}", "timeoutSeconds": 30}
-    ticket = control.post(base + "/ticket", request)
+        request["requestId"] = str(uuid.uuid4())
+        with credential_provider(control, request):
+            ticket = control.post(base + "/ticket", request)
+            run_ticket(control, ticket, stream, nonce, marker, route_expectation)
+    print(marker, flush=True)
+
+
+def run_ticket(control, ticket, stream, nonce, marker, route_expectation):
+    base = "/v1/conn"
     session = urllib.parse.quote(ticket["sessionId"], safe="")
     token = urllib.parse.quote(ticket["ticket"], safe="")
     path = f"{base}/stream/{stream}?ticket={token}"
@@ -423,7 +406,6 @@ def run_connection(control, target, stream, route_expectation):
         with contextlib.suppress(Exception):
             control.post(f"{base}/sessions/{session}/close")
         raise
-    print(marker, flush=True)
 
 
 def route_table():
@@ -439,10 +421,11 @@ def print_route_table(label, table):
 
 def main():
     scenario = sys.argv[1]
-    lib_dir = sys.argv[2] if len(sys.argv) > 2 else ""
+    lib_dir = sys.argv[2]
+    control = Control(lib_dir)
+    control._handshake()
     target, stream, kind, engine, via = scenario_target(scenario)
     interface = required("AIRTTY_E2E_INTERFACE") if scenario == "bypass-tun" else ""
-    control = Control(lib_dir)
     if not interface:
         run_connection(control, target, stream, (kind, engine, via, interface))
         return

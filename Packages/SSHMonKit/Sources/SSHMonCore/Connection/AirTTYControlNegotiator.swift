@@ -61,9 +61,13 @@ package actor AirTTYControlNegotiator {
         flightJoined = observer
     }
 
-    private static func headers(_ headers: [String: String] = [:]) -> [String: String] {
+    // The request identity belongs to this client. The response header names the netd epoch.
+    private let providerID = UUID().uuidString.lowercased()
+
+    private func headers(_ headers: [String: String] = [:]) -> [String: String] {
         var result = headers
-        result["AirTTY-Protocol"] = local.protocolVersion
+        result["AirTTY-Protocol"] = Self.local.protocolVersion
+        result["AirTTY-Instance"] = providerID
         return result
     }
 
@@ -79,7 +83,7 @@ package actor AirTTYControlNegotiator {
         defer { flight = nil }
         do {
             let response = try await client.open(
-                method: "GET", path: AirTTYConnectionHTTP.path("/hello"), headers: Self.headers(),
+                method: "GET", path: AirTTYConnectionHTTP.path("/hello"), headers: headers(["AirTTY-Client": "app"]),
                 timeout: timeout ?? 5, maximumWireBytes: 1024 * 1024
             )
             defer { response.close() }
@@ -153,16 +157,50 @@ package actor AirTTYControlNegotiator {
         return offeredCapabilities
     }
 
-    package func open(
-        client: AirTTYHTTPClient, method: String, path: String, headers: [String: String] = [:],
-        body: Data? = nil, timeout: TimeInterval? = nil, maximumWireBytes: Int? = nil
-    ) async throws -> AirTTYHTTPResponse {
+    func requireCapability(
+        _ capability: String,
+        client: AirTTYHTTPClient,
+        timeout: TimeInterval? = nil
+    ) async throws {
         let hello = try await ensure(client: client, timeout: timeout)
         try Task.checkCancellation()
         guard state.hello == hello else { throw AirTTYConnectionHTTP.protocolError("Control instance changed") }
+        guard offeredCapabilities.contains(capability) else {
+            throw Self.upgrade(missing: [capability])
+        }
+    }
+
+    func prepareRequest(
+        client: AirTTYHTTPClient,
+        timeout: TimeInterval? = nil,
+        requiredCapabilities: Set<String> = []
+    ) async throws {
+        let hello = try await ensure(client: client, timeout: timeout)
+        try Task.checkCancellation()
+        guard state.hello == hello else { throw AirTTYConnectionHTTP.protocolError("Control instance changed") }
+        if !requiredCapabilities.isEmpty {
+            let missing = requiredCapabilities.filter { !offeredCapabilities.contains($0) }.sorted()
+            guard missing.isEmpty else { throw Self.upgrade(missing: missing) }
+        }
+    }
+
+    package func open(
+        client: AirTTYHTTPClient, method: String, path: String, headers: [String: String] = [:],
+        body: Data? = nil, timeout: TimeInterval? = nil, maximumWireBytes: Int? = nil,
+        requiredCapabilities: Set<String> = [],
+        cancelDrain: AirTTYCancelDrainController? = nil,
+        beforeWrite: AirTTYWriteGate? = nil
+    ) async throws -> AirTTYHTTPResponse {
+        let hello = try await ensure(client: client, timeout: timeout)
+        if cancelDrain == nil { try Task.checkCancellation() }
+        guard state.hello == hello else { throw AirTTYConnectionHTTP.protocolError("Control instance changed") }
+        if !requiredCapabilities.isEmpty {
+            let missing = requiredCapabilities.filter { !offeredCapabilities.contains($0) }.sorted()
+            guard missing.isEmpty else { throw Self.upgrade(missing: missing) }
+        }
         let response = try await client.open(
-            method: method, path: path, headers: Self.headers(headers), body: body,
-            timeout: timeout, maximumWireBytes: maximumWireBytes
+            method: method, path: path, headers: self.headers(headers), body: body,
+            timeout: timeout, maximumWireBytes: maximumWireBytes, cancelDrain: cancelDrain, beforeWrite: beforeWrite
         )
         do {
             if case .upgradeRequired(let error) = state { throw error }
@@ -192,7 +230,7 @@ package actor AirTTYControlNegotiator {
             guard state.hello?.instanceId == instance else {
                 throw AirTTYConnectionHTTP.protocolError("Stale control response")
             }
-            if path == AirTTYConnectionHTTP.path("/events"), response.statusCode == 200 {
+            if path == AirTTYConnectionHTTP.providerEventsPath, response.statusCode == 200 {
                 guard response.headers["airtty-event-epoch"] == instance else {
                     invalidate()
                     throw AirTTYConnectionHTTP.protocolError("SSE epoch does not match control instance")

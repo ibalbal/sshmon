@@ -1,0 +1,60 @@
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/XcodeDerivedData -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeSourcePackages -packageCachePath /Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-package-cache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_SKIP_PREACTION_SYNC=1 CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-module-cache SSHMON_MAS_BUILD=YES "-only-testing:SSHMonAppTests/MacOSOptimizationRegressionTests" "-only-testing:SSHMonAppTests/P209MacMaterialWriteTests" "-only-testing:SSHMonAppTests/P209Rework1MacAuthTests" test
+    export KASAN_CFLAGS_CLASSIC="-DKASAN=1 -DKASAN_CLASSIC=1 -fsanitize=address -mllvm -asan-globals-live-support -mllvm -asan-force-dynamic-shadow"
+    export KASAN_DEFAULT_CFLAGS="-DKASAN=1 -DKASAN_CLASSIC=1 -fsanitize=address -mllvm -asan-globals-live-support -mllvm -asan-force-dynamic-shadow"
+    export OPENCL_COMPILER_VERSION=CL1.1
+    export SSHMON_SKIP_PREACTION_SYNC=1
+PhaseScriptExecution Build\ Go\ SSHMonCoreMac /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeDerivedData/Build/Intermediates.noindex/SSHMon.build/Debug/SSHMonApp.build/Script-4B91D0F7A63E2C815D0F9B24.sh (in target 'SSHMonApp' from project 'SSHMon')
+    /bin/sh -c /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeDerivedData/Build/Intermediates.noindex/SSHMon.build/Debug/SSHMonApp.build/Script-4B91D0F7A63E2C815D0F9B24.sh
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testClosingAndReopeningSettingsTracksMeshVisibility]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testClosingAndReopeningSettingsTracksMeshVisibility]' passed (0.603 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonLogCreationPermissionsRotationAndSymlinkProtection]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonLogCreationPermissionsRotationAndSymlinkProtection]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testMainMenuShortcutsAndSmartWorkspaceRouting]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testMainMenuShortcutsAndSmartWorkspaceRouting]' passed (0.236 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testNotificationUserInfoParsesUUIDAndAppModelBringsTargetHostFront]' started.
+	4   SSHMonApp                           0x0000000103708f50 $s9SSHMonApp0B5ModelC31handleHostNotificationSelectionyy10Foundation4UUIDVF + 1324
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testNotificationUserInfoParsesUUIDAndAppModelBringsTargetHostFront]' passed (0.411 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testWorkspaceColumnWidthsAndMonitorCollapsePersistAcrossTabSwitchesAndUserDefaultsReload]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testWorkspaceColumnWidthsAndMonitorCollapsePersistAcrossTabSwitchesAndUserDefaultsReload]' passed (1.056 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.310 (2.312) seconds
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testConfigImportsNewServerAndJumpIntoInjectedStorage]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testConfigImportsNewServerAndJumpIntoInjectedStorage]' passed (0.339 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testForgetJumpCredentialsRetiresDependentGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testForgetJumpCredentialsRetiresDependentGrant]' passed (0.313 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpEd25519ReplacementRetiresDependentGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpEd25519ReplacementRetiresDependentGrant]' passed (0.314 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpKeyGenerationRejectsRetiredSheetAndRenewsIssuer]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpKeyGenerationRejectsRetiredSheetAndRenewsIssuer]' passed (0.311 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpPassphraseRetiresDependentGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpPassphraseRetiresDependentGrant]' passed (0.309 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpPasswordRetiresDependentGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpPasswordRetiresDependentGrant]' passed (0.297 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpSecureEnclaveReplacementRetiresDependentGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpSecureEnclaveReplacementRetiresDependentGrant]' passed (0.296 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileEd25519ReplacementRetiresGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileEd25519ReplacementRetiresGrant]' passed (0.295 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileKeyFileImportRetiresGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileKeyFileImportRetiresGrant]' passed (0.295 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileSecureEnclaveReplacementRetiresGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileSecureEnclaveReplacementRetiresGrant]' passed (0.296 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerEd25519ReplacementRetiresGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerEd25519ReplacementRetiresGrant]' passed (0.296 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerGenerationRenewsOnlyIssuingEditorAndRejectsStaleReplacement]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerGenerationRenewsOnlyIssuingEditorAndRejectsStaleReplacement]' passed (0.293 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerSecureEnclaveReplacementRetiresGrant]' started.
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerSecureEnclaveReplacementRetiresGrant]' passed (0.295 seconds).
+	 Executed 13 tests, with 0 failures (0 unexpected) in 3.950 (3.953) seconds
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePartialWriteStillRetires]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePartialWriteStillRetires]' passed (0.311 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePasswordReplaceRetiresBoundSnapshot]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePasswordReplaceRetiresBoundSnapshot]' passed (0.309 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot]' passed (0.296 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSecretClearRetiresBoundSnapshot]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSecretClearRetiresBoundSnapshot]' passed (0.297 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK98_PromptAfterSameURIReplaceDoesNotOverwriteNewPassword]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK98_PromptAfterSameURIReplaceDoesNotOverwriteNewPassword]' passed (0.003 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 1.216 (1.218) seconds
+	 Executed 23 tests, with 0 failures (0 unexpected) in 7.477 (7.483) seconds
+	 Executed 23 tests, with 0 failures (0 unexpected) in 7.477 (7.484) seconds
+** TEST SUCCEEDED **

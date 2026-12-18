@@ -1,0 +1,61 @@
+# P2-09 返工1 R2-W cp2 K2/K4/K6 golden + protocol stand-ins — RED
+# date: 2026-12-15T14:19:16Z
+## A. before any cp2 change: the 24 new R1-W goldens on disk are unregistered (cmd: swift test --filter 'ConnectionGoldenRoundTripTests|ConnectionUnknownFieldTests|testR11_Golden')
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionGoldenRoundTripTests.swift:73: error: -[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAllGoldenContractFilesAreRegisteredAndRoundTrip] : XCTAssertEqual failed: ("["p2-09/error.authRequired.transportUnavailable.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionGoldenRoundTripTests.swift:83: error: -[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAllGoldenContractFilesAreRegisteredAndRoundTrip] : XCTAssertEqual failed: ("162") is not equal to ("138")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionGoldenRoundTripTests.swift:93: error: -[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAllGoldenContractFilesAreRegisteredAndRoundTrip] : XCTAssertEqual failed: ("41") is not equal to ("17")
+	 Executed 13 tests, with 3 failures (0 unexpected) in 0.952 (0.953) seconds
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.040 (0.041) seconds
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1CoreTests.swift:697: error: -[SSHMonCoreTests.P209Rework1CoreTests testR11_GoldenRegistryCoversEveryP209GoldenOnDisk] : XCTAssertEqual failed: ("["p2-09/ticket.authHandle.request.json", "p2-09/ticket.request.creden
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1CoreTests.swift:698: error: -[SSHMonCoreTests.P209Rework1CoreTests testR11_GoldenRegistryCoversEveryP209GoldenOnDisk] : XCTAssertEqual failed: ("41") is not equal to ("17")
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.002 (0.002) seconds
+	 Executed 18 tests, with 5 failures (0 unexpected) in 0.995 (0.997) seconds
+	 Executed 18 tests, with 5 failures (0 unexpected) in 0.995 (0.997) seconds
+
+## B. types registered, AirTTYAuthenticationOutcome / AirTTYMonitorAuthMessage still lenient (synthesised-style decoding): reverse goldens accepted
+# cmd: swift test --package-path Packages/SSHMonKit --filter 'P209Rework1K24ProtocolTests|ConnectionGoldenRoundTripTests|ConnectionUnknownFieldTests|testR11_Golden|testSection8ErrorCodes'
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAirTTYControlMatrix]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAllGoldenContractFilesAreRegisteredAndRoundTrip]' passed (0.056 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testContractDirectoryURLResolvesRepoRootWithoutPackagesSegment]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testContractJSONValueDistinguishesBoolIntAndDouble]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testOptionalOmitEmptyBooleansRoundTripFaithfully]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testPTYControlsUseTypeDiscriminator]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ36DenialReasonAndDetail]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ38SnapshotUsesStringCursorWatermark]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ41ExecExitFieldCombinations]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ51DaemonStatusRevisionUsesUInt64]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testReconnectPolicyAndConnErrorRoundTrip]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testRFC3339DateParsingFractionalAndWholeSeconds]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testSection8NewGoldenFixturesAreAllPresentAndRoundTrip]' passed (0.005 seconds).
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.072 (0.073) seconds
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testSection8ErrorCodesStagesAndRetryableClassification]' passed (0.001 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testAllTypedGoldenFixturesRejectTopLevelUnknownFields]' passed (0.027 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testGoldenFixturesRejectNestedUnknownFields]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testRemovedLegacyFieldsRejectedOnGoldenFixtures]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testStrictJSONSchemaValidatorCatchesNestedUnknownKeys]' passed (0.000 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.048 (0.048) seconds
+Test Case '-[SSHMonCoreTests.P209Rework1CoreTests testR11_GoldenRegistryCoversEveryP209GoldenOnDisk]' passed (0.003 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK2RouteProbeApplicabilityAndConversion]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4DispositionMatrix]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4FakeNetdOutcomesAreTheGoldenShapes]' passed (0.001 seconds).
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K24ProtocolTests.swift:56: error: -[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4OutcomeStrictDecoding] : XCTAssertThrowsError failed: did not throw an error - {"grant":"active","hopPasswordAccepted":[]}
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K24ProtocolTests.swift:56: error: -[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4OutcomeStrictDecoding] : XCTAssertThrowsError failed: did not throw an error - {"grant":"active","hopPasswordAccepted":[""]}
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K24ProtocolTests.swift:56: error: -[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4OutcomeStrictDecoding] : XCTAssertThrowsError failed: did not throw an error - {"grant":"active","unknown":1}
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K24ProtocolTests.swift:56: error: -[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4OutcomeStrictDecoding] : XCTAssertThrowsError failed: did not throw an error - {"grant":"void","passwordAccepted":false}
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K24ProtocolTests.swift:58: error: -[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4OutcomeStrictDecoding] : XCTAssertThrowsError failed: did not throw an error
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4OutcomeStrictDecoding]' failed (0.594 seconds).
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K24ProtocolTests.swift:38: error: -[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4ReverseGoldensAreAllRejected] : XCTAssertThrowsError failed: did not throw an error - p2-09/invalid/authOutcome.void.hopPassword
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K24ProtocolTests.swift:38: error: -[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4ReverseGoldensAreAllRejected] : XCTAssertThrowsError failed: did not throw an error - p2-09/invalid/authOutcome.void.passwordAcc
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K24ProtocolTests.swift:38: error: -[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4ReverseGoldensAreAllRejected] : XCTAssertThrowsError failed: did not throw an error - p2-09/invalid/authOutcome.hopPasswordAccep
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K24ProtocolTests.swift:38: error: -[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4ReverseGoldensAreAllRejected] : XCTAssertThrowsError failed: did not throw an error - p2-09/invalid/monitor.auth.void.passwordAc
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K24ProtocolTests.swift:43: error: -[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4ReverseGoldensAreAllRejected] : XCTAssertThrowsError failed: did not throw an error
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1K24ProtocolTests.swift:44: error: -[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4ReverseGoldensAreAllRejected] : XCTAssertThrowsError failed: did not throw an error
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK4ReverseGoldensAreAllRejected]' failed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK6FakeNetdErrorsAreTheGoldenShapes]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Rework1K24ProtocolTests testK6RetryMatrix]' passed (0.001 seconds).
+	 Executed 7 tests, with 11 failures (0 unexpected) in 0.605 (0.606) seconds
+	 Executed 26 tests, with 11 failures (0 unexpected) in 0.728 (0.731) seconds
+	 Executed 26 tests, with 11 failures (0 unexpected) in 0.728 (0.732) seconds
+# note: the K2/K4/K6 decision-matrix tests pass in B — AirTTYAuthProtocol is a new pure function introduced together with its tests (no previous implementation to be RED against)

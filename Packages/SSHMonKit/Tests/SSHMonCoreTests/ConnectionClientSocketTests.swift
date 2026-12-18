@@ -30,7 +30,7 @@ final class ConnectionClientSocketTests: XCTestCase {
         }
         do {
             _ = try await client.maintenance.test(
-                connectionTestTarget, sessionID: nil, timeoutSeconds: nil, interactive: true,
+                connectionTestTarget, timeoutSeconds: nil, interactive: true,
                 requestContext: .init(source: .foreground)
             )
             XCTFail("An unknown host key must end the maintenance request")
@@ -47,9 +47,17 @@ final class ConnectionClientSocketTests: XCTestCase {
 
     func testExplicitPromptCancellationSendsTheBrokerCancellationReason() async throws {
         let server = ConnectionSocketScript()
+        let epoch = "cancellation"
+        await server.enqueue(scriptEvents, .stream(epoch: epoch, try AttachmentWireFixture.sseSnapshot(epoch: epoch)))
         let path = "POST /v1/conn/prompts/prompt-test"
         await server.enqueue(path, .response(status: "204 No Content", body: Data()))
         let client = ConnectionClient(transport: server)
+        let sse = try await server.request(scriptEvents, timeout: .seconds(3))
+        let updates = await client.events.updates()
+        try await nextAirTTYTestEvent(updates, "provider active") { $0.link == .up(epoch: epoch) }
+        try await registerTestPromptSource(client, epoch: epoch, sessionID: "session-example")
+        try await sse.sendDirectedPrompt(fixtureJSON("events.prompt.challenge.json", replacing: ["promptId": "prompt-test"]))
+        try await nextAirTTYTestEvent(updates, "directed challenge") { $0.prompts["prompt-test"] != nil }
         let cancel = AirTTYPromptAnswer(promptID: "prompt-test", accepted: false, reason: .cancelled)
         try await client.respond(promptID: "prompt-test", cancel)
         let request = try await server.request(path)
@@ -117,7 +125,7 @@ final class ConnectionClientSocketTests: XCTestCase {
 
     func testPlanDecodesChunkedGoldenAndSendsExactTarget() async throws {
         let server = ConnectionSocketScript()
-        let target = try AirTTYConnectionJSON.makeDecoder().decode(AirTTYTarget.self, from: wireFixture("plan.request.json"))
+        let target = try AirTTYConnectionJSON.makeDecoder().decode(AirTTYConnectionTarget.self, from: wireFixture("plan.request.json"))
         let expected = try AirTTYConnectionJSON.makeDecoder().decode(AirTTYRoutePlan.self, from: wireFixture("plan.response.json"))
         await server.enqueue("POST /v1/conn/plan", .response(body: try wireFixture("plan.response.json"), chunked: true))
         let client = ConnectionClient(transport: server)
@@ -162,12 +170,13 @@ final class ConnectionClientSocketTests: XCTestCase {
         let observer = SocketConnectObserver(server)
         await server.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
         let banner = Data([0, 0, 0, 5, 2, 0, 0, 0, 3])
-        await server.enqueue(scriptUpgrade("sftp"), .upgrade(banner))
+        await server.enqueue(scriptEvents, .stream(epoch: "sftp-banner"))
+        await server.enqueue(scriptUpgrade("sftp"), try sftpReadyReply(server, epoch: "sftp-banner", bytes: banner))
         let client = ConnectionClient(transport: observer)
         observer.beginCapture()
         let sftp = try await client.openSFTP(
             connectionTestTarget, interactive: false,
-            requestContext: .init(source: .background)
+            requestContext: .init(source: .foreground)
         )
         let capturedSockets = observer.endCapture()
         let peer = try await server.request(scriptUpgrade("sftp"))

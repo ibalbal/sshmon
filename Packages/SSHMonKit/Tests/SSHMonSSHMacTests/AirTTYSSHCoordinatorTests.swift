@@ -7,16 +7,17 @@ import XCTest
 final class AirTTYSSHCoordinatorTests: XCTestCase {
     func testExecUsesMappedSSHIntentAndPreservesOutputAndExitCode() async throws {
         let service = FakeConnectionService()
-        let coordinator = SSHCoordinator(service: service)
         let configuration = SSHConnectionConfiguration(
             identifier: "alias-server", host: "workbox", useSavedCredentials: false, enginePreference: .openssh
         )
         let output = Data("准备好了".utf8)
         service.scriptExecResults([(stdout: [Data(output.prefix(2)), Data(output.dropFirst(2))],
                                    stderr: [Data("diagnostic".utf8)], exitCode: 7)])
-        let result = try await coordinator.run(
-            configuration: configuration, script: "exit 7", timeout: 12, interactive: false,
-            requestContext: .init(source: .background)
+        let target = try configuration.connectionTarget()
+        let source = configuration.credentialSource(target: target, registry: nil)
+        let result = try await service.exec(
+            target, command: "exit 7", timeoutSeconds: 12, interactive: false,
+            credentialSource: source, requestContext: .init(source: .background)
         )
         XCTAssertEqual(result.standardOutput, "准备好了")
         XCTAssertEqual(result.standardError, "diagnostic")
@@ -34,9 +35,9 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
         let failure = AirTTYConnError(code: .outputLimitExceeded, message: "service limit", stage: .channel)
         service.scriptExecFailure(failure, stdout: [Data("partial output".utf8)])
         do {
-            _ = try await coordinator.run(
-                configuration: configuration, script: "printf sample", timeout: 2, interactive: false,
-                requestContext: .init(source: .background)
+            _ = try await service.exec(
+                target, command: "printf sample", timeoutSeconds: 2, interactive: false,
+                credentialSource: source, requestContext: .init(source: .background)
             )
             XCTFail("Expected the exec exit error")
         } catch {
@@ -57,11 +58,13 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
         var handles = service.openedMonitorHandles.makeAsyncIterator()
         var snapshots = samples.makeAsyncIterator()
         var observedRoutes = routes.makeAsyncIterator()
+        let target = try configuration.connectionTarget()
+        let source = configuration.credentialSource(target: target, registry: nil)
         let session = Task {
             try await coordinator.monitor(
-                configuration: configuration, peerNodeID: nil, interactive: false,
+                target: target, interactive: false, credentialSource: source,
                 requestContext: .init(source: .background),
-                onOpen: { _ in },
+                onOpen: {},
                 onSessionState: { _ in },
                 onSessionSnapshot: { routeSink.yield($0) },
                 onSnapshot: { snapshot in snapshotSink.yield(snapshot) }

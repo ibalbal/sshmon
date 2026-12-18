@@ -1,0 +1,8 @@
+P2-09 Identity, Q47 Reuse, Multi-Hop, ExternalKey & FIDO2 Evidence (NO RAW SECRETS)
+shared_transport_pty_sftp_monitor: tcp_dials=1 ssh_auths=1
+different_target_credential_isolation: total_dials=2 total_pw_attempts=2 reused=false
+two_hop_credential_isolation: hop1_diff_fingerprint_distinct=true hop2_diff_fingerprint_distinct=true
+explicit_inline_key_priority: ssh_config_identity_files_suppressed=true engine=sshcore
+fido2_inline_identity: engine=openssh reasons=[fido2]
+gssapi_openssh_fallback: engine=openssh reasons=[gssapi]
+verdict=PASS

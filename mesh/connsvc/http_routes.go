@@ -30,6 +30,8 @@ func (s *Service) managementHandler() http.Handler {
 	mux.HandleFunc("POST /v1/conn/sessions/{id}/close", s.handleSessionClose)
 	mux.HandleFunc("POST /v1/conn/sessions/{id}/reconnect", s.handleSessionReconnect)
 	mux.HandleFunc("POST /v1/conn/servers/{id}/evict", s.handleEvict)
+	mux.HandleFunc("POST /v1/conn/servers/{id}/retire", s.handleRetire)
+
 	s.registerMaintenanceRoutes(mux)
 	s.registerOpenSSHHelpers(mux)
 
@@ -43,7 +45,8 @@ func (s *Service) managementHandler() http.Handler {
 			writeError(w, invalidRequest("invalid request path"))
 			return
 		}
-		if _, pattern := mux.Handler(r); pattern == "" || r.Method == http.MethodHead {
+		_, pattern := mux.Handler(r)
+		if pattern == "" || r.Method == http.MethodHead {
 			writeRoutingError(w, r, mux)
 			return
 		}

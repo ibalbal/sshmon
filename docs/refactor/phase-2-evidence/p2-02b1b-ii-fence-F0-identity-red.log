@@ -1,0 +1,48 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 5]
+[5 / 9] SSHMonCoreTests-product
+[7 / 11] SSHMonCoreTests-product
+[13 / 15] SSHMonCoreTests-product
+[15 / 15] SSHMonCoreTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/.build/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (2.80秒)
+Test Suite 'Selected tests' started at 2026-12-18 08:08:31.126.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 08:08:31.127.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 08:08:31.127.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:08:31.127.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:08:31.185.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 08:08:31.186.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 08:08:31.186.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:08:31.186.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:08:31.245.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 08:08:31.246.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 08:08:31.246.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:08:31.246.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:08:31.302.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 08:08:31.303.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 08:08:31.303.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 08:08:31.303.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 08:08:31.348.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 08:08:31.349.
+Test Suite 'TerminalCheckpointAuthorityTests' started at 2026-12-18 08:08:31.349.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA01A02InvalidTargetCannotAcquireSave]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointAuthorityTests.swift:29: error: -[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA01A02InvalidTargetCannotAcquireSave] : XCTAssertNil failed: "TerminalCheckpointSaveTicket(sessionID: C736970A-C818-439F-B6F4-13EBB527A907, accountID: "account", hostNodeID: Optional("node"), sessionInvalidationGen: 0, ownedSessionInvalidationGen: 0, accountInvalidationGen: 0, saveOrder: 1, eligibilityEpoch: 1, controllerID: Optional(33013551-B041-4BC0-801F-4129BF1700DB))"
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointAuthorityTests.swift:29: error: -[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA01A02InvalidTargetCannotAcquireSave] : XCTAssertNil failed: "TerminalCheckpointSaveTicket(sessionID: 8C3D3848-8A6C-4E58-B4A4-A3C03F728677, accountID: "account", hostNodeID: Optional("node"), sessionInvalidationGen: 0, ownedSessionInvalidationGen: 0, accountInvalidationGen: 0, saveOrder: 2, eligibilityEpoch: 1, controllerID: Optional(5FBEEEB6-9693-4A4F-9035-A9890F20FA21))"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointAuthorityTests testA01A02InvalidTargetCannotAcquireSave]' failed (0.448 seconds).
+Test Suite 'TerminalCheckpointAuthorityTests' failed at 2026-12-18 08:08:31.798.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.448 (0.449) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 08:08:31.798.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.448 (0.449) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 08:08:31.798.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.448 (0.449) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

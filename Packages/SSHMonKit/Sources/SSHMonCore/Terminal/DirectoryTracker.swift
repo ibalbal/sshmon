@@ -14,6 +14,12 @@ public struct DirectoryTracker: TerminalSessionPlugin {
 
     public init() {}
 
+    mutating func restore(directory: String?) {
+        self.directory = directory
+        self.unverifiedCDTarget = nil
+        self.awaitingPrompt = (directory == nil)
+    }
+
     public mutating func handle(
         _ signal: TerminalSignal, screen: any TerminalScreenReader, now: ContinuousClock.Instant
     ) -> String?? {

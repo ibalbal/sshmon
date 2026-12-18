@@ -1,0 +1,42 @@
+rg -n 'TerminalCheckpointAccountBinding' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'TerminalCheckpointSaveTicket' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'TerminalCheckpointRestoreToken' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'globalSessionInvalidationGen' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'ownedSessionInvalidationGen' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'accountInvalidationGen' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'activeRemovalOwnerID' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'hasAuthorizedSession' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'enforceRequiredPTY' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'isCurrentOrRetry' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'issueSaveTicket' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'issueBoundSaveTicket' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'isTicketValidLocked' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'isControllerEligibleLocked' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'captureRestoreToken' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'isRestoreTokenValid' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'authorizeStart' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'InFlightExplicitSave' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'ExplicitCaptureBox' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'ExplicitSaveSettlementBox' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1
+rg -n 'rollbackEvictionFailureLocked' Packages/SSHMonKit/{Sources,Benchmarks,Tests/Fixtures} Packages/SwiftTerm/Sources App --glob '*.swift'
+exit=1

@@ -7,11 +7,14 @@ public struct AirTTYProtocolHandshake: Codable, Sendable, Equatable {
     public var clientVersion: String?
     public var capabilities: [String]?
 
+    public static let credentialSplitCapability = "conn.credentialSplit"
+    public static let credentialProviderCapability = "conn.credentialProvider"
     public static let baseline = ["pty.hosted", "pty.sessions", "pty.shellGeneration",
                                   "pty.inputDropped", "pty.replayFrom", "events.ptySession",
                                   "pty.replayUntil", "pty.outputGeneration",
-                                  "pty.resumeIntent", "pty.closeRequest"]
-    public static let local = Self(protocolVersion: "1.0", minProtocolVersion: "1.0", capabilities: baseline)
+                                  "pty.resumeIntent", "pty.closeRequest",
+                                  credentialSplitCapability, credentialProviderCapability]
+    public static let local = Self(protocolVersion: "2.0", minProtocolVersion: "2.0", capabilities: baseline)
 }
 
 public struct AirTTYControlHello: Codable, Sendable, Equatable {

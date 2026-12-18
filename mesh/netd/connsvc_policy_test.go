@@ -148,9 +148,11 @@ func TestConnPeerPolicyDenialHTTPErrorBody(t *testing.T) {
 	f.owner.syncGivenGrants(grant.NodeID, []proto.ShareGrantInfo{grant})
 
 	var api conn.APIError
-	connControlJSON(t, f.http.Config.Handler, http.MethodPost, "test", conn.TestRequest{
-		Target: conn.Target{PeerNodeID: grant.NodeID, PeerService: proto.PeerServiceHostSSH, Username: "fixture"},
-	}, http.StatusForbidden, &api)
+	declareHostSSHClient(t, f.http.Config.Handler)
+	connControlJSONWithHeader(t, f.http.Config.Handler, http.MethodPost, "test", conn.TestRequest{
+		Target:    conn.ConnectionTarget{ServerID: "hostssh", PeerNodeID: grant.NodeID, PeerService: proto.PeerServiceHostSSH, Username: "fixture", CredentialRevision: hostSSHRevision},
+		RequestID: "policy-probe",
+	}, hostSSHHeaders(), http.StatusForbidden, &api)
 	if api.Code != conn.ErrCodePolicyDenied || api.Retryable || api.Stage != conn.StageRoute ||
 		api.Reason != proto.DenyExpired || api.Detail == nil || api.Detail.ExpiresAt == nil || !api.Detail.ExpiresAt.Equal(expiry) {
 		t.Fatalf("HTTP policy failure = %+v, want non-retryable policyDenied/expired at %s", api, expiry)
@@ -258,7 +260,7 @@ func newPolicyTestHTTP(t *testing.T, client *Daemon) *httptest.Server {
 
 func peerMonitorTicket(id string) conn.TicketRequest {
 	return conn.TicketRequest{
-		Kind: conn.StreamKindMonitor, Target: conn.Target{PeerNodeID: id, PeerService: proto.PeerServicePeer},
+		Kind: conn.StreamKindMonitor, Target: conn.ConnectionTarget{PeerNodeID: id, PeerService: proto.PeerServicePeer},
 	}
 }
 

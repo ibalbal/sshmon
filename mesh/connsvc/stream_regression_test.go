@@ -32,7 +32,7 @@ func TestPeerPTYResumeOffsetAfterOverflowReset(t *testing.T) {
 	})
 	ticket := requestAuxiliaryTicket(t, s, conn.TicketRequest{
 		Kind:   conn.StreamKindPTY,
-		Target: conn.Target{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
+		Target: conn.ConnectionTarget{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
 		PTY: &conn.PTYTicketOptions{Resume: &conn.PTYResumeOptions{
 			PTYSessionID: "retained-pty", ResumeOffset: 500, AttachIntent: conn.PTYAttachIntentAuto, ControlLease: "lease-reg",
 		}},

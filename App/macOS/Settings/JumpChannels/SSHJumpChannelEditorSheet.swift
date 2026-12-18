@@ -14,6 +14,7 @@ struct SSHJumpChannelEditorSheet: View {
     var onRequestForgetCredentials: (SSHJumpChannel) -> Void = { _ in }
     let onOpenTrustList: () -> Void
 
+    @State private var editor: AirTTYMacEditorBinding
     @State private var draft: SSHJumpChannel
     @State private var manualPassword = ""
     @State private var manualPassphrase = ""
@@ -44,6 +45,7 @@ struct SSHJumpChannelEditorSheet: View {
         self.onRequestForgetCredentials = onRequestForgetCredentials
         self.onOpenTrustList = onOpenTrustList
         self._draft = State(initialValue: initialChannel)
+        self._editor = State(initialValue: AirTTYMacEditorBinding(.jump(initialChannel.id), in: model.credentialBindingRegistry))
     }
 
     private var busy: Bool { model.isUpdatingServers || model.isShuttingDown || testing }
@@ -67,7 +69,10 @@ struct SSHJumpChannelEditorSheet: View {
             if existing { footerBar } else { creationActions }
         }
         .airttyConnectionPrompts()
-        .onChange(of: initialChannel) { _, next in resetForChannel(next) }
+        .environment(\.sshKeyWriteEditor, SSHKeyWriteEditor(
+            original: editor, current: { editor }, renew: { editor = $0 }
+        ))
+        .onChange(of: initialChannel.id) { _, _ in resetForChannel(initialChannel) }
         .onChange(of: draft.host) { _, next in handleHostSmartParse(next); clearStaleDiagnosis() }
         .onChange(of: draft.port) { _, _ in clearStaleDiagnosis() }
         .onChange(of: draft.authentication) { _, _ in clearStaleDiagnosis() }
@@ -168,8 +173,8 @@ struct SSHJumpChannelEditorSheet: View {
             boundCount: boundCount,
             validation: validation,
             onOpenTrustList: onOpenTrustList,
-            onForgetCredentials: { onRequestForgetCredentials(draft) },
-            onDelete: { onRequestDelete(draft) },
+            onForgetCredentials: { if currentEditor() { onRequestForgetCredentials(draft) } },
+            onDelete: { if currentEditor() { onRequestDelete(draft) } },
             onTest: test,
             onStopTest: stopTest,
             onSave: saveChannel
@@ -197,7 +202,15 @@ struct SSHJumpChannelEditorSheet: View {
         }
     }
 
+    private func currentEditor() -> Bool {
+        do { try editor.validate(in: model.credentialBindingRegistry); return true } catch {
+            validation = error.localizedDescription
+            return false
+        }
+    }
+
     private func saveChannel() {
+        guard currentEditor() else { return }
         validation = nil; invalidEndpoint = nil; invalidSelectorField = nil
         if let syncErr = IdentityCredentialSelectorSection.validateManualSync(identityID: draft.identityID, saveAsIdentity: saveAsIdentity, newIdentityName: newIdentityName) {
             validation = syncErr.message; invalidSelectorField = syncErr.field; return
@@ -220,18 +233,19 @@ struct SSHJumpChannelEditorSheet: View {
             }
         }
         do {
-            try model.saveManualJumpChannelSecrets(
-                for: candidate,
-                password: manualPassword.trimmingCharacters(in: .newlines),
+            try model.saveJumpChannel(
+                candidate, password: manualPassword.trimmingCharacters(in: .newlines),
                 passphrase: manualPassphrase.trimmingCharacters(in: .newlines)
-            )
+            ) {
+                editor = AirTTYMacEditorBinding(.jump(candidate.id), in: model.credentialBindingRegistry)
+                onSavedChannel?(candidate)
+                onSaved()
+            }
+            draft = candidate
+            clearSecrets()
         } catch {
             validation = SSHOutputSanitizer.clean(error.localizedDescription)
-            return
         }
-        draft = candidate; clearSecrets()
-        model.saveJumpChannel(candidate)
-        onSavedChannel?(candidate); onSaved()
     }
 
     private func test() {
@@ -244,6 +258,7 @@ struct SSHJumpChannelEditorSheet: View {
         testTask = Task {
             defer { if !Task.isCancelled { testing = false } }
             do {
+                try editor.validate(in: model.credentialBindingRegistry)
                 let res = try await model.probeJumpChannel(channel, manualPassword: pw, manualPassphrase: pp, allowInteraction: true)
                 if !Task.isCancelled { probeReport = res }
             } catch {
@@ -272,6 +287,7 @@ struct SSHJumpChannelEditorSheet: View {
         if !testing { probeReport = nil; probeError = nil }
     }
     private func resetForChannel(_ next: SSHJumpChannel) {
+        editor = AirTTYMacEditorBinding(.jump(next.id), in: model.credentialBindingRegistry)
         stopTest(); clearSecrets(); draft = next; saveAsIdentity = false; newIdentityName = ""; creationStep = .setup
         validation = nil; invalidEndpoint = nil; invalidSelectorField = nil; probeReport = nil; probeError = nil
     }

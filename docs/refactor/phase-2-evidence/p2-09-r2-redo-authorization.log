@@ -1,0 +1,17 @@
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2ConcurrentChannelsResolveCredentialsOnce]' passed (0.107 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2EpochAccountAndColdStartInvalidateProofs]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2FakeAndActorRetainNoCredentialsOrProofs]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2HandleAndCredentialsCannotBeEncodedTogether]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2HostSSHStillAllowsAuthorizedAuthentication]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2IdenticalEndpointsWithDifferentServerIDsNeverShareGrant]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MissingGrantCapabilityFailsBeforeReadingSecrets]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MonitorTaskRetainsNoSecretOverrides]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2MonitorThenPTYUsesActivatedHandle]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectConsumedSourceCanBorrowSFTP]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectSeparatesConsumedTargetAndSavedHop]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2RevokeCancelsPendingAndLateOperations]' passed (0.110 seconds).
+Test Suite 'P209R2AuthorizationTests' passed at 2026-12-15 07:12:53.991.
+Test Case '-[SSHMonCoreTests.P209R2GrantLifecycleTests testR2ConfigurationChangeRevokesOldHandleExplicitly]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.P209R2GrantLifecycleTests testR2PeerPlannedOfferIsVoidedNotActivated]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.P209R2GrantLifecycleTests testR2RejectedBorrowRevokesHandleAndReauthenticatesOnce]' passed (0.008 seconds).
+Test Suite 'P209R2GrantLifecycleTests' passed at 2026-12-15 07:12:54.009.

@@ -1,0 +1,37 @@
+{
+  "serverId": "airtty-example",
+  "host": "192.0.2.10",
+  "port": 22,
+  "username": "example",
+  "authMethod": "privateKey",
+  "timeoutSeconds": 15,
+  "bypassOverride": "inherit",
+  "externalKeys": [
+    {
+      "keyRef": "example-hardware-key",
+      "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
+      "certificateFingerprint": "SHA256:G9JfxCPOV9zQC7tEptSlk8KtEMP1bSYGBOoYJ1ORKNo"
+    }
+  ],
+  "inlineIdentity": {
+    "kind": "privateKey",
+    "keyType": "ssh-ed25519",
+    "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
+    "hasCertificate": true,
+    "certificateFingerprint": "SHA256:GVOl36vdibt4iCp/DHr/WYKGBJCwSptJZcp31hzSlQw"
+  },
+  "jumpChain": [
+    {
+      "id": "bastion-cert",
+      "host": "198.51.100.10",
+      "port": 2222,
+      "username": "jump",
+      "authMethod": "privateKey",
+      "inlineIdentity": {
+        "kind": "none",
+        "hasCertificate": true,
+        "certificateFingerprint": "SHA256:GVOl36vdibt4iCp/DHr/WYKGBJCwSptJZcp31hzSlQw"
+      }
+    }
+  ]
+}

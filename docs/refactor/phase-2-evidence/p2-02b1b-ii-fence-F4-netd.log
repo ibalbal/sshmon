@@ -1,0 +1,79 @@
+Test Suite 'Selected tests' started at 2026-12-18 09:06:33.348.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-18 09:06:33.349.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 09:06:33.349.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:06:33.349.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:06:33.407.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-18 09:06:33.408.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 09:06:33.408.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:06:33.408.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:06:33.470.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-18 09:06:33.471.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 09:06:33.471.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:06:33.471.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:06:33.530.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-18 09:06:33.531.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 09:06:33.531.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-18 09:06:33.531.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-18 09:06:33.578.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-18 09:06:33.579.
+Test Suite 'TerminalCheckpointNetdIntegrationTests' started at 2026-12-18 09:06:33.579.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdDetachedReplayGapResumesAtAdvertisedOffset]' started.
+=== P2-02b-1b-ii R2 Evidence ===
+pty_session_id=mpty-56d74e1f8e7ede23b76e7d81 host_pid=57475 client_pid=57473 exit_mode=clean_detach
+c1_offset=386 ring_base_after_burst=755825 clientB_replay=[755852,1804401) clientB_gaps=[755852] clientB_synth_bytes=0 clientB_real_bytes=1048549
+c2_offset=1804625 clientC_replay=[1804625,1804625) clientC_gaps=[] final_parsed_offset=1804790 output_gen=1 writable_gen=1 shell_count=1
+================================
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdDetachedReplayGapResumesAtAdvertisedOffset]' passed (3.878 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdObserverOverflowCrashAndColdRestore]' started.
+=== P2-02b-1b-ii R3 Evidence ===
+pty_session_id=mpty-0161ba69225ce6cdd9ee7c7b host_pid=57497 subject_client_pid=57502 exit_mode=SIGKILL(9)
+observer_role=observer access_scope=owner paused_offset=316 parked=true l2_wait=L2_CAPACITY_WAIT count=1 peakBytes=11645 l2_wait_count=1 l2_peak_bytes=11645 ring_base_after_burst=3201759
+observer_replay=[0,316) stream_gaps=[3201841] synthetic_segments=1 synthetic_bytes=19 synthetic_anchors=[3201841] synthetic_generation=Optional(1)->Optional(1) parked=true capacity_waits=1 synthetic_offset=3201841->3201841
+pre_gap_offset=648781 post_gap_offset_range=3201841..<4250713 observer_real_bytes=1697653 child_stderr_bytes=0 child_tsan_warnings=0
+saved_cp_offset=4250713 reloaded_cp_offset=4250713 cp_gen=1
+clientC_replay=[4250713,4250713) clientC_gaps=[] clientC_real_bytes=251 final_parsed_offset=4250964 output_gen=1 writable_gen=1 shell_count=1
+================================
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdObserverOverflowCrashAndColdRestore]' passed (2.796 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdTwoColdRestoresKeepSameHostedPTY]' started.
+=== P2-02b-1b-ii R1 Evidence ===
+pty_session_id=mpty-9ef0ef819b5f7170332cd84b host_pid=57525 client_pid=57473 exit_mode=clean_detach
+c1_offset=335 c1_gen=1 clientB_replay=[335,650) clientB_gaps=[] clientB_synth_bytes=0 clientB_real_bytes=569
+c2_offset=904 c2_gen=1 clientC_replay=[904,1219) clientC_gaps=[] clientC_synth_bytes=0 clientC_real_bytes=569
+final_parsed_offset=1473 output_gen=1 writable_gen=1 shell_count=1
+================================
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdTwoColdRestoresKeepSameHostedPTY]' passed (0.833 seconds).
+Test Suite 'TerminalCheckpointNetdIntegrationTests' passed at 2026-12-18 09:06:41.087.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 7.508 (7.508) seconds
+Test Suite 'TerminalCheckpointStartRevocationTests' started at 2026-12-18 09:06:41.087.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testR5B07B08BeforeOpeningAndLateHandle]' started.
+R5 pty=mpty-a3286077bb5ef220d39cdabf late=false opening=false installs=0 shells=1
+R5 pty=mpty-a3286077bb5ef220d39cdabf late=true opening=true installs=0 shells=1
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testR5B07B08BeforeOpeningAndLateHandle]' passed (0.080 seconds).
+Test Suite 'TerminalCheckpointStartRevocationTests' passed at 2026-12-18 09:06:41.167.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.080 (0.080) seconds
+Test Suite 'TerminalCheckpointTransactionCrashTests' started at 2026-12-18 09:06:41.167.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionCrashTests testR4InterruptedCommitAndRecovery]' started.
+R4.1 tx=A247C0EE-4448-49A1-94F7-C68F22191147 pty=mpty-264834efbd0accfea39fcefa pid=57552 old=["350007A3-AE0E-458F-AAD0-FF0D48F546D9.checkpoint=3800/38de426de6d953df", "incoming=4267/c28a78885cb30884"]
+R4.1 PARK 1 57556 SIGKILL=9 stderr="" before=[".6A98C0D5-3765-40A1-9422-4B9CA10C5D68.tmp=4267/c28a78885cb30884", ".airtty-work-BCC8D724-E039-4B76-A704-8D3E4E4B818B", ".airtty-work-BCC8D724-E039-4B76-A704-8D3E4E4B818B/350007A3-AE0E-458F-AAD0-FF0D48F546D9.old=3800/38de426de6d953df", "350007A3-AE0E-458F-AAD0-FF0D48F546D9.checkpoint=3800/38de426de6d953df", "child-1.stderr=0/e3b0c44298fc1c14", "incoming=4267/c28a78885cb30884"]
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionCrashTests.swift:64: error: -[SSHMonCoreTests.TerminalCheckpointTransactionCrashTests testR4InterruptedCommitAndRecovery] : XCTAssertEqual failed: ("[350007A3-AE0E-458F-AAD0-FF0D48F546D9]") is not equal to ("[E2CE3A46-7414-4597-9F17-79AF12BF6DC1, 350007A3-AE0E-458F-AAD0-FF0D48F546D9]")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionCrashTests.swift:66: error: -[SSHMonCoreTests.TerminalCheckpointTransactionCrashTests testR4InterruptedCommitAndRecovery] : XCTAssertEqual failed: ("["350007A3-AE0E-458F-AAD0-FF0D48F546D9.checkpoint"]") is not equal to ("["350007A3-AE0E-458F-AAD0-FF0D48F546D9.checkpoint", "E2CE3A46-7414-4597-9F17-79AF12BF6DC1.checkpoint"]")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionCrashTests.swift:70: error: -[SSHMonCoreTests.TerminalCheckpointTransactionCrashTests testR4InterruptedCommitAndRecovery] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.TerminalCheckpoint(sessionID: E2CE3A46-7414-4597-9F17-79AF12BF6DC1, ptySessionID: Optional("mpty-264834efbd0accfea39fcefa"), streamOffset: 48, shellGeneration: Optional(1), accountID: "r4", hostNodeID: "local", cols: 80, rows: 24, state: 3429 bytes, title: "victim1", workingDirectory: nil, savedAt: 2023-11-14 22:13:20 +0000, resetParserOnRestore: false))")
+/Users/y/data/ios/sshmon-wt/p2-02b1b-ii/Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionEventStore.swift:144: error: -[SSHMonCoreTests.TerminalCheckpointTransactionCrashTests testR4InterruptedCommitAndRecovery] : failed: caught error: "CancellationError()"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionCrashTests testR4InterruptedCommitAndRecovery]' failed (0.835 seconds).
+Test Suite 'TerminalCheckpointTransactionCrashTests' failed at 2026-12-18 09:06:42.003.
+	 Executed 1 test, with 4 failures (1 unexpected) in 0.835 (0.836) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 09:06:42.003.
+	 Executed 5 tests, with 4 failures (1 unexpected) in 8.423 (8.424) seconds
+Test Suite 'Selected tests' failed at 2026-12-18 09:06:42.003.
+	 Executed 5 tests, with 4 failures (1 unexpected) in 8.423 (8.425) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)
+exit=1

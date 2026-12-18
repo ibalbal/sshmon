@@ -37,23 +37,29 @@ public struct AirTTYForwardsStatusResponse: Codable, Hashable, Sendable, Equatab
 /// `POST /v1/conn/forwards/sync` 请求体。
 public struct AirTTYForwardsSyncRequest: Codable, Hashable, Sendable, Equatable {
     public var serverID: String
-    public var target: AirTTYTarget?
+    public var target: AirTTYConnectionTarget?
     public var rules: [ForwardSpec]
     public var sessionID: String?
     public var interactive: Bool?
+    public var requestID: String?
+    public var quickConnectActionID: String?
 
     public init(
         serverID: String,
-        target: AirTTYTarget? = nil,
+        target: AirTTYConnectionTarget? = nil,
         rules: [ForwardSpec],
         sessionID: String? = nil,
-        interactive: Bool? = nil
+        interactive: Bool? = nil,
+        requestID: String? = nil,
+        quickConnectActionID: String? = nil
     ) {
         self.serverID = serverID
         self.target = target
         self.rules = rules
         self.sessionID = sessionID
         self.interactive = interactive
+        self.requestID = requestID
+        self.quickConnectActionID = quickConnectActionID
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -61,6 +67,8 @@ public struct AirTTYForwardsSyncRequest: Codable, Hashable, Sendable, Equatable 
         case target, rules
         case sessionID = "sessionId"
         case interactive
+        case requestID = "requestId"
+        case quickConnectActionID = "quickConnectActionId"
     }
 }
 
@@ -71,7 +79,9 @@ public struct AirTTYForwardsSyncResponse: Codable, Hashable, Sendable, Equatable
     public var statuses: [AirTTYForwardStatus]
     public var error: String
 
-    public init(ok: Bool, serverID: String, statuses: [AirTTYForwardStatus], error: String = "") {
+    public init(
+        ok: Bool, serverID: String, statuses: [AirTTYForwardStatus], error: String = ""
+    ) {
         self.ok = ok
         self.serverID = serverID
         self.statuses = statuses
@@ -117,27 +127,35 @@ public struct AirTTYEvictResponse: Codable, Hashable, Sendable, Equatable {
 
 /// `POST /v1/conn/test` 请求体。
 public struct AirTTYTestRequest: Codable, Hashable, Sendable, Equatable {
-    public var target: AirTTYTarget
+    public var target: AirTTYConnectionTarget
     public var sessionID: String?
     public var timeoutSeconds: Int?
     public var interactive: Bool?
+    public var requestID: String?
+    public var quickConnectActionID: String?
 
     public init(
-        target: AirTTYTarget,
+        target: AirTTYConnectionTarget,
         sessionID: String? = nil,
         timeoutSeconds: Int? = nil,
-        interactive: Bool? = nil
+        interactive: Bool? = nil,
+        requestID: String? = nil,
+        quickConnectActionID: String? = nil
     ) {
         self.target = target
         self.sessionID = sessionID
         self.timeoutSeconds = timeoutSeconds
         self.interactive = interactive
+        self.requestID = requestID
+        self.quickConnectActionID = quickConnectActionID
     }
 
     private enum CodingKeys: String, CodingKey {
         case target
         case sessionID = "sessionId"
         case timeoutSeconds, interactive
+        case requestID = "requestId"
+        case quickConnectActionID = "quickConnectActionId"
     }
 }
 
@@ -258,27 +276,35 @@ public struct AirTTYGeneratedKeyPair: Codable, Hashable, Sendable, Equatable {
 
 /// `POST /v1/conn/deploy-key` 请求体。
 public struct AirTTYDeployKeyRequest: Codable, Hashable, Sendable, Equatable {
-    public var target: AirTTYTarget
+    public var target: AirTTYConnectionTarget
     public var publicKey: String
     public var sessionID: String?
     public var interactive: Bool?
+    public var requestID: String?
+    public var quickConnectActionID: String?
 
     public init(
-        target: AirTTYTarget,
+        target: AirTTYConnectionTarget,
         publicKey: String,
         sessionID: String? = nil,
-        interactive: Bool? = nil
+        interactive: Bool? = nil,
+        requestID: String? = nil,
+        quickConnectActionID: String? = nil
     ) {
         self.target = target
         self.publicKey = publicKey
         self.sessionID = sessionID
         self.interactive = interactive
+        self.requestID = requestID
+        self.quickConnectActionID = quickConnectActionID
     }
 
     private enum CodingKeys: String, CodingKey {
         case target, publicKey
         case sessionID = "sessionId"
         case interactive
+        case requestID = "requestId"
+        case quickConnectActionID = "quickConnectActionId"
     }
 }
 
@@ -289,7 +315,9 @@ public struct AirTTYDeployKeyResult: Codable, Hashable, Sendable, Equatable {
     public var fingerprint: String
     public var message: String
 
-    public init(ok: Bool, alreadyInstalled: Bool, fingerprint: String, message: String) {
+    public init(
+        ok: Bool, alreadyInstalled: Bool, fingerprint: String, message: String
+    ) {
         self.ok = ok
         self.alreadyInstalled = alreadyInstalled
         self.fingerprint = fingerprint

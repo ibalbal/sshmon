@@ -1,15 +1,20 @@
 package connsvc
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/connsvc/openssh"
+	"sshmon/mesh/sshcore"
 )
 
 func (s *Service) registerOpenSSHHelpers(mux *http.ServeMux) {
@@ -73,12 +78,61 @@ func (s *Service) handleOpenSSHAskpass(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if prompt.Kind == sshcore.PromptPassphrase {
+		if verifyErr := verifyOpenSSHStagedInlineKeyPassphrase(grant, prompt, req.Prompt, value); verifyErr != nil {
+			s.recordHelperFailure(grant, verifyErr)
+			grant.cancel()
+			writeError(w, verifyErr)
+			return
+		}
+	}
 	if value != "" && prompt.Kind != string(conn.ErrCodeHostKeyUnknown) {
-		s.mu.Lock()
-		grant.secrets = append(grant.secrets, value)
-		s.mu.Unlock()
+		grant.auth.addSecret(value)
 	}
 	writeJSON(w, http.StatusOK, openssh.AskpassReply{Value: value})
+}
+
+func verifyOpenSSHStagedInlineKeyPassphrase(grant *helperGrant, prompt conn.Prompt, rawPrompt, passphrase string) error {
+	if grant == nil || len(grant.stagedInlineKeys) == 0 {
+		return nil
+	}
+	hopIdx := -1
+	declared := grant.target.InlineIdentity
+	identityFiles := grant.target.IdentityFiles
+	if prompt.JumpHop != nil {
+		hopIdx = *prompt.JumpHop
+		if hopIdx < 0 || hopIdx >= len(grant.target.JumpChain) {
+			return nil
+		}
+		declared = grant.target.JumpChain[hopIdx].InlineIdentity
+		identityFiles = grant.target.JumpChain[hopIdx].IdentityFiles
+	}
+	stagedPath := grant.stagedInlineKeys[hopIdx]
+	if stagedPath == "" || declared == nil || !declared.HasPrivateKey() || strings.TrimSpace(declared.PublicKey) == "" {
+		return nil
+	}
+	// Verify when the prompt names this staged inline key or when no other identity files exist.
+	if !strings.Contains(rawPrompt, stagedPath) && !strings.Contains(rawPrompt, filepath.Base(stagedPath)) && len(identityFiles) > 0 {
+		return nil
+	}
+	pemBytes, err := os.ReadFile(stagedPath)
+	if err != nil {
+		return nil
+	}
+	defer clear(pemBytes)
+	pub, _, passphraseMissing, inspectErr := sshcore.InspectPrivateKey(pemBytes, passphrase)
+	if inspectErr != nil || passphraseMissing || pub == nil {
+		return nil
+	}
+	declaredPub, perr := declared.ParsePublicKey()
+	if perr != nil || declaredPub == nil || !bytes.Equal(pub.Marshal(), declaredPub.Marshal()) {
+		return conn.APIError{
+			Code:    conn.ErrCodeInvalidRequest,
+			Stage:   conn.StageAuth,
+			Message: "decrypted inline private key does not match declared inlineIdentity.publicKey",
+		}
+	}
+	return nil
 }
 
 func openSSHPrompt(grant *helperGrant, sessionID string, req openssh.AskpassRequest) (conn.Prompt, error) {
@@ -99,17 +153,9 @@ func (s *Service) answerOpenSSHPrompt(ctx context.Context, grant *helperGrant, b
 	if prompt.Kind == string(conn.ErrCodeHostKeyUnknown) && prompt.Fingerprint == "" {
 		return "", conn.APIError{Code: conn.ErrCodeHostKeyUnknown, Stage: conn.StageHostIdentity, Message: "missing SSH host fingerprint"}
 	}
-	if secret := s.useOpenSSHCredential(ctx, grant, prompt); secret != "" {
-		return secret, nil
+	if binding.ctx == nil {
+		return "", conn.AuthRequiredReasonError(conn.AuthRequiredCredentialsRequired)
 	}
-	if !binding.interactive {
-		if prompt.Kind == string(conn.ErrCodeHostKeyUnknown) {
-			return "", conn.APIError{Code: conn.ErrCodeHostKeyUnknown, Stage: conn.StageHostIdentity, Message: prompt.PromptText}
-		}
-		return "", conn.APIError{Code: conn.ErrCodeAuthRequired, Stage: conn.StageAuth, Message: "SSH authentication requires user interaction"}
-	}
-	// Use the binding as parent so detach/rebind cancels this prompt even
-	// when the grant is still valid for the running process.
 	askCtx, cancel := context.WithCancel(binding.ctx)
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
@@ -117,13 +163,24 @@ func (s *Service) answerOpenSSHPrompt(ctx context.Context, grant *helperGrant, b
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
+	if !notice {
+		if secret, err := s.useOpenSSHCredential(askCtx, grant, prompt); secret != "" || err != nil {
+			return secret, sshBusinessError(err)
+		}
+	}
+	if !binding.interactive {
+		if prompt.Kind == string(conn.ErrCodeHostKeyUnknown) {
+			return "", conn.APIError{Code: conn.ErrCodeHostKeyUnknown, Stage: conn.StageHostIdentity, Message: prompt.PromptText}
+		}
+		return "", conn.AuthRequiredReasonError(conn.AuthRequiredCredentialsRequired)
+	}
 	if notice {
-		s.prompts.Notify(askCtx, prompt)
+		grant.flight.Notify(askCtx, prompt)
 		return "", nil
 	}
-	answer, err := s.prompts.Ask(askCtx, prompt)
+	answer, err := grant.flight.Ask(askCtx, prompt)
 	if err != nil {
-		return "", err
+		return "", sshBusinessError(err)
 	}
 	if !answer.Accepted {
 		if prompt.Kind == string(conn.ErrCodeHostKeyUnknown) {
@@ -140,42 +197,65 @@ func (s *Service) answerOpenSSHPrompt(ctx context.Context, grant *helperGrant, b
 		}
 		return "", invalidRequest("SSH askpass challenge requires one answer")
 	default:
+		if prompt.Kind == sshcore.PromptPassword && answer.Secret != "" {
+			grant.trackPassword(prompt, answer.PromptID)
+		}
 		return answer.Secret, nil
 	}
 }
 
-func (s *Service) useOpenSSHCredential(ctx context.Context, grant *helperGrant, prompt conn.Prompt) string {
+// Only explicit password endpoints participate in the master's proof gate.
+func (g *helperGrant) trackPassword(prompt conn.Prompt, id string) {
+	index, method := len(g.target.JumpChain), g.target.AuthMethod
+	if prompt.JumpHop != nil {
+		index = *prompt.JumpHop
+		method = g.target.JumpChain[index].AuthMethod
+	}
+	if id != "" && strings.EqualFold(strings.TrimSpace(method), "password") {
+		g.passwordPrompts[index].Store(&id)
+	}
+}
+
+func (s *Service) useOpenSSHCredential(ctx context.Context, grant *helperGrant, prompt conn.Prompt) (string, error) {
+	need := sshcore.CredentialNeed(prompt.Kind)
+	if need != sshcore.NeedPassword && need != sshcore.NeedPassphrase {
+		return "", nil
+	}
 	hop := -1
-	password, passphrase := grant.target.Password, grant.target.Passphrase
 	if prompt.JumpHop != nil {
 		hop = *prompt.JumpHop
-		jump := grant.target.JumpChain[hop]
-		password, passphrase = jump.Password, jump.Passphrase
-	}
-	var value string
-	switch prompt.Kind {
-	case "password":
-		value = password
-	case "passphrase":
-		value = passphrase
-	}
-	if value == "" {
-		return ""
 	}
 	key := openSSHCredential{kind: prompt.Kind, hop: hop}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if grant.usedCredentials[key] || ctx.Err() != nil {
-		return ""
-	}
+	used := grant.usedCredentials[key]
 	grant.usedCredentials[key] = true
-	return value
+	s.mu.Unlock()
+	if used {
+		return "", nil
+	}
+	result, err := grant.pull(ctx, hop, need)
+	if err != nil {
+		return "", err
+	}
+	if need == sshcore.NeedPassword {
+		if result.Password != "" {
+			grant.trackPassword(prompt, result.PromptID)
+		}
+		return result.Password, nil
+	}
+	return result.Passphrase, nil
 }
 
 func (s *Service) recordHelperFailure(grant *helperGrant, err error) {
+	if err == nil {
+		return
+	}
+	secrets := grant.auth.secretsSnapshot()
+	sanitized := conn.ToAPIError(err, "", secrets...)
+	clear(secrets)
 	s.mu.Lock()
 	if s.helperActiveLocked(grant) && grant.failure == nil {
-		grant.failure = err
+		grant.failure = sanitized
 	}
 	s.mu.Unlock()
 }
@@ -205,7 +285,7 @@ func (s *Service) handleOpenSSHDial(w http.ResponseWriter, r *http.Request) {
 	stopDial()
 	if err != nil {
 		s.recordHelperFailure(grant, err)
-		writeError(w, err, targetSecrets(grant.target)...)
+		writeError(w, err, grant.auth.secretsSnapshot()...)
 		return
 	}
 	defer remote.Close()
@@ -274,4 +354,53 @@ func bridgeOpenSSHTransport(ctx context.Context, wire, remote net.Conn) {
 	_ = wire.Close()
 	_ = remote.Close()
 	<-in
+}
+
+func (g *helperGrant) pull(ctx context.Context, hop int, need sshcore.CredentialNeed) (sshcore.CredentialResult, error) {
+	t := g.target
+	r := sshcore.CredentialRequest{ServerID: t.ServerID, RecordID: t.ServerID, Role: "target", Index: len(t.JumpChain), Host: t.Host, Port: t.Port, Username: t.Username, CredentialRevision: t.CredentialRevision, Need: need}
+	if hop >= 0 {
+		h := t.JumpChain[hop]
+		r.RecordID, r.Role, r.Index, r.Host, r.Port, r.Username, r.CredentialRevision = h.ID, "transit", hop, h.Host, h.Port, h.Username, h.CredentialRevision
+	}
+	result, err := g.flight.Credential(ctx, r)
+	if err != nil {
+		return sshcore.CredentialResult{}, err
+	}
+	switch result.Status {
+	case sshcore.CredentialAvailable, sshcore.CredentialMissing:
+		return result, nil
+	case sshcore.CredentialStale:
+		return sshcore.CredentialResult{}, sshcore.ErrConfigChanged
+	case sshcore.CredentialCancelled:
+		return sshcore.CredentialResult{}, sshcore.ErrPromptCancelled
+	default:
+		return sshcore.CredentialResult{}, sshcore.ErrCredentialsRequired
+	}
+}
+
+func (g *helperGrant) identity(ctx context.Context, hop int) (conn.EndpointCredentials, error) {
+	id := g.target.InlineIdentity
+	if hop >= 0 {
+		id = g.target.JumpChain[hop].InlineIdentity
+	}
+	var ep conn.EndpointCredentials
+	if id == nil {
+		return ep, nil
+	}
+	if id.HasPrivateKey() {
+		r, err := g.pull(ctx, hop, sshcore.NeedPrivateKey)
+		if err != nil {
+			return ep, sshBusinessError(err)
+		}
+		ep.PrivateKeyPEM = r.PrivateKeyPEM
+	}
+	if id.HasCertificate {
+		r, err := g.pull(ctx, hop, sshcore.NeedCertificate)
+		if err != nil {
+			return conn.EndpointCredentials{}, sshBusinessError(err)
+		}
+		ep.CertificatePEM = r.CertificatePEM
+	}
+	return ep, nil
 }

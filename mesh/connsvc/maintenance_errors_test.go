@@ -1,28 +1,54 @@
 package connsvc
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"sshmon/mesh/conn"
 )
 
-func subscribeTestPrompts(broker *conn.Broker) (<-chan conn.Prompt, func()) {
+func testProviderKey(t *testing.T, s *Service) conn.ProviderKey {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("AirTTY-Instance", "primary")
+	key, err := s.providerKey(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func testProviderFlight(t *testing.T, s *Service) *conn.ProviderFlight {
+	f := s.prompts.NewProviderFlight("flight", "attempt")
+	t.Cleanup(f.Join(testProviderKey(t, s), "request"))
+	return f
+}
+
+func subscribeTestPrompts(t *testing.T, s *Service) (<-chan conn.Prompt, func()) {
 	prompts := make(chan conn.Prompt, 64)
-	stop := broker.ObservePromptEvents(func(prompt conn.Prompt, _ bool) {
-		select {
-		case prompts <- prompt:
-		default:
-			panic("test prompt buffer exhausted")
+	stop, err := s.prompts.RegisterProvider(testProviderKey(t, s), func(kind conn.SSEEventType, data []byte) bool {
+		if kind == conn.SSEEventPrompt {
+			var p struct{ PromptID, Kind string }
+			if err := json.Unmarshal(data, &p); err != nil {
+				t.Error(err)
+				return false
+			}
+			prompts <- conn.Prompt{PromptID: p.PromptID, Kind: p.Kind}
 		}
-	}, nil)
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return prompts, stop
 }
 
 func TestHTTPNonInteractiveMaintenanceTrustRequired(t *testing.T) {
 	mock := startHTTPContractSSHServer(t, "", "")
 	s := newHTTPContractService(t, Hooks{DialTCP: mock.dial})
-	prompts, unsubscribe := subscribeTestPrompts(s.prompts)
+	prompts, unsubscribe := subscribeTestPrompts(t, s)
 	defer unsubscribe()
 	interactive := false
 
@@ -52,5 +78,17 @@ func TestHTTPNonInteractiveMaintenanceTrustRequired(t *testing.T) {
 	case prompt := <-prompts:
 		t.Fatalf("noninteractive request emitted prompt kind %q", prompt.Kind)
 	default:
+	}
+}
+
+// A valid maintenance request must receive a terminal SSH error rather than
+// a business result with empty stages/statuses.
+func TestMaintenanceErrorContract(t *testing.T) {
+	for _, code := range []conn.ErrorCode{conn.ErrCodeAuthRequired, conn.ErrCodeAuthFailed, conn.ErrCodeCancelled, conn.ErrCodePolicyDenied} {
+		cause := conn.APIError{Code: code, Message: string(code)}
+		err := maintenanceError(cause)
+		if err == nil || conn.ToAPIError(err, "").Code != code {
+			t.Fatalf("lost maintenance error %s: %v", code, err)
+		}
 	}
 }

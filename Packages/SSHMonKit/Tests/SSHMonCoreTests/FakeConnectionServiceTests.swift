@@ -4,12 +4,19 @@ import XCTest
 @testable import SSHMonCore
 
 final class FakeConnectionServiceTests: XCTestCase {
+    func declared(_ target: AirTTYConnectionTarget, like request: AirTTYConnectionTarget) -> AirTTYConnectionTarget {
+        var copy = target
+        XCTAssertTrue(AirTTYSourceRevisions.isCanonical(request.credentialRevision))
+        copy.credentialRevision = request.credentialRevision
+        return copy
+    }
+
     private static let fixedDate = Date(timeIntervalSince1970: 1_796_709_600)
 
     // MARK: - Helpers
 
-    func makeTarget(id: String = "srv-fake-1", host: String = "203.0.113.10", port: Int = 22) -> AirTTYTarget {
-        AirTTYTarget(serverID: id, host: host, port: port, username: "tester", authMethod: "automatic", timeoutSeconds: 15)
+    func makeTarget(id: String = "srv-fake-1", host: String = "203.0.113.10", port: Int = 22) -> AirTTYConnectionTarget {
+        AirTTYConnectionTarget(serverID: id, host: host, port: port, username: "tester", authMethod: "automatic", timeoutSeconds: 15)
     }
     private func makeRoute(_ kind: AirTTYRouteKind, engine: AirTTYEngine? = nil, rttMs: Int = 5, bypassTUN: Bool = false, peerService: AirTTYPeerService? = nil) -> AirTTYRoute {
         AirTTYRoute(kind: kind, engine: engine ?? (kind == .local ? nil : .sshcore), rttMs: rttMs, bypassTUN: bypassTUN, peerService: peerService, observedAt: Self.fixedDate)
@@ -184,7 +191,7 @@ final class FakeConnectionServiceTests: XCTestCase {
         fakePTY.emitInputEvent(.discarded(bytes: 2))
         await eq(inputEvents.next(), .discarded(bytes: 2))
         XCTAssertTrue(service.ptyHandles[handle.sessionID] === fakePTY)
-        XCTAssertEqual(service.openedPTYRequests[0], .init(sessionID: handle.sessionID, target: target, size: size, term: "xterm-256color", resume: nil, interactive: true))
+        XCTAssertEqual(service.openedPTYRequests[0], .init(sessionID: handle.sessionID, target: declared(target, like: service.openedPTYRequests[0].target), size: size, term: "xterm-256color", resume: nil, interactive: true))
         XCTAssertEqual(handle.ptySessionID, "pty-1")
         XCTAssertFalse(handle.resumed)
 
@@ -272,7 +279,7 @@ final class FakeConnectionServiceTests: XCTestCase {
         service.scriptSFTPReads([[Data("abcdef".utf8)]])
         let sftp = try await service.openSFTP(target, interactive: false, requestContext: .init(source: .background))
         let fakeSFTP = try XCTUnwrap(sftp as? FakeSFTPHandle)
-        XCTAssertEqual(service.openedSFTPTargets, [target])
+        XCTAssertEqual(service.openedSFTPTargets, [declared(target, like: try XCTUnwrap(service.openedSFTPTargets.first))])
         XCTAssertFalse(service.openedSFTPRequests[0].interactive)
         try await eq(sftp.read(maxBytes: 4), Data("abcd".utf8))
         try await eq(sftp.read(maxBytes: 4), Data("ef".utf8))
@@ -296,7 +303,7 @@ final class FakeConnectionServiceTests: XCTestCase {
             requestContext: .init(source: .background)
         )
         let fakeMonitor = try XCTUnwrap(monitor as? FakeMonitorHandle)
-        XCTAssertEqual(service.openedMonitorTargets, [target])
+        XCTAssertEqual(service.openedMonitorTargets, [declared(target, like: try XCTUnwrap(service.openedMonitorTargets.first))])
         XCTAssertEqual(service.openedMonitorRequests[0].options, opts)
         XCTAssertFalse(service.openedMonitorRequests[0].interactive)
         fakeMonitor.emitLine("disk=70")
@@ -330,7 +337,7 @@ final class FakeConnectionServiceTests: XCTestCase {
         try await eq(proto.forwardStatuses(serverID: "srv-1").map(\.ruleID), ["fwd-web"])
         try await eq(proto.forwardStatuses().map(\.ruleID), ["fwd-web", "fwd-db"])
         XCTAssertEqual(service.recordedForwardStatusQueries, ["srv-1", nil])
-        try await eq(service.syncForwards(serverID: "srv-1", target: nil, rules: [], sessionID: "sess-1", interactive: true,
+        try await eq(service.syncForwards(serverID: "srv-1", target: nil, rules: [], interactive: true,
             requestContext: .init(source: .background)
         ), [])
         try await eq(proto.forwardStatuses().map(\.ruleID), ["fwd-db"])
@@ -384,7 +391,7 @@ final class FakeConnectionServiceTests: XCTestCase {
         XCTAssertEqual(replaced?.publicKey, key2)
         XCTAssertEqual(replaced?.source, .app)
 
-        let directTarget = AirTTYTarget(serverID: "direct", host: "203.0.113.10")
+        let directTarget = AirTTYConnectionTarget(serverID: "direct", host: "203.0.113.10")
         try await trust.reset(target: directTarget)
         try await trust.remove(id: scopedApp.id)
         await assertThrowsConnError(code: .invalidRequest, stage: nil) {
@@ -396,10 +403,10 @@ final class FakeConnectionServiceTests: XCTestCase {
             }
         }
         await assertThrowsConnError(code: .trustReadOnly, stage: .hostIdentity) {
-            try await trust.reset(target: AirTTYTarget(serverID: "user", host: "198.51.100.20"))
+            try await trust.reset(target: AirTTYConnectionTarget(serverID: "user", host: "198.51.100.20"))
         }
         await assertThrowsConnError(code: .trustReadOnly, stage: .hostIdentity) {
-            try await trust.reset(target: AirTTYTarget(serverID: "hashed", host: "(hashed)"))
+            try await trust.reset(target: AirTTYConnectionTarget(serverID: "hashed", host: "(hashed)"))
         }
         XCTAssertEqual(trust.resetTargets.first, directTarget)
         let preserved = try await trust.list()

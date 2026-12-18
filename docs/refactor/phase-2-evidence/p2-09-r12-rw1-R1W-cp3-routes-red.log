@@ -1,0 +1,45 @@
+=== RUN   TestP209RW1CP3RouteProbeZeroPrivateReads
+--- PASS: TestP209RW1CP3RouteProbeZeroPrivateReads (0.00s)
+PASS
+ok  	sshmon/mesh/conn	4.561s
+=== RUN   TestP209RW1CP3ProbeDefersEngineToAuthorization
+    p2_09_rw1_cp3_route_guard_test.go:38: monitor probe: HTTP 200, want 409
+    p2_09_rw1_cp3_route_guard_test.go:38: sftp probe: HTTP 200, want 409
+    p2_09_rw1_cp3_route_guard_test.go:38: monitor probe: HTTP 400, want 409
+    p2_09_rw1_cp3_route_guard_test.go:38: sftp probe: HTTP 400, want 409
+    p2_09_rw1_cp3_route_guard_test.go:43: probe created state, dialed or prompted
+--- FAIL: TestP209RW1CP3ProbeDefersEngineToAuthorization (0.02s)
+=== RUN   TestP209RW1CP3FIDO2AfterOfferAdmission
+    p2_09_rw1_cp3_route_guard_test.go:65: test disclosed the private key type before rejecting the revoked Offer: HTTP 400
+    p2_09_rw1_cp3_route_guard_test.go:65: ticket disclosed the private key type before rejecting the revoked Offer: HTTP 400
+--- FAIL: TestP209RW1CP3FIDO2AfterOfferAdmission (0.01s)
+=== RUN   TestP209RW1CP3HandleKeepsGrantedEngine
+    p2_09_rw1_cp3_route_guard_test.go:86: Handle with peer available=false: HTTP 400, want 200
+    p2_09_rw1_cp3_route_guard_test.go:86: Handle with peer available=true: HTTP 400, want 200
+    p2_09_rw1_cp3_route_guard_test.go:102: maintenance Handle status=400, dials=1, want sshcore without a new dial
+--- FAIL: TestP209RW1CP3HandleKeepsGrantedEngine (0.02s)
+=== RUN   TestP209RW1CP3OffloadNeverForwardsProofOrMaterial
+=== RUN   TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/monitor
+    p2_09_rw1_cp3_route_guard_test.go:139: Handle with credentials: HTTP 400 {"code":"invalidRequest","message":"credentials are not allowed for this request","retryable":false,"stage":"channel","reason":"credentialsNotAllowed"}
+        , want 400 authGrantInvalid
+=== RUN   TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/sftp
+    p2_09_rw1_cp3_route_guard_test.go:139: Handle with credentials: HTTP 400 {"code":"invalidRequest","message":"credentials are not allowed for this request","retryable":false,"stage":"channel","reason":"credentialsNotAllowed"}
+        , want 400 authGrantInvalid
+--- FAIL: TestP209RW1CP3OffloadNeverForwardsProofOrMaterial (0.02s)
+    --- FAIL: TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/monitor (0.01s)
+    --- FAIL: TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/sftp (0.01s)
+=== RUN   TestP209RW1CP3OpenSSHRejectsEmptyControlMasterRecord
+--- PASS: TestP209RW1CP3OpenSSHRejectsEmptyControlMasterRecord (0.02s)
+=== RUN   TestP209RW1CP3RouteProbe
+--- PASS: TestP209RW1CP3RouteProbe (0.02s)
+=== RUN   TestP209RW1CP3UndeterminedIdentityProbeStaysLocal
+--- PASS: TestP209RW1CP3UndeterminedIdentityProbeStaysLocal (0.02s)
+=== RUN   TestP209RW1CP3OfferPlansFIDO2WithoutPublicHalf
+--- PASS: TestP209RW1CP3OfferPlansFIDO2WithoutPublicHalf (0.02s)
+=== RUN   TestP209RW1CP3OffloadedOfferVoidedAndMaterialCleared
+--- PASS: TestP209RW1CP3OffloadedOfferVoidedAndMaterialCleared (0.02s)
+=== RUN   TestP209RW1CP3OffloadedHandleValidatedNotConsumed
+--- PASS: TestP209RW1CP3OffloadedHandleValidatedNotConsumed (0.03s)
+FAIL
+FAIL	sshmon/mesh/connsvc	1.951s
+FAIL

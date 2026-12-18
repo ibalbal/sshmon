@@ -11,8 +11,8 @@ final class ConnectionUnknownFieldTests: XCTestCase {
             typedEntries.count,
             ConnectionContractHarness.expectedGoldenCount - ConnectionContractHarness.expectedNullPlaceholderCount
         )
-        XCTAssertEqual(typedEntries.count, 107)
-        XCTAssertEqual(typedEntries.filter { !$0.filename.contains("/") }.count, 62)
+        XCTAssertEqual(typedEntries.count, 134)
+        XCTAssertEqual(typedEntries.filter { !$0.filename.contains("/") }.count, 63)
 
         for entry in typedEntries {
             let data = try ConnectionContractHarness.loadContractFixture(named: entry.filename)
@@ -37,7 +37,15 @@ final class ConnectionUnknownFieldTests: XCTestCase {
     // MARK: - Nested Unknown Field Rejection on Real Golden Fixtures
 
     func testGoldenFixturesRejectNestedUnknownFields() throws {
-        try assertRejectsNested(AirTTYTarget.self, fixture: "plan.request.json", paths: [["jumpChain", "0"], ["externalKeys", "0"]])
+        try assertRejectsNested(AirTTYConnectionTarget.self, fixture: "plan.request.json", paths: [["jumpChain", "0"], ["externalKeys", "0"], ["inlineIdentity"]])
+        try assertRejectsNested(AirTTYTicketRequest.self, fixture: "p2-09/ticket.pty.request.json", paths: [["target"], ["pty"]])
+        try assertRejectsNested(AirTTYCredentialPrompt.self, fixture: "p2-09/events.prompt.credential.json", paths: [["endpoint"]])
+        try assertRejectsNested(AirTTYAuthResult.self, fixture: "p2-09/events.authResult.json", paths: [["endpoints", "0"]])
+        try assertRejectsNested(
+            AirTTYConnectionTarget.self,
+            fixture: "p2-09/target.inlineIdentity.json",
+            paths: [["inlineIdentity"], ["jumpChain", "0"], ["jumpChain", "1", "inlineIdentity"]]
+        )
         try assertRejectsNested(AirTTYRoutePlan.self, fixture: "plan.response.json", paths: [["target"], ["candidates", "0"]])
         try assertRejectsNested(AirTTYTicketRequest.self, fixture: "ticket.pty.request.json", paths: [["target"], ["pty"], ["pty", "resume"]])
         try assertRejectsNested(AirTTYTicketRequest.self, fixture: "p2/ticket.pty.resume.observe.request.json", paths: [["target"], ["pty"], ["pty", "resume"]])
@@ -49,6 +57,8 @@ final class ConnectionUnknownFieldTests: XCTestCase {
         try assertRejectsNested(AirTTYStateEvent.self, fixture: "events.state.reconnecting.json", paths: [["error"]])
         try assertRejectsNested(AirTTYStateEvent.self, fixture: "q36/events.state.failed.json", paths: [["error"], ["error", "detail"]])
         try assertRejectsNested(AirTTYConnError.self, fixture: "q36/error.response.json", paths: [["detail"]])
+        try assertRejectsNested(AirTTYPrompt.self, fixture: "events.prompt.json", paths: [["signRequest"]])
+        try assertRejectsNested(AirTTYPrompt.self, fixture: "p2-09/prompt.externalSign.cert.json", paths: [["signRequest"]])
         try assertRejectsNested(AirTTYPrompt.self, fixture: "events.prompt.challenge.json", paths: [["questions", "0"]])
         try assertRejectsNested(AirTTYForwardsSyncRequest.self, fixture: "forwards.sync.request.json", paths: [["target"], ["rules", "0"]])
         try assertRejectsNested(AirTTYForwardsSyncResponse.self, fixture: "forwards.sync.response.json", paths: [["statuses", "0"]])
@@ -87,17 +97,38 @@ final class ConnectionUnknownFieldTests: XCTestCase {
             ("poolLane", "interactive"),
             ("meshControlSocket", "/tmp/airtty-mesh.sock"),
             ("knownHostsPath", "/tmp/known_hosts"),
+            ("password", "legacy-secret"),
+            ("privateKeyPEM", "legacy-pem"),
+            ("passphrase", "legacy-passphrase"),
+            ("certificatePEM", "legacy-cert"),
         ]
         for filename in ["plan.request.json", "plan.local.request.json"] {
             let data = try ConnectionContractHarness.loadContractFixture(named: filename)
             for (field, value) in legacyTargetFields {
                 ConnectionContractHarness.assertRejectsUnknownField(
-                    AirTTYTarget.self,
+                    AirTTYConnectionTarget.self,
                     in: data,
                     key: field,
                     value: value
                 )
             }
+        }
+        let planReqData = try ConnectionContractHarness.loadContractFixture(named: "plan.request.json")
+        ConnectionContractHarness.assertRejectsUnknownField(
+            AirTTYConnectionTarget.self,
+            in: planReqData,
+            key: "certificate",
+            value: "legacy-ext-cert",
+            at: ["externalKeys", "0"]
+        )
+        for hopSecret in ["password", "privateKeyPEM", "passphrase", "certificatePEM"] {
+            ConnectionContractHarness.assertRejectsUnknownField(
+                AirTTYConnectionTarget.self,
+                in: planReqData,
+                key: hopSecret,
+                value: "legacy-hop-secret",
+                at: ["jumpChain", "0"]
+            )
         }
 
         let planResponseData = try ConnectionContractHarness.loadContractFixture(named: "plan.response.json")

@@ -21,10 +21,6 @@ func resolveIdentityAgentSocketPaths(string) []string { return nil }
 
 func AgentContainsKeys(context.Context, string, []ssh.PublicKey) bool { return false }
 
-func collectAgentSigners() ([]ssh.Signer, func(), bool) {
-	return nil, nil, false
-}
-
-func collectAgentSignersWithConfig(_ string) ([]ssh.Signer, func(), bool) {
+func collectAgentSignersWithConfig(_ context.Context, _ string) ([]ssh.Signer, func(), bool) {
 	return nil, nil, false
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,31 +48,36 @@ func WithClosedHistory(capacity int) PromptBrokerOption {
 }
 
 type promptReply struct {
-	answer    PromptAnswer
-	cancelled bool
+	answer   PromptAnswer
+	material sshcore.CredentialResult
+	err      error
 }
 
 type pendingPrompt struct {
-	item  Prompt
-	reply chan promptReply
+	ctx      context.Context
+	flight   *ProviderFlight
+	key      ProviderKey
+	requests []string
+	data     []byte
+	req      sshcore.CredentialRequest
+	item     Prompt
+	reply    chan promptReply
 }
 
 // Broker is the concrete in-process PromptBroker (and sshcore.PromptAsker).
-// It broadcasts prompt events in order, replays pending prompts to new
-// observers, and emits exactly one PromptClosedEvent per registered Ask.
 type Broker struct {
 	timeout   time.Duration
 	closedCap int
 
-	mu         sync.Mutex
-	closed     bool
-	pending    map[string]*pendingPrompt
-	order      []string
-	closedIDs  map[string]struct{}
-	closedRing []string
-	closedHead int
-	observers  map[uint64]promptEventObserver
-	nextSubID  uint64
+	mu              sync.Mutex
+	closed          bool
+	pending         map[string]*pendingPrompt
+	order           []string
+	closedIDs       map[string]struct{}
+	closedRing      []string
+	closedHead      int
+	providers       map[ProviderKey]*providerStream
+	providerChanged chan struct{}
 }
 
 // NewPromptBroker creates a ready-to-use Broker with the supplied options.
@@ -78,7 +85,7 @@ func NewPromptBroker(opts ...PromptBrokerOption) *Broker {
 	b := &Broker{
 		timeout:   DefaultPromptTimeout,
 		closedCap: DefaultPromptClosedHistory,
-		pending:   make(map[string]*pendingPrompt),
+		providers: make(map[ProviderKey]*providerStream), pending: make(map[string]*pendingPrompt),
 		closedIDs: make(map[string]struct{}),
 	}
 	for _, opt := range opts {
@@ -89,102 +96,145 @@ func NewPromptBroker(opts ...PromptBrokerOption) *Broker {
 	return b
 }
 
-// Ask registers p, broadcasts a deep clone to every observer, and blocks
-// until answered via Respond, cancelled via CancelSession/Close/ctx, or timed out.
+type flightContextKey struct{}
+
+// WithProviderFlight binds callbacks that receive a context but cannot take
+// a separate PromptAsker (including trust and notification callbacks).
+func WithProviderFlight(ctx context.Context, f *ProviderFlight) context.Context {
+	return context.WithValue(ctx, flightContextKey{}, f)
+}
+
 func (b *Broker) Ask(ctx context.Context, p Prompt) (PromptAnswer, error) {
-	if b == nil {
-		return PromptAnswer{}, sshcore.ErrPromptCancelled
+	f, _ := ctx.Value(flightContextKey{}).(*ProviderFlight)
+	if f == nil || f.b != b {
+		return PromptAnswer{}, sshcore.ErrCredentialsRequired
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	return f.Ask(ctx, p)
+}
 
-	trimmedID := strings.TrimSpace(p.PromptID)
-	autoID := trimmedID == ""
-	if autoID {
-		trimmedID = generatePromptID()
-	}
-	stored := clonePrompt(p)
-	stored.PromptID = trimmedID
-	pp := &pendingPrompt{reply: make(chan promptReply, 1)}
-
-	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
-		return PromptAnswer{}, sshcore.ErrPromptCancelled
-	}
-	if err := ctx.Err(); err != nil {
-		b.mu.Unlock()
-		return PromptAnswer{}, err
-	}
-	if autoID {
-		for b.pending[stored.PromptID] != nil {
-			stored.PromptID = generatePromptID()
-		}
-	} else if existing, dup := b.pending[stored.PromptID]; dup {
-		b.resolvePendingLocked(stored.PromptID, existing, promptReply{cancelled: true}, PromptClosedCancelled)
-	}
-	id := stored.PromptID
-	pp.item = stored
-	b.pending[id] = pp
-	b.order = append(b.order, id)
-	b.broadcastPromptLocked(stored, true)
-	b.mu.Unlock()
-
-	timer := time.NewTimer(b.timeout)
-	defer timer.Stop()
-
-	select {
-	case res := <-pp.reply:
-		return unwrapPromptReply(res)
-	case <-timer.C:
-		if res, resolved := b.expirePending(id, pp, PromptClosedTimedOut); resolved {
-			return unwrapPromptReply(res)
-		}
-		return PromptAnswer{}, ErrPromptTimedOut
-	case <-ctx.Done():
-		if res, resolved := b.expirePending(id, pp, PromptClosedCancelled); resolved {
-			return unwrapPromptReply(res)
-		}
-		return PromptAnswer{}, ctx.Err()
+func (b *Broker) Notify(ctx context.Context, p Prompt) {
+	if f, _ := ctx.Value(flightContextKey{}).(*ProviderFlight); f != nil && f.b == b {
+		f.Notify(ctx, p)
 	}
 }
 
-// Respond validates and delivers an answer for the pending prompt identified by id.
-func (b *Broker) Respond(id string, a PromptAnswer) error {
-	pid := strings.TrimSpace(id)
-	if pid == "" {
-		return fmt.Errorf("%w: empty prompt id", ErrPromptIDMismatch)
-	}
-	if bodyID := strings.TrimSpace(a.PromptID); bodyID != "" && bodyID != pid {
-		return fmt.Errorf("%w: body %q != path %q", ErrPromptIDMismatch, bodyID, pid)
-	}
-	reason := strings.TrimSpace(a.Reason)
-	if reason != "" && reason != "cancelled" {
-		return fmt.Errorf("%w: %q", ErrInvalidPromptReason, a.Reason)
-	}
-	if b == nil {
-		return ErrPromptNotFound
-	}
+func (b *Broker) Respond(string, PromptAnswer) error { return ErrWrongProvider }
 
-	normalized := clonePromptAnswer(a)
-	normalized.PromptID = pid
-	normalized.Reason = reason
-	closedReason := PromptClosedAnswered
-	if !normalized.Accepted && reason == "cancelled" {
-		closedReason = PromptClosedCancelled
+func (f *ProviderFlight) ask(ctx context.Context, p Prompt, req sshcore.CredentialRequest) promptReply {
+	b := f.b
+	ctx, cancel := context.WithTimeout(ctx, b.timeout)
+	defer cancel()
+	p.PromptID = strings.TrimSpace(p.PromptID)
+	if p.PromptID == "" {
+		p.PromptID = generatePromptID()
 	}
+	pp := &pendingPrompt{item: clonePrompt(p), reply: make(chan promptReply, 1), ctx: ctx, flight: f, req: req}
+	b.mu.Lock()
+	switch {
+	case b.closed || f.cancelled:
+		b.mu.Unlock()
+		return promptReply{err: sshcore.ErrPromptCancelled}
+	case ctx.Err() != nil:
+		b.mu.Unlock()
+		return promptReply{err: ctx.Err()}
+	case b.pending[p.PromptID] != nil || b.isClosedIDLocked(p.PromptID):
+		b.mu.Unlock()
+		return promptReply{err: ErrPromptAlreadyAnswered}
+	case !f.deliverLocked(pp, true):
+		f.undelivered = true
+		b.mu.Unlock()
+		return promptReply{err: sshcore.ErrCredentialsRequired}
+	}
+	b.mu.Unlock()
+	select {
+	case reply := <-pp.reply:
+		return reply
+	case <-ctx.Done():
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		select {
+		case reply := <-pp.reply:
+			return reply
+		default:
+		}
+		err, reason := ctx.Err(), PromptClosedCancelled
+		if err == context.DeadlineExceeded {
+			err, reason = ErrPromptTimedOut, PromptClosedTimedOut
+		}
+		b.removePendingLocked(pp, reason)
+		return promptReply{err: err}
+	}
+}
 
+func (b *Broker) RespondFrom(key ProviderKey, id string, r PromptRespondRequest) error {
+	id = strings.TrimSpace(id)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if pp, ok := b.pending[pid]; ok {
-		b.resolvePendingLocked(pid, pp, promptReply{answer: normalized}, closedReason)
-		return nil
+	pp := b.pending[id]
+	if pp != nil && (key != pp.key || b.providers[key] == nil) {
+		return ErrWrongProvider
 	}
-	if b.isClosedIDLocked(pid) {
-		return ErrPromptAlreadyAnswered
+	answer, err := r.ToPromptAnswer(id)
+	if err != nil {
+		return err
 	}
-	return ErrPromptNotFound
+	if pp == nil {
+		if b.isClosedIDLocked(id) {
+			return ErrPromptAlreadyAnswered
+		}
+		return ErrPromptNotFound
+	}
+	if pp.ctx.Err() != nil || pp.flight.finished || pp.flight.cancelled || (pp.flight.pinned && key != pp.flight.selected) {
+		return ErrPromptNotFound
+	}
+	material, err := r.credential(pp.req.Need)
+	if err != nil {
+		return err
+	}
+	material.PromptID = id
+	reply := promptReply{material: material, answer: answer}
+	reason := PromptClosedAnswered
+	if r.Result == sshcore.CredentialCancelled || answer.Reason == "cancelled" {
+		reason = PromptClosedCancelled
+		if r.Result == sshcore.CredentialCancelled {
+			answer.Reason = "cancelled"
+			reply.answer = answer
+		}
+	}
+	if pp.req.Need == "" {
+		switch r.Result {
+		case sshcore.CredentialAvailable:
+			reply.answer.Accepted = true
+		case sshcore.CredentialStale:
+			reply.err = sshcore.ErrConfigChanged
+		case sshcore.CredentialUnavailable, sshcore.CredentialMissing:
+			reply.err = sshcore.ErrCredentialsRequired
+		case sshcore.CredentialCancelled:
+			reply.err = sshcore.ErrPromptCancelled
+		}
+	}
+	if reason == PromptClosedCancelled {
+		pp.flight.cancelled = true
+		for _, otherID := range slices.Clone(b.order) {
+			other := b.pending[otherID]
+			if other != pp && other.flight == pp.flight {
+				b.resolvePendingLocked(other, promptReply{err: sshcore.ErrPromptCancelled}, PromptClosedCancelled)
+			}
+		}
+	} else if (pp.req.Need != "" && r.Result == sshcore.CredentialAvailable) || answer.Secret != "" || len(answer.Answers) > 0 {
+		pp.flight.selected = key
+		pp.flight.pinned = true
+		pp.flight.supplied[id] = key
+		// Parallel factor requests cannot continue against another source.
+		for _, otherID := range slices.Clone(b.order) {
+			other := b.pending[otherID]
+			if other.flight == pp.flight && other.key != key {
+				b.reassignLocked(other)
+			}
+		}
+	}
+	b.resolvePendingLocked(pp, reply, reason)
+	return nil
 }
 
 // CancelSession cancels every pending prompt belonging to sessionID.
@@ -207,13 +257,33 @@ func (b *Broker) CancelSession(sessionID string) {
 	}
 	for _, id := range matched {
 		if pp, ok := b.pending[id]; ok {
-			b.resolvePendingLocked(id, pp, promptReply{cancelled: true}, PromptClosedCancelled)
+			b.resolvePendingLocked(pp, promptReply{err: sshcore.ErrPromptCancelled}, PromptClosedCancelled)
+		}
+	}
+}
+
+// CancelAccountProviders retires one generation, including pending prompts
+// waiting for a disconnected provider to reconnect.
+func (b *Broker) CancelAccountProviders(epoch, account string, generation uint64) {
+	matches := func(key ProviderKey) bool {
+		return key.Epoch == epoch && key.Account == account && key.Generation == generation
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, pp := range b.pending {
+		if matches(pp.key) {
+			b.resolvePendingLocked(pp, promptReply{err: sshcore.ErrPromptCancelled}, PromptClosedCancelled)
+		}
+	}
+	for key := range b.providers {
+		if matches(key) {
+			delete(b.providers, key)
 		}
 	}
 }
 
 // Close marks the broker closed, cancels all pending prompts (emitting PromptClosedCancelled),
-// and closes every observer channel. Close is idempotent.
+// and unregisters all provider streams. Close is idempotent.
 func (b *Broker) Close() {
 	if b == nil {
 		return
@@ -227,48 +297,28 @@ func (b *Broker) Close() {
 	ids := append([]string(nil), b.order...)
 	for _, id := range ids {
 		if pp, ok := b.pending[id]; ok {
-			b.resolvePendingLocked(id, pp, promptReply{cancelled: true}, PromptClosedCancelled)
+			b.resolvePendingLocked(pp, promptReply{err: sshcore.ErrPromptCancelled}, PromptClosedCancelled)
 		}
 	}
 	b.order = nil
-	clear(b.observers)
-}
-
-func (b *Broker) expirePending(id string, pp *pendingPrompt, reason PromptClosedReason) (promptReply, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if cur, ok := b.pending[id]; ok && cur == pp {
-		delete(b.pending, id)
-		b.removeOrderLocked(id)
-		b.recordClosedLocked(id)
-		b.broadcastClosedLocked(PromptClosedEvent{
-			PromptID:  pp.item.PromptID,
-			SessionID: pp.item.SessionID,
-			Reason:    reason,
-		})
-		return promptReply{}, false
-	}
-	select {
-	case res := <-pp.reply:
-		return res, true
-	default:
-		return promptReply{}, false
+	clear(b.providers)
+	if b.providerChanged != nil {
+		close(b.providerChanged)
 	}
 }
 
-func (b *Broker) resolvePendingLocked(id string, pp *pendingPrompt, rep promptReply, reason PromptClosedReason) {
+func (b *Broker) resolvePendingLocked(pp *pendingPrompt, rep promptReply, reason PromptClosedReason) {
+	b.removePendingLocked(pp, reason)
+	pp.reply <- rep
+}
+
+func (b *Broker) removePendingLocked(pp *pendingPrompt, reason PromptClosedReason) {
+	id := pp.item.PromptID
 	delete(b.pending, id)
 	b.removeOrderLocked(id)
 	b.recordClosedLocked(id)
-	b.broadcastClosedLocked(PromptClosedEvent{
-		PromptID:  pp.item.PromptID,
-		SessionID: pp.item.SessionID,
-		Reason:    reason,
-	})
-	select {
-	case pp.reply <- rep:
-	default:
-	}
+	data, _ := json.Marshal(PromptClosedEvent{PromptID: id, SessionID: pp.item.SessionID, Reason: reason})
+	b.sendLocked(pp.key, SSEEventPromptClosed, data)
 }
 
 func (b *Broker) removeOrderLocked(id string) {
@@ -305,13 +355,6 @@ func (b *Broker) isClosedIDLocked(id string) bool {
 	return ok
 }
 
-func unwrapPromptReply(res promptReply) (PromptAnswer, error) {
-	if res.cancelled {
-		return PromptAnswer{}, sshcore.ErrPromptCancelled
-	}
-	return clonePromptAnswer(res.answer), nil
-}
-
 func clonePrompt(p Prompt) Prompt {
 	if p.JumpHop != nil {
 		hop := *p.JumpHop
@@ -322,16 +365,11 @@ func clonePrompt(p Prompt) Prompt {
 		copy(qs, p.Questions)
 		p.Questions = qs
 	}
-	return p
-}
-
-func clonePromptAnswer(a PromptAnswer) PromptAnswer {
-	if a.Answers != nil {
-		ans := make([]string, len(a.Answers))
-		copy(ans, a.Answers)
-		a.Answers = ans
+	if p.SignRequest != nil {
+		sr := *p.SignRequest
+		p.SignRequest = &sr
 	}
-	return a
+	return p
 }
 
 func generatePromptID() string {
