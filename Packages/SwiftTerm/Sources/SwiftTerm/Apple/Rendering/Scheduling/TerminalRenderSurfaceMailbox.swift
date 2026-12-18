@@ -21,6 +21,7 @@ final class TerminalSurfaceMailbox: Sendable {
         var pendingDroppedPresentationRetry: Bool = false
         var pendingDroppedPresentationWasEffective: Bool = false
         var pendingDroppedPresentationBackoffDeadline: ContinuousClock.Instant?
+        var boundTicket: TerminalRenderAccessTicket?
         var publishedSnapshot: TerminalPresentedSnapshot?
         var publishedSceneRevision: UInt64 = 0
         var inFlightSnapshots: [UInt64: TerminalPresentedSnapshot] = [:]
@@ -77,7 +78,7 @@ final class TerminalSurfaceMailbox: Sendable {
         )
     }
 
-    var latestPresentedSnapshot: TerminalPresentedSnapshot? { storage.withLock { $0.publishedSnapshot } }
+    var latestPresentedSnapshot: TerminalPresentedSnapshot? { storage.withLock { $0.boundTicket?.isVisible == false ? nil : $0.publishedSnapshot } }
     var latestPresentation: TerminalPresentationState { storage.withLock { $0.presentation } }
     var latestPolicy: TerminalSurfacePolicyState { storage.withLock { $0.policy } }
     var lastInputEventMediaTime: CFTimeInterval? { storage.withLock { $0.lastInputEventMediaTime } }
@@ -98,7 +99,7 @@ final class TerminalSurfaceMailbox: Sendable {
     }
 
     func beginBind(
-        source: any TerminalFrameProviding, clearColor: TerminalLinearColor?
+        source: any TerminalFrameProviding, clearColor: TerminalLinearColor?, ticket: TerminalRenderAccessTicket? = nil
     ) -> (oldBinding: TerminalRenderBinding?, isCrossSession: Bool, previousSessionID: UInt64, tuple: TerminalSurfaceGenerationTuple, resolvedClearColor: TerminalLinearColor, accepted: Bool) {
         storage.withLock { box in
             let fallbackClear = clearColor ?? MetalColorSpace.linearColor(from: box.presentation.appearance.defaultBackground)
@@ -108,6 +109,7 @@ final class TerminalSurfaceMailbox: Sendable {
             let crossSession = (previousID != newSessionID)
             if crossSession { box.pendingCrossSessionTransition = true }
             let old = box.activeBinding
+            box.boundTicket = ticket
             box.activeBinding = nil; box.activeSourceID = newSessionID
 
             let tuple = sessionGate.update { t in
@@ -141,6 +143,8 @@ final class TerminalSurfaceMailbox: Sendable {
     func unbind(diagnostics: TerminalRenderDiagnostics) -> (oldBinding: TerminalRenderBinding?, previousSessionID: UInt64, tuple: TerminalSurfaceGenerationTuple) {
         let result = storage.withLock { box -> (TerminalRenderBinding?, UInt64, TerminalSurfaceGenerationTuple, [SendableSignpostState], [SendableSignpostState]) in
             let old = box.activeBinding; let prev = box.activeSourceID
+            box.pendingAsyncFailureSubmissionID = 0
+            box.boundTicket = nil
             box.activeBinding = nil; box.activeSourceID = 0
             box.publishedSnapshot = nil; box.publishedSceneRevision = 0; box.lastPresentedSubmissionID = 0
             Self.resetDroppedPresentationState(&box)
@@ -255,7 +259,7 @@ final class TerminalSurfaceMailbox: Sendable {
 
     func recordInFlightSubmission(
         token: TerminalSubmissionToken, correlation: TerminalPresentationCorrelation,
-        snapshot: TerminalPresentedSnapshot?, isCrossSessionClear: Bool,
+        ticket: TerminalRenderAccessTicket? = nil, snapshot: TerminalPresentedSnapshot?, isCrossSessionClear: Bool,
         submitTime: ContinuousClock.Instant,
         gpuSignpost: OSSignpostIntervalState, presentSignpost: OSSignpostIntervalState,
         drawableSlotRelease: OnceDrawableSlotRelease?
@@ -263,7 +267,7 @@ final class TerminalSurfaceMailbox: Sendable {
         storage.withLock { box in
             let id = token.submissionID
             box.activeSubmissionIDs.insert(id)
-            if let snapshot { box.inFlightSnapshots[id] = snapshot }
+            if let snapshot, sessionGate.isEligible(token) { box.inFlightSnapshots[id] = snapshot }
             box.inFlightSubmitTimes[id] = submitTime
             box.inFlightGPUSignposts[id] = SendableSignpostState(state: gpuSignpost)
             box.inFlightPresentSignposts[id] = SendableSignpostState(state: presentSignpost)
@@ -271,6 +275,7 @@ final class TerminalSurfaceMailbox: Sendable {
             box.droppedTracker.noteSubmitted(
                 sceneRevision: token.sceneRevision, isEffective: correlation.isEffectiveContentChange
             )
+            box.submissionRecords.record(ticket, for: id)
             box.submissionRecords[id] = TerminalSubmissionCorrelationRecord(
                 token: token, correlation: correlation, presentedSnapshot: snapshot,
                 gpuCompleted: false, isCrossSessionClear: isCrossSessionClear
@@ -302,7 +307,7 @@ final class TerminalSurfaceMailbox: Sendable {
             if box.waitingForInFlightRelease { box.waitingForInFlightRelease = false; shouldWake = true }
             let errorSlotRelease: OnceDrawableSlotRelease? = event.succeeded ? nil : box.inFlightDrawableReleases.removeValue(forKey: id)
 
-            guard sessionGate.isEligible(event.token) else {
+            guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else {
                 box.inFlightSnapshots.removeValue(forKey: id)
                 return (false, shouldWake, nil, remaining, gpuSp, box.inFlightPresentSignposts.removeValue(forKey: id), nil, errorSlotRelease)
             }
@@ -347,7 +352,7 @@ final class TerminalSurfaceMailbox: Sendable {
             let slotRelease = box.inFlightDrawableReleases.removeValue(forKey: id)
             var wake = false
             if slotRelease != nil && box.waitingForInFlightRelease { box.waitingForInFlightRelease = false; wake = true }
-            guard sessionGate.isEligible(event.token) else { return (false, wake, presSp, nil, slotRelease) }
+            guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else { return (false, wake, presSp, nil, slotRelease) }
             if event.succeeded {
                 _ = box.droppedTracker.noteRealPresentation(sceneRevision: event.token.sceneRevision)
             }
@@ -383,7 +388,7 @@ final class TerminalSurfaceMailbox: Sendable {
             let slotRelease = box.inFlightDrawableReleases.removeValue(forKey: id)
             var slotWake = false
             if slotRelease != nil && box.waitingForInFlightRelease { box.waitingForInFlightRelease = false; slotWake = true }
-            guard sessionGate.isEligible(event.token) else {
+            guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else {
                 return (false, nil, slotWake, false, presSp, nil, event, slotRelease)
             }
             var corr = event.correlation

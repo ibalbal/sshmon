@@ -30,7 +30,9 @@ public struct TerminalCapturedFrameContext: Equatable, Hashable, Sendable {
         guard matchesGate(gate.current) else { return false }
         return layerID.map { isolator.isLayerEligible(layerID: $0, forSessionID: sourceID) } ?? isolator.isSessionActive(sourceID)
     }
-    public func matchesScene(_ scene: TerminalRenderScene) -> Bool { scene.sessionID == sourceID && scene.bindingGeneration == bindingGeneration }
+    public func matchesScene(_ scene: TerminalRenderScene) -> Bool {
+        scene.hasRenderAccess && scene.sessionID == sourceID && scene.bindingGeneration == bindingGeneration
+    }
     public func makeSubmissionToken(sceneRevision: UInt64, submissionID: UInt64) -> TerminalSubmissionToken {
         TerminalSubmissionToken(sessionID: sourceID, surfaceGeneration: surfaceGeneration, deviceGeneration: deviceGeneration,
                                 bindingGeneration: bindingGeneration, sceneRevision: sceneRevision, submissionID: submissionID)
@@ -118,7 +120,10 @@ struct TerminalBoundFrameCapture {
     ) -> TerminalValidatedCopyOutcome {
         guard source.sourceID == context.sourceID, context.isStillEligible(against: gate) else { return .invalidatedBeforeCopy }
         let changed = copy(source, &frame)
-        guard context.isStillEligible(against: gate) else { frame = TerminalRenderFrame(); return .invalidatedDuringCopy }
+        guard !frame.isAccessRevoked, frame.renderTicket?.isVisible != false, context.isStillEligible(against: gate) else {
+            frame = TerminalRenderFrame()
+            return .invalidatedDuringCopy
+        }
         return .copied(changed: changed, context: context)
     }
 }

@@ -78,6 +78,7 @@ public final class TerminalStateGuard: Sendable {
     }
 
     /// Monotonic process-unique source identifier (immune to malloc/pointer ABA reuse).
+    let renderAccess = TerminalRenderAccess()
     let sourceID: UInt64
     private let lock = OSAllocatedUnfairLock<Void>()
     // An unfair lock alone lets the parser repeatedly reacquire it before
@@ -132,7 +133,7 @@ public final class TerminalStateGuard: Sendable {
     private init(_ terminal: Terminal, events: TerminalEventCollector) {
         precondition(terminal.synchronizedOutputDeadline == nil, "Finish legacy synchronized output first")
         sourceID = Self.sourceIDSequence.withLock { seq -> UInt64 in
-            seq &+= 1
+            seq += 1
             return seq
         }
         owner = Owner(terminal, events: events)

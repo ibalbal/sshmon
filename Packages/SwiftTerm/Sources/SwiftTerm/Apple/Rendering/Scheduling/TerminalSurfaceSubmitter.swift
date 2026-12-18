@@ -75,13 +75,14 @@ struct TerminalSurfaceSubmitter {
         if effectivePresentation.transform.drawableSize != targetSize {
             effectivePresentation.transform.drawableSize = targetSize
         }
-        let built = rowModel.buildScene(
+        var built = rowModel.buildScene(
             frame: frame,
             presentation: effectivePresentation,
             sessionID: sessionID,
             bindingGeneration: bindingGeneration,
             sceneRevision: sceneRevision
         )
+        built.renderTicket = frame.renderTicket
         let shapeEnd = clock.now
         diagnostics.signposter.endInterval(.rowShape, shapeState)
         diagnostics.recordRowModel(metrics: rowModel.metrics, shapeDuration: shapeStart.duration(to: shapeEnd))
@@ -199,6 +200,7 @@ struct TerminalSurfaceSubmitter {
         mailbox.recordInFlightSubmission(
             token: token,
             correlation: correlation,
+            ticket: context.scene.renderTicket,
             snapshot: context.isClearingForSessionSwitch ? nil : context.scene.presentedSnapshot,
             isCrossSessionClear: context.isClearingForSessionSwitch,
             submitTime: submitInstant,
@@ -266,7 +268,9 @@ struct TerminalSurfaceSubmitter {
     ) -> TerminalRenderScene {
         var transform = baseTransform
         transform.drawableSize = targetSize
-        return rowModel.updateTransform(for: scene, transform: transform, sceneRevision: sceneRevision)
+        var updated = rowModel.updateTransform(for: scene, transform: transform, sceneRevision: sceneRevision)
+        updated.renderTicket = scene.renderTicket
+        return updated
     }
 
     struct ResolvedScene {
@@ -322,10 +326,11 @@ struct TerminalSurfaceSubmitter {
                 return ResolvedScene(scene: nil, context: nil, didBuild: false, didTransform: false, isHeldPreErase: false)
             }
             let rev = state.allocateSceneRevision()
-            let clearScene = makeTerminalCrossSessionClearScene(
+            var clearScene = makeTerminalCrossSessionClearScene(
                 context: clearCtx, sceneRevision: rev, drawableSize: targetSize,
                 presentation: presentation, clearColorOverride: sessionSwitchClearColor
             )
+            clearScene.renderTicket = frame.renderTicket
             return ResolvedScene(scene: clearScene, context: clearCtx, didBuild: false, didTransform: false, isHeldPreErase: false)
         }
         if decision.isHoldingForEraseCoalescing {
@@ -413,7 +418,7 @@ struct TerminalSurfaceSubmitter {
             decision: decision, reasons: reasons, targetSize: targetSize
         )
         if resolved.didBuild { flags.needsPresentation = true }
-        guard flags.needsPresentation, let scene = resolved.scene, let ctx = resolved.context else {
+        guard flags.needsPresentation, let scene = resolved.scene, scene.hasRenderAccess, let ctx = resolved.context else {
             return .noScene(didBuild: resolved.didBuild, didTransform: resolved.didTransform)
         }
         switch prepareResourcesWithDiagnostics(for: scene) {
@@ -443,17 +448,12 @@ struct TerminalSurfaceSubmitter {
         cursorBlinkOn: Bool,
         completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void
     ) {
-        guard let scene else { completion(.success(nil)); return }
-        let expectedSession = scene.sessionID
-        let expectedBinding = scene.bindingGeneration
+        guard let scene, scene.isCapturable(on: sessionGate) else { completion(.success(nil)); return }
         let gate = sessionGate
         gpuBackend.captureOffscreenAsync(scene: scene, cursorBlinkOn: cursorBlinkOn) { result in
+            guard scene.isCapturable(on: gate) else { completion(.success(nil)); return }
             switch result {
             case .success(let capture):
-                let current = gate.current
-                guard current.sessionID == expectedSession && current.bindingGeneration == expectedBinding else {
-                    completion(.success(nil)); return
-                }
                 completion(.success(capture))
             case .failure(let error):
                 completion(.failure(error))

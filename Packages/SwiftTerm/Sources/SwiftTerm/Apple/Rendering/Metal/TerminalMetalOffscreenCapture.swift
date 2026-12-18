@@ -250,7 +250,11 @@ enum TerminalMetalOffscreenCapture {
             device: device, queue: queue, pipelines: pipelines, atlasManager: atlasManager,
             imageCache: imageCache, bufferPool: bufferPool, useBatchedEncoding: useBatchedEncoding
         )
-        commandBuffer.commit()
+        guard scene.commitIfAuthorized({ commandBuffer.commit() }) else {
+            imageCache.unpin(keys: encoded.pinnedImageKeys)
+            bufferPool.recycle(encoded.buffers, deviceGeneration: encoded.bufferPoolGeneration)
+            throw CancellationError()
+        }
         commandBuffer.waitUntilCompleted()
         _ = encoded.retainedTextures.count
         imageCache.unpin(keys: encoded.pinnedImageKeys)
@@ -260,7 +264,9 @@ enum TerminalMetalOffscreenCapture {
                 commandBuffer.error?.localizedDescription ?? "Offscreen Metal command buffer failed"
             )
         }
-        return readbackResult(texture: texture, scene: scene)
+        let result = readbackResult(texture: texture, scene: scene)
+        guard scene.hasRenderAccess else { throw CancellationError() }
+        return result
     }
 
     /// Non-blocking asynchronous offscreen Metal capture via `addCompletedHandler` (ZERO `waitUntilCompleted()`, S1).
@@ -294,7 +300,7 @@ enum TerminalMetalOffscreenCapture {
         let bufferGen = encoded.bufferPoolGeneration
         let poolRef = bufferPool
         let cacheRef = imageCache
-        commandBuffer.addCompletedHandler { completedBuffer in
+        let completed: MTLCommandBufferHandler = { completedBuffer in
             _ = retained.textures.count
             cacheRef.unpin(keys: pinnedKeys)
             poolRef.recycle(retained.buffers, deviceGeneration: bufferGen)
@@ -304,9 +310,18 @@ enum TerminalMetalOffscreenCapture {
                 )))
                 return
             }
-            completion(.success(readbackResult(texture: retained.texture, scene: scene)))
+            let result = readbackResult(texture: retained.texture, scene: scene)
+            guard scene.hasRenderAccess else { completion(.failure(CancellationError())); return }
+            completion(.success(result))
         }
-        commandBuffer.commit()
+        if !scene.commitIfAuthorized({
+            commandBuffer.addCompletedHandler(completed)
+            commandBuffer.commit()
+        }) {
+            cacheRef.unpin(keys: pinnedKeys)
+            poolRef.recycle(encoded.buffers, deviceGeneration: bufferGen)
+            completion(.failure(CancellationError()))
+        }
     }
 
     private static func prepareOffscreenCommandBuffer(
