@@ -114,3 +114,7 @@
 - 迟到的 C1 target 重新签发快照（`AirTTYCredentialBinding.swift:101–115`、`+Snapshots.swift`）：最坏旧配置多用一次连接。同上序号机制。
 - peer 路径同代终止返回 `sessionNotFound`（`netd/pty_inbound.go:213–218`、`connsvc_hooks.go:218–219`）触发自动新建：墓碑扩展到 peer 入站。
 - OpenSSH `authMethod=password` 不可证明：已按契约裁定处理；若将来要求强制，需引擎改走 sshcore 或禁用该组合。
+
+## P2-02b-1b-ii-F 遗留（2026-12-18，fix1 复审后 Claude 分级）
+- **P2 · 存档登录资格公开入口**：`TerminalCheckpointStore.signIn(account:)` 为 public，仅凭账号字符串签发当前登录代次；可信装配限制只在注释。同进程信任域、当前无生产调用方（AGENTS 纪律 3：同进程组件间不做能力票据）。App 接入存档（P2-05/06）时由登录装配唯一持有调用，届时复核。
+- **P2 · 事务中断残留工作目录**：R4.1（staging 已写、prepared 前）与 R4.7（已提交、部分清理备份）SIGKILL 后残留 `.airtty-work-*`，不进入已提交集合与容量账本，仅占磁盘。后续在启动恢复时按事务账本清理可证明无归属的工作目录。
