@@ -1,0 +1,2 @@
+# B1 重设计复审（续接你的审查会话）
+已按你修订的 §3 实现，报告见 worktree `docs/refactor/phase-2-evidence/p2-02b2-B1b.md`「redesign」节；核心：`TerminalSessionInputGate.swift` 1–130（单一 `validate`、`permissionEpoch` 仅在可写性变化时推进）、印章随快照发布（`TerminalSessionParserDriver.swift:460` → `TerminalSessionCore.swift:463`）、`TerminalSessionInputs.swift:46`、`TerminalSessionDelivery.swift:40`、跟随在 FIFO 提交处一次。只回答：1) 是否忠实实现 §3；复审 2 两项 P1 与你提出的反例是否整类消失；2) 是否引入新 P0/P1（Q1–Q4 旧输入隔离、重启排队、R4 仲裁、R8 原目标、跟随次数），理论竞态列 P2；3) 是否残留补丁式分支或第二份状态。APPROVE / REJECT。只读、不运行 git、只读改动片段、半页内、中文。
