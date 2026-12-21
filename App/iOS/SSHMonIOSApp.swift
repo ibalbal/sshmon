@@ -87,6 +87,7 @@ struct SSHMonIOSApp: App {
 
     #if DEBUG
     private let debugOptions: DebugLaunchOptions
+    @State private var didApplyDemoBroadcast = false
     #endif
 
     init() {
@@ -162,12 +163,10 @@ struct SSHMonIOSApp: App {
                 let s3 = MobileTerminalSessionController.makePreviewSession(
                     title: "staging", phase: .failed("connection reset"), cols: 80, rows: 24
                 )
-                demoModel.terminalStore.sessions = [s1, s2, s3]
-                demoModel.terminalStore.selectedSessionID = s1.id
+                demoModel.terminalStore.registerSessions([s1, s2, s3], selecting: s1.id)
                 if opts.screen == "terminal-split" {
-                    demoModel.terminalStore.secondarySessionID = s2.id
-                    demoModel.terminalStore.splitMode = .sideBySideTerminals
-                    demoModel.terminalStore.isBroadcastInputEnabled = true
+                    _ = demoModel.terminalStore.openSessionInRightSplit(s2.id)
+                    _ = demoModel.terminalStore.focusSession(id: s1.id)
                 }
                 if opts.screen == "fleet" || opts.screen == "nodes" {
                     demoModel.selectedTab = .nodes
@@ -232,7 +231,15 @@ struct SSHMonIOSApp: App {
                 }
                 return AnyView(root)
             }()
-            configuredRoot.task {
+            configuredRoot
+                .onChange(of: model.terminalStore.canBroadcastInput) { _, canBroadcast in
+                    guard debugOptions.screen == "terminal-split",
+                          !didApplyDemoBroadcast,
+                          canBroadcast else { return }
+                    didApplyDemoBroadcast = true
+                    model.terminalStore.setBroadcastInputEnabled(true)
+                }
+                .task {
                 if ProcessInfo.processInfo.arguments.contains("--run-ios-unit-tests") {
                     let report = await MobileIOSFeatureVerificationSuite.runAll()
                     let summary = "PASSED=\(report.passed) FAILED=\(report.failed.count)\n" + report.failed.joined(separator: "\n")

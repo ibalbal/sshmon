@@ -1,0 +1,7 @@
+# P2-06A GREEN Verification Report (iPad Pro 11-inch M4, final build)
+# Simulator: iPad Pro 11-inch (M4) (712D2D73-BD69-4766-AFB3-BB85E8B2B52F, iOS 18.0)
+# Bundle: com.airtty.ios (Debug)
+# Source report: /Users/y/Library/Developer/CoreSimulator/Devices/712D2D73-BD69-4766-AFB3-BB85E8B2B52F/data/Containers/Data/Application/2A0A7F0D-EA82-4A91-8C56-5E438320101F/tmp/p2-06a-green-ipad-v3.txt
+# Evidence run report: /Users/y/Library/Developer/CoreSimulator/Devices/712D2D73-BD69-4766-AFB3-BB85E8B2B52F/data/Containers/Data/Application/2A0A7F0D-EA82-4A91-8C56-5E438320101F/tmp/p2-06a-evidence-v3.txt (PASSED=37 FAILED=0)
+
+PASSED=36 FAILED=0

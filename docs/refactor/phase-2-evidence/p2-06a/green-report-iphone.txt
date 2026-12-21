@@ -1,0 +1,6 @@
+# P2-06A GREEN Verification Report (iPhone 16 Pro, final build)
+# Simulator: iPhone 16 Pro (61577E0B-FD4F-4F0E-90D7-AD44BC9A161E, iOS 18.0)
+# Bundle: com.airtty.ios (Debug)
+# Source report: /Users/y/Library/Developer/CoreSimulator/Devices/61577E0B-FD4F-4F0E-90D7-AD44BC9A161E/data/Containers/Data/Application/7EE4E478-0783-4DDB-B2EF-C466028B95C8/tmp/p2-06a-green-iphone-v3.txt
+
+PASSED=36 FAILED=0

@@ -1,0 +1,4 @@
+PASSED=36 FAILED=3
+P2-06A Fix1 RED-1: Zero-width leaves and dismissed workspace must not be visible or receive broadcast: Zero-width leaf z-8 (bounds=(0.0, 0.0, 50.5, 834.5)) was still reported visible
+P2-06A Fix1 RED-2: Full 8-leaf nested tree replacement must preserve topology and ratios: Full 8-leaf nested replacement destroyed topology or ratios
+P2-06A Fix1 RED-3: Hardware shortcut closeTab must hand off first responder to surviving session: Closing active pane via Cmd+W did not hand off first responder to surviving session s2
