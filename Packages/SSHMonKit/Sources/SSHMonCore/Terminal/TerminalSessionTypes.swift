@@ -92,16 +92,27 @@ public struct TerminalSearchSummary: Sendable, Equatable {
 
 public typealias TerminalTextRange = TerminalSelectionRange
 
+/// Live OSC 52 clipboard write request delivered to platform UI according to `TerminalOSC52Policy`.
+public struct TerminalClipboardRequest: Sendable, Equatable {
+    public let data: Data
+    public let requiresConfirmation: Bool
+
+    public init(data: Data, requiresConfirmation: Bool) {
+        self.data = data
+        self.requiresConfirmation = requiresConfirmation
+    }
+}
+
 /// Platform-side effect callbacks dispatched by `TerminalSessionCore` (§3, revised Addendum 7, P2-03 handoff).
 public struct TerminalSessionPlatformCallbacks: Sendable {
-    public var clipboardCopy: (@Sendable (Data) -> Void)?
+    public var clipboardCopy: (@Sendable (TerminalClipboardRequest) -> Void)?
     public var notification: (@Sendable (_ title: String, _ body: String) -> Void)?
     public var sizeChanged: (@Sendable (TerminalSize) -> Void)?
     public var inputFollowRequested: (@MainActor @Sendable () -> Void)?
     public var reconnectFailed: (@Sendable (AirTTYConnError) -> Void)?
 
     public init(
-        clipboardCopy: (@Sendable (Data) -> Void)? = nil,
+        clipboardCopy: (@Sendable (TerminalClipboardRequest) -> Void)? = nil,
         notification: (@Sendable (_ title: String, _ body: String) -> Void)? = nil,
         sizeChanged: (@Sendable (TerminalSize) -> Void)? = nil,
         reconnectFailed: (@Sendable (AirTTYConnError) -> Void)? = nil,
