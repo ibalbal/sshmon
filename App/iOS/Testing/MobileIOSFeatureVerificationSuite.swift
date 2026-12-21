@@ -219,7 +219,7 @@ public enum MobileIOSFeatureVerificationSuite {
             }
         }
 
-        check("7. Scrollback Multi-Match Search & Font Range 9...24pt") {
+        check("7. Scrollback Multi-Match Search & iOS Base Font Range 11...22pt") {
             let tv = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 260))
             tv.layoutSubviews()
             tv.feedText("alpha WARN_TOKEN one\r\nbeta WARN_TOKEN two\r\ngamma WARN_TOKEN three\r\n")
@@ -231,8 +231,13 @@ public enum MobileIOSFeatureVerificationSuite {
             guard prev.current == 2, prev.total == 3 else {
                 throw TestFailure("Expected 2/3 after findPreviousSearchMatch, got \(prev)")
             }
-            guard MobileTerminalFontStore.minSize == 9.0, MobileTerminalFontStore.maxSize == 24.0 else {
-                throw TestFailure("Font range must be 9...24pt")
+            guard MobileTerminalAppearancePolicy.defaultBaseFontSize == 13.0,
+                  MobileTerminalAppearancePolicy.minBaseFontSize == 11.0,
+                  MobileTerminalAppearancePolicy.maxBaseFontSize == 22.0,
+                  MobileTerminalAppearancePolicy.clampBaseFontSize(10.0) == 11.0,
+                  MobileTerminalAppearancePolicy.clampBaseFontSize(25.0) == 22.0,
+                  MobileTerminalAppearancePolicy.clampBaseFontSize(.nan) == 13.0 else {
+                throw TestFailure("iOS base font policy must enforce default 13pt and 11...22pt bounds")
             }
         }
 
@@ -414,6 +419,7 @@ public enum MobileIOSFeatureVerificationSuite {
         await runDiffAndSnippetSyncChecks(check: check, checkAsync: checkAsync)
         await runOrchestrationChecks(check: check, checkAsync: checkAsync)
         await runEcosystemChecks(check: check, checkAsync: checkAsync)
+        await runTerminalAppearanceChecks(check: check, checkAsync: checkAsync)
         return Report(passed: passed, failed: failures)
     }
 

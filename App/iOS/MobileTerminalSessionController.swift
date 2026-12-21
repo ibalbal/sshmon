@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SSHMonCore
 import SwiftTerm
+import SwiftUI
 import UIKit
 
 @Observable
@@ -41,7 +42,12 @@ public final class MobileTerminalSessionController: Identifiable {
     public var isCtrlActive: Bool = false
     public var currentCols: Int = 80
     public var currentRows: Int = 24
-    public var fontSize: CGFloat = MobileTerminalFontStore.currentSize
+    public internal(set) var fontSize: CGFloat = MobileTerminalAppearancePolicy.defaultBaseFontSize
+    public internal(set) var temporaryFontSizeOffset: CGFloat = 0
+    public internal(set) var dynamicTypeSize: DynamicTypeSize = .large
+    public internal(set) var resolvedTerminalThemeID: String = "adaptive"
+    public internal(set) var fontHUDRevision: UInt64 = 0
+    public internal(set) var fontBoundaryHitCount: UInt64 = 0
     public var pendingMultilinePaste: PendingMultilinePasteItem?
     public private(set) var queuedInputBytes = 0
     public private(set) var connectionNotice: String?
@@ -76,7 +82,6 @@ public final class MobileTerminalSessionController: Identifiable {
     @ObservationIgnored var viewportHysteresis = TerminalActivityHysteresis()
     @ObservationIgnored var viewportSettleTask: Task<Void, Never>?
 
-    @ObservationIgnored public var onFontSizePersisted: (@MainActor (CGFloat) -> Void)?
     @ObservationIgnored public var onShortcutAction: (@MainActor (MobileTerminalShortcutAction) -> Void)?
     @ObservationIgnored public var onBroadcastInputData: (@MainActor (MobileTerminalSessionController, Data) -> Void)?
     @ObservationIgnored public var onPhaseOrActivityChanged: (@MainActor () -> Void)?
@@ -106,6 +111,11 @@ public final class MobileTerminalSessionController: Identifiable {
     var canReconnect: Bool { connectionFailure?.code != .policyDenied }
 
     @ObservationIgnored private let delegateBridge = SessionViewDelegateBridge()
+    @ObservationIgnored public internal(set) var appearanceStore: TerminalAppearanceStore?
+    @ObservationIgnored private var isolatedAppearanceHandle: MobileIsolatedTerminalAppearanceStore?
+    @ObservationIgnored var appearanceObservationGeneration: UInt64 = 0
+    @ObservationIgnored var lastAppliedColorSchemeIsDark: Bool = true
+    @ObservationIgnored var lastAppliedStoreCursorStyle: TerminalCursorStyle?
     @ObservationIgnored private var attachment: AirTTYTerminalAttachment?
     @ObservationIgnored private var attachedSessionID: String?
     @ObservationIgnored private var admission = TerminalSessionInputAdmission()
@@ -120,15 +130,23 @@ public final class MobileTerminalSessionController: Identifiable {
         subtitle: String,
         serverID: UUID? = nil,
         target: AirTTYConnectionTarget,
-        credentialSource: (any AirTTYCredentialSource)? = nil
+        credentialSource: (any AirTTYCredentialSource)? = nil,
+        appearanceStore: TerminalAppearanceStore? = nil,
+        isolatedAppearanceHandle: MobileIsolatedTerminalAppearanceStore? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
         self.serverID = serverID
         self.target = target
         self.credentialSource = credentialSource
+        self.isolatedAppearanceHandle = isolatedAppearanceHandle
 
-        let initialSize = MobileTerminalFontStore.currentSize
+        let initialSize = appearanceStore.map {
+            MobileTerminalAppearancePolicy.effectiveDisplayFontSize(
+                baseSize: MobileTerminalAppearancePolicy.resolvedBaseFontSize(from: $0),
+                dynamicTypeSize: .large
+            )
+        } ?? MobileTerminalAppearancePolicy.defaultBaseFontSize
         self.fontSize = initialSize
         let view = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         view.setFontSize(initialSize)
@@ -136,6 +154,7 @@ public final class MobileTerminalSessionController: Identifiable {
         self.delegateBridge.owner = self
         view.mobileDelegate = self.delegateBridge
         syncToolbarSnippets()
+        if let appearanceStore { bindAppearanceStore(appearanceStore) }
     }
 
     public func sendCommandText(_ text: String, executeImmediately: Bool) {
@@ -144,14 +163,34 @@ public final class MobileTerminalSessionController: Identifiable {
         terminalView.sendBytes(Array(payload.utf8))
     }
 
-    public func applySharedFontSize(_ size: CGFloat) {
-        fontSize = size
-        if abs(terminalView.fontSize - size) >= 0.25 {
-            terminalView.setFontSize(size)
+    public func bindAppearanceStore(_ store: TerminalAppearanceStore) {
+        if appearanceStore === store {
+            syncAppearanceFromStore(emitHUDOnFontChange: false)
+            return
         }
+        appearanceStore = store
+        appearanceObservationGeneration &+= 1
+        observeAppearanceStore(generation: appearanceObservationGeneration)
+        syncAppearanceFromStore(emitHUDOnFontChange: false)
+    }
+
+    public func adjustTerminalFontSize(by delta: CGFloat) {
+        guard delta.isFinite, delta != 0 else { return }
+        let baseline = currentBaselineDisplayFontSize
+        let next = MobileTerminalAppearancePolicy.clampDisplayFontSize(
+            fontSize + delta, minSize: terminalView.minFontSize, maxSize: terminalView.maxFontSize
+        )
+        temporaryFontSizeOffset = MobileTerminalAppearancePolicy.quantizeHalfPoint(next - baseline)
+        applyDisplayFontSize(next, emitHUD: true, forceHUD: true, checkBoundary: true)
+    }
+
+    public func resetTerminalFontSize() {
+        temporaryFontSizeOffset = 0
+        applyDisplayFontSize(expectedDisplayFontSize, emitHUD: true, forceHUD: true, checkBoundary: false)
     }
 
     deinit {
+        appearanceObservationGeneration &+= 1
         eventTask?.cancel()
         stateTask?.cancel()
         outputCoalescer?.invalidate()

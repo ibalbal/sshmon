@@ -1,0 +1,43 @@
+com.airtty.ios: 7670
+[IOS-TEST PASS] 1. CoreText Row-Cache Hits & CJK/Procedural Glyph Rendering
+[IOS-TEST PASS] 2. DECSET 2026 Synchronized Output Frame Gating
+[IOS-TEST PASS] 3. 120Hz Sub-Row Scroll Physics & TabView(.page) Gesture Decoupling
+[IOS-TEST PASS] 4. UITextInput CJK Marked-Text Preedit, Modifiers & Kitty Shift+Enter
+[IOS-TEST PASS] 5. Bracketed-Paste Breakout Sanitizer & Multiline Preview Gate
+[IOS-TEST PASS] 6. Accessory Trackpad Scrubbing, Customizable Slots & Parameterized Snippets
+[IOS-TEST PASS] 7. Scrollback Multi-Match Search & Font Range 9...24pt
+[IOS-TEST PASS] New subnet session requires an exit node and forwards it to the SSH target
+[IOS-TEST PASS] Route summaries share the badge language for pending, disconnected and reconnecting states
+[IOS-TEST PASS] Saved SSH routes require a supported configured jump channel
+[IOS-TEST PASS] Fleet identifies hosts and uses only active session and Q52 observations
+[IOS-TEST PASS] SSH jump deletion protects saved host and upstream references
+[IOS-TEST PASS] 8. Terminal Activity Detection & On-Demand Mesh Hibernation
+[IOS-TEST PASS] 11. Managed PTY history stores server IDs with 0600 permissions
+[IOS-TEST PASS] 12. ApprovalDecisionSigner Canonical Ed25519 Sign/Verify & Tier C Downgrade
+[IOS-TEST PASS] 13. Actionable APNs Categories (AI_APPROVAL_HIGH_RISK Has ZERO APPROVE_ONCE)
+[IOS-TEST PASS] 14. CockpitInboxStore Clears Stale 409 Conflict & 410 Gone Approvals Cleanly
+[IOS-TEST PASS] 15. Go 64-Byte identity.json Ed25519 Signing Parity & Symlink Rejection
+[IOS-TEST PASS] 16. Server LiveActivity ContentState Unix Epoch, Inbox Events & Deep-Link Validation
+[IOS-TEST PASS] 17. Fail-Closed High-Risk Quick Action, L3 Downgrade & Symlink PTY Store
+[IOS-TEST PASS] 18. SFTP 2-Way Transfer Queue Isolation & Inline Syntax Preview Highlighter
+[IOS-TEST PASS] 19. MobileDiffReviewStore Parse, Large-File Collapse, Inline Comments & Sanitized Agent Injection
+[IOS-TEST PASS] M3 review regressions: budgets, account ownership, concurrent edits and terminal acknowledgement
+[IOS-TEST PASS] 20. MobileSnippetSyncService LWW/Tombstone Merge, Wire Parity & AgentQuotaSnapshot Pill
+[IOS-TEST PASS] 21. DecisionGate Canonical Ed25519 Signing (64B identity.json), Framing Rejection, 409/410 & Deep Links
+[IOS-TEST PASS] 22. CockpitOrchestrationStore 5-Node DAG Layout, --gpu Scoring, Pressure, AIOps Guard & Logout
+[IOS-TEST PASS] 23. AuditChainLocalVerifier SHA-256 Parity, TeamRole RBAC Matrix, Relay Sort & 402/404/410 Mapping
+[IOS-TEST PASS] 24. MobileEcosystemStore Transcript Sanitization, Collab N8 Hard Lock & Generation Logout Wipe
+[IOS-TEST FAIL] P2-06B RED B1/B8: Preview zoom must not write legacy key or production UserDefaults: Preview zoom leaked legacy key ios.terminal.fontSize.v1 into UserDefaults.standard
+[IOS-TEST FAIL] P2-06B RED B2/B3: New sessions must read shared TerminalAppearanceStore and clamp iOS base floor to 11pt: Expected Store 10pt to clamp to iOS base 11pt (ignoring legacy 19pt), got 19.0
+[IOS-TEST FAIL] P2-06B RED B4: Menu and pinch zoom must stay per-session without broadcasting or persisting: Menu zoom leaked from s1 to s2: s2 changed from 13.0 to 14.5
+[IOS-TEST FAIL] P2-06B RED B4/B5: Reset returns to current shared base size (not hardcoded 13pt): Expected initial size 15pt from shared Store, got 13.0
+[IOS-TEST FAIL] P2-06B RED B6: Dynamic Type AX5 scales terminal display size and restores cleanly at large: Expected Dynamic Type AX5 to enlarge rendered terminal font (>18pt), got 13.0
+[IOS-TEST FAIL] P2-06B RED B7: Store themeIDLight overrides light appearance without changing fontSize: Expected Store themeIDLight='obsidian_dark' to keep dark terminal background under light colorScheme, got luminance 0.9725386500358582
+[IOS-TEST SUMMARY] PASSED=28 FAILED=6
+P2-06B RED B1/B8: Preview zoom must not write legacy key or production UserDefaults: Preview zoom leaked legacy key ios.terminal.fontSize.v1 into UserDefaults.standard
+P2-06B RED B2/B3: New sessions must read shared TerminalAppearanceStore and clamp iOS base floor to 11pt: Expected Store 10pt to clamp to iOS base 11pt (ignoring legacy 19pt), got 19.0
+P2-06B RED B4: Menu and pinch zoom must stay per-session without broadcasting or persisting: Menu zoom leaked from s1 to s2: s2 changed from 13.0 to 14.5
+P2-06B RED B4/B5: Reset returns to current shared base size (not hardcoded 13pt): Expected initial size 15pt from shared Store, got 13.0
+P2-06B RED B6: Dynamic Type AX5 scales terminal display size and restores cleanly at large: Expected Dynamic Type AX5 to enlarge rendered terminal font (>18pt), got 13.0
+P2-06B RED B7: Store themeIDLight overrides light appearance without changing fontSize: Expected Store themeIDLight='obsidian_dark' to keep dark terminal background under light colorScheme, got luminance 0.9725386500358582
+

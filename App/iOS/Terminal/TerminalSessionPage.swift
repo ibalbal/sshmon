@@ -4,6 +4,8 @@ import UIKit
 
 struct TerminalSessionPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var session: MobileTerminalSessionController
     let isActive: Bool
     var previewShowFontHUD: Bool = false
@@ -176,20 +178,45 @@ struct TerminalSessionPage: View {
             .motionAware(MobileMotion.content, value: isDisconnected)
 
             if showingFontSizeHUD || previewShowFontHUD {
-                Text("\(Int(session.fontSize.rounded())) pt")
-                    .font(MobileType.tileMetric)
-                    .monospacedDigit()
-                    .foregroundStyle(MobilePalette.text)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(MobilePalette.line, lineWidth: 0.5)
-                    )
-                    .motionAwareTransition(.opacity.combined(with: .scale(scale: 0.9)))
-                    .allowsHitTesting(false)
+                VStack(spacing: 2) {
+                    Text("\(MobileTerminalAppearancePolicy.formattedFontSize(session.fontSize)) pt")
+                        .font(MobileType.tileMetric)
+                        .monospacedDigit()
+                        .foregroundStyle(MobilePalette.text)
+                    if abs(session.temporaryFontSizeOffset) >= 0.25 {
+                        let sign = session.temporaryFontSizeOffset > 0 ? "+" : "-"
+                        let offsetText = MobileTerminalAppearancePolicy.formattedFontSize(abs(session.temporaryFontSizeOffset))
+                        Text("临时缩放 \(sign)\(offsetText) pt")
+                            .font(MobileType.captionStrong)
+                            .monospacedDigit()
+                            .foregroundStyle(MobilePalette.secondary)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(MobilePalette.line, lineWidth: 0.5)
+                )
+                .padding(.horizontal, 16)
+                .motionAwareTransition(.opacity.combined(with: .scale(scale: 0.9)))
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .combine)
             }
+        }
+        .onAppear {
+            session.syncPresentation(isDark: colorScheme == .dark, dynamicTypeSize: dynamicTypeSize)
+        }
+        .onChange(of: colorScheme) { _, nextScheme in
+            session.syncPresentation(isDark: nextScheme == .dark, dynamicTypeSize: dynamicTypeSize)
+        }
+        .onChange(of: dynamicTypeSize) { _, nextSize in
+            session.syncPresentation(isDark: colorScheme == .dark, dynamicTypeSize: nextSize)
+        }
+        .onChange(of: session.id) { _, _ in
+            session.syncPresentation(isDark: colorScheme == .dark, dynamicTypeSize: dynamicTypeSize)
         }
         .onChange(of: searchQuery) { _, _ in recomputeSearch() }
         .onChange(of: searchCaseSensitive) { _, _ in recomputeSearch() }
@@ -204,13 +231,9 @@ struct TerminalSessionPage: View {
                 disconnectWarningTrigger += 1
             }
         }
-        .onChange(of: session.fontSize) { oldSize, newSize in
-            guard abs(oldSize - newSize) >= 0.25 else { return }
+        .onChange(of: session.fontHUDRevision) { _, _ in
             let anim = MobileMotion.animation(for: .select, reduceMotion: reduceMotion)
             withAnimation(anim) { showingFontSizeHUD = true }
-            if newSize <= session.terminalView.minFontSize || newSize >= session.terminalView.maxFontSize {
-                fontBoundaryTrigger += 1
-            }
             fontHUDDismissTask?.cancel()
             fontHUDDismissTask = Task {
                 try? await Task.sleep(for: .milliseconds(800))
@@ -221,6 +244,9 @@ struct TerminalSessionPage: View {
                     }
                 }
             }
+        }
+        .onChange(of: session.fontBoundaryHitCount) { _, _ in
+            fontBoundaryTrigger += 1
         }
         .sensoryFeedback(.warning, trigger: disconnectWarningTrigger)
         .sensoryFeedback(.impact(flexibility: .rigid), trigger: fontBoundaryTrigger)

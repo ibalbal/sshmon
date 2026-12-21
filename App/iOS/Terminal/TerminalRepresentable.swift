@@ -22,12 +22,57 @@ final class TerminalHostContainerView: UIView {
 
 struct MobileTerminalRepresentable: UIViewRepresentable {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var session: MobileTerminalSessionController
     var isFocusedSession: Bool = true
 
+    @MainActor
+    final class Coordinator {
+        var pendingSyncTask: Task<Void, Never>?
+        var latestIsDark: Bool = true
+        var latestDynamicTypeSize: DynamicTypeSize = .large
+        weak var latestSession: MobileTerminalSessionController?
+
+        deinit {
+            pendingSyncTask?.cancel()
+        }
+
+        func scheduleSyncIfNeeded(
+            session: MobileTerminalSessionController,
+            isDark: Bool,
+            dynamicTypeSize: DynamicTypeSize
+        ) {
+            latestSession = session
+            latestIsDark = isDark
+            latestDynamicTypeSize = dynamicTypeSize
+            pendingSyncTask?.cancel()
+            pendingSyncTask = nil
+
+            session.applyTerminalViewThemeOnly(appIsDark: isDark)
+            guard session.needsPresentationSync(isDark: isDark, dynamicTypeSize: dynamicTypeSize) else {
+                return
+            }
+            pendingSyncTask = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled, let currentSession = self.latestSession else { return }
+                currentSession.syncPresentation(
+                    isDark: self.latestIsDark,
+                    dynamicTypeSize: self.latestDynamicTypeSize
+                )
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeUIView(context: Context) -> TerminalHostContainerView {
         let container = TerminalHostContainerView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
-        session.terminalView.applyAppearance(isDark: colorScheme == .dark)
+        context.coordinator.scheduleSyncIfNeeded(
+            session: session,
+            isDark: colorScheme == .dark,
+            dynamicTypeSize: dynamicTypeSize
+        )
         container.attach(session.terminalView)
         #if DEBUG
         if DebugLaunchOptions.isRouteSnapshot { return container }
@@ -42,7 +87,11 @@ struct MobileTerminalRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: TerminalHostContainerView, context: Context) {
-        session.terminalView.applyAppearance(isDark: colorScheme == .dark)
+        context.coordinator.scheduleSyncIfNeeded(
+            session: session,
+            isDark: colorScheme == .dark,
+            dynamicTypeSize: dynamicTypeSize
+        )
         uiView.attach(session.terminalView)
     }
 }

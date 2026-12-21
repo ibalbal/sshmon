@@ -3,24 +3,6 @@ import SSHMonCore
 import SwiftTerm
 import UIKit
 
-public enum MobileTerminalFontStore {
-    public static let defaultsKey = "ios.terminal.fontSize.v1"
-    public static let defaultSize: CGFloat = 13.0
-    public static let minSize: CGFloat = 9.0
-    public static let maxSize: CGFloat = 24.0
-
-    public static var currentSize: CGFloat {
-        let saved = UserDefaults.standard.double(forKey: defaultsKey)
-        guard saved >= Double(minSize), saved <= Double(maxSize) else { return defaultSize }
-        return CGFloat(saved)
-    }
-
-    public static func save(_ size: CGFloat) {
-        let clamped = min(maxSize, max(minSize, size))
-        UserDefaults.standard.set(Double(clamped), forKey: defaultsKey)
-    }
-}
-
 // MARK: - View Delegate Bridge, Preview Builder & Deterministic Node UUID
 
 final class SessionViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @unchecked Sendable {
@@ -84,9 +66,7 @@ final class SessionViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @un
 
     func mobileTerminalFontSizeChanged(source: MobileTerminalView, fontSize: CGFloat) {
         onMain { owner in
-            owner.fontSize = fontSize
-            MobileTerminalFontStore.save(fontSize)
-            owner.onFontSizePersisted?(fontSize)
+            owner.handleTerminalViewFontSizeChanged(fontSize)
         }
     }
 
@@ -161,14 +141,6 @@ extension TerminalSnippetStore {
 }
 
 extension MobileTerminalSessionController {
-    public func adjustTerminalFontSize(by delta: CGFloat) {
-        terminalView.stepFontSize(delta: delta)
-    }
-
-    public func resetTerminalFontSize() {
-        terminalView.setFontSize(MobileTerminalFontStore.defaultSize)
-    }
-
     public func syncToolbarSnippets() {
         guard let bar = terminalView.accessoryToolbar else { return }
         bar.customSnippets = TerminalSnippetStore.shared.toolbarItems
@@ -312,8 +284,14 @@ extension MobileTerminalSessionController {
         sampleOutput: String? = nil
     ) -> MobileTerminalSessionController {
         let target = target ?? AirTTYConnectionTarget(serverID: UUID().uuidString, host: title, port: 22, username: "deploy")
+        let isolated = MobileTerminalAppearanceAssembly.makeIsolatedStore(tag: "preview-\(UUID().uuidString)")
         let ctrl = MobileTerminalSessionController(
-            title: title, subtitle: subtitle, serverID: UUID(uuidString: target.serverID), target: target
+            title: title,
+            subtitle: subtitle,
+            serverID: UUID(uuidString: target.serverID),
+            target: target,
+            appearanceStore: isolated.store,
+            isolatedAppearanceHandle: isolated
         )
         if let route { ctrl.sessionSnapshot = .init(route: route, state: .connected) }
         ctrl.setPreviewDimensionsAndPhase(phase: phase, cols: cols, rows: rows)

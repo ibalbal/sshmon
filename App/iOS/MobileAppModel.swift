@@ -48,27 +48,36 @@ public final class MobileAppModel {
     public let authStore: AuthStore
     public let fleetStore: FleetStore
     public let terminalStore: TerminalStore
+    public let terminalAppearanceStore: TerminalAppearanceStore
     public let alertStore: AlertStore
     public let cockpitStore: CockpitInboxStore
     public let orchestrationStore: CockpitOrchestrationStore
     public let ecosystemStore = MobileEcosystemStore()
     public let pushCoordinator = PushNotificationCoordinator.shared
 
+    @ObservationIgnored private let isolatedTerminalAppearanceHandle: MobileIsolatedTerminalAppearanceStore?
     @ObservationIgnored private var isSceneActive: Bool = true
     @ObservationIgnored private var isHostDetailVisible: Bool = false
     @ObservationIgnored private var backgroundedAt: Date?
     @ObservationIgnored private var isBootstrapping: Bool = false
 
-    public init(autoBootstrap: Bool = true) {
+    public init(autoBootstrap: Bool = true, terminalAppearanceStore: TerminalAppearanceStore? = nil) {
         let auth = AuthStore()
         let fleet = FleetStore()
         let terminal = TerminalStore()
+        let (resolvedAppearanceStore, isolatedAppearanceHandle) = MobileTerminalAppearanceAssembly.resolveStore(
+            explicit: terminalAppearanceStore,
+            autoBootstrap: autoBootstrap
+        )
+        terminal.attachTerminalAppearanceStore(resolvedAppearanceStore)
         let alerts = AlertStore()
         let cockpit = CockpitInboxStore()
         let orchestration = CockpitOrchestrationStore()
         self.authStore = auth
         self.fleetStore = fleet
         self.terminalStore = terminal
+        self.terminalAppearanceStore = resolvedAppearanceStore
+        self.isolatedTerminalAppearanceHandle = isolatedAppearanceHandle
         self.alertStore = alerts
         self.cockpitStore = cockpit
         self.orchestrationStore = orchestration
