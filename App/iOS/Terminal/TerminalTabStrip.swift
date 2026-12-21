@@ -12,6 +12,7 @@ struct TerminalTopStrip: View {
 
     let sessions: [MobileTerminalSessionController]
     var activeSession: MobileTerminalSessionController
+    let responderCoordinator: TerminalFirstResponderCoordinator
     let onDismissCover: () -> Void
     let onSelectSession: (UUID) -> Void
     let onNewSession: () -> Void
@@ -58,9 +59,7 @@ struct TerminalTopStrip: View {
                                     UIPasteboard.general.string = sess.subtitle
                                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                                 },
-                                onOpenInRightSplit: isRegularWidth
-                                    && sess.id != activeSession.id
-                                    && terminalStore.canOpenInRightSplit(sess.id) ? {
+                                onOpenInRightSplit: isRegularWidth && terminalStore.canOpenInRightSplit(sess.id) ? {
                                     _ = terminalStore.openSessionInRightSplit(sess.id)
                                 } : nil,
                                 onClose: { onCloseSession(sess.id) }
@@ -227,8 +226,7 @@ struct TerminalTopStrip: View {
                         Label("粘贴剪贴板", systemImage: "doc.on.clipboard")
                     }
                     Button {
-                        let tv = activeSession.terminalView
-                        if tv.isFirstResponder { _ = tv.resignFirstResponder() } else { _ = tv.becomeFirstResponder() }
+                        responderCoordinator.toggleKeyboard()
                     } label: {
                         Label("显示 / 收起软键盘", systemImage: "keyboard")
                     }

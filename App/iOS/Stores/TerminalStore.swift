@@ -36,6 +36,7 @@ public final class TerminalStore {
         UIDevice.current.userInterfaceIdiom == .pad ? TerminalSplitTree.maxLeaves : 2
     }
 
+    public let appearanceStore: TerminalAppearanceStore
     public let maxTerminalLeaves: Int
     public private(set) var sessions: [MobileTerminalSessionController] = []
     private var layout = WorkspaceLayout()
@@ -49,9 +50,11 @@ public final class TerminalStore {
     @ObservationIgnored private let deliverInput: @MainActor (MobileTerminalSessionController, Data) -> Void
 
     public init(
+        appearanceStore: TerminalAppearanceStore,
         maxTerminalLeaves: Int = TerminalStore.defaultMaxTerminalLeaves,
         deliverInput: @escaping @MainActor (MobileTerminalSessionController, Data) -> Void = { $0.sendData($1) }
     ) {
+        self.appearanceStore = appearanceStore
         self.maxTerminalLeaves = min(TerminalSplitTree.maxLeaves, max(1, maxTerminalLeaves))
         self.deliverInput = deliverInput
         if let raw = UserDefaults.standard.array(forKey: "ios.terminal.recentHosts.v1") as? [String] {
@@ -121,15 +124,14 @@ public final class TerminalStore {
     }
 
     public var usesSplitWorkspace: Bool { layout.companionPane != nil || (layout.splitTree?.leaves.count ?? 0) > 1 }
-    public func resolvedWorkspaceLayout(for viewportSize: CGSize) -> TerminalSplitWorkspaceLayout {
+    public var displayedLayout: TerminalSplitWorkspaceLayout {
         TerminalSplitWorkspaceLayout.compute(
-            viewportSize: viewportSize, isPresenting: layout.isPresenting,
+            viewportSize: layout.viewportSize, isPresenting: layout.isPresenting,
             isCompactWidth: layout.isCompactWidth, companionPane: layout.companionPane,
             companionFraction: layout.companionFraction, splitTree: layout.splitTree,
             activeSessionID: activeSession?.id, validSessionIDs: Set(sessions.map(\.id))
         )
     }
-    public var displayedLayout: TerminalSplitWorkspaceLayout { resolvedWorkspaceLayout(for: layout.viewportSize) }
     public var visibleTerminalSessions: [MobileTerminalSessionController] { displayedLayout.panes.compactMap { session(for: $0.sessionID) } }
     public var visibleSessionIDs: [UUID] { visibleTerminalSessions.map(\.id) }
     public func isSessionVisibleInWorkspace(_ sessionID: UUID) -> Bool { visibleSessionIDs.contains(sessionID) }
@@ -225,20 +227,24 @@ public final class TerminalStore {
         return splitSession(targetID, axis: axis, inserting: sessionID, before: before)
     }
 
-    /// Dual-terminal UI entry ("置于右侧分屏"): caps user UI splits at 2 terminal leaves.
+    /// Dual-terminal UI entry ("置于右侧分屏"): offered only for tabs not already in the active terminal split.
     public func canOpenInRightSplit(_ sessionID: UUID) -> Bool {
-        guard maxTerminalLeaves >= 2, session(for: sessionID) != nil else { return false }
-        return !(layout.companionPane == nil && splitLeafIDs.count == 2 && splitLeafIDs[1] == sessionID)
+        guard maxTerminalLeaves >= 2,
+              session(for: sessionID) != nil,
+              sessionID != activeSession?.id else { return false }
+        if layout.companionPane == nil, splitLeafIDs.contains(sessionID) {
+            return false
+        }
+        return true
     }
 
     @discardableResult
     public func openSessionInRightSplit(_ sessionID: UUID) -> Bool {
-        guard maxTerminalLeaves >= 2, session(for: sessionID) != nil else { return false }
+        guard canOpenInRightSplit(sessionID) else { return false }
         guard var tree = layout.splitTree else {
             updateLayout { $0.companionPane = nil; $0.splitTree = TerminalSplitTree(leaf: sessionID) }; return true
         }
-        if tree.leaves.contains(sessionID) { tree.focus(sessionID) }
-        else if tree.leaves.count == 1, let leftID = tree.leaves.first {
+        if tree.leaves.count == 1, let leftID = tree.leaves.first {
             tree.split(leftID, axis: .horizontal, inserting: sessionID, before: false)
             guard tree.leaves.count == 2 else { return false }
         } else if tree.leaves.count == 2 {
@@ -345,7 +351,8 @@ public final class TerminalStore {
         recordRecentHost(hostID)
         let session = MobileTerminalSessionController(
             title: target.title, subtitle: target.subtitle, serverID: hostID,
-            target: target.connectionTarget, credentialSource: target.credentialSource
+            target: target.connectionTarget, credentialSource: target.credentialSource,
+            appearanceStore: appearanceStore
         )
         _ = registerSession(session, select: true, presentWorkspace: presentImmediately)
         let record: PersistentPTYSessionRecord? = if let nodeID = target.connectionTarget.persistentPeerID, !forceNewSession {
@@ -365,7 +372,8 @@ public final class TerminalStore {
     ) {
         if let serverID { recordRecentHost(serverID) }
         let session = MobileTerminalSessionController(
-            title: title, subtitle: subtitle, serverID: serverID, target: target, credentialSource: credentialSource
+            title: title, subtitle: subtitle, serverID: serverID, target: target,
+            credentialSource: credentialSource, appearanceStore: appearanceStore
         )
         _ = registerSession(session, select: true, presentWorkspace: presentImmediately)
         session.start(); notifyLifecycleChanged()
@@ -381,7 +389,8 @@ public final class TerminalStore {
               let dup = splitNewSession(from: targetID, axis: axis, makeSession: {
                   MobileTerminalSessionController(
                       title: "\(source.title) #2", subtitle: source.subtitle, serverID: source.serverID,
-                      target: source.target, credentialSource: source.credentialSource
+                      target: source.target, credentialSource: source.credentialSource,
+                      appearanceStore: appearanceStore
                   )
               }) else { return nil }
         dup.start(); notifyLifecycleChanged()
@@ -417,7 +426,8 @@ public final class TerminalStore {
         if let hostID = record.hostID { recordRecentHost(hostID) }
         let session = MobileTerminalSessionController(
             title: record.title.isEmpty ? target.title : record.title, subtitle: target.subtitle,
-            serverID: record.hostID, target: target.connectionTarget, credentialSource: target.credentialSource
+            serverID: record.hostID, target: target.connectionTarget, credentialSource: target.credentialSource,
+            appearanceStore: appearanceStore
         )
         _ = registerSession(session, select: true, presentWorkspace: presentImmediately)
         session.start(resuming: record, source: .background); notifyLifecycleChanged()
@@ -448,8 +458,8 @@ public final class TerminalStore {
         notifyLifecycleChanged()
     }
 
-    public func wireSession(_ session: MobileTerminalSessionController) {
-        bindTerminalAppearance(to: session)
+    private func wireSession(_ session: MobileTerminalSessionController) {
+        precondition(session.appearanceStore === appearanceStore, "Registered session must share TerminalStore.appearanceStore")
         session.onShortcutAction = { [weak self, weak session] action in
             guard let self else { return }
             switch action {

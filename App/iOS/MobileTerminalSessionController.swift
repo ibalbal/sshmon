@@ -111,9 +111,7 @@ public final class MobileTerminalSessionController: Identifiable {
     var canReconnect: Bool { connectionFailure?.code != .policyDenied }
 
     @ObservationIgnored private let delegateBridge = SessionViewDelegateBridge()
-    @ObservationIgnored public internal(set) var appearanceStore: TerminalAppearanceStore?
-    @ObservationIgnored private var isolatedAppearanceHandle: MobileIsolatedTerminalAppearanceStore?
-    @ObservationIgnored var appearanceObservationGeneration: UInt64 = 0
+    @ObservationIgnored public let appearanceStore: TerminalAppearanceStore
     @ObservationIgnored var lastAppliedColorSchemeIsDark: Bool = true
     @ObservationIgnored var lastAppliedStoreCursorStyle: TerminalCursorStyle?
     @ObservationIgnored private var attachment: AirTTYTerminalAttachment?
@@ -131,22 +129,19 @@ public final class MobileTerminalSessionController: Identifiable {
         serverID: UUID? = nil,
         target: AirTTYConnectionTarget,
         credentialSource: (any AirTTYCredentialSource)? = nil,
-        appearanceStore: TerminalAppearanceStore? = nil,
-        isolatedAppearanceHandle: MobileIsolatedTerminalAppearanceStore? = nil
+        appearanceStore: TerminalAppearanceStore
     ) {
         self.title = title
         self.subtitle = subtitle
         self.serverID = serverID
         self.target = target
         self.credentialSource = credentialSource
-        self.isolatedAppearanceHandle = isolatedAppearanceHandle
+        self.appearanceStore = appearanceStore
 
-        let initialSize = appearanceStore.map {
-            MobileTerminalAppearancePolicy.effectiveDisplayFontSize(
-                baseSize: MobileTerminalAppearancePolicy.resolvedBaseFontSize(from: $0),
-                dynamicTypeSize: .large
-            )
-        } ?? MobileTerminalAppearancePolicy.defaultBaseFontSize
+        let initialSize = MobileTerminalAppearancePolicy.effectiveDisplayFontSize(
+            baseSize: MobileTerminalAppearancePolicy.resolvedBaseFontSize(from: appearanceStore),
+            dynamicTypeSize: .large
+        )
         self.fontSize = initialSize
         let view = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         view.setFontSize(initialSize)
@@ -154,7 +149,8 @@ public final class MobileTerminalSessionController: Identifiable {
         self.delegateBridge.owner = self
         view.mobileDelegate = self.delegateBridge
         syncToolbarSnippets()
-        if let appearanceStore { bindAppearanceStore(appearanceStore) }
+        observeAppearanceStore()
+        syncAppearanceFromStore(emitHUDOnFontChange: false)
     }
 
     public func sendCommandText(_ text: String, executeImmediately: Bool) {
@@ -163,34 +159,28 @@ public final class MobileTerminalSessionController: Identifiable {
         terminalView.sendBytes(Array(payload.utf8))
     }
 
-    public func bindAppearanceStore(_ store: TerminalAppearanceStore) {
-        if appearanceStore === store {
-            syncAppearanceFromStore(emitHUDOnFontChange: false)
-            return
-        }
-        appearanceStore = store
-        appearanceObservationGeneration &+= 1
-        observeAppearanceStore(generation: appearanceObservationGeneration)
-        syncAppearanceFromStore(emitHUDOnFontChange: false)
-    }
-
     public func adjustTerminalFontSize(by delta: CGFloat) {
         guard delta.isFinite, delta != 0 else { return }
-        let baseline = currentBaselineDisplayFontSize
         let next = MobileTerminalAppearancePolicy.clampDisplayFontSize(
             fontSize + delta, minSize: terminalView.minFontSize, maxSize: terminalView.maxFontSize
         )
-        temporaryFontSizeOffset = MobileTerminalAppearancePolicy.quantizeHalfPoint(next - baseline)
-        applyDisplayFontSize(next, emitHUD: true, forceHUD: true, checkBoundary: true)
+        if abs(next - fontSize) >= 0.25 {
+            temporaryFontSizeOffset = MobileTerminalAppearancePolicy.quantizeHalfPoint(
+                next - currentBaselineDisplayFontSize
+            )
+        }
+        applyDisplayFontSize(next, emitHUD: true, forceHUD: true)
+        if (delta > 0 && next >= terminalView.maxFontSize) || (delta < 0 && next <= terminalView.minFontSize) {
+            fontBoundaryHitCount &+= 1
+        }
     }
 
     public func resetTerminalFontSize() {
         temporaryFontSizeOffset = 0
-        applyDisplayFontSize(expectedDisplayFontSize, emitHUD: true, forceHUD: true, checkBoundary: false)
+        applyDisplayFontSize(expectedDisplayFontSize, emitHUD: true, forceHUD: true)
     }
 
     deinit {
-        appearanceObservationGeneration &+= 1
         eventTask?.cancel()
         stateTask?.cancel()
         outputCoalescer?.invalidate()
@@ -203,6 +193,22 @@ public final class MobileTerminalSessionController: Identifiable {
     }
 
     func start(resuming record: PersistentPTYSessionRecord?, source: AirTTYPromptPresenter.Source) {
+        guard attachment == nil else { return }
+        let service: ConnectionClient
+        do {
+            service = try MobileBridgeClient.connectionClient()
+        } catch {
+            setPhase(.failed(error.localizedDescription))
+            return
+        }
+        start(using: service, resuming: record, source: source)
+    }
+
+    func start(
+        using service: any ConnectionService,
+        resuming record: PersistentPTYSessionRecord?,
+        source: AirTTYPromptPresenter.Source
+    ) {
         guard attachment == nil else { return }
         ptySessionID = record?.ptySessionID ?? ""
         workspaceID = record?.workspaceID
@@ -217,13 +223,6 @@ public final class MobileTerminalSessionController: Identifiable {
         persistenceError = nil
         setPhase(.connecting)
 
-        let service: ConnectionClient
-        do {
-            service = try MobileBridgeClient.connectionClient()
-        } catch {
-            setPhase(.failed(error.localizedDescription))
-            return
-        }
         let requestContext = AirTTYConnectionRequestContext(source: source, owner: id)
         let intent: AirTTYTerminalOpenIntent = record.map {
             .restore(.init(ptySessionID: $0.ptySessionID, resumeOffset: 0))

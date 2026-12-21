@@ -1,57 +1,39 @@
 import Foundation
-import ObjectiveC
 import SSHMonCore
 import SwiftTerm
 import SwiftUI
 import UIKit
 
-/// Owns an isolated ephemeral `TerminalAppearanceStore` backed by a unique `UserDefaults` suite
-/// and removes its persistent domain automatically when deallocated.
-@MainActor
-public final class MobileIsolatedTerminalAppearanceStore {
-    public let store: TerminalAppearanceStore
-    public let suiteName: String
-
-    init(tag: String = UUID().uuidString) {
-        let suite = "com.airtty.ios.ephemeral.terminalAppearance.\(tag)"
-        let defaults = UserDefaults(suiteName: suite) ?? UserDefaults()
-        defaults.removePersistentDomain(forName: suite)
-        self.suiteName = suite
-        self.store = TerminalAppearanceStore(defaults: defaults)
-    }
-
-    deinit {
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
-    }
+public enum IsolatedTerminalAppearanceDefaultsError: Error, Equatable {
+    case invalidSuiteName(String)
 }
 
-/// Single composition entry point for iOS `TerminalAppearanceStore` instances.
-/// Production creates exactly one `@MainActor` store; Demo, Preview, and Tests receive isolated ephemeral domains.
-@MainActor
-public enum MobileTerminalAppearanceAssembly {
-    public static let productionStore = TerminalAppearanceStore(defaults: .standard)
-
-    static var isPreviewProcess: Bool {
-        ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
-    }
-
-    public static func makeIsolatedStore(tag: String = UUID().uuidString) -> MobileIsolatedTerminalAppearanceStore {
-        MobileIsolatedTerminalAppearanceStore(tag: tag)
-    }
-
-    static func resolveStore(
-        explicit: TerminalAppearanceStore?,
-        autoBootstrap: Bool
-    ) -> (store: TerminalAppearanceStore, isolatedHandle: MobileIsolatedTerminalAppearanceStore?) {
-        if let explicit {
-            return (explicit, nil)
+extension TerminalAppearanceStore {
+    /// Single throwing implementation that creates and resets an isolated `UserDefaults` suite.
+    public static func makeIsolatedDefaults(
+        suiteName: String = "com.airtty.ios.ephemeral.terminalAppearance.\(UUID().uuidString)"
+    ) throws -> UserDefaults {
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            throw IsolatedTerminalAppearanceDefaultsError.invalidSuiteName(suiteName)
         }
-        if autoBootstrap && !isPreviewProcess {
-            return (productionStore, nil)
-        }
-        let isolated = makeIsolatedStore()
-        return (isolated.store, isolated)
+        defaults.removePersistentDomain(forName: suiteName)
+        return defaults
     }
+
+    #if DEBUG
+    /// Preview / Demo convenience entry delegating to `makeIsolatedDefaults(suiteName:)`
+    /// with explicit failure handling (never silently falls back via `try?`).
+    @MainActor
+    public static func makeIsolated(
+        suiteName: String = "com.airtty.ios.ephemeral.terminalAppearance.\(UUID().uuidString)"
+    ) -> TerminalAppearanceStore {
+        do {
+            return TerminalAppearanceStore(defaults: try makeIsolatedDefaults(suiteName: suiteName))
+        } catch {
+            preconditionFailure("Unable to create isolated UserDefaults suite '\(suiteName)': \(error)")
+        }
+    }
+    #endif
 }
 
 /// Centralized iOS platform appearance policy: base font bounds (11–22 pt), Dynamic Type scaling,
@@ -175,59 +157,9 @@ public enum MobileTerminalAppearancePolicy {
     }
 }
 
-private enum TerminalStoreAppearanceAssociationKey {
-    nonisolated(unsafe) static var holder: UInt8 = 0
-}
-
-@MainActor
-private final class TerminalStoreAppearanceHolder {
-    let store: TerminalAppearanceStore
-    let isolatedHandle: MobileIsolatedTerminalAppearanceStore?
-
-    init(store: TerminalAppearanceStore, isolatedHandle: MobileIsolatedTerminalAppearanceStore?) {
-        self.store = store
-        self.isolatedHandle = isolatedHandle
-    }
-}
-
-extension TerminalStore {
-    public var terminalAppearanceStore: TerminalAppearanceStore {
-        if let holder = objc_getAssociatedObject(self, &TerminalStoreAppearanceAssociationKey.holder) as? TerminalStoreAppearanceHolder {
-            return holder.store
-        }
-        if MobileTerminalAppearanceAssembly.isPreviewProcess {
-            let isolated = MobileTerminalAppearanceAssembly.makeIsolatedStore(tag: "terminal-store-preview")
-            attachTerminalAppearanceStore(isolated.store, isolatedHandle: isolated)
-            return isolated.store
-        }
-        return MobileTerminalAppearanceAssembly.productionStore
-    }
-
-    public func attachTerminalAppearanceStore(
-        _ store: TerminalAppearanceStore,
-        isolatedHandle: MobileIsolatedTerminalAppearanceStore? = nil
-    ) {
-        let holder = TerminalStoreAppearanceHolder(store: store, isolatedHandle: isolatedHandle)
-        objc_setAssociatedObject(
-            self,
-            &TerminalStoreAppearanceAssociationKey.holder,
-            holder,
-            .OBJC_ASSOCIATION_RETAIN_NONATOMIC
-        )
-        for session in sessions {
-            bindTerminalAppearance(to: session)
-        }
-    }
-
-    public func bindTerminalAppearance(to session: MobileTerminalSessionController) {
-        session.bindAppearanceStore(terminalAppearanceStore)
-    }
-}
-
 extension MobileTerminalSessionController {
     var currentBaselineDisplayFontSize: CGFloat {
-        let base = appearanceStore.map { MobileTerminalAppearancePolicy.resolvedBaseFontSize(from: $0) }
-            ?? MobileTerminalAppearancePolicy.defaultBaseFontSize
+        let base = MobileTerminalAppearancePolicy.resolvedBaseFontSize(from: appearanceStore)
         return MobileTerminalAppearancePolicy.scaledBaseFontSize(
             baseSize: base,
             dynamicTypeSize: dynamicTypeSize,
@@ -249,28 +181,8 @@ extension MobileTerminalSessionController {
         if self.dynamicTypeSize != dynamicTypeSize {
             self.dynamicTypeSize = dynamicTypeSize
         }
-        applyDisplayFontSize(expectedDisplayFontSize, emitHUD: false, forceHUD: false, checkBoundary: false)
+        applyDisplayFontSize(expectedDisplayFontSize, emitHUD: false, forceHUD: false)
         applyResolvedTheme(appIsDark: isDark)
-    }
-
-    func needsPresentationSync(isDark: Bool, dynamicTypeSize: DynamicTypeSize) -> Bool {
-        let expectedThemeID = appearanceStore.map {
-            MobileTerminalAppearancePolicy.activeThemeID(from: $0, isDark: isDark)
-        } ?? "adaptive"
-        return lastAppliedColorSchemeIsDark != isDark
-            || self.dynamicTypeSize != dynamicTypeSize
-            || resolvedTerminalThemeID != expectedThemeID
-    }
-
-    func applyTerminalViewThemeOnly(appIsDark: Bool) {
-        let themeID = appearanceStore.map {
-            MobileTerminalAppearancePolicy.activeThemeID(from: $0, isDark: appIsDark)
-        } ?? "adaptive"
-        let effectiveDark = MobileTerminalAppearancePolicy.resolvedDarkAppearance(
-            forThemeID: themeID,
-            appIsDark: appIsDark
-        )
-        terminalView.applyAppearance(isDark: effectiveDark)
     }
 
     func handleTerminalViewFontSizeChanged(_ reportedSize: CGFloat) {
@@ -282,45 +194,46 @@ extension MobileTerminalSessionController {
         if abs(quantized - expectedDisplayFontSize) < 0.25, abs(quantized - fontSize) < 0.25 {
             return
         }
-        temporaryFontSizeOffset = MobileTerminalAppearancePolicy.quantizeHalfPoint(
-            quantized - currentBaselineDisplayFontSize
-        )
-        fontSize = quantized
+        if abs(quantized - fontSize) >= 0.25 {
+            temporaryFontSizeOffset = MobileTerminalAppearancePolicy.quantizeHalfPoint(
+                quantized - currentBaselineDisplayFontSize
+            )
+            fontSize = quantized
+        }
         fontHUDRevision &+= 1
         if quantized <= terminalView.minFontSize || quantized >= terminalView.maxFontSize {
             fontBoundaryHitCount &+= 1
         }
     }
 
-    func observeAppearanceStore(generation: UInt64) {
-        guard appearanceObservationGeneration == generation, let store = appearanceStore else { return }
+    func observeAppearanceStore() {
+        let store = appearanceStore
         withObservationTracking {
             _ = store.version
         } onChange: { [weak self] in
             if Thread.isMainThread {
                 MainActor.assumeIsolated {
-                    self?.handleAppearanceStoreDidChange(generation: generation)
+                    self?.handleAppearanceStoreDidChange()
                 }
             } else {
                 Task { @MainActor [weak self] in
-                    self?.handleAppearanceStoreDidChange(generation: generation)
+                    self?.handleAppearanceStoreDidChange()
                 }
             }
         }
     }
 
-    private func handleAppearanceStoreDidChange(generation: UInt64) {
-        guard appearanceObservationGeneration == generation else { return }
-        observeAppearanceStore(generation: generation)
+    private func handleAppearanceStoreDidChange() {
+        observeAppearanceStore()
         syncAppearanceFromStore(emitHUDOnFontChange: true)
     }
 
     func syncAppearanceFromStore(emitHUDOnFontChange: Bool) {
-        applyDisplayFontSize(expectedDisplayFontSize, emitHUD: emitHUDOnFontChange, forceHUD: false, checkBoundary: false)
+        applyDisplayFontSize(expectedDisplayFontSize, emitHUD: emitHUDOnFontChange, forceHUD: false)
         applyResolvedTheme(appIsDark: lastAppliedColorSchemeIsDark)
-        if let store = appearanceStore, store.cursorStyle != lastAppliedStoreCursorStyle {
-            lastAppliedStoreCursorStyle = store.cursorStyle
-            let nextCursor = MobileTerminalAppearancePolicy.swiftTermCursorStyle(for: store.cursorStyle)
+        if appearanceStore.cursorStyle != lastAppliedStoreCursorStyle {
+            lastAppliedStoreCursorStyle = appearanceStore.cursorStyle
+            let nextCursor = MobileTerminalAppearancePolicy.swiftTermCursorStyle(for: appearanceStore.cursorStyle)
             if terminalView.terminal.options.cursorStyle != nextCursor {
                 terminalView.terminal.setCursorStyle(nextCursor)
                 terminalView.setNeedsDisplay()
@@ -328,7 +241,7 @@ extension MobileTerminalSessionController {
         }
     }
 
-    func applyDisplayFontSize(_ target: CGFloat, emitHUD: Bool, forceHUD: Bool, checkBoundary: Bool) {
+    func applyDisplayFontSize(_ target: CGFloat, emitHUD: Bool, forceHUD: Bool) {
         let quantized = MobileTerminalAppearancePolicy.clampDisplayFontSize(
             target,
             minSize: terminalView.minFontSize,
@@ -344,15 +257,10 @@ extension MobileTerminalSessionController {
         if emitHUD && (changed || forceHUD) {
             fontHUDRevision &+= 1
         }
-        if checkBoundary && (quantized <= terminalView.minFontSize || quantized >= terminalView.maxFontSize) {
-            fontBoundaryHitCount &+= 1
-        }
     }
 
     private func applyResolvedTheme(appIsDark: Bool) {
-        let themeID = appearanceStore.map {
-            MobileTerminalAppearancePolicy.activeThemeID(from: $0, isDark: appIsDark)
-        } ?? "adaptive"
+        let themeID = MobileTerminalAppearancePolicy.activeThemeID(from: appearanceStore, isDark: appIsDark)
         if resolvedTerminalThemeID != themeID {
             resolvedTerminalThemeID = themeID
         }

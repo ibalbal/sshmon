@@ -1,87 +1,79 @@
 import SwiftUI
 import UIKit
 
-/// Single workspace-owned coordinator that hands off UIKit first responder synchronously when the
-/// next terminal is already in the window, or at `didMoveToWindow()` / `layoutSubviews()` when
-/// UIKit mounts a newly active pane into the window.
+/// Single workspace-owned coordinator for UIKit first responder across initial mount, tab switches,
+/// split focus changes, search close, keyboard toggle, dismissal, and `⌘W` close.
+/// Real `TerminalHostContainerView` instances notify it directly upon `didMoveToWindow()` / `attach(...)`.
 @MainActor
 final class TerminalFirstResponderCoordinator {
     weak var store: TerminalStore?
     private weak var pendingSession: MobileTerminalSessionController?
 
-    func handleHandoff(previousHadFirstResponder: Bool, nextSession: MobileTerminalSessionController?) {
+    func requestFocus(for session: MobileTerminalSessionController?) {
         pendingSession = nil
-        guard previousHadFirstResponder,
-              store?.isPresentingWorkspace == true,
-              let nextSession else { return }
-        if nextSession.terminalView.window != nil {
-            _ = nextSession.terminalView.becomeFirstResponder()
+        guard store?.isPresentingWorkspace == true, let session else { return }
+        claimOrDeferFocus(for: session)
+    }
+
+    func activate(_ session: MobileTerminalSessionController) {
+        pendingSession = nil
+        guard let store, store.isPresentingWorkspace else { return }
+        if store.activeSession?.id != session.id {
+            guard store.focusSession(id: session.id) else { return }
+        }
+        claimOrDeferFocus(for: session)
+    }
+
+    func toggleKeyboard() {
+        pendingSession = nil
+        guard store?.isPresentingWorkspace == true,
+              let active = store?.activeSession else { return }
+        if active.terminalView.isFirstResponder {
+            _ = active.terminalView.resignFirstResponder()
         } else {
-            pendingSession = nextSession
+            claimOrDeferFocus(for: active)
         }
     }
 
-    func fulfillIfAttached(for sessionID: UUID? = nil) {
+    func handleHandoff(previousHadFirstResponder: Bool, nextSession: MobileTerminalSessionController?) {
+        let hadPendingFocus = pendingSession != nil
+        pendingSession = nil
+        guard previousHadFirstResponder || hadPendingFocus,
+              store?.isPresentingWorkspace == true,
+              let nextSession else { return }
+        claimOrDeferFocus(for: nextSession)
+    }
+
+    func terminalHostDidMount(sessionID: UUID) {
         guard let target = pendingSession,
               store?.isPresentingWorkspace == true,
               store?.activeSession?.id == target.id else {
             pendingSession = nil
             return
         }
-        if let sessionID, target.id != sessionID { return }
-        guard target.terminalView.window != nil else { return }
+        guard target.id == sessionID, target.terminalView.window != nil else { return }
         pendingSession = nil
         _ = target.terminalView.becomeFirstResponder()
+    }
+
+    func resignAndCancel() {
+        pendingSession = nil
+        _ = store?.activeSession?.terminalView.resignFirstResponder()
     }
 
     func cancel() {
         pendingSession = nil
     }
-}
 
-struct TerminalPaneResponderMountObserver: UIViewRepresentable {
-    final class ObserverView: UIView {
-        var sessionID: UUID
-        weak var coordinator: TerminalFirstResponderCoordinator?
-
-        init(sessionID: UUID, coordinator: TerminalFirstResponderCoordinator) {
-            self.sessionID = sessionID
-            self.coordinator = coordinator
-            super.init(frame: .zero)
-            isHidden = true
-            isUserInteractionEnabled = false
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError() }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            guard window != nil else { return }
-            coordinator?.fulfillIfAttached(for: sessionID)
-            let sid = sessionID
-            RunLoop.main.perform { [weak coordinator] in
-                MainActor.assumeIsolated { coordinator?.fulfillIfAttached(for: sid) }
+    private func claimOrDeferFocus(for session: MobileTerminalSessionController) {
+        guard store?.activeSession?.id == session.id else { return }
+        if session.terminalView.window != nil {
+            if !session.terminalView.isFirstResponder {
+                _ = session.terminalView.becomeFirstResponder()
             }
+        } else {
+            pendingSession = session
         }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            coordinator?.fulfillIfAttached(for: sessionID)
-        }
-    }
-
-    let sessionID: UUID
-    let coordinator: TerminalFirstResponderCoordinator
-
-    func makeUIView(context: Context) -> ObserverView {
-        ObserverView(sessionID: sessionID, coordinator: coordinator)
-    }
-
-    func updateUIView(_ uiView: ObserverView, context: Context) {
-        uiView.sessionID = sessionID
-        uiView.coordinator = coordinator
-        coordinator.fulfillIfAttached(for: sessionID)
     }
 }
 
@@ -116,9 +108,9 @@ struct MobileFullScreenTerminalView: View {
                     TerminalTopStrip(
                         sessions: terminalStore.sessions,
                         activeSession: session,
+                        responderCoordinator: responderCoordinator,
                         onDismissCover: {
-                            responderCoordinator.cancel()
-                            _ = session.terminalView.resignFirstResponder()
+                            responderCoordinator.resignAndCancel()
                             terminalStore.isPresentingWorkspace = false
                             dismiss()
                         },
@@ -140,13 +132,8 @@ struct MobileFullScreenTerminalView: View {
                                 TerminalSessionPage(
                                     session: item,
                                     isActive: item.id == session.id,
-                                    previewShowFontHUD: previewShowFontHUD && item.id == session.id
-                                )
-                                .background(
-                                    TerminalPaneResponderMountObserver(
-                                        sessionID: item.id,
-                                        coordinator: responderCoordinator
-                                    )
+                                    previewShowFontHUD: previewShowFontHUD && item.id == session.id,
+                                    responderCoordinator: responderCoordinator
                                 )
                                 .tag(item.id)
                             }
@@ -178,6 +165,7 @@ struct MobileFullScreenTerminalView: View {
             terminalStore.onActiveSessionHandoff = { hadResponder, next in
                 responderCoordinator.handleHandoff(previousHadFirstResponder: hadResponder, nextSession: next)
             }
+            responderCoordinator.requestFocus(for: terminalStore.activeSession)
         }
         .onChange(of: horizontalSizeClass) { _, newSizeClass in
             terminalStore.setCompactWidth(newSizeClass != .regular)

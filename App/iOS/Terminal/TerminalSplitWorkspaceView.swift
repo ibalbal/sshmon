@@ -145,35 +145,35 @@ struct TerminalSplitWorkspaceView: View {
     let responderCoordinator: TerminalFirstResponderCoordinator
 
     var body: some View {
+        let resolved = terminalStore.displayedLayout
         VStack(spacing: 0) {
             if terminalStore.canBroadcastInput && terminalStore.isBroadcastInputEnabled { broadcastSafetyBanner }
 
-            GeometryReader { geo in
-                let resolved = terminalStore.resolvedWorkspaceLayout(for: geo.size)
-                ZStack(alignment: .topLeading) {
-                    if let companion = terminalStore.companionPane,
-                       let activeSession = terminalStore.activeSession,
-                       let compRect = resolved.companionRect {
-                        companionPaneView(companion: companion, session: activeSession)
-                            .frame(width: compRect.width, height: compRect.height).clipped()
-                            .offset(x: compRect.minX, y: compRect.minY)
-                        if let divRect = resolved.companionDividerRect {
-                            SplitDividerHandle(
-                                axis: .horizontal, currentRatio: terminalStore.companionFraction,
-                                availableSpan: resolved.companionAvailableSpan,
-                                onRatioChanged: { terminalStore.setCompanionFraction($0) },
-                                onDoubleTapReset: { terminalStore.resetCompanionFraction() }
-                            )
-                            .frame(width: divRect.width, height: divRect.height)
-                            .offset(x: divRect.minX, y: divRect.minY)
-                        }
+            ZStack(alignment: .topLeading) {
+                if let companion = terminalStore.companionPane,
+                   let activeSession = terminalStore.activeSession,
+                   let compRect = resolved.companionRect {
+                    companionPaneView(companion: companion, session: activeSession)
+                        .frame(width: compRect.width, height: compRect.height).clipped()
+                        .offset(x: compRect.minX, y: compRect.minY)
+                    if let divRect = resolved.companionDividerRect {
+                        SplitDividerHandle(
+                            axis: .horizontal, currentRatio: terminalStore.companionFraction,
+                            availableSpan: resolved.companionAvailableSpan,
+                            onRatioChanged: { terminalStore.setCompanionFraction($0) },
+                            onDoubleTapReset: { terminalStore.resetCompanionFraction() }
+                        )
+                        .frame(width: divRect.width, height: divRect.height)
+                        .offset(x: divRect.minX, y: divRect.minY)
                     }
-                    terminalTreeCanvas(layout: resolved)
-                        .frame(width: resolved.terminalAreaRect.width, height: resolved.terminalAreaRect.height, alignment: .topLeading)
-                        .offset(x: resolved.terminalAreaRect.minX, y: resolved.terminalAreaRect.minY)
                 }
-                .onAppear { terminalStore.updateWorkspaceViewport(size: geo.size, isCompactWidth: false) }
-                .onChange(of: geo.size) { _, newSize in terminalStore.updateWorkspaceViewport(size: newSize, isCompactWidth: false) }
+                terminalTreeCanvas(layout: resolved)
+                    .frame(width: resolved.terminalAreaRect.width, height: resolved.terminalAreaRect.height, alignment: .topLeading)
+                    .offset(x: resolved.terminalAreaRect.minX, y: resolved.terminalAreaRect.minY)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+                terminalStore.updateWorkspaceViewport(size: newSize, isCompactWidth: false)
             }
         }
     }
@@ -202,9 +202,9 @@ struct TerminalSplitWorkspaceView: View {
                     TerminalSessionPage(
                         session: session, isActive: isFocused,
                         previewShowFontHUD: previewShowFontHUD && isFocused,
-                        onFocusRequested: isMultiPane ? { _ = terminalStore.focusSession(id: session.id) } : nil
+                        onFocusRequested: isMultiPane ? { _ = terminalStore.focusSession(id: session.id) } : nil,
+                        responderCoordinator: responderCoordinator
                     )
-                    .background(TerminalPaneResponderMountObserver(sessionID: session.id, coordinator: responderCoordinator))
                     .frame(width: pane.rect.width, height: pane.rect.height).clipped()
                     .overlay(Rectangle().strokeBorder(borderColor, lineWidth: 1.5).allowsHitTesting(false))
                     .offset(x: pane.rect.minX, y: pane.rect.minY)

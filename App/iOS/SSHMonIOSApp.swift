@@ -95,7 +95,10 @@ struct SSHMonIOSApp: App {
         let opts = DebugLaunchOptions.parse()
         self.debugOptions = opts
         if opts.isDemo || opts.screen != nil {
-            let demoModel = MobileAppModel(autoBootstrap: false)
+            let demoAppearanceStore = TerminalAppearanceStore.makeIsolated(
+                suiteName: "com.airtty.ios.demo.terminalAppearance"
+            )
+            let demoModel = MobileAppModel(autoBootstrap: false, terminalAppearanceStore: demoAppearanceStore)
             if let appearance = opts.appearance {
                 demoModel.appearanceMode = appearance
             }
@@ -151,17 +154,20 @@ struct SSHMonIOSApp: App {
                     route: .init(kind: .lan, engine: .netd, rttMs: 4, bypassTUN: true,
                                  interface: "en0", peerService: .peer, observedAt: .now),
                     phase: .connected, cols: 80, rows: 24,
-                    sampleOutput: DebugLaunchOptions.sampleTerminalANSI
+                    sampleOutput: DebugLaunchOptions.sampleTerminalANSI,
+                    appearanceStore: demoAppearanceStore
                 )
                 let s2 = MobileTerminalSessionController.makePreviewSession(
                     title: "mysql-01", subtitle: "dba@mysql-01:22",
                     target: .init(serverID: FleetStore.demoIDs[1].uuidString, host: "10.0.0.11", port: 22, username: "dba"),
                     route: .init(kind: .direct, engine: .sshcore, rttMs: 24, observedAt: .now),
                     phase: .connected, cols: 80, rows: 24,
-                    sampleOutput: "\u{001B}[32mdba@mysql-01\u{001B}[0m:~$ SHOW PROCESSLIST;\r\n+----+------+-----------+------+---------+------+\r\n| Id | User | Host      | db   | Command | Time |\r\n+----+------+-----------+------+---------+------+\r\n| 42 | app  | 10.0.0.10 | prod | Query   |    0 |\r\n+----+------+-----------+------+---------+------+\r\n"
+                    sampleOutput: "\u{001B}[32mdba@mysql-01\u{001B}[0m:~$ SHOW PROCESSLIST;\r\n+----+------+-----------+------+---------+------+\r\n| Id | User | Host      | db   | Command | Time |\r\n+----+------+-----------+------+---------+------+\r\n| 42 | app  | 10.0.0.10 | prod | Query   |    0 |\r\n+----+------+-----------+------+---------+------+\r\n",
+                    appearanceStore: demoAppearanceStore
                 )
                 let s3 = MobileTerminalSessionController.makePreviewSession(
-                    title: "staging", phase: .failed("connection reset"), cols: 80, rows: 24
+                    title: "staging", phase: .failed("connection reset"), cols: 80, rows: 24,
+                    appearanceStore: demoAppearanceStore
                 )
                 demoModel.terminalStore.registerSessions([s1, s2, s3], selecting: s1.id)
                 if opts.screen == "terminal-split" {

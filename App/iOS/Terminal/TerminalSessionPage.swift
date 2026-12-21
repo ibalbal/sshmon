@@ -4,12 +4,11 @@ import UIKit
 
 struct TerminalSessionPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var session: MobileTerminalSessionController
     let isActive: Bool
     var previewShowFontHUD: Bool = false
     var onFocusRequested: (() -> Void)?
+    let responderCoordinator: TerminalFirstResponderCoordinator
 
     @State private var showingFontSizeHUD = false
     @State private var fontHUDDismissTask: Task<Void, Never>?
@@ -52,12 +51,10 @@ struct TerminalSessionPage: View {
                             searchTotalMatches = res.total
                         },
                         onClose: {
-                            session.isSearchBarVisible = false
                             searchQuery = ""
                             searchCurrentMatch = 0
                             searchTotalMatches = 0
-                            session.terminalView.clearSearch()
-                            _ = session.terminalView.becomeFirstResponder()
+                            Self.closeSearch(for: session, responderCoordinator: responderCoordinator)
                         }
                     )
                 }
@@ -134,7 +131,10 @@ struct TerminalSessionPage: View {
                 if session.canReconnect { connectionFeedback }
 
                 ZStack(alignment: .bottomTrailing) {
-                    MobileTerminalRepresentable(session: session, isFocusedSession: isActive)
+                    MobileTerminalRepresentable(
+                        session: session,
+                        responderCoordinator: responderCoordinator
+                    )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .simultaneousGesture(
                             TapGesture().onEnded {
@@ -206,18 +206,6 @@ struct TerminalSessionPage: View {
                 .accessibilityElement(children: .combine)
             }
         }
-        .onAppear {
-            session.syncPresentation(isDark: colorScheme == .dark, dynamicTypeSize: dynamicTypeSize)
-        }
-        .onChange(of: colorScheme) { _, nextScheme in
-            session.syncPresentation(isDark: nextScheme == .dark, dynamicTypeSize: dynamicTypeSize)
-        }
-        .onChange(of: dynamicTypeSize) { _, nextSize in
-            session.syncPresentation(isDark: colorScheme == .dark, dynamicTypeSize: nextSize)
-        }
-        .onChange(of: session.id) { _, _ in
-            session.syncPresentation(isDark: colorScheme == .dark, dynamicTypeSize: dynamicTypeSize)
-        }
         .onChange(of: searchQuery) { _, _ in recomputeSearch() }
         .onChange(of: searchCaseSensitive) { _, _ in recomputeSearch() }
         .onChange(of: searchRegex) { _, _ in recomputeSearch() }
@@ -236,7 +224,11 @@ struct TerminalSessionPage: View {
             withAnimation(anim) { showingFontSizeHUD = true }
             fontHUDDismissTask?.cancel()
             fontHUDDismissTask = Task {
-                try? await Task.sleep(for: .milliseconds(800))
+                do {
+                    try await Task.sleep(for: .milliseconds(800))
+                } catch {
+                    return
+                }
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     withAnimation(MobileMotion.animation(for: .select, reduceMotion: reduceMotion)) {
@@ -373,6 +365,15 @@ struct TerminalSessionPage: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .background(MobilePalette.surface)
+    }
+
+    static func closeSearch(
+        for session: MobileTerminalSessionController,
+        responderCoordinator: TerminalFirstResponderCoordinator
+    ) {
+        session.isSearchBarVisible = false
+        session.terminalView.clearSearch()
+        responderCoordinator.activate(session)
     }
 
     private func recomputeSearch() {

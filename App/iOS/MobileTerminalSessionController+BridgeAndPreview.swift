@@ -281,17 +281,18 @@ extension MobileTerminalSessionController {
         phase: ConnectionPhase = .connected,
         cols: Int = 120,
         rows: Int = 40,
-        sampleOutput: String? = nil
+        sampleOutput: String? = nil,
+        appearanceStore: TerminalAppearanceStore = .makeIsolated(
+            suiteName: "com.airtty.ios.ephemeral.terminalAppearance.preview.\(UUID().uuidString)"
+        )
     ) -> MobileTerminalSessionController {
         let target = target ?? AirTTYConnectionTarget(serverID: UUID().uuidString, host: title, port: 22, username: "deploy")
-        let isolated = MobileTerminalAppearanceAssembly.makeIsolatedStore(tag: "preview-\(UUID().uuidString)")
         let ctrl = MobileTerminalSessionController(
             title: title,
             subtitle: subtitle,
             serverID: UUID(uuidString: target.serverID),
             target: target,
-            appearanceStore: isolated.store,
-            isolatedAppearanceHandle: isolated
+            appearanceStore: appearanceStore
         )
         if let route { ctrl.sessionSnapshot = .init(route: route, state: .connected) }
         ctrl.setPreviewDimensionsAndPhase(phase: phase, cols: cols, rows: rows)
