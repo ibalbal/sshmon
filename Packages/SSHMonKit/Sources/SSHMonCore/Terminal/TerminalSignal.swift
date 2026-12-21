@@ -1,6 +1,6 @@
 import Foundation
 
-public enum TerminalSignal: Sendable {
+public enum TerminalSignal: Sendable, Equatable {
     case outputBatch(byteCount: Int)
     case title(String)
     case workingDirectory(URL)
@@ -10,7 +10,17 @@ public enum TerminalSignal: Sendable {
     case bell
     case userInput(TerminalInputKind)
     case link(TerminalLinkSignal)
+    case progress(state: TerminalProgressState, percent: UInt8?)
     case probeTick
+}
+
+/// OSC 9;4 progress report state.
+public enum TerminalProgressState: Sendable, Equatable {
+    case remove
+    case set
+    case error
+    case indeterminate
+    case pause
 }
 
 public enum TerminalLinkSignal: Sendable, Equatable {

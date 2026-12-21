@@ -65,11 +65,11 @@ extension ActivityDetector {
         isExplicitRemove: Bool,
         now: ContinuousClock.Instant = .now
     ) -> Bool {
-        _ = now
         if busy {
             oscProgressBusy = true
             lastExplicitIdleTitleAt = nil
             sawExplicitBusySignalDuringRun = true
+            if oscTitleHint == .idle { oscTitleHint = .none }
             if inAlternateScreen {
                 altScreenAllowsAICLI = true
                 altScreenAICLIActive = true
@@ -81,6 +81,8 @@ extension ActivityDetector {
         if isExplicitRemove && screenSignal != .aiBusy && oscTitleHint != .busy {
             isStreamingOutput = false
             hasPendingInteractiveSubmit = false
+            burstAccumulatedBytes = 0
+            burstWindowStartAt = now
         }
         return wasBusy && isExplicitRemove
     }
