@@ -60,7 +60,7 @@
 | P3-02 | agy | P3-01 | ⬜ | SessionManager + EventBus（SSE） |
 | P3-03 | agy | P3-02 | ⬜ | 远端 Agent：有 netd 远端 + 零安装（ReverseHookTunnel）+ 远端会话托管程序（P2-00 U4） |
 | P3-04 | agy | P3-02 | ⬜ | 唯一审批链到手机（netd→服务端→APNs→决定回流）（可与 P3-03 并行） |
-| P3-05 | agy | P3-02 | ⬜ | 配额统一 + 续跑真正重启 + 多账号配置档与一键 / 自动换号（用户 2026-12-21）（可与 P3-03/04 并行） |
+| P3-05 | agy | P3-02 | ⬜ | 配额统一 + 续跑真正重启 + 多账号配置档与一键 / 自动换号（用户 2026-12-21；**方案待 12-22 讨论**：[待议](design/P3-account-continuation-pending.md)）（可与 P3-03/04 并行） |
 | P3-06 | agy | P3-02 | ⬜ | Swift 改为消费 netd：删除 BotCLI*/PATH/配额解析；启动 Agent UI |
 | P3-07 | agy | P3-04, P3-06 | ⬜ | 审批卡（招牌组件）Mac/iPhone/Watch（SwiftUI 原型先审） |
 | P3-01b | agy | P3-03, P3-04 | ⬜ | 首个引擎纵向闭环（本机交互 + headless → 真实审批 + 手机决定 + 断线恢复 → 远端两种模式）验收通过后，扩展其余 4 个引擎 Adapter |
