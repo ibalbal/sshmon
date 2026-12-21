@@ -1,0 +1,5 @@
+# 06A+B 合并返工复审（续接你的会话）
+卡 `docs/refactor/dispatch/P2-06AB-fix-agy.md`；worktree `/Users/y/data/ios/sshmon-wt/p2-06b`（未提交改动），报告 `docs/refactor/phase-2-evidence/p2-06ab-fix.md`（§0 取舍、§4 自查）。
+**Claude 裁定（已逐段读 diff）**：结构性修复成立——关联对象 / 全局单例 / isPreviewProcess / resolveStore / 重绑 / 观察代次已删；外观只由 `MobileTerminalRepresentable` 一个 `.onChange(of: presentationEnvironment, initial: true)` 同步；第一响应者唯一所有者 = `TerminalFirstResponderCoordinator`，真实宿主 `TerminalHostContainerView` 挂载直接通知，旧异步抢焦点与截图豁免已删；右侧打开由 `canOpenInRightSplit` 独占（可见叶不提供）；渲染消费 `displayedLayout`，几何只回写尺寸；`start(using:)` 拆分视为可接受的构造/参数注入。
+我拟作为**微修**（不开返工轮）的三项：1) `TerminalSessionPage` 与 `MobileTerminalRepresentable` 的 `responderCoordinator: ...? = nil` 只为测试单独构造页面而可选，改为必需参数，测试自建协调器；2) `TerminalAppearanceStore.makeIsolated`（preconditionFailure）与 `makeIsolatedDefaults`（throws）重复同一逻辑，收敛为一个；3) 隔离 suite 不再在释放时删除域，预览/测试会累积 plist——P2 进 BACKLOG 还是本轮修？
+请对抗审查：我的裁定是否漏了 P0/P1（重点：`claimOrDeferFocus` 与 `handleHandoff` 的 `hadPendingFocus` 有无抢焦点或丢焦点；`wireSession` 的 `precondition` 是否合理；封顶时 `abs(next - fontSize) >= 0.25` 保留偏移是否正确；A7-Ops 是否真实操作；A8 是否改为会话隔离）；上轮三项与 06B 四项是否闭合。结论 APPROVE（含微修清单）/ REJECT。只读、不运行 git、只读改动片段、1 页内、中文、省额度。
