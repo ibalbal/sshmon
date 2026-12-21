@@ -161,6 +161,14 @@ extension TerminalSnippetStore {
 }
 
 extension MobileTerminalSessionController {
+    public func adjustTerminalFontSize(by delta: CGFloat) {
+        terminalView.stepFontSize(delta: delta)
+    }
+
+    public func resetTerminalFontSize() {
+        terminalView.setFontSize(MobileTerminalFontStore.defaultSize)
+    }
+
     public func syncToolbarSnippets() {
         guard let bar = terminalView.accessoryToolbar else { return }
         bar.customSnippets = TerminalSnippetStore.shared.toolbarItems

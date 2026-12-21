@@ -286,12 +286,7 @@ public final class TerminalStore {
     }
 
     public func wireSession(_ session: MobileTerminalSessionController) {
-        session.onFontSizePersisted = { [weak self, weak session] newSize in
-            guard let self else { return }
-            for item in self.sessions where item !== session {
-                item.applySharedFontSize(newSize)
-            }
-        }
+        bindTerminalAppearance(to: session)
         session.onShortcutAction = { [weak self, weak session] action in
             guard let self else { return }
             switch action {

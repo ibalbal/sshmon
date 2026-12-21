@@ -195,17 +195,17 @@ struct TerminalTopStrip: View {
 
                 Section {
                     Button {
-                        activeSession.terminalView.stepFontSize(delta: 1.5)
+                        activeSession.adjustTerminalFontSize(by: 1.5)
                     } label: {
                         Label("放大字号", systemImage: "textformat.size.larger")
                     }
                     Button {
-                        activeSession.terminalView.stepFontSize(delta: -1.5)
+                        activeSession.adjustTerminalFontSize(by: -1.5)
                     } label: {
                         Label("缩小字号", systemImage: "textformat.size.smaller")
                     }
                     Button {
-                        activeSession.terminalView.setFontSize(MobileTerminalFontStore.defaultSize)
+                        activeSession.resetTerminalFontSize()
                     } label: {
                         Label("恢复默认字号", systemImage: "textformat.size")
                     }
