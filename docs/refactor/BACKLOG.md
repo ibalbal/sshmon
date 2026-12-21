@@ -132,3 +132,6 @@
 - **P2 · 测试卫生**（2026-12-21，P2-06A+B 复审）：iOS 隔离外观 `UserDefaults` 域在 Demo / Preview / 部分 06A 测试中不清理，会累积 plist。由创建方管理清理（测试 `defer` 删除域），不重新引入控制器保活句柄。
 
 - **P2 · 性能**（2026-12-21，B2b 复审）：`TerminalGuardImageRelayout.swift:94–139,207–274` 图片重排原子提交在锁内仍有线性工作量（索引收集、逐图片提交、条带增删、重叠删除扫描行内图片），缺持锁耗时基准。P2-08 性能门补多图片配置提交的持锁时长基准。
+
+- **P2 · 既有竞态**（2026-12-21，B2c 观察）：`Packages/SwiftTerm/Sources/SwiftTerm/LocalProcess.swift:430` `childStopped` 写与 `handleReadablePTY` 读 `running` 的数据竞争（TSan，`TerminalSyncAndViewportTests.testLocalProcessFlushesTrailingOutputBeforeProcessTerminated` 触发）。本机进程已由 netd 托管（P2-01），`LocalProcess` 是否仍有生产调用需先确认：无则随旧路径删除，有则单独修。
+- **P2 · iOS**（2026-12-21，B2c 观察）：`Packages/SwiftTerm/Sources/SwiftTerm/iOS/MobileTerminalView+SelectionAndSearch.swift:465` 旧链接识别 `:\d{2,5}`，与 B2c 端口范围 `1…65535` 不一致；06C 接入新内核时统一（或随旧 iOS 视图删除）。
