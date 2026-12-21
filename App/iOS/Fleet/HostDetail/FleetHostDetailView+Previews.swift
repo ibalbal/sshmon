@@ -13,7 +13,7 @@ private struct HostDetailPreviewHost: View {
     let noHistory: Bool
 
     init(hostIndex: Int, withSSH: Bool = true, noHistory: Bool = false) {
-        let m = MobileAppModel(autoBootstrap: false)
+        let m = MobileAppModel(autoBootstrap: false, terminalAppearanceStore: .makeIsolated())
         let snaps = FleetStore.demoFleetSnapshots()
         let chosen = snaps[min(hostIndex, snaps.count - 1)]
         m.fleetStore.configureForPreview(cloudHosts: snaps, isDemoMode: true)

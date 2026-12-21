@@ -12,6 +12,7 @@ struct TerminalTopStrip: View {
 
     let sessions: [MobileTerminalSessionController]
     var activeSession: MobileTerminalSessionController
+    let responderCoordinator: TerminalFirstResponderCoordinator
     let onDismissCover: () -> Void
     let onSelectSession: (UUID) -> Void
     let onNewSession: () -> Void
@@ -58,10 +59,8 @@ struct TerminalTopStrip: View {
                                     UIPasteboard.general.string = sess.subtitle
                                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                                 },
-                                onOpenInRightSplit: isRegularWidth ? {
-                                    terminalStore.secondarySessionID = sess.id
-                                    terminalStore.splitMode = .sideBySideTerminals
-                                    terminalStore.focusedSplitPane = .secondary
+                                onOpenInRightSplit: isRegularWidth && terminalStore.canOpenInRightSplit(sess.id) ? {
+                                    _ = terminalStore.openSessionInRightSplit(sess.id)
                                 } : nil,
                                 onClose: { onCloseSession(sess.id) }
                             )
@@ -111,27 +110,23 @@ struct TerminalTopStrip: View {
             .buttonStyle(PressableButtonStyle())
             .accessibilityLabel("SFTP 文件浏览与传输")
 
-            // iPad Regular-Width 2-Up Split Switcher
+            // iPad Regular-Width Split Switcher
             if isRegularWidth {
                 Menu {
                     ForEach(TerminalStore.SplitWorkspaceMode.allCases, id: \.self) { mode in
                         Button {
-                            if mode == .sideBySideTerminals && sessions.count < 2 {
-                                terminalStore.duplicateSessionIntoSplit(activeSession)
-                            } else {
-                                terminalStore.splitMode = mode
-                            }
+                            terminalStore.setWorkspaceMode(mode)
                         } label: {
                             Label(mode.title, systemImage: terminalStore.splitMode == mode ? "checkmark" : mode.iconName)
                         }
                     }
-                    if terminalStore.splitMode == .sideBySideTerminals {
+                    if terminalStore.canBroadcastInput {
                         Divider()
                         Button {
-                            terminalStore.isBroadcastInputEnabled.toggle()
+                            terminalStore.toggleBroadcastInput()
                         } label: {
                             Label(
-                                terminalStore.isBroadcastInputEnabled ? "关闭广播输入" : "开启双屏广播输入",
+                                terminalStore.isBroadcastInputEnabled ? "关闭广播输入" : "开启分屏广播输入",
                                 systemImage: "dot.radiowaves.left.and.right"
                             )
                         }
@@ -195,17 +190,17 @@ struct TerminalTopStrip: View {
 
                 Section {
                     Button {
-                        activeSession.terminalView.stepFontSize(delta: 1.5)
+                        activeSession.adjustTerminalFontSize(by: 1.5)
                     } label: {
                         Label("放大字号", systemImage: "textformat.size.larger")
                     }
                     Button {
-                        activeSession.terminalView.stepFontSize(delta: -1.5)
+                        activeSession.adjustTerminalFontSize(by: -1.5)
                     } label: {
                         Label("缩小字号", systemImage: "textformat.size.smaller")
                     }
                     Button {
-                        activeSession.terminalView.setFontSize(MobileTerminalFontStore.defaultSize)
+                        activeSession.resetTerminalFontSize()
                     } label: {
                         Label("恢复默认字号", systemImage: "textformat.size")
                     }
@@ -231,8 +226,7 @@ struct TerminalTopStrip: View {
                         Label("粘贴剪贴板", systemImage: "doc.on.clipboard")
                     }
                     Button {
-                        let tv = activeSession.terminalView
-                        if tv.isFirstResponder { _ = tv.resignFirstResponder() } else { _ = tv.becomeFirstResponder() }
+                        responderCoordinator.toggleKeyboard()
                     } label: {
                         Label("显示 / 收起软键盘", systemImage: "keyboard")
                     }

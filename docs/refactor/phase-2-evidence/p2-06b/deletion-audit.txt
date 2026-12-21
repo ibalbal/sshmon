@@ -1,0 +1,19 @@
+=== Audit 1: deleted symbols (grep -rnE, expect 0 hits; rg not installed in PATH) ===
+(0 hits)
+
+=== Audit 2: airtty.terminal.* and ios.appearance.mode.v1 (expect only ios.appearance.mode.v1) ===
+App/iOS/MobileAppModel.swift:36:        didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "ios.appearance.mode.v1") }
+App/iOS/MobileAppModel.swift:85:        if let savedMode = UserDefaults.standard.string(forKey: "ios.appearance.mode.v1"),
+
+=== Audit 3: line counts of modified files (limit 500) ===
+     371 App/iOS/MobileAppModel.swift
+     365 App/iOS/Stores/TerminalStore+Appearance.swift
+     477 App/iOS/MobileTerminalSessionController.swift
+     304 App/iOS/MobileTerminalSessionController+BridgeAndPreview.swift
+      88 App/iOS/MobileSettingsView.swift
+     201 App/iOS/Settings/MobileSettingsDisplayTerminalCard.swift
+     387 App/iOS/Terminal/TerminalSessionPage.swift
+      97 App/iOS/Terminal/TerminalRepresentable.swift
+     431 App/iOS/Testing/MobileIOSFeatureVerificationSuite.swift
+     494 App/iOS/Testing/MobileIOSFeatureVerificationSuite+TerminalAppearanceTests.swift
+    3215 total

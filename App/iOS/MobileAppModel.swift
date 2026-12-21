@@ -48,6 +48,7 @@ public final class MobileAppModel {
     public let authStore: AuthStore
     public let fleetStore: FleetStore
     public let terminalStore: TerminalStore
+    public let terminalAppearanceStore: TerminalAppearanceStore
     public let alertStore: AlertStore
     public let cockpitStore: CockpitInboxStore
     public let orchestrationStore: CockpitOrchestrationStore
@@ -59,16 +60,21 @@ public final class MobileAppModel {
     @ObservationIgnored private var backgroundedAt: Date?
     @ObservationIgnored private var isBootstrapping: Bool = false
 
-    public init(autoBootstrap: Bool = true) {
+    public convenience init() {
+        self.init(autoBootstrap: true, terminalAppearanceStore: TerminalAppearanceStore(defaults: .standard))
+    }
+
+    public init(autoBootstrap: Bool = false, terminalAppearanceStore: TerminalAppearanceStore) {
         let auth = AuthStore()
         let fleet = FleetStore()
-        let terminal = TerminalStore()
+        let terminal = TerminalStore(appearanceStore: terminalAppearanceStore)
         let alerts = AlertStore()
         let cockpit = CockpitInboxStore()
         let orchestration = CockpitOrchestrationStore()
         self.authStore = auth
         self.fleetStore = fleet
         self.terminalStore = terminal
+        self.terminalAppearanceStore = terminalAppearanceStore
         self.alertStore = alerts
         self.cockpitStore = cockpit
         self.orchestrationStore = orchestration

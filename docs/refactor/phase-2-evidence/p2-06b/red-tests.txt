@@ -1,0 +1,7 @@
+PASSED=28 FAILED=6
+P2-06B RED B1/B8: Preview zoom must not write legacy key or production UserDefaults: Preview zoom leaked legacy key ios.terminal.fontSize.v1 into UserDefaults.standard
+P2-06B RED B2/B3: New sessions must read shared TerminalAppearanceStore and clamp iOS base floor to 11pt: Expected Store 10pt to clamp to iOS base 11pt (ignoring legacy 19pt), got 19.0
+P2-06B RED B4: Menu and pinch zoom must stay per-session without broadcasting or persisting: Menu zoom leaked from s1 to s2: s2 changed from 13.0 to 14.5
+P2-06B RED B4/B5: Reset returns to current shared base size (not hardcoded 13pt): Expected initial size 15pt from shared Store, got 13.0
+P2-06B RED B6: Dynamic Type AX5 scales terminal display size and restores cleanly at large: Expected Dynamic Type AX5 to enlarge rendered terminal font (>18pt), got 13.0
+P2-06B RED B7: Store themeIDLight overrides light appearance without changing fontSize: Expected Store themeIDLight='obsidian_dark' to keep dark terminal background under light colorScheme, got luminance 0.9725386500358582

@@ -1,0 +1,10 @@
+# P2-06A RED Verification Report
+# Simulator: iPad Pro 11-inch (M4) (712D2D73-BD69-4766-AFB3-BB85E8B2B52F, iOS 18.0)
+# Bundle: com.airtty.ios (Debug)
+# Source report: /Users/y/Library/Developer/CoreSimulator/Devices/712D2D73-BD69-4766-AFB3-BB85E8B2B52F/data/Containers/Data/Application/F5854B1A-ACE1-4023-B2D1-B36E7EDC9C31/tmp/p2-06a-red-20261221.txt
+
+PASSED=28 FAILED=4
+P2-06A A1: Empty workspace, first session, and invalid target reject fake leaves: Empty store accepted invalid selectedSessionID 1A0527D5-879B-464E-A8E3-DD2D39768101
+P2-06A A2/A3: Split prevents duplicate panes and rejects broadcast without two visible terminals: Single-pane workspace allowed broadcast input without two visible terminals
+P2-06A A4/A5: Focus is unified with selectedSessionID and closing primary focuses surviving split sibling: selectedSessionID diverged from focused split pane (expected 998701C8-2C38-47D5-9FF2-B039C4618C6B, got Optional(79A2BCC1-80D2-4028-8F5A-1F0929D1C04F))
+P2-06A A6/A7/A8: Leaving split for companion or single immediately disables broadcast and clears hidden split visibility: Leaving dual terminal split for companion mode left broadcast enabled

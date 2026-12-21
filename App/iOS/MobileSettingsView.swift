@@ -6,13 +6,13 @@ import SSHMonCore
 
 /// Settings tab shell. Each section lives in its own child view under `App/iOS/Settings/`.
 struct MobileSettingsView: View {
+    @Environment(MobileAppModel.self) private var model
     @Environment(AuthStore.self) private var authStore
     private var push: PushNotificationCoordinator { .shared }
 
     @State private var showingReloginSheet = false
     @State private var showingAlertPolicySheet = false
     @State private var showingTeamGovernanceSheet = false
-    @State private var terminalFontSize: CGFloat = MobileTerminalFontStore.currentSize
 
     private var appVersionText: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.7.0"
@@ -41,7 +41,7 @@ struct MobileSettingsView: View {
                     MobileSettingsSSHSecuritySection()
                         .staggeredAppear(index: 3)
 
-                    MobileSettingsDisplayTerminalCard(terminalFontSize: $terminalFontSize)
+                    MobileSettingsDisplayTerminalCard(appearanceStore: model.terminalAppearanceStore)
                         .staggeredAppear(index: 4)
 
                     MobileSettingsSnippetSyncCard()
@@ -71,7 +71,6 @@ struct MobileSettingsView: View {
                 }
             }
             .task {
-                terminalFontSize = MobileTerminalFontStore.currentSize
                 await authStore.refreshTrustedHostKeys()
                 await push.refreshAuthorizationStatus()
             }

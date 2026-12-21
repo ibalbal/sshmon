@@ -1,0 +1,29 @@
+# P2-06A Deletion, Hooks, and Standards Audit
+
+## 1. Legacy Split Symbol Scan
+Command:
+  grep -rnE 'SplitPaneFocus|secondarySessionID|focusedSplitPane|\bsplitFraction\b|stripFocusedSession|\bprimarySession\b|\bsecondarySession\b' App/iOS
+Result:
+  ZERO_MATCHES (0 hits)
+
+## 2. Unwired Optional Hooks Gate
+Command:
+  bash scripts/check-unwired-hooks.sh
+Result:
+  PASS: All non-allowlisted optional hooks are wired (141 scanned, 125 wired, 16 allowlisted across 692 files).
+
+## 3. Apple Engineering Standards Check
+Command:
+  bash scripts/check-apple-standards.sh
+Result:
+  PASS: All Apple development standard checks passed (hard ceiling <= 500 lines satisfied for all modified/added files; Largest App Swift file: 494 lines App/iOS/Stores/TerminalStore.swift).
+
+## 4. Modified/Added File Line Counts
+  494 App/iOS/Stores/TerminalStore.swift
+  360 App/iOS/Terminal/TerminalSplitWorkspaceView.swift
+  151 App/iOS/Terminal/MobileFullScreenTerminalView.swift
+  415 App/iOS/Terminal/TerminalTabStrip.swift
+  282 App/iOS/Lifecycle/MobileLifecycleCoordinator.swift
+  394 App/iOS/SSHMonIOSApp.swift
+   34 App/iOS/Testing/MobileIOSFeatureVerificationSuite+ProtocolTests.swift
+  487 App/iOS/Testing/MobileIOSFeatureVerificationSuite+TerminalSplitTests.swift

@@ -3,24 +3,6 @@ import SSHMonCore
 import SwiftTerm
 import UIKit
 
-public enum MobileTerminalFontStore {
-    public static let defaultsKey = "ios.terminal.fontSize.v1"
-    public static let defaultSize: CGFloat = 13.0
-    public static let minSize: CGFloat = 9.0
-    public static let maxSize: CGFloat = 24.0
-
-    public static var currentSize: CGFloat {
-        let saved = UserDefaults.standard.double(forKey: defaultsKey)
-        guard saved >= Double(minSize), saved <= Double(maxSize) else { return defaultSize }
-        return CGFloat(saved)
-    }
-
-    public static func save(_ size: CGFloat) {
-        let clamped = min(maxSize, max(minSize, size))
-        UserDefaults.standard.set(Double(clamped), forKey: defaultsKey)
-    }
-}
-
 // MARK: - View Delegate Bridge, Preview Builder & Deterministic Node UUID
 
 final class SessionViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @unchecked Sendable {
@@ -84,9 +66,7 @@ final class SessionViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @un
 
     func mobileTerminalFontSizeChanged(source: MobileTerminalView, fontSize: CGFloat) {
         onMain { owner in
-            owner.fontSize = fontSize
-            MobileTerminalFontStore.save(fontSize)
-            owner.onFontSizePersisted?(fontSize)
+            owner.handleTerminalViewFontSizeChanged(fontSize)
         }
     }
 
@@ -301,11 +281,18 @@ extension MobileTerminalSessionController {
         phase: ConnectionPhase = .connected,
         cols: Int = 120,
         rows: Int = 40,
-        sampleOutput: String? = nil
+        sampleOutput: String? = nil,
+        appearanceStore: TerminalAppearanceStore = .makeIsolated(
+            suiteName: "com.airtty.ios.ephemeral.terminalAppearance.preview.\(UUID().uuidString)"
+        )
     ) -> MobileTerminalSessionController {
         let target = target ?? AirTTYConnectionTarget(serverID: UUID().uuidString, host: title, port: 22, username: "deploy")
         let ctrl = MobileTerminalSessionController(
-            title: title, subtitle: subtitle, serverID: UUID(uuidString: target.serverID), target: target
+            title: title,
+            subtitle: subtitle,
+            serverID: UUID(uuidString: target.serverID),
+            target: target,
+            appearanceStore: appearanceStore
         )
         if let route { ctrl.sessionSnapshot = .init(route: route, state: .connected) }
         ctrl.setPreviewDimensionsAndPhase(phase: phase, cols: cols, rows: rows)
