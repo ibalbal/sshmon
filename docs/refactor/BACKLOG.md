@@ -124,3 +124,5 @@
 - 涉及新契约（感知事件、建议结构、插件接口、EventBus 扩展）与副驾核心归属（Go 还是 Swift，与 PLAN 2.1 方向不同），需 Claude 审查并出接口卡；最早在第 3 阶段 EventBus 之后立卡，不占用当前重构范围。
 
 - **P2 · 测试脆弱**（2026-12-21，P2-02b-2 B1 门禁 `sshmon-wt/p2-02b2/.build/test-all/20261221-185244-12285`）：`TerminalSplitAndPasteSanitizationTests.testMetalRendererPreferenceTogglePersistenceAndCrossSessionSync` 偶发 `XCTAssertFalse` 失败——读写全局 `UserDefaults.standard` 并以 50 ms `RunLoop` 等待跨会话同步，同代码 mas 轨通过。该测试覆盖旧 Mac Metal 开关，按计划随 05C 删除旧渲染开关一并删除；05C 前若再现可先改为注入隔离 defaults。
+
+- **P2 · 接口**（2026-12-21，P2-06A 复审）：`TerminalSplitTree` 缺原生 `replaceLeaf(_:with:)`，06A 在 App 内用公开 API 重建满树（保拓扑与比例，但重新生成全部 split ID，App 承担树遍历）。由 Claude 出 SSHMonCore 接口补充（保留节点身份），05C/06C 前处理，届时删除 App 内重建实现。
