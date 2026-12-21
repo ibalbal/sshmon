@@ -10,6 +10,7 @@ struct WriteAdmissionStamp: Sendable, Equatable {
     fileprivate(set) var generationEpoch: UInt64 = 0
     fileprivate(set) var permissionEpoch: UInt64 = 0
     fileprivate(set) var online = false
+    fileprivate(set) var inReplay = false
     fileprivate(set) var connectionEpoch: UInt64 = 0
 }
 
@@ -41,8 +42,11 @@ private struct InputCursor: Sendable, Equatable {
             stamp.sessionID = info.sessionID
             stamp.writableGeneration = info.shellGeneration
             stamp.online = true
+            stamp.inReplay = info.replayUntil > info.replayFrom
             writable = false
             role = nil
+        case .replayEnded:
+            stamp.inReplay = false
         case .shellReplaced(let generation):
             stamp.writableGeneration = generation
             stamp.generationEpoch &+= 1
@@ -65,7 +69,8 @@ private struct InputCursor: Sendable, Equatable {
             role = nil
             writable = false
             stamp.online = false
-        case .output, .streamGap, .replayEnded, .routeChanged, .input, .reconnectFailed:
+            stamp.inReplay = false
+        case .output, .streamGap, .routeChanged, .input, .reconnectFailed:
             break
         }
     }
@@ -73,7 +78,7 @@ private struct InputCursor: Sendable, Equatable {
 
 struct WriteAdmission: Sendable, Equatable {
     enum Kind: Sendable, Equatable {
-        case user, reply(generation: UInt64?), delivery
+        case user, reply(generation: UInt64?), delivery, resize
     }
 
     let kind: Kind
@@ -84,7 +89,7 @@ struct WriteAdmission: Sendable, Equatable {
     var immediateSessionID: String? {
         switch kind {
         case .reply, .delivery: sessionID
-        case .user: nil
+        case .user, .resize: nil
         }
     }
 }
@@ -113,6 +118,10 @@ struct WriteAdmissionSnapshot: Sendable, Equatable {
         case .reply, .delivery:
             guard stamp.online, current.online,
                   stamp.connectionEpoch == current.connectionEpoch else { return .notAttached }
+        case .resize:
+            guard !stamp.inReplay, !current.inReplay, stamp.online, current.online,
+                  stamp.connectionEpoch == current.connectionEpoch else { return .notAttached }
+            return nil
         }
         guard stamp.generationEpoch == current.generationEpoch,
               stamp.writableGeneration == current.writableGeneration,
@@ -123,6 +132,14 @@ struct WriteAdmissionSnapshot: Sendable, Equatable {
     }
 }
 
+struct ResizeAdmissionState: Sendable, Equatable {
+    let isTerminated: Bool
+    let isHistoryOnly: Bool
+    let parsed: WriteAdmissionStamp
+    let deliveredAttachEpoch: UInt64
+    let deliveredSnapshot: WriteAdmissionSnapshot
+}
+
 /// Single authoritative atomic admission gate shared by `runEventReader`, `@MainActor` callers,
 /// `parserQueue`, and `TerminalSessionTransportWriter` (B1, B4, Structural #4).
 ///
@@ -130,11 +147,14 @@ struct WriteAdmissionSnapshot: Sendable, Equatable {
 /// - `delivered`: updated synchronously in `runEventReader` the instant `iterator.next()` returns
 ///   an event (BEFORE enqueueing into `TerminalOutputCoalescer`).
 /// - `parsed`: updated on `parserQueue` when the corresponding barrier executes.
+/// Also owns session lifecycle termination and the single configuration queue so first entry into
+/// any terminal state (detaching / ended / revoked) settles pending configuration once off-lock.
 final class TerminalSessionInputGate: Sendable {
     private struct State: Sendable {
         var delivered = InputCursor()
         var parsed = InputCursor()
-        var admissionChanged: (@Sendable () -> Void)?
+        var onAdmissionChanged: (@Sendable () -> Void)?
+        var configuration: TerminalSessionConfigurationQueue
 
         func snapshot(closed: Bool = false) -> WriteAdmissionSnapshot {
             WriteAdmissionSnapshot(isOpen: !closed && isWriteOpen, current: delivered.stamp,
@@ -144,29 +164,44 @@ final class TerminalSessionInputGate: Sendable {
         var inputClosed = false
         var isDetaching = false
         var isEnded = false
+        var isRevoked = false
         var isRestoring = false
         var isHistoryOnly = false
 
+        var isTerminated: Bool {
+            isDetaching || isEnded || isRevoked
+        }
+
         var isWriteOpen: Bool {
-            !inputClosed && !isDetaching && !isEnded && !isRestoring && !isHistoryOnly
+            !inputClosed && !isTerminated && !isRestoring && !isHistoryOnly
         }
 
         var allowsLocalResize: Bool {
-            (!isDetaching && !isEnded && !isRestoring) && (!inputClosed || isHistoryOnly)
+            (!isTerminated && !isRestoring) && (!inputClosed || isHistoryOnly)
         }
     }
 
     private let lock: OSAllocatedUnfairLock<State>
     private let scope: TerminalSessionScope?
 
-    init(startsInRestorePreparation: Bool = false, startsInHistoryOnly: Bool = false, scope: TerminalSessionScope? = nil) {
+    init(
+        startsInRestorePreparation: Bool = false,
+        startsInHistoryOnly: Bool = false,
+        awaitingRestorePublish: Bool = false,
+        scope: TerminalSessionScope? = nil
+    ) {
         self.scope = scope
-        var initial = State()
+        var initial = State(configuration: TerminalSessionConfigurationQueue(awaitingRestorePublish: awaitingRestorePublish))
         if startsInHistoryOnly {
             initial.isHistoryOnly = true
             initial.inputClosed = true
         } else if startsInRestorePreparation {
             initial.isRestoring = true
+        }
+        if scope?.isLive == false {
+            initial.isRevoked = true
+            initial.inputClosed = true
+            initial.configuration.awaitingRestorePublish = false
         }
         self.lock = OSAllocatedUnfairLock(initialState: initial)
     }
@@ -179,6 +214,10 @@ final class TerminalSessionInputGate: Sendable {
         lock.withLock { $0.isHistoryOnly }
     }
 
+    var isTerminated: Bool {
+        scope?.isLive == false || lock.withLock { $0.isTerminated }
+    }
+
     var allowsLocalResize: Bool {
         lock.withLock { $0.allowsLocalResize }
     }
@@ -186,7 +225,7 @@ final class TerminalSessionInputGate: Sendable {
     /// Per-event atomic side-effect check (B4): must be checked before EACH individual
     /// `.bell`, `.send`, `.clipboardCopy`, `.notification`, and remote `.sizeChanged`.
     var canEmitLiveSideEffect: Bool {
-        scope?.isLive != false && lock.withLock { !$0.isDetaching && !$0.isEnded && !$0.isRestoring && !$0.isHistoryOnly }
+        scope?.isLive != false && lock.withLock { !$0.isTerminated && !$0.isRestoring && !$0.isHistoryOnly }
     }
 
     func currentAdmissionSnapshot(queueClosed: Bool = false) -> WriteAdmissionSnapshot {
@@ -194,20 +233,90 @@ final class TerminalSessionInputGate: Sendable {
         return lock.withLock { $0.snapshot(closed: queueClosed || !live) }
     }
 
-    func onAdmissionChanged(_ handler: @escaping @Sendable () -> Void) {
-        lock.withLock { $0.admissionChanged = handler }
+    func resizeAdmissionState() -> ResizeAdmissionState {
+        let live = scope?.isLive != false
+        return lock.withLock { state in
+            ResizeAdmissionState(
+                isTerminated: state.isTerminated || !live,
+                isHistoryOnly: state.isHistoryOnly,
+                parsed: state.parsed.stamp,
+                deliveredAttachEpoch: state.delivered.stamp.attachEpoch,
+                deliveredSnapshot: state.snapshot(closed: !live)
+            )
+        }
     }
 
-    // Queue operations take the gate lock. Notify only after unlocking, and let
-    // the writer re-read the current snapshot even if notifications overlap.
+    func onAdmissionChanged(_ handler: @escaping @Sendable () -> Void) {
+        lock.withLock { $0.onAdmissionChanged = handler }
+    }
+
+    // Queue operations take the gate lock. Notify and settle continuations only after
+    // unlocking, and let the writer re-read the current snapshot even if notifications overlap.
     private func update<Result: Sendable>(_ change: @Sendable (inout State) -> Result) -> Result {
-        let (result, notify) = lock.withLock { state in
+        let (result, observer, droppedConfig) = lock.withLock {
+            state -> (Result, (@Sendable () -> Void)?, CheckedContinuation<TerminalConfigurationResult, Never>?) in
             let previous = state.snapshot()
+            let previousParsed = state.parsed.stamp
+            let wasTerminated = state.isTerminated
             let result = change(&state)
-            return (result, previous == state.snapshot() ? nil : state.admissionChanged)
+            let terminatedNow = !wasTerminated && state.isTerminated
+            let dropped = terminatedNow ? state.configuration.close() : nil
+            let notify = (previous != state.snapshot() || previousParsed != state.parsed.stamp || terminatedNow)
+                ? state.onAdmissionChanged
+                : nil
+            return (result, notify, dropped)
         }
-        notify?()
+        droppedConfig?.resume(returning: .closed)
+        observer?()
         return result
+    }
+
+    func submitConfiguration(
+        _ configuration: TerminalEngineConfiguration,
+        continuation: CheckedContinuation<TerminalConfigurationResult, Never>,
+        schedule: () -> Void
+    ) {
+        if scope?.isLive == false {
+            markRevoked()
+            continuation.resume(returning: .closed)
+            return
+        }
+        let action = lock.withLock { state in
+            state.configuration.submit(configuration, continuation: continuation, isClosed: state.isTerminated)
+        }
+        switch action {
+        case .settleNow(let result):
+            continuation.resume(returning: result)
+        case .queued(let replaced, let shouldSchedule):
+            replaced?.resume(returning: .superseded)
+            if shouldSchedule { schedule() }
+        }
+    }
+
+    func submitLayoutResize(_ size: TerminalSize, schedule: () -> Void) {
+        guard scope?.isLive != false else { markRevoked(); return }
+        let shouldSchedule = lock.withLock { state in
+            state.configuration.submitLayoutResize(size, isClosed: state.isTerminated)
+        }
+        if shouldSchedule { schedule() }
+    }
+
+    func releaseRestoreConfigurationGate(schedule: () -> Void) {
+        guard scope?.isLive != false else { markRevoked(); return }
+        let shouldSchedule = lock.withLock { state in
+            state.configuration.releaseRestoreGate(isClosed: state.isTerminated)
+        }
+        if shouldSchedule { schedule() }
+    }
+
+    func takeNextConfiguration() -> TerminalSessionConfigurationQueue.PendingBatch? {
+        if scope?.isLive == false {
+            markRevoked()
+            return nil
+        }
+        return lock.withLock { state in
+            state.configuration.takeNext(isClosed: state.isTerminated)
+        }
     }
 
     func token(for admission: WriteAdmission) -> TerminalWriteToken {
@@ -286,6 +395,13 @@ final class TerminalSessionInputGate: Sendable {
         update { state in
             state.inputClosed = true
             state.isEnded = true
+        }
+    }
+
+    func markRevoked() {
+        update { state in
+            state.inputClosed = true
+            state.isRevoked = true
         }
     }
 

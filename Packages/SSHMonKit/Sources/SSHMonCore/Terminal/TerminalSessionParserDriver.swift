@@ -2,16 +2,12 @@ import Foundation
 import os
 import SwiftTerm
 
-/// Exclusive owner of `parserQueue` and all `TerminalStateGuard` parse, read, and resize calls.
-/// Transport barrier & parse event handling lives in `TerminalSessionEventHandler.swift`; bounded serial
-/// writes live in `TerminalSessionTransportWriter.swift`; admission gating lives in
-/// `TerminalSessionInputGate.swift`; plugin/timer coordination lives in `TerminalSessionProbes.swift`.
+/// Exclusive owner of `parserQueue` and all `TerminalStateGuard` parse, read, and configuration calls.
+/// Transport barrier & parse event handling lives in `TerminalSessionEventHandler.swift`; unified
+/// configuration scheduling lives in `TerminalSessionConfiguration.swift`; bounded serial writes live
+/// in `TerminalSessionTransportWriter.swift`; admission gating lives in `TerminalSessionInputGate.swift`;
+/// plugin/timer coordination lives in `TerminalSessionProbes.swift`.
 final class TerminalSessionParserDriver: @unchecked Sendable {
-    struct ResizeState: Sendable {
-        var pendingTarget: TerminalSize?
-        var scheduled = false
-    }
-
     private struct ActiveBatchState {
         let segments: [AirTTYTerminalOutput]
         var segmentIndex = 0
@@ -30,7 +26,6 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     let checkpointController: TerminalSessionCheckpointController
 
     private let queueKey = DispatchSpecificKey<Void>()
-    private let resizeLock = OSAllocatedUnfairLock(initialState: ResizeState())
     private let hooksLock = OSAllocatedUnfairLock<TerminalSessionDriverHooks?>(initialState: nil)
     private let afterSliceHookLock = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
     private let beforePublishRestoreHookLock = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
@@ -70,6 +65,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     var hasUncommittedSyntheticOutput = false
     var pendingRestorePublishToken: CheckpointGrant?
     var currentParsedSize: TerminalSize
+    var currentOSC52Policy: TerminalOSC52Policy
     private var activeBatch: ActiveBatchState?
     private var needsPostHooksPublish = false
 
@@ -79,6 +75,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         transport: any TerminalPTYTransport,
         plugins: [any TerminalSessionPlugin],
         initialSize: TerminalSize,
+        initialOSC52Policy: TerminalOSC52Policy = .allow,
         platformCallbacks: TerminalSessionPlatformCallbacks,
         scheduler: any TerminalSessionScheduling,
         framePublishInterval: Duration,
@@ -97,6 +94,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         self.stateGuard = stateGuard
         self.platformCallbacks = platformCallbacks
         self.currentParsedSize = initialSize
+        self.currentOSC52Policy = initialOSC52Policy
 
         let scope = scope ?? TerminalSessionScope(id: id, store: checkpoints, context: checkpointing,
                                                   guardState: stateGuard)
@@ -115,7 +113,9 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
 
         let gate = TerminalSessionInputGate(
             startsInRestorePreparation: restorationMode == .automatic && hasPendingRestoreCheckpoint,
-            startsInHistoryOnly: restorationMode == .historyOnly, scope: scope
+            startsInHistoryOnly: restorationMode == .historyOnly,
+            awaitingRestorePublish: hasPendingRestoreCheckpoint,
+            scope: scope
         )
         self.inputGate = gate
         let writer = TerminalSessionTransportWriter(transport: transport, inputGate: gate)
@@ -135,6 +135,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         }
         checkpointController.activateRegistration { [weak self] in
             guard let self else { return }
+            self.inputGate.markRevoked()
             self.publishRevocation()
             if let pendingToken = self.pendingRestorePublishToken,
                !self.checkpointController.canPublishRestore(pendingToken) {
@@ -303,42 +304,6 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
             }
             return true
         }
-    }
-
-    // MARK: - Stamped Inputs, Paste & Coalesced Resize (B1, B7, Structural #4)
-
-    func enqueueResize(_ target: TerminalSize) {
-        guard inputGate.allowsLocalResize else { return }
-        let shouldSchedule: Bool = resizeLock.withLock { state in
-            state.pendingTarget = target
-            guard !state.scheduled else { return false }
-            state.scheduled = true
-            return true
-        }
-        guard shouldSchedule else { return }
-        parserQueue.async { [weak self] in self?.drainPendingResize() }
-    }
-
-    private func drainPendingResize() {
-        let target: TerminalSize? = resizeLock.withLock { state in
-            state.scheduled = false
-            let pending = state.pendingTarget
-            state.pendingTarget = nil
-            return pending
-        }
-        guard let target, !isDetaching, !isEnded, inputGate.allowsLocalResize, target != currentParsedSize else { return }
-        currentParsedSize = target
-        stateGuard.resize(cols: target.cols, rows: target.rows)
-        let events = stateGuard.drainEvents()
-        if !events.isEmpty {
-            processParseEvents(events, origin: .localResize, segmentShellGeneration: nil, consumedBytes: 0)
-        }
-        syncDec2026Timer()
-        checkpointController.markDirty(isEnded: isEnded)
-        if !inputGate.isHistoryOnly && !state.isHistoryOnly && !inputGate.isInputClosed {
-            writer.enqueueResize(target)
-        }
-        scheduleCoalescedPublish()
     }
 
     // MARK: - Lifecycle Control & Deterministic Idle Drain

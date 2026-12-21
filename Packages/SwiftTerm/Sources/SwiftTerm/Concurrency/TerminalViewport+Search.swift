@@ -127,51 +127,93 @@ extension Terminal {
 
     /// Unified row-level validity predicate: requires exact Q2 logical line identity
     /// (`logicalLineID` + `logicalCellOffset`) AND unchanged `contentGeneration` with zero exemptions.
-    func validateSearchRowLocked(localRow: Int, anchor: TerminalSearchRowAnchor) -> Bool {
+    func validateSearchRowLocked(localRow: Int, anchor: TerminalSearchRowAnchor, in targetBuffer: Buffer? = nil) -> Bool {
+        let buf = targetBuffer ?? buffer
         guard anchor.contentGeneration != 0,
-              let row = sessionRow(at: localRow),
-              let line = buffer.lines.existingLine(at: localRow) else {
+              localRow >= 0, localRow < buf.lines.count,
+              let line = buf.lines.existingLine(at: localRow) else {
             return false
         }
-        return row.logicalLineID == anchor.logicalLineID
-            && row.logicalCellOffset == anchor.logicalCellOffset
+        return line.logicalLineID == anchor.logicalLineID
+            && line.logicalCellOffset == anchor.logicalCellOffset
             && line.contentGeneration == anchor.contentGeneration
     }
 
     /// Validates every recorded matched row anchor (first, middle, last, and target) under the same criterion.
     func validateAllSearchAnchorsLocked(
         search: TerminalViewport.ManagedSearchState,
-        trimDelta: Int
+        trimDelta: Int,
+        in targetBuffer: Buffer? = nil
     ) -> Bool {
         guard !search.rowAnchors.isEmpty else { return false }
         for anchor in search.rowAnchors {
-            if !validateSearchRowLocked(localRow: anchor.localRow - trimDelta, anchor: anchor) {
+            if !validateSearchRowLocked(localRow: anchor.localRow - trimDelta, anchor: anchor, in: targetBuffer) {
                 return false
             }
         }
         return true
     }
 
-    /// Single source of truth for managed-search validity (used by commit, navigation, and frame extraction).
+    /// Single source of truth for managed-search validity (used by commit, navigation, trim, and frame extraction).
     func validatedManagedSearchTrimDeltaLocked(
         _ overlay: TerminalViewport.Overlay,
-        search: TerminalViewport.ManagedSearchState
+        search: TerminalViewport.ManagedSearchState,
+        in targetBuffer: Buffer? = nil
     ) -> Int? {
+        let buf = targetBuffer ?? buffer
         guard search.status == .ready,
               search.bufferGeneration == bufferGeneration,
               search.reflowGeneration == reflowGeneration,
-              buffer.linesTop >= search.origin,
+              buf.linesTop >= search.origin,
               let minStart = overlay.highlights.minStartRow,
               let maxEnd = overlay.highlights.maxEndRow else {
             return nil
         }
-        let trimDelta = buffer.linesTop - search.origin
+        let trimDelta = buf.linesTop - search.origin
         guard minStart - trimDelta >= 0,
-              maxEnd - trimDelta < buffer.lines.count,
-              validateAllSearchAnchorsLocked(search: search, trimDelta: trimDelta) else {
+              maxEnd - trimDelta < buf.lines.count,
+              validateAllSearchAnchorsLocked(search: search, trimDelta: trimDelta, in: buf) else {
             return nil
         }
         return trimDelta
+    }
+
+    /// Invalidates normal-buffer search overlay in-lock after history trimming without rebuilding indices.
+    func invalidateNormalSearchAfterHistoryTrimLocked() {
+        stateOwner?.requireLock()
+        let linesTop = normalBuffer.linesTop
+        let validUpper = linesTop + normalBuffer.lines.count
+        if let search = viewport.normal.search {
+            guard search.status == .ready,
+                  validatedManagedSearchTrimDeltaLocked(viewport.normal, search: search, in: normalBuffer) == nil else {
+                return
+            }
+            if !viewport.normal.highlights.isEmpty {
+                var empty = TerminalHighlightIndex([], version: 0)
+                swap(&viewport.normal.highlights, &empty)
+                stateOwner?.retireForOffLockRelease(empty)
+                viewport.normal.origin = linesTop
+            }
+            viewport.normal.currentHighlight = nil
+            if !search.rowAnchors.isEmpty { stateOwner?.retireForOffLockRelease(search.rowAnchors) }
+            viewport.normal.search = TerminalViewport.ManagedSearchState(
+                generation: search.generation, status: .stale, currentIndex: nil, truncated: false,
+                bufferGeneration: bufferGeneration, reflowGeneration: reflowGeneration,
+                origin: linesTop, rowAnchors: []
+            )
+            return
+        }
+        if let cur = viewport.normal.currentHighlight, cur.startRow < linesTop || cur.endRow >= validUpper {
+            viewport.normal.currentHighlight = nil
+        }
+        if !viewport.normal.highlights.isEmpty,
+           let maxEnd = viewport.normal.highlights.maxEndRow,
+           maxEnd - (linesTop - viewport.normal.origin) < 0 {
+            var empty = TerminalHighlightIndex([], version: 0)
+            swap(&viewport.normal.highlights, &empty)
+            stateOwner?.retireForOffLockRelease(empty)
+            viewport.normal.origin = linesTop
+        }
     }
 }
 

@@ -1,30 +1,150 @@
 import Foundation
 import os
 
+private extension WriteAdmissionStamp {
+    static let unattachedEpoch: UInt64 = 0
+    static let firstAttachmentEpoch: UInt64 = unattachedEpoch + 1
+
+    var isUnattached: Bool { attachEpoch == Self.unattachedEpoch }
+    var isFirstAttachment: Bool { attachEpoch == Self.firstAttachmentEpoch }
+}
+
 /// Bounded off-MainActor transport writer for `TerminalSessionCore`.
 ///
 /// Separates three transport lanes so stalled writes can NEVER block lifecycle teardown or pile up
 /// unbounded memory (B1, B5, Structural #4):
 /// - **Writes & `.send` replies**: strictly bounded FIFO ring buffer stamped with `WriteAdmission`
 ///   and purged immediately on epoch invalidation or detach.
-/// - **Resize**: dedicated O(1) latest-value coalesced lane.
+/// - **Resize**: dedicated O(1) latest-value coalesced lane owning the single-slot local layout
+///   change intent bound to its target PTY identity (lock order: `resizeLock` → `inputGate.lock`).
 /// - **Protocol-error detach**: dedicated detached task independent of any blocked write.
 final class TerminalSessionTransportWriter: Sendable {
     static let maxQueuedBytes = 64 * 1024
     static let maxQueuedEntries = 128
 
+    private struct AdmittedResize: Sendable {
+        let size: TerminalSize
+        let admission: WriteAdmission
+    }
+
+    private enum LocalResizeTarget: Sendable, Equatable {
+        /// Recorded before the session's first attachment; binds exclusively to that first
+        /// attachment and is discarded once attachment advances past it.
+        case awaitingFirstAttachment
+        /// Bound to a specific parsed PTY attachment identity.
+        case attached(attachEpoch: UInt64, handleID: String?, sessionID: String)
+
+        enum Resolution: Equatable {
+            case wait
+            case bound(LocalResizeTarget)
+            case drop
+        }
+
+        init?(recording stamp: WriteAdmissionStamp) {
+            if stamp.isUnattached {
+                self = .awaitingFirstAttachment
+            } else if let sessionID = stamp.sessionID {
+                self = .attached(
+                    attachEpoch: stamp.attachEpoch,
+                    handleID: stamp.handleID,
+                    sessionID: sessionID
+                )
+            } else {
+                return nil
+            }
+        }
+
+        func resolve(using admissionState: ResizeAdmissionState) -> Resolution {
+            let parsed = admissionState.parsed
+            switch self {
+            case .awaitingFirstAttachment:
+                if parsed.isUnattached {
+                    return admissionState.deliveredAttachEpoch > WriteAdmissionStamp.firstAttachmentEpoch
+                        ? .drop
+                        : .wait
+                }
+                guard parsed.isFirstAttachment,
+                      admissionState.deliveredAttachEpoch <= parsed.attachEpoch,
+                      let sessionID = parsed.sessionID else {
+                    return .drop
+                }
+                return .bound(.attached(
+                    attachEpoch: parsed.attachEpoch,
+                    handleID: parsed.handleID,
+                    sessionID: sessionID
+                ))
+
+            case .attached(let attachEpoch, let handleID, let sessionID):
+                guard attachEpoch == parsed.attachEpoch,
+                      admissionState.deliveredAttachEpoch <= attachEpoch,
+                      handleID == parsed.handleID,
+                      sessionID == parsed.sessionID else {
+                    return .drop
+                }
+                return .bound(self)
+            }
+        }
+    }
+
+    private enum ResizeSlot: Sendable {
+        case direct(AdmittedResize)
+        case localIntent(size: TerminalSize, target: LocalResizeTarget)
+    }
+
     private struct ResizeQueueState: Sendable {
-        var pending: TerminalSize?
+        var slot: ResizeSlot?
         var inFlight = false
         var closed = false
-        var consumerWaiter: CheckedContinuation<TerminalSize?, Never>?
+        var consumerWaiter: CheckedContinuation<Void, Never>?
         var drainWaiters: [CheckedContinuation<Void, Never>] = []
 
-        mutating func takeDrainWaitersIfIdle() -> [CheckedContinuation<Void, Never>] {
-            guard !inFlight, pending == nil || closed, !drainWaiters.isEmpty else { return [] }
-            let list = drainWaiters
-            drainWaiters.removeAll(keepingCapacity: true)
-            return list
+        mutating func resolve(using admissionState: ResizeAdmissionState) -> AdmittedResize? {
+            guard !closed, let current = slot else {
+                slot = nil
+                return nil
+            }
+            if admissionState.isTerminated || admissionState.isHistoryOnly {
+                slot = nil
+                return nil
+            }
+            switch current {
+            case .direct(let admitted):
+                if admissionState.deliveredSnapshot.validate(admitted.admission) == nil {
+                    return admitted
+                }
+                slot = nil
+                return nil
+
+            case .localIntent(let size, let target):
+                switch target.resolve(using: admissionState) {
+                case .wait:
+                    return nil
+                case .drop:
+                    slot = nil
+                    return nil
+                case .bound(let boundTarget):
+                    if boundTarget != target {
+                        slot = .localIntent(size: size, target: boundTarget)
+                    }
+                    guard let admission = admissionState.deliveredSnapshot.capture(.resize, from: admissionState.parsed) else {
+                        return nil
+                    }
+                    return AdmittedResize(size: size, admission: admission)
+                }
+            }
+        }
+
+        mutating func takeWakeups(ready: Bool) -> [CheckedContinuation<Void, Never>] {
+            var wakeups: [CheckedContinuation<Void, Never>] = []
+            if !inFlight && (closed || !ready) && !drainWaiters.isEmpty {
+                wakeups.append(contentsOf: drainWaiters)
+                drainWaiters.removeAll(keepingCapacity: true)
+            }
+            if (closed || ready), let parked = consumerWaiter {
+                consumerWaiter = nil
+                wakeups.append(parked)
+            }
+            return wakeups
         }
     }
 
@@ -68,15 +188,16 @@ final class TerminalSessionTransportWriter: Sendable {
         }
 
         self.resizeTask = Task.detached(priority: .userInitiated) {
-            while let size = await Self.nextResize(lock: resizeLock) {
-                if !inputGate.isInputClosed {
-                    await transport.resize(size)
+            while let request = await Self.nextResize(lock: resizeLock, inputGate: inputGate) {
+                if inputGate.currentAdmissionSnapshot().validate(request.admission) == nil {
+                    await transport.resize(request.size)
                 }
-                let drained = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
+                let wakeups = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
                     state.inFlight = false
-                    return state.takeDrainWaitersIfIdle()
+                    let ready = state.resolve(using: inputGate.resizeAdmissionState()) != nil
+                    return state.takeWakeups(ready: ready)
                 }
-                for waiter in drained { waiter.resume() }
+                for waiter in wakeups { waiter.resume() }
             }
         }
         inputGate.onAdmissionChanged { [weak self] in self?.reevaluatePending() }
@@ -87,30 +208,42 @@ final class TerminalSessionTransportWriter: Sendable {
         writes.enqueueReply(data, admission: admission)
     }
 
-    func enqueueResize(_ size: TerminalSize) {
-        guard !inputGate.isInputClosed else { return }
-        let waiter: CheckedContinuation<TerminalSize?, Never>? = resizeLock.withLock { state in
-            guard !state.closed else { return nil }
-            if let parked = state.consumerWaiter {
-                state.consumerWaiter = nil
-                state.inFlight = true
-                return parked
+    /// Records a local layout change intent bound to the current parsed PTY identity
+    /// (awaiting the first attachment before attach; automatically invalidated by key when `attachEpoch` changes).
+    func recordLocalLayoutResize(_ size: TerminalSize) {
+        let wakeups = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
+            guard !state.closed else { return [] }
+            let admissionState = inputGate.resizeAdmissionState()
+            guard !admissionState.isTerminated, !admissionState.isHistoryOnly else { return [] }
+            guard let target = LocalResizeTarget(recording: admissionState.parsed) else {
+                state.slot = nil
+                return state.takeWakeups(ready: false)
             }
-            state.pending = size
-            return nil
+            state.slot = .localIntent(size: size, target: target)
+            let ready = state.resolve(using: admissionState) != nil
+            return state.takeWakeups(ready: ready)
         }
-        waiter?.resume(returning: size)
+        for waiter in wakeups { waiter.resume() }
+    }
+
+    func enqueueResize(_ size: TerminalSize, admission: WriteAdmission) {
+        let wakeups = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
+            guard !state.closed else { return [] }
+            let admissionState = inputGate.resizeAdmissionState()
+            guard admissionState.deliveredSnapshot.validate(admission) == nil else { return [] }
+            state.slot = .direct(AdmittedResize(size: size, admission: admission))
+            return state.takeWakeups(ready: true)
+        }
+        for waiter in wakeups { waiter.resume() }
     }
 
     private func reevaluatePending() {
         writes.purge()
-        if inputGate.isInputClosed {
-            let resizeDrained = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
-                state.pending = nil
-                return state.takeDrainWaitersIfIdle()
-            }
-            for waiter in resizeDrained { waiter.resume() }
+        let wakeups = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
+            let ready = state.resolve(using: inputGate.resizeAdmissionState()) != nil
+            return state.takeWakeups(ready: ready)
         }
+        for waiter in wakeups { waiter.resume() }
     }
 
     func closeWithoutStart() {
@@ -139,27 +272,23 @@ final class TerminalSessionTransportWriter: Sendable {
 
     private func closeQueues() {
         writes.purge(close: true)
-
-        let resizeWake = resizeLock.withLock { state -> (CheckedContinuation<TerminalSize?, Never>?, [CheckedContinuation<Void, Never>]) in
+        let wakeups = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
             state.closed = true
-            state.pending = nil
-            let consumer = state.consumerWaiter
-            state.consumerWaiter = nil
-            let drained = state.takeDrainWaitersIfIdle()
-            return (consumer, drained)
+            state.slot = nil
+            return state.takeWakeups(ready: false)
         }
-        resizeWake.0?.resume(returning: nil)
-        for waiter in resizeWake.1 { waiter.resume() }
+        for waiter in wakeups { waiter.resume() }
     }
 
-    /// Waits until all queued & in-flight writes, resizes, and any protocol-error detach complete.
+    /// Waits until all queued & in-flight writes, admitted resizes, and any protocol-error detach complete.
     func drain() async {
         await writes.drain()
         if writes.closed { await writeTask.value }
 
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             let ready = resizeLock.withLock { state -> Bool in
-                if !state.inFlight && (state.pending == nil || state.closed) { return true }
+                let hasReady = state.resolve(using: inputGate.resizeAdmissionState()) != nil
+                if !state.inFlight && (state.closed || !hasReady) { return true }
                 state.drainWaiters.append(cont)
                 return false
             }
@@ -175,21 +304,28 @@ final class TerminalSessionTransportWriter: Sendable {
     }
 
     private static func nextResize(
-        lock: OSAllocatedUnfairLock<ResizeQueueState>
-    ) async -> TerminalSize? {
-        await withCheckedContinuation { (cont: CheckedContinuation<TerminalSize?, Never>) in
-            let outcome: (ready: Bool, size: TerminalSize?) = lock.withLock { state in
+        lock: OSAllocatedUnfairLock<ResizeQueueState>,
+        inputGate: TerminalSessionInputGate
+    ) async -> AdmittedResize? {
+        while true {
+            let (closed, request) = lock.withLock { state -> (Bool, AdmittedResize?) in
                 if state.closed { return (true, nil) }
-                if let size = state.pending {
-                    state.pending = nil
-                    state.inFlight = true
-                    return (true, size)
+                guard let ready = state.resolve(using: inputGate.resizeAdmissionState()) else {
+                    return (false, nil)
                 }
-                state.consumerWaiter = cont
-                return (false, nil)
+                state.slot = nil
+                state.inFlight = true
+                return (false, ready)
             }
-            if outcome.ready {
-                cont.resume(returning: outcome.size)
+            if closed || request != nil { return request }
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                let wakeNow = lock.withLock { state -> Bool in
+                    if state.closed { return true }
+                    if state.resolve(using: inputGate.resizeAdmissionState()) != nil { return true }
+                    state.consumerWaiter = cont
+                    return false
+                }
+                if wakeNow { cont.resume() }
             }
         }
     }

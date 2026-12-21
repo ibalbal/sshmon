@@ -751,35 +751,66 @@ public final class Buffer {
     
     public func changeHistorySize (_ newScrollback: Int?)
     {
-        self.scrollback = newScrollback
-        self.hasScrollback = newScrollback != nil
-        
+        _ = changeHistorySizeReturningTrimmedCount(newScrollback)
+    }
+
+    @discardableResult
+    func changeHistorySizeReturningTrimmedCount (_ newScrollback: Int?) -> Int
+    {
+        let normalized = newScrollback.map { max(0, $0) }
+        self.scrollback = normalized
+        self.hasScrollback = normalized != nil
+
         let newMaxLength = getCorrectBufferLength(rows)
         let oldMaxLength = lines.maxLength
-        
+        var trimmedCount = 0
+
         if newMaxLength != oldMaxLength {
             if newMaxLength > oldMaxLength {
                 // Increase buffer size - just update maxLength
                 lines.maxLength = newMaxLength
             } else {
-                // Decrease buffer size - need to trim and adjust
+                // Decrease buffer size - trim oldest rows while preserving reading anchor
                 let amountToTrim = lines.count - newMaxLength
                 if amountToTrim > 0 {
+                    trimmedCount = amountToTrim
+                    let wasAtBottom = (yDisp >= yBase)
+                    let oldYBase = yBase
                     if hasAnyImages {
                         retireImagesInRange(0..<amountToTrim)
+                    }
+                    if let stateOwner {
+                        var retiredLines: [BufferLine] = []
+                        retiredLines.reserveCapacity(amountToTrim)
+                        for idx in 0..<amountToTrim {
+                            if let line = lines.existingLine(at: idx) {
+                                retiredLines.append(line)
+                            }
+                        }
+                        if !retiredLines.isEmpty {
+                            stateOwner.retireForOffLockRelease(retiredLines)
+                        }
                     }
                     lines.trimStart(count: amountToTrim)
                     if hasScrollback || stateOwner != nil {
                         linesTop += amountToTrim
                     }
-                    yBase = max(yBase - amountToTrim, 0)
-                    yDisp = max(yDisp - amountToTrim, 0)
+                    yBase = max(oldYBase - amountToTrim, 0)
+                    if wasAtBottom {
+                        yDisp = yBase
+                    } else {
+                        yDisp = min(yBase, max(yDisp - amountToTrim, 0))
+                    }
+                    if amountToTrim > oldYBase {
+                        y = max(0, y - (amountToTrim - oldYBase))
+                    }
                     lastBufferStorage = (0, 0, 0, 0)
                     semanticTracker.invalidateCache()
                 }
                 lines.maxLength = newMaxLength
             }
         }
+        return trimmedCount
     }
     
     func translateBufferLineToString (lineIndex: Int, trimRight: Bool, startCol: Int = 0, endCol: Int = -1, skipNullCellsFollowingWide: Bool = false, characterProvider: ((CharData) -> Character)? = nil) -> String

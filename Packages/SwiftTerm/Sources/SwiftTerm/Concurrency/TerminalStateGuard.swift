@@ -352,21 +352,17 @@ public final class TerminalStateGuard: Sendable {
     }
 
     /// Restoration changes the baseline without emitting a screen switch.
+    /// Cold-restored colors are treated as theme defaults so the latest platform
+    /// configuration applies cleanly after restore publication.
     func didRestoreState() {
         requireLock()
         let terminal = owner.terminal
         owner.events.alternate = terminal.isCurrentBufferAlternate
         terminal.bumpBufferGeneration()
-        terminal.foregroundColorSource = (terminal.foregroundColor == Color.defaultForeground) ? .default : .explicit
-        terminal.backgroundColorSource = (terminal.backgroundColor == Color.defaultBackground) ? .default : .explicit
-        terminal.cursorColorSource = (terminal.cursorColor == nil) ? .default : .explicit
-        var restoredMask = TerminalAnsiOverrideMask.empty
-        let defaults = terminal.defaultAnsiColors
-        let active = terminal.ansiColors
-        for idx in 0..<min(256, min(defaults.count, active.count)) where active[idx] != defaults[idx] {
-            restoredMask.insert(UInt8(idx))
-        }
-        terminal.explicitAnsiColorMask = restoredMask
+        terminal.foregroundColorSource = .default
+        terminal.backgroundColorSource = .default
+        terminal.cursorColorSource = .default
+        terminal.explicitAnsiColorMask = .empty
         terminal.paletteDirty = true
         owner.paletteForceBump = true
         owner.images.didRestoreState(retired: &owner.retiredResources)

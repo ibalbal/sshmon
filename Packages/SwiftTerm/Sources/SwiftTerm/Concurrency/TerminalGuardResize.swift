@@ -1,21 +1,275 @@
 import Foundation
 
+/// Atomic engine configuration update executed between parse slices in strict order:
+/// cell metrics → grid resize (only when dimensions differ from actual terminal grid) →
+/// theme palette → cursor style → scrollback → image relayout & single render publication.
+public struct TerminalGuardConfigurationUpdate: Sendable, Equatable {
+    public let cols: Int
+    public let rows: Int
+    public let cellMetrics: TerminalCellMetrics?
+    public let palette: TerminalGuardThemePalette?
+    public let cursorStyle: CursorStyle?
+    public let scrollbackLines: Int?
+
+    public init(
+        cols: Int,
+        rows: Int,
+        cellMetrics: TerminalCellMetrics? = nil,
+        palette: TerminalGuardThemePalette? = nil,
+        cursorStyle: CursorStyle? = nil,
+        scrollbackLines: Int? = nil
+    ) {
+        self.cols = cols
+        self.rows = rows
+        self.cellMetrics = cellMetrics
+        self.palette = palette
+        self.cursorStyle = cursorStyle
+        self.scrollbackLines = scrollbackLines
+    }
+}
+
+public struct TerminalGuardConfigurationCommitResult: Sendable, Equatable {
+    public let gridChanged: Bool
+    public let appliedCols: Int
+    public let appliedRows: Int
+    public let anythingChanged: Bool
+}
+
 extension TerminalStateGuard {
+    private struct ResizeStageSnapshot {
+        let clampedCols: Int
+        let clampedRows: Int
+        let oldCols: Int
+        let oldYBase: Int
+        let initialYDisp: Int
+        let tabStopWidth: Int
+        let oldNormal: Buffer
+        let oldAlt: Buffer
+    }
+
+    private struct StagedResizeBuffers {
+        let stagedNormal: Buffer
+        let stagedAlt: Buffer
+        let oldAnchors: [(id: UInt64, offset: Int)]
+        let oldRowToNewRow: [Int]
+    }
+
+    private func captureResizeStageLocked(cols: Int, rows: Int, terminal: Terminal) -> ResizeStageSnapshot? {
+        let clampedCols = max(cols, terminal.MINIMUM_COLS)
+        let clampedRows = max(rows, terminal.MINIMUM_ROWS)
+        guard clampedCols != terminal.cols || clampedRows != terminal.rows else { return nil }
+        owner.readingContent = true
+        return ResizeStageSnapshot(
+            clampedCols: clampedCols, clampedRows: clampedRows, oldCols: terminal.cols,
+            oldYBase: terminal.normalBuffer.yBase, initialYDisp: terminal.normalBuffer.yDisp,
+            tabStopWidth: terminal.tabStopWidth, oldNormal: terminal.normalBuffer, oldAlt: terminal.altBuffer
+        )
+    }
+
+    private static func stageOffLockResize(_ snap: ResizeStageSnapshot) -> StagedResizeBuffers {
+        let oldCount = snap.oldNormal.lines.count
+        var oldAnchors: [(id: UInt64, offset: Int)] = []
+        oldAnchors.reserveCapacity(oldCount)
+        for idx in 0..<oldCount {
+            if let line = snap.oldNormal.lines.existingLine(at: idx) {
+                oldAnchors.append((line.logicalLineID, line.logicalCellOffset))
+            } else {
+                oldAnchors.append((0, 0))
+            }
+        }
+        let stagedNormal = Buffer(cloningForOffLockResize: snap.oldNormal, targetCols: snap.clampedCols, initialYDisp: snap.initialYDisp)
+        let dy = stagedNormal.savedY - stagedNormal.y
+        stagedNormal.resize(newCols: snap.clampedCols, newRows: snap.clampedRows)
+        stagedNormal.savedY = max(0, min(stagedNormal.y + dy, snap.clampedRows - 1))
+        stagedNormal.setupTabStops(index: snap.oldCols, tabStopWidth: snap.tabStopWidth)
+        let stagedAlt = Buffer(cloningForOffLockResize: snap.oldAlt, targetCols: snap.clampedCols, initialYDisp: 0)
+        stagedAlt.resize(newCols: snap.clampedCols, newRows: snap.clampedRows)
+        stagedAlt.setupTabStops(index: snap.oldCols, tabStopWidth: snap.tabStopWidth)
+        let map = buildOldRowToNewRowMap(oldAnchors: oldAnchors, stagedLines: stagedNormal.lines)
+        return StagedResizeBuffers(stagedNormal: stagedNormal, stagedAlt: stagedAlt, oldAnchors: oldAnchors, oldRowToNewRow: map)
+    }
+
+    private static func remappedYDisp(liveYDisp: Int, snap: ResizeStageSnapshot, staged: StagedResizeBuffers) -> Int {
+        if liveYDisp >= snap.oldYBase { return staged.stagedNormal.yBase }
+        if liveYDisp >= 0 && liveYDisp < staged.oldRowToNewRow.count {
+            return min(max(0, staged.oldRowToNewRow[liveYDisp]), staged.stagedNormal.yBase)
+        }
+        return staged.stagedNormal.yBase
+    }
+
+    /// Commits configuration fields in strict spec order under a single guard lock:
+    /// 1. cell metrics → 2. grid resize → 3. theme palette → 4. cursor style → 5. scrollback → 6. staged images.
+    private func commitOrderedConfigLocked(
+        _ update: TerminalGuardConfigurationUpdate, terminal: Terminal, metricsChanged: Bool,
+        gridStage: (snap: ResizeStageSnapshot, staged: StagedResizeBuffers)?,
+        stagedImages: [TerminalGuardImages.StagedRelayoutEntry], hasVirtual: Bool,
+        retiredBuffers: inout [Any]
+    ) -> Bool {
+        if metricsChanged, let nextMetrics = update.cellMetrics { owner.cellMetrics = nextMetrics }
+        var gridChanged = false
+        if let gridStage {
+            let remapped = Self.remappedYDisp(liveYDisp: terminal.normalBuffer.yDisp, snap: gridStage.snap, staged: gridStage.staged)
+            retiredBuffers = terminal.commitOffLockResize(
+                stagedNormal: gridStage.staged.stagedNormal, stagedAlt: gridStage.staged.stagedAlt,
+                newCols: gridStage.snap.clampedCols, newRows: gridStage.snap.clampedRows, remappedYDisp: remapped
+            )
+            gridChanged = true
+        }
+        let paletteChanged = update.palette.map { terminal.applyThemePalette($0) } ?? false
+        var cursorChanged = false
+        if let nextCursor = update.cursorStyle, terminal.options.cursorStyle != nextCursor {
+            terminal.setCursorStyle(nextCursor); cursorChanged = true
+        }
+        var scrollbackChanged = false
+        if let nextScrollback = update.scrollbackLines, terminal.normalBuffer.scrollback != nextScrollback {
+            terminal.changeScrollback(nextScrollback); scrollbackChanged = true
+        }
+        if metricsChanged {
+            let relaidOut = owner.images.commitStagedRelayouts(stagedImages, terminal: terminal) { [owner] in
+                owner.retiredResources.append($0)
+            }
+            if relaidOut || hasVirtual { owner.images.bumpPlacementRevision() }
+        }
+        return metricsChanged || gridChanged || paletteChanged || cursorChanged || scrollbackChanged
+    }
+
+    /// Applies an ordered engine configuration update against the actual terminal state.
+    /// All effective changes (metrics → grid → palette → cursor → scrollback → image layouts)
+    /// become visible to concurrent `copyFrame` readers in one atomic frame transaction.
+    @discardableResult
+    public func applyConfiguration(
+        _ update: TerminalGuardConfigurationUpdate
+    ) -> TerminalGuardConfigurationCommitResult {
+        applyConfiguration(update, relayoutSliceLimit: 16, onStageSlice: {})
+    }
+
+    @discardableResult
+    func applyConfiguration(
+        _ update: TerminalGuardConfigurationUpdate,
+        relayoutSliceLimit: Int,
+        onStageSlice: () -> Void
+    ) -> TerminalGuardConfigurationCommitResult {
+        var stageSnapshot: ResizeStageSnapshot?
+        var imageEntries: [TerminalGuardImages.IndexedRelayoutEntry] = []
+        var appliedCols = update.cols
+        var appliedRows = update.rows
+        var metricsChanged = false
+        var hasVirtual = false
+        var needsStagedCommit = false
+        var anythingChanged = false
+        var shouldNotify = false
+        var deferredCleanup: [Any] = []
+
+        withParserLock { terminal in
+            appliedCols = max(update.cols, terminal.MINIMUM_COLS)
+            appliedRows = max(update.rows, terminal.MINIMUM_ROWS)
+            if let nextMetrics = update.cellMetrics, owner.cellMetrics != nextMetrics {
+                metricsChanged = true
+            }
+            hasVirtual = !owner.images.virtualNormalByImageID.isEmpty
+                || !owner.images.virtualAltByImageID.isEmpty
+
+            if let snap = captureResizeStageLocked(cols: appliedCols, rows: appliedRows, terminal: terminal) {
+                stageSnapshot = snap
+                needsStagedCommit = true
+                return
+            }
+
+            if metricsChanged {
+                imageEntries = owner.images.collectIndexedRelayoutEntries(terminal: terminal)
+                if !imageEntries.isEmpty {
+                    owner.readingContent = true
+                    needsStagedCommit = true
+                    return
+                }
+            }
+
+            anythingChanged = commitOrderedConfigLocked(
+                update,
+                terminal: terminal,
+                metricsChanged: metricsChanged,
+                gridStage: nil,
+                stagedImages: [],
+                hasVirtual: hasVirtual,
+                retiredBuffers: &deferredCleanup
+            )
+            if anythingChanged {
+                let publication = finishParserTransactionLocked(terminal)
+                shouldNotify = publication.shouldNotify
+                deferredCleanup.append(contentsOf: publication.deferredCleanup)
+            }
+        }
+
+        if !needsStagedCommit {
+            withExtendedLifetime(deferredCleanup) {}
+            if shouldNotify { notifyContentInvalidated() }
+            return TerminalGuardConfigurationCommitResult(
+                gridChanged: false, appliedCols: appliedCols, appliedRows: appliedRows, anythingChanged: anythingChanged
+            )
+        }
+
+        // Off-lock staging phase: live engine remains untouched so concurrent `copyFrame`
+        // observes the consistent pre-configuration frame across all resize / image slices.
+        let stagedResize = stageSnapshot.map(Self.stageOffLockResize)
+        if let stagedResize, metricsChanged {
+            imageEntries = TerminalGuardImages.collectIndexedRelayoutEntries(
+                normalBuffer: stagedResize.stagedNormal,
+                altBuffer: stagedResize.stagedAlt
+            )
+        }
+        let stagedImages: [TerminalGuardImages.StagedRelayoutEntry]
+        if metricsChanged, let nextMetrics = update.cellMetrics, !imageEntries.isEmpty {
+            stagedImages = TerminalGuardImages.stageRelayoutSlices(
+                entries: imageEntries,
+                terminalCols: appliedCols,
+                terminalRows: appliedRows,
+                metrics: nextMetrics,
+                sliceLimit: relayoutSliceLimit,
+                onSliceCompleted: onStageSlice
+            )
+        } else {
+            stagedImages = []
+        }
+
+        var retiredBuffers: [Any] = []
+        withStagedResizeCommitLock(onLock: {}, onUnlock: {}) { terminal in
+            defer { owner.readingContent = false }
+            let gridStage: (snap: ResizeStageSnapshot, staged: StagedResizeBuffers)? =
+                if let snap = stageSnapshot, let stagedResize { (snap, stagedResize) } else { nil }
+            anythingChanged = commitOrderedConfigLocked(
+                update,
+                terminal: terminal,
+                metricsChanged: metricsChanged,
+                gridStage: gridStage,
+                stagedImages: stagedImages,
+                hasVirtual: hasVirtual,
+                retiredBuffers: &retiredBuffers
+            )
+            if anythingChanged {
+                let publication = finishParserTransactionLocked(terminal)
+                shouldNotify = publication.shouldNotify
+                deferredCleanup = publication.deferredCleanup
+            }
+        }
+        withExtendedLifetime(retiredBuffers) {}
+        withExtendedLifetime(deferredCleanup) {}
+        withExtendedLifetime(stagedResize) {}
+        if shouldNotify { notifyContentInvalidated() }
+        return TerminalGuardConfigurationCommitResult(
+            gridChanged: stageSnapshot != nil,
+            appliedCols: appliedCols,
+            appliedRows: appliedRows,
+            anythingChanged: anythingChanged
+        )
+    }
+
     /// Resizes the terminal by staging buffer reflow OFF-LOCK on the parser thread and committing
     /// via an O(1) atomic swap under a short guard lock (< 0.1 ms), retiring old buffers off-lock.
-    ///
-    /// Eliminates multi-millisecond lock holds and main-thread `scroll` starvation during 100k-line reflow.
     public func resize(cols: Int, rows: Int) {
         _ = resizeMeasured(cols: cols, rows: rows, onLock: {}, onUnlock: {})
     }
 
-    /// Benchmark/diagnostic hook invoking `onLock` / `onUnlock` around each lock-held segment.
-    func resize(
-        cols: Int,
-        rows: Int,
-        onLock: () -> Void,
-        onUnlock: () -> Void
-    ) {
+    func resize(cols: Int, rows: Int, onLock: () -> Void, onUnlock: () -> Void) {
         _ = resizeMeasured(cols: cols, rows: rows, onLock: onLock, onUnlock: onUnlock)
     }
 
@@ -36,107 +290,31 @@ extension TerminalStateGuard {
         var maxSingleHoldNs: UInt64 = 0
         var lockAcquisitions = 0
 
-        struct ResizeStageSnapshot {
-            let clampedCols: Int
-            let clampedRows: Int
-            let oldCols: Int
-            let oldYBase: Int
-            let initialYDisp: Int
-            let tabStopWidth: Int
-        }
-
-        // Phase 1: short lock to validate dimensions, snapshot scalars, and claim parser read-barrier.
         var stageSnapshot: ResizeStageSnapshot?
-        var capturedNormal: Buffer?
-        var capturedAlt: Buffer?
         let w1Start = DispatchTime.now().uptimeNanoseconds
         var l1Start = w1Start
         var l1End = w1Start
         withParserLock(
-            onLock: {
-                l1Start = DispatchTime.now().uptimeNanoseconds
-                onLock()
-            },
-            onUnlock: {
-                l1End = DispatchTime.now().uptimeNanoseconds
-                onUnlock()
-            }
+            onLock: { l1Start = DispatchTime.now().uptimeNanoseconds; onLock() },
+            onUnlock: { l1End = DispatchTime.now().uptimeNanoseconds; onUnlock() }
         ) { terminal in
-            let clampedCols = max(cols, terminal.MINIMUM_COLS)
-            let clampedRows = max(rows, terminal.MINIMUM_ROWS)
-            guard clampedCols != terminal.cols || clampedRows != terminal.rows else {
-                return
-            }
-            owner.readingContent = true
-            capturedNormal = terminal.normalBuffer
-            capturedAlt = terminal.altBuffer
-            stageSnapshot = ResizeStageSnapshot(
-                clampedCols: clampedCols,
-                clampedRows: clampedRows,
-                oldCols: terminal.cols,
-                oldYBase: terminal.normalBuffer.yBase,
-                initialYDisp: terminal.normalBuffer.yDisp,
-                tabStopWidth: terminal.tabStopWidth
-            )
+            stageSnapshot = captureResizeStageLocked(cols: cols, rows: rows, terminal: terminal)
         }
         let wait1 = l1Start >= w1Start ? l1Start - w1Start : 0
         let hold1 = l1End >= l1Start ? l1End - l1Start : 0
-        totalWaitNs &+= wait1
-        totalHoldNs &+= hold1
-        maxSingleHoldNs = max(maxSingleHoldNs, hold1)
-        lockAcquisitions += 1
+        totalWaitNs &+= wait1; totalHoldNs &+= hold1
+        maxSingleHoldNs = max(maxSingleHoldNs, hold1); lockAcquisitions += 1
 
-        guard let snap = stageSnapshot, let oldNormal = capturedNormal, let oldAlt = capturedAlt else {
-            let totalEnd = DispatchTime.now().uptimeNanoseconds
-            let totalElapsed = totalEnd >= totalStart ? totalEnd - totalStart : 0
+        guard let snap = stageSnapshot else {
+            let totalElapsed = max(0, DispatchTime.now().uptimeNanoseconds &- totalStart)
             let offLock = totalElapsed >= (totalWaitNs + totalHoldNs) ? totalElapsed - (totalWaitNs + totalHoldNs) : 0
             return TerminalLockTimingMeasurement(
-                totalWaitNs: totalWaitNs,
-                totalHoldNs: totalHoldNs,
-                maxSingleHoldNs: maxSingleHoldNs,
-                offLockNs: offLock,
-                lockAcquisitions: lockAcquisitions
+                totalWaitNs: totalWaitNs, totalHoldNs: totalHoldNs, maxSingleHoldNs: maxSingleHoldNs,
+                offLockNs: offLock, lockAcquisitions: lockAcquisitions
             )
         }
 
-        // Phase 2: completely OFF-LOCK deep clone & reflow on the parser thread.
-        // Live `oldNormal` / `oldAlt` remain completely immutable for concurrent
-        // `copyFrame` and `scroll` operations while reflow runs.
-        let oldCount = oldNormal.lines.count
-        var oldAnchors: [(id: UInt64, offset: Int)] = []
-        oldAnchors.reserveCapacity(oldCount)
-        for idx in 0..<oldCount {
-            if let line = oldNormal.lines.existingLine(at: idx) {
-                oldAnchors.append((line.logicalLineID, line.logicalCellOffset))
-            } else {
-                oldAnchors.append((0, 0))
-            }
-        }
-
-        let stagedNormal = Buffer(
-            cloningForOffLockResize: oldNormal,
-            targetCols: snap.clampedCols,
-            initialYDisp: snap.initialYDisp
-        )
-        let dy = stagedNormal.savedY - stagedNormal.y
-        stagedNormal.resize(newCols: snap.clampedCols, newRows: snap.clampedRows)
-        stagedNormal.savedY = max(0, min(stagedNormal.y + dy, snap.clampedRows - 1))
-        stagedNormal.setupTabStops(index: snap.oldCols, tabStopWidth: snap.tabStopWidth)
-
-        let stagedAlt = Buffer(
-            cloningForOffLockResize: oldAlt,
-            targetCols: snap.clampedCols,
-            initialYDisp: 0
-        )
-        stagedAlt.resize(newCols: snap.clampedCols, newRows: snap.clampedRows)
-        stagedAlt.setupTabStops(index: snap.oldCols, tabStopWidth: snap.tabStopWidth)
-
-        let oldRowToNewRow = Self.buildOldRowToNewRowMap(
-            oldAnchors: oldAnchors,
-            stagedLines: stagedNormal.lines
-        )
-
-        // Phase 3: short lock for O(1) atomic buffer swap & latest-yDisp remap.
+        let staged = Self.stageOffLockResize(snap)
         var shouldNotify = false
         var retiredBuffers: [Any] = []
         var deferredCleanup: [Any] = []
@@ -144,32 +322,14 @@ extension TerminalStateGuard {
         var l2Start = w2Start
         var l2End = w2Start
         withStagedResizeCommitLock(
-            onLock: {
-                l2Start = DispatchTime.now().uptimeNanoseconds
-                onLock()
-            },
-            onUnlock: {
-                l2End = DispatchTime.now().uptimeNanoseconds
-                onUnlock()
-            }
+            onLock: { l2Start = DispatchTime.now().uptimeNanoseconds; onLock() },
+            onUnlock: { l2End = DispatchTime.now().uptimeNanoseconds; onUnlock() }
         ) { terminal in
             defer { owner.readingContent = false }
-            let liveYDisp = terminal.normalBuffer.yDisp
-            let wasAtBottom = liveYDisp >= snap.oldYBase
-            let remappedYDisp: Int
-            if wasAtBottom {
-                remappedYDisp = stagedNormal.yBase
-            } else if liveYDisp >= 0 && liveYDisp < oldRowToNewRow.count {
-                remappedYDisp = min(max(0, oldRowToNewRow[liveYDisp]), stagedNormal.yBase)
-            } else {
-                remappedYDisp = stagedNormal.yBase
-            }
+            let remapped = Self.remappedYDisp(liveYDisp: terminal.normalBuffer.yDisp, snap: snap, staged: staged)
             retiredBuffers = terminal.commitOffLockResize(
-                stagedNormal: stagedNormal,
-                stagedAlt: stagedAlt,
-                newCols: snap.clampedCols,
-                newRows: snap.clampedRows,
-                remappedYDisp: remappedYDisp
+                stagedNormal: staged.stagedNormal, stagedAlt: staged.stagedAlt,
+                newCols: snap.clampedCols, newRows: snap.clampedRows, remappedYDisp: remapped
             )
             let publication = finishParserTransactionLocked(terminal)
             shouldNotify = publication.shouldNotify
@@ -177,29 +337,19 @@ extension TerminalStateGuard {
         }
         let wait2 = l2Start >= w2Start ? l2Start - w2Start : 0
         let hold2 = l2End >= l2Start ? l2End - l2Start : 0
-        totalWaitNs &+= wait2
-        totalHoldNs &+= hold2
-        maxSingleHoldNs = max(maxSingleHoldNs, hold2)
-        lockAcquisitions += 1
+        totalWaitNs &+= wait2; totalHoldNs &+= hold2
+        maxSingleHoldNs = max(maxSingleHoldNs, hold2); lockAcquisitions += 1
 
-        // Phase 4: release previous 100k-line buffers and emit invalidations strictly OFF-LOCK.
         withExtendedLifetime(retiredBuffers) {}
         withExtendedLifetime(deferredCleanup) {}
-        withExtendedLifetime(oldAnchors) {}
-        withExtendedLifetime(oldRowToNewRow) {}
-        if shouldNotify {
-            notifyContentInvalidated()
-        }
+        withExtendedLifetime(staged) {}
+        if shouldNotify { notifyContentInvalidated() }
 
-        let totalEnd = DispatchTime.now().uptimeNanoseconds
-        let totalElapsed = totalEnd >= totalStart ? totalEnd - totalStart : 0
+        let totalElapsed = max(0, DispatchTime.now().uptimeNanoseconds &- totalStart)
         let offLock = totalElapsed >= (totalWaitNs + totalHoldNs) ? totalElapsed - (totalWaitNs + totalHoldNs) : 0
         return TerminalLockTimingMeasurement(
-            totalWaitNs: totalWaitNs,
-            totalHoldNs: totalHoldNs,
-            maxSingleHoldNs: maxSingleHoldNs,
-            offLockNs: offLock,
-            lockAcquisitions: lockAcquisitions
+            totalWaitNs: totalWaitNs, totalHoldNs: totalHoldNs, maxSingleHoldNs: maxSingleHoldNs,
+            offLockNs: offLock, lockAcquisitions: lockAcquisitions
         )
     }
 

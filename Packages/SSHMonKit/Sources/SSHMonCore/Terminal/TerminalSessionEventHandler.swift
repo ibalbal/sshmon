@@ -84,7 +84,14 @@ extension TerminalSessionParserDriver {
                 }
             case .clipboardCopy(let data):
                 if canEmitLiveSideEffect(isLive: isLive) {
-                    platformCallbacks.clipboardCopy?(data)
+                    switch currentOSC52Policy {
+                    case .allow:
+                        platformCallbacks.clipboardCopy?(TerminalClipboardRequest(data: data, requiresConfirmation: false))
+                    case .confirmToast:
+                        platformCallbacks.clipboardCopy?(TerminalClipboardRequest(data: data, requiresConfirmation: true))
+                    case .block:
+                        break
+                    }
                 }
             case .notification(let title, let body):
                 if canEmitLiveSideEffect(isLive: isLive) {
@@ -98,7 +105,9 @@ extension TerminalSessionParserDriver {
                     if sizeChanged { checkpointController.markDirty(isEnded: isEnded) }
                     if canEmitLiveSideEffect(isLive: kind == .live) {
                         platformCallbacks.sizeChanged?(nextSize)
-                        writer.enqueueResize(nextSize)
+                        if let admission = inputGate.captureParsed(.resize) {
+                            writer.enqueueResize(nextSize, admission: admission)
+                        }
                     }
                 }
             case .progress(let report):
