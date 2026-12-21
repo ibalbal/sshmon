@@ -1,0 +1,2 @@
+# B2a 复审 2（续接你的审查会话）
+你上轮的新 P1（滚动镜像失同步）已按 Claude 裁定修复（卡 `docs/refactor/cards/P2-02b2-B2a-S-fix1b.md`，报告 worktree `docs/refactor/phase-2-evidence/p2-02b2-B2a-S.md`「fix1b」节）：`finalizeSearchOutcome` 每次完成都从 `stateGuard.scrollState` 同步 `state.scroll`（含 `.superseded`），删除 `TerminalSearchCommitOutcome.didScroll` 与 Core 死属性 `searchGeneration`，测试拆至 `TerminalSessionSearchNavigationTests+Concurrency.swift`。只回答：1) 该 P1 是否闭合；2) 是否引入新 P0/P1（例如被取代请求先发布滚动是否会和最新请求的发布顺序冲突、`scrollRevision` 推进是否误伤输入跟随）；3) 是否残留补丁式写法。APPROVE / REJECT。只读、不运行 git、只读改动片段、半页内、中文。

@@ -118,3 +118,17 @@
 ## P2-02b-1b-ii-F 遗留（2026-12-18，fix1 复审后 Claude 分级）
 - **P2 · 存档登录资格公开入口**：`TerminalCheckpointStore.signIn(account:)` 为 public，仅凭账号字符串签发当前登录代次；可信装配限制只在注释。同进程信任域、当前无生产调用方（AGENTS 纪律 3：同进程组件间不做能力票据）。App 接入存档（P2-05/06）时由登录装配唯一持有调用，届时复核。
 - **P2 · 事务中断残留工作目录**：R4.1（staging 已写、prepared 前）与 R4.7（已提交、部分清理备份）SIGKILL 后残留 `.airtty-work-*`，不进入已提交集合与容量账本，仅占磁盘。后续在启动恢复时按事务账本清理可证明无归属的工作目录。
+
+## 产品方向 · AirTTY 副驾：地基与插件协议（2026-12-18 登记，讨论稿）
+- 用户与 agy 讨论确定的产品灵魂：「副驾辅助用户提高效率」。副驾核心感知终端的输入与输出并给出建议（只建议、不执行），本地小模型 + 确定性规则，不调用外部模型；各项功能以 plugins 协议接入。方案草稿见 [design/copilot/PROPOSAL.md](design/copilot/PROPOSAL.md)（灵魂与插件协议）、[ARCHITECTURE.md](design/copilot/ARCHITECTURE.md)（运行架构）、[TRAINING.md](design/copilot/TRAINING.md)（模型训练方案）。
+- 涉及新契约（感知事件、建议结构、插件接口、EventBus 扩展）与副驾核心归属（Go 还是 Swift，与 PLAN 2.1 方向不同），需 Claude 审查并出接口卡；最早在第 3 阶段 EventBus 之后立卡，不占用当前重构范围。
+
+- **P2 · 测试脆弱**（2026-12-21，P2-02b-2 B1 门禁 `sshmon-wt/p2-02b2/.build/test-all/20261221-185244-12285`）：`TerminalSplitAndPasteSanitizationTests.testMetalRendererPreferenceTogglePersistenceAndCrossSessionSync` 偶发 `XCTAssertFalse` 失败——读写全局 `UserDefaults.standard` 并以 50 ms `RunLoop` 等待跨会话同步，同代码 mas 轨通过。该测试覆盖旧 Mac Metal 开关，按计划随 05C 删除旧渲染开关一并删除；05C 前若再现可先改为注入隔离 defaults。
+
+- **P2 · 接口**（2026-12-21，P2-06A 复审）：`TerminalSplitTree` 缺原生 `replaceLeaf(_:with:)`，06A 在 App 内用公开 API 重建满树（保拓扑与比例，但重新生成全部 split ID，App 承担树遍历）。由 Claude 出 SSHMonCore 接口补充（保留节点身份），05C/06C 前处理，届时删除 App 内重建实现。
+
+- **P2 · 存档契约**（2026-12-21，P2-02b-2 B2b 裁定）：终端存档只保存颜色值，不保存来源（主题默认 / OSC 显式覆盖）。B2b 起冷恢复后全部颜色视为主题默认，恢复前远端程序设置的 OSC 4/10/11/12 覆盖不跨冷恢复保留，直到程序重新发送。若需精确保留，另开存档契约卡（`CheckpointMetadata` 增加来源掩码）。
+
+- **P2 · 测试卫生**（2026-12-21，P2-06A+B 复审）：iOS 隔离外观 `UserDefaults` 域在 Demo / Preview / 部分 06A 测试中不清理，会累积 plist。由创建方管理清理（测试 `defer` 删除域），不重新引入控制器保活句柄。
+
+- **P2 · 性能**（2026-12-21，B2b 复审）：`TerminalGuardImageRelayout.swift:94–139,207–274` 图片重排原子提交在锁内仍有线性工作量（索引收集、逐图片提交、条带增删、重叠删除扫描行内图片），缺持锁耗时基准。P2-08 性能门补多图片配置提交的持锁时长基准。

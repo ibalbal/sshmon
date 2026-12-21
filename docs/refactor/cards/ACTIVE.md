@@ -2,7 +2,8 @@
 
 | 卡 | 执行方 | 占用范围 | 状态 |
 | --- | --- | --- | --- |
-| P2-02b-2 A 段（SwiftTerm 按键编码准备） | agy `/swarm`（独立 worktree `../sshmon-wt/p2-02b2`，分支 `refactor/p2-02b2`） | 见 [卡](../dispatch/P2-02b2-agy.md) 2.1：SwiftTerm Kitty 编码与新增按键文件、独立测试、`p2-02b2-a-*` 证据 | A 段执行中（2026-12-14）；B 段待 ii / P2-09 / Q1Q2 合入 |
-| P2-02b-1b-ii（存档与冷恢复） | agy `/swarm`（独立 worktree `../sshmon-wt/p2-02b1b-ii`，分支 `refactor/p2-02b1b-ii`） | 见 [卡](../dispatch/P2-02b1b-ii-agy.md)「允许修改」：`SSHMonCore/Terminal/**`（Core 与存档）、相关测试与基准调用点 | 执行中（2026-12-14） |
+| P2-02b-2 B1 / B2a | — | — | ✅ B1 合入 4b1dd2b；B2a 合入 12dfe5b，主线 direct 20261221-212715-40868 / mas 20261221-211041-36575 PASS |
+| P2-02b-2 B2b 引擎配置 | agy（单进程）；worktree `../sshmon-wt/p2-02b2` | 见 [卡](P2-02b2-B2b.md)「只能修改」 | 执行中（2026-12-21）；B2c 串行在后 |
+| P2-06A+B 合并返工 | agy（单进程）；worktree `../sshmon-wt/p2-06b`（已合 06A f3748c5 + 06B 2138f76 → e0e4839） | 见 [卡](../dispatch/P2-06AB-fix-agy.md)「只能修改」：iOS 终端相关文件 | 执行中（2026-12-21） |
 
 各卡完成情况见 [TASKS.md](../TASKS.md)。
