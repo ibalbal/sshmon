@@ -177,26 +177,6 @@ extension MetalTerminalRenderer {
 
     // MARK: - Recovery & Blink Timer
 
-    func markPendingRedraw() {
-        stateLock.lock()
-        pendingRedraw = true
-        stateLock.unlock()
-    }
-
-    func consumePendingRedraw() -> Bool {
-        stateLock.lock()
-        let result = pendingRedraw
-        pendingRedraw = false
-        stateLock.unlock()
-        return result
-    }
-
-    func setSurfaceNeedsRecovery(_ value: Bool) {
-        stateLock.lock()
-        surfaceNeedsRecovery = value
-        stateLock.unlock()
-    }
-
     func markSurfaceRecoveryNeeded(scheduleRetryIfVisible: Bool) {
         setSurfaceNeedsRecovery(true)
         guard scheduleRetryIfVisible,
