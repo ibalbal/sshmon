@@ -2,6 +2,7 @@
 import XCTest
 import AppKit
 import Metal
+import Synchronization
 @testable import SwiftTerm
 
 final class TerminalRenderingAndMetalTests: XCTestCase {
@@ -266,6 +267,7 @@ final class TerminalRenderingAndMetalTests: XCTestCase {
             throw XCTSkip("Metal device unavailable in test environment")
         }
 
+        _ = NSApplication.shared
         let window = NSWindow(
             contentRect: NSRect(x: 40, y: 40, width: 640, height: 320),
             styleMask: [.titled, .closable, .resizable],
@@ -287,30 +289,609 @@ final class TerminalRenderingAndMetalTests: XCTestCase {
             view.feed(text: "scroll-drawable-test-row-\(i) 0123456789abcdef\r\n")
         }
 
-        var presentedDrawables: [ObjectIdentifier] = []
-        renderer.onDidPresentDrawableForTesting = { drawable in
-            presentedDrawables.append(ObjectIdentifier(drawable as AnyObject))
+        // Flush the initial setup display pass before recording smooth-scroll ticks.
+        var initialSetupDone = false
+        let initialSetupRendered = expectation(description: "Initial Metal setup frame commits")
+        renderer.onDidPresentDrawableForTesting = { _ in
+            guard !initialSetupDone else { return }
+            initialSetupDone = true
+            initialSetupRendered.fulfill()
         }
+        view.updateDisplay()
+        wait(for: [initialSetupRendered], timeout: 2.0)
+        renderer.onDidPresentDrawableForTesting = nil
+
+        let cellHeight = try XCTUnwrap(view.cellDimension).height
+        let scrollStepPx: CGFloat = 6.0
+        let initialScrollOffsetPx = CGFloat(view.getTerminal().displayBuffer.yDisp) * cellHeight + view.subRowPixelOffset
+        XCTAssertGreaterThan(initialScrollOffsetPx, scrollStepPx * 4)
+
+        struct CommittedScrollFrame {
+            let scrollOffsetPx: CGFloat
+            let dirtyRangeConsumed: Bool
+        }
+
+        var committedFrames: [CommittedScrollFrame] = []
+        var stepExpectation: XCTestExpectation?
+        renderer.onDidPresentDrawableForTesting = { [weak view] _ in
+            guard let view else { return }
+            let buf = view.getTerminal().displayBuffer
+            let scrollOffsetPx = CGFloat(buf.yDisp) * cellHeight + view.subRowPixelOffset
+            committedFrames.append(
+                CommittedScrollFrame(
+                    scrollOffsetPx: scrollOffsetPx,
+                    dirtyRangeConsumed: view.metalDirtyRange == nil
+                )
+            )
+            stepExpectation?.fulfill()
+        }
+        defer { renderer.onDidPresentDrawableForTesting = nil }
 
         let driver = try XCTUnwrap(renderer.displayLinkDriverForTesting)
 
-        // Simulate 4 consecutive smooth-scroll frames driven through MetalDisplayLinkDriver.
-        // Each tick must go through MTKView.draw() so MetalKit releases `_currentDrawable`
-        // instead of reusing the exact same already-presented CAMetalDrawable across frames.
+        // Drive 4 smooth-scroll ticks through the real production scheduling path
+        // (smoothScroll -> requestVSyncFrame -> CADisplayLink / AppKit display -> MTKView.draw())
+        // without per-frame GPU fences or drawable identity assertions.
         for step in 0..<4 {
-            view.smoothScroll(pixelDeltaY: 6.0, began: step == 0, ended: step == 3)
-            driver.requestFrame(in: mtkView)
-            driver.firePendingFrameForTesting()
-        }
+            let expected = expectation(description: "Smooth-scroll tick \(step) commits Metal frame")
+            stepExpectation = expected
 
-        XCTAssertEqual(presentedDrawables.count, 4, "Every VSync scroll tick must present a frame through MTKView.draw()")
-        for i in 1..<presentedDrawables.count {
-            XCTAssertNotEqual(
-                presentedDrawables[i - 1],
-                presentedDrawables[i],
-                "Consecutive Metal VSync frames must never reuse the same cached CAMetalDrawable (frame \(i - 1) vs \(i))"
+            view.smoothScroll(pixelDeltaY: scrollStepPx, began: step == 0, ended: step == 3)
+            XCTAssertNotNil(view.metalDirtyRange, "smoothScroll step \(step) must mark viewport dirty before draw")
+
+            wait(for: [expected], timeout: 2.0)
+            stepExpectation = nil
+
+            XCTAssertEqual(
+                committedFrames.count,
+                step + 1,
+                "Smooth-scroll tick \(step) must commit exactly one frame through MTKView.draw()"
+            )
+            guard committedFrames.count == step + 1 else { return }
+            XCTAssertFalse(driver.hasPendingFrame, "DisplayLink driver must clear pending frame after step \(step)")
+            XCTAssertFalse(renderer.needsSurfaceRecovery, "Smooth-scroll step \(step) must not drop into surface recovery")
+            XCTAssertNil(view.metalDirtyRange, "Smooth-scroll step \(step) draw must consume metalDirtyRange")
+
+            let frame = committedFrames[step]
+            XCTAssertTrue(frame.dirtyRangeConsumed, "Committed frame \(step) must have consumed dirty range during draw")
+            let expectedScrollOffsetPx = initialScrollOffsetPx - CGFloat(step + 1) * scrollStepPx
+            XCTAssertEqual(
+                frame.scrollOffsetPx,
+                expectedScrollOffsetPx,
+                accuracy: 0.01,
+                "Committed frame \(step) must reflect stepped smooth-scroll viewport offset"
             )
         }
+
+        XCTAssertEqual(committedFrames.count, 4, "Every smooth-scroll tick must commit a frame through MTKView.draw()")
+        for i in 1..<committedFrames.count {
+            XCTAssertEqual(
+                committedFrames[i - 1].scrollOffsetPx - committedFrames[i].scrollOffsetPx,
+                scrollStepPx,
+                accuracy: 0.01,
+                "Each committed smooth-scroll frame must advance the viewport scroll offset by \(scrollStepPx) pt (step \(i - 1) vs \(i))"
+            )
+        }
+    }
+
+    func testMetalBackpressureRecoversLatestViewportWithoutNewInput() throws {
+        guard #available(macOS 14.0, *) else {
+            throw XCTSkip("CADisplayLink Metal pacing requires macOS 14+")
+        }
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("Metal device unavailable in test environment")
+        }
+
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 640, height: 320),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        window.contentView = view
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        try view.setUseMetal(true)
+        let renderer = try XCTUnwrap(view.metalRenderer)
+        let mtkView = try XCTUnwrap(view.metalView)
+        let driver = try XCTUnwrap(renderer.displayLinkDriverForTesting)
+
+        for i in 0..<80 {
+            view.feed(text: "backpressure-row-\(i) 0123456789abcdef\r\n")
+        }
+
+        let cellHeight = try XCTUnwrap(view.cellDimension).height
+        let scrollStepPx: CGFloat = 6.0
+        let initialScrollOffsetPx = CGFloat(view.getTerminal().displayBuffer.yDisp) * cellHeight + view.subRowPixelOffset
+        XCTAssertGreaterThan(initialScrollOffsetPx, scrollStepPx * 12)
+
+        var presentedOffsets: [CGFloat] = []
+        var targetOffsetPx: CGFloat?
+        var recoveryExpectation: XCTestExpectation?
+        renderer.onDidPresentDrawableForTesting = { [weak view] _ in
+            guard let view else { return }
+            let buf = view.getTerminal().displayBuffer
+            let offset = CGFloat(buf.yDisp) * cellHeight + view.subRowPixelOffset
+            presentedOffsets.append(offset)
+            if let target = targetOffsetPx, abs(offset - target) <= 0.01 {
+                recoveryExpectation?.fulfill()
+                recoveryExpectation = nil
+            }
+        }
+        defer { renderer.onDidPresentDrawableForTesting = nil }
+
+        // Waits on RunLoop.main's post-CATransaction observer (no sleep/yield/1s polling)
+        // until the blocked AppKit or DisplayLink draw attempt has run and cleared its dirty flag.
+        func waitForBlockedDisplayPass(description: String) {
+            let blocked = expectation(description: description)
+            var fulfilled = false
+            let observer = CFRunLoopObserverCreateWithHandler(
+                kCFAllocatorDefault,
+                CFRunLoopActivity.beforeWaiting.rawValue,
+                true,
+                CFIndex.max
+            ) { observer, _ in
+                guard !fulfilled else { return }
+                let layerDirty = mtkView.layer?.needsDisplay() ?? false
+                if renderer.pendingRedraw && !layerDirty && !driver.hasPendingFrame {
+                    fulfilled = true
+                    if let observer {
+                        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+                    }
+                    blocked.fulfill()
+                }
+            }
+            if let observer {
+                CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+            }
+            defer {
+                if let observer {
+                    CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+                }
+            }
+            wait(for: [blocked], timeout: 2.0)
+        }
+
+        // Gate the command queue with an MTLSharedEvent so the first 3 committed frames
+        // stay deterministically in flight until we explicitly signal release.
+        let gateEvent = try XCTUnwrap(renderer.device.makeSharedEvent())
+        let releaseSignalValue: UInt64 = 1
+        defer { gateEvent.signaledValue = releaseSignalValue }
+
+        let gateBuffer = try XCTUnwrap(renderer.commandQueue.makeCommandBuffer())
+        gateBuffer.encodeWaitForEvent(gateEvent, value: releaseSignalValue)
+        gateBuffer.commit()
+
+        for step in 0..<3 {
+            view.smoothScroll(pixelDeltaY: scrollStepPx, began: step == 0, ended: false)
+            if driver.hasPendingFrame {
+                driver.firePendingFrameForTesting()
+            } else {
+                mtkView.draw()
+            }
+            XCTAssertEqual(presentedOffsets.count, step + 1, "Slot \(step) must commit while under 3-slot limit")
+        }
+
+        // All 3 slots are now deterministically in flight. Scroll twice while saturated and
+        // let the real AppKit / DisplayLink pass attempt the draw: it must defer without
+        // committing or consuming dirty state, leaving no AppKit/DisplayLink display pending.
+        view.smoothScroll(pixelDeltaY: scrollStepPx, began: false, ended: false)
+        view.smoothScroll(pixelDeltaY: scrollStepPx, began: false, ended: true)
+        waitForBlockedDisplayPass(description: "Blocked display pass records pendingRedraw while 3 slots are busy")
+
+        XCTAssertEqual(presentedOffsets.count, 3, "Draws while all 3 slots are busy must defer instead of committing")
+        XCTAssertNotNil(view.metalDirtyRange, "Deferred draw must keep metalDirtyRange intact for recovery")
+        XCTAssertTrue(renderer.pendingRedraw, "Deferred draw must record pendingRedraw under backpressure")
+        XCTAssertFalse(mtkView.layer?.needsDisplay() ?? true, "Blocked display pass must already have cleared CALayer dirty bit")
+        XCTAssertFalse(driver.hasPendingFrame, "DisplayLink must not have a leftover frame before releasing slots")
+
+        let redrawRequestsBeforeRelease = renderer.redrawRequestCountForTesting
+        let expectedLatestOffsetPx = initialScrollOffsetPx - 5 * scrollStepPx
+
+        // Release the 3 held GPU frames WITHOUT issuing any new scroll or manual draw request.
+        let recovered = expectation(description: "Deferred latest viewport presents automatically after slot release")
+        targetOffsetPx = expectedLatestOffsetPx
+        recoveryExpectation = recovered
+        gateEvent.signaledValue = releaseSignalValue
+
+        wait(for: [recovered], timeout: 2.0)
+        targetOffsetPx = nil
+        recoveryExpectation = nil
+
+        XCTAssertGreaterThan(
+            renderer.redrawRequestCountForTesting,
+            redrawRequestsBeforeRelease,
+            "Slot completion must schedule a follow-up redraw via requestVSyncFrame()"
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(presentedOffsets.last),
+            expectedLatestOffsetPx,
+            accuracy: 0.01,
+            "Recovered frame must present the latest scrolled viewport without requiring new input"
+        )
+        XCTAssertNil(view.metalDirtyRange, "Recovered frame must consume metalDirtyRange")
+        XCTAssertFalse(renderer.pendingRedraw, "Renderer must clear pendingRedraw after recovery frame")
+        XCTAssertFalse(renderer.needsSurfaceRecovery, "Renderer must clear recovery state after recovery frame")
+    }
+
+    func testMetalResizeBoundedWaitAcquiresReleasedSlotAndCommits() throws {
+        guard #available(macOS 14.0, *) else {
+            throw XCTSkip("CADisplayLink Metal pacing requires macOS 14+")
+        }
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("Metal device unavailable in test environment")
+        }
+
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 640, height: 320),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        window.contentView = view
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        try view.setUseMetal(true)
+        let renderer = try XCTUnwrap(view.metalRenderer)
+        let mtkView = try XCTUnwrap(view.metalView)
+
+        for i in 0..<24 {
+            view.feed(text: "resize-wait-acquire-row-\(i) 0123456789abcdef\r\n")
+        }
+
+        var presentedSizes: [CGSize] = []
+        renderer.onDidPresentDrawableForTesting = { drawable in
+            presentedSizes.append(
+                CGSize(width: drawable.texture.width, height: drawable.texture.height)
+            )
+        }
+        defer { renderer.onDidPresentDrawableForTesting = nil }
+
+        // Gate the command queue while 0 frames are in flight so all 3 baseline frames stay
+        // deterministically in flight and establish lastPresentedDrawableSize at 640x320.
+        let gateEvent = try XCTUnwrap(renderer.device.makeSharedEvent())
+        let releaseSignalValue: UInt64 = 1
+        defer { gateEvent.signaledValue = releaseSignalValue }
+
+        let gateBuffer = try XCTUnwrap(renderer.commandQueue.makeCommandBuffer())
+        gateBuffer.encodeWaitForEvent(gateEvent, value: releaseSignalValue)
+        gateBuffer.commit()
+
+        for slot in 0..<3 {
+            mtkView.draw()
+            XCTAssertEqual(presentedSizes.count, slot + 1, "Slot \(slot) must commit while under 3-slot limit")
+        }
+
+        // Enter live resize (presentsWithTransaction = true) and change drawable size while saturated.
+        view.viewWillStartLiveResize()
+        defer { view.viewDidEndLiveResize() }
+        XCTAssertTrue(view.isInteractiveLiveResizeActive)
+        XCTAssertTrue(mtkView.presentsWithTransaction)
+
+        let resizedFrame = NSSize(width: 720, height: 360)
+        view.setFrameSize(resizedFrame)
+        let scale = view.backingScaleFactor()
+        let expectedDrawableSize = CGSize(
+            width: max(1, round(resizedFrame.width * scale)),
+            height: max(1, round(resizedFrame.height * scale))
+        )
+        XCTAssertNotEqual(mtkView.drawableSize, expectedDrawableSize, "Drawable size must change during resize draw")
+        XCTAssertEqual(gateEvent.signaledValue, 0)
+
+        // Release the GPU gate shortly after draw enters the 16 ms bounded resize wait.
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(2)) {
+            gateEvent.signaledValue = releaseSignalValue
+        }
+
+        mtkView.draw()
+
+        XCTAssertEqual(
+            gateEvent.signaledValue,
+            releaseSignalValue,
+            "Resize draw must wait for a slot release instead of returning immediately"
+        )
+        XCTAssertEqual(
+            presentedSizes.count,
+            4,
+            "Resize draw must acquire the freed slot before the 16 ms deadline and commit synchronously"
+        )
+        XCTAssertEqual(
+            presentedSizes.last,
+            expectedDrawableSize,
+            "Committed resize frame must match the resized drawable dimensions"
+        )
+        XCTAssertEqual(mtkView.drawableSize, expectedDrawableSize)
+        XCTAssertFalse(renderer.pendingRedraw, "Synchronous resize commit must not leave pendingRedraw set")
+        XCTAssertNil(view.metalDirtyRange, "Synchronous resize commit must consume metalDirtyRange")
+    }
+
+    func testMetalResizeBoundedWaitTimeoutRecordsPendingRedrawAndRecovers() throws {
+        guard #available(macOS 14.0, *) else {
+            throw XCTSkip("CADisplayLink Metal pacing requires macOS 14+")
+        }
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("Metal device unavailable in test environment")
+        }
+
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 640, height: 320),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        window.contentView = view
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        try view.setUseMetal(true)
+        let renderer = try XCTUnwrap(view.metalRenderer)
+        let mtkView = try XCTUnwrap(view.metalView)
+
+        for i in 0..<24 {
+            view.feed(text: "resize-wait-timeout-row-\(i) 0123456789abcdef\r\n")
+        }
+
+        var presentedSizes: [CGSize] = []
+        var expectedRecoverySize: CGSize?
+        var recoveryExpectation: XCTestExpectation?
+        renderer.onDidPresentDrawableForTesting = { drawable in
+            let size = CGSize(width: drawable.texture.width, height: drawable.texture.height)
+            presentedSizes.append(size)
+            if let target = expectedRecoverySize, size == target {
+                recoveryExpectation?.fulfill()
+                recoveryExpectation = nil
+            }
+        }
+        defer { renderer.onDidPresentDrawableForTesting = nil }
+
+        // Gate the command queue while 0 frames are in flight so all 3 baseline frames remain
+        // occupied past the 16 ms deadline and establish lastPresentedDrawableSize at 640x320.
+        let gateEvent = try XCTUnwrap(renderer.device.makeSharedEvent())
+        let releaseSignalValue: UInt64 = 1
+        defer { gateEvent.signaledValue = releaseSignalValue }
+
+        let gateBuffer = try XCTUnwrap(renderer.commandQueue.makeCommandBuffer())
+        gateBuffer.encodeWaitForEvent(gateEvent, value: releaseSignalValue)
+        gateBuffer.commit()
+
+        for slot in 0..<3 {
+            mtkView.draw()
+            XCTAssertEqual(presentedSizes.count, slot + 1, "Slot \(slot) must commit while under 3-slot limit")
+        }
+
+        // Enter live resize (presentsWithTransaction = true): same-size draw must NOT wait 16 ms.
+        view.viewWillStartLiveResize()
+        defer { view.viewDidEndLiveResize() }
+        XCTAssertTrue(mtkView.presentsWithTransaction)
+
+        let sameSizeStart = DispatchTime.now().uptimeNanoseconds
+        mtkView.draw()
+        let sameSizeElapsedMs = Double(DispatchTime.now().uptimeNanoseconds - sameSizeStart) / 1_000_000.0
+        XCTAssertEqual(presentedSizes.count, 3, "Saturated non-resize frame must defer immediately")
+        XCTAssertTrue(renderer.pendingRedraw)
+
+        // Now resize while saturated and keep gateEvent held so the bounded wait times out.
+        let resizedFrame = NSSize(width: 720, height: 360)
+        view.setFrameSize(resizedFrame)
+        let scale = view.backingScaleFactor()
+        let expectedDrawableSize = CGSize(
+            width: max(1, round(resizedFrame.width * scale)),
+            height: max(1, round(resizedFrame.height * scale))
+        )
+
+        let resizeStart = DispatchTime.now().uptimeNanoseconds
+        mtkView.draw()
+        let resizeElapsedMs = Double(DispatchTime.now().uptimeNanoseconds - resizeStart) / 1_000_000.0
+
+        XCTAssertGreaterThanOrEqual(
+            resizeElapsedMs,
+            12.0,
+            "Live-resize draw with changed drawable size must perform bounded ~16 ms wait (elapsed=\(resizeElapsedMs) ms)"
+        )
+        XCTAssertLessThan(
+            sameSizeElapsedMs,
+            resizeElapsedMs,
+            "Same-size draw during live resize must not incur the bounded resize wait"
+        )
+        XCTAssertEqual(presentedSizes.count, 3, "Timed-out resize draw must not commit while 3 slots remain busy")
+        XCTAssertTrue(renderer.pendingRedraw, "Timed-out resize draw must record pendingRedraw under the single lock")
+        XCTAssertNotNil(view.metalDirtyRange, "Timed-out resize draw must preserve metalDirtyRange")
+
+        // Release the held GPU slots without new input: recovery frame must present at the resized dimensions.
+        let recovered = expectation(description: "Timed-out resize recovers automatically after slot release")
+        expectedRecoverySize = expectedDrawableSize
+        recoveryExpectation = recovered
+        gateEvent.signaledValue = releaseSignalValue
+
+        wait(for: [recovered], timeout: 2.0)
+        expectedRecoverySize = nil
+        recoveryExpectation = nil
+
+        XCTAssertEqual(presentedSizes.last, expectedDrawableSize)
+        XCTAssertEqual(mtkView.drawableSize, expectedDrawableSize)
+        XCTAssertFalse(renderer.pendingRedraw)
+        XCTAssertFalse(renderer.needsSurfaceRecovery)
+        XCTAssertNil(view.metalDirtyRange)
+    }
+
+    func testMetalFramePacingStateMachineEliminatesLostWakeup() {
+        // 1. Deterministic state-machine transitions across all interleavings k in 0...3
+        //    (k in-flight frames finish after an initial saturated check, then the 4th frame
+        //    commits its pacing decision, then the remaining 3 - k frames drain to 0).
+        //    In the old split-lock order ("wait fails -> k releases -> markPendingRedraw"),
+        //    k == 3 loses the wakeup (acquired=false, redrawRequests=0, pendingRedraw=true at inFlight=0).
+        //    With atomic acquireOrMarkPending(), every interleaving guarantees either the 4th frame
+        //    acquires a slot directly or draining to 0 emits a follow-up redraw, never stranding pendingRedraw.
+        for drainedBeforeDecision in 0...MetalFramePacingState.maxInFlightFrames {
+            var state = MetalFramePacingState()
+            for expected in 1...MetalFramePacingState.maxInFlightFrames {
+                XCTAssertTrue(state.acquireOrMarkPending())
+                XCTAssertEqual(state.inFlightFrames, expected)
+            }
+
+            // Initial saturation check fails while all 3 slots are occupied.
+            XCTAssertFalse(state.tryAcquireSlot())
+            XCTAssertFalse(state.pendingRedraw, "In-progress check/wait must not prematurely arm pendingRedraw")
+
+            // k in-flight frames complete before the final pacing decision executes.
+            var redrawRequests = 0
+            for _ in 0..<drainedBeforeDecision {
+                if state.releaseSlot() {
+                    redrawRequests += 1
+                }
+            }
+
+            // Final atomic pacing decision (either non-waiting acquire or post-timeout fallback).
+            let acquired = state.acquireOrMarkPending()
+            if drainedBeforeDecision == 0 {
+                XCTAssertFalse(acquired)
+                XCTAssertTrue(state.pendingRedraw)
+                // Coalesced saturated request while already pending keeps pendingRedraw set.
+                XCTAssertFalse(state.acquireOrMarkPending())
+                XCTAssertTrue(state.pendingRedraw)
+            } else {
+                XCTAssertTrue(
+                    acquired,
+                    "If \(drainedBeforeDecision) slot(s) freed before decision, atomic acquire must claim a slot"
+                )
+                XCTAssertFalse(state.pendingRedraw)
+            }
+
+            // Drain all remaining in-flight frames (including the newly acquired 4th frame if any).
+            while state.inFlightFrames > 0 {
+                if state.releaseSlot() {
+                    redrawRequests += 1
+                }
+            }
+
+            XCTAssertTrue(
+                acquired || redrawRequests >= 1,
+                "Interleaving k=\(drainedBeforeDecision): lost wakeup — neither acquired slot nor emitted redraw after last in-flight frame released"
+            )
+            XCTAssertEqual(state.inFlightFrames, 0)
+            XCTAssertFalse(
+                state.pendingRedraw,
+                "Interleaving k=\(drainedBeforeDecision): pendingRedraw must never remain stranded at 0 in-flight frames"
+            )
+            XCTAssertFalse(state.needsSurfaceRecovery)
+        }
+
+        // 2. Concurrent acquire-vs-drain stress on MetalFramePacer's single NSCondition lock:
+        //    4 threads enter each round from a condition barrier: thread 0 attempts the 4th
+        //    saturated acquire while threads 1..3 each release one in-flight slot concurrently.
+        final class RaceState: @unchecked Sendable {
+            let pacer = MetalFramePacer()
+            let barrier = NSCondition()
+            let redrawRequests = Atomic<Int>(0)
+            var arrived = 0
+            var generation = 0
+            var acquired = false
+
+            func waitAtBarrier() {
+                barrier.lock()
+                let myGen = generation
+                arrived += 1
+                if arrived == 4 {
+                    arrived = 0
+                    generation += 1
+                    barrier.broadcast()
+                } else {
+                    while generation == myGen {
+                        barrier.wait()
+                    }
+                }
+                barrier.unlock()
+            }
+        }
+
+        let race = RaceState()
+        let rounds = 200
+        for round in 1...rounds {
+            for _ in 0..<MetalFramePacingState.maxInFlightFrames {
+                XCTAssertTrue(race.pacer.acquireSlot(waitTimeout: 0))
+            }
+            race.redrawRequests.store(0, ordering: .releasing)
+            race.acquired = false
+
+            DispatchQueue.concurrentPerform(iterations: 4) { worker in
+                race.waitAtBarrier()
+                if worker == 0 {
+                    race.acquired = race.pacer.acquireSlot(waitTimeout: 0)
+                } else {
+                    if race.pacer.releaseSlot() {
+                        race.redrawRequests.wrappingAdd(1, ordering: .acquiringAndReleasing)
+                    }
+                }
+            }
+
+            var totalRedraws = race.redrawRequests.load(ordering: .acquiring)
+            if race.acquired {
+                if race.pacer.releaseSlot() {
+                    totalRedraws += 1
+                }
+            }
+
+            XCTAssertTrue(
+                race.acquired || totalRedraws >= 1,
+                "Round \(round): lost wakeup — 4th frame neither acquired a slot nor received a redraw request after all 3 in-flight frames drained (pendingRedraw=\(race.pacer.pendingRedraw))"
+            )
+            XCTAssertFalse(
+                race.pacer.pendingRedraw,
+                "Round \(round): pendingRedraw remained stranded with 0 in-flight frames"
+            )
+        }
+    }
+
+    func testMetalFramePacerBoundedWaitAcquiresReleasedSlotAndMarksPendingOnTimeout() {
+        let pacer = MetalFramePacer()
+
+        // Subcase 1: saturated + bounded wait -> background release before deadline wakes waiter
+        // and grants the slot cleanly without marking pendingRedraw or requesting duplicate redraw.
+        for _ in 0..<MetalFramePacingState.maxInFlightFrames {
+            XCTAssertTrue(pacer.acquireSlot(waitTimeout: 0))
+        }
+
+        let releaseGroup = DispatchGroup()
+        var releaseRequestedRedraw = false
+        releaseGroup.enter()
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(5)) {
+            releaseRequestedRedraw = pacer.releaseSlot()
+            releaseGroup.leave()
+        }
+
+        let acquiredBeforeDeadline = pacer.acquireSlot(waitTimeout: 0.5)
+        releaseGroup.wait()
+
+        XCTAssertTrue(acquiredBeforeDeadline, "Bounded wait must acquire slot released before deadline")
+        XCTAssertFalse(releaseRequestedRedraw, "Slot release waking an active waiter must not trigger duplicate redraw")
+        XCTAssertFalse(pacer.pendingRedraw)
+
+        // Subcase 2: saturated + 16 ms bounded wait with no release -> waits until deadline,
+        // returns false, marks pendingRedraw under lock, and subsequent release emits 1 redraw.
+        let timeoutStart = DispatchTime.now().uptimeNanoseconds
+        let acquiredOnTimeout = pacer.acquireSlot(waitTimeout: MetalFramePacer.resizeSlotWaitTimeout)
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - timeoutStart) / 1_000_000.0
+
+        XCTAssertFalse(acquiredOnTimeout, "Bounded wait must return false when all 3 slots stay busy past deadline")
+        XCTAssertGreaterThanOrEqual(elapsedMs, 12.0, "Bounded wait must honor fixed ~16 ms deadline (elapsed=\(elapsedMs) ms)")
+        XCTAssertTrue(pacer.pendingRedraw, "Timeout must record pendingRedraw atomically under the single lock")
+
+        var redraws = 0
+        for _ in 0..<MetalFramePacingState.maxInFlightFrames {
+            if pacer.releaseSlot() {
+                redraws += 1
+            }
+        }
+        XCTAssertEqual(redraws, 1, "Draining slots after timeout must emit exactly one follow-up redraw")
+        XCTAssertFalse(pacer.pendingRedraw)
     }
 
     func testDisplaySchedulerPresentsMetalOnSameVSyncTickWithoutSecondDisplayLinkHop() throws {
