@@ -20,7 +20,7 @@ struct TerminalSessionDriverHooks: Sendable {
 }
 
 /// Ordered transport barrier & SwiftTerm parse event handling (exhaustive 14-case `AirTTYTerminalEvent`
-/// switch and 10-case `TerminalParseEvent` switch, zero `default`). Strictly executed on `parserQueue`.
+/// switch and 11-case `TerminalParseEvent` switch, zero `default`). Strictly executed on `parserQueue`.
 extension TerminalSessionParserDriver {
     private enum AttachTransition: Equatable {
         case firstNewAttach
@@ -101,6 +101,13 @@ extension TerminalSessionParserDriver {
                         writer.enqueueResize(nextSize)
                     }
                 }
+            case .progress(let report):
+                if origin != .restore {
+                    signals.append(.progress(
+                        state: Self.convertProgressState(report.state),
+                        percent: report.progress
+                    ))
+                }
             }
         }
 
@@ -118,6 +125,16 @@ extension TerminalSessionParserDriver {
         case .commandStart: return .commandStart
         case .commandExecuted: return .commandExecuted
         case .commandFinished(let code): return .commandFinished(exitCode: code)
+        }
+    }
+
+    private static func convertProgressState(_ state: Terminal.ProgressReportState) -> TerminalProgressState {
+        switch state {
+        case .remove: return .remove
+        case .set: return .set
+        case .error: return .error
+        case .indeterminate: return .indeterminate
+        case .pause: return .pause
         }
     }
 

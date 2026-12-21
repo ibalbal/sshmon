@@ -28,6 +28,7 @@ public enum TerminalParseEvent: Sendable, Equatable {
     case alternateScreen(Bool), synchronizedOutput(Bool), bell
     case send(Data), clipboardCopy(Data), notification(title: String, body: String)
     case sizeChanged(cols: Int, rows: Int)
+    case progress(Terminal.ProgressReport)
 }
 
 public struct TerminalParseBudget: Sendable {
@@ -102,6 +103,7 @@ public final class TerminalStateGuard: Sendable {
         var eraseRevision: UInt64 = 0
         var lastMutationTime: ContinuousClock.Instant?
         var changedRowCount: Int = 0
+        var latestSearchGeneration: UInt64 = 0
         var paletteForceBump = false
         var readingContent = false
         var retiredResources: [Any] = []
@@ -411,6 +413,23 @@ public final class TerminalStateGuard: Sendable {
     /// Current deterministic cell geometry metrics (returns `.default` prior to installation).
     public var cellMetrics: TerminalCellMetrics {
         withViewportLock { _ in owner.cellMetrics }
+    }
+
+    /// Atomically allocates the next monotonic search generation under the viewport lock.
+    /// Stored on `owner` (not inside `TerminalViewport`) so ED 3 / RIS resets never lose the watermark.
+    public func allocateSearchGeneration() -> UInt64 {
+        withViewportLock { _ in
+            owner.latestSearchGeneration &+= 1
+            if owner.latestSearchGeneration == 0 {
+                owner.latestSearchGeneration = 1
+            }
+            return owner.latestSearchGeneration
+        }
+    }
+
+    /// Reads the latest allocated search generation under the viewport lock.
+    public var latestSearchGeneration: UInt64 {
+        withViewportLock { _ in owner.latestSearchGeneration }
     }
 
     // MARK: - Internal Lock-Held Bridges (RenderSource / Viewport)

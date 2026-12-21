@@ -30,7 +30,6 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     let checkpointController: TerminalSessionCheckpointController
 
     private let queueKey = DispatchSpecificKey<Void>()
-    let searchGenLock = OSAllocatedUnfairLock(initialState: UInt64(0))
     private let resizeLock = OSAllocatedUnfairLock(initialState: ResizeState())
     private let hooksLock = OSAllocatedUnfairLock<TerminalSessionDriverHooks?>(initialState: nil)
     private let afterSliceHookLock = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)

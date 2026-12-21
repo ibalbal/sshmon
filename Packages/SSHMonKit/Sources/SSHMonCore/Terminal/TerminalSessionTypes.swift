@@ -51,14 +51,42 @@ public struct TerminalSearchQuery: Sendable, Equatable {
     }
 }
 
-/// Search result summary with hard hit ceiling (10,000) (§3.1).
-public struct TerminalSearchSummary: Sendable, Equatable {
-    public var matchCount: Int
-    public var truncated: Bool
+/// Search navigation direction (§13.3).
+public enum TerminalSearchDirection: Sendable, Equatable {
+    case previous
+    case next
+}
 
-    public init(matchCount: Int, truncated: Bool) {
+/// Terminal search / navigation result status (§13.3).
+public enum TerminalSearchStatus: Sendable, Equatable {
+    case ready
+    case noMatches
+    case cleared
+    case invalidRegex
+    case superseded
+    case stale
+}
+
+/// Search result summary with monotonic generation, current index, hard hit ceiling (10,000), and status (§13.3).
+public struct TerminalSearchSummary: Sendable, Equatable {
+    public let generation: UInt64
+    public let matchCount: Int
+    public let currentIndex: Int?
+    public let truncated: Bool
+    public let status: TerminalSearchStatus
+
+    public init(
+        generation: UInt64,
+        matchCount: Int,
+        currentIndex: Int?,
+        truncated: Bool,
+        status: TerminalSearchStatus
+    ) {
+        self.generation = generation
         self.matchCount = matchCount
+        self.currentIndex = currentIndex
         self.truncated = truncated
+        self.status = status
     }
 }
 

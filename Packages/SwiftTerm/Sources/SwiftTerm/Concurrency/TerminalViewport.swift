@@ -35,6 +35,7 @@ struct TerminalViewport {
         var highlights = TerminalHighlightIndex([], version: 0)
         var currentHighlight: TerminalHighlightRange?
         var origin = 0
+        var search: ManagedSearchState?
     }
 
     var normal = Overlay()
@@ -54,11 +55,19 @@ extension Terminal {
         )
     }
 
-    fileprivate var activeOverlay: TerminalViewport.Overlay {
+    var activeOverlay: TerminalViewport.Overlay {
         get { isCurrentBufferAlternate ? viewport.alternate : viewport.normal }
         set {
             if isCurrentBufferAlternate { viewport.alternate = newValue }
             else { viewport.normal = newValue }
+        }
+    }
+
+    var inactiveOverlay: TerminalViewport.Overlay {
+        get { isCurrentBufferAlternate ? viewport.normal : viewport.alternate }
+        set {
+            if isCurrentBufferAlternate { viewport.normal = newValue }
+            else { viewport.alternate = newValue }
         }
     }
 
@@ -70,13 +79,25 @@ extension Terminal {
     func viewportHighlights(intersecting rows: Range<Int>) -> [TerminalHighlightRange] {
         stateOwner?.requireLock()
         let overlay = activeOverlay
-        return overlay.highlights.matches(rows, trimmed: buffer.linesTop - overlay.origin)
+        guard let search = overlay.search else {
+            return overlay.highlights.matches(rows, trimmed: buffer.linesTop - overlay.origin)
+        }
+        guard let trimDelta = validatedManagedSearchTrimDeltaLocked(overlay, search: search) else {
+            return []
+        }
+        return overlay.highlights.matches(rows, trimmed: trimDelta)
     }
 
     func viewportCurrentHighlight(intersecting rows: Range<Int>) -> TerminalHighlightRange? {
         stateOwner?.requireLock()
-        guard !rows.isEmpty,
-              let translated = activeOverlay.currentHighlight?.offset(by: -buffer.linesTop) else {
+        guard !rows.isEmpty else { return nil }
+        let overlay = activeOverlay
+        if let search = overlay.search {
+            guard validatedManagedSearchTrimDeltaLocked(overlay, search: search) != nil else {
+                return nil
+            }
+        }
+        guard let translated = overlay.currentHighlight?.offset(by: -buffer.linesTop) else {
             return nil
         }
         guard translated.startRow < rows.upperBound && translated.endRow >= rows.lowerBound else {
@@ -86,7 +107,7 @@ extension Terminal {
     }
 }
 
-private extension TerminalSelectionRange {
+extension TerminalSelectionRange {
     /// Translate between buffer-local and stable history coordinates. A
     /// selection may survive partial eviction, but never follow a recycled row.
     func offset(by delta: Int) -> Self? {
@@ -107,6 +128,13 @@ struct TerminalHighlightIndex: Sendable {
     private let maxEnd: [Int]
 
     var isEmpty: Bool { sorted.isEmpty }
+    var count: Int { sorted.count }
+    var minStartRow: Int? { sorted.first?.startRow }
+    var maxEndRow: Int? { sorted.isEmpty ? nil : maxEnd[sorted.count / 2] }
+
+    subscript(index: Int) -> TerminalHighlightRange {
+        sorted[index]
+    }
 
     init(_ ranges: [TerminalHighlightRange], version: UInt64 = 0) {
         self.version = version
@@ -167,32 +195,7 @@ extension TerminalStateGuard {
         onUnlock: () -> Void
     ) -> TerminalScrollState {
         withViewportMutation(onLock: onLock, onUnlock: onUnlock) { terminal in
-            guard !terminal.isCurrentBufferAlternate else {
-                return (terminal.scrollState, false)
-            }
-            let buffer = terminal.buffer
-            let top = buffer.yDisp
-            let bottom = buffer.yBase
-            let wasUserScrolling = terminal.userScrolling
-            func move(_ count: Int, unit: Int) -> Int {
-                let product = count.multipliedReportingOverflow(by: unit)
-                if product.overflow { return count < 0 ? 0 : bottom }
-                return top + min(bottom - top, max(-top, product.partialValue))
-            }
-            let target: Int
-            switch request {
-            case .lines(let count): target = move(count, unit: 1)
-            case .pages(let count): target = move(count, unit: terminal.rows)
-            case .toLine(let line): target = min(bottom, max(0, line))
-            case .toBottom: target = bottom
-            }
-            let nextUserScrolling = target < bottom
-            let changed = (target != top) || (nextUserScrolling != wasUserScrolling)
-            if changed {
-                buffer.yDisp = target
-                terminal.userScrolling = nextUserScrolling
-            }
-            return (terminal.scrollState, changed)
+            applyScrollLocked(request, terminal: terminal)
         }
     }
 
@@ -431,49 +434,109 @@ extension TerminalStateGuard {
     ) {
         let resolved = resolveSearchHighlightIndex(ranges)
         var prepared = resolved.index
+        var retiredAnchors: [TerminalSearchRowAnchor] = []
         withViewportMutation { terminal in
-            let currentOrigin = terminal.buffer.linesTop
-            let existing = terminal.activeOverlay.highlights
-            let highlightsUnchanged: Bool
-            if resolved.reused && existing.version == prepared.version {
-                highlightsUnchanged = existing.isEmpty || terminal.activeOverlay.origin == currentOrigin
-            } else if existing.isEmpty && prepared.isEmpty {
-                highlightsUnchanged = true
-            } else {
-                highlightsUnchanged = false
+            if let existingSearch = terminal.activeOverlay.search {
+                retiredAnchors = existingSearch.rowAnchors
+                terminal.activeOverlay.search = nil
             }
-
-            let nextCurrent = current.flatMap { r -> TerminalHighlightRange? in
-                guard r.startRow >= 0, r.endRow >= r.startRow else { return nil }
-                return r.offset(by: currentOrigin)
-            }
-            let currentChanged = terminal.activeOverlay.currentHighlight != nextCurrent
-
-            if !highlightsUnchanged {
-                swap(&terminal.activeOverlay.highlights, &prepared)
-                terminal.activeOverlay.origin = currentOrigin
-            }
-            if currentChanged {
-                terminal.activeOverlay.currentHighlight = nextCurrent
-            }
-            return ((), !highlightsUnchanged || currentChanged)
+            let changed = applySearchHighlightsLocked(
+                prepared: &prepared,
+                reused: resolved.reused,
+                origin: terminal.buffer.linesTop,
+                current: current,
+                terminal: terminal,
+                forceHighlightChange: false
+            )
+            return ((), changed)
         }
-        // Any replaced index swapped into `prepared` deallocates here, outside the lock.
+        // Any replaced index or anchors deallocate here, outside the lock.
         withExtendedLifetime(prepared) {}
+        withExtendedLifetime(retiredAnchors) {}
     }
 
     /// Updates ONLY the active/current search match without rebuilding `TerminalHighlightIndex`.
     public func setCurrentSearchHighlight(_ current: TerminalHighlightRange?) {
         withViewportMutation { terminal in
-            let nextCurrent = current.flatMap { r -> TerminalHighlightRange? in
-                guard r.startRow >= 0, r.endRow >= r.startRow else { return nil }
-                return r.offset(by: terminal.buffer.linesTop)
-            }
-            let changed = terminal.activeOverlay.currentHighlight != nextCurrent
-            if changed {
-                terminal.activeOverlay.currentHighlight = nextCurrent
-            }
+            let changed = applyCurrentSearchHighlightLocked(current, terminal: terminal)
             return ((), changed)
         }
+    }
+
+    // MARK: - Shared In-Lock Viewport Primitives
+
+    func applyScrollLocked(
+        _ request: TerminalScrollRequest,
+        terminal: Terminal
+    ) -> (result: TerminalScrollState, changed: Bool) {
+        guard !terminal.isCurrentBufferAlternate else {
+            return (terminal.scrollState, false)
+        }
+        let buffer = terminal.buffer
+        let top = buffer.yDisp
+        let bottom = buffer.yBase
+        let wasUserScrolling = terminal.userScrolling
+        func move(_ count: Int, unit: Int) -> Int {
+            let product = count.multipliedReportingOverflow(by: unit)
+            if product.overflow { return count < 0 ? 0 : bottom }
+            return top + min(bottom - top, max(-top, product.partialValue))
+        }
+        let target: Int
+        switch request {
+        case .lines(let count): target = move(count, unit: 1)
+        case .pages(let count): target = move(count, unit: terminal.rows)
+        case .toLine(let line): target = min(bottom, max(0, line))
+        case .toBottom: target = bottom
+        }
+        let nextUserScrolling = target < bottom
+        let changed = (target != top) || (nextUserScrolling != wasUserScrolling)
+        if changed {
+            buffer.yDisp = target
+            terminal.userScrolling = nextUserScrolling
+        }
+        return (terminal.scrollState, changed)
+    }
+
+    func applySearchHighlightsLocked(
+        prepared: inout TerminalHighlightIndex,
+        reused: Bool,
+        origin: Int,
+        current: TerminalHighlightRange?,
+        terminal: Terminal,
+        forceHighlightChange: Bool
+    ) -> Bool {
+        let existing = terminal.activeOverlay.highlights
+        let highlightsUnchanged: Bool
+        if forceHighlightChange {
+            highlightsUnchanged = false
+        } else if reused && existing.version == prepared.version {
+            highlightsUnchanged = existing.isEmpty || terminal.activeOverlay.origin == origin
+        } else if existing.isEmpty && prepared.isEmpty {
+            highlightsUnchanged = true
+        } else {
+            highlightsUnchanged = false
+        }
+
+        if !highlightsUnchanged {
+            swap(&terminal.activeOverlay.highlights, &prepared)
+            terminal.activeOverlay.origin = origin
+        }
+        let currentChanged = applyCurrentSearchHighlightLocked(current, terminal: terminal)
+        return !highlightsUnchanged || currentChanged
+    }
+
+    func applyCurrentSearchHighlightLocked(
+        _ current: TerminalHighlightRange?,
+        terminal: Terminal
+    ) -> Bool {
+        let nextCurrent = current.flatMap { r -> TerminalHighlightRange? in
+            guard r.startRow >= 0, r.endRow >= r.startRow else { return nil }
+            return r.offset(by: terminal.buffer.linesTop)
+        }
+        let changed = terminal.activeOverlay.currentHighlight != nextCurrent
+        if changed {
+            terminal.activeOverlay.currentHighlight = nextCurrent
+        }
+        return changed
     }
 }

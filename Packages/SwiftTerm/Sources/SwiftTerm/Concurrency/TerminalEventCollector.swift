@@ -34,6 +34,10 @@ final class TerminalEventCollector: TerminalDelegate {
         pending.append(.semanticMark(mark))
     }
 
+    func progressReport(source: Terminal, report: Terminal.ProgressReport) {
+        pending.append(.progress(report))
+    }
+
     func bufferActivated(source: Terminal) {
         guard alternate != source.isCurrentBufferAlternate else { return }
         alternate = source.isCurrentBufferAlternate

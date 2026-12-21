@@ -1,10 +1,9 @@
 import Foundation
 import SwiftTerm
 
-/// Pure `readContent`-based text extraction, word/line selection, buffer search, and paste encoding.
+/// Pure `readContent`-based text extraction, word/line selection, and paste encoding.
+/// Buffer search, navigation, and positioning live in `TerminalSessionSearch.swift`.
 enum TerminalSessionTextAndSearch {
-    static let defaultMaxSearchMatches = 10_000
-
     private struct CellSpan {
         let startCol: Int
         let endCol: Int
@@ -202,122 +201,6 @@ enum TerminalSessionTextAndSearch {
         return nil
     }
 
-    // MARK: - Search
-
-    static func performSearch(
-        terminal: Terminal,
-        query: TerminalSearchQuery,
-        maxMatches: Int = defaultMaxSearchMatches
-    ) -> (matches: [TerminalHighlightRange], truncated: Bool) {
-        guard !query.text.isEmpty, maxMatches > 0 else {
-            return ([], false)
-        }
-
-        let compiledRegex: NSRegularExpression?
-        if query.isRegex {
-            let options: NSRegularExpression.Options = query.caseSensitive ? [] : [.caseInsensitive]
-            do {
-                compiledRegex = try NSRegularExpression(pattern: query.text, options: options)
-            } catch {
-                return ([], false)
-            }
-        } else {
-            compiledRegex = nil
-        }
-
-        let totalRows = lineCount(in: terminal)
-        let compareOptions: NSString.CompareOptions = query.caseSensitive ? [] : [.caseInsensitive]
-        var matches: [TerminalHighlightRange] = []
-        var utf16StartCol: [Int] = []
-        var utf16EndCol: [Int] = []
-
-        for localRow in 0..<totalRows {
-            guard let line = bufferLine(in: terminal, localRow: localRow) else { continue }
-            let trimmedLen = min(line.count, line.getTrimmedLength())
-            guard trimmedLen > 0 else { continue }
-
-            utf16StartCol.removeAll(keepingCapacity: true)
-            utf16EndCol.removeAll(keepingCapacity: true)
-            var rowString = ""
-            rowString.reserveCapacity(trimmedLen)
-
-            var col = 0
-            while col < trimmedLen {
-                let cell = line[col]
-                let ch = TerminalSessionScreenReader.cellCharacter(cell, in: terminal)
-                let width = (cell.width == 2 && col + 1 < line.count) ? 2 : 1
-                let colEnd = min(line.count, col + width)
-                rowString.append(ch)
-                for _ in 0..<ch.utf16.count {
-                    utf16StartCol.append(col)
-                    utf16EndCol.append(colEnd)
-                }
-                col += width
-            }
-
-            let utf16Len = utf16StartCol.count
-            guard utf16Len > 0 else { continue }
-
-            if let regex = compiledRegex {
-                var hitLimit = false
-                regex.enumerateMatches(
-                    in: rowString,
-                    options: [],
-                    range: NSRange(location: 0, length: utf16Len)
-                ) { result, _, stop in
-                    guard let match = result, match.range.length > 0 else { return }
-                    let lo = match.range.location
-                    let hi = lo + match.range.length - 1
-                    guard lo >= 0, hi < utf16Len else { return }
-                    if matches.count >= maxMatches {
-                        hitLimit = true
-                        stop.pointee = true
-                        return
-                    }
-                    matches.append(
-                        TerminalHighlightRange(
-                            startRow: localRow,
-                            startCol: utf16StartCol[lo],
-                            endRow: localRow,
-                            endCol: utf16EndCol[hi]
-                        )
-                    )
-                }
-                if hitLimit {
-                    return (matches, true)
-                }
-            } else {
-                let nsRow = rowString as NSString
-                var cursor = 0
-                while cursor < utf16Len {
-                    let found = nsRow.range(
-                        of: query.text,
-                        options: compareOptions,
-                        range: NSRange(location: cursor, length: utf16Len - cursor)
-                    )
-                    guard found.location != NSNotFound, found.length > 0 else { break }
-                    let lo = found.location
-                    let hi = lo + found.length - 1
-                    guard lo >= 0, hi < utf16Len else { break }
-                    if matches.count >= maxMatches {
-                        return (matches, true)
-                    }
-                    matches.append(
-                        TerminalHighlightRange(
-                            startRow: localRow,
-                            startCol: utf16StartCol[lo],
-                            endRow: localRow,
-                            endCol: utf16EndCol[hi]
-                        )
-                    )
-                    cursor = found.location + found.length
-                }
-            }
-        }
-
-        return (matches, false)
-    }
-
     // MARK: - Input Classification & Paste Encoding
 
     static func classifyUserInput(_ data: Data) -> TerminalInputKind {
@@ -399,29 +282,6 @@ extension TerminalSessionParserDriver {
             parserQueue.async { [stateGuard] in
                 let text = stateGuard.readContent { $0.logicalText(in: range) }
                 cont.resume(returning: text)
-            }
-        }
-    }
-
-    func recordSearchGeneration(_ generation: UInt64) { searchGenLock.withLock { $0 = generation } }
-
-    func search(_ query: TerminalSearchQuery?, generation: UInt64) async -> TerminalSearchSummary {
-        await withCheckedContinuation { cont in
-            parserQueue.async { [stateGuard, searchGenLock, scope = checkpointController.scope] in
-                guard searchGenLock.withLock({ $0 == generation }) else {
-                    cont.resume(returning: TerminalSearchSummary(matchCount: 0, truncated: false))
-                    return
-                }
-                guard let query, !query.text.isEmpty else {
-                    if searchGenLock.withLock({ $0 == generation }) { stateGuard.setSearchHighlights([], current: nil) }
-                    cont.resume(returning: TerminalSearchSummary(matchCount: 0, truncated: false))
-                    return
-                }
-                let result = stateGuard.readContent { TerminalSessionTextAndSearch.performSearch(terminal: $0, query: query) }
-                if scope.isLive && searchGenLock.withLock({ $0 == generation }) {
-                    stateGuard.setSearchHighlights(result.matches, current: result.matches.first)
-                }
-                cont.resume(returning: TerminalSearchSummary(matchCount: result.matches.count, truncated: result.truncated))
             }
         }
     }

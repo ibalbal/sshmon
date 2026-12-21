@@ -117,7 +117,6 @@ public final class TerminalSessionCore: Identifiable {
     var endedWaiters: [CheckedContinuation<Void, Never>] = []
 
     private var selectionGeneration: UInt64 = 0
-    var searchGeneration: UInt64 = 0
 
     // Per-notice generation tracking prevents stale parser snapshots from resurrecting cleared notices.
     private var appliedInputNoticeGen: UInt64 = 0

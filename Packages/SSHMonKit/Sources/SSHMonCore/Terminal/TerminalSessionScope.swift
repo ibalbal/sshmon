@@ -138,15 +138,6 @@ extension TerminalSessionCore {
         return !isRestoring
     }
 
-    public func search(_ query: TerminalSearchQuery?) async -> TerminalSearchSummary {
-        guard canRead else { return .init(matchCount: 0, truncated: false) }
-        searchGeneration &+= 1
-        let generation = searchGeneration
-        driver.recordSearchGeneration(generation)
-        let value = await driver.search(query, generation: generation)
-        return canRead ? value : .init(matchCount: 0, truncated: false)
-    }
-
     public func screenText(range: TerminalTextRange) async -> String {
         guard canRead else { return "" }
         let value = await driver.screenText(range: range)
