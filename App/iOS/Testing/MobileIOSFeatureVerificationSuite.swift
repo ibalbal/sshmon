@@ -353,7 +353,7 @@ public enum MobileIOSFeatureVerificationSuite {
             }
             let target = AirTTYConnectionTarget(serverID: native.id.uuidString, peerNodeID: node.id, peerService: .peer)
             let terminal = MobileTerminalSessionController.makePreviewSession(title: node.name, target: target)
-            model.terminalStore.sessions = [terminal]
+            model.terminalStore.registerSession(terminal)
             guard model.routeSource(for: peer).summary(languageCode: "zh") == "等待路由" else {
                 throw TestFailure("An active terminal must not fall back to Q52")
             }

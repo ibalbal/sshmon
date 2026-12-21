@@ -1,0 +1,27 @@
+# P2-06A fix1 Deletion, Standards & Hooks Audit (2026-12-21)
+
+Note: `rg` is not installed in PATH or /opt/homebrew/bin on this machine; exact equivalent `grep -rnE` audits were executed across `App/iOS`.
+
+1. Deleted symbols scan:
+   Command: grep -rnE 'SplitPaneFocus|secondarySessionID|focusedSplitPane|\bsplitFraction\b|stripFocusedSession|\bprimarySession\b|\bsecondarySession\b|isMutatingSessions|performSessionMutation|reconcileSplitTreeWithSessions|isDispatchingBroadcast|syncBroadcastAvailability|\bparentSplit\b|\bregisterAndSelect\b|\bTerminalSplitTreeLayout\b|\bfocusPane\b|selectSessionFromWorkspace|closeSessionFromWorkspace' App/iOS
+   Result: 0 hits (exit code 1 -> DELETED_SYMBOLS_ZERO_HITS)
+
+2. Direct `.sessions` mutation scan:
+   Command: grep -rnE '\.sessions\s*(=|\+=|\.append|\.insert|\.remove)' App/iOS
+   Result: 0 hits (exit code 1 -> DIRECT_SESSIONS_ZERO_HITS)
+
+3. Screenshot exemption & didSet scan on 06A core files:
+   Command: grep -rnE 'isRouteSnapshot|didSet' App/iOS/Stores/TerminalStore.swift App/iOS/Terminal/TerminalSplitWorkspaceView.swift App/iOS/Terminal/MobileFullScreenTerminalView.swift
+   Result: 0 hits (exit code 1 -> EXEMPTIONS_DIDSET_ZERO_HITS)
+
+4. Unwired hooks gate:
+   Command: bash scripts/check-unwired-hooks.sh
+   Result: PASS: All non-allowlisted optional hooks are wired (142 scanned, 126 wired, 16 allowlisted across 692 files).
+
+5. Apple standards gate:
+   Command: bash scripts/check-apple-standards.sh
+   Result: PASS: All Apple development standard checks passed (with 17 advisory warning(s))!
+   Largest App Swift file: 495 (App/iOS/Testing/MobileIOSFeatureVerificationSuite+TerminalSplitTests.swift)
+   TerminalStore.swift: 486 lines
+   TerminalSplitWorkspaceView.swift: 325 lines (<= 350 target)
+   MobileFullScreenTerminalView.swift: 215 lines (<= 350 target)

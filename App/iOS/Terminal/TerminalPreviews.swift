@@ -33,8 +33,7 @@ private enum TerminalPreviewFixtures {
         if hasSessions {
             let s1 = MobileTerminalSessionController.makePreviewSession(title: "prod-01", phase: .connected, cols: 120, rows: 40, sampleOutput: sampleANSI)
             let s2 = MobileTerminalSessionController.makePreviewSession(title: "mysql-01", phase: .connecting, cols: 80, rows: 24)
-            m.terminalStore.sessions = [s1, s2]
-            m.terminalStore.selectedSessionID = s1.id
+            m.terminalStore.registerSessions([s1, s2], selecting: s1.id)
         }
         return m
     }
@@ -66,8 +65,7 @@ private enum TerminalPreviewFixtures {
                 )
             )
         }
-        store.sessions = list
-        store.selectedSessionID = list.first?.id
+        store.registerSessions(list, selecting: list.first?.id, presentWorkspace: true)
         return store
     }
 }

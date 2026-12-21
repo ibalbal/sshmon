@@ -243,6 +243,10 @@ public final class MobileLifecycleCoordinator {
 
     // MARK: - AI CLI Notifications & ActivityKit Live Activity
 
+    public func shouldSuppressNotification(for sessionID: UUID) -> Bool {
+        isSceneActive && (terminalStore?.isSessionVisibleInWorkspace(sessionID) == true)
+    }
+
     public func notifySessionEventIfNeeded(
         session: MobileTerminalSessionController,
         title: String,
@@ -251,10 +255,7 @@ public final class MobileLifecycleCoordinator {
     ) {
         syncLiveActivity()
 
-        let isFocusedVisible = isSceneActive
-            && (terminalStore?.isPresentingWorkspace == true)
-            && (terminalStore?.selectedSessionID == session.id || terminalStore?.secondarySessionID == session.id)
-        guard !isFocusedVisible else { return }
+        guard !shouldSuppressNotification(for: session.id) else { return }
 
         let content = UNMutableNotificationContent()
         content.title = title

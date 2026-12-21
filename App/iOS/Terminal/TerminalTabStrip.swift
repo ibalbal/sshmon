@@ -58,10 +58,10 @@ struct TerminalTopStrip: View {
                                     UIPasteboard.general.string = sess.subtitle
                                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                                 },
-                                onOpenInRightSplit: isRegularWidth ? {
-                                    terminalStore.secondarySessionID = sess.id
-                                    terminalStore.splitMode = .sideBySideTerminals
-                                    terminalStore.focusedSplitPane = .secondary
+                                onOpenInRightSplit: isRegularWidth
+                                    && sess.id != activeSession.id
+                                    && terminalStore.canOpenInRightSplit(sess.id) ? {
+                                    _ = terminalStore.openSessionInRightSplit(sess.id)
                                 } : nil,
                                 onClose: { onCloseSession(sess.id) }
                             )
@@ -111,27 +111,23 @@ struct TerminalTopStrip: View {
             .buttonStyle(PressableButtonStyle())
             .accessibilityLabel("SFTP 文件浏览与传输")
 
-            // iPad Regular-Width 2-Up Split Switcher
+            // iPad Regular-Width Split Switcher
             if isRegularWidth {
                 Menu {
                     ForEach(TerminalStore.SplitWorkspaceMode.allCases, id: \.self) { mode in
                         Button {
-                            if mode == .sideBySideTerminals && sessions.count < 2 {
-                                terminalStore.duplicateSessionIntoSplit(activeSession)
-                            } else {
-                                terminalStore.splitMode = mode
-                            }
+                            terminalStore.setWorkspaceMode(mode)
                         } label: {
                             Label(mode.title, systemImage: terminalStore.splitMode == mode ? "checkmark" : mode.iconName)
                         }
                     }
-                    if terminalStore.splitMode == .sideBySideTerminals {
+                    if terminalStore.canBroadcastInput {
                         Divider()
                         Button {
-                            terminalStore.isBroadcastInputEnabled.toggle()
+                            terminalStore.toggleBroadcastInput()
                         } label: {
                             Label(
-                                terminalStore.isBroadcastInputEnabled ? "关闭广播输入" : "开启双屏广播输入",
+                                terminalStore.isBroadcastInputEnabled ? "关闭广播输入" : "开启分屏广播输入",
                                 systemImage: "dot.radiowaves.left.and.right"
                             )
                         }
