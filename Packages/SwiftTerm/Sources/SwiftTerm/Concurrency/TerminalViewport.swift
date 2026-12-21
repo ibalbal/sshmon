@@ -76,6 +76,19 @@ extension Terminal {
         return activeOverlay.selection?.offset(by: -buffer.linesTop)
     }
 
+    /// Unified in-lock invalidation after normal-buffer history trimming (e.g. dynamic scrollback shrink).
+    /// Preserves surviving selections and search hits without rebuilding highlight indices.
+    func invalidateNormalOverlaysAfterHistoryTrimLocked() {
+        stateOwner?.requireLock()
+        let linesTop = normalBuffer.linesTop
+        let validUpper = linesTop + normalBuffer.lines.count
+        if let selection = viewport.normal.selection,
+           selection.startRow < linesTop || selection.endRow >= validUpper {
+            viewport.normal.selection = nil
+        }
+        invalidateNormalSearchAfterHistoryTrimLocked()
+    }
+
     func viewportHighlights(intersecting rows: Range<Int>) -> [TerminalHighlightRange] {
         stateOwner?.requireLock()
         let overlay = activeOverlay

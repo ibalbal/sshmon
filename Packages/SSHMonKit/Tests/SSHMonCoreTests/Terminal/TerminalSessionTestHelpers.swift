@@ -12,11 +12,11 @@ struct RecordedNotification: Sendable, Equatable {
 
 final class RecordedPlatformCallbacks: Sendable {
     private struct Storage: Sendable {
-        var clipboardCopies: [Data] = []
+        var clipboardRequests: [TerminalClipboardRequest] = []
         var notifications: [RecordedNotification] = []
         var sizeChanges: [TerminalSize] = []
         var reconnectFailures: [AirTTYConnError] = []
-        var onClipboard: (@Sendable (Data) -> Void)?
+        var onClipboard: (@Sendable (TerminalClipboardRequest) -> Void)?
         var onNotification: (@Sendable (RecordedNotification) -> Void)?
         var onSizeChanged: (@Sendable (TerminalSize) -> Void)?
         var onReconnectFailed: (@Sendable (AirTTYConnError) -> Void)?
@@ -24,7 +24,7 @@ final class RecordedPlatformCallbacks: Sendable {
     private let storage = OSAllocatedUnfairLock(initialState: Storage())
 
     init(
-        onClipboard: (@Sendable (Data) -> Void)? = nil,
+        onClipboard: (@Sendable (TerminalClipboardRequest) -> Void)? = nil,
         onNotification: (@Sendable (RecordedNotification) -> Void)? = nil,
         onSizeChanged: (@Sendable (TerminalSize) -> Void)? = nil,
         onReconnectFailed: (@Sendable (AirTTYConnError) -> Void)? = nil
@@ -37,8 +37,8 @@ final class RecordedPlatformCallbacks: Sendable {
 
     var callbacks: TerminalSessionPlatformCallbacks {
         TerminalSessionPlatformCallbacks(
-            clipboardCopy: { [weak self] data in
-                self?.storage.withLock { $0.clipboardCopies.append(data); return $0.onClipboard }?(data)
+            clipboardCopy: { [weak self] request in
+                self?.storage.withLock { $0.clipboardRequests.append(request); return $0.onClipboard }?(request)
             },
             notification: { [weak self] title, body in
                 let note = RecordedNotification(title: title, body: body)
@@ -53,7 +53,8 @@ final class RecordedPlatformCallbacks: Sendable {
         )
     }
 
-    var clipboardCopies: [Data] { storage.withLock { $0.clipboardCopies } }
+    var clipboardRequests: [TerminalClipboardRequest] { storage.withLock { $0.clipboardRequests } }
+    var clipboardCopies: [Data] { storage.withLock { $0.clipboardRequests.map(\.data) } }
     var notifications: [RecordedNotification] { storage.withLock { $0.notifications } }
     var sizeChanges: [TerminalSize] { storage.withLock { $0.sizeChanges } }
     var reconnectFailures: [AirTTYConnError] { storage.withLock { $0.reconnectFailures } }

@@ -1,5 +1,27 @@
 import Foundation
 
+/// Immutable 16-bit theme default palette applied atomically by engine configuration.
+/// `Terminal` owns the theme defaults and explicit OSC overrides; `TerminalGuardPalette`
+/// only publishes immutable render snapshots.
+public struct TerminalGuardThemePalette: Sendable, Equatable {
+    public let ansi16: [TerminalFrameColor]
+    public let foreground: TerminalFrameColor
+    public let background: TerminalFrameColor
+    public let cursor: TerminalFrameColor?
+
+    public init(
+        ansi16: [TerminalFrameColor],
+        foreground: TerminalFrameColor,
+        background: TerminalFrameColor,
+        cursor: TerminalFrameColor? = nil
+    ) {
+        self.ansi16 = ansi16
+        self.foreground = foreground
+        self.background = background
+        self.cursor = cursor
+    }
+}
+
 /// Guard-owned palette snapshot publisher.
 ///
 /// Tracks `Terminal.paletteDirty` set by all engine color mutation paths (`ansiColors`,

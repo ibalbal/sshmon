@@ -272,12 +272,7 @@ extension TerminalSessionCore {
         requestedGeneration: UInt64
     ) -> TerminalSearchSummary {
         guard canRead else { return .redacted(generation: requestedGeneration) }
-        let actualScroll = stateGuard.scrollState
-        if state.scroll != actualScroll {
-            var next = state
-            next.scroll = actualScroll
-            applyDirectState(next)
-        }
+        syncScrollMirrorFromGuard()
         let latest = stateGuard.latestSearchGeneration
         let isCurrent = (requestedGeneration == 0) ? (latest == 0) : (requestedGeneration == latest)
         guard isCurrent else {

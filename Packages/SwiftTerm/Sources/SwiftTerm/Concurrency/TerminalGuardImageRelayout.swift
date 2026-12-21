@@ -73,16 +73,33 @@ extension TerminalGuardImages {
         let isAlternate: Bool
         let box: GuardedPlacementBox
         let col: Int
-        let topRow: Int
+        /// History-invariant top row (`buffer.linesTop + bufferRow`), surviving scrollback trims cleanly.
+        let historyTopRow: Int
+        let oldCols: Int
+        let oldRows: Int
+        let oldPixelWidth: Int
+        let oldPixelHeight: Int
+        let pixelOffsetX: Int
+        let pixelOffsetY: Int
         var existingSlices: Set<Int>
     }
 
+    struct StagedRelayoutEntry {
+        let entry: IndexedRelayoutEntry
+        let layout: ComputedImageLayout
+        let newStripes: [GuardedTerminalImage]
+    }
+
     /// Collects live placements strictly via `Buffer.rowsContainingImages` (never scans full history).
-    func collectIndexedRelayoutEntries(terminal: Terminal) -> [IndexedRelayoutEntry] {
+    static func collectIndexedRelayoutEntries(
+        normalBuffer: Buffer,
+        altBuffer: Buffer
+    ) -> [IndexedRelayoutEntry] {
         var entries: [IndexedRelayoutEntry] = []
-        for (isAlt, buf) in [(false, terminal.normalBuffer), (true, terminal.altBuffer)] where buf.hasAnyImages {
+        for (isAlt, buf) in [(false, normalBuffer), (true, altBuffer)] where buf.hasAnyImages {
             var byPlacement: [UInt64: IndexedRelayoutEntry] = [:]
             var orderedIDs: [UInt64] = []
+            let linesTop = buf.linesTop
             for rowIndex in buf.rowsContainingImages(in: 0..<buf.lines.count) {
                 guard let line = buf.lines.existingLine(at: rowIndex),
                       let images = line.images else {
@@ -91,7 +108,7 @@ extension TerminalGuardImages {
                 for item in images {
                     guard let guarded = item as? GuardedTerminalImage else { continue }
                     let box = guarded.placement
-                    let inferredTop = rowIndex - guarded.sliceRow
+                    let inferredHistoryTop = linesTop + (rowIndex - guarded.sliceRow)
                     if var existing = byPlacement[box.id] {
                         existing.existingSlices.insert(guarded.sliceRow)
                         byPlacement[box.id] = existing
@@ -101,7 +118,13 @@ extension TerminalGuardImages {
                             isAlternate: isAlt,
                             box: box,
                             col: guarded.col,
-                            topRow: inferredTop,
+                            historyTopRow: inferredHistoryTop,
+                            oldCols: box.cols,
+                            oldRows: box.rows,
+                            oldPixelWidth: box.pixelWidth,
+                            oldPixelHeight: box.pixelHeight,
+                            pixelOffsetX: box.pixelOffsetX,
+                            pixelOffsetY: box.pixelOffsetY,
                             existingSlices: [guarded.sliceRow]
                         )
                     }
@@ -116,208 +139,203 @@ extension TerminalGuardImages {
         return entries
     }
 
-    /// Applies one time-bounded slice of indexed placement relayouts under lock (keeps hold <= 0.25 ms).
-    func applyRelayoutSlice(
+    func collectIndexedRelayoutEntries(terminal: Terminal) -> [IndexedRelayoutEntry] {
+        Self.collectIndexedRelayoutEntries(normalBuffer: terminal.normalBuffer, altBuffer: terminal.altBuffer)
+    }
+
+    /// Computes new image layouts and pre-allocates added row stripes off-lock in bounded slices
+    /// without mutating any live `GuardedPlacementBox` or `BufferLine`, so concurrent `copyFrame`
+    /// readers never observe a partial/torn frame.
+    static func stageRelayoutSlices(
         entries: [IndexedRelayoutEntry],
-        cursor: inout Int,
-        terminal: Terminal,
+        terminalCols: Int,
+        terminalRows: Int,
         metrics: TerminalCellMetrics,
-        budget: Duration = .microseconds(250),
-        retire: (Any) -> Void
-    ) -> Bool {
-        let deadline = ContinuousClock.now + budget
-        var anyChanged = false
+        sliceLimit: Int = 16,
+        onSliceCompleted: () -> Void = {}
+    ) -> [StagedRelayoutEntry] {
+        guard !entries.isEmpty else { return [] }
+        let batchSize = max(1, sliceLimit)
+        var staged: [StagedRelayoutEntry] = []
+        staged.reserveCapacity(entries.count)
+        var cursor = 0
         while cursor < entries.count {
-            let entry = entries[cursor]
-            cursor += 1
-            let buffer = entry.isAlternate ? terminal.altBuffer : terminal.normalBuffer
-            if applyRelayoutEntry(entry, in: buffer, terminal: terminal, metrics: metrics, retire: retire) {
-                anyChanged = true
-            }
-            if cursor < entries.count && ContinuousClock.now >= deadline {
-                break
-            }
-        }
-        return anyChanged
-    }
-
-    /// Recomputes placement grid/pixel sizes when `TerminalCellMetrics` changes using indexed rows only.
-    func relayoutForCellMetrics(
-        terminal: Terminal,
-        metrics: TerminalCellMetrics,
-        retire: (Any) -> Void
-    ) {
-        let entries = collectIndexedRelayoutEntries(terminal: terminal)
-        var didRelayoutAny = false
-        for entry in entries {
-            let buffer = entry.isAlternate ? terminal.altBuffer : terminal.normalBuffer
-            if applyRelayoutEntry(entry, in: buffer, terminal: terminal, metrics: metrics, retire: retire) {
-                didRelayoutAny = true
-            }
-        }
-        if !virtualNormalByImageID.isEmpty || !virtualAltByImageID.isEmpty {
-            didRelayoutAny = true
-        }
-        if didRelayoutAny {
-            bumpPlacementRevision()
-        }
-    }
-
-    private func applyRelayoutEntry(
-        _ entry: IndexedRelayoutEntry,
-        in buffer: Buffer,
-        terminal: Terminal,
-        metrics: TerminalCellMetrics,
-        retire: (Any) -> Void
-    ) -> Bool {
-        let box = entry.box
-        let layout = Self.computeLayout(
-            naturalWidth: box.naturalPixelWidth,
-            naturalHeight: box.naturalPixelHeight,
-            widthRequest: box.widthRequest,
-            heightRequest: box.heightRequest,
-            preserveAspectRatio: box.preserveAspectRatio,
-            pixelOffsetX: box.pixelOffsetX,
-            pixelOffsetY: box.pixelOffsetY,
-            isKitty: box.kind == .kittyDirect,
-            terminalCols: terminal.cols,
-            terminalRows: terminal.rows,
-            metrics: metrics
-        )
-        let oldRows = box.rows
-        if layout.cols == box.cols && layout.rows == box.rows
-            && layout.pixelWidth == box.pixelWidth && layout.pixelHeight == box.pixelHeight {
-            return false
-        }
-        box.cols = layout.cols
-        box.rows = layout.rows
-        box.pixelWidth = layout.pixelWidth
-        box.pixelHeight = layout.pixelHeight
-
-        if let imageId = box.kittyImageId,
-           let placementId = box.kittyPlacementId {
-            let key = KittyPlacementKey(imageId: imageId, placementId: placementId)
-            if var record = terminal.kittyGraphicsState.placementsByKey[key] {
-                record.cols = layout.cols
-                record.rows = layout.rows
-                terminal.kittyGraphicsState.placementsByKey[key] = record
-            }
-        }
-
-        if layout.rows > oldRows {
-            for slice in oldRows..<layout.rows where !entry.existingSlices.contains(slice) {
-                let targetRow = entry.topRow + slice
-                guard targetRow >= 0 && targetRow < buffer.lines.count else { continue }
-                let stripe = GuardedTerminalImage(
-                    placement: box,
-                    sliceRow: slice,
-                    col: entry.col,
-                    kittyRow: max(0, entry.topRow)
+            let end = min(entries.count, cursor + batchSize)
+            while cursor < end {
+                let entry = entries[cursor]
+                cursor += 1
+                let box = entry.box
+                let layout = Self.computeLayout(
+                    naturalWidth: box.naturalPixelWidth,
+                    naturalHeight: box.naturalPixelHeight,
+                    widthRequest: box.widthRequest,
+                    heightRequest: box.heightRequest,
+                    preserveAspectRatio: box.preserveAspectRatio,
+                    pixelOffsetX: entry.pixelOffsetX,
+                    pixelOffsetY: entry.pixelOffsetY,
+                    isKitty: box.kind == .kittyDirect,
+                    terminalCols: terminalCols,
+                    terminalRows: terminalRows,
+                    metrics: metrics
                 )
-                buffer.attachImage(stripe, toLineAt: targetRow)
-            }
-        } else if layout.rows < oldRows {
-            for slice in layout.rows..<oldRows {
-                let targetRow = entry.topRow + slice
-                guard targetRow >= 0 && targetRow < buffer.lines.count,
-                      let line = buffer.lines.existingLine(at: targetRow),
-                      let images = line.images else {
+                if layout.cols == entry.oldCols && layout.rows == entry.oldRows
+                    && layout.pixelWidth == entry.oldPixelWidth && layout.pixelHeight == entry.oldPixelHeight {
                     continue
                 }
-                var kept: [TerminalImage] = []
-                var removed: [TerminalImage] = []
-                for img in images {
-                    if let g = img as? GuardedTerminalImage, g.placement.id == box.id, g.sliceRow == slice {
-                        removed.append(img)
-                    } else {
-                        kept.append(img)
+                var newStripes: [GuardedTerminalImage] = []
+                if layout.rows > entry.oldRows {
+                    newStripes.reserveCapacity(layout.rows - entry.oldRows)
+                    for slice in entry.oldRows..<layout.rows where !entry.existingSlices.contains(slice) {
+                        newStripes.append(GuardedTerminalImage(
+                            placement: box,
+                            sliceRow: slice,
+                            col: entry.col,
+                            kittyRow: 0
+                        ))
                     }
                 }
-                if !removed.isEmpty {
-                    retire(removed)
-                    if kept.isEmpty {
-                        buffer.clearImagesFromLine(at: targetRow)
-                    } else {
-                        line.images = kept
+                staged.append(StagedRelayoutEntry(entry: entry, layout: layout, newStripes: newStripes))
+            }
+            onSliceCompleted()
+        }
+        return staged
+    }
+
+    /// Commits pre-staged image relayouts atomically under the single configuration/metrics commit lock.
+    @discardableResult
+    func commitStagedRelayouts(
+        _ staged: [StagedRelayoutEntry],
+        terminal: Terminal,
+        retire: (Any) -> Void
+    ) -> Bool {
+        var didRelayoutAny = false
+        for item in staged {
+            let entry = item.entry
+            let box = entry.box
+            let layout = item.layout
+            let buffer = entry.isAlternate ? terminal.altBuffer : terminal.normalBuffer
+            let currentTopRow = entry.historyTopRow - buffer.linesTop
+            guard currentTopRow + max(entry.oldRows, layout.rows) > 0, currentTopRow < buffer.lines.count else {
+                continue
+            }
+            let oldRows = entry.oldRows
+            box.cols = layout.cols
+            box.rows = layout.rows
+            box.pixelWidth = layout.pixelWidth
+            box.pixelHeight = layout.pixelHeight
+
+            if let imageId = box.kittyImageId,
+               let placementId = box.kittyPlacementId {
+                let key = KittyPlacementKey(imageId: imageId, placementId: placementId)
+                if var record = terminal.kittyGraphicsState.placementsByKey[key] {
+                    record.cols = layout.cols
+                    record.rows = layout.rows
+                    terminal.kittyGraphicsState.placementsByKey[key] = record
+                }
+            }
+
+            if layout.rows > oldRows {
+                let clampedKittyRow = max(0, currentTopRow)
+                for stripe in item.newStripes {
+                    let targetRow = currentTopRow + stripe.sliceRow
+                    guard targetRow >= 0 && targetRow < buffer.lines.count else { continue }
+                    stripe.kittyRow = clampedKittyRow
+                    buffer.attachImage(stripe, toLineAt: targetRow)
+                }
+            } else if layout.rows < oldRows {
+                for slice in layout.rows..<oldRows {
+                    let targetRow = currentTopRow + slice
+                    guard targetRow >= 0 && targetRow < buffer.lines.count,
+                          let line = buffer.lines.existingLine(at: targetRow),
+                          let images = line.images else {
+                        continue
+                    }
+                    var kept: [TerminalImage] = []
+                    var removed: [TerminalImage] = []
+                    for img in images {
+                        if let g = img as? GuardedTerminalImage, g.placement.id == box.id, g.sliceRow == slice {
+                            removed.append(img)
+                        } else {
+                            kept.append(img)
+                        }
+                    }
+                    if !removed.isEmpty {
+                        retire(removed)
+                        if kept.isEmpty {
+                            buffer.clearImagesFromLine(at: targetRow)
+                        } else {
+                            line.images = kept
+                        }
                     }
                 }
             }
+            didRelayoutAny = true
         }
-        return true
+        return didRelayoutAny
     }
 }
 
 /// Lock-held image bridge hooks connecting `Terminal`, `KittyGraphics`, `Buffer`, `SixelDcsHandler`,
 /// `TerminalEventCollector`, and `TerminalRenderSource` to `TerminalGuardImages`.
 extension TerminalStateGuard {
-    /// Installs updated cell pixel metrics ordered with parser queue / resize, re-laying out existing
-    /// images by index in bounded lock slices so viewport/copyFrame never waits past budget.
+    /// Installs updated cell pixel metrics ordered with parser queue / resize, staging image relayouts
+    /// off-lock and committing metrics + placements in one atomic frame transaction.
     /// Does not emit `.content` when metrics are unchanged.
     public func setCellMetrics(_ metrics: TerminalCellMetrics) {
         var entries: [TerminalGuardImages.IndexedRelayoutEntry] = []
+        var targetCols = 0
+        var targetRows = 0
         var hasVirtual = false
-        var shouldExitEarly = false
+        var needsStagedCommit = false
         var deferredCleanup: [Any] = []
         var shouldNotify = false
 
         withParserLock { terminal in
-            guard owner.cellMetrics != metrics else {
-                shouldExitEarly = true
-                return
-            }
-            owner.cellMetrics = metrics
+            guard owner.cellMetrics != metrics else { return }
+            targetCols = terminal.cols
+            targetRows = terminal.rows
             entries = owner.images.collectIndexedRelayoutEntries(terminal: terminal)
             hasVirtual = !owner.images.virtualNormalByImageID.isEmpty
                 || !owner.images.virtualAltByImageID.isEmpty
             if entries.isEmpty {
-                if hasVirtual {
-                    owner.images.bumpPlacementRevision()
-                }
+                owner.cellMetrics = metrics
+                if hasVirtual { owner.images.bumpPlacementRevision() }
                 let publication = finishParserTransactionLocked(terminal)
                 shouldNotify = publication.shouldNotify
                 deferredCleanup = publication.deferredCleanup
+            } else {
+                owner.readingContent = true
+                needsStagedCommit = true
             }
         }
-        if shouldExitEarly { return }
-        if entries.isEmpty {
+        if !needsStagedCommit {
             withExtendedLifetime(deferredCleanup) {}
             if shouldNotify { notifyContentInvalidated() }
             return
         }
-
-        var cursor = 0
-        var didRelayoutAny = hasVirtual
-        while cursor < entries.count {
-            var sliceCleanup: [Any] = []
-            var sliceNotify = false
-            withParserLock { terminal in
-                let changed = owner.images.applyRelayoutSlice(
-                    entries: entries,
-                    cursor: &cursor,
-                    terminal: terminal,
-                    metrics: metrics,
-                    budget: .microseconds(250),
-                    retire: { [owner] item in owner.retiredResources.append(item) }
-                )
-                if changed {
-                    didRelayoutAny = true
-                }
-                if cursor >= entries.count {
-                    if didRelayoutAny {
-                        owner.images.bumpPlacementRevision()
-                    }
-                    let publication = finishParserTransactionLocked(terminal)
-                    sliceNotify = publication.shouldNotify
-                    sliceCleanup = publication.deferredCleanup
-                } else {
-                    sliceCleanup = owner.drainRetiredResources()
-                }
+        let staged = TerminalGuardImages.stageRelayoutSlices(
+            entries: entries,
+            terminalCols: targetCols,
+            terminalRows: targetRows,
+            metrics: metrics
+        )
+        withStagedResizeCommitLock(onLock: {}, onUnlock: {}) { terminal in
+            defer { owner.readingContent = false }
+            owner.cellMetrics = metrics
+            let relaidOut = owner.images.commitStagedRelayouts(
+                staged,
+                terminal: terminal,
+                retire: { [owner] item in owner.retiredResources.append(item) }
+            )
+            if relaidOut || hasVirtual {
+                owner.images.bumpPlacementRevision()
             }
-            withExtendedLifetime(sliceCleanup) {}
-            if sliceNotify {
-                notifyContentInvalidated()
-            }
+            let publication = finishParserTransactionLocked(terminal)
+            shouldNotify = publication.shouldNotify
+            deferredCleanup = publication.deferredCleanup
         }
+        withExtendedLifetime(deferredCleanup) {}
+        if shouldNotify { notifyContentInvalidated() }
     }
 
     func retireForOffLockRelease(_ resource: Any) {

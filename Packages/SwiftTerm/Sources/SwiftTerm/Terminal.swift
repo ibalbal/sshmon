@@ -534,6 +534,10 @@ open class Terminal {
     
     // Installed colors are the 16 values that can be changed dynamically by the host
     var installedColors: [Color]
+    // Theme default foreground/background/cursor colors owned by the engine (restored by OSC 110/111/112 & RIS)
+    var defaultForegroundColor: Color = Color.defaultForeground
+    var defaultBackgroundColor: Color = Color.defaultBackground
+    var defaultCursorColor: Color? = nil
     // The blueprint for the colors, computed based on the installed colors
     var defaultAnsiColors: [Color]
     // The active set of colors (based on the blueprint)
@@ -604,15 +608,18 @@ open class Terminal {
     // color, which in turn broadcasts the request for a change)
     var settingFgColor = false, settingBgColor = false, settingCursorColor = false
 
+    private var _foregroundColor: Color = Color.defaultForeground
     /// This tracks the current foreground color for the application.
-    public var foregroundColor: Color = Color.defaultForeground {
-        didSet {
+    public var foregroundColor: Color {
+        get { _foregroundColor }
+        set {
+            _foregroundColor = newValue
             paletteDirty = true
             if settingFgColor {
                 return
             }
             settingFgColor = true
-            tdel?.setForegroundColor(source: self, color: foregroundColor)
+            tdel?.setForegroundColor(source: self, color: _foregroundColor)
             settingFgColor = false
 
             if options.ansi256PaletteStrategy == .base16Lab {
@@ -620,15 +627,19 @@ open class Terminal {
             }
         }
     }
+
+    private var _backgroundColor: Color = Color.defaultBackground
     /// This tracks the current background color for the application.
-    public var backgroundColor: Color = Color.defaultBackground {
-        didSet {
+    public var backgroundColor: Color {
+        get { _backgroundColor }
+        set {
+            _backgroundColor = newValue
             paletteDirty = true
             if settingBgColor {
                 return
             }
             settingBgColor = true
-            tdel?.setBackgroundColor(source: self, color: backgroundColor)
+            tdel?.setBackgroundColor(source: self, color: _backgroundColor)
             settingBgColor = false
 
             if options.ansi256PaletteStrategy == .base16Lab {
@@ -652,17 +663,20 @@ open class Terminal {
             rebuildAnsiPalette(notifyDelegate: true)
         }
     }
-    
+
+    private var _cursorColor: Color? = nil
     // This tracks the requested cursor color or nil to use a view-default
-    public var cursorColor: Color? = nil {
-        didSet {
-            cursorColorSource = (cursorColor == nil) ? .default : .explicit
+    public var cursorColor: Color? {
+        get { _cursorColor }
+        set {
+            _cursorColor = newValue
             paletteDirty = true
             if settingCursorColor {
                 return
             }
+            cursorColorSource = (_cursorColor == nil) ? .default : .explicit
             settingCursorColor = true
-            tdel?.setCursorColor(source: self, color: cursorColor)
+            tdel?.setCursorColor(source: self, color: _cursorColor)
             settingCursorColor = false
         }
     }
@@ -807,12 +821,111 @@ open class Terminal {
         rebuildAnsiPalette(notifyDelegate: false)
     }
 
+    /// Updates theme default colors without overwriting active OSC 4/10/11/12 explicit overrides.
+    /// Returns `true` when any theme default or active color changed.
+    @discardableResult
+    func applyThemePalette(_ palette: TerminalGuardThemePalette) -> Bool {
+        guard palette.ansi16.count == 16 else { return false }
+        let newInstalled = palette.ansi16.map { Color(red: $0.red, green: $0.green, blue: $0.blue) }
+        let newDefaultFg = Color(red: palette.foreground.red, green: palette.foreground.green, blue: palette.foreground.blue)
+        let newDefaultBg = Color(red: palette.background.red, green: palette.background.green, blue: palette.background.blue)
+        let newDefaultCursor = palette.cursor.map { Color(red: $0.red, green: $0.green, blue: $0.blue) }
+
+        var changed = false
+        if installedColors != newInstalled {
+            installedColors = newInstalled
+            changed = true
+        }
+        if defaultForegroundColor != newDefaultFg {
+            defaultForegroundColor = newDefaultFg
+            changed = true
+        }
+        if defaultBackgroundColor != newDefaultBg {
+            defaultBackgroundColor = newDefaultBg
+            changed = true
+        }
+        if defaultCursorColor != newDefaultCursor {
+            defaultCursorColor = newDefaultCursor
+            changed = true
+        }
+
+        if foregroundColorSource == .default && _foregroundColor != defaultForegroundColor {
+            _foregroundColor = defaultForegroundColor
+            paletteDirty = true
+            changed = true
+        }
+        if backgroundColorSource == .default && _backgroundColor != defaultBackgroundColor {
+            _backgroundColor = defaultBackgroundColor
+            paletteDirty = true
+            changed = true
+        }
+        if cursorColorSource == .default && _cursorColor != defaultCursorColor {
+            _cursorColor = defaultCursorColor
+            paletteDirty = true
+            changed = true
+        }
+
+        let previousDefaults = defaultAnsiColors
+        let previousAnsi = ansiColors
+        let rebuiltDefaults = Color.setupDefaultAnsiColors(
+            initialColors: installedColors,
+            strategy: options.ansi256PaletteStrategy,
+            backgroundColor: _backgroundColor,
+            foregroundColor: _foregroundColor
+        )
+        var nextAnsi = rebuiltDefaults
+        if !explicitAnsiColorMask.isEmpty {
+            let count = min(256, min(nextAnsi.count, previousAnsi.count))
+            for idx in 0..<count where explicitAnsiColorMask.contains(UInt8(idx)) {
+                nextAnsi[idx] = previousAnsi[idx]
+            }
+        }
+        if previousDefaults != rebuiltDefaults {
+            defaultAnsiColors = rebuiltDefaults
+            changed = true
+        }
+        if previousAnsi != nextAnsi {
+            ansiColors = nextAnsi
+            changed = true
+        }
+        return changed
+    }
+
+    func resetForegroundColorToDefault() {
+        foregroundColorSource = .default
+        foregroundColor = defaultForegroundColor
+    }
+
+    func resetBackgroundColorToDefault() {
+        backgroundColorSource = .default
+        backgroundColor = defaultBackgroundColor
+    }
+
+    func resetCursorColorToDefault() {
+        cursorColorSource = .default
+        _cursorColor = defaultCursorColor
+        paletteDirty = true
+        if !settingCursorColor {
+            settingCursorColor = true
+            tdel?.setCursorColor(source: self, color: _cursorColor)
+            settingCursorColor = false
+        }
+    }
+
     private func rebuildAnsiPalette(notifyDelegate: Bool) {
+        let previousAnsi = ansiColors
         defaultAnsiColors = Color.setupDefaultAnsiColors(initialColors: installedColors,
                                                          strategy: options.ansi256PaletteStrategy,
-                                                         backgroundColor: backgroundColor,
-                                                         foregroundColor: foregroundColor)
-        ansiColors = defaultAnsiColors
+                                                         backgroundColor: _backgroundColor,
+                                                         foregroundColor: _foregroundColor)
+        var nextAnsi = defaultAnsiColors
+        if !explicitAnsiColorMask.isEmpty {
+            let count = min(256, min(nextAnsi.count, previousAnsi.count))
+            for idx in 0..<count where explicitAnsiColorMask.contains(UInt8(idx)) {
+                nextAnsi[idx] = previousAnsi[idx]
+            }
+        }
+        ansiColors = nextAnsi
         if notifyDelegate {
             tdel?.colorChanged(source: self, idx: nil)
         }
@@ -1197,12 +1310,13 @@ open class Terminal {
             return state
         }
         parser.oscHandlers[110] = { [unowned self] _ in
-            self.foregroundColorSource = .default
-            self.foregroundColor = Color.defaultForeground
+            self.resetForegroundColorToDefault()
         }
         parser.oscHandlers[111] = { [unowned self] _ in
-            self.backgroundColorSource = .default
-            self.backgroundColor = Color.defaultBackground
+            self.resetBackgroundColorToDefault()
+        }
+        parser.oscHandlers[112] = { [unowned self] _ in
+            self.resetCursorColorToDefault()
         }
     }
     
@@ -1830,7 +1944,7 @@ open class Terminal {
     
     func resetColor (_ number: Int)
     {
-        if number > 255 {
+        if number < 0 || number > 255 {
             return
         }
         explicitAnsiColorMask.remove(UInt8(number))
@@ -1846,7 +1960,9 @@ open class Terminal {
             if let param = String (bytes: data, encoding: .ascii) {
                 let colors = param.split(separator: ";")
                 for color in colors {
-                    resetColor (Int (color) ?? 0)
+                    if let idx = Int (color) {
+                        resetColor (idx)
+                    }
                 }
             }
         }
@@ -5428,13 +5544,30 @@ open class Terminal {
         setup (isReset: true)
         if wasAlternate && guardedParser { tdel?.bufferActivated(source: self) }
         clearAllKittyImages()
-        resetAllColors()
+        explicitAnsiColorMask = .empty
         foregroundColorSource = .default
         backgroundColorSource = .default
         cursorColorSource = .default
-        foregroundColor = Color.defaultForeground
-        backgroundColor = Color.defaultBackground
-        cursorColor = nil
+        _foregroundColor = defaultForegroundColor
+        _backgroundColor = defaultBackgroundColor
+        _cursorColor = defaultCursorColor
+        paletteDirty = true
+        if !settingFgColor {
+            settingFgColor = true
+            tdel?.setForegroundColor(source: self, color: _foregroundColor)
+            settingFgColor = false
+        }
+        if !settingBgColor {
+            settingBgColor = true
+            tdel?.setBackgroundColor(source: self, color: _backgroundColor)
+            settingBgColor = false
+        }
+        if !settingCursorColor {
+            settingCursorColor = true
+            tdel?.setCursorColor(source: self, color: _cursorColor)
+            settingCursorColor = false
+        }
+        rebuildAnsiPalette(notifyDelegate: true)
         stateOwner?.didResetToInitialState()
         cursorHidden = false
         userScrolling = false
@@ -5883,8 +6016,11 @@ open class Terminal {
     public func changeScrollback (_ newScrollback: Int?)
     {
         // Only the normal buffer has scrollback, the alt buffer should never have scrollback.
-        normalBuffer.changeHistorySize(newScrollback)
-        if guardedParser && normalBuffer.yDisp == normalBuffer.yBase { userScrolling = false }
+        let trimmed = normalBuffer.changeHistorySizeReturningTrimmedCount(newScrollback)
+        if guardedParser {
+            if normalBuffer.yDisp == normalBuffer.yBase { userScrolling = false }
+            if trimmed > 0 { invalidateNormalOverlaysAfterHistoryTrimLocked() }
+        }
 
         // Update the options to reflect the new scrollback size.
         options.scrollback = newScrollback ?? 0

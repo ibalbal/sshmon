@@ -221,6 +221,7 @@ public final class TerminalSessionCore: Identifiable {
             transport: transport,
             plugins: plugins,
             initialSize: clampedSize,
+            initialOSC52Policy: appearance.osc52Policy,
             platformCallbacks: platformCallbacks,
             scheduler: scheduler,
             framePublishInterval: framePublishInterval,
@@ -311,7 +312,11 @@ public final class TerminalSessionCore: Identifiable {
     public func resize(_ size: TerminalSize) {
         let blocksAutoRestoreResize = (restorationMode == .automatic && (isRestoring || (!hasStarted && hasInitialRestoreCheckpoint)))
         guard hasStarted, scope.isLive, !isDetaching, !isEnded, !blocksAutoRestoreResize else { return }
-        driver.enqueueResize(TerminalSize(cols: max(2, size.cols), rows: max(1, size.rows)))
+        let clamped = TerminalSize(
+            cols: min(TerminalEngineConfiguration.maxGridDimension, max(TerminalEngineConfiguration.minColumns, size.cols)),
+            rows: min(TerminalEngineConfiguration.maxGridDimension, max(TerminalEngineConfiguration.minRows, size.rows))
+        )
+        driver.enqueueLayoutResize(clamped)
     }
 
     // MARK: - Viewport, Selection & Search
@@ -399,6 +404,11 @@ public final class TerminalSessionCore: Identifiable {
         }
     }
 
+    func syncScrollMirrorFromGuard() {
+        let actual = stateGuard.scrollState
+        if state.scroll != actual { var next = state; next.scroll = actual; applyDirectState(next) }
+    }
+
     private func applyFeedback(_ batch: TerminalFeedbackBatch) {
         guard scope.isLive, !batch.events.isEmpty else { return }
         receivedFeedback.append(contentsOf: batch)
@@ -478,14 +488,11 @@ public final class TerminalSessionCore: Identifiable {
         return applied
     }
 
-    private static func mapCursorStyle(_ style: TerminalCursorStyle) -> CursorStyle {
+    nonisolated static func mapCursorStyle(_ style: TerminalCursorStyle) -> CursorStyle {
         switch style {
-        case .blinkBlock: return .blinkBlock
-        case .steadyBlock: return .steadyBlock
-        case .blinkUnderline: return .blinkUnderline
-        case .steadyUnderline: return .steadyUnderline
-        case .blinkBar: return .blinkBar
-        case .steadyBar: return .steadyBar
+        case .blinkBlock: .blinkBlock; case .steadyBlock: .steadyBlock
+        case .blinkUnderline: .blinkUnderline; case .steadyUnderline: .steadyUnderline
+        case .blinkBar: .blinkBar; case .steadyBar: .steadyBar
         }
     }
 }

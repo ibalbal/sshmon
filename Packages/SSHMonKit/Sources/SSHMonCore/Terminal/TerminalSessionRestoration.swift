@@ -119,6 +119,7 @@ extension TerminalSessionCore {
                 }
                 core.stateGuard.authorizeRenderAccess()
                 core.driver.finishRestorePreparation()
+                core.driver.releaseRestoreConfigurationGate()
                 core.launchUniqueTransport(intent: fallback, permit: permit)
             } catch {
                 getCore()?.restoreRejected = true
@@ -290,6 +291,7 @@ extension TerminalSessionParserDriver {
                     if applied {
                         self.parserQueue.async { [weak self] in
                             self?.pendingRestorePublishToken = nil
+                            self?.releaseRestoreConfigurationGateOnParserQueue()
                             cont.resume(returning: result)
                         }
                     } else {
@@ -314,6 +316,7 @@ extension TerminalSessionParserDriver {
     }
 
     func finishRestoreRejected(error: AirTTYConnError) async {
+        inputGate.markEnded()
         checkpointController.cancelTimers(permanently: true)
         checkpointController.revokePersistencePermanently()
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
@@ -325,7 +328,6 @@ extension TerminalSessionParserDriver {
                 self.allowLiveProbes = false
                 self.currentSessionID = nil
                 self.probes.cancelAllTimers(permanently: true)
-                self.inputGate.markEnded()
                 self.writer.finish()
                 self.resetRestoredParserState()
                 self.state.link = .ended(exitCode: nil, error: error)
