@@ -313,8 +313,12 @@ final class TransportSpy: TerminalPTYTransport {
     let fake: FakeTerminalPTYTransport
     private let onCall: (@Sendable (FakeTerminalPTYTransport.Call) -> Void)?
 
-    init(fake: FakeTerminalPTYTransport, onCall: (@Sendable (FakeTerminalPTYTransport.Call) -> Void)? = nil) {
+    private let claim: (@Sendable () async throws -> Bool)?
+    private let immediate: (@Sendable () async throws -> Bool)?
+    init(fake: FakeTerminalPTYTransport, onCall: (@Sendable (FakeTerminalPTYTransport.Call) -> Void)? = nil, claim: (@Sendable () async throws -> Bool)? = nil, immediate: (@Sendable () async throws -> Bool)? = nil) {
+        self.immediate = immediate
         self.fake = fake
+        self.claim = claim
         self.onCall = onCall
     }
 
@@ -322,9 +326,12 @@ final class TransportSpy: TerminalPTYTransport {
     func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { let result = await fake.start(intent, permit: permit); if result == .started { onCall?(.start(intent)) }; return result }
     func write(_ data: Data, token: TerminalWriteToken) async { await fake.write(data, token: token); onCall?(.write(data, expectedGeneration: token.generation)) }
     func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
-        await fake.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, size: size)
+        let sent = await fake.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, size: size)
+        if let claim { return try await claim() }
+        return sent
     }
     func writeImmediately(_ data: Data, forSessionID sessionID: String, token: TerminalWriteToken) async throws -> Bool {
+        if let immediate, try await !immediate() { return false }
         let ok = await fake.writeImmediately(data, forSessionID: sessionID, token: token)
         onCall?(.writeImmediately(data, forSessionID: sessionID, expectedGeneration: token.generation))
         return ok
