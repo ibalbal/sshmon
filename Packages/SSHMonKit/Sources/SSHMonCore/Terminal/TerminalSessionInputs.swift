@@ -6,38 +6,109 @@ import SwiftTerm
 enum TerminalSessionPendingInput: Sendable {
     case write(Data, TerminalInputKind)
     case paste(String)
+    case key(TerminalKeyEvent)
 
     var byteCount: Int {
         switch self {
         case .write(let data, _): data.count
         case .paste(let text): text.utf8.count
+        case .key(let key): max(1, key.text?.utf8.count ?? 0)
         }
     }
 }
 
+private extension TerminalKeyEvent {
+    // Kitty report-all can send a modifier even while the IME is composing.
+    var requestsFollow: Bool {
+        guard !isComposing else { return false }
+        guard case .functional(let key) = key else { return true }
+        switch key {
+        case .leftShift, .rightShift, .leftControl, .rightControl, .leftAlt, .rightAlt,
+             .leftSuper, .rightSuper, .leftHyper, .rightHyper, .leftMeta, .rightMeta,
+             .isoLevel3Shift, .isoLevel5Shift:
+            return false
+        default:
+            return true
+        }
+    }
+}
+
+enum TerminalInputSource: Sendable {
+    case unbound
+    case user(WriteAdmissionStamp)
+    case delivery(TerminalDelivery)
+}
+
+typealias TerminalInputFollow = @MainActor @Sendable () -> Void
+
+extension TerminalSessionCore {
+    var inputSource: TerminalInputSource {
+        hasStarted ? .user(publishedInputStamp) : .unbound
+    }
+
+    private func inputFollow() -> TerminalInputFollow? {
+        guard inputAppearance.scrollToBottomOnInput else { return nil }
+        return { [weak self, revision = scrollRevision] in
+            guard let self, self.scrollRevision == revision, self.canRead,
+                  !self.isDetaching, !self.isEnded, !self.driver.inputGate.isInputClosed,
+                  self.inputAppearance.scrollToBottomOnInput else { return }
+            self.applyScroll(.toBottom)
+            self.driver.platformCallbacks.inputFollowRequested?()
+        }
+    }
+
+    public func send(_ input: TerminalInput) {
+        guard !isDetaching, !isEnded, !isRestoring, canQueueInput,
+              !state.isHistoryOnly, restorationMode != .historyOnly else { return }
+        let data: Data
+        switch input {
+        case .key(let event):
+            driver.enqueueInput(.key(event), source: inputSource, follow: event.requestsFollow ? inputFollow() : nil)
+            return
+        case .text(let text): data = Data(text.utf8)
+        case .bytes(let raw):
+            guard !raw.isEmpty else { return }
+            driver.enqueueInput(.write(raw, TerminalSessionTextAndSearch.classifyUserInput(raw)), source: inputSource)
+            return
+        }
+        guard !data.isEmpty else { return }
+        driver.enqueueInput(.write(data, TerminalSessionTextAndSearch.classifyUserInput(data)),
+                            source: inputSource, follow: inputFollow())
+    }
+
+    public func paste(_ text: String) {
+        guard !text.isEmpty, !isDetaching, !isEnded, !isRestoring, canQueueInput,
+              !state.isHistoryOnly, restorationMode != .historyOnly else { return }
+        driver.enqueueInput(.paste(text), source: inputSource, follow: inputFollow())
+    }
+}
+
 extension TerminalSessionParserDriver {
-    func enqueueUserWrite(data: Data, inputKind: TerminalInputKind) {
-        enqueueInput(.write(data, inputKind))
-    }
-
-    func enqueuePaste(_ text: String) {
-        enqueueInput(.paste(text))
-    }
-
-    private func enqueueInput(_ input: TerminalSessionPendingInput) {
-        guard let id = writer.writes.reserve(input) else { return }
+    func enqueueInput(
+        _ input: TerminalSessionPendingInput, source: TerminalInputSource, follow: TerminalInputFollow? = nil
+    ) {
+        guard let id = writer.writes.reserve(input, source: source) else { return }
         parserQueue.async { [weak self] in
             guard let self else { return }
-            let kind = self.writer.writes.commit(id) { input in
-                switch input {
-                case .write(let data, let kind):
-                    return (data, kind)
-                case .paste(let text):
-                    let bracketed = self.stateGuard.readContent { $0.bracketedPasteMode }
-                    return TerminalSessionTextAndSearch.encodePastePayload(text, bracketedPasteMode: bracketed)
-                }
+            guard let kind = self.writer.writes.commit(id, encode: self.encodeInput) else { return }
+            self.dispatchUserInputAndSchedule(kind)
+            if let follow, !self.stateGuard.readContent({ $0.isCurrentBufferAlternate }) {
+                DispatchQueue.main.async { follow() }
             }
-            if let kind { self.dispatchUserInputAndSchedule(kind) }
+        }
+    }
+
+    func encodeInput(_ input: TerminalSessionPendingInput) -> (Data, TerminalInputKind)? {
+        switch input {
+        case .write(let data, let kind):
+            return (data, kind)
+        case .key(let key):
+            let data = stateGuard.readContent { Data($0.encode(key)) }
+            guard !data.isEmpty else { return nil }
+            return (data, TerminalSessionTextAndSearch.classifyUserInput(data))
+        case .paste(let text):
+            let bracketed = stateGuard.readContent { $0.bracketedPasteMode }
+            return TerminalSessionTextAndSearch.encodePastePayload(text, bracketedPasteMode: bracketed)
         }
     }
 

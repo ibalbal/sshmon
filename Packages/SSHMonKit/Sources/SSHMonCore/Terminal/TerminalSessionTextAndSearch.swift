@@ -333,8 +333,23 @@ enum TerminalSessionTextAndSearch {
     ) -> (data: Data, inputKind: TerminalInputKind)? {
         guard !raw.isEmpty else { return nil }
         var work = raw
-        for token in pasteBreakoutTokens where work.contains(token) {
-            work = work.replacingOccurrences(of: token, with: "")
+        if raw.utf8.contains(0x7E) {
+            // Keep the prefix marker-free. Each '~' can finish a marker across
+            // any number of removed inner markers, without rescanning the prefix.
+            var clean: [UInt8] = []
+            clean.reserveCapacity(raw.utf8.count)
+            for byte in raw.utf8 {
+                clean.append(byte)
+                guard byte == 0x7E else { continue }
+                for token in pasteBreakoutTokens {
+                    let length = token.utf8.count
+                    if clean.suffix(length).elementsEqual(token.utf8) {
+                        clean.removeLast(length)
+                        break
+                    }
+                }
+            }
+            work = String(decoding: clean, as: UTF8.self)
         }
         let normalized = work
             .replacingOccurrences(of: "\r\n", with: "\r")

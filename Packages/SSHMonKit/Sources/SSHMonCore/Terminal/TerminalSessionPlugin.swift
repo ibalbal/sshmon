@@ -36,6 +36,15 @@ public struct TerminalSessionState: Sendable, Equatable {
     /// Fail-closed default: unconfirmed role must never be treated as `.controller`.
     public var controlRole: TerminalControlRole = .observer
     public var controlState: AirTTYPTYControlState? = nil
+    public var writeMode: String? { controlState?.writeMode }
+    public var controllerDeviceName: String? { controlState?.controllerDeviceName }
+    public var canWrite: Bool {
+        guard !isHistoryOnly, controlState?.canWrite == true else { return false }
+        switch link {
+        case .attached, .reconnecting: return true
+        default: return false
+        }
+    }
     public var inputNotice: TerminalInputNotice? = nil
     public var checkpoint: TerminalCheckpointStatus = TerminalCheckpointStatus()
     public var isHistoryOnly: Bool = false

@@ -181,10 +181,6 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     }
     func currentHooks() -> TerminalSessionDriverHooks? { hooksLock.withLock { $0 } }
 
-    @discardableResult
-    func observeDeliveredEvent(_ event: AirTTYTerminalEvent) -> Bool {
-        inputGate.observeDeliveredEvent(event)
-    }
 
     // MARK: - Inter-Slice Output Parsing (Async Coalescer Callback on `parserQueue`, Structural #1)
 
@@ -350,7 +346,6 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
 
     func beginDetaching() -> Bool {
         let shouldSendDetach = inputGate.beginDetaching()
-        writer.purgeStalePending()
         parserQueue.async { [weak self] in
             guard let self else { return }
             self.isDetaching = true
@@ -462,6 +457,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     ) {
         let effectiveRestoreToken = restoreToken ?? pendingRestorePublishToken
         let snapshot = TerminalSessionSnapshot(
+            inputStamp: inputGate.parsedStamp,
             state: state,
             metrics: TerminalSessionMetrics(
                 parsedOffset: parsedOffset, totalParsedBytes: totalParsedBytes,

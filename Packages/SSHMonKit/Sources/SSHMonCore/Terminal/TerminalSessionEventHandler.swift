@@ -2,6 +2,7 @@ import Foundation
 import SwiftTerm
 
 struct TerminalSessionSnapshot: Sendable {
+    let inputStamp: WriteAdmissionStamp
     let state: TerminalSessionState; let metrics: TerminalSessionMetrics
     let inputNoticeGen: UInt64; let restoreGapGen: UInt64; let shellReplacedNoticeGen: UInt64
     let restoreToken: CheckpointGrant?
@@ -78,10 +79,8 @@ extension TerminalSessionParserDriver {
                 if !data.isEmpty,
                    let segmentShellGeneration,
                    canEmitLiveSideEffect(isLive: isLive),
-                   let reply = inputGate.captureAutomaticReplyStamp(
-                       segmentShellGeneration: segmentShellGeneration
-                   ) {
-                    writer.enqueueWriteImmediately(data, sessionID: reply.sessionID, stamp: reply.stamp)
+                   let reply = inputGate.captureParsed(.reply(generation: segmentShellGeneration)) {
+                    writer.enqueueWriteImmediately(data, admission: reply)
                 }
             case .clipboardCopy(let data):
                 if canEmitLiveSideEffect(isLive: isLive) {

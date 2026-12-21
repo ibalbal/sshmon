@@ -5,7 +5,7 @@ import os
 ///
 /// Separates three transport lanes so stalled writes can NEVER block lifecycle teardown or pile up
 /// unbounded memory (B1, B5, Structural #4):
-/// - **Writes & `.send` replies**: strictly bounded FIFO ring buffer stamped with `WriteAdmissionStamp`
+/// - **Writes & `.send` replies**: strictly bounded FIFO ring buffer stamped with `WriteAdmission`
 ///   and purged immediately on epoch invalidation or detach.
 /// - **Resize**: dedicated O(1) latest-value coalesced lane.
 /// - **Protocol-error detach**: dedicated detached task independent of any blocked write.
@@ -45,11 +45,25 @@ final class TerminalSessionTransportWriter: Sendable {
 
         self.writeTask = Task.detached(priority: .userInitiated) {
             while let entry = await writes.next() {
-                let input = TerminalAdmittedInput(
-                    data: entry.data, sessionID: entry.replySessionID, token: inputGate.token(for: entry.stamp)
-                )
-                _ = try? await input.submit(to: transport)
-                writes.didWrite()
+                let token = inputGate.token(for: entry.admission)
+                if let delivery = entry.delivery {
+                    let bound = TerminalWriteToken(handleID: token.handleID, generation: token.generation) {
+                        writes.isActive(delivery.id) && token.isCurrent()
+                    }
+                    let input = TerminalAdmittedInput(data: entry.data, sessionID: entry.admission.immediateSessionID, token: bound)
+                    do {
+                        let sent = try await input.submit(to: transport)
+                        writes.didWrite(sent ? .written(bytes: entry.data.count) : .rejected(.notSent))
+                    } catch {
+                        let failure = error as? AirTTYConnError ?? .init(code: .internal, message: error.localizedDescription)
+                        writes.didWrite(.indeterminate(failure))
+                    }
+                } else {
+                    let input = TerminalAdmittedInput(data: entry.data, sessionID: entry.admission.immediateSessionID, token: token)
+                    // Interactive feedback comes from transport events. Replies are best effort.
+                    do { try await input.submit(to: transport) } catch { }
+                    writes.didWrite(nil)
+                }
             }
         }
 
@@ -65,11 +79,12 @@ final class TerminalSessionTransportWriter: Sendable {
                 for waiter in drained { waiter.resume() }
             }
         }
+        inputGate.onAdmissionChanged { [weak self] in self?.reevaluatePending() }
     }
 
     @discardableResult
-    func enqueueWriteImmediately(_ data: Data, sessionID: String, stamp: WriteAdmissionStamp) -> Bool {
-        writes.enqueueReply(data, sessionID: sessionID, stamp: stamp)
+    func enqueueWriteImmediately(_ data: Data, admission: WriteAdmission) -> Bool {
+        writes.enqueueReply(data, admission: admission)
     }
 
     func enqueueResize(_ size: TerminalSize) {
@@ -87,7 +102,7 @@ final class TerminalSessionTransportWriter: Sendable {
         waiter?.resume(returning: size)
     }
 
-    func purgeStalePending() {
+    private func reevaluatePending() {
         writes.purge()
         if inputGate.isInputClosed {
             let resizeDrained = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in

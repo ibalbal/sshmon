@@ -15,8 +15,16 @@ public enum TerminalInputNotice: Sendable, Equatable {
     case queueFull(bytes: Int)
 }
 
-/// Session input variants supported in P2-02b-1b part i (§3.1; `.key` arrives in 2b-2).
+public enum TerminalControlRequestResult: Sendable, Equatable {
+    case alreadyController
+    case submitted
+    case unavailable
+    case superseded
+    case failed(AirTTYConnError)
+}
+
 public enum TerminalInput: Sendable, Equatable {
+    case key(TerminalKeyEvent)
     case text(String)
     case bytes(Data)
 }
@@ -61,17 +69,20 @@ public struct TerminalSessionPlatformCallbacks: Sendable {
     public var clipboardCopy: (@Sendable (Data) -> Void)?
     public var notification: (@Sendable (_ title: String, _ body: String) -> Void)?
     public var sizeChanged: (@Sendable (TerminalSize) -> Void)?
+    public var inputFollowRequested: (@MainActor @Sendable () -> Void)?
     public var reconnectFailed: (@Sendable (AirTTYConnError) -> Void)?
 
     public init(
         clipboardCopy: (@Sendable (Data) -> Void)? = nil,
         notification: (@Sendable (_ title: String, _ body: String) -> Void)? = nil,
         sizeChanged: (@Sendable (TerminalSize) -> Void)? = nil,
-        reconnectFailed: (@Sendable (AirTTYConnError) -> Void)? = nil
+        reconnectFailed: (@Sendable (AirTTYConnError) -> Void)? = nil,
+        inputFollowRequested: (@MainActor @Sendable () -> Void)? = nil
     ) {
         self.clipboardCopy = clipboardCopy
         self.notification = notification
         self.sizeChanged = sizeChanged
+        self.inputFollowRequested = inputFollowRequested
         self.reconnectFailed = reconnectFailed
     }
 }
