@@ -13,7 +13,7 @@
 - 同一份数据不得存两份（Core 一份 + 视图一份、实例一份 + 全局表一份）。需要时向所有者请求。
 - **结构性修复需要改白名单外的文件时：停下，在报告「质询」里写明需要改哪个文件、为什么，不要用变通手段绕过。** 绕过手段包括但不限于下面第 2 节。
 
-## 2. 禁止的写法（出现即退回）
+## 2. 常见补丁写法（默认退回；确有理由按第 0 节说明）
 - **绕过所有权**：Objective-C 关联对象（`objc_setAssociatedObject`）、进程级单例 / 全局注册表（`static let shared`、`static var` 缓存状态）、扩展里偷挂状态、反射、swizzle。
 - **豁免与特例**：为单一场景新增的布尔参数 / 标志（`localReservation:`、`isMutatingX`、`isDispatchingX` 重入标志）、按环境变量或进程类型分支（`XCODE_RUNNING_FOR_PREVIEWS`、`isTesting`）、为测试开的生产分支。
 - **事后对账**：`didSet` 监听 + 「正在修改」标志 + `reconcile…()` 修补另一份状态；自我回退的 `didSet`（应改为派生值）。
