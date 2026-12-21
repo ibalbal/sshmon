@@ -1,0 +1,3 @@
+# B2c 卡审查（只读，新会话）
+**项目目标**：AirTTY 让一个人指挥多个 AI 编程 Agent 在本机和远端持续干活；P2-02 把终端会话核心统一成跨平台的 `TerminalSessionCore`，B2c 让平台（命令槽、Bot、Diff）可靠地拿到命令语义与完成事件、端口提示和模式快照，且恢复 / 回放绝不产生假事件。
+主仓库 `docs/refactor/cards/P2-02b2-B2c.md` 是 Claude 写给 agy 的卡（含目标与所有者裁定：语义状态只归 SwiftTerm `Terminal`、完成由引擎解析顺序事件驱动且「首次 finished」由引擎判定、端口来源只有现有探测）；规格 `docs/refactor/dispatch/P2-02b2-agy.md` §8，契约 `docs/refactor/cards/P2-00-interface.md` §13.6.1。对照 worktree `/Users/y/data/ios/sshmon-wt/p2-02b2` 当前代码（B1、B2a、B2b 已提交）回答：1) 裁定是否正确，有无更简单统一的设计；2) 白名单是否漏了结构上必须改的文件（穷举分支、状态发布、探测调度、块身份与换代）；3) 与 B1 准入、B2a 搜索、B2b 配置 / 冷恢复有无冲突；4) 块身份跨 PTY / 换代如何最简单地保证不复用。结论：可派发 / 调整后派发（列出改动）。中文、1 页内、只读、不运行 git、省额度。
