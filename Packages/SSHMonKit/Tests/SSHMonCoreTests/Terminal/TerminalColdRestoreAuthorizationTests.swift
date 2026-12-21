@@ -156,6 +156,8 @@ final class TerminalColdRestoreAuthorizationTests: XCTestCase {
         XCTAssertTrue(core.renderSource.copyFrame(into: &frame))
         XCTAssertEqual(frame.cols, 100); XCTAssertEqual(frame.rows, 12)
 
+        let claim = await core.requestControl()
+        XCTAssertEqual(claim, .unavailable)
         core.send(.text("blocked\r")); core.paste("blocked"); core.reconnectNow(); await core.saveCheckpoint()
         await core.waitUntilParserIdle()
         let calls = await fake.calls

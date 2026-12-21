@@ -32,6 +32,7 @@ final class TerminalSessionAdmissionTests: XCTestCase {
     }
 
     private func blockedWriter(
+        writeMode: String = "exclusive",
         callbacks: TerminalSessionPlatformCallbacks = .init()
     ) async -> Fixture {
         let demand = DemandLatch()
@@ -40,7 +41,7 @@ final class TerminalSessionAdmissionTests: XCTestCase {
         let recorder = CountingProbePlugin.Recorder()
         let fake = FakeTerminalPTYTransport(
             script: [.attached(makeTestAttachedInfo()), .controlChanged(.init(
-                role: .controller, writeMode: "exclusive", controllerDeviceName: "Mac", controlLease: "lease"
+                role: .controller, writeMode: writeMode, controllerDeviceName: "Mac", controlLease: "lease"
             ))],
             onDemand: { demand.signal() }
         )
@@ -64,6 +65,52 @@ final class TerminalSessionAdmissionTests: XCTestCase {
 
     private func parserBarrier(_ session: TerminalSessionCore) async {
         _ = await session.screenText(range: .init(startRow: 0, startCol: 0, endRow: 0, endCol: 1))
+    }
+
+    func testSharedHandoffPreservesQueuedInputUntilParserCatchesUp() async throws {
+        try await checkSharedHandoff(finishBeforeParsing: false)
+    }
+
+    func testSharedHandoffWritesBothInputsBeforeParsing() async throws {
+        try await checkSharedHandoff(finishBeforeParsing: true)
+    }
+
+    private func checkSharedHandoff(finishBeforeParsing: Bool) async throws {
+        let fixture = await blockedWriter(writeMode: "shared")
+        let session = fixture.session
+        let gate = session.driver.inputGate
+        let admission = try XCTUnwrap(gate.currentAdmissionSnapshot().capture(.user, from: session.publishedInputStamp))
+        session.send(.text("second"))
+        await parserBarrier(session)
+        XCTAssertEqual(fixture.recorder.userInputs.count, 2)
+
+        session.driver.parserQueue.suspend()
+        await fixture.fake.inject(.controlChanged(.init(role: .observer, writeMode: "shared")))
+        await fixture.demand.wait(count: 4)
+        XCTAssertNil(gate.currentAdmissionSnapshot().validate(admission))
+        XCTAssertTrue(gate.token(for: admission).isCurrent())
+        if finishBeforeParsing {
+            let drained = expectation(description: "both writes finish while parser remains suspended")
+            fixture.release.signal()
+            Task {
+                await session.driver.writer.drain()
+                drained.fulfill()
+            }
+            let result = await XCTWaiter.fulfillment(of: [drained], timeout: 3)
+            XCTAssertEqual(result, .completed)
+            let accepted = await fixture.fake.acceptedWrites
+            XCTAssertEqual(accepted, ["first", "second"].map { Data($0.utf8) })
+        }
+        session.driver.parserQueue.resume()
+        await session.coalescer.waitUntilDrained()
+        XCTAssertNil(gate.currentAdmissionSnapshot().validate(admission))
+
+        let writes = await fixture.finishWrites()
+        let accepted = await fixture.fake.acceptedWrites
+        XCTAssertEqual(writes, ["first", "second"].map { Data($0.utf8) })
+        XCTAssertEqual(accepted, writes)
+        XCTAssertTrue(fixture.notices.isEmpty)
+        await session.detach()
     }
 
     func testFullRingReportsEveryRejectedByteAndOnlySignalsAcceptedInputs() async {

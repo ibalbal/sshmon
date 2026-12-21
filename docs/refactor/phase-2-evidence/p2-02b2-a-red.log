@@ -1,0 +1,137 @@
+# P2-02b-2 Stage A — RED-First Execution Log (`p2-02b2-a-red.log`)
+
+- **Worktree**: `/Users/y/data/ios/sshmon-wt/p2-02b2`
+- **Author**: `test-author`
+- **Test Files (public `import SwiftTerm`, zero AppKit/UIKit/NSEvent, zero sleep/polling, hardcoded spec literals)**:
+  - `Packages/SwiftTerm/Tests/SwiftTermTests/TerminalKeyEncodingTests.swift`: **479 lines** (<= 500)
+  - `Packages/SwiftTerm/Tests/SwiftTermTests/TerminalKeyEncodingKittyTests.swift`: **360 lines** (<= 500)
+- **Vector Specification**: `docs/refactor/phase-2-evidence/p2-02b2-a-vectors.md` (all D1–D13 & K1–K12 locked)
+
+---
+
+## Phase 1: Compile-RED (Before TerminalKeyEvent / Terminal.encode)
+
+Executed BEFORE `encoder` modified any file under `Packages/SwiftTerm/Sources/**`.
+
+- **Command**:
+  ```sh
+  EXTERNAL_TOOLCHAINS_DIR=/private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0.fs7MLf \
+  swift test --disable-sandbox --package-path Packages/SwiftTerm --scratch-path .build/p2-02b2-a-swiftterm --filter 'TerminalKeyEncoding'
+  ```
+  *(Note: `EXTERNAL_TOOLCHAINS_DIR` is queried from `xcodebuild -showComponent MetalToolchain` matching `scripts/test-all.sh:138-142` so Xcode 27's standalone SwiftPM compiles `Shaders.metal`.)*
+- **Exit Code**: `1` (Duration: 22s)
+- **Result**: `SwiftTerm` target compiled cleanly (`[101 / 117] SwiftTerm`); `SwiftTermTests` target failed compilation strictly due to missing Stage A public API symbols (`TerminalKeyEvent` and `Terminal.encode(_:)`).
+
+### Distinct Error Summary
+
+```text
+ 140 error: cannot find 'TerminalKeyEvent' in scope
+ 140 error: value of type 'Terminal' has no member 'encode'
+  32 error: dictionary of type 'T' cannot be used with array literal
+  20 error: use [:] to get an empty dictionary literal
+```
+
+### Verbatim Failure Excerpt
+
+```text
+Building for debugging...
+[Planning deferred tasks]
+[101 / 117] SwiftTerm
+[107 / 118] SwiftTermTests-product
+[125 / 136] SwiftTermTests-product
+error: SwiftCompile normal arm64 /Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalKeyEncodingKittyTests.swift failed with a nonzero exit code. Command line:     cd /Users/y/data/ios/sshmon-wt/p2-02b2/Packages
+    builtin-SwiftPerFileCompile TerminalKeyEncodingKittyTests.swift
+/Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalKeyEncodingKittyTests.swift:26:40: error: cannot find 'TerminalKeyEvent' in scope
+ 24 |         let disambig = makeTerminal(kittyFlags: [.disambiguate])
+ 25 |         disambig.feed(text: "\u{1B}[?1h")
+ 26 |         XCTAssertEqual(disambig.encode(TerminalKeyEvent(key: .functional(.up))), [0x1B, 0x5B, 0x41], "V22")
+    |                                        `- error: cannot find 'TerminalKeyEvent' in scope
+ 27 |         XCTAssertEqual(disambig.encode(TerminalKeyEvent(key: .functional(.home))), [0x1B, 0x5B, 0x48], "V38")
+ 28 |         XCTAssertEqual(disambig.encode(TerminalKeyEvent(key: .functional(.end))), [0x1B, 0x5B, 0x46], "V39")
+
+/Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalKeyEncodingKittyTests.swift:26:33: error: value of type 'Terminal' has no member 'encode'
+ 24 |         let disambig = makeTerminal(kittyFlags: [.disambiguate])
+ 25 |         disambig.feed(text: "\u{1B}[?1h")
+ 26 |         XCTAssertEqual(disambig.encode(TerminalKeyEvent(key: .functional(.up))), [0x1B, 0x5B, 0x41], "V22")
+    |                                 `- error: value of type 'Terminal' has no member 'encode'
+ 27 |         XCTAssertEqual(disambig.encode(TerminalKeyEvent(key: .functional(.home))), [0x1B, 0x5B, 0x48], "V38")
+ 28 |         XCTAssertEqual(disambig.encode(TerminalKeyEvent(key: .functional(.end))), [0x1B, 0x5B, 0x46], "V39")
+...
+error: Build failed
+error: fatalError
+```
+
+---
+
+## Phase 2: Executable Behavioral-RED (Before KittyKeyboardEncoder Fixes)
+
+Executed AFTER `encoder` landed thin public API scaffolding (`TerminalKeyEvent.swift`, `KittyKeyboardProtocol.swift` conformances, `KittyKey`/`KittyFunctionalKey` aliases, and thin `Terminal+KeyEncoding.swift` delegating to UNMODIFIED `KittyKeyboardEncoder.encode(_:)`).
+
+- **Command**:
+  ```sh
+  EXTERNAL_TOOLCHAINS_DIR=/private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0.fs7MLf \
+  swift test --disable-sandbox --package-path Packages/SwiftTerm --scratch-path .build/p2-02b2-a-swiftterm --filter 'TerminalKeyEncoding'
+  ```
+- **Exit Code**: `1` (Build complete in 7.06s; Duration: 16s)
+- **Summary**: **20 tests executed, 131 assertion failures (0 unexpected)** in 0.247s:
+  - `TerminalKeyEncodingKittyTests`: 8 tests executed, **18 failures** (`K1`, `K4`, `K8`, `K9`, `K11`/`D12`, `K12`)
+  - `TerminalKeyEncodingTests`: 12 tests executed, **113 failures** (`K1`, `K2`, `K3`/`D11`, `K5`, `K6`, `K8`, `K10`, `D5`, `D8`, `D10`, plus legacy `Alt+<text>` fast-path bug on `V153`/`V155`/`V156`)
+  - `K7` (`Sendable`/`Equatable`/`Hashable`) verified passing via `testPublicAPIConformancesAndDefaults`.
+
+### Defect & Ruling Failure Matrix Proven RED
+
+| Defect / Ruling | Failing Test Case(s) | Observed Unmodified Output vs Expected |
+| --- | --- | --- |
+| **K1** (`repeatPress` dropped / mis-encoded) | `testKittyEventTypesPressRepeatRelease`, `testLegacyRepeatReleaseComposingIMEAndNoOps` | `V180`/`V186` -> `[]` (exp `[13]`); `V187` -> `CSI 13;1:2u` (exp `[13]`); legacy repeat Ctrl+c -> `CSI 99;5u` (exp `[3]`); legacy repeat Enter/Tab/BS/Esc -> `[]` |
+| **K2 / D10** (legacy `Ctrl+Shift`) | `testLegacyControlTableCtrlShiftAndUnmapped` | `V149` -> `CSI 97;6u` (exp `[1]`); `V150` -> `CSI 45;6u` (exp `[31]`); `V151` -> `CSI 47;6u` (exp `[127]`) |
+| **K3 / D11** (legacy `Super`/`Hyper`/`Meta`) | `testLegacyAltSuperHyperMetaAndLockModifiers` | `V157`–`V159` with text -> `[97]`, with nil -> `CSI 97;9u`/`17u`/`33u` (exp `[]`) |
+| **K4** (`disambiguate` `Super`/`Hyper`/`Meta` + text) | `testKittyModifiersSuperHyperMetaAndLocks` | `V166`–`V168` -> `[97]` (exp `CSI 97;9u`/`17u`/`33u`) |
+| **K5** (legacy `F3`) | `testLegacyFunctionKeysF1ToF35` | `V54` -> `CSI 13~` (exp `ESC O R`); `V58` -> `CSI 13;5~` (exp `CSI 1;5R`) |
+| **K6** (legacy lock modifiers) | `testLegacyAltSuperHyperMetaAndLockModifiers` | `V160` -> `CSI 1;65A` (exp `CSI A`); `V161` -> `CSI 1;130A` (exp `CSI 1;2A`); delete/F5 leaked lock bits |
+| **K8** (`.none` empty/nil emits `CSI 0 u`) | `testKittyComposingIMECommittedAndEmptyGuards`, `testLegacyRepeatReleaseComposingIMEAndNoOps` | `V268`–`V271` & empty/nil `imeCommitted` -> `CSI 0 u` `[27, 91, 48, 117]` (exp `[]`) |
+| **K9** (`.enter` release with text) | `testKittyComposingIMECommittedAndEmptyGuards` | `V273` -> UTF-8 `"中文"` (exp `[]`) |
+| **K10 / D10** (unmapped legacy `Ctrl+0/1/9/-/;`) | `testLegacyControlTableCtrlShiftAndUnmapped` | `Ctrl+0/1/9/-/;` -> plain ASCII `[48]`/`[49]`/`[57]`/`[45]`/`[59]` (exp `[]`) |
+| **K11 / D12** (`reportAlternates` alone) | `testKittyReportAlternatesAndD12` | `Shift+a` `repeatPress` under `[.reportAlternates]` alone -> `CSI 97:65;2u` (exp `[65]`) |
+| **K12** (modified Enter/Tab/BS release) | `testKittyEventTypesPressRepeatRelease` | `V192`, `Shift+Tab` release, `Ctrl+BS` release under `[.disambiguate, .reportEvents]` -> `[]` (exp `CSI 13;2:3u`/`9;2:3u`/`127;5:3u`) |
+| **D5** (`modifyOtherKeys` levels 1 & 2) | `testModifyOtherKeysLevels1And2AndPrecedence`, `testDynamicModeSwitchingOnSingleTerminal` | `V99`, `V100`, `V102`–`V107` -> legacy/CSI-u instead of `CSI 27;<mod>;<codepoint>~` (13 failures) |
+| **D8** (legacy F13–F35, keypad DECKPAM/numeric/nav, lock/media) | `testLegacyFunctionKeysF1ToF35`, `testLegacyKeypadNormalApplicationNavAndLockMedia`, `testDynamicModeSwitchingOnSingleTerminal` | Legacy F13–F35, 18 numeric keypad keys, 18 DECKPAM keys, 11 keypad nav keys, and 12 lock/media keys all leaked Kitty `CSI 57xxx u` |
+| **Legacy Alt+text fast-path** (`KENC:240`) | `testLegacyAltSuperHyperMetaAndLockModifiers` | `V153`/`V155`/`V156` (`Alt+a`/`1`/`é` with `text` set) -> dropped `0x1B` prefix (`[97]` instead of `[27, 97]`) |
+
+### Verbatim Failure Summary Output
+
+```text
+Build complete! (7.06秒)
+Test Suite 'Selected tests' started at 2026-12-14 18:29:24.028.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-14 18:29:24.029.
+Test Suite 'TerminalKeyEncodingKittyTests' started at 2026-12-14 18:29:24.029.
+...
+  testKittyComposingIMECommittedAndEmptyGuards: 6 failures (V270 K8, V271 K8, K8 imeCommitted nil/empty, V273 K9 imeCommitted/normal)
+  testKittyDisambiguateAndReportAllKeysSpecials: passed
+  testKittyEventTypesPressRepeatRelease: 8 failures (V180 K1, V186 K1, V187 K1, K1 tab/bs repeat, V192 K12, K12 Shift+Tab/Ctrl+BS release)
+  testKittyModifiersSuperHyperMetaAndLocks: 3 failures (V166 K4, V167 K4, V168 K4)
+  testKittyPureModifiersLockMediaAndKeypadCodes: passed
+  testKittyReportAlternatesAndD12: 1 failure (D12 K11 reportAlternates alone repeat)
+  testKittyReportTextAndAllFiveFlags: passed
+  testKittyStackOperationsAndAltScreenIsolation: passed
+Test Suite 'TerminalKeyEncodingKittyTests' failed at 2026-12-14 18:29:24.247.
+	 Executed 8 tests, with 18 failures (0 unexpected) in 0.217 (0.218) seconds
+Test Suite 'TerminalKeyEncodingTests' started at 2026-12-14 18:29:24.247.
+  testDynamicModeSwitchingOnSingleTerminal: 4 failures (D8 keypad numeric/DECKPAM, D5 mok2)
+  testLegacyAltSuperHyperMetaAndLockModifiers: 13 failures (V153/155/156 Alt+text fast-path, V157-159 D11/K3, V160-161 K6)
+  testLegacyControlTableCtrlShiftAndUnmapped: 8 failures (K10 Ctrl+0/1/9, V280-281, V149 K2, V150-151 D10)
+  testLegacyCursorKeysNormalApplicationAndModifiers: passed
+  testLegacyEnterTabEscapeBackspace: passed
+  testLegacyFunctionKeysF1ToF35: 5 failures (V54/V58 K5 F3, V81 D8 F13/F20/F35)
+  testLegacyKeypadNormalApplicationNavAndLockMedia: 61 failures (D8 18 numeric + 18 DECKPAM + 2 restored + 11 nav + 12 lock/media)
+  testLegacyNavigationAndEditingKeys: passed
+  testLegacyPlainTextShiftedAndMultiScalarUTF8: passed
+  testLegacyRepeatReleaseComposingIMEAndNoOps: 9 failures (K1 repeat Ctrl+c/Enter/Tab/BS/Esc, K8 V268-269/imeCommitted empty/nil)
+  testModifyOtherKeysLevels1And2AndPrecedence: 13 failures (D5 V99/100/102-107 + mok1/mok2 edge cases)
+  testPublicAPIConformancesAndDefaults: passed
+Test Suite 'TerminalKeyEncodingTests' failed at 2026-12-14 18:29:24.278.
+	 Executed 12 tests, with 113 failures (0 unexpected) in 0.030 (0.031) seconds
+Test Suite 'SwiftTermTests.xctest' failed at 2026-12-14 18:29:24.278.
+	 Executed 20 tests, with 131 failures (0 unexpected) in 0.247 (0.249) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 18:29:24.278.
+	 Executed 20 tests, with 131 failures (0 unexpected) in 0.247 (0.250) seconds
+```

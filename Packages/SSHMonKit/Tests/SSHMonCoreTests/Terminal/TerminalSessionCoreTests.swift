@@ -73,18 +73,18 @@ final class TerminalSessionCoreTests: XCTestCase {
         let scheduler = ManualTerminalSessionScheduler()
         let demand = DemandLatch()
         let (session, fake) = makeSession(
-            script: [.attached(makeTestAttachedInfo())],
+            script: [.attached(makeTestAttachedInfo()), .controlChanged(.init(role: .controller, writeMode: "exclusive"))],
             scheduler: scheduler,
             onDemand: { demand.signal() }
         )
 
         session.start()
-        await demand.wait(count: 2)
+        await demand.wait(count: 3)
         await session.waitUntilParserIdle()
         XCTAssertEqual(session.state.activity, .idlePrompt)
 
         var offset: UInt64 = 0
-        var demandCount = 2
+        var demandCount = 3
         func feedLive(_ text: String) async {
             let seg = makeOutputSegment(text, kind: .live, at: offset, shellGeneration: 1)
             offset = seg.offsets.upperBound
@@ -282,7 +282,7 @@ final class TerminalSessionCoreTests: XCTestCase {
 
         let seg = makeOutputSegment("\u{1b}[cAB\u{1b}[6n", kind: .live, at: 0)
         let (session, fake) = makeSession(
-            script: [.attached(makeTestAttachedInfo(sessionID: "sess-da")), .output(seg)],
+            script: [.attached(makeTestAttachedInfo(sessionID: "sess-da")), .controlChanged(.init(role: .controller, writeMode: "exclusive")), .output(seg)],
             plugins: [CountingProbePlugin(recorder: recorder)],
             scheduler: scheduler,
             onDemand: { demand.signal() },
@@ -292,7 +292,7 @@ final class TerminalSessionCoreTests: XCTestCase {
         )
 
         session.start()
-        await demand.wait(count: 3)
+        await demand.wait(count: 4)
         await fulfillment(of: [repliesDone], timeout: 5.0)
         await session.waitUntilParserIdle()
 
@@ -319,7 +319,7 @@ final class TerminalSessionCoreTests: XCTestCase {
         writesExp.expectedFulfillmentCount = 4
 
         let (session, fake) = makeSession(
-            script: [.attached(makeTestAttachedInfo())],
+            script: [.attached(makeTestAttachedInfo()), .controlChanged(.init(role: .controller, writeMode: "exclusive"))],
             scheduler: scheduler,
             onDemand: { demand.signal() },
             onCall: { call in
@@ -328,7 +328,7 @@ final class TerminalSessionCoreTests: XCTestCase {
         )
 
         session.start()
-        await demand.wait(count: 2)
+        await demand.wait(count: 3)
         await session.waitUntilParserIdle()
 
         session.send(.text("abc"))
@@ -337,7 +337,7 @@ final class TerminalSessionCoreTests: XCTestCase {
 
         let enableBP = makeOutputSegment("\u{1b}[?2004h", kind: .live, at: 0)
         await fake.inject(.output(enableBP))
-        await demand.wait(count: 3)
+        await demand.wait(count: 4)
         await session.waitUntilParserIdle()
 
         session.paste("wrapped\r\ntext")
