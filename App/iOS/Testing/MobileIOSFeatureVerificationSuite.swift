@@ -331,7 +331,7 @@ public enum MobileIOSFeatureVerificationSuite {
                     throw TestFailure("Expected a route diagnostic for unsupported jump configuration")
                 }
             }
-            let terminalStore = TerminalStore()
+            let terminalStore = TerminalStore(appearanceStore: .makeIsolated())
             let incomplete = PersistentPTYSessionRecord(sessionID: UUID(), ptySessionID: "stale", hostID: direct.id)
             guard !terminalStore.reattachPersistedPTY(incomplete, resolvedTarget: ("ssh", "", ssh, nil)),
                   terminalStore.sessions.isEmpty else {
@@ -340,7 +340,7 @@ public enum MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("Fleet identifies hosts and uses only active session and Q52 observations") {
-            let model = MobileAppModel(autoBootstrap: false)
+            let model = MobileAppModel(autoBootstrap: false, terminalAppearanceStore: .makeIsolated())
             model.authStore.configureForPreview(serverURL: nil)
             let node = MeshNodeInfo(id: "peer-a", name: "Workstation")
             let ssh = ServerDefinition(name: node.name, host: "workstation.local", username: "ops")
@@ -357,7 +357,9 @@ public enum MobileIOSFeatureVerificationSuite {
                 throw TestFailure("Idle SSH hosts must not inherit a route from a peer or an endpoint")
             }
             let target = AirTTYConnectionTarget(serverID: native.id.uuidString, peerNodeID: node.id, peerService: .peer)
-            let terminal = MobileTerminalSessionController.makePreviewSession(title: node.name, target: target)
+            let terminal = MobileTerminalSessionController.makePreviewSession(
+                title: node.name, target: target, appearanceStore: model.terminalAppearanceStore
+            )
             model.terminalStore.registerSession(terminal)
             guard model.routeSource(for: peer).summary(languageCode: "zh") == "等待路由" else {
                 throw TestFailure("An active terminal must not fall back to Q52")
@@ -419,6 +421,7 @@ public enum MobileIOSFeatureVerificationSuite {
         await runDiffAndSnippetSyncChecks(check: check, checkAsync: checkAsync)
         await runOrchestrationChecks(check: check, checkAsync: checkAsync)
         await runEcosystemChecks(check: check, checkAsync: checkAsync)
+        await runTerminalSplitAsyncChecks(checkAsync: checkAsync)
         await runTerminalAppearanceChecks(check: check, checkAsync: checkAsync)
         return Report(passed: passed, failed: failures)
     }
