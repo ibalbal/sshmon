@@ -21,6 +21,7 @@ extension TerminalSessionCore {
             box.settle()
         }
 
+        invalidateControlRequest()
         isDetaching = true
         pendingRestoringCheckpoint = nil
         if isRestoring {
@@ -223,6 +224,7 @@ extension TerminalSessionCore {
         // 7. Normal active close: coalesce future callers on this box until host verdict settles.
         let box = CloseSettlementBox()
         activeCloseBox = box
+        invalidateControlRequest()
         isClosePending = true
         driver.closeRequested.withLock { $0 = true }
         await transport.close()

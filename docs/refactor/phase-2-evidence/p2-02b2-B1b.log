@@ -1,0 +1,127 @@
+B1b 2026-12-18 · 运行命令与输出摘录（串行，退出码见各段）
+
+[red] cd Packages/SSHMonKit && swift test --filter TerminalSessionB1bTests  (exit 1)
+52:27: error: value of type 'TerminalSessionCore' has no member 'writeTarget'
+61:38: error: value of type 'TerminalSessionCore' has no member 'deliver'
+87:29: error: value of type 'TerminalAppearanceStore' has no member 'scrollToBottomOnInput'
+24:23: error: value of type 'TerminalSessionPlatformCallbacks' has no member 'inputFollowRequested'
+
+[mod] cd Packages/SSHMonKit && swift test --filter TerminalSessionB1bTests/testR9Kitty  (exit 1)
+326: error: -[SSHMonCoreTests.TerminalSessionB1bTests testR9KittyReportsModifiersWithoutFollowing] : XCTAssertEqual failed: ("1") is not equal to ("0")
+
+[g6] cd Packages/SSHMonKit && swift test --filter TerminalSessionB1bTests  (exit 0)
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8AuthorizationRevocationSettlesPendingReservation]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8CancellationBeforeEncodingAndRelease]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8CancelQueuedAndInFlight]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8InvalidationAcrossControlAndHandleChanges]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8PurgeBeforeBlockedWriterReturns]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8SharedFIFOAndBudget]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8TargetEncodingAndFeedback]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8TransportResultsAndSingleLinePaste]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9AppearanceAndFollow]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9DeniedAndAlternateScreenPreserveHistory]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9KittyReportsModifiersWithoutFollowing]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9Q40FollowsIntentOnceRegardlessOfTransportFeedback]' passed (0.004 seconds).
+Test Suite 'TerminalSessionB1bTests' passed at 2026-12-18 12:40:35.380.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.083 (0.084) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-18 12:40:35.380.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.083 (0.084) seconds
+
+[kit] cd Packages/SSHMonKit && swift test  (exit 1)
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-18 12:40:45.580.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.017 (0.017) seconds
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-18 12:40:45.654.
+	 Executed 31 tests, with 0 failures (0 unexpected) in 0.011 (0.015) seconds
+Test Case '-[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent]' skipped (0.001 seconds).
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-18 12:40:55.180.
+	 Executed 89 tests, with 1 test skipped and 0 failures (0 unexpected) in 9.447 (9.463) seconds
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-18 12:40:55.929.
+	 Executed 30 tests, with 0 failures (0 unexpected) in 0.669 (0.678) seconds
+go.mod requires go >= 1.25.0 (running go 1.24.3; GOTOOLCHAIN=local)
+go.mod requires go >= 1.25.0 (running go 1.24.3; GOTOOLCHAIN=local)
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' failed (0.554 seconds).
+Test Suite 'ConnectionNetdIntegrationTests' failed at 2026-12-18 12:41:11.861.
+	 Executed 1 test, with 1 failure (0 unexpected) in 0.554 (0.554) seconds
+Test Suite 'TerminalSessionB1aTests' passed at 2026-12-18 12:42:08.951.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.073 (0.075) seconds
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8AuthorizationRevocationSettlesPendingReservation]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8CancellationBeforeEncodingAndRelease]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8CancelQueuedAndInFlight]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8InvalidationAcrossControlAndHandleChanges]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8PurgeBeforeBlockedWriterReturns]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8SharedFIFOAndBudget]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8TargetEncodingAndFeedback]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8TransportResultsAndSingleLinePaste]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9AppearanceAndFollow]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9DeniedAndAlternateScreenPreserveHistory]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9KittyReportsModifiersWithoutFollowing]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9Q40FollowsIntentOnceRegardlessOfTransportFeedback]' passed (0.005 seconds).
+Test Suite 'TerminalSessionB1bTests' passed at 2026-12-18 12:42:09.037.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.084 (0.086) seconds
+Test Case '-[SSHMonCoreTests.TerminalSessionThroughputTests testBenchmarkFiftyMiBThroughputAndMainThreadHeartbeat]' skipped (0.001 seconds).
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-18 12:42:11.069.
+	 Executed 914 tests, with 1 test skipped and 1 failure (0 unexpected) in 74.864 (75.044) seconds
+
+[netd] cd Packages/SSHMonKit && PATH="/opt/homebrew/opt/go@1.25/bin:$PATH" swift test --skip-build --filter ConnectionNetdIntegrationTests  (exit 0)
+Test Suite 'ConnectionNetdIntegrationTests' passed at 2026-12-18 12:42:30.801.
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.024 (4.024) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-18 12:42:30.801.
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.024 (4.024) seconds
+
+[term] cd Packages/SwiftTerm && swift test  (exit 0)
+Test Case '-[SwiftTermTests.TerminalCheckpointTests testBenchmark]' skipped (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalFeedBenchmarkTests testFiftyMiBWith120HzDisplay]' skipped (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven]' skipped (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXContinuity100kLinesAnd50MiBConcurrentScroll]' skipped (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXFontThemeSwitch100kResizeReflowAndVisibleIdle]' skipped (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' skipped (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXInteractionLatencyFourConditions]' skipped (0.000 seconds).
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-18 12:42:49.564.
+	 Executed 243 tests, with 7 tests skipped and 0 failures (0 unexpected) in 10.544 (10.580) seconds
+
+[tsan] cd Packages/SSHMonKit && swift test --sanitize=thread --filter 'TerminalSession(B1a|B1b|Admission|PreStart|Rework1|Concurrency)Tests|TerminalAppearanceStoreTests'  (exit 0)
+Test Suite 'TerminalSessionB1aTests' passed at 2026-12-18 12:43:35.770.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.184 (0.186) seconds
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8AuthorizationRevocationSettlesPendingReservation]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8CancellationBeforeEncodingAndRelease]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8CancelQueuedAndInFlight]' passed (0.021 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8InvalidationAcrossControlAndHandleChanges]' passed (0.022 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8PurgeBeforeBlockedWriterReturns]' passed (0.033 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8SharedFIFOAndBudget]' passed (0.024 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8TargetEncodingAndFeedback]' passed (0.024 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8TransportResultsAndSingleLinePaste]' passed (0.032 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9AppearanceAndFollow]' passed (0.016 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9DeniedAndAlternateScreenPreserveHistory]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9KittyReportsModifiersWithoutFollowing]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9Q40FollowsIntentOnceRegardlessOfTransportFeedback]' passed (0.012 seconds).
+Test Suite 'TerminalSessionB1bTests' passed at 2026-12-18 12:43:36.002.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.229 (0.231) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-18 12:43:40.706.
+	 Executed 51 tests, with 0 failures (0 unexpected) in 5.222 (5.233) seconds
+
+[hooks] ./scripts/check-unwired-hooks.sh  (exit 0)
+PASS: All non-allowlisted optional hooks are wired (141 scanned, 125 wired, 16 allowlisted across 690 files).
+
+[audit] cd Packages/SSHMonKit/Sources/SSHMonCore/Terminal (rg exit 1 = no matches)
+rg -n 'enqueueUserWrite\(|enqueuePaste\(|transport\.write(Immediately)?\(|try\? await input\.submit|replySessionID' TerminalSession*.swift TerminalPTYTransport.swift
+TerminalPTYTransport.swift:52:            return try await transport.writeImmediately(data, forSessionID: sessionID, token: token)
+TerminalPTYTransport.swift:54:        await transport.write(data, token: token)
+exit=0
+rg -n 'func write\(_ [^:]+: Data\)|func writeImmediately\(_ [^:]+: Data, forSessionID [^:]+: String\)|\.write(Immediately)?\(.*expectedGeneration:' TerminalSession*.swift TerminalPTYTransport.swift
+exit=1
+8:    func write(_ data: Data, token: TerminalWriteToken) async
+9:    func writeImmediately(_ data: Data, forSessionID sessionID: String, token: TerminalWriteToken) async throws -> Bool
+     110 TerminalAppearanceStore.swift
+     491 TerminalSessionCore.swift
+     301 TerminalSessionInputGate.swift
+     110 TerminalSessionInputs.swift
+      87 TerminalSessionDelivery.swift
+     228 TerminalSessionTypes.swift
+     165 TerminalSessionScope.swift
+     335 TerminalSessionWriteQueue.swift
+     195 TerminalSessionTransportWriter.swift
+     394 ../../../Tests/SSHMonCoreTests/Terminal/TerminalSessionB1bTests.swift
+     500 ../../../Tests/SSHMonCoreTests/Terminal/TerminalSessionTestHelpers.swift
+    2916 total
+rg -n 'enqueueUserWrite\(|enqueuePaste\(|transport\.write(Immediately)?\(|try\? await input\.submit|replySessionID' TerminalSession*.swift
+exit=1

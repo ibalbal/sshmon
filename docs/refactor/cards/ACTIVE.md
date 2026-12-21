@@ -2,7 +2,8 @@
 
 | 卡 | 执行方 | 占用范围 | 状态 |
 | --- | --- | --- | --- |
-| P2-02b-2 B 段（B1 输入 → B2a/b/c 显示） | Codex（用户 2026-12-18 批准重规划）；worktree `../sshmon-wt/p2-02b2`（分支 `refactor/p2-02b2`，A 段已提交 d7b72c9、已合主线） | 见 [重规划](P2-02b2-B.md)、[B1 派发](../dispatch/P2-02b2-B1-codex.md)：SSHMonKit Terminal 输入 / 控制 / 投递 / 跟随；不改 App 页面 | B1a 执行中（2026-12-18） |
-| P2-02b-1b-ii（存档与冷恢复） | agy `/swarm`（独立 worktree `../sshmon-wt/p2-02b1b-ii`，分支 `refactor/p2-02b1b-ii`） | 见 [卡](../dispatch/P2-02b1b-ii-agy.md)「允许修改」：`SSHMonCore/Terminal/**`（Core 与存档）、相关测试与基准调用点 | 执行中（2026-12-14） |
+| P2-02b-2 B1 / B2a | — | — | ✅ B1 合入 4b1dd2b；B2a 合入 12dfe5b，主线 direct 20261221-212715-40868 / mas 20261221-211041-36575 PASS |
+| P2-02b-2 B2b 引擎配置 | agy（单进程）；worktree `../sshmon-wt/p2-02b2` | 见 [卡](P2-02b2-B2b.md)「只能修改」 | 执行中（2026-12-21）；B2c 串行在后 |
+| P2-06A+B 合并返工 | agy（单进程）；worktree `../sshmon-wt/p2-06b`（已合 06A f3748c5 + 06B 2138f76 → e0e4839） | 见 [卡](../dispatch/P2-06AB-fix-agy.md)「只能修改」：iOS 终端相关文件 | 执行中（2026-12-21） |
 
 各卡完成情况见 [TASKS.md](../TASKS.md)。

@@ -35,8 +35,10 @@ public final class TerminalSessionInputAdmission: Sendable {
     }
 
     public func admit(_ data: Data, forSessionID sessionID: String? = nil) -> TerminalAdmittedInput? {
-        guard let stamp = gate.captureUserSubmissionStamp() else { return nil }
-        return TerminalAdmittedInput(data: data, sessionID: sessionID, token: gate.token(for: stamp))
+        let kind: WriteAdmission.Kind = sessionID == nil ? .user : .reply(generation: nil)
+        guard let admission = gate.captureParsed(kind),
+              sessionID == admission.immediateSessionID else { return nil }
+        return TerminalAdmittedInput(data: data, sessionID: sessionID, token: gate.token(for: admission))
     }
 }
 

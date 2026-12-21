@@ -16,7 +16,7 @@ public enum TerminalOSC52Policy: String, CaseIterable, Codable, Sendable {
 public final class TerminalAppearanceStore {
     private enum Key: String {
         case fontFamily, fontSize, lineHeightMultiplier, themeIDLight, themeIDDark
-        case ligaturesEnabled, cursorStyle, visualBell, osc52Policy, scrollbackLines
+        case ligaturesEnabled, cursorStyle, visualBell, scrollToBottomOnInput, osc52Policy, scrollbackLines
 
         var name: String { "airtty.terminal." + rawValue }
     }
@@ -35,6 +35,9 @@ public final class TerminalAppearanceStore {
     }
     public var ligaturesEnabled: Bool {
         didSet { persist(.ligaturesEnabled, ligaturesEnabled, replacing: oldValue) }
+    }
+    public var scrollToBottomOnInput: Bool {
+        didSet { persist(.scrollToBottomOnInput, scrollToBottomOnInput, replacing: oldValue) }
     }
     public var visualBell: Bool {
         didSet { persist(.visualBell, visualBell, replacing: oldValue) }
@@ -79,6 +82,7 @@ public final class TerminalAppearanceStore {
         themeIDDark = read(.themeIDDark) ?? "adaptive"
         ligaturesEnabled = read(.ligaturesEnabled) ?? true
         cursorStyle = read(.cursorStyle).flatMap(TerminalCursorStyle.init(rawValue:)) ?? .blinkBar
+        scrollToBottomOnInput = read(.scrollToBottomOnInput) ?? true
         visualBell = read(.visualBell) ?? true
         osc52Policy = read(.osc52Policy).flatMap(TerminalOSC52Policy.init(rawValue:)) ?? .allow
         storedScrollback = Self.scrollback(read(.scrollbackLines))

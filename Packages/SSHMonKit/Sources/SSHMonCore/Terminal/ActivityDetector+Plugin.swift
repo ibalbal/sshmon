@@ -8,6 +8,7 @@ extension ActivityDetector {
     ) -> TerminalActivity? {
         gate.observe(signal)
         let previous = lastObservedActivityState
+        var explicitIdleAfterBusy = false
         switch signal {
         case .link(let link):
             switch link {
@@ -70,12 +71,26 @@ extension ActivityDetector {
             guard status == .connected, gate.canRead else { return nil }
             changeScreen(screen.isAlternateScreen, screen: screen, now: now)
             probe(screen, now: now)
+        case .progress(let progressState, _):
+            switch progressState {
+            case .set, .indeterminate:
+                _ = applyProgressReport(busy: true, isExplicitRemove: false, now: now)
+            case .remove:
+                explicitIdleAfterBusy = applyProgressReport(busy: false, isExplicitRemove: true, now: now)
+            case .pause, .error:
+                _ = applyProgressReport(busy: false, isExplicitRemove: false, now: now)
+            }
         case .bell:
             return nil
         }
         // Only the activity field crosses the parser boundary. Presentation and
         // delivery of notifications stay in the platform layer.
-        _ = reconcileTransition(status: status, hasStarted: status != .idle, now: now)
+        _ = reconcileTransition(
+            status: status,
+            hasStarted: status != .idle,
+            now: now,
+            explicitIdleAfterBusy: explicitIdleAfterBusy
+        )
         return previous == lastObservedActivityState ? nil : lastObservedActivityState
     }
 

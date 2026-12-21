@@ -439,8 +439,29 @@ if (( failures > 0 )); then
     exit 1
 fi
 
-max_app=$(find App/macOS App/iOS App/Shared App/Widgets App/Helpers -name '*.swift' -exec wc -l {} + | grep -v ' total$' | sort -nr | head -n 1 | awk '{print $1 " (" $2 ")"}')
-max_pkg=$(find Packages/SSHMonKit/Sources -name '*.swift' -exec wc -l {} + | grep -v ' total$' | sort -nr | head -n 1 | awk '{print $1 " (" $2 ")"}')
+largest_swift_file() {
+    find "$@" -name '*.swift' -exec wc -l {} + | awk '
+        {
+            count = $1 + 0
+            path = $0
+            sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "", path)
+            if (path == "total") next
+            if (!seen || count > max_lines || (count == max_lines && path < max_path)) {
+                max_lines = count
+                max_path = path
+                seen = 1
+            }
+        }
+        END {
+            if (seen) {
+                printf "%d (%s)\n", max_lines, max_path
+            }
+        }
+    '
+}
+
+max_app=$(largest_swift_file App/macOS App/iOS App/Shared App/Widgets App/Helpers)
+max_pkg=$(largest_swift_file Packages/SSHMonKit/Sources)
 if (( warnings > 0 )); then
     echo "PASS: All Apple development standard checks passed (with $warnings advisory warning(s))!"
 else

@@ -1,32 +1,125 @@
 import Foundation
 import os
 
-/// Snapshot of the five attachment/generation/revocation epochs stamped onto every user write
-/// and automatic terminal reply at admission time (B1, Structural #4).
+/// Identity installed with the displayed frame. Permission itself belongs to delivered.
 struct WriteAdmissionStamp: Sendable, Equatable {
-    let handleID: String?
-    let attachEpoch: UInt64
-    let sessionID: String?
-    let writableGeneration: UInt64?
-    let generationEpoch: UInt64
-    let revocationEpoch: UInt64
+    fileprivate(set) var handleID: String?
+    fileprivate(set) var attachEpoch: UInt64 = 0
+    fileprivate(set) var sessionID: String?
+    fileprivate(set) var writableGeneration: UInt64?
+    fileprivate(set) var generationEpoch: UInt64 = 0
+    fileprivate(set) var permissionEpoch: UInt64 = 0
+    fileprivate(set) var online = false
+    fileprivate(set) var connectionEpoch: UInt64 = 0
 }
 
-/// Verified automatic-reply admission carrying the exact session identifier and stamp
-/// that must still match `delivered` when `transport.writeImmediately` executes.
-struct ReplyAdmission: Sendable, Equatable {
+struct TerminalControlTarget: Sendable, Equatable {
     let sessionID: String
-    let stamp: WriteAdmissionStamp
+    let generation: UInt64
+    let attachEpoch: UInt64
+    let generationEpoch: UInt64
+    let connectionEpoch: UInt64
 }
 
-/// Lock-free value snapshot used by `TerminalSessionTransportWriter` to purge stale queued
-/// writes without nesting `inputGate` and `writer` locks.
+struct TerminalControlAdmission: Sendable {
+    let target: TerminalControlTarget
+    let role: AirTTYPTYControlState.Role
+    let arbitrationEpoch: UInt64
+}
+
+private struct InputCursor: Sendable, Equatable {
+    var stamp = WriteAdmissionStamp()
+    var role: AirTTYPTYControlState.Role?
+    var writable = false
+    var arbitrationEpoch: UInt64 = 0
+
+    mutating func advance(_ event: AirTTYTerminalEvent) {
+        switch event {
+        case .attached(let info):
+            stamp.attachEpoch &+= 1
+            stamp.handleID = info.writeHandleID
+            stamp.sessionID = info.sessionID
+            stamp.writableGeneration = info.shellGeneration
+            stamp.online = true
+            writable = false
+            role = nil
+        case .shellReplaced(let generation):
+            stamp.writableGeneration = generation
+            stamp.generationEpoch &+= 1
+        case .controlChanged(let control):
+            if role != control.role { arbitrationEpoch &+= 1 }
+            role = control.role
+            // A grant must not authorize input from an earlier read-only frame.
+            if writable != control.canWrite { stamp.permissionEpoch &+= 1 }
+            writable = control.canWrite
+        case .controlDenied:
+            arbitrationEpoch &+= 1
+        case .reconnecting, .daemonRestarting:
+            // The original handle still owns Q40 until replacement or end.
+            if stamp.online { stamp.connectionEpoch &+= 1 }
+            stamp.online = false
+        case .reconnected:
+            stamp.online = true
+        case .ended:
+            stamp.sessionID = nil
+            role = nil
+            writable = false
+            stamp.online = false
+        case .output, .streamGap, .replayEnded, .routeChanged, .input, .reconnectFailed:
+            break
+        }
+    }
+}
+
+struct WriteAdmission: Sendable, Equatable {
+    enum Kind: Sendable, Equatable {
+        case user, reply(generation: UInt64?), delivery
+    }
+
+    let kind: Kind
+    fileprivate let stamp: WriteAdmissionStamp
+
+    var sessionID: String? { stamp.sessionID }
+    var generation: UInt64? { stamp.writableGeneration }
+    var immediateSessionID: String? {
+        switch kind {
+        case .reply, .delivery: sessionID
+        case .user: nil
+        }
+    }
+}
+
 struct WriteAdmissionSnapshot: Sendable, Equatable {
     let isOpen: Bool
-    let delivered: WriteAdmissionStamp
+    fileprivate let current: WriteAdmissionStamp
+    fileprivate let writable: Bool
 
-    func allows(_ stamp: WriteAdmissionStamp) -> Bool {
-        isOpen && delivered == stamp
+    var permitsUnboundReservation: Bool { isOpen && current.attachEpoch == 0 }
+
+    func capture(_ kind: WriteAdmission.Kind, from stamp: WriteAdmissionStamp) -> WriteAdmission? {
+        let admission = WriteAdmission(kind: kind, stamp: stamp)
+        return validate(admission) == nil ? admission : nil
+    }
+
+    /// A nil rejection means valid. Only Connection decides how to queue offline input.
+    func validate(_ admission: WriteAdmission) -> TerminalDeliveryRejection? {
+        guard isOpen else { return .closed }
+        let stamp = admission.stamp
+        guard stamp.attachEpoch == current.attachEpoch, stamp.handleID == current.handleID,
+              current.sessionID != nil, stamp.sessionID == current.sessionID else { return .notAttached }
+        switch admission.kind {
+        case .user:
+            break
+        case .reply, .delivery:
+            guard stamp.online, current.online,
+                  stamp.connectionEpoch == current.connectionEpoch else { return .notAttached }
+        }
+        guard stamp.generationEpoch == current.generationEpoch,
+              stamp.writableGeneration == current.writableGeneration,
+              let generation = current.writableGeneration else { return .staleGeneration }
+        if case .reply(let expected?) = admission.kind, expected != generation { return .staleGeneration }
+        guard writable, stamp.permissionEpoch == current.permissionEpoch else { return .notWritable }
+        return nil
     }
 }
 
@@ -39,22 +132,15 @@ struct WriteAdmissionSnapshot: Sendable, Equatable {
 /// - `parsed`: updated on `parserQueue` when the corresponding barrier executes.
 final class TerminalSessionInputGate: Sendable {
     private struct State: Sendable {
-        var delivered = WriteAdmissionStamp(
-            handleID: nil,
-            attachEpoch: 0,
-            sessionID: nil,
-            writableGeneration: nil,
-            generationEpoch: 0,
-            revocationEpoch: 0
-        )
-        var parsed = WriteAdmissionStamp(
-            handleID: nil,
-            attachEpoch: 0,
-            sessionID: nil,
-            writableGeneration: nil,
-            generationEpoch: 0,
-            revocationEpoch: 0
-        )
+        var delivered = InputCursor()
+        var parsed = InputCursor()
+        var admissionChanged: (@Sendable () -> Void)?
+
+        func snapshot(closed: Bool = false) -> WriteAdmissionSnapshot {
+            WriteAdmissionSnapshot(isOpen: !closed && isWriteOpen, current: delivered.stamp,
+                                   writable: delivered.writable)
+        }
+
         var inputClosed = false
         var isDetaching = false
         var isEnded = false
@@ -103,192 +189,82 @@ final class TerminalSessionInputGate: Sendable {
         scope?.isLive != false && lock.withLock { !$0.isDetaching && !$0.isEnded && !$0.isRestoring && !$0.isHistoryOnly }
     }
 
-    func currentAdmissionSnapshot() -> WriteAdmissionSnapshot {
-        lock.withLock { state in
-            WriteAdmissionSnapshot(isOpen: state.isWriteOpen, delivered: state.delivered)
+    func currentAdmissionSnapshot(queueClosed: Bool = false) -> WriteAdmissionSnapshot {
+        let live = scope?.isLive != false
+        return lock.withLock { $0.snapshot(closed: queueClosed || !live) }
+    }
+
+    func onAdmissionChanged(_ handler: @escaping @Sendable () -> Void) {
+        lock.withLock { $0.admissionChanged = handler }
+    }
+
+    // Queue operations take the gate lock. Notify only after unlocking, and let
+    // the writer re-read the current snapshot even if notifications overlap.
+    private func update<Result: Sendable>(_ change: @Sendable (inout State) -> Result) -> Result {
+        let (result, notify) = lock.withLock { state in
+            let previous = state.snapshot()
+            let result = change(&state)
+            return (result, previous == state.snapshot() ? nil : state.admissionChanged)
+        }
+        notify?()
+        return result
+    }
+
+    func token(for admission: WriteAdmission) -> TerminalWriteToken {
+        TerminalWriteToken(handleID: admission.stamp.handleID, generation: admission.generation) {
+            self.currentAdmissionSnapshot().validate(admission) == nil
         }
     }
 
-    func token(for stamp: WriteAdmissionStamp) -> TerminalWriteToken {
-        TerminalWriteToken(handleID: stamp.handleID, generation: stamp.writableGeneration) {
-            self.isValid(stamp)
+    var parsedStamp: WriteAdmissionStamp { lock.withLock { $0.parsed.stamp } }
+
+    func captureParsed(_ kind: WriteAdmission.Kind) -> WriteAdmission? {
+        let stamp = parsedStamp
+        return currentAdmissionSnapshot().capture(kind, from: stamp)
+    }
+
+    func observeDeliveredEvent(_ event: AirTTYTerminalEvent) {
+        update { state in
+            state.delivered.advance(event)
+            if case .ended = event { state.inputClosed = true }
         }
     }
 
-    func isValid(_ stamp: WriteAdmissionStamp) -> Bool {
-        scope?.isLive != false && lock.withLock { state in
-            state.isWriteOpen && state.delivered == stamp
-        }
-    }
-
-    /// Updates `delivered` epochs synchronously in `runEventReader` before coalescer admission.
-    /// Returns `true` when epochs or closure changed and pending writer commands should be purged.
-    @discardableResult
-    func observeDeliveredEvent(_ event: AirTTYTerminalEvent) -> Bool {
-        lock.withLock { state in
-            switch event {
-            case .attached(let info):
-                state.delivered = WriteAdmissionStamp(
-                    handleID: info.writeHandleID,
-                    attachEpoch: state.delivered.attachEpoch &+ 1,
-                    sessionID: info.sessionID,
-                    writableGeneration: info.shellGeneration,
-                    generationEpoch: state.delivered.generationEpoch &+ 1,
-                    revocationEpoch: state.delivered.revocationEpoch &+ 1
-                )
-                return true
-            case .shellReplaced(let generation):
-                state.delivered = WriteAdmissionStamp(
-                    handleID: state.delivered.handleID,
-                    attachEpoch: state.delivered.attachEpoch,
-                    sessionID: state.delivered.sessionID,
-                    writableGeneration: generation,
-                    generationEpoch: state.delivered.generationEpoch &+ 1,
-                    revocationEpoch: state.delivered.revocationEpoch
-                )
-                return true
-            case .controlChanged(let control):
-                guard !control.canWrite else { return false }
-                state.delivered = WriteAdmissionStamp(
-                    handleID: state.delivered.handleID,
-                    attachEpoch: state.delivered.attachEpoch,
-                    sessionID: state.delivered.sessionID,
-                    writableGeneration: state.delivered.writableGeneration,
-                    generationEpoch: state.delivered.generationEpoch,
-                    revocationEpoch: state.delivered.revocationEpoch &+ 1
-                )
-                return true
-            case .daemonRestarting:
-                guard state.delivered.sessionID != nil else { return false }
-                state.delivered = WriteAdmissionStamp(
-                    handleID: state.delivered.handleID,
-                    attachEpoch: state.delivered.attachEpoch,
-                    sessionID: nil,
-                    writableGeneration: state.delivered.writableGeneration,
-                    generationEpoch: state.delivered.generationEpoch,
-                    revocationEpoch: state.delivered.revocationEpoch
-                )
-                return true
-            case .ended:
-                state.inputClosed = true
-                state.delivered = WriteAdmissionStamp(
-                    handleID: state.delivered.handleID,
-                    attachEpoch: state.delivered.attachEpoch &+ 1,
-                    sessionID: nil,
-                    writableGeneration: state.delivered.writableGeneration,
-                    generationEpoch: state.delivered.generationEpoch,
-                    revocationEpoch: state.delivered.revocationEpoch
-                )
-                return true
-            case .output, .streamGap, .replayEnded, .routeChanged, .controlDenied,
-                 .reconnecting, .reconnected, .input, .reconnectFailed:
-                return false
-            }
-        }
-    }
-
-    /// Advances `parsed` epochs on `parserQueue` when the corresponding barrier applies.
     func observeParsedEvent(_ event: AirTTYTerminalEvent) {
-        lock.withLock { state in
-            switch event {
-            case .attached(let info):
-                state.parsed = WriteAdmissionStamp(
-                    handleID: info.writeHandleID,
-                    attachEpoch: state.parsed.attachEpoch &+ 1,
-                    sessionID: info.sessionID,
-                    writableGeneration: info.shellGeneration,
-                    generationEpoch: state.parsed.generationEpoch &+ 1,
-                    revocationEpoch: state.parsed.revocationEpoch &+ 1
-                )
-            case .shellReplaced(let generation):
-                state.parsed = WriteAdmissionStamp(
-                    handleID: state.parsed.handleID,
-                    attachEpoch: state.parsed.attachEpoch,
-                    sessionID: state.parsed.sessionID,
-                    writableGeneration: generation,
-                    generationEpoch: state.parsed.generationEpoch &+ 1,
-                    revocationEpoch: state.parsed.revocationEpoch
-                )
-            case .controlChanged(let control):
-                guard !control.canWrite else { return }
-                state.parsed = WriteAdmissionStamp(
-                    handleID: state.parsed.handleID,
-                    attachEpoch: state.parsed.attachEpoch,
-                    sessionID: state.parsed.sessionID,
-                    writableGeneration: state.parsed.writableGeneration,
-                    generationEpoch: state.parsed.generationEpoch,
-                    revocationEpoch: state.parsed.revocationEpoch &+ 1
-                )
-            case .daemonRestarting:
-                state.parsed = WriteAdmissionStamp(
-                    handleID: state.parsed.handleID,
-                    attachEpoch: state.parsed.attachEpoch,
-                    sessionID: nil,
-                    writableGeneration: state.parsed.writableGeneration,
-                    generationEpoch: state.parsed.generationEpoch,
-                    revocationEpoch: state.parsed.revocationEpoch
-                )
-            case .ended:
-                state.isEnded = true
-                state.inputClosed = true
-                state.parsed = WriteAdmissionStamp(
-                    handleID: state.parsed.handleID,
-                    attachEpoch: state.parsed.attachEpoch &+ 1,
-                    sessionID: nil,
-                    writableGeneration: state.parsed.writableGeneration,
-                    generationEpoch: state.parsed.generationEpoch,
-                    revocationEpoch: state.parsed.revocationEpoch
-                )
-            case .output, .streamGap, .replayEnded, .routeChanged, .controlDenied,
-                 .reconnecting, .reconnected, .input, .reconnectFailed:
-                break
-            }
+        update { state in
+            state.parsed.advance(event)
+            if case .ended = event { state.isEnded = true }
         }
     }
 
-    /// Captures a write admission stamp synchronously at user submission time on `@MainActor`.
-    /// Rejects immediately if input is closed or a newer attachment/generation/revocation
-    /// event has already been delivered ahead of what the user's parser has rendered.
-    func captureUserSubmissionStamp() -> WriteAdmissionStamp? {
-        lock.withLock { state in
-            guard state.isWriteOpen, state.parsed == state.delivered else { return nil }
-            return state.delivered
-        }
-    }
-
-    /// Captures a write admission stamp on `parserQueue` for an automatic terminal reply (`.send`)
-    /// produced while parsing a live segment with `segmentShellGeneration`.
-    func captureAutomaticReplyStamp(segmentShellGeneration: UInt64) -> ReplyAdmission? {
-        lock.withLock { state in
-            guard state.isWriteOpen,
-                  let sid = state.parsed.sessionID,
-                  state.delivered.sessionID == sid,
-                  state.delivered.attachEpoch == state.parsed.attachEpoch,
-                  state.delivered.generationEpoch == state.parsed.generationEpoch,
-                  state.delivered.revocationEpoch == state.parsed.revocationEpoch,
-                  state.delivered.writableGeneration == segmentShellGeneration,
-                  state.parsed.writableGeneration == segmentShellGeneration
-            else {
-                return nil
-            }
-            return ReplyAdmission(sessionID: sid, stamp: state.delivered)
+    func controlAdmission(requireParsed: Bool = true) -> TerminalControlAdmission? {
+        guard scope?.isLive != false else { return nil }
+        return lock.withLock { state in
+            let cursor = state.delivered
+            let stamp = cursor.stamp
+            guard state.isWriteOpen, (!requireParsed || cursor == state.parsed), stamp.online, let role = cursor.role,
+                  let sessionID = stamp.sessionID, let generation = stamp.writableGeneration else { return nil }
+            let target = TerminalControlTarget(sessionID: sessionID, generation: generation,
+                                               attachEpoch: stamp.attachEpoch, generationEpoch: stamp.generationEpoch,
+                                               connectionEpoch: stamp.connectionEpoch)
+            return TerminalControlAdmission(target: target, role: role, arbitrationEpoch: cursor.arbitrationEpoch)
         }
     }
 
     func beginRestorePreparation() {
-        lock.withLock { state in
+        update { state in
             state.isRestoring = true
         }
     }
 
     func finishRestorePreparation() {
-        lock.withLock { state in
+        update { state in
             state.isRestoring = false
         }
     }
 
     func enterHistoryOnlyMode() {
-        lock.withLock { state in
+        update { state in
             state.isRestoring = false
             state.isHistoryOnly = true
             state.inputClosed = true
@@ -298,7 +274,7 @@ final class TerminalSessionInputGate: Sendable {
     /// A delivered end fences writes immediately. Side effects follow the parser barrier
     /// unless the user has explicitly detached.
     func beginDetaching() -> Bool {
-        lock.withLock { state in
+        update { state in
             guard !state.isEnded, !state.isDetaching else { return false }
             state.inputClosed = true
             state.isDetaching = true
@@ -307,14 +283,14 @@ final class TerminalSessionInputGate: Sendable {
     }
 
     func markEnded() {
-        lock.withLock { state in
+        update { state in
             state.inputClosed = true
             state.isEnded = true
         }
     }
 
     func closeWithoutStart() {
-        lock.withLock { state in
+        update { state in
             state.inputClosed = true
             state.isDetaching = true
             state.isEnded = true
@@ -322,7 +298,7 @@ final class TerminalSessionInputGate: Sendable {
     }
 
     func shutdownOnDeinit() {
-        lock.withLock { state in
+        update { state in
             state.inputClosed = true
             state.isEnded = true
         }

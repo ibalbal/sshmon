@@ -96,9 +96,11 @@ final class TerminalSessionDeliveryTests: XCTestCase {
             XCTAssertEqual(release.wait(timeout: .now() + 10), .success)
             driver?.parserQueue.async { [weak driver] in driver?.drainInputNotices() }
         }
-        XCTAssertNotNil(driver.writer.writes.reserve(.paste("abc")))
-        driver.observeDeliveredEvent(.shellReplaced(generation: 2))
-        let cleanup = Task.detached { driver.writer.purgeStalePending() }
+        XCTAssertNotNil(driver.writer.writes.reserve(.paste("abc"), source: .unbound))
+        // The first attachment invalidates the unbound reservation and triggers cleanup.
+        let cleanup = Task.detached {
+            driver.inputGate.observeDeliveredEvent(.attached(makeTestAttachedInfo()))
+        }
         await entered.wait()
         driver.parserQueue.sync {
             driver.handleBarrierEvent(.ended(exitCode: 0, error: nil))

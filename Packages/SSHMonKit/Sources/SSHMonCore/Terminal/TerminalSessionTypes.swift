@@ -15,8 +15,16 @@ public enum TerminalInputNotice: Sendable, Equatable {
     case queueFull(bytes: Int)
 }
 
-/// Session input variants supported in P2-02b-1b part i (§3.1; `.key` arrives in 2b-2).
+public enum TerminalControlRequestResult: Sendable, Equatable {
+    case alreadyController
+    case submitted
+    case unavailable
+    case superseded
+    case failed(AirTTYConnError)
+}
+
 public enum TerminalInput: Sendable, Equatable {
+    case key(TerminalKeyEvent)
     case text(String)
     case bytes(Data)
 }
@@ -43,14 +51,42 @@ public struct TerminalSearchQuery: Sendable, Equatable {
     }
 }
 
-/// Search result summary with hard hit ceiling (10,000) (§3.1).
-public struct TerminalSearchSummary: Sendable, Equatable {
-    public var matchCount: Int
-    public var truncated: Bool
+/// Search navigation direction (§13.3).
+public enum TerminalSearchDirection: Sendable, Equatable {
+    case previous
+    case next
+}
 
-    public init(matchCount: Int, truncated: Bool) {
+/// Terminal search / navigation result status (§13.3).
+public enum TerminalSearchStatus: Sendable, Equatable {
+    case ready
+    case noMatches
+    case cleared
+    case invalidRegex
+    case superseded
+    case stale
+}
+
+/// Search result summary with monotonic generation, current index, hard hit ceiling (10,000), and status (§13.3).
+public struct TerminalSearchSummary: Sendable, Equatable {
+    public let generation: UInt64
+    public let matchCount: Int
+    public let currentIndex: Int?
+    public let truncated: Bool
+    public let status: TerminalSearchStatus
+
+    public init(
+        generation: UInt64,
+        matchCount: Int,
+        currentIndex: Int?,
+        truncated: Bool,
+        status: TerminalSearchStatus
+    ) {
+        self.generation = generation
         self.matchCount = matchCount
+        self.currentIndex = currentIndex
         self.truncated = truncated
+        self.status = status
     }
 }
 
@@ -61,17 +97,20 @@ public struct TerminalSessionPlatformCallbacks: Sendable {
     public var clipboardCopy: (@Sendable (Data) -> Void)?
     public var notification: (@Sendable (_ title: String, _ body: String) -> Void)?
     public var sizeChanged: (@Sendable (TerminalSize) -> Void)?
+    public var inputFollowRequested: (@MainActor @Sendable () -> Void)?
     public var reconnectFailed: (@Sendable (AirTTYConnError) -> Void)?
 
     public init(
         clipboardCopy: (@Sendable (Data) -> Void)? = nil,
         notification: (@Sendable (_ title: String, _ body: String) -> Void)? = nil,
         sizeChanged: (@Sendable (TerminalSize) -> Void)? = nil,
-        reconnectFailed: (@Sendable (AirTTYConnError) -> Void)? = nil
+        reconnectFailed: (@Sendable (AirTTYConnError) -> Void)? = nil,
+        inputFollowRequested: (@MainActor @Sendable () -> Void)? = nil
     ) {
         self.clipboardCopy = clipboardCopy
         self.notification = notification
         self.sizeChanged = sizeChanged
+        self.inputFollowRequested = inputFollowRequested
         self.reconnectFailed = reconnectFailed
     }
 }

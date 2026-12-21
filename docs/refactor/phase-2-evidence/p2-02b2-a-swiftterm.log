@@ -1,0 +1,146 @@
+# P2-02b-2 Stage A — Full SwiftTerm Test Suite (`p2-02b2-a-swiftterm.log`)
+
+- **Worktree**: `/Users/y/data/ios/sshmon-wt/p2-02b2`
+- **Timestamp**: `2026-12-14 18:43:50` – `18:44:00`
+- **Command**:
+  ```sh
+  EXTERNAL_TOOLCHAINS_DIR=/private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0.fs7MLf \
+  swift test --disable-sandbox --package-path Packages/SwiftTerm --scratch-path .build/p2-02b2-a-swiftterm
+  ```
+  *(Note: `EXTERNAL_TOOLCHAINS_DIR` points to Xcode 27's mounted `MetalToolchain`, matching `scripts/test-all.sh:138-142` so `Shaders.metal` compiles under standalone SwiftPM.)*
+- **Exit Code**: `0`
+- **Result Summary**: **PASS — Executed 225 tests, with 7 tests skipped (opt-in release benchmarks) and 0 failures (0 unexpected)** in `10.701 (10.733)` seconds (218 passed, 7 skipped, 0 failed across 32 XCTest suites; Swift Testing target 0 tests, 0 failures).
+
+## Suite-Level Verbatim Output
+
+```text
+Building for debugging...
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b2/.build/p2-02b2-a-swiftterm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (0.46秒)
+Test Suite 'All tests' started at 2026-12-14 18:43:50.002.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-14 18:43:50.003.
+Test Suite 'TerminalCheckpointTests' started at 2026-12-14 18:43:50.003.
+/Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalCheckpointTests.swift:12: -[SwiftTermTests.TerminalCheckpointTests testBenchmark] : Test skipped
+Test Case '-[SwiftTermTests.TerminalCheckpointTests testBenchmark]' skipped (0.001 seconds).
+Test Suite 'TerminalCheckpointTests' passed at 2026-12-14 18:43:50.345.
+	 Executed 14 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.341 (0.342) seconds
+Test Suite 'TerminalFeedBenchmarkTests' started at 2026-12-14 18:43:50.345.
+/Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalFeedBenchmarkTests.swift:28: -[SwiftTermTests.TerminalFeedBenchmarkTests testFiftyMiBWith120HzDisplay] : Test skipped - Opt-in release benchmark
+Test Case '-[SwiftTermTests.TerminalFeedBenchmarkTests testFiftyMiBWith120HzDisplay]' skipped (0.000 seconds).
+Test Suite 'TerminalFeedBenchmarkTests' passed at 2026-12-14 18:43:50.346.
+	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'TerminalFrameSchedulerTests' started at 2026-12-14 18:43:50.346.
+Test Suite 'TerminalFrameSchedulerTests' passed at 2026-12-14 18:43:50.353.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.006 (0.007) seconds
+Test Suite 'TerminalGraphicsLigaturesAndSearchTests' started at 2026-12-14 18:43:50.353.
+Test Suite 'TerminalGraphicsLigaturesAndSearchTests' passed at 2026-12-14 18:43:50.431.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.077 (0.077) seconds
+Test Suite 'TerminalGuardScrollTests' started at 2026-12-14 18:43:50.431.
+Test Suite 'TerminalGuardScrollTests' passed at 2026-12-14 18:43:51.195.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.763 (0.764) seconds
+Test Suite 'TerminalImageTextureCacheTests' started at 2026-12-14 18:43:51.195.
+Test Suite 'TerminalImageTextureCacheTests' passed at 2026-12-14 18:43:51.221.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.025 (0.026) seconds
+Test Suite 'TerminalKeyEncodingKittyTests' started at 2026-12-14 18:43:51.221.
+Test Suite 'TerminalKeyEncodingKittyTests' passed at 2026-12-14 18:43:51.249.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.027 (0.028) seconds
+Test Suite 'TerminalKeyEncodingTests' started at 2026-12-14 18:43:51.249.
+Test Suite 'TerminalKeyEncodingTests' passed at 2026-12-14 18:43:51.263.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.013 (0.014) seconds
+Test Suite 'TerminalMetalRendererTests' started at 2026-12-14 18:43:51.263.
+Test Suite 'TerminalMetalRendererTests' passed at 2026-12-14 18:43:51.487.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.223 (0.224) seconds
+Test Suite 'TerminalPresentedSnapshotTests' started at 2026-12-14 18:43:51.487.
+Test Suite 'TerminalPresentedSnapshotTests' passed at 2026-12-14 18:43:51.494.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'TerminalRenderFrameTests' started at 2026-12-14 18:43:51.494.
+Test Suite 'TerminalRenderFrameTests' passed at 2026-12-14 18:43:51.923.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.428 (0.429) seconds
+Test Suite 'TerminalRenderImagesM2Tests' started at 2026-12-14 18:43:51.923.
+Test Suite 'TerminalRenderImagesM2Tests' passed at 2026-12-14 18:43:52.054.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.130 (0.131) seconds
+Test Suite 'TerminalRenderIntegrationDiagnosticsAndAccessibilityTests' started at 2026-12-14 18:43:52.054.
+Test Suite 'TerminalRenderIntegrationDiagnosticsAndAccessibilityTests' passed at 2026-12-14 18:43:54.173.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 2.118 (2.119) seconds
+Test Suite 'TerminalRenderIntegrationLockBenchmarks' started at 2026-12-14 18:43:54.173.
+/Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationLockBenchmarks.swift:66: -[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven] : Test skipped - Opt-in release benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven]' skipped (0.001 seconds).
+Test Suite 'TerminalRenderIntegrationLockBenchmarks' passed at 2026-12-14 18:43:54.175.
+	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'TerminalRenderIntegrationPlatformHostTests' started at 2026-12-14 18:43:54.175.
+Test Suite 'TerminalRenderIntegrationPlatformHostTests' passed at 2026-12-14 18:43:54.549.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.373 (0.374) seconds
+Test Suite 'TerminalRenderIntegrationThreadAndFairnessTests' started at 2026-12-14 18:43:54.549.
+Test Suite 'TerminalRenderIntegrationThreadAndFairnessTests' passed at 2026-12-14 18:43:57.046.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.496 (2.497) seconds
+Test Suite 'TerminalRenderIntegrationUXContinuityBenchmarks' started at 2026-12-14 18:43:57.046.
+/Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXContinuityBenchmarks.swift:16: -[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXContinuity100kLinesAnd50MiBConcurrentScroll] : Test skipped - Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXContinuity100kLinesAnd50MiBConcurrentScroll]' skipped (0.001 seconds).
+/Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXContinuityBenchmarks.swift:16: -[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXFontThemeSwitch100kResizeReflowAndVisibleIdle] : Test skipped - Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXFontThemeSwitch100kResizeReflowAndVisibleIdle]' skipped (0.000 seconds).
+Test Suite 'TerminalRenderIntegrationUXContinuityBenchmarks' passed at 2026-12-14 18:43:57.047.
+	 Executed 2 tests, with 2 tests skipped and 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' started at 2026-12-14 18:43:57.047.
+/Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:16: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : Test skipped - Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' skipped (0.000 seconds).
+/Users/y/data/ios/sshmon-wt/p2-02b2/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:16: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXInteractionLatencyFourConditions] : Test skipped - Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXInteractionLatencyFourConditions]' skipped (0.000 seconds).
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' passed at 2026-12-14 18:43:57.048.
+	 Executed 2 tests, with 2 tests skipped and 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'TerminalRenderIntegrationVisualAndM2Tests' started at 2026-12-14 18:43:57.048.
+Test Suite 'TerminalRenderIntegrationVisualAndM2Tests' passed at 2026-12-14 18:43:57.141.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.092 (0.093) seconds
+Test Suite 'TerminalRenderIsolationRealMetalTests' started at 2026-12-14 18:43:57.141.
+Test Suite 'TerminalRenderIsolationRealMetalTests' passed at 2026-12-14 18:43:58.792.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.649 (1.650) seconds
+Test Suite 'TerminalRenderStage0Tests' started at 2026-12-14 18:43:58.792.
+Test Suite 'TerminalRenderStage0Tests' passed at 2026-12-14 18:43:58.805.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.012 (0.013) seconds
+Test Suite 'TerminalRenderStateAndFrameTests' started at 2026-12-14 18:43:58.805.
+Test Suite 'TerminalRenderStateAndFrameTests' passed at 2026-12-14 18:43:58.849.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.043 (0.044) seconds
+Test Suite 'TerminalRenderStateReworkTests' started at 2026-12-14 18:43:58.849.
+Test Suite 'TerminalRenderStateReworkTests' passed at 2026-12-14 18:43:59.202.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.351 (0.353) seconds
+Test Suite 'TerminalRenderSurfaceTests' started at 2026-12-14 18:43:59.202.
+Test Suite 'TerminalRenderSurfaceTests' passed at 2026-12-14 18:43:59.208.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'TerminalRenderingAndMetalTests' started at 2026-12-14 18:43:59.208.
+Test Suite 'TerminalRenderingAndMetalTests' passed at 2026-12-14 18:43:59.419.
+	 Executed 14 tests, with 0 failures (0 unexpected) in 0.209 (0.211) seconds
+Test Suite 'TerminalRowModelReworkTests' started at 2026-12-14 18:43:59.419.
+Test Suite 'TerminalRowModelReworkTests' passed at 2026-12-14 18:43:59.425.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'TerminalRowModelTests' started at 2026-12-14 18:43:59.425.
+Test Suite 'TerminalRowModelTests' passed at 2026-12-14 18:43:59.431.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'TerminalRowShapingAndOverlayTests' started at 2026-12-14 18:43:59.431.
+Test Suite 'TerminalRowShapingAndOverlayTests' passed at 2026-12-14 18:43:59.450.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.018 (0.019) seconds
+Test Suite 'TerminalSemanticAndModeTests' started at 2026-12-14 18:43:59.450.
+Test Suite 'TerminalSemanticAndModeTests' passed at 2026-12-14 18:43:59.469.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.018 (0.019) seconds
+Test Suite 'TerminalSessionGuardExtensionTests' started at 2026-12-14 18:43:59.469.
+Test Suite 'TerminalSessionGuardExtensionTests' passed at 2026-12-14 18:43:59.502.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.032 (0.032) seconds
+Test Suite 'TerminalSessionIsolationTests' started at 2026-12-14 18:43:59.502.
+Test Suite 'TerminalSessionIsolationTests' passed at 2026-12-14 18:43:59.503.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'TerminalSliceTests' started at 2026-12-14 18:43:59.503.
+Test Suite 'TerminalSliceTests' passed at 2026-12-14 18:43:59.669.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.165 (0.165) seconds
+Test Suite 'TerminalSyncAndViewportTests' started at 2026-12-14 18:43:59.669.
+Test Suite 'TerminalSyncAndViewportTests' passed at 2026-12-14 18:44:00.721.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 1.052 (1.053) seconds
+Test Suite 'TerminalWindowRenderThreadTests' started at 2026-12-14 18:44:00.721.
+Test Suite 'TerminalWindowRenderThreadTests' passed at 2026-12-14 18:44:00.735.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.013 (0.014) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-14 18:44:00.735.
+	 Executed 225 tests, with 7 tests skipped and 0 failures (0 unexpected) in 10.701 (10.732) seconds
+Test Suite 'All tests' passed at 2026-12-14 18:44:00.735.
+	 Executed 225 tests, with 7 tests skipped and 0 failures (0 unexpected) in 10.701 (10.733) seconds
+◇ Test run started.
+↳ Testing Library Version: 2403
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+```

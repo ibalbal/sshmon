@@ -64,6 +64,7 @@ public final class TerminalSessionCore: Identifiable {
         }
         set { withMutation(keyPath: \.state) { published = newValue } }
     }
+    @ObservationIgnored private(set) var publishedInputStamp = WriteAdmissionStamp()
     @ObservationIgnored private var publishedMetrics = TerminalSessionMetrics()
     public var metrics: TerminalSessionMetrics {
         access(keyPath: \.metrics)
@@ -78,7 +79,11 @@ public final class TerminalSessionCore: Identifiable {
 
     // Internal hooks & shared collaborators.
     nonisolated let stateGuard: TerminalStateGuard
+    let inputAppearance: TerminalAppearanceStore
+    @ObservationIgnored var scrollRevision: UInt64 = 0
     var statePublishCount: UInt64 = 0
+    @ObservationIgnored var pendingControl: TerminalControlRequest?
+    var waitingForControl: TerminalControlAdmission?
     var isClosePending: Bool = false
 
     let transport: any TerminalPTYTransport
@@ -112,7 +117,6 @@ public final class TerminalSessionCore: Identifiable {
     var endedWaiters: [CheckedContinuation<Void, Never>] = []
 
     private var selectionGeneration: UInt64 = 0
-    var searchGeneration: UInt64 = 0
 
     // Per-notice generation tracking prevents stale parser snapshots from resurrecting cleared notices.
     private var appliedInputNoticeGen: UInt64 = 0
@@ -176,6 +180,7 @@ public final class TerminalSessionCore: Identifiable {
         serializeStateOverride: (@Sendable () throws -> Data)? = nil
     ) {
         self.id = id
+        self.inputAppearance = appearance
         self.transport = transport
         self.checkpoints = checkpoints
         self.checkpointing = checkpointing
@@ -291,7 +296,7 @@ public final class TerminalSessionCore: Identifiable {
         Task.detached(priority: .userInitiated) { await transport.reconnectNow() }
     }
 
-    private var canQueueInput: Bool {
+    var canQueueInput: Bool {
         scope.isLive && (hasStarted || (openingIntent == .new && !hasInitialRestoreCheckpoint))
     }
 
@@ -303,27 +308,6 @@ public final class TerminalSessionCore: Identifiable {
 
     // MARK: - Inputs & Resize
 
-    public func send(_ input: TerminalInput) {
-        guard !isDetaching, !isEnded, !isRestoring, canQueueInput,
-              !state.isHistoryOnly, restorationMode != .historyOnly else { return }
-        let data: Data
-        switch input {
-        case .text(let text):
-            guard !text.isEmpty else { return }
-            data = Data(text.utf8)
-        case .bytes(let raw):
-            guard !raw.isEmpty else { return }
-            data = raw
-        }
-        driver.enqueueUserWrite(data: data, inputKind: TerminalSessionTextAndSearch.classifyUserInput(data))
-    }
-
-    public func paste(_ text: String) {
-        guard !text.isEmpty, !isDetaching, !isEnded, !isRestoring, canQueueInput,
-              !state.isHistoryOnly, restorationMode != .historyOnly else { return }
-        driver.enqueuePaste(text)
-    }
-
     public func resize(_ size: TerminalSize) {
         let blocksAutoRestoreResize = (restorationMode == .automatic && (isRestoring || (!hasStarted && hasInitialRestoreCheckpoint)))
         guard hasStarted, scope.isLive, !isDetaching, !isEnded, !blocksAutoRestoreResize else { return }
@@ -333,6 +317,11 @@ public final class TerminalSessionCore: Identifiable {
     // MARK: - Viewport, Selection & Search
 
     public func scroll(_ request: TerminalScrollRequest) {
+        scrollRevision &+= 1
+        applyScroll(request)
+    }
+
+    func applyScroll(_ request: TerminalScrollRequest) {
         let next = stateGuard.scroll(request)
         if state.scroll != next { state.scroll = next }
     }
@@ -440,6 +429,7 @@ public final class TerminalSessionCore: Identifiable {
         if snapshot.restoreToken != nil && (restoreCancelledLock.withLock { $0 } || isDetaching || isEnded || isForgotten) {
             return false
         }
+        refreshControlWait()
         let metricsChanged = publishedMetrics != snapshot.metrics
 
         var nextState = snapshot.state
@@ -469,6 +459,7 @@ public final class TerminalSessionCore: Identifiable {
                 guard authority.validLocked(token), token.operation == .publish else { return }
                 token.consumed = true
             }
+            self.publishedInputStamp = snapshot.inputStamp
             self.publishedMetrics = snapshot.metrics
             self.published = nextState
             applied = true

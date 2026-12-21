@@ -1,0 +1,92 @@
+B1a 2026-12-18 · 定向测试输出摘录
+
+[red3] cd Packages/SSHMonKit && swift test --filter 'TerminalSessionB1aTests'
+TerminalSessionB1aTests.swift:19: error: -[SSHMonCoreTests.TerminalSessionB1aTests testR3AdmissionAcrossHandoff] : XCTAssertNil failed: "WriteAdmissionStamp(handleID: Optional("sess-1"), attachEpoch: 1, sessionID: Optional("sess-1"), writableGeneration: Optional(1), generationEpoch: 1, revocationEpoch: 1)"
+TerminalSessionB1aTests.swift:20: error: -[SSHMonCoreTests.TerminalSessionB1aTests testR3AdmissionAcrossHandoff] : XCTAssertNil failed: "ReplyAdmission(sessionID: "sess-1", stamp: SSHMonCore.WriteAdmissionStamp(handleID: Optional("sess-1"), attachEpoch: 1, sessionID: Optional("sess-1"), writableGeneration: Optional(1), generationEpoch: 1,
+TerminalSessionB1aTests.swift:22: error: -[SSHMonCoreTests.TerminalSessionB1aTests testR3AdmissionAcrossHandoff] : XCTAssertNil failed: "WriteAdmissionStamp(handleID: Optional("sess-1"), attachEpoch: 1, sessionID: Optional("sess-1"), writableGeneration: Optional(1), generationEpoch: 1, revocationEpoch: 2)"
+TerminalSessionB1aTests.swift:23: error: -[SSHMonCoreTests.TerminalSessionB1aTests testR3AdmissionAcrossHandoff] : XCTAssertNil failed: "ReplyAdmission(sessionID: "sess-1", stamp: SSHMonCore.WriteAdmissionStamp(handleID: Optional("sess-1"), attachEpoch: 1, sessionID: Optional("sess-1"), writableGeneration: Optional(1), generationEpoch: 1,
+TerminalSessionB1aTests.swift:25: error: -[SSHMonCoreTests.TerminalSessionB1aTests testR3AdmissionAcrossHandoff] : XCTAssertNil failed: "WriteAdmissionStamp(handleID: Optional("sess-1"), attachEpoch: 1, sessionID: Optional("sess-1"), writableGeneration: Optional(1), generationEpoch: 1, revocationEpoch: 2)"
+TerminalSessionB1aTests.swift:31: error: -[SSHMonCoreTests.TerminalSessionB1aTests testR3AdmissionAcrossHandoff] : XCTAssertNil failed: "ReplyAdmission(sessionID: "sess-1", stamp: SSHMonCore.WriteAdmissionStamp(handleID: Optional("sess-1"), attachEpoch: 1, sessionID: Optional("sess-1"), writableGeneration: Optional(1), generationEpoch: 1,
+Executed 1 test, with 6 failures (0 unexpected) in 0.663 (0.664) seconds
+
+[red14] cd Packages/SSHMonKit && swift test --filter 'TerminalSessionB1aTests'
+TerminalSessionB1aTests.swift:64:32: error: type 'TerminalInput' has no member 'key'
+TerminalSessionB1aTests.swift:85:35: error: value of type 'TerminalSessionCore' has no member 'requestControl'
+
+[edge] cd Packages/SSHMonKit && swift test --filter 'TerminalSessionB1aTests'
+TerminalSessionB1aTests.swift:226: error: -[SSHMonCoreTests.TerminalSessionB1aTests testR1RevokedKeysReportEncodedBytesOnly] : XCTAssertEqual failed: ("Optional(SSHMonCore.TerminalInputNotice.discarded(bytes: 2))") is not equal to ("Optional(SSHMonCore.TerminalInputNotice.discarded(bytes: 3))")
+TerminalSessionB1aTests.swift:229: error: -[SSHMonCoreTests.TerminalSessionB1aTests testR1RevokedKeysReportEncodedBytesOnly] : XCTAssertEqual failed: ("[SSHMonCore.TerminalSessionFeedbackEvent.Kind.inputNotice(SSHMonCore.TerminalInputNotice.discarded(bytes: 2)), SSHMonCore.TerminalSessionFeedbackEvent.Kind.inputNotice(SSHMonCore.TerminalI
+Executed 8 tests, with 2 failures (0 unexpected) in 1.051 (1.053) seconds
+
+[keys] cd Packages/SwiftTerm && swift test --filter 'TerminalKeyEncoding'
+Test Suite 'TerminalKeyEncodingKittyTests' passed at 2026-12-18 12:27:07.402.
+Test Suite 'TerminalKeyEncodingTests' passed at 2026-12-18 12:27:07.417.
+Executed 20 tests, with 0 failures (0 unexpected) in 0.042 (0.045) seconds
+
+[green] cd Packages/SSHMonKit && swift test --filter 'TerminalSession(B1a|Addendum|BarrierBudget|Admission|PreStart|Core|Delivery|Rework1|Rework1Extra|Baseline|CloseAndDetach)Tests|AirTTYPTYHandoffBarrierTests|TerminalSessionReplayIsolationTests|TerminalColdRestoreAuthorizationTests|TerminalCheckpointReworkGroupBTests|TerminalColdRestoreTests.testColdRestoreRequestsObserveWithoutLease|ConnectionPTYInputTests|AirTTYPTYInputSafetyTests|TerminalCheckpointStartRevocationTests|TerminalSessionConcurrencyTests'
+Test Suite 'AirTTYPTYHandoffBarrierTests' passed at 2026-12-18 12:29:19.066.
+Test Suite 'AirTTYPTYInputSafetyTests' passed at 2026-12-18 12:29:19.267.
+Test Suite 'ConnectionPTYInputTests' passed at 2026-12-18 12:29:19.302.
+Test Suite 'TerminalCheckpointReworkGroupBTests' passed at 2026-12-18 12:29:19.383.
+Test Suite 'TerminalCheckpointStartRevocationTests' passed at 2026-12-18 12:29:37.558.
+Test Suite 'TerminalColdRestoreAuthorizationTests' passed at 2026-12-18 12:29:37.655.
+Test Suite 'TerminalColdRestoreTests' passed at 2026-12-18 12:29:37.668.
+Test Suite 'TerminalSessionAddendumTests' passed at 2026-12-18 12:29:37.700.
+Test Suite 'TerminalSessionAdmissionTests' passed at 2026-12-18 12:29:37.727.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1KeyExpansionUsesSharedBudgetAndIdlePasteStillFits]' passed (0.016 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1LiveModeAndEmptyKey]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1RevokedKeysReportEncodedBytesOnly]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3AdmissionAcrossHandoff]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3HandoffAndLateReply]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3PermissionMatrixAndNotices]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4CoalescesAndFencesLateResults]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4ExplicitOnly]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4FailureAndSupersession]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4WaitingEndsOnRefusalWithoutGrant]' passed (0.003 seconds).
+Test Suite 'TerminalSessionB1aTests' passed at 2026-12-18 12:29:37.800.
+Test Suite 'TerminalSessionBarrierBudgetTests' passed at 2026-12-18 12:29:37.811.
+Test Suite 'TerminalSessionBaselineTests' passed at 2026-12-18 12:29:37.876.
+Test Suite 'TerminalSessionCloseAndDetachTests' passed at 2026-12-18 12:29:37.905.
+Test Suite 'TerminalSessionConcurrencyTests' passed at 2026-12-18 12:29:38.944.
+Test Suite 'TerminalSessionCoreTests' passed at 2026-12-18 12:29:39.154.
+Test Suite 'TerminalSessionDeliveryTests' passed at 2026-12-18 12:29:39.171.
+Test Suite 'TerminalSessionPreStartTests' passed at 2026-12-18 12:29:39.198.
+Test Suite 'TerminalSessionReplayIsolationTests' passed at 2026-12-18 12:29:39.215.
+Test Suite 'TerminalSessionRework1ExtraTests' passed at 2026-12-18 12:29:39.274.
+Test Suite 'TerminalSessionRework1Tests' passed at 2026-12-18 12:29:39.747.
+Executed 122 tests, with 0 failures (0 unexpected) in 22.050 (22.072) seconds
+
+[final] cd Packages/SSHMonKit && swift test --filter 'TerminalSessionB1aTests'
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1FinalBarrierSettlesPendingKeysOnce]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1KeyExpansionUsesSharedBudgetAndIdlePasteStillFits]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1LiveModeAndEmptyKey]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1RevokedKeysReportEncodedBytesOnly]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3AdmissionAcrossHandoff]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3HandoffAndLateReply]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3PermissionMatrixAndNotices]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4CoalescesAndFencesLateResults]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4ExplicitOnly]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4FailureAndSupersession]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4WaitingEndsOnRefusalWithoutGrant]' passed (0.003 seconds).
+Test Suite 'TerminalSessionB1aTests' passed at 2026-12-18 12:30:14.036.
+Executed 11 tests, with 0 failures (0 unexpected) in 0.069 (0.071) seconds
+
+[tsan] cd Packages/SSHMonKit && swift test --sanitize=thread --filter 'TerminalSession(B1a|Admission|PreStart|Rework1|Concurrency)Tests'
+Test Suite 'TerminalSessionAdmissionTests' passed at 2026-12-18 12:31:13.567.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1FinalBarrierSettlesPendingKeysOnce]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1KeyExpansionUsesSharedBudgetAndIdlePasteStillFits]' passed (0.022 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1LiveModeAndEmptyKey]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1RevokedKeysReportEncodedBytesOnly]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3AdmissionAcrossHandoff]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3HandoffAndLateReply]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3PermissionMatrixAndNotices]' passed (0.040 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4CoalescesAndFencesLateResults]' passed (0.036 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4ExplicitOnly]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4FailureAndSupersession]' passed (0.031 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4WaitingEndsOnRefusalWithoutGrant]' passed (0.009 seconds).
+Test Suite 'TerminalSessionB1aTests' passed at 2026-12-18 12:31:13.757.
+Test Suite 'TerminalSessionConcurrencyTests' passed at 2026-12-18 12:31:17.877.
+Test Suite 'TerminalSessionPreStartTests' passed at 2026-12-18 12:31:17.935.
+Test Suite 'TerminalSessionRework1Tests' passed at 2026-12-18 12:31:18.687.
+Executed 36 tests, with 0 failures (0 unexpected) in 5.212 (5.221) seconds
+ThreadSanitizer diagnostics: 0

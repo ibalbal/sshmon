@@ -65,6 +65,9 @@ private extension TerminalSessionFeedbackEvent.Kind {
 
 extension TerminalSessionParserDriver {
     func drainInputNotices() {
+        for id in writer.writes.finalKeyIDs {
+            _ = writer.writes.commit(id, encode: encodeInput)
+        }
         let pending = writer.writes.takeNotices()
         guard !pending.events.isEmpty else { return }
         feedback.append(contentsOf: pending)

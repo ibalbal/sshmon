@@ -37,11 +37,7 @@ extension TerminalSessionTransportWriter {
                     return
                 }
                 // Update delivered epochs synchronously BEFORE coalescer admission (B1, Structural #4).
-                if driver.observeDeliveredEvent(event) {
-                    driver.writer.purgeStalePending()
-                }
-                // The first attachment purges unbound pre-start input with a discard notice.
-                if case .attached = event { driver.writer.writes.handleDidAttach() }
+                driver.inputGate.observeDeliveredEvent(event)
                 switch event {
                 case .output(let segment):
                     try await coalescer.enqueueSegmentWithBackpressure(segment)

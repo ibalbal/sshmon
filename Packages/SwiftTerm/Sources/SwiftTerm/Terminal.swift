@@ -297,7 +297,7 @@ public protocol TerminalImage {
  * that is provided in the constructor call.
  */
 open class Terminal {
-    public enum ProgressReportState: Int {
+    public enum ProgressReportState: Int, Sendable, Equatable {
         case remove = 0
         case set = 1
         case error = 2
@@ -305,7 +305,7 @@ open class Terminal {
         case pause = 4
     }
 
-    public struct ProgressReport: Equatable {
+    public struct ProgressReport: Equatable, Sendable {
         public let state: ProgressReportState
         public let progress: UInt8?
 
