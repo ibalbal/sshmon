@@ -262,16 +262,28 @@ final class TerminalSessionViewportAndSearchTests: XCTestCase {
         await session.waitUntilParserIdle()
 
         let insensitive = await session.search(TerminalSearchQuery(text: "alpha", caseSensitive: false))
-        XCTAssertEqual(insensitive, TerminalSearchSummary(matchCount: 25, truncated: false))
+        XCTAssertEqual(
+            insensitive,
+            TerminalSearchSummary(generation: 1, matchCount: 25, currentIndex: 0, truncated: false, status: .ready)
+        )
 
         let sensitiveMiss = await session.search(TerminalSearchQuery(text: "alpha", caseSensitive: true))
-        XCTAssertEqual(sensitiveMiss, TerminalSearchSummary(matchCount: 0, truncated: false))
+        XCTAssertEqual(
+            sensitiveMiss,
+            TerminalSearchSummary(generation: 2, matchCount: 0, currentIndex: nil, truncated: false, status: .noMatches)
+        )
 
         let regexHit = await session.search(TerminalSearchQuery(text: "beta1[0-9]", caseSensitive: true, isRegex: true))
-        XCTAssertEqual(regexHit, TerminalSearchSummary(matchCount: 10, truncated: false))
+        XCTAssertEqual(
+            regexHit,
+            TerminalSearchSummary(generation: 3, matchCount: 10, currentIndex: 0, truncated: false, status: .ready)
+        )
 
         let cleared = await session.search(nil)
-        XCTAssertEqual(cleared, TerminalSearchSummary(matchCount: 0, truncated: false))
+        XCTAssertEqual(
+            cleared,
+            TerminalSearchSummary(generation: 4, matchCount: 0, currentIndex: nil, truncated: false, status: .cleared)
+        )
         var frame = TerminalRenderFrame()
         _ = session.renderSource.copyFrame(into: &frame)
         XCTAssertTrue(frame.searchHighlights.isEmpty)
@@ -285,8 +297,11 @@ final class TerminalSessionViewportAndSearchTests: XCTestCase {
         await session.waitUntilParserIdle()
 
         let capped = await session.search(TerminalSearchQuery(text: "aa", caseSensitive: true))
+        XCTAssertEqual(capped.generation, 5)
         XCTAssertEqual(capped.matchCount, 10_000)
+        XCTAssertEqual(capped.currentIndex, 0)
         XCTAssertTrue(capped.truncated)
+        XCTAssertEqual(capped.status, .ready)
 
         session.scroll(.toLine(35))
         _ = session.renderSource.copyFrame(into: &frame)
