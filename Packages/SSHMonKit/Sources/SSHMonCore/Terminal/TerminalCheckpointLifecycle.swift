@@ -67,6 +67,7 @@ extension TerminalCheckpointAuthority {
         case .denied(let reason): return .finished(.denied(reason: reason))
         case .attachmentEndedWithoutConfirmedExit(let error):
             return .finished(.terminationUnconfirmed(error: error))
+        case .targetChanged: return .finished(.targetChanged)
         case .confirmedHostExit(let status): code = status
         case nil: code = nil
         }

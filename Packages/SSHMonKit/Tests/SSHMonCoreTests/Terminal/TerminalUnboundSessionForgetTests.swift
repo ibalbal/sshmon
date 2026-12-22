@@ -56,7 +56,8 @@ final class TerminalUnboundSessionForgetTests: XCTestCase {
                 hosting: .inProcess,
                 closeVerdicts: [[.ended(exitCode: exitCode, error: nil)]]
             )
-            let outcome = await core.forget(terminating: true)
+            let target = try XCTUnwrap(core.currentAttachmentIdentity)
+            let outcome = await core.forget(.terminating(expecting: target))
             XCTAssertEqual(outcome, .forgotten, "Confirmed host exit (\(exitCode)) without checkpoint binding must return .forgotten")
             XCTAssertEqual(core.lastCloseOutcome, .confirmedHostExit(exitCode: exitCode))
             let closes = await fake.calls.filter { $0 == .close }
@@ -72,7 +73,8 @@ final class TerminalUnboundSessionForgetTests: XCTestCase {
             hosting: .inProcess,
             closeVerdicts: [[.controlDenied(reason: "busy", kind: .close)]]
         )
-        let denied = await deniedCore.forget(terminating: true)
+        let deniedTarget = try XCTUnwrap(deniedCore.currentAttachmentIdentity)
+        let denied = await deniedCore.forget(.terminating(expecting: deniedTarget))
         XCTAssertEqual(denied, .denied(reason: "busy"))
         if case .attached = deniedCore.state.link {} else {
             XCTFail("Denied close on unlogged-in session must keep attachment live")
@@ -87,24 +89,25 @@ final class TerminalUnboundSessionForgetTests: XCTestCase {
             hosting: .inProcess,
             closeVerdicts: [[.ended(exitCode: nil, error: err)]]
         )
-        let unconfirmed = await unconfirmedCore.forget(terminating: true)
+        let unconfirmedTarget = try XCTUnwrap(unconfirmedCore.currentAttachmentIdentity)
+        let unconfirmed = await unconfirmedCore.forget(.terminating(expecting: unconfirmedTarget))
         XCTAssertEqual(unconfirmed, .terminationUnconfirmed(error: err))
     }
 
     func testUnloggedInDirectSessionNaturalExitAndExplicitForgetWithoutTerminationReturnForgotten() async throws {
-        // (a) Already naturally exited -> closing tab via forget(terminating: false) succeeds.
+        // (a) Already naturally exited -> closing tab via forget(.historyOnly) succeeds.
         let (storeA, _) = makeIsolatedCheckpointStore()
         let (coreA, fakeA) = await makeUnboundLiveSession(store: storeA, checkpointing: nil, hosting: .inProcess)
         await fakeA.inject(.ended(exitCode: 0, error: nil))
         let ended = await waitUntil(coreA) { $0.state.link == .ended(exitCode: 0, error: nil) }
         XCTAssertTrue(ended)
-        let afterNaturalExit = await coreA.forget(terminating: false)
+        let afterNaturalExit = await coreA.forget(.historyOnly)
         XCTAssertEqual(afterNaturalExit, .forgotten)
 
-        // (b) Live unlogged-in session forget(terminating: false) detaches and succeeds.
+        // (b) Live unlogged-in session forget(.historyOnly) detaches and succeeds.
         let (storeB, _) = makeIsolatedCheckpointStore()
         let (coreB, fakeB) = await makeUnboundLiveSession(store: storeB, checkpointing: nil, hosting: .inProcess)
-        let nonTerminating = await coreB.forget(terminating: false)
+        let nonTerminating = await coreB.forget(.historyOnly)
         XCTAssertEqual(nonTerminating, .forgotten)
         let callsB = await fakeB.calls
         XCTAssertEqual(callsB.filter { $0 == .detach }.count, 1)
@@ -121,7 +124,8 @@ final class TerminalUnboundSessionForgetTests: XCTestCase {
             closeVerdicts: [[.ended(exitCode: 0, error: nil)]]
         )
         XCTAssertEqual(core.state.checkpoint.eligibility, .disabled)
-        let outcome = await core.forget(terminating: true)
+        let target = try XCTUnwrap(core.currentAttachmentIdentity)
+        let outcome = await core.forget(.terminating(expecting: target))
         XCTAssertEqual(outcome, .forgotten)
     }
 }

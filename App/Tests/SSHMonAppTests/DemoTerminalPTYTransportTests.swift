@@ -251,7 +251,8 @@ final class DemoTerminalPTYTransportTests: XCTestCase {
         let diskEntries = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
         XCTAssertTrue(diskEntries.isEmpty, "Demo session must never persist checkpoints: \(diskEntries)")
 
-        await core.close()
+        let outcome = await core.close(expecting: target.identity)
+        XCTAssertEqual(outcome, .confirmedHostExit(exitCode: 0))
         XCTAssertEqual(core.lastCloseOutcome, .confirmedHostExit(exitCode: 0))
         XCTAssertEqual(core.state.link, .ended(exitCode: 0, error: nil))
     }

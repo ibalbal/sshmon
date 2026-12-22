@@ -83,7 +83,7 @@ final class TerminalCheckpointClosureGroupATests: XCTestCase {
         )
 
         // Intentionally do NOT call core.start() before forgetting.
-        let outcome = await core.forget(terminating: false)
+        let outcome = await core.forget(.historyOnly)
         XCTAssertEqual(outcome, .removalFailed(hostExitConfirmed: false))
 
         let onDisk = await store.load(sessionID: sessionID)
@@ -98,7 +98,7 @@ final class TerminalCheckpointClosureGroupATests: XCTestCase {
             restoring: nil,
             opening: .restore(AirTTYPTYResume(ptySessionID: "pty-B", resumeOffset: 0))
         )
-        let outcomeNoRestore = await coreWithoutRestoring.forget(terminating: false)
+        let outcomeNoRestore = await coreWithoutRestoring.forget(.historyOnly)
         XCTAssertEqual(outcomeNoRestore, .forgotten)
         let onDiskAfterNoRestore = await store.load(sessionID: sessionID)
         XCTAssertEqual(onDiskAfterNoRestore, cpA, "P01: pre-start forget (restoring: nil) with mismatched explicit PTY must NOT delete disk checkpoint")
@@ -128,7 +128,7 @@ final class TerminalCheckpointClosureGroupATests: XCTestCase {
         let freshAccess = try store.fixtureAccess("acct-a", "node-a")
         let freshRestoreToken = try await store.load(sessionID: sessionID, using: freshAccess)
 
-        let outcome = await staleCore.forget(terminating: false)
+        let outcome = await staleCore.forget(.historyOnly)
         XCTAssertEqual(outcome, .removalFailed(hostExitConfirmed: false))
 
         let onDisk = await store.load(sessionID: sessionID)
@@ -183,7 +183,7 @@ final class TerminalCheckpointClosureGroupATests: XCTestCase {
             context: makeTestCheckpointContext(accountID: "acct-a", hostNodeID: "node-a"),
             opening: .restore(.init(ptySessionID: "pty-A", resumeOffset: 0))
         )
-        let forgetOutcome = await ownerCoreA.forget(terminating: false)
+        let forgetOutcome = await ownerCoreA.forget(.historyOnly)
         XCTAssertEqual(forgetOutcome, .forgotten)
 
         releaseA.signal()
@@ -239,7 +239,7 @@ final class TerminalCheckpointClosureGroupATests: XCTestCase {
             opening: .restore(.init(ptySessionID: "pty-A", resumeOffset: 0))
         )
 
-        let first = await ownerCore.forget(terminating: false)
+        let first = await ownerCore.forget(.historyOnly)
         XCTAssertEqual(
             first, .removalFailed(hostExitConfirmed: false),
             "P11: unreadable checkpoint during ownership check must fail removal instead of reporting forgotten"
@@ -250,10 +250,10 @@ final class TerminalCheckpointClosureGroupATests: XCTestCase {
         )
 
         XCTAssertEqual(Darwin.chmod(fileURL.path, 0o600), 0, "Failed to restore permissions on checkpoint file")
-        let second = await ownerCore.forget(terminating: false)
+        let second = await ownerCore.forget(.historyOnly)
         XCTAssertEqual(
             second, .forgotten,
-            "P11: retrying forget(terminating: false) once readable must delete the checkpoint and report forgotten"
+            "P11: retrying forget(.historyOnly) once readable must delete the checkpoint and report forgotten"
         )
         let afterRetry = await store.load(sessionID: sessionID)
         XCTAssertNil(afterRetry, "P11: checkpoint must be gone after successful retry")

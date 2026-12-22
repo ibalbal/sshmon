@@ -43,7 +43,7 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
         return (core, fake, demand)
     }
 
-    // MARK: - Section E: detach(), close(), forget(terminating:) & TerminalForgetOutcome
+    // MARK: - Section E: detach(), close(), forget(_:) & TerminalForgetOutcome
 
     func testDetachDrainsThenCommitsFinalCheckpoint() async throws {
         let dir = FileManager.default.temporaryDirectory
@@ -127,7 +127,7 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
     }
 
     func testCloseAndNaturalExitRetainCheckpointUntilForget() async throws {
-        // (a) Explicit close() retains checkpoint until forget(terminating: false)
+        // (a) Explicit close() retains checkpoint until forget(.historyOnly)
         let (storeA, _) = makeIsolatedCheckpointStore()
         let segA = makeOutputSegment("ClosedScreen", kind: .live, at: 0)
         let hA = await makeLiveSession(
@@ -135,16 +135,18 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
             closeVerdicts: [[.ended(exitCode: 0, error: nil)]]
         )
         await hA.core.saveCheckpoint()
-        await hA.core.close()
+        let targetA = try XCTUnwrap(hA.core.currentAttachmentIdentity)
+        let closeOutcomeA = await hA.core.close(expecting: targetA)
+        XCTAssertEqual(closeOutcomeA, .confirmedHostExit(exitCode: 0))
         XCTAssertEqual(hA.core.state.link, .ended(exitCode: 0, error: nil))
         let retainedA = await storeA.load(sessionID: hA.core.id)
         XCTAssertNotNil(retainedA)
-        let outcomeA = await hA.core.forget(terminating: false)
+        let outcomeA = await hA.core.forget(.historyOnly)
         XCTAssertEqual(outcomeA, .forgotten)
         let deletedA = await storeA.load(sessionID: hA.core.id)
         XCTAssertNil(deletedA)
 
-        // (b) Natural exit retains checkpoint until forget(terminating: false)
+        // (b) Natural exit retains checkpoint until forget(.historyOnly)
         let (storeB, _) = makeIsolatedCheckpointStore()
         let segB = makeOutputSegment("NaturalExit", kind: .live, at: 0)
         let hB = await makeLiveSession(store: storeB, script: [.attached(makeTestAttachedInfo()), .output(segB)])
@@ -154,7 +156,7 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
         XCTAssertTrue(ended)
         let retainedB = await storeB.load(sessionID: hB.core.id)
         XCTAssertNotNil(retainedB)
-        let outcomeB = await hB.core.forget(terminating: false)
+        let outcomeB = await hB.core.forget(.historyOnly)
         XCTAssertEqual(outcomeB, .forgotten)
         let deletedB = await storeB.load(sessionID: hB.core.id)
         XCTAssertNil(deletedB)
@@ -175,7 +177,7 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
         let preForget = await store.load(sessionID: h.core.id)
         XCTAssertNotNil(preForget)
 
-        let outcome = await h.core.forget(terminating: false)
+        let outcome = await h.core.forget(.historyOnly)
         XCTAssertEqual(outcome, .forgotten)
         let calls = await h.fake.calls
         XCTAssertEqual(calls.filter { $0 == .detach }.count, 1)
@@ -200,7 +202,8 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
             let pre = await store.load(sessionID: h.core.id)
             XCTAssertNotNil(pre)
 
-            let outcome = await h.core.forget(terminating: true)
+            let target = try XCTUnwrap(h.core.currentAttachmentIdentity)
+            let outcome = await h.core.forget(.terminating(expecting: target))
             XCTAssertEqual(outcome, .forgotten)
             XCTAssertEqual(h.core.lastCloseOutcome, .confirmedHostExit(exitCode: code))
             let post = await store.load(sessionID: h.core.id)
@@ -218,7 +221,8 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
             closeVerdicts: [[.controlDenied(reason: "observer-only", kind: .close)]]
         )
         await h.core.saveCheckpoint()
-        let outcome = await h.core.forget(terminating: true)
+        let target = try XCTUnwrap(h.core.currentAttachmentIdentity)
+        let outcome = await h.core.forget(.terminating(expecting: target))
         XCTAssertEqual(outcome, .denied(reason: "observer-only"))
         if case .attached = h.core.state.link {} else { XCTFail("must stay attached after denial") }
         XCTAssertEqual(h.core.state.inputNotice, .denied(reason: "observer-only"))
@@ -270,7 +274,8 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
                 closeVerdicts: verdicts
             )
             await h.core.saveCheckpoint()
-            let outcome = await h.core.forget(terminating: true)
+            let target = try XCTUnwrap(h.core.currentAttachmentIdentity)
+            let outcome = await h.core.forget(.terminating(expecting: target))
             XCTAssertEqual(outcome, .terminationUnconfirmed(error: entry.expectedErr), "\(entry.label) must not confirm exit")
             let kept = await store.load(sessionID: h.core.id)
             XCTAssertNotNil(kept, "\(entry.label) must preserve checkpoint on disk")
@@ -286,9 +291,10 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
         )
         await h.core.saveCheckpoint()
 
+        let target = try XCTUnwrap(h.core.currentAttachmentIdentity)
         let settled = OSAllocatedUnfairLock(initialState: false)
         let forgetTask = Task { @MainActor () -> TerminalForgetOutcome in
-            let res = await h.core.forget(terminating: true)
+            let res = await h.core.forget(.terminating(expecting: target))
             settled.withLock { $0 = true }
             return res
         }
@@ -322,14 +328,16 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
                 onClose: { _ in closeEntered.signal() }
             )
             await h.core.saveCheckpoint()
-            let c1 = Task { @MainActor in await h.core.close() }
+            let target = try XCTUnwrap(h.core.currentAttachmentIdentity)
+            let c1 = Task { @MainActor in await h.core.close(expecting: target) }
             await closeEntered.wait(); await hopMainActor()
-            let f1 = Task { @MainActor in await h.core.forget(terminating: true) }
+            let f1 = Task { @MainActor in await h.core.forget(.terminating(expecting: target)) }
             let d1 = Task { @MainActor in await h.core.detach() }
             await detachEntered.wait()
             await h.fake.inject(.ended(exitCode: 0, error: nil))
             detachRelease.signal()
-            await c1.value; await d1.value
+            let closeOutcome = await c1.value; await d1.value
+            XCTAssertEqual(closeOutcome, .confirmedHostExit(exitCode: 0))
             let outcome = await f1.value
             XCTAssertEqual(outcome, .forgotten)
             let disk = await store.load(sessionID: h.core.id)
@@ -348,9 +356,11 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
                 ]
             )
             await h.core.saveCheckpoint()
-            await h.core.close()
+            let target = try XCTUnwrap(h.core.currentAttachmentIdentity)
+            let firstClose = await h.core.close(expecting: target)
+            XCTAssertEqual(firstClose, .denied(reason: "first-denied"))
             XCTAssertEqual(h.core.lastCloseOutcome, .denied(reason: "first-denied"))
-            let outcome = await h.core.forget(terminating: true)
+            let outcome = await h.core.forget(.terminating(expecting: target))
             XCTAssertEqual(outcome, .terminationUnconfirmed(error: err))
             let kept = await store.load(sessionID: h.core.id)
             XCTAssertNotNil(kept)
@@ -372,7 +382,8 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
                 closeVerdicts: [[.ended(exitCode: 0, error: nil)]]
             )
             await h.core.saveCheckpoint()
-            let first = await h.core.forget(terminating: true)
+            let target = try XCTUnwrap(h.core.currentAttachmentIdentity)
+            let first = await h.core.forget(.terminating(expecting: target))
             XCTAssertEqual(first, .removalFailed(hostExitConfirmed: true))
             let closes1 = await h.fake.calls.filter { $0 == .close }
             XCTAssertEqual(closes1.count, 1)
@@ -380,7 +391,7 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
             XCTAssertNotNil(stillOnDisk)
 
             failRemove.withLock { $0 = false }
-            let retry = await h.core.forget(terminating: true)
+            let retry = await h.core.forget(.terminating(expecting: target))
             XCTAssertEqual(retry, .forgotten)
             let closes2 = await h.fake.calls.filter { $0 == .close }
             XCTAssertEqual(closes2.count, 1, "retry after confirmed host exit must not resend transport.close()")
@@ -388,7 +399,7 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
             XCTAssertNil(gone)
         }
 
-        // (b) terminating: false with injected remove error -> .removalFailed(hostExitConfirmed: false), retry succeeds!
+        // (b) .historyOnly with injected remove error -> .removalFailed(hostExitConfirmed: false), retry succeeds!
         do {
             let dir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("airtty-cp-rmfail-b-\(UUID().uuidString)", isDirectory: true)
@@ -401,10 +412,10 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
                 store: store, script: [.attached(makeTestAttachedInfo()), .output(makeOutputSegment("RmFailB", at: 0))]
             )
             await h.core.saveCheckpoint()
-            let first = await h.core.forget(terminating: false)
+            let first = await h.core.forget(.historyOnly)
             XCTAssertEqual(first, .removalFailed(hostExitConfirmed: false))
             failRemove.withLock { $0 = false }
-            let retry = await h.core.forget(terminating: false)
+            let retry = await h.core.forget(.historyOnly)
             XCTAssertEqual(retry, .forgotten)
             let closes = await h.fake.calls.filter { $0 == .close }
             XCTAssertTrue(closes.isEmpty)
@@ -435,14 +446,17 @@ final class TerminalCheckpointLifecycleTests: XCTestCase {
         let ready = await waitUntil(core) { $0.state.isHistoryOnly }
         XCTAssertTrue(ready)
 
-        let o1 = await core.forget(terminating: true)
-        XCTAssertEqual(o1, .terminationUnconfirmed(error: nil))
+        XCTAssertNil(core.currentAttachmentIdentity)
+        let foreignID = try await makeProbeAttachmentIdentity()
+
+        let o1 = await core.forget(.terminating(expecting: foreignID))
+        XCTAssertEqual(o1, .targetChanged)
         let kept = await store.load(sessionID: cp.sessionID)
         XCTAssertNotNil(kept)
         let calls1 = await fake.calls
         XCTAssertTrue(calls1.isEmpty)
 
-        let o2 = await core.forget(terminating: false)
+        let o2 = await core.forget(.historyOnly)
         XCTAssertEqual(o2, .forgotten)
         let gone = await store.load(sessionID: cp.sessionID)
         XCTAssertNil(gone)

@@ -11,7 +11,7 @@ import XCTest
 final class TerminalSessionCloseAndDetachTests: XCTestCase {
     // MARK: - Revised Addendum 5: close() host verdict state machine
 
-    func testCloseCoalescesDuplicatesIgnoresWriteDenialHandlesCloseDenialAndRetries() async {
+    func testCloseCoalescesDuplicatesIgnoresWriteDenialHandlesCloseDenialAndRetries() async throws {
         let scheduler = ManualTerminalSessionScheduler()
         let demand = DemandLatch()
         let closeRequested = expectation(description: "transport.close called once for coalesced close")
@@ -44,10 +44,11 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
         await demand.wait(count: 2)
         await session.waitUntilParserIdle()
 
-        // Launch two concurrent close() calls: transport.close() returns immediately,
-        // yet Core.close() MUST stay pending and coalesce into ONE transport.close() call!
-        let closeTask1 = Task { @MainActor in await session.close() }
-        let closeTask2 = Task { @MainActor in await session.close() }
+        // Launch two concurrent close(expecting:) calls: transport.close() returns immediately,
+        // yet Core.close(expecting:) MUST stay pending and coalesce into ONE transport.close() call!
+        let target = try XCTUnwrap(session.currentAttachmentIdentity)
+        let closeTask1 = Task { @MainActor in await session.close(expecting: target) }
+        let closeTask2 = Task { @MainActor in await session.close(expecting: target) }
         await fulfillment(of: [closeRequested], timeout: 5.0)
         await session.waitUntilParserIdle()
         XCTAssertTrue(session.isClosePending)
@@ -66,8 +67,10 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
         await demand.wait(count: 4)
         await session.waitUntilParserProcessed()
         await scheduler.advance(by: .milliseconds(16))
-        await closeTask1.value
-        await closeTask2.value
+        let denied1 = await closeTask1.value
+        let denied2 = await closeTask2.value
+        XCTAssertEqual(denied1, .denied(reason: "observer"))
+        XCTAssertEqual(denied2, .denied(reason: "observer"))
 
         XCTAssertFalse(session.isClosePending)
         XCTAssertEqual(session.lastCloseOutcome, .denied(reason: "observer"))
@@ -85,9 +88,10 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
         let line0 = await session.screenText(range: TerminalTextRange(startRow: 0, startCol: 0, endRow: 0, endCol: 80))
         XCTAssertEqual(line0, "StillAlive")
 
-        // Second close() sends a new transport.close() and confirms host exit (exitCode: 0, error: nil)
-        let secondClose = Task { @MainActor in await session.close() }
-        await secondClose.value
+        // Second close(expecting:) sends a new transport.close() and confirms host exit (exitCode: 0, error: nil)
+        let secondClose = Task { @MainActor in await session.close(expecting: target) }
+        let secondOutcome = await secondClose.value
+        XCTAssertEqual(secondOutcome, .confirmedHostExit(exitCode: 0))
 
         XCTAssertEqual(closeCount.withLock { $0 }, 2)
         XCTAssertFalse(session.isClosePending)
@@ -95,7 +99,7 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
         XCTAssertEqual(session.state.link, .ended(exitCode: 0, error: nil))
     }
 
-    func testCloseConfirmsNonZeroHostExitAndNeverConfirmsUncertainEndedOutcomes() async {
+    func testCloseConfirmsNonZeroHostExitAndNeverConfirmsUncertainEndedOutcomes() async throws {
         // 1. Non-zero exit code with error == nil confirms host exit (e.g., SIGINT 130)
         do {
             let scheduler = ManualTerminalSessionScheduler()
@@ -119,7 +123,9 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
             await demand.wait(count: 2)
             await session.waitUntilParserIdle()
 
-            await session.close()
+            let target = try XCTUnwrap(session.currentAttachmentIdentity)
+            let outcome = await session.close(expecting: target)
+            XCTAssertEqual(outcome, .confirmedHostExit(exitCode: 130))
             XCTAssertEqual(session.lastCloseOutcome, .confirmedHostExit(exitCode: 130))
             XCTAssertEqual(session.state.link, .ended(exitCode: 130, error: nil))
         }
@@ -154,7 +160,13 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
             await demand.wait(count: 2)
             await session.waitUntilParserIdle()
 
-            await session.close()
+            let target = try XCTUnwrap(session.currentAttachmentIdentity)
+            let outcome = await session.close(expecting: target)
+            XCTAssertEqual(
+                outcome,
+                .attachmentEndedWithoutConfirmedExit(error: testCase.error),
+                "Case \(testCase.label) must return unconfirmed outcome"
+            )
             XCTAssertEqual(
                 session.lastCloseOutcome,
                 .attachmentEndedWithoutConfirmedExit(error: testCase.error),
@@ -166,7 +178,7 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
 
     // MARK: - Revised Addendum 6: detach() order, draining scripted tail, rejecting writes/responses during drain
 
-    func testDetachDisablesWritesDrainsAdmittedTailAndFinalInputBeforeReturning() async {
+    func testDetachDisablesWritesDrainsAdmittedTailAndFinalInputBeforeReturning() async throws {
         let scheduler = ManualTerminalSessionScheduler()
         let demand = DemandLatch()
         let detachHookEntered = expectation(description: "transport.detach called before tail drain")
@@ -204,11 +216,12 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
         await demand.wait(count: 3)
         await session.waitUntilParserIdle()
 
-        // Start detach(); concurrent second detach() and close() must coalesce without calling transport.close()
+        // Start detach(); concurrent second detach() coalesces and close(expecting:) rejects without calling transport.close()
+        let target = try XCTUnwrap(session.currentAttachmentIdentity)
         let detachTask1 = Task { @MainActor in await session.detach() }
         let detachTask2 = Task { @MainActor in await session.detach() }
         await fulfillment(of: [detachHookEntered], timeout: 5.0)
-        let closeWhileDetaching = Task { @MainActor in await session.close() }
+        let closeWhileDetaching = Task { @MainActor in await session.close(expecting: target) }
 
         // While detaching/draining, send/paste/resize MUST be rejected immediately
         session.send(.text("blocked-text"))
@@ -221,11 +234,12 @@ final class TerminalSessionCloseAndDetachTests: XCTestCase {
 
         await detachTask1.value
         await detachTask2.value
-        await closeWhileDetaching.value
+        let closeOutcome = await closeWhileDetaching.value
 
         // By the time detach() returns, ALL admitted trailing bytes & final state are parsed and published!
+        XCTAssertEqual(closeOutcome, .targetChanged)
         XCTAssertEqual(session.state.link, .ended(exitCode: nil, error: nil))
-        XCTAssertEqual(session.lastCloseOutcome, .attachmentEndedWithoutConfirmedExit(error: nil))
+        XCTAssertNil(session.lastCloseOutcome)
         XCTAssertEqual(session.state.inputNotice, .discarded(bytes: 7))
         XCTAssertEqual(session.metrics.parsedOffset, segTail.offsets.upperBound)
         XCTAssertEqual(session.metrics.totalParsedBytes, segTail.offsets.upperBound)

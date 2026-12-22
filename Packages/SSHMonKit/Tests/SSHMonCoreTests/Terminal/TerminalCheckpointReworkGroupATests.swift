@@ -62,7 +62,7 @@ final class TerminalCheckpointReworkGroupATests: XCTestCase {
         )
     }
 
-    // MARK: - B1: Ownership-Guarded Removal on forget(terminating: false)
+    // MARK: - B1: Ownership-Guarded Removal on forget(.historyOnly)
 
     func testB1ForgetAfterFailedOrForeignOwnershipNeverDeletesOtherAccountsCheckpoint() async throws {
         let dir = makeTempDir()
@@ -101,7 +101,7 @@ final class TerminalCheckpointReworkGroupATests: XCTestCase {
                 }
                 XCTAssertTrue(rejected, "\(entry.label): restore must be rejected")
             }
-            let outcome = await core.forget(terminating: false)
+            let outcome = await core.forget(.historyOnly)
             XCTAssertEqual(outcome, .removalFailed(hostExitConfirmed: false), entry.label)
             let stillOnDisk = await store.load(sessionID: sessionID)
             XCTAssertEqual(stillOnDisk, cpA, "B1 \(entry.label): foreign/rejected forget must NOT delete Account A checkpoint")
@@ -119,7 +119,7 @@ final class TerminalCheckpointReworkGroupATests: XCTestCase {
         try await store.save(cpB)
         let ticketB = store.issueSaveTicket(sessionID: sessionID, accountID: "acct-b", eligibilityEpoch: 1)
 
-        _ = await staleCoreA.forget(terminating: false)
+        _ = await staleCoreA.forget(.historyOnly)
         let diskAfterStaleForget = await store.load(sessionID: sessionID)
         XCTAssertEqual(diskAfterStaleForget, cpB, "B1: stale Core A must NOT delete Account B's reclaimed UUID checkpoint")
         XCTAssertTrue(store.isTicketValid(ticketB), "B1: stale Core A must NOT invalidate Account B's ticket")

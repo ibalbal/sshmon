@@ -6,8 +6,8 @@ import SSHMonTestSupport
 
 @MainActor
 final class TerminalSessionPreStartTests: XCTestCase {
-    func testDetachBeforeFirstFrame() async { await checkFeedback(close: false) }
-    func testCloseBeforeFirstFrame() async { await checkFeedback(close: true) }
+    func testDetachBeforeFirstFrame() async throws { try await checkFeedback(close: false) }
+    func testCloseBeforeFirstFrame() async throws { try await checkFeedback(close: true) }
 
     func testDelayedOpenReportsEarlyInput() async throws {
         try await withAttachmentServer { server in
@@ -76,7 +76,7 @@ final class TerminalSessionPreStartTests: XCTestCase {
         await session.detach()
     }
 
-    private func checkFeedback(close: Bool) async {
+    private func checkFeedback(close: Bool) async throws {
         let fake = FakeTerminalPTYTransport()
         let session = TerminalSessionCore(
             transport: fake, appearance: makeIsolatedAppearance(),
@@ -86,10 +86,16 @@ final class TerminalSessionPreStartTests: XCTestCase {
         )
         // Withhold the normal wakeup so only final publication can deliver the notices.
         if close {
+            let foreignID = try await makeProbeAttachmentIdentity()
             session.driver.writer.writes.onNoticesPending {}
             session.paste(String(repeating: "x", count: 65_536))
             session.send(.text("y"))
-            await session.close()
+            let closeOutcome = await session.close(expecting: foreignID)
+            XCTAssertEqual(closeOutcome, .targetChanged)
+            XCTAssertFalse(session.isEnded)
+            let callsAfterClose = await fake.calls
+            XCTAssertTrue(callsAfterClose.isEmpty)
+            await session.detach()
         } else {
             session.send(.bytes(Data(repeating: 120, count: 65_536)))
             session.paste("y")
@@ -104,7 +110,7 @@ final class TerminalSessionPreStartTests: XCTestCase {
         XCTAssertEqual(session.state.inputNotice, .discarded(bytes: 65_536))
         XCTAssertEqual(session.state.link, .ended(exitCode: nil, error: nil))
         let calls = await fake.calls
-        XCTAssertEqual(calls, close ? [.close] : [.detach])
+        XCTAssertEqual(calls, [.detach])
     }
 }
 #endif

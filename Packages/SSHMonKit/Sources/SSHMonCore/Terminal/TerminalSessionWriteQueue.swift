@@ -11,6 +11,11 @@ final class TerminalSessionWriteQueue: Sendable {
         let admission: WriteAdmission
     }
 
+    enum CommitResult: Sendable {
+        case notAccepted
+        case accepted(userInput: TerminalInputKind?)
+    }
+
     private struct Reservation: Sendable {
         let input: TerminalSessionPendingInput
         let cost: Int
@@ -223,17 +228,17 @@ final class TerminalSessionWriteQueue: Sendable {
     func commit(
         _ id: UInt64,
         encode: (TerminalSessionPendingInput) -> (data: Data, inputKind: TerminalInputKind)?
-    ) -> TerminalInputKind? {
+    ) -> CommitResult {
         let payload = lock.withLock { $0.pending[id]?.input }
         let encoded = payload.flatMap(encode)
-        let (accepted, wakeParser, wakeups, failure) = lock.withLock { state in
+        let (result, wakeParser, wakeups, failure) = lock.withLock { state in
             var failure: Settlement?
             if !state.closed { state.parserSlots -= 1 }
             guard let reservation = state.pending.removeValue(forKey: id) else {
-                return (nil as TerminalInputKind?, nil as Wakeup?, state.takeWakeups(), failure)
+                return (CommitResult.notAccepted, nil as Wakeup?, state.takeWakeups(), failure)
             }
             state.bytes -= reservation.cost
-            var accepted: TerminalInputKind?
+            var result: CommitResult = .notAccepted
             var notice: TerminalInputNotice?
             switch reservation.purpose {
             case .denied:
@@ -266,18 +271,18 @@ final class TerminalSessionWriteQueue: Sendable {
                         else { notice = .queueFull(bytes: encoded.data.count) }
                     } else {
                         state.push(Entry(data: encoded.data, delivery: delivery, admission: admission))
-                        if delivery == nil { accepted = encoded.inputKind }
+                        result = .accepted(userInput: delivery == nil ? encoded.inputKind : nil)
                     }
                 } else if let delivery {
                     failure = (delivery, .rejected(.empty))
                 }
             }
-            return (accepted, state.record(notice), state.takeWakeups(), failure)
+            return (result, state.record(notice), state.takeWakeups(), failure)
         }
         if let (delivery, result) = failure { delivery.completion.resume(returning: result) }
         wakeParser?()
         for waiter in wakeups { waiter.resume() }
-        return accepted
+        return result
     }
 
     @discardableResult
