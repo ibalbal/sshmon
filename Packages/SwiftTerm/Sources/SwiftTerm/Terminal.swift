@@ -2852,35 +2852,39 @@ open class Terminal {
             clearAllKittyImages()
             updateRange (0)
         case 3:
-            pendingDestructiveErase = true
-            bumpBufferGeneration()
-            // Clear scrollback (everything not in viewport)
-            let scrollBackSize = buffer.lines.count - rows
-            if scrollBackSize > 0 {
-                if buffer.hasAnyImages {
-                    buffer.retireImagesInRange(0..<scrollBackSize)
-                }
-                if !isCurrentBufferAlternate {
-                    buffer.evictSemanticMarkers(in: 0..<scrollBackSize)
-                    buffer.semanticTracker.noteLayoutInvalidated()
-                }
-                buffer.lines.trimStart (count: scrollBackSize)
-                buffer.linesTop = 0
-                if !isCurrentBufferAlternate { viewport = TerminalViewport() }
-                buffer.yBase = max (buffer.yBase - scrollBackSize, 0)
-                buffer.yDisp = max (buffer.yDisp - scrollBackSize, 0)
-                buffer.lastBufferStorage = (0, 0, 0, 0)
-                if buffer.yDisp >= buffer.yBase {
-                    userScrolling = false
-                }
-                updateFullScreen()
-                if !synchronizedOutputActive {
-                    tdel?.scrolled(source: self, yDisp: buffer.yDisp)
-                }
-            }
-            break;
+            eraseScrollback()
         default:
             break
+        }
+    }
+
+    /// Clears the normal screen's scrollback history (everything above the active viewport).
+    func eraseScrollback() {
+        pendingDestructiveErase = true
+        bumpBufferGeneration()
+        let target = normalBuffer
+        let scrollBackSize = target.lines.count - rows
+        guard scrollBackSize > 0 else { return }
+        if target.hasAnyImages {
+            target.retireImagesInRange(0..<scrollBackSize)
+        }
+        target.evictSemanticMarkers(in: 0..<scrollBackSize)
+        target.semanticTracker.noteLayoutInvalidated()
+        target.lines.trimStart(count: scrollBackSize)
+        target.linesTop = 0
+        viewport.normal = TerminalViewport.Overlay()
+        viewport.unseenLinesBelow = 0
+        target.yBase = max(target.yBase - scrollBackSize, 0)
+        target.yDisp = max(target.yDisp - scrollBackSize, 0)
+        target.lastBufferStorage = (0, 0, 0, 0)
+        if target.yDisp >= target.yBase {
+            userScrolling = false
+        }
+        if !isCurrentBufferAlternate {
+            updateFullScreen()
+            if !synchronizedOutputActive {
+                tdel?.scrolled(source: self, yDisp: target.yDisp)
+            }
         }
     }
 
@@ -6564,10 +6568,43 @@ open class Terminal {
         return value
     }
     
+    func encodeMouseEvent(
+        buttonFlags: Int,
+        isRelease: Bool,
+        x: Int,
+        y: Int,
+        pixelX: Int,
+        pixelY: Int
+    ) -> [UInt8] {
+        let legacyFlags = isRelease ? ((buttonFlags & ~3) | 3) : buttonFlags
+        switch mouseProtocol {
+        case .x10:
+            let cb = UInt8(min(255, max(0, legacyFlags + 32)))
+            let cx = UInt8(min(255, max(32, 32 + x + 1)))
+            let cy = UInt8(min(255, max(32, 32 + y + 1)))
+            return cc.CSI + [UInt8(ascii: "M"), cb, cx, cy]
+        case .sgr:
+            let m = isRelease ? "m" : "M"
+            return cc.CSI + Array("<\(buttonFlags);\(x + 1);\(y + 1)\(m)".utf8)
+        case .sgrPixel:
+            let m = isRelease ? "m" : "M"
+            return cc.CSI + Array("<\(buttonFlags);\(pixelX);\(pixelY)\(m)".utf8)
+        case .urxvt:
+            return cc.CSI + Array("\(legacyFlags + 32);\(x + 1);\(y + 1)M".utf8)
+        case .utf8:
+            var buffer = cc.CSI
+            buffer.append(UInt8(ascii: "M"))
+            encodeMouseUtf(data: &buffer, ch: legacyFlags + 32)
+            encodeMouseUtf(data: &buffer, ch: x + 33)
+            encodeMouseUtf(data: &buffer, ch: y + 33)
+            return buffer
+        }
+    }
+
     public func sendEvent (buttonFlags: Int, x: Int, y: Int) {
       sendEvent(buttonFlags: buttonFlags, x: x, y: y, pixelX: x, pixelY: y)
     }
-    
+
     /**
      * Sends a mouse event for a specific button at the specific location
      * - Parameter buttonFlags: Button flags encoded in Cb mode.
@@ -6576,31 +6613,19 @@ open class Terminal {
      */
     public func sendEvent (buttonFlags: Int, x: Int, y: Int, pixelX: Int, pixelY: Int)
     {
-        //print ("got \(mouseProtocol)")
-        switch mouseProtocol {
-        case .x10:
-            sendResponse(cc.CSI, "M", [UInt8(buttonFlags+32), min (UInt8(255), UInt8(32 + x+1)), min (UInt8(255), UInt8(32+y+1))])
-        case .sgr:
-            let bflags : Int = ((buttonFlags & 3) == 3) ? (buttonFlags & ~3) : buttonFlags
-            let m = ((buttonFlags & 3) == 3) ? "m" : "M"
-            sendResponse(cc.CSI, "<\(bflags);\(x+1);\(y+1)\(m)")
-        case .sgrPixel:
-            let bflags : Int = ((buttonFlags & 3) == 3) ? (buttonFlags & ~3) : buttonFlags
-            let m = ((buttonFlags & 3) == 3) ? "m" : "M"
-            print ("\(pixelX);\(pixelY)")
-            sendResponse(cc.CSI, "<\(bflags);\(pixelX);\(pixelY)\(m)")
-            
-        case .urxvt:
-            sendResponse(cc.CSI, "\(buttonFlags+32);\(x+1);\(y+1)M");
-        case .utf8:
-            var buffer: [UInt8] = [UInt8 (ascii: "M")]
-            encodeMouseUtf(data: &buffer, ch: buttonFlags+32)
-            encodeMouseUtf (data: &buffer, ch: x+33)
-            encodeMouseUtf (data: &buffer, ch: y+33)
-            sendResponse(cc.CSI, buffer)
-        }
+        let isRelease = (buttonFlags & 32) == 0 && (buttonFlags & 3) == 3
+        let resolvedFlags = isRelease ? (buttonFlags & ~3) : buttonFlags
+        let bytes = encodeMouseEvent(
+            buttonFlags: resolvedFlags,
+            isRelease: isRelease,
+            x: x,
+            y: y,
+            pixelX: pixelX,
+            pixelY: pixelY
+        )
+        tdel?.send(source: self, data: bytes[...])
     }
-    
+
     /**
      * Sends a mouse motion event for a specific button at the specific location
      * - Parameter buttonFlags: Button flags encoded in Cb mode.

@@ -1,4 +1,24 @@
 extension TerminalStateGuard {
+    private static func resetParserLocked(
+        _ terminal: Terminal,
+        retiredDcs: inout (any DcsHandler)?,
+        retiredOsc: inout [UInt8],
+        retiredApc: inout [UInt8],
+        retiredReadingBuffer: inout Terminal.ReadingBuffer?
+    ) {
+        let parser = terminal.parser
+        parser.currentState = .ground
+        parser._pars = [0]
+        parser._parsTxt = []
+        parser._collect = []
+        swap(&retiredOsc, &parser._osc)
+        swap(&retiredApc, &parser._apc)
+        retiredDcs = parser.activeDcsHandler
+        parser.activeDcsHandler = nil
+        retiredReadingBuffer = terminal.readingBuffer
+        terminal.readingBuffer = Terminal.ReadingBuffer()
+    }
+
     /// Discards any incomplete escape sequence, active DCS handler, or partial UTF-8
     /// continuation bytes at a stream gap without altering committed screen content,
     /// cursor state, viewport scroll, or terminal modes, and without emitting a
@@ -15,17 +35,47 @@ extension TerminalStateGuard {
             withExtendedLifetime(retiredReadingBuffer) {}
         }
         withParserLock { terminal in
-            let parser = terminal.parser
-            parser.currentState = .ground
-            parser._pars = [0]
-            parser._parsTxt = []
-            parser._collect = []
-            swap(&retiredOsc, &parser._osc)
-            swap(&retiredApc, &parser._apc)
-            retiredDcs = parser.activeDcsHandler
-            parser.activeDcsHandler = nil
-            retiredReadingBuffer = terminal.readingBuffer
-            terminal.readingBuffer = Terminal.ReadingBuffer()
+            Self.resetParserLocked(
+                terminal,
+                retiredDcs: &retiredDcs,
+                retiredOsc: &retiredOsc,
+                retiredApc: &retiredApc,
+                retiredReadingBuffer: &retiredReadingBuffer
+            )
+        }
+    }
+
+    /// Clears the normal screen's scrollback history (everything above the active viewport)
+    /// without altering active screen rows, and notifies bound renderers.
+    public func clearScrollback() {
+        withLock { terminal in
+            terminal.eraseScrollback()
+        }
+    }
+
+    /// Resets transient VT/DEC/Kitty modes and parser continuation state while preserving
+    /// normal scrollback history, and notifies bound renderers.
+    public func resetModesPreservingHistory() {
+        var retiredDcs: (any DcsHandler)?
+        var retiredOsc: [UInt8] = []
+        var retiredApc: [UInt8] = []
+        var retiredReadingBuffer: Terminal.ReadingBuffer?
+        defer {
+            withExtendedLifetime(retiredDcs) {}
+            withExtendedLifetime(retiredOsc) {}
+            withExtendedLifetime(retiredApc) {}
+            withExtendedLifetime(retiredReadingBuffer) {}
+        }
+        withLock { terminal in
+            terminal.resetTransientModes()
+            Self.resetParserLocked(
+                terminal,
+                retiredDcs: &retiredDcs,
+                retiredOsc: &retiredOsc,
+                retiredApc: &retiredApc,
+                retiredReadingBuffer: &retiredReadingBuffer
+            )
+            terminal.updateFullScreen()
         }
     }
 
