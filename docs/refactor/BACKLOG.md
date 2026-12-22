@@ -141,3 +141,5 @@
 - **P2 · hostedPTYSessionID 在 PTY 被替换为非托管或无效 ID 时仍保留旧 ID**（Codex 06C-0 复审，2026-12-22）：`TerminalSessionEventHandler.swift:407–414` 在 `.replacedWithNewPTY` 时，如果新附着解析为 `.inProcess` / `.unknown`，或者新 PTY ID 无效，不会清空旧 ID。同一个 Core 在生命周期内不会从托管切到进程内（hosting 由目标和路由决定），所以定为 P2。**以后再评估**：出现同一会话可以改变托管方式的路径时。修法：确认被替换时，按新身份赋值，无效则置 `nil`。
 
 - **P2 · 同会话重绑清掉切换清屏标志**（05C-A 观察，2026-12-22）：`Apple/Rendering/Scheduling/TerminalRenderSurfaceTypes.swift:398` 的 `applySourceRebind` 走同会话分支时，会把 `isClearingForSessionSwitch` 和 `needsPresentation` 置为 false。如果 A→B 切换后，B 正处于 DEC 2026 同步输出、还没有完整帧，紧接着又发生 B→B 重绑，可能短暂显示旧画面。窗口极窄，定为 P2。**以后再评估**：做 P2-08 渲染验收时，用像素隔离测试复现。
+
+- **P2 · 粘贴策略两端各一份**（2026-12-22，05C-C / 06C-B 返工时发现）：Mac 的 `SSHShellView.sanitizePastedText` 加多行确认，和 iOS 的 `MobileTerminalPasteSanitizer` 加 `PendingMultilinePasteItem`，是两份实现。现在两端都已改为用 `deliver(to: 捕获的 target)`，所以不会投错进程，但清洗规则与多行判定仍可能分叉。**以后再评估**：06C-E 收尾时，考虑把清洗、多行判定和目标绑定收进 Core 的一个粘贴票据 API，两端共用。
