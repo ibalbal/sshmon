@@ -240,7 +240,19 @@ public struct TerminalSessionMetrics: Sendable, Equatable {
     }
 }
 
-/// Host close-request verdict settled by `TerminalSessionCore.close()` (revised Addendum 5).
+/// Immutable identity of a specific live terminal attachment and shell generation.
+/// Available to both controllers and observers so destructive confirmations bind to the
+/// attachment displayed when confirmation opened rather than whatever is live at click time.
+public struct TerminalAttachmentIdentity: Sendable, Equatable {
+    public let sessionID: UUID
+    public let attachmentID: String
+    public let generation: UInt64
+
+    // Keep an issued identity bound even across same-name, same-generation reattachments.
+    let stamp: AttachmentIdentityStamp
+}
+
+/// Close-request outcome returned by `TerminalSessionCore.close(expecting:)` (revised Addendum 5, P2-0506-confirm-target).
 public enum TerminalCloseOutcome: Sendable, Equatable {
     /// Host confirmed process termination via `.ended(exitCode: .some, error: nil)`.
     case confirmedHostExit(exitCode: Int32)
@@ -248,6 +260,9 @@ public enum TerminalCloseOutcome: Sendable, Equatable {
     case denied(reason: String)
     /// Attachment ended without a confirmed host process exit (timeout, EOF, error, or detach).
     case attachmentEndedWithoutConfirmedExit(error: AirTTYConnError?)
+    /// Current attachment or shell generation no longer matches `expecting`; no close frame was sent
+    /// and `lastCloseOutcome` is unchanged.
+    case targetChanged
 }
 
 /// One unconsumed aggregate per feedback kind. Sequence identifies its latest occurrence.

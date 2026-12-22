@@ -71,13 +71,19 @@ public struct TerminalCheckpointStatus: Sendable, Equatable {
     }
 }
 
-// MARK: - Forget Outcome (P2-00 §13.8.2, User Ruling D)
+// MARK: - Forget Mode & Outcome (P2-00 §13.8.2, User Ruling D, P2-0506-confirm-target)
+
+public enum TerminalForgetMode: Sendable, Equatable {
+    case historyOnly
+    case terminating(expecting: TerminalAttachmentIdentity)
+}
 
 public enum TerminalForgetOutcome: Sendable, Equatable {
     case forgotten
     case denied(reason: String)
     case terminationUnconfirmed(error: AirTTYConnError?)
     case removalFailed(hostExitConfirmed: Bool)
+    case targetChanged
 }
 
 // MARK: - Hosting & Cold Restoration Mode (P2-00 §13.9, User Ruling B)
