@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,29 +58,42 @@ func assertNoSecretLeak(t *testing.T, token, endpoint, stdout, stderr string) {
 
 func startAutoResolveBroker(t *testing.T, token, resolveToken string, allow bool, reason string) (*agent.Broker, func()) {
 	t.Helper()
-	broker := agent.NewBroker(agent.BrokerConfig{
+	reqCh := make(chan string, 32)
+	stopCh := make(chan struct{})
+	done := make(chan struct{})
+	var broker *agent.Broker
+	broker = agent.NewBroker(agent.BrokerConfig{
 		AuthToken:    token,
 		ResolveToken: resolveToken,
+		OnEvent: func(ev proto.AgentEvent) {
+			if ev.Kind == proto.EventApprovalRequested && ev.Approval != nil && ev.Approval.Status == proto.ApprovalPending {
+				select {
+				case reqCh <- ev.Approval.ApprovalID:
+				default:
+				}
+			}
+		},
 	})
-	sub := broker.Subscribe(32)
-	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for ev := range sub.Events() {
-			if ev.Kind == proto.EventApprovalRequested && ev.Approval != nil && ev.Approval.Status == proto.ApprovalPending {
+		for {
+			select {
+			case id := <-reqCh:
 				_, _ = broker.Resolve(proto.ApprovalDecision{
-					ApprovalID:      ev.Approval.ApprovalID,
+					ApprovalID:      id,
 					Allow:           allow,
 					Scope:           proto.ApprovalScopeOnce,
 					Reason:          reason,
 					Source:          proto.DecisionUserMac,
 					DecidedAtUnixMs: time.Now().UnixMilli(),
 				})
+			case <-stopCh:
+				return
 			}
 		}
 	}()
 	return broker, func() {
-		sub.Close()
+		close(stopCh)
 		<-done
 	}
 }
@@ -357,9 +371,16 @@ func TestAdapterDispatchGoldenFixturesEndToEnd(t *testing.T) {
 			})
 
 			t.Run("non_blocking_event_ingest", func(t *testing.T) {
-				broker := agent.NewBroker(agent.BrokerConfig{AuthToken: hookToken})
-				sub := broker.Subscribe(8)
-				defer sub.Close()
+				var evMu sync.Mutex
+				var events []proto.AgentEvent
+				broker := agent.NewBroker(agent.BrokerConfig{
+					AuthToken: hookToken,
+					OnEvent: func(ev proto.AgentEvent) {
+						evMu.Lock()
+						events = append(events, ev)
+						evMu.Unlock()
+					},
+				})
 
 				var stdout, stderr bytes.Buffer
 				code := run(context.Background(), []string{
@@ -379,13 +400,14 @@ func TestAdapterDispatchGoldenFixturesEndToEnd(t *testing.T) {
 					t.Fatalf("non-blocking event expected exit 0, got %d (stdout=%q stderr=%q)", code, stdout.String(), stderr.String())
 				}
 				assertSingleLineValidJSON(t, stdout.String())
-				select {
-				case ev := <-sub.Events():
-					if ev.AgentKind != proto.AgentKind(sp.name) {
-						t.Fatalf("expected agentKind %s, got %s", sp.name, ev.AgentKind)
-					}
-				case <-time.After(time.Second):
-					t.Fatal("timed out waiting for ingested event")
+				evMu.Lock()
+				got := append([]proto.AgentEvent(nil), events...)
+				evMu.Unlock()
+				if len(got) != 1 {
+					t.Fatalf("expected 1 ingested event, got %d", len(got))
+				}
+				if got[0].AgentKind != proto.AgentKind(sp.name) {
+					t.Fatalf("expected agentKind %s, got %s", sp.name, got[0].AgentKind)
 				}
 			})
 		})

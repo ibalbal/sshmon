@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -264,9 +265,16 @@ func TestHookBridgeFailClosedOnNetworkAndMalformedErrors(t *testing.T) {
 }
 
 func TestHookBridgeNonBlockingEventIngestAndRedaction(t *testing.T) {
-	broker := agent.NewBroker(agent.BrokerConfig{AuthToken: "tok"})
-	sub := broker.Subscribe(8)
-	defer sub.Close()
+	var evMu sync.Mutex
+	var events []proto.AgentEvent
+	broker := agent.NewBroker(agent.BrokerConfig{
+		AuthToken: "tok",
+		OnEvent: func(ev proto.AgentEvent) {
+			evMu.Lock()
+			events = append(events, ev)
+			evMu.Unlock()
+		},
+	})
 	client := &http.Client{Transport: inProcessLoopbackRT{handler: broker}}
 
 	var stdout, stderr bytes.Buffer
@@ -290,7 +298,13 @@ func TestHookBridgeNonBlockingEventIngestAndRedaction(t *testing.T) {
 	if code != exitCodeAllow {
 		t.Fatalf("event ingest got exit %d (stderr=%s)", code, stderr.String())
 	}
-	ev := <-sub.Events()
+	evMu.Lock()
+	got := append([]proto.AgentEvent(nil), events...)
+	evMu.Unlock()
+	if len(got) != 1 {
+		t.Fatalf("expected 1 emitted event, got %d", len(got))
+	}
+	ev := got[0]
 	if ev.Kind != proto.EventTurnCompleted || ev.TurnState != proto.TurnStateTurnDone || strings.Contains(ev.SummaryRedacted, "supersecret123") {
 		t.Fatalf("unexpected emitted event: %+v", ev)
 	}
