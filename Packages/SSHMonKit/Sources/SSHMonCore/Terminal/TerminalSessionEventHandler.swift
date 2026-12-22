@@ -4,6 +4,7 @@ import SwiftTerm
 struct TerminalSessionSnapshot: Sendable {
     let inputStamp: WriteAdmissionStamp
     let state: TerminalSessionState; let metrics: TerminalSessionMetrics
+    let hostedPTYSessionID: String?
     let inputNoticeGen: UInt64; let restoreGapGen: UInt64; let shellReplacedNoticeGen: UInt64
     let restoreToken: CheckpointGrant?
     let restoreStartIntent: AirTTYTerminalOpenIntent?
@@ -396,13 +397,21 @@ extension TerminalSessionParserDriver {
         case .firstAttachAfterRestore(_, let changed), .samePTYReattach(let changed): snapshotChanged = changed
         case .firstNewAttach, .replacedWithNewPTY: snapshotChanged = true
         }
-        checkpointController.handleAttached(
+        let hosting = checkpointController.handleAttached(
             info,
             isReplaced: transition == .replacedWithNewPTY,
             snapshotChanged: snapshotChanged,
             isEnded: isEnded,
             into: &state
         )
+        switch hosting {
+        case .localDaemon, .peerDaemon:
+            if case .explicit(let hostedID) = CheckpointTarget(info.ptySessionID) {
+                hostedPTYSessionID = hostedID
+            }
+        case .inProcess, .unknown:
+            break
+        }
 
         scheduleCoalescedPublish()
     }

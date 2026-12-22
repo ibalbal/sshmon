@@ -32,6 +32,12 @@ public final class TerminalSessionCore: Identifiable {
         access(keyPath: \.metrics)
         return scope.isLive ? publishedMetrics : .init()
     }
+    @ObservationIgnored private var publishedHostedPTYSessionID: String?
+    public var hostedPTYSessionID: String? {
+        access(keyPath: \.hostedPTYSessionID)
+        guard scope.isLive, !restoreRejected else { return nil }
+        return publishedHostedPTYSessionID
+    }
     public internal(set) var lastCloseOutcome: TerminalCloseOutcome? = nil
     public private(set) var lastReconnectFailure: AirTTYConnError? = nil
     public var feedbackSequence: UInt64 { receivedFeedback.sequence }
@@ -54,7 +60,6 @@ public final class TerminalSessionCore: Identifiable {
     nonisolated let scope: TerminalSessionScope
     @ObservationIgnored var pendingForget: (Bool, Task<TerminalForgetOutcome, Never>)?
     var failedRemoval: AirTTYCheckpointRemovalPermit?
-    let hostingResolver: any TerminalHostingResolver
     var pendingRestoringCheckpoint: TerminalCheckpoint?
     let hasInitialRestoreCheckpoint: Bool
     let restorationMode: TerminalRestorationMode
@@ -75,7 +80,7 @@ public final class TerminalSessionCore: Identifiable {
     var isForgotten = false
     var activeCloseBox: CloseSettlementBox?
     var activeDetachBox: DetachSettlementBox?
-    @ObservationIgnored var deferredStart = TerminalDeferredStartState()
+    var deferredStart = TerminalDeferredStartState()
     var terminalCloseOutcome: TerminalCloseOutcome?
     var endedWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -147,7 +152,6 @@ public final class TerminalSessionCore: Identifiable {
         self.transport = transport
         self.checkpoints = checkpoints
         self.checkpointing = checkpointing
-        self.hostingResolver = hostingResolver
         self.pendingRestoringCheckpoint = checkpoint
         self.hasInitialRestoreCheckpoint = (checkpoint != nil)
         self.restorationMode = restorationMode
@@ -161,9 +165,15 @@ public final class TerminalSessionCore: Identifiable {
         )
         let guardState = TerminalStateGuard(options: options)
         self.stateGuard = guardState
-        self.scope = TerminalSessionScope(id: id, store: checkpoints, context: checkpointing,
+        let scope = TerminalSessionScope(id: id, store: checkpoints, context: checkpointing,
             guardState: guardState, intent: intent, checkpoint: checkpoint, read: read)
-        self.restoreRejected = !scope.isLive || (checkpoint != nil && scope.restore == nil)
+        self.scope = scope
+        let rejected = !scope.isLive || (checkpoint != nil && scope.restore == nil)
+        self.restoreRejected = rejected
+        let initialHostedPTYID = Self.initialHostedPTYSessionID(
+            checkpoint: checkpoint, intent: intent, isAuthorized: !rejected && scope.isLive
+        )
+        self.publishedHostedPTYSessionID = initialHostedPTYID
 
         let initialEligibility: TerminalCheckpointEligibility =
             (restorationMode != .historyOnly && (checkpointing?.allowsPersistence ?? false) && scope.access != nil)
@@ -193,6 +203,7 @@ public final class TerminalSessionCore: Identifiable {
             checkpointing: checkpointing,
             scope: scope,
             hostingResolver: hostingResolver,
+            initialHostedPTYSessionID: initialHostedPTYID,
             restorationMode: restorationMode,
             hasPendingRestoreCheckpoint: checkpoint != nil,
             dateProvider: dateProvider,
@@ -224,6 +235,7 @@ public final class TerminalSessionCore: Identifiable {
                 self.receivedFeedback = .init()
                 self.lastReconnectFailure = nil
                 self.withMutation(keyPath: \.metrics) {}
+                self.withMutation(keyPath: \.hostedPTYSessionID) {}
             },
             onProtocolError: { _ in
                 protocolErrFlag.withLock { $0 = true }
@@ -425,6 +437,7 @@ public final class TerminalSessionCore: Identifiable {
         nextState.scroll = stateGuard.scrollState
         let authority = checkpoints.authority
         let changed = published != nextState
+        let hostedPTYChanged = publishedHostedPTYSessionID != snapshot.hostedPTYSessionID
         var applied = false
         var derivedStart: DeferredTransportStart?
         let install = {
@@ -440,15 +453,14 @@ public final class TerminalSessionCore: Identifiable {
             }
             self.publishedInputStamp = snapshot.inputStamp
             self.publishedMetrics = snapshot.metrics
+            self.publishedHostedPTYSessionID = snapshot.hostedPTYSessionID
             self.published = nextState
             applied = true
         }
         let commit = { authority.lock.withLock { install() } }
-        let update = {
-            if metricsChanged { self.withMutation(keyPath: \.metrics, commit) }
-            else { commit() }
-        }
-        if changed { withMutation(keyPath: \.state, update) } else { update() }
+        let updateHosted = { hostedPTYChanged ? self.withMutation(keyPath: \.hostedPTYSessionID, commit) : commit() }
+        let updateMetrics = { metricsChanged ? self.withMutation(keyPath: \.metrics, updateHosted) : updateHosted() }
+        if changed { withMutation(keyPath: \.state, updateMetrics) } else { updateMetrics() }
         if applied && changed { statePublishCount &+= 1 }
         if applied && snapshot.restoreToken != nil {
             if let derivedStart {
