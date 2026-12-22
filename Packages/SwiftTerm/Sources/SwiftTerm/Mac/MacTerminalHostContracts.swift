@@ -53,44 +53,6 @@ public enum MacTerminalInteractionChange: Equatable, Sendable {
     case inputActivity(sequence: UInt64, at: ContinuousClock.Instant)
 }
 
-/// Immutable search query emitted by `MacFindBarView` (`05C-A`) to the host without importing `SSHMonCore`.
-/// Maps 1:1 to `SSHMonCore.TerminalSearchQuery` (P2-00 §13.3).
-public struct MacTerminalSearchQuery: Equatable, Hashable, Sendable {
-    public var text: String
-    public var caseSensitive: Bool
-    public var isRegex: Bool
-
-    public init(text: String, caseSensitive: Bool = false, isRegex: Bool = false) {
-        self.text = text
-        self.caseSensitive = caseSensitive
-        self.isRegex = isRegex
-    }
-}
-
-/// Immutable search result readout consumed by `MacFindBarView` (`05C-A`) inside `SwiftTerm`
-/// without importing `SSHMonCore`. Maps 1:1 from `SSHMonCore.TerminalSearchSummary` (P2-00 §13.3).
-public struct MacTerminalSearchSummary: Equatable, Sendable {
-    public let generation: UInt64
-    public let matchCount: Int
-    public let currentIndex: Int?
-    public let truncated: Bool
-    public let status: TerminalSearchCommitStatus
-
-    public init(
-        generation: UInt64,
-        matchCount: Int,
-        currentIndex: Int?,
-        truncated: Bool,
-        status: TerminalSearchCommitStatus
-    ) {
-        self.generation = generation
-        self.matchCount = matchCount
-        self.currentIndex = currentIndex
-        self.truncated = truncated
-        self.status = status
-    }
-}
-
 /// Logical user input emitted by the macOS terminal view (`05C-A` / `05C-C`) to its host without
 /// depending on `SSHMonCore`. Maps 1:1 to `TerminalSessionCore.send(_:)` and `paste(_:)`.
 public enum MacTerminalViewInput: Equatable, Sendable {
@@ -165,8 +127,8 @@ public protocol MacTerminalPresentationSink: AnyObject {
 
     /// Updates the find bar readout with the latest search result summary reported by the host.
     /// - Unique Implementer: `05C-A` (`MacTerminalSurfaceView` → `MacFindBarView`).
-    /// - SwiftTerm API: `MacFindBarView` readout update from `MacTerminalSearchSummary`.
-    func updateSearchSummary(_ summary: MacTerminalSearchSummary)
+    /// - SwiftTerm API: `MacFindBarView` readout update from `TerminalSearchSummary`.
+    func updateSearchSummary(_ summary: TerminalSearchSummary)
 }
 
 // MARK: - View-to-Host Event Delegate (SwiftTerm -> App Host)
@@ -196,7 +158,7 @@ public protocol MacTerminalViewEventDelegate: AnyObject {
     /// Reports a search query change or clear (`nil`) initiated from `MacFindBarView` or find actions.
     /// - Unique Implementer: `05C-C` / `05C-D`.
     /// - Core API: `TerminalSessionCore.search(_:)`.
-    func terminalView(_ view: NSView, didRequestSearch query: MacTerminalSearchQuery?)
+    func terminalView(_ view: NSView, didRequestSearch query: TerminalSearchQuery?)
 
     /// Reports next/previous match navigation for `generation`.
     /// - Unique Implementer: `05C-C` / `05C-D`.

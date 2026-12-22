@@ -2,18 +2,20 @@
 //  MacFindBarView.swift
 //  SwiftTerm
 //
-//  Native macOS find bar with live "3 / 42" match counter and right-edge scrollbar match tick marks.
+//  Native macOS find bar and scrollbar match tick overlay driven exclusively by
+//  immutable `TerminalSearchQuery` and `TerminalSearchSummary` (P2-00 §13.3).
 //
 
 #if os(macOS)
 import AppKit
+import QuartzCore
 
-final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
-    var onSearchChanged: ((String) -> Void)?
-    var onFindNext: (() -> Void)?
-    var onFindPrevious: (() -> Void)?
-    var onClose: (() -> Void)?
-    var onOptionsChanged: ((SearchOptions) -> Void)?
+@MainActor
+public final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
+    public var onQueryChanged: ((TerminalSearchQuery?) -> Void)?
+    public var onFindNext: (() -> Void)?
+    public var onFindPrevious: (() -> Void)?
+    public var onClose: (() -> Void)?
 
     private let searchField = NSSearchField()
     private let matchCountLabel = NSTextField(labelWithString: "")
@@ -21,62 +23,177 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
     private let nextButton = NSButton()
     private let closeButton = NSButton()
     private let caseSensitiveButton = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
-    private let regexButton = NSButton(checkboxWithTitle: ".*", target: nil, action: nil)
     private let wholeWordButton = NSButton(checkboxWithTitle: "全词", target: nil, action: nil)
+    private let regexButton = NSButton(checkboxWithTitle: ".*", target: nil, action: nil)
+    private var accessibilityPreferences: TerminalAccessibilityPreferences = .default
 
-    var searchText: String {
+    public private(set) var currentSummary = TerminalSearchSummary(
+        generation: 0,
+        matchCount: 0,
+        currentIndex: nil,
+        truncated: false,
+        status: .cleared
+    )
+
+    public var searchText: String {
         get { searchField.stringValue }
         set { searchField.stringValue = newValue }
     }
 
-    /// Exposed for UI inspection & unit verification (e.g. `"3 / 42"` or `"0 / 0"`).
-    var matchCountText: String {
-        matchCountLabel.stringValue
+    public var isWholeWordEnabled: Bool {
+        wholeWordButton.state == .on
     }
 
-    var options: SearchOptions {
-        SearchOptions(
+    public var currentQuery: TerminalSearchQuery? {
+        let text = searchField.stringValue
+        guard !text.isEmpty else { return nil }
+        return TerminalSearchQuery(
+            text: text,
             caseSensitive: caseSensitiveButton.state == .on,
-            regex: regexButton.state == .on,
+            isRegex: regexButton.state == .on,
             wholeWord: wholeWordButton.state == .on
         )
     }
 
-    override init(frame frameRect: NSRect) {
+    /// Exposed for accessibility and unit verification (e.g. `"1 / 12"`, `"1 / 10,000+"`, `"0 / 0"`, `"无效正则"`).
+    public var matchCountText: String {
+        matchCountLabel.stringValue
+    }
+
+    public var isNavigationEnabled: Bool {
+        previousButton.isEnabled && nextButton.isEnabled
+    }
+
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setup()
     }
 
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         super.init(coder: coder)
         setup()
     }
 
-    func focus() {
+    public func focus() {
         window?.makeFirstResponder(searchField)
     }
 
-    func updateMatchStatus(snapshot: SearchMatchSnapshot) {
-        guard !snapshot.term.isEmpty else {
+    public func setQuery(_ query: TerminalSearchQuery?, emit: Bool = false) {
+        if let query {
+            searchField.stringValue = query.text
+            caseSensitiveButton.state = query.caseSensitive ? .on : .off
+            wholeWordButton.state = query.wholeWord ? .on : .off
+            regexButton.state = query.isRegex ? .on : .off
+        } else {
+            searchField.stringValue = ""
+            caseSensitiveButton.state = .off
+            wholeWordButton.state = .off
+            regexButton.state = .off
+        }
+        if emit {
+            onQueryChanged?(currentQuery)
+        }
+    }
+
+    public func updateSearchSummary(_ summary: TerminalSearchSummary) {
+        if summary.status == .superseded {
+            return
+        }
+        currentSummary = summary
+        let highContrast = accessibilityPreferences.increasedContrast
+            || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let normalCountColor: NSColor = highContrast ? .labelColor : .secondaryLabelColor
+
+        switch summary.status {
+        case .cleared:
             matchCountLabel.stringValue = ""
             matchCountLabel.isHidden = true
             previousButton.isEnabled = false
             nextButton.isEnabled = false
-            return
-        }
-        matchCountLabel.isHidden = false
-        if snapshot.totalCount == 0 {
-            matchCountLabel.stringValue = "0 / 0"
-            matchCountLabel.textColor = NSColor.systemRed.withAlphaComponent(0.85)
+            searchField.setAccessibilityHelp("输入要查找的终端文本")
+
+        case .superseded:
+            break
+
+        case .stale:
+            matchCountLabel.isHidden = false
+            matchCountLabel.stringValue = "结果已过期"
+            matchCountLabel.textColor = normalCountColor
             previousButton.isEnabled = false
             nextButton.isEnabled = false
-        } else {
-            let current = snapshot.activeOneBasedIndex ?? 1
-            matchCountLabel.stringValue = "\(current) / \(snapshot.totalCount)"
-            matchCountLabel.textColor = .secondaryLabelColor
-            previousButton.isEnabled = true
-            nextButton.isEnabled = true
+            searchField.setAccessibilityHelp("缓冲区已变更，请重新查找")
+
+        case .invalidRegex:
+            matchCountLabel.isHidden = false
+            matchCountLabel.stringValue = "无效正则"
+            matchCountLabel.textColor = .systemRed
+            previousButton.isEnabled = false
+            nextButton.isEnabled = false
+            searchField.setAccessibilityHelp("正则表达式语法无效")
+
+        case .noMatches:
+            matchCountLabel.isHidden = false
+            matchCountLabel.stringValue = "0 / 0"
+            matchCountLabel.textColor = .systemRed
+            previousButton.isEnabled = false
+            nextButton.isEnabled = false
+            searchField.setAccessibilityHelp("未找到匹配项")
+
+        case .ready:
+            matchCountLabel.isHidden = false
+            if summary.matchCount <= 0 {
+                matchCountLabel.stringValue = "0 / 0"
+                matchCountLabel.textColor = .systemRed
+                previousButton.isEnabled = false
+                nextButton.isEnabled = false
+                searchField.setAccessibilityHelp("未找到匹配项")
+            } else {
+                let current = (summary.currentIndex ?? 0) + 1
+                let totalFormatted = Self.formatMatchCount(summary.matchCount)
+                let suffix = summary.truncated ? "+" : ""
+                matchCountLabel.stringValue = "\(Self.formatMatchCount(current)) / \(totalFormatted)\(suffix)"
+                matchCountLabel.textColor = normalCountColor
+                previousButton.isEnabled = true
+                nextButton.isEnabled = true
+                searchField.setAccessibilityHelp("共找到 \(totalFormatted)\(suffix) 处匹配")
+            }
         }
+    }
+
+    public func applyAccessibility(_ preferences: TerminalAccessibilityPreferences) {
+        accessibilityPreferences = preferences
+        let reduceTransparency = preferences.reduceTransparency
+            || NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let increaseContrast = preferences.increasedContrast
+            || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if reduceTransparency {
+            state = .inactive
+            layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        } else {
+            state = .active
+            layer?.backgroundColor = nil
+        }
+        layer?.borderWidth = (reduceTransparency || increaseContrast) ? 1.0 : 0.5
+        layer?.borderColor = (increaseContrast ? NSColor.labelColor.withAlphaComponent(0.35) : NSColor.separatorColor).cgColor
+        CATransaction.commit()
+
+        updateSearchSummary(currentSummary)
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAccessibility(accessibilityPreferences)
+    }
+
+    private static func formatMatchCount(_ count: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.usesGroupingSeparator = true
+        return formatter.string(from: NSNumber(value: count)) ?? "\(count)"
     }
 
     private func setup() {
@@ -84,8 +201,11 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
         material = .popover
         blendingMode = .withinWindow
         state = .active
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         layer?.cornerRadius = 8
         layer?.masksToBounds = true
+        CATransaction.commit()
 
         searchField.placeholderString = "查找输出…"
         searchField.delegate = self
@@ -93,6 +213,7 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
         searchField.sendsSearchStringImmediately = true
         searchField.target = self
         searchField.action = #selector(searchFieldAction)
+        searchField.setAccessibilityLabel("查找终端输出")
         searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
@@ -101,26 +222,27 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
         matchCountLabel.alignment = .right
         matchCountLabel.lineBreakMode = .byClipping
         matchCountLabel.isHidden = true
+        matchCountLabel.setAccessibilityRole(.staticText)
         matchCountLabel.setContentHuggingPriority(.required, for: .horizontal)
         matchCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        configureButton(previousButton, symbol: "chevron.up", tooltip: "上一个匹配 (⇧⌘G)")
+        configureButton(previousButton, symbol: "chevron.up", label: "上一个匹配", tooltip: "上一个匹配 (⇧⌘G)")
         previousButton.target = self
         previousButton.action = #selector(previousTapped)
         previousButton.isEnabled = false
 
-        configureButton(nextButton, symbol: "chevron.down", tooltip: "下一个匹配 (⌘G)")
+        configureButton(nextButton, symbol: "chevron.down", label: "下一个匹配", tooltip: "下一个匹配 (⌘G)")
         nextButton.target = self
         nextButton.action = #selector(nextTapped)
         nextButton.isEnabled = false
 
-        configureButton(closeButton, symbol: "xmark", tooltip: "关闭查找 (Esc)")
+        configureButton(closeButton, symbol: "xmark", label: "关闭查找", tooltip: "关闭查找 (Esc)")
         closeButton.target = self
         closeButton.action = #selector(closeTapped)
 
-        configureOptionButton(caseSensitiveButton, tooltip: "区分大小写")
-        configureOptionButton(regexButton, tooltip: "正则表达式")
-        configureOptionButton(wholeWordButton, tooltip: "全词匹配")
+        configureOptionButton(caseSensitiveButton, label: "区分大小写", tooltip: "区分大小写")
+        configureOptionButton(wholeWordButton, label: "全词匹配", tooltip: "全词匹配")
+        configureOptionButton(regexButton, label: "正则表达式", tooltip: "正则表达式")
 
         let stack = NSStackView(views: [
             searchField,
@@ -128,8 +250,8 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
             previousButton,
             nextButton,
             caseSensitiveButton,
-            regexButton,
             wholeWordButton,
+            regexButton,
             closeButton
         ])
         stack.orientation = .horizontal
@@ -144,23 +266,32 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180)
+            searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
+            previousButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 24),
+            previousButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
+            nextButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 24),
+            nextButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
+            closeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 24),
+            closeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 24)
         ])
+        applyAccessibility(accessibilityPreferences)
     }
 
-    private func configureButton(_ button: NSButton, symbol: String, tooltip: String) {
+    private func configureButton(_ button: NSButton, symbol: String, label: String, tooltip: String) {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.bezelStyle = .texturedRounded
         button.setButtonType(.momentaryPushIn)
-        button.controlSize = .small
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)
+        button.controlSize = .regular
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        button.setAccessibilityLabel(label)
         button.toolTip = tooltip
     }
 
-    private func configureOptionButton(_ button: NSButton, tooltip: String) {
+    private func configureOptionButton(_ button: NSButton, label: String, tooltip: String) {
         button.setButtonType(.switch)
         button.controlSize = .small
-        button.font = NSFont.systemFont(ofSize: 11)
+        button.font = NSFont.systemFont(ofSize: 11, weight: .regular)
+        button.setAccessibilityLabel(label)
         button.toolTip = tooltip
         button.target = self
         button.action = #selector(optionChanged)
@@ -187,14 +318,16 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
     }
 
     @objc private func optionChanged() {
-        onOptionsChanged?(options)
+        onQueryChanged?(currentQuery)
     }
 
-    func controlTextDidChange(_ obj: Notification) {
-        onSearchChanged?(searchField.stringValue)
+    public func controlTextDidChange(_ obj: Notification) {
+        _ = obj
+        onQueryChanged?(currentQuery)
     }
 
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        _ = (control, textView)
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             onClose?()
             return true
@@ -207,95 +340,126 @@ final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegate {
     }
 }
 
-/// Hit-test-transparent overlay along the right scroller edge rendering proportional tick marks
-/// for every match in the scrollback + active screen (shared identically across Metal and CoreGraphics).
-final class TerminalSearchTickBarView: NSView {
-    private(set) var tickRows: [Int] = []
-    private(set) var activeRow: Int?
-    private(set) var totalBufferLines: Int = 0
+/// Non-interactive right-edge scrollbar overlay rendering match row tick marks derived
+/// exclusively from `TerminalSearchSummary.matchRows` and `TerminalSearchSummary.totalRows`.
+@MainActor
+public final class TerminalSearchTickBarView: NSView {
+    /// Sorted unique matching absolute row indices currently displayed as ticks.
+    public private(set) var tickRows: [Int] = []
+    /// Absolute row index of the currently active match, if any.
+    public private(set) var activeRow: Int?
+    /// Total buffer line count used to normalize tick vertical positions.
+    public private(set) var totalRows: Int = 1
+    private var increasedContrast: Bool = false
 
-    override init(frame frameRect: NSRect) {
+    public override var isFlipped: Bool { true }
+    public override var isOpaque: Bool { false }
+
+    public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-        isHidden = true
+        setup()
     }
 
-    required init?(coder: NSCoder) {
+    public required init?(coder: NSCoder) {
         super.init(coder: coder)
+        setup()
+    }
+
+    private func setup() {
         wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
         isHidden = true
+        setAccessibilityElement(false)
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        _ = point
+        return nil
     }
 
-    func update(snapshot: SearchMatchSnapshot, totalLines: Int) {
-        guard !snapshot.matches.isEmpty, totalLines > 0 else {
-            if !isHidden || !tickRows.isEmpty {
-                tickRows = []
-                activeRow = nil
-                totalBufferLines = 0
-                isHidden = true
+    public func applyAccessibility(_ preferences: TerminalAccessibilityPreferences) {
+        increasedContrast = preferences.increasedContrast
+        needsDisplay = true
+    }
+
+    public func update(summary: TerminalSearchSummary, fallbackTotalRows: Int = 0) {
+        guard summary.status == .ready, !summary.matchRows.isEmpty else {
+            let changed = !tickRows.isEmpty || activeRow != nil || !isHidden
+            tickRows = []
+            activeRow = nil
+            totalRows = max(1, fallbackTotalRows)
+            isHidden = true
+            if changed {
+                needsDisplay = true
             }
             return
         }
 
-        // Deduplicate rows while preserving ascending order so 4,000 matches draw in <= ~200 crisp ticks.
-        var deduped: [Int] = []
-        deduped.reserveCapacity(min(snapshot.matches.count, 256))
-        var lastRow = -1
-        for m in snapshot.matches where m.row != lastRow {
-            deduped.append(m.row)
-            lastRow = m.row
-        }
-        let nextActiveRow = snapshot.activeMatchIndex.flatMap { idx in
-            (idx >= 0 && idx < snapshot.matches.count) ? snapshot.matches[idx].row : nil
+        // `matchRows` is ordered in non-decreasing document order; deduplicate in one O(N) pass.
+        var uniqueRows: [Int] = []
+        uniqueRows.reserveCapacity(min(summary.matchRows.count, 512))
+        var previousRow: Int?
+        for row in summary.matchRows {
+            if row != previousRow {
+                uniqueRows.append(row)
+                previousRow = row
+            }
         }
 
-        if tickRows != deduped || activeRow != nextActiveRow || totalBufferLines != totalLines || isHidden {
-            tickRows = deduped
-            activeRow = nextActiveRow
-            totalBufferLines = totalLines
-            isHidden = false
+        let resolvedActiveRow: Int? = summary.currentIndex.flatMap { idx in
+            summary.matchRows.indices.contains(idx) ? summary.matchRows[idx] : nil
+        }
+        let maxMatchedRow = (uniqueRows.last ?? 0) + 1
+        let resolvedTotalRows = max(summary.totalRows, maxMatchedRow, fallbackTotalRows, 1)
+
+        let changed = tickRows != uniqueRows
+            || activeRow != resolvedActiveRow
+            || totalRows != resolvedTotalRows
+            || isHidden
+        tickRows = uniqueRows
+        activeRow = resolvedActiveRow
+        totalRows = resolvedTotalRows
+        isHidden = uniqueRows.isEmpty
+        if changed {
             needsDisplay = true
         }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard !tickRows.isEmpty, totalBufferLines > 0, bounds.height > 4,
-              let ctx = NSGraphicsContext.current?.cgContext else {
-            return
-        }
-        let h = bounds.height
-        let w = bounds.width
-        let denom = CGFloat(max(1, totalBufferLines))
-        let verticalPad: CGFloat = 2.0
-        let trackH = max(1, h - verticalPad * 2)
+    public override func draw(_ dirtyRect: NSRect) {
+        _ = dirtyRect
+        guard !tickRows.isEmpty, bounds.height > 2, bounds.width > 0 else { return }
 
-        ctx.saveGState()
-        ctx.setFillColor(NSColor(srgbRed: 0.96, green: 0.75, blue: 0.18, alpha: 0.78).cgColor)
-        var lastQuantizedY: Int = Int.min
-        for row in tickRows where row != activeRow {
-            let norm = min(1.0, max(0.0, (CGFloat(row) + 0.5) / denom))
-            let y = verticalPad + trackH * (1.0 - norm)
-            let qy = Int((y * 0.5).rounded())
-            if qy == lastQuantizedY { continue }
-            lastQuantizedY = qy
-            let tickRect = CGRect(x: max(0, w - 5), y: round(y) - 1, width: min(5, w), height: 2)
-            ctx.fill(tickRect)
+        let denom = CGFloat(max(1, totalRows))
+        let highContrast = increasedContrast
+            || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+
+        let inactiveColor = NSColor.systemYellow.withAlphaComponent(highContrast ? 0.90 : 0.65)
+        let activeColor = NSColor.systemOrange.withAlphaComponent(highContrast ? 1.0 : 0.95)
+
+        let tickX: CGFloat = 1.0
+        let tickWidth = max(2.0, bounds.width - 2.0)
+        let minY: CGFloat = 2.0
+        let maxY = max(minY, bounds.height - 4.0)
+        let trackHeight = max(1.0, maxY - minY)
+
+        inactiveColor.setFill()
+        var lastDrawnY: CGFloat = -.greatestFiniteMagnitude
+        for row in tickRows {
+            if row == activeRow { continue }
+            let fraction = min(1.0, max(0.0, (CGFloat(row) + 0.5) / denom))
+            let y = (minY + fraction * trackHeight).rounded()
+            if y - lastDrawnY < 1.5 { continue }
+            lastDrawnY = y
+            let rect = NSRect(x: tickX, y: y, width: tickWidth, height: 2.0)
+            NSBezierPath(roundedRect: rect, xRadius: 1.0, yRadius: 1.0).fill()
         }
 
-        if let activeRow {
-            let norm = min(1.0, max(0.0, (CGFloat(activeRow) + 0.5) / denom))
-            let y = verticalPad + trackH * (1.0 - norm)
-            ctx.setFillColor(NSColor(srgbRed: 1.00, green: 0.55, blue: 0.08, alpha: 0.98).cgColor)
-            let activeRect = CGRect(x: 0, y: round(y) - 1.5, width: w, height: 3)
-            ctx.fill(activeRect)
+        if let active = activeRow {
+            activeColor.setFill()
+            let fraction = min(1.0, max(0.0, (CGFloat(active) + 0.5) / denom))
+            let y = min(maxY - 1.0, max(minY, (minY + fraction * trackHeight).rounded() - 0.5))
+            let rect = NSRect(x: 0.5, y: y, width: max(3.0, bounds.width - 1.0), height: 3.0)
+            NSBezierPath(roundedRect: rect, xRadius: 1.5, yRadius: 1.5).fill()
         }
-        ctx.restoreGState()
     }
 }
 #endif

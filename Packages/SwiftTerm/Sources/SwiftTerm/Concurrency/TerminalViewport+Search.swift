@@ -1,69 +1,3 @@
-/// Row-level history identity captured during a `readContent` search scan via `Terminal.sessionRow(at:)`.
-public struct TerminalSearchRowAnchor: Sendable, Equatable {
-    public let localRow: Int
-    public let logicalLineID: UInt64
-    public let logicalCellOffset: Int
-    public let contentGeneration: UInt64
-
-    public init(localRow: Int, logicalLineID: UInt64, logicalCellOffset: Int, contentGeneration: UInt64) {
-        self.localRow = localRow
-        self.logicalLineID = logicalLineID
-        self.logicalCellOffset = logicalCellOffset
-        self.contentGeneration = contentGeneration
-    }
-}
-
-/// Immutable buffer/reflow/trim/row identity captured alongside search matches off-lock.
-public struct TerminalSearchSnapshotIdentity: Sendable, Equatable {
-    public let bufferGeneration: UInt64
-    public let reflowGeneration: UInt64
-    public let historyTrimBaseline: Int
-    /// Unique matched rows sorted in strictly ascending `localRow` order.
-    public let rowAnchors: [TerminalSearchRowAnchor]
-
-    public init(
-        bufferGeneration: UInt64,
-        reflowGeneration: UInt64,
-        historyTrimBaseline: Int,
-        rowAnchors: [TerminalSearchRowAnchor]
-    ) {
-        self.bufferGeneration = bufferGeneration
-        self.reflowGeneration = reflowGeneration
-        self.historyTrimBaseline = historyTrimBaseline
-        self.rowAnchors = rowAnchors
-    }
-}
-
-public enum TerminalSearchStep: Sendable, Equatable {
-    case previous
-    case next
-}
-
-public enum TerminalSearchCommitKind: Sendable, Equatable {
-    case matches(ranges: [TerminalHighlightRange], truncated: Bool, identity: TerminalSearchSnapshotIdentity)
-    case noMatches
-    case cleared
-    case invalidRegex
-}
-
-public enum TerminalSearchCommitStatus: Sendable, Equatable {
-    case ready
-    case noMatches
-    case cleared
-    case invalidRegex
-    case superseded
-    case stale
-}
-
-public struct TerminalSearchCommitOutcome: Sendable, Equatable {
-    public let generation: UInt64
-    public let matchCount: Int
-    public let currentIndex: Int?
-    public let truncated: Bool
-    public let status: TerminalSearchCommitStatus
-    public let scrollState: TerminalScrollState
-}
-
 extension TerminalViewport {
     struct ManagedSearchState: Sendable {
         var generation: UInt64
@@ -259,8 +193,11 @@ extension TerminalStateGuard {
 
         var prepared = preparedIndex?.index ?? TerminalHighlightIndex([], version: 0)
         var retired = RetiredSearchResources()
+        var capturedHighlights: TerminalHighlightIndex?
+        var capturedTrimDelta = 0
+        var capturedTotalRows = 0
 
-        let outcome = withViewportMutation { terminal -> (TerminalSearchCommitOutcome, Bool) in
+        let baseOutcome = withViewportMutation { terminal -> (TerminalSearchCommitOutcome, Bool) in
             guard renderAccess.snapshot.mode == .allowed, isAuthorized() else {
                 return (emptySearchOutcome(generation: generation, status: .cleared, terminal: terminal), false)
             }
@@ -337,6 +274,9 @@ extension TerminalStateGuard {
                 } else {
                     scrolled = false
                 }
+                capturedHighlights = terminal.activeOverlay.highlights
+                capturedTrimDelta = trimDelta
+                capturedTotalRows = terminal.buffer.lines.count
                 return (TerminalSearchCommitOutcome(
                     generation: generation, matchCount: count, currentIndex: 0,
                     truncated: truncated, status: .ready,
@@ -345,6 +285,15 @@ extension TerminalStateGuard {
             }
         }
 
+        let outcome: TerminalSearchCommitOutcome
+        if baseOutcome.status == .ready, let highlights = capturedHighlights {
+            outcome = baseOutcome.withMatchRows(
+                highlights.matchRows(trimDelta: capturedTrimDelta),
+                totalRows: capturedTotalRows
+            )
+        } else {
+            outcome = baseOutcome
+        }
         withExtendedLifetime(prepared) {}
         withExtendedLifetime(retired) {}
         return outcome
@@ -359,8 +308,11 @@ extension TerminalStateGuard {
         isAuthorized: () -> Bool = { true }
     ) -> TerminalSearchCommitOutcome {
         var retired = RetiredSearchResources()
+        var capturedHighlights: TerminalHighlightIndex?
+        var capturedTrimDelta = 0
+        var capturedTotalRows = 0
 
-        let outcome = withViewportMutation { terminal -> (TerminalSearchCommitOutcome, Bool) in
+        let baseOutcome = withViewportMutation { terminal -> (TerminalSearchCommitOutcome, Bool) in
             guard renderAccess.snapshot.mode == .allowed, isAuthorized() else {
                 return (emptySearchOutcome(generation: generation, status: .cleared, terminal: terminal), false)
             }
@@ -400,6 +352,9 @@ extension TerminalStateGuard {
             } else {
                 scrolled = false
             }
+            capturedHighlights = terminal.activeOverlay.highlights
+            capturedTrimDelta = trimDelta
+            capturedTotalRows = terminal.buffer.lines.count
             return (TerminalSearchCommitOutcome(
                 generation: generation, matchCount: count, currentIndex: nextIndex,
                 truncated: search.truncated, status: .ready,
@@ -407,6 +362,15 @@ extension TerminalStateGuard {
             ), currentChanged || scrolled)
         }
 
+        let outcome: TerminalSearchCommitOutcome
+        if baseOutcome.status == .ready, let highlights = capturedHighlights {
+            outcome = baseOutcome.withMatchRows(
+                highlights.matchRows(trimDelta: capturedTrimDelta),
+                totalRows: capturedTotalRows
+            )
+        } else {
+            outcome = baseOutcome
+        }
         withExtendedLifetime(retired) {}
         return outcome
     }

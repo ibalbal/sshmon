@@ -60,6 +60,7 @@ public final class TerminalRenderSurface: @unchecked Sendable {
     // MARK: - Cross-Thread Public API
 
     public var latestPresentedSnapshot: TerminalPresentedSnapshot? { mailbox.latestPresentedSnapshot }
+    public var onPresentedSnapshot: (@Sendable (TerminalPresentedSnapshot) -> Void)? { get { mailbox.onPresentedSnapshot } set { mailbox.onPresentedSnapshot = newValue } }
     public var activeGenerations: TerminalSurfaceGenerationTuple { sessionGate.current }
     public var recentSubmissionRecords: [TerminalSubmissionCorrelationRecord] { mailbox.recentSubmissionRecords }
     public func submissionRecord(forSubmissionID id: UInt64) -> TerminalSubmissionCorrelationRecord? {

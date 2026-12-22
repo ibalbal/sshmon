@@ -23,6 +23,7 @@ final class TerminalSurfaceMailbox: Sendable {
         var pendingDroppedPresentationBackoffDeadline: ContinuousClock.Instant?
         var boundTicket: TerminalRenderAccessTicket?
         var publishedSnapshot: TerminalPresentedSnapshot?
+        var onPresentedSnapshot: (@Sendable (TerminalPresentedSnapshot) -> Void)?
         var publishedSceneRevision: UInt64 = 0
         var inFlightSnapshots: [UInt64: TerminalPresentedSnapshot] = [:]
         var inFlightSubmitTimes: [UInt64: ContinuousClock.Instant] = [:]
@@ -79,6 +80,7 @@ final class TerminalSurfaceMailbox: Sendable {
     }
 
     var latestPresentedSnapshot: TerminalPresentedSnapshot? { storage.withLock { $0.boundTicket?.isVisible == false ? nil : $0.publishedSnapshot } }
+    var onPresentedSnapshot: (@Sendable (TerminalPresentedSnapshot) -> Void)? { get { storage.withLock { $0.onPresentedSnapshot } } set { storage.withLock { $0.onPresentedSnapshot = newValue } } }
     var latestPresentation: TerminalPresentationState { storage.withLock { $0.presentation } }
     var latestPolicy: TerminalSurfacePolicyState { storage.withLock { $0.policy } }
     var lastInputEventMediaTime: CFTimeInterval? { storage.withLock { $0.lastInputEventMediaTime } }
@@ -169,7 +171,7 @@ final class TerminalSurfaceMailbox: Sendable {
             guard !box.isClosed else { return (nil, [], []) }
             box.isClosed = true
             let old = box.activeBinding
-            box.activeBinding = nil; box.publishedSnapshot = nil; box.lastPresentedSubmissionID = 0
+            box.activeBinding = nil; box.publishedSnapshot = nil; box.lastPresentedSubmissionID = 0; box.onPresentedSnapshot = nil
             Self.resetDroppedPresentationState(&box)
             box.inFlightSnapshots.removeAll(); box.inFlightSubmitTimes.removeAll()
             let (gpuSp, presSp) = Self.drainAllSignposts(&box)
@@ -382,14 +384,14 @@ final class TerminalSurfaceMailbox: Sendable {
         _ event: TerminalGPUPresentedEvent, presentedAt now: ContinuousClock.Instant, diagnostics: TerminalRenderDiagnostics
     ) -> (shouldWakeRetry: Bool, didRealPresent: Bool) {
         let id = event.token.submissionID
-        let out = storage.withLock { box -> (eligible: Bool, latency: Duration?, wake: Bool, realPresent: Bool, presSp: SendableSignpostState?, rec: TerminalSubmissionCorrelationRecord?, merged: TerminalGPUPresentedEvent, slotRelease: OnceDrawableSlotRelease?) in
+        let out = storage.withLock { box -> (eligible: Bool, latency: Duration?, wake: Bool, realPresent: Bool, presSp: SendableSignpostState?, rec: TerminalSubmissionCorrelationRecord?, merged: TerminalGPUPresentedEvent, slotRelease: OnceDrawableSlotRelease?, published: TerminalPresentedSnapshot?, observer: (@Sendable (TerminalPresentedSnapshot) -> Void)?) in
             let snapshot = box.inFlightSnapshots.removeValue(forKey: id)
             let presSp = box.inFlightPresentSignposts.removeValue(forKey: id)
             let slotRelease = box.inFlightDrawableReleases.removeValue(forKey: id)
             var slotWake = false
             if slotRelease != nil && box.waitingForInFlightRelease { box.waitingForInFlightRelease = false; slotWake = true }
             guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else {
-                return (false, nil, slotWake, false, presSp, nil, event, slotRelease)
+                return (false, nil, slotWake, false, presSp, nil, event, slotRelease, nil, nil)
             }
             var corr = event.correlation
             if let existing = box.submissionRecords[id] {
@@ -411,8 +413,9 @@ final class TerminalSurfaceMailbox: Sendable {
                     box.pendingDroppedPresentationWasEffective = false
                     box.pendingDroppedPresentationBackoffDeadline = nil
                 }
+                var newlyPublished: TerminalPresentedSnapshot?
                 if let snapshot, event.token.sceneRevision >= box.publishedSceneRevision {
-                    box.publishedSnapshot = snapshot; box.publishedSceneRevision = event.token.sceneRevision
+                    box.publishedSnapshot = snapshot; box.publishedSceneRevision = event.token.sceneRevision; newlyPublished = snapshot
                 }
                 if var rec = box.submissionRecords[id] { rec.correlation = corr; box.submissionRecords[id] = rec }
                 // STRICT B7: latency computed strictly from real presentedTime (never gpuCompletedTime or now).
@@ -422,7 +425,7 @@ final class TerminalSurfaceMailbox: Sendable {
                     let deltaNs = UInt64(((mergedEvent.presentedTime - originMedia) * 1_000_000_000.0).rounded())
                     latency = .nanoseconds(Int64(min(deltaNs, UInt64(Int64.max))))
                 } else { latency = nil }
-                return (true, latency, slotWake, true, presSp, box.submissionRecords[id], mergedEvent, slotRelease)
+                return (true, latency, slotWake, true, presSp, box.submissionRecords[id], mergedEvent, slotRelease, newlyPublished, newlyPublished != nil ? box.onPresentedSnapshot : nil)
             }
             if var rec = box.submissionRecords[id] { rec.correlation.presentedTime = 0; box.submissionRecords[id] = rec }
             let wasAsyncFail = id <= box.pendingAsyncFailureSubmissionID && id > box.lastCompletedSuccessSubmissionID
@@ -438,13 +441,14 @@ final class TerminalSurfaceMailbox: Sendable {
                     wakeRetry = wakeRetry || box.policy.isRenderable
                 }
             }
-            return (true, nil, wakeRetry, false, presSp, box.submissionRecords[id], mergedEvent, slotRelease)
+            return (true, nil, wakeRetry, false, presSp, box.submissionRecords[id], mergedEvent, slotRelease, nil, nil)
         }
         out.slotRelease?.releaseOnce()
         if let sp = out.presSp { diagnostics.signposter.endInterval(.presented, sp.state) }
         guard out.eligible else { return (out.wake, false) }
         diagnostics.recordPresentation(event: out.merged, inputToPresentDuration: out.latency)
         if let rec = out.rec { diagnostics.recordSubmissionCorrelation(rec) }
+        if let published = out.published { out.observer?(published) }
         return (out.wake, out.realPresent)
     }
 
