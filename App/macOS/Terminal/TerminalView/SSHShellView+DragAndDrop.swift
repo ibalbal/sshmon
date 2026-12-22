@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
-import SwiftTerm
+import SSHMonCore
 
 extension SSHShellView {
-    // MARK: - Drag & Drop (uses the drag event's own pasteboard)
+    // MARK: - Drag & Drop (Routed Through Unified `MacTerminalPastePipeline`)
 
     func handleDraggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         guard acceptsShellInput, extractDroppedTerminalPaths(from: sender.draggingPasteboard) != nil else {
@@ -20,25 +20,38 @@ extension SSHShellView {
     }
 
     func handlePerformDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard acceptsShellInput, let escaped = extractDroppedTerminalPaths(from: sender.draggingPasteboard) else {
+        let pasteboard = sender.draggingPasteboard
+        let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let fallbackString = pasteboard.string(forType: .string)
+        return performDroppedPaths(urls, fallbackString: fallbackString)
+    }
+
+    @discardableResult
+    func performDroppedPaths(_ urls: [URL], fallbackString: String? = nil) -> Bool {
+        guard acceptsShellInput,
+              let escaped = Self.escapeDroppedTerminalPaths(urls: urls, fallbackString: fallbackString) else {
             return false
         }
-        send(source: self, data: Array(escaped.utf8)[...])
-        window?.makeFirstResponder(self)
+        enqueuePaste(escaped, mode: .interactive)
+        _ = window?.makeFirstResponder(self)
         return true
     }
 
     private func extractDroppedTerminalPaths(from pasteboard: NSPasteboard) -> String? {
-        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
-           !urls.isEmpty {
-            let escaped = urls.map { Self.shellEscapePath($0.path) }.joined(separator: " ") + " "
-            return escaped
+        let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let fallbackString = pasteboard.string(forType: .string)
+        return Self.escapeDroppedTerminalPaths(urls: urls, fallbackString: fallbackString)
+    }
+
+    nonisolated static func escapeDroppedTerminalPaths(urls: [URL], fallbackString: String?) -> String? {
+        if !urls.isEmpty {
+            return urls.map { shellEscapePath($0.path) }.joined(separator: " ") + " "
         }
-        if let raw = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let raw = fallbackString?.trimmingCharacters(in: .whitespacesAndNewlines),
            raw.hasPrefix("/"),
            !raw.contains("\n"),
            !raw.contains("\r") {
-            return Self.shellEscapePath(raw) + " "
+            return shellEscapePath(raw) + " "
         }
         return nil
     }
