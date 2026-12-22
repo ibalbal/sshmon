@@ -19,6 +19,11 @@ final class TerminalSessionProbes: @unchecked Sendable {
         var shutdown = false
     }
 
+    private struct PluginSlot {
+        var plugin: any TerminalSessionPlugin
+        let receivesProbeTicks: Bool
+    }
+
     static let minimumProbeInterval: Duration = .milliseconds(250)
 
     private let parserQueue: DispatchQueue
@@ -29,8 +34,8 @@ final class TerminalSessionProbes: @unchecked Sendable {
     private let timersLock = OSAllocatedUnfairLock(initialState: ActiveTimers())
 
     // Strictly confined to `parserQueue`.
-    private var plugins: [any TerminalSessionPlugin]
-    private var portProbe = LocalhostPortHint()
+    private var plugins: [PluginSlot]
+    private let probeInterval: Duration?
     private var lastProbeAt: ContinuousClock.Instant?
     private var probeScheduledAt: ContinuousClock.Instant?
     private var lastConsumedSettleDeadline: ContinuousClock.Instant?
@@ -49,7 +54,19 @@ final class TerminalSessionProbes: @unchecked Sendable {
         self.parserQueue = parserQueue
         self.queueKey = queueKey
         self.stateGuard = stateGuard
-        self.plugins = plugins
+        let allPlugins: [any TerminalSessionPlugin] = plugins + [LocalhostPortHint()]
+        var slots: [PluginSlot] = []
+        slots.reserveCapacity(allPlugins.count)
+        var shortestRequested: Duration?
+        for plugin in allPlugins {
+            let requested = plugin.screenProbeInterval
+            if let requested {
+                shortestRequested = shortestRequested.map { min($0, requested) } ?? requested
+            }
+            slots.append(PluginSlot(plugin: plugin, receivesProbeTicks: requested != nil))
+        }
+        self.plugins = slots
+        self.probeInterval = shortestRequested.map { max(Self.minimumProbeInterval, $0) }
         self.scheduler = scheduler
         self.framePublishInterval = framePublishInterval
     }
@@ -64,12 +81,12 @@ final class TerminalSessionProbes: @unchecked Sendable {
         state.title = title
         state.workingDirectory = workingDirectory
         for index in plugins.indices {
-            if var resolver = plugins[index] as? TitleResolver {
+            if var resolver = plugins[index].plugin as? TitleResolver {
                 resolver.restore(title: title, directory: workingDirectory)
-                plugins[index] = resolver
-            } else if var tracker = plugins[index] as? DirectoryTracker {
+                plugins[index].plugin = resolver
+            } else if var tracker = plugins[index].plugin as? DirectoryTracker {
                 tracker.restore(directory: workingDirectory)
-                plugins[index] = tracker
+                plugins[index].plugin = tracker
             }
         }
     }
@@ -85,18 +102,20 @@ final class TerminalSessionProbes: @unchecked Sendable {
                 altReader.invalidate()
             }
             for index in plugins.indices {
-                if var approval = plugins[index] as? ApprovalHint {
+                if var approval = plugins[index].plugin as? ApprovalHint {
                     approval.captureBaselines(normal: normalReader, alternate: altReader)
-                    plugins[index] = approval
+                    plugins[index].plugin = approval
                     state.approvalHint = nil
-                } else if var quota = plugins[index] as? QuotaHint {
+                } else if var quota = plugins[index].plugin as? QuotaHint {
                     quota.captureBaselines(normal: normalReader, alternate: altReader)
-                    plugins[index] = quota
+                    plugins[index].plugin = quota
                     state.quotaHint = nil
+                } else if var port = plugins[index].plugin as? LocalhostPortHint {
+                    port.captureBaselines(normal: normalReader, alternate: altReader)
+                    plugins[index].plugin = port
+                    state.detectedLocalhostPort = nil
                 }
             }
-            portProbe.captureBaselines(normal: normalReader, alternate: altReader)
-            state.detectedLocalhostPort = nil
         }
     }
 
@@ -117,21 +136,21 @@ final class TerminalSessionProbes: @unchecked Sendable {
             defer { reader.invalidate() }
             var anyChanged = false
             for signal in signals {
+                let isProbeTick: Bool
+                if case .probeTick = signal { isProbeTick = true } else { isProbeTick = false }
                 for index in plugins.indices {
+                    if isProbeTick && !plugins[index].receivesProbeTicks {
+                        continue
+                    }
                     let (updated, changed) = Self.applyPlugin(
-                        plugins[index],
+                        plugins[index].plugin,
                         signal: signal,
                         screen: reader,
                         now: now,
                         state: &state
                     )
-                    plugins[index] = updated
+                    plugins[index].plugin = updated
                     if changed { anyChanged = true }
-                }
-                if let portUpdate = portProbe.handle(signal, screen: reader),
-                   state.detectedLocalhostPort != portUpdate {
-                    state.detectedLocalhostPort = portUpdate
-                    anyChanged = true
                 }
             }
             return anyChanged
@@ -160,8 +179,8 @@ final class TerminalSessionProbes: @unchecked Sendable {
     /// quiet streaming/submit window, or busy OSC title lease) so zero polling is required (B9).
     func nextActivitySettleDeadline(now: ContinuousClock.Instant) -> ContinuousClock.Instant? {
         var earliest: ContinuousClock.Instant?
-        for plugin in plugins {
-            guard let detector = plugin as? ActivityDetector, detector.status == .connected else {
+        for slot in plugins {
+            guard let detector = slot.plugin as? ActivityDetector, detector.status == .connected else {
                 continue
             }
             if let dwell = detector.viewport.pendingSettleDeadline {
@@ -195,7 +214,7 @@ final class TerminalSessionProbes: @unchecked Sendable {
     // MARK: - Unified Throttled Probe Timer (<= 4 Hz)
 
     func scheduleLiveProbe(onFire: @escaping @Sendable () -> Void) {
-        let interval = Self.minimumProbeInterval
+        guard let interval = probeInterval else { return }
         let now = scheduler.now
         let target: ContinuousClock.Instant
         if let lastProbeAt {
@@ -208,7 +227,7 @@ final class TerminalSessionProbes: @unchecked Sendable {
     }
 
     func scheduleSettleProbeIfNeeded(onFire: @escaping @Sendable () -> Void) {
-        let interval = Self.minimumProbeInterval
+        guard let interval = probeInterval else { return }
         let now = scheduler.now
         guard let deadline = nextActivitySettleDeadline(now: now) else { return }
         let minAllowed = lastProbeAt.map { $0 + interval } ?? now
@@ -238,7 +257,7 @@ final class TerminalSessionProbes: @unchecked Sendable {
     /// returns `true` when the caller should run `.probeTick`.
     func prepareProbeTick(reschedule: @escaping @Sendable () -> Void) -> Bool {
         clearProbeTimerRecord()
-        let interval = Self.minimumProbeInterval
+        guard let interval = probeInterval else { return false }
         let now = scheduler.now
         if let lastProbeAt {
             let earliestNext = lastProbeAt + interval

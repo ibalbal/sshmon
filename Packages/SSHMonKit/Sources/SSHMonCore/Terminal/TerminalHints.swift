@@ -86,7 +86,9 @@ public struct QuotaHint: TerminalSessionPlugin {
 
 /// Built-in localhost port hint tracker reusing `HintProbe`'s per-buffer multi-candidate baseline
 /// and disappearance reset semantics independently of AI activity classification (§13.6.1).
-struct LocalhostPortHint: Sendable {
+struct LocalhostPortHint: TerminalSessionPlugin {
+    var stateKey: WritableKeyPath<TerminalSessionState, Int?> { \.detectedLocalhostPort }
+    var screenProbeInterval: Duration? { .milliseconds(250) }
     private var probe = HintProbe<Int>(preference: .last)
 
     private static func matches(_ screen: any TerminalScreenReader) -> [Match<Int>] {
@@ -99,7 +101,9 @@ struct LocalhostPortHint: Sendable {
         probe.captureBaselines(normal: Self.matches(normal), alternate: Self.matches(alternate))
     }
 
-    mutating func handle(_ signal: TerminalSignal, screen: any TerminalScreenReader) -> Int?? {
+    mutating func handle(
+        _ signal: TerminalSignal, screen: any TerminalScreenReader, now: ContinuousClock.Instant
+    ) -> Int?? {
         probe.update(signal, isAlternate: screen.isAlternateScreen) { Self.matches(screen) }
     }
 }

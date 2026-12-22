@@ -208,8 +208,11 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
             let segment = batch.segments[batch.segmentIndex]
             if !batch.currentSegmentPrepared {
                 guard validateSegment(segment) else { completeActiveBatch(batch); return }
-                if !segment.bytes.isEmpty,
-                   segment.kind != .synthetic,
+                if segment.bytes.isEmpty {
+                    batch.segmentIndex += 1
+                    continue
+                }
+                if segment.kind != .synthetic,
                    ptyOutputIdentity.prepareNonEmptyOutputFeed(
                        shellGeneration: segment.shellGeneration,
                        stateGuard: stateGuard
@@ -224,13 +227,6 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
                 } else {
                     allowLiveProbes = false
                     probes.cancelProbeTimer()
-                }
-                if segment.bytes.isEmpty {
-                    if segment.kind != .synthetic {
-                        parsedShellGeneration = segment.shellGeneration
-                    }
-                    batch.segmentIndex += 1
-                    continue
                 }
                 batch.remaining = Array(segment.bytes)[...]
                 batch.currentSegmentPrepared = true
