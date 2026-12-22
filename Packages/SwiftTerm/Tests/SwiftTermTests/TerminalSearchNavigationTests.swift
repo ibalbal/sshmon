@@ -85,6 +85,8 @@ final class TerminalSearchNavigationTests: XCTestCase {
         XCTAssertEqual(commit.matchCount, 4)
         XCTAssertEqual(commit.currentIndex, 0)
         XCTAssertFalse(commit.truncated)
+        XCTAssertEqual(commit.matchRows, [2, 4, 12, 22])
+        XCTAssertEqual(commit.totalRows, 26)
         // Row 2 was above viewport (21..<26), minimal scroll brings row 2 to top (yDisp = 2).
         XCTAssertEqual(commit.scrollState.topLine, 2)
         XCTAssertEqual(state.scrollState.topLine, 2)
@@ -225,6 +227,8 @@ final class TerminalSearchNavigationTests: XCTestCase {
         let nav = state.navigateSearch(.next, generation: 1)
         XCTAssertEqual(nav.status, .ready)
         XCTAssertEqual(nav.currentIndex, 1)
+        XCTAssertEqual(nav.matchRows, [4, 8])
+        XCTAssertEqual(nav.totalRows, 14)
         XCTAssertEqual(state.highlightIndexBuildCount, builds)
 
         var frame = TerminalRenderFrame()
@@ -238,6 +242,8 @@ final class TerminalSearchNavigationTests: XCTestCase {
         XCTAssertEqual(stale.status, .stale)
         XCTAssertEqual(stale.matchCount, 0)
         XCTAssertNil(stale.currentIndex)
+        XCTAssertTrue(stale.matchRows.isEmpty)
+        XCTAssertEqual(stale.totalRows, 0)
         XCTAssertEqual(stale.scrollState, scrollBefore)
         XCTAssertEqual(state.scrollState, scrollBefore)
 

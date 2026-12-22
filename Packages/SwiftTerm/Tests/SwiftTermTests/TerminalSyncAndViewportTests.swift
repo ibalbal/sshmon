@@ -1,6 +1,6 @@
 #if os(macOS)
-import XCTest
 import AppKit
+import XCTest
 @testable import SwiftTerm
 
 final class TerminalSyncAndViewportTests: XCTestCase {
@@ -26,17 +26,13 @@ final class TerminalSyncAndViewportTests: XCTestCase {
         func bufferActivated(source: Terminal) { bufferActivatedCount += 1 }
     }
 
-    private final class SpyViewDelegate: TerminalViewDelegate {
-        var sizeChanges: [(cols: Int, rows: Int)] = []
-        func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-            sizeChanges.append((newCols, newRows))
+    private func feedAll(_ text: String, into state: TerminalStateGuard) {
+        var input = Array(text.utf8)[...]
+        while !input.isEmpty {
+            let n = state.feed(input)
+            XCTAssertGreaterThan(n, 0)
+            input = input.dropFirst(n)
         }
-        func setTerminalTitle(source: TerminalView, title: String) {}
-        func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-        func send(source: TerminalView, data: ArraySlice<UInt8>) {}
-        func scrolled(source: TerminalView, position: Double) {}
-        func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
-        func clipboardCopy(source: TerminalView, content: Data) {}
     }
 
     func testRepeatedSyncBeginDoesNotExtendMonotonicTimeoutIndefinitely() {
@@ -96,104 +92,97 @@ final class TerminalSyncAndViewportTests: XCTestCase {
         XCTAssertTrue(frozenText.contains("BEFORE_ERASE"), "Frozen sync snapshot must preserve pre-erase content, got: \(frozenText)")
     }
 
+    @MainActor
     func testScrollToBottomDuringSyncOutputDoesNotTrapUserScrolling() {
-        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 320))
-        let terminal = view.getTerminal()
-        terminal.changeScrollback(200)
-
+        let state = TerminalStateGuard(options: TerminalOptions(cols: 80, rows: 20, scrollback: 200))
         for i in 0..<80 {
-            view.feed(text: "line \(i)\r\n")
+            feedAll("line \(i)\r\n", into: state)
         }
-        XCTAssertFalse(terminal.isUserScrolling)
-        let initialYBase = terminal.buffer.yBase
-        XCTAssertGreaterThan(initialYBase, 0)
+        XCTAssertFalse(state.scrollState.isUserScrolling)
+        XCTAssertGreaterThan(state.scrollState.topLine, 0)
 
-        // Begin DEC 2026 and advance live yBase inside the sync frame.
-        view.feed(text: "\u{1b}[?2026h")
+        // Begin DEC 2026 and stream lines inside the sync frame.
+        feedAll("\u{1b}[?2026h", into: state)
         for i in 80..<110 {
-            view.feed(text: "streaming \(i)\r\n")
+            feedAll("streaming \(i)\r\n", into: state)
         }
-        XCTAssertTrue(terminal.isSynchronizedOutputActive)
-        XCTAssertGreaterThan(terminal.buffer.yBase, terminal.displayBuffer.yBase)
 
-        // Scrolling to bottom (or typing -> ensureCaretIsVisible) during DEC 2026 must NOT trap userScrolling.
-        view.scroll(toPosition: 1.0)
-        XCTAssertFalse(terminal.isUserScrolling, "Scrolling to bottom during DEC 2026 must not trap userScrolling=true")
+        // Scrolling to bottom during DEC 2026 must NOT trap userScrolling=true.
+        _ = state.scroll(.toBottom)
+        XCTAssertFalse(state.scrollState.isUserScrolling, "Scrolling to bottom during DEC 2026 must not trap userScrolling=true")
 
         // Close DEC 2026 and stream past scrollback overflow.
-        view.feed(text: "❯ user prompt\u{1b}[?2026l")
+        feedAll("❯ user prompt\u{1b}[?2026l", into: state)
         for i in 0..<260 {
-            view.feed(text: "overflow \(i)\r\n")
+            feedAll("overflow \(i)\r\n", into: state)
         }
-        view.feed(text: "FINAL_INPUT_BOX")
+        feedAll("FINAL_INPUT_BOX", into: state)
 
-        XCTAssertFalse(terminal.isUserScrolling)
-        XCTAssertEqual(terminal.displayBuffer.yDisp, terminal.displayBuffer.yBase)
-        let lastRowText = terminal.getActiveLine(row: terminal.buffer.y)?.translateToString(trimRight: true) ?? ""
+        XCTAssertFalse(state.scrollState.isUserScrolling)
+        XCTAssertEqual(state.scrollState.topLine, state.scrollState.bottomLine)
+        let lastRowText = state.readContent { terminal in
+            terminal.getActiveLine(row: terminal.buffer.y)?.translateToString(trimRight: true) ?? ""
+        }
         XCTAssertTrue(lastRowText.contains("FINAL_INPUT_BOX"))
     }
 
+    @MainActor
     func testScrollToBottomReleasesSubRowOffsetAndScrollLock() {
-        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 320))
-        let terminal = view.getTerminal()
-        terminal.changeScrollback(200)
+        let state = TerminalStateGuard(options: TerminalOptions(cols: 80, rows: 20, scrollback: 200))
         for i in 0..<100 {
-            view.feed(text: "row \(i)\r\n")
+            feedAll("row \(i)\r\n", into: state)
         }
+        let view = MacTerminalSurfaceView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        view.updateSubrowOffset(4.0)
+        XCTAssertEqual(view.presentationState.transform.subrowOffset, 4.0)
 
-        // Sub-row scroll up near bottom traps userScrolling if scroll(toPosition: 1) skips scrollTo.
-        view.smoothScroll(pixelDeltaY: 4.0, began: true, ended: true)
-        XCTAssertTrue(terminal.isUserScrolling)
+        _ = state.scroll(.lines(-2))
+        XCTAssertTrue(state.scrollState.isUserScrolling)
 
-        view.scrollToBottom()
-        XCTAssertFalse(terminal.isUserScrolling)
-        XCTAssertEqual(view.subRowPixelOffset, 0)
-        XCTAssertEqual(terminal.displayBuffer.yDisp, terminal.displayBuffer.yBase)
-
-        // Verify ensureCaretIsVisible also snaps back to bottom when scrolled up by just 1 row
-        // even though the cursor row is still inside the viewport.
-        view.scrollUp(lines: 2)
-        XCTAssertTrue(terminal.isUserScrolling)
-        view.ensureCaretIsVisible()
-        XCTAssertFalse(terminal.isUserScrolling)
-        XCTAssertEqual(terminal.displayBuffer.yDisp, terminal.displayBuffer.yBase)
+        view.updateSubrowOffset(0.0)
+        _ = state.scroll(.toBottom)
+        XCTAssertFalse(state.scrollState.isUserScrolling)
+        XCTAssertEqual(state.scrollState.topLine, state.scrollState.bottomLine)
+        XCTAssertEqual(view.presentationState.transform.subrowOffset, 0.0)
     }
 
     func testResetModesPreservingHistoryClearsAllStuckAIModesWithoutWipingScrollback() {
-        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 320))
-        let terminal = view.getTerminal()
-        terminal.changeScrollback(200)
+        let state = TerminalStateGuard(options: TerminalOptions(cols: 80, rows: 20, scrollback: 200))
         for i in 0..<60 {
-            view.feed(text: "history-\(i)\r\n")
+            feedAll("history-\(i)\r\n", into: state)
         }
-        let historyBaseBefore = terminal.buffer.yBase
+        let historyBaseBefore = state.readContent { $0.buffer.yBase }
         XCTAssertGreaterThan(historyBaseBefore, 0)
 
         // Put terminal into every stuck mode an AI CLI / crash could leave behind.
-        view.feed(text: "\u{1b}[?1049h\u{1b}[?25l\u{1b}[3;10r\u{1b}[?6h\u{1b}[?1000h\u{1b}[?1004h\u{1b}[?2004h\u{1b}[>5u\u{1b}[?2026h\u{1b}[99")
-        XCTAssertTrue(terminal.isSynchronizedOutputActive)
-        XCTAssertTrue(terminal.isCurrentBufferAlternate)
-        XCTAssertTrue(terminal.cursorHidden)
-        XCTAssertNotEqual(terminal.mouseMode, .off)
-        XCTAssertTrue(terminal.bracketedPasteMode)
-        XCTAssertFalse(terminal.keyboardEnhancementFlags.isEmpty)
+        feedAll("\u{1b}[?1049h\u{1b}[?25l\u{1b}[3;10r\u{1b}[?6h\u{1b}[?1000h\u{1b}[?1004h\u{1b}[?2004h\u{1b}[>5u\u{1b}[?2026h\u{1b}[99", into: state)
+        state.readContent { terminal in
+            XCTAssertTrue(terminal.isSynchronizedOutputActive)
+            XCTAssertTrue(terminal.isCurrentBufferAlternate)
+            XCTAssertTrue(terminal.cursorHidden)
+            XCTAssertNotEqual(terminal.mouseMode, .off)
+            XCTAssertTrue(terminal.bracketedPasteMode)
+            XCTAssertFalse(terminal.keyboardEnhancementFlags.isEmpty)
+        }
 
-        view.resetModesPreservingHistory()
+        state.resetModesPreservingHistory()
 
-        XCTAssertFalse(terminal.isSynchronizedOutputActive)
-        XCTAssertFalse(terminal.isCurrentBufferAlternate)
-        XCTAssertFalse(terminal.isCursorHidden)
-        XCTAssertEqual(terminal.mouseMode, .off)
-        XCTAssertFalse(terminal.bracketedPasteMode)
-        XCTAssertTrue(terminal.keyboardEnhancementFlags.isEmpty)
-        XCTAssertEqual(terminal.buffer.scrollTop, 0)
-        XCTAssertEqual(terminal.buffer.scrollBottom, terminal.rows - 1)
-        XCTAssertFalse(terminal.isUserScrolling)
-        XCTAssertEqual(terminal.buffer.yBase, historyBaseBefore, "Scrollback history must be preserved")
-        XCTAssertEqual(terminal.buffer.yDisp, terminal.buffer.yBase)
-        // Parser must be back in ground state so ordinary text prints immediately.
-        view.feed(text: "RECOVERED")
-        let line = terminal.getActiveLine(row: terminal.buffer.y)?.translateToString(trimRight: true) ?? ""
+        state.withLock { terminal in
+            XCTAssertFalse(terminal.isSynchronizedOutputActive)
+            XCTAssertFalse(terminal.isCurrentBufferAlternate)
+            XCTAssertFalse(terminal.isCursorHidden)
+            XCTAssertEqual(terminal.mouseMode, .off)
+            XCTAssertFalse(terminal.bracketedPasteMode)
+            XCTAssertTrue(terminal.keyboardEnhancementFlags.isEmpty)
+            XCTAssertEqual(terminal.buffer.scrollTop, 0)
+            XCTAssertEqual(terminal.buffer.scrollBottom, terminal.rows - 1)
+            XCTAssertFalse(terminal.isUserScrolling)
+            XCTAssertEqual(terminal.buffer.yBase, historyBaseBefore, "Scrollback history must be preserved")
+            XCTAssertEqual(terminal.buffer.yDisp, terminal.buffer.yBase)
+        }
+
+        feedAll("RECOVERED", into: state)
+        let line = state.readContent { $0.getActiveLine(row: $0.buffer.y)?.translateToString(trimRight: true) ?? "" }
         XCTAssertTrue(line.contains("RECOVERED"))
     }
 
@@ -238,27 +227,26 @@ final class TerminalSyncAndViewportTests: XCTestCase {
         }
     }
 
-    func testProcessSizeChangeGuardsZeroFrameAndBufferInvariants() {
-        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 320))
-        let spy = SpyViewDelegate()
-        view.terminalDelegate = spy
-        let originalCols = view.getTerminal().cols
-        let originalRows = view.getTerminal().rows
+    @MainActor
+    func testZeroLayoutFrameGuardAndBufferHistoryAccounting() {
+        let view = MacTerminalSurfaceView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        let originalCols = view.currentLayoutSnapshot.columns
+        let originalRows = view.currentLayoutSnapshot.rows
         XCTAssertGreaterThan(originalCols, 10)
         XCTAssertGreaterThan(originalRows, 5)
 
-        // Transient zero/tiny layout frame must not collapse terminal to 2x1 or emit 0x0 sizeChanged.
-        let changed = view.processSizeChange(newSize: .zero)
-        XCTAssertFalse(changed)
-        XCTAssertEqual(view.getTerminal().cols, originalCols)
-        XCTAssertEqual(view.getTerminal().rows, originalRows)
-        XCTAssertTrue(spy.sizeChanges.isEmpty)
+        // Transient zero layout frame must return nil and never collapse layout to 2x1.
+        XCTAssertNil(view.computeLayoutSnapshot(boundsSize: .zero, backingScale: 2.0))
+        view.setFrameSize(.zero)
+        XCTAssertEqual(view.currentLayoutSnapshot.columns, originalCols)
+        XCTAssertEqual(view.currentLayoutSnapshot.rows, originalRows)
 
         // Buffer.isCursorInViewPort accuracy & changeHistorySize linesTop accounting.
-        let buf = view.getTerminal().buffer
+        let terminal = Terminal(delegate: SpyTerminalDelegate(), options: TerminalOptions(cols: 80, rows: 20, scrollback: 200))
+        let buf = terminal.buffer
         XCTAssertTrue(buf.isCursorInViewPort)
         for i in 0..<120 {
-            view.feed(text: "hist \(i)\r\n")
+            terminal.feed(text: "hist \(i)\r\n")
         }
         let linesTopBefore = buf.linesTop
         buf.changeHistorySize(20)

@@ -7,12 +7,14 @@ import SwiftTerm
 /// neither `TerminalSessionCore` nor platform layers retain a copy of the match array.
 enum TerminalSessionSearchEngine {
     static let maxSearchMatches = 10_000
+    /// Boundary characters matching legacy `SearchEngine.nonWordCharacters`.
+    private static let nonWordCharacters: Set<Character> = Set(" ~!@#$%^&*()+`-=[]{}|\\;:\"',./<>?")
 
     enum PreparedQuery: Sendable {
         case clear
         case invalidRegex
-        case plain(text: String, caseSensitive: Bool)
-        case regex(NSRegularExpression)
+        case plain(text: String, caseSensitive: Bool, wholeWord: Bool)
+        case regex(NSRegularExpression, wholeWord: Bool)
     }
 
     static func prepare(_ query: TerminalSearchQuery?) -> PreparedQuery {
@@ -22,12 +24,52 @@ enum TerminalSessionSearchEngine {
         if query.isRegex {
             let options: NSRegularExpression.Options = query.caseSensitive ? [] : [.caseInsensitive]
             do {
-                return .regex(try NSRegularExpression(pattern: query.text, options: options))
+                return .regex(
+                    try NSRegularExpression(pattern: query.text, options: options),
+                    wholeWord: query.wholeWord
+                )
             } catch {
                 return .invalidRegex
             }
         }
-        return .plain(text: query.text, caseSensitive: query.caseSensitive)
+        return .plain(
+            text: query.text,
+            caseSensitive: query.caseSensitive,
+            wholeWord: query.wholeWord
+        )
+    }
+
+    /// Evaluates whole-word boundaries against `nonWordCharacters` (matching legacy `SearchEngine.isWholeWord`),
+    /// while also rejecting matches whose boundaries fall inside a composed grapheme cluster.
+    static func isWholeWord(utf16Range: NSRange, in text: String) -> Bool {
+        guard utf16Range.location >= 0,
+              utf16Range.length > 0,
+              let range = Range(utf16Range, in: text) else {
+            return false
+        }
+
+        let beforeIsBoundary: Bool
+        if range.lowerBound == text.startIndex {
+            beforeIsBoundary = true
+        } else {
+            guard text.rangeOfComposedCharacterSequence(at: range.lowerBound).lowerBound == range.lowerBound else {
+                return false
+            }
+            let prevIndex = text.index(before: range.lowerBound)
+            beforeIsBoundary = nonWordCharacters.contains(text[prevIndex])
+        }
+
+        let afterIsBoundary: Bool
+        if range.upperBound == text.endIndex {
+            afterIsBoundary = true
+        } else {
+            guard text.rangeOfComposedCharacterSequence(at: range.upperBound).lowerBound == range.upperBound else {
+                return false
+            }
+            afterIsBoundary = nonWordCharacters.contains(text[range.upperBound])
+        }
+
+        return beforeIsBoundary && afterIsBoundary
     }
 
     /// Scans the active buffer in document order by logical lines (joining soft-wrapped rows),
@@ -124,7 +166,7 @@ enum TerminalSessionSearchEngine {
             guard utf16Len > 0 else { continue }
 
             switch prepared {
-            case .regex(let compiledRegex):
+            case .regex(let compiledRegex, let wholeWord):
                 compiledRegex.enumerateMatches(
                     in: paragraphText,
                     options: [],
@@ -134,6 +176,9 @@ enum TerminalSessionSearchEngine {
                     let lo = match.range.location
                     let hi = lo + match.range.length - 1
                     guard lo >= 0, hi < utf16Len else { return }
+                    if wholeWord && !Self.isWholeWord(utf16Range: match.range, in: paragraphText) {
+                        return
+                    }
                     if matches.count >= maxMatches {
                         truncated = true
                         stop.pointee = true
@@ -152,7 +197,7 @@ enum TerminalSessionSearchEngine {
                     recordAnchors(from: startRow, through: endRow)
                 }
 
-            case .plain(let text, let caseSensitive):
+            case .plain(let text, let caseSensitive, let wholeWord):
                 let compareOptions: NSString.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
                 let nsText = paragraphText as NSString
                 var cursor = 0
@@ -166,6 +211,16 @@ enum TerminalSessionSearchEngine {
                     let lo = found.location
                     let hi = lo + found.length - 1
                     guard lo >= 0, hi < utf16Len else { break }
+                    if wholeWord && !Self.isWholeWord(utf16Range: found, in: paragraphText) {
+                        if let range = Range(found, in: paragraphText), range.lowerBound < paragraphText.endIndex {
+                            let nextIdx = paragraphText.index(after: range.lowerBound)
+                            let nextUTF16 = paragraphText.utf16.distance(from: paragraphText.startIndex, to: nextIdx)
+                            cursor = max(lo + 1, nextUTF16)
+                        } else {
+                            cursor = lo + 1
+                        }
+                        continue
+                    }
                     if matches.count >= maxMatches {
                         truncated = true
                         break
@@ -218,7 +273,9 @@ extension TerminalSearchSummary {
             matchCount: outcome.matchCount,
             currentIndex: outcome.currentIndex,
             truncated: outcome.truncated,
-            status: mappedStatus
+            status: mappedStatus,
+            matchRows: outcome.matchRows,
+            totalRows: outcome.totalRows
         )
     }
 

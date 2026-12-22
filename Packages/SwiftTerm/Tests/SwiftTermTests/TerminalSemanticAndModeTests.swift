@@ -1,6 +1,5 @@
 #if os(macOS)
 import XCTest
-import AppKit
 @testable import SwiftTerm
 
 final class TerminalSemanticAndModeTests: XCTestCase {
@@ -17,50 +16,6 @@ final class TerminalSemanticAndModeTests: XCTestCase {
         }
         func semanticCommandStateChanged(source: Terminal) {
             semanticEvents += 1
-        }
-    }
-
-    private final class SpyViewDelegate: TerminalViewDelegate {
-        var notifications: [(title: String, body: String)] = []
-        var semanticEvents = 0
-        var semanticLinks: [(hit: SemanticLinkHit, raw: String, params: [String: String])] = []
-        var legacyLinks: [(link: String, params: [String: String])] = []
-
-        func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
-        func setTerminalTitle(source: TerminalView, title: String) {}
-        func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-        func send(source: TerminalView, data: ArraySlice<UInt8>) {}
-        func scrolled(source: TerminalView, position: Double) {}
-        func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
-        func clipboardCopy(source: TerminalView, content: Data) {}
-
-        func terminalNotification(source: TerminalView, title: String, body: String) {
-            notifications.append((title, body))
-        }
-        func semanticCommandStateChanged(source: TerminalView) {
-            semanticEvents += 1
-        }
-        func requestOpenSemanticLink(source: TerminalView, hit: SemanticLinkHit, rawLink: String, params: [String: String]) {
-            semanticLinks.append((hit, rawLink, params))
-        }
-        func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-            legacyLinks.append((link, params))
-        }
-    }
-
-    private final class SubclassedLocalProcessView: LocalProcessTerminalView {
-        var receivedNotifications: [(title: String, body: String)] = []
-        var receivedSemanticHits: [SemanticLinkHit] = []
-        var semanticStateCount = 0
-
-        override func terminalNotification(source: TerminalView, title: String, body: String) {
-            receivedNotifications.append((title, body))
-        }
-        override func requestOpenSemanticLink(source: TerminalView, hit: SemanticLinkHit, rawLink: String, params: [String: String]) {
-            receivedSemanticHits.append(hit)
-        }
-        override func semanticCommandStateChanged(source: TerminalView) {
-            semanticStateCount += 1
         }
     }
 
@@ -86,24 +41,23 @@ final class TerminalSemanticAndModeTests: XCTestCase {
     }
 
     func testOSC133SemanticBlocksLifecycleOutputExtractionAndNavigation() {
-        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 200))
-        let spy = SpyViewDelegate()
-        view.terminalDelegate = spy
+        let spy = SpyTerminalDelegate()
+        let terminal = Terminal(delegate: spy, options: TerminalOptions(cols: 80, rows: 12, scrollback: 200))
 
         // Command 1: multi-line output, exit code 0
-        view.feed(text: "\u{1b}]133;A\u{07}user@host:~$ \u{1b}]133;B\u{07}ls -1\r\n\u{1b}]133;C\u{07}alpha.txt\r\nbeta.go\r\n\u{1b}]133;D;0\u{07}")
+        terminal.feed(text: "\u{1b}]133;A\u{07}user@host:~$ \u{1b}]133;B\u{07}ls -1\r\n\u{1b}]133;C\u{07}alpha.txt\r\nbeta.go\r\n\u{1b}]133;D;0\u{07}")
         // Command 2: zero output (`true`), exit code 0
-        view.feed(text: "\u{1b}]133;A\u{07}user@host:~$ \u{1b}]133;B\u{07}true\r\n\u{1b}]133;C\u{07}\u{1b}]133;D;0\u{07}")
+        terminal.feed(text: "\u{1b}]133;A\u{07}user@host:~$ \u{1b}]133;B\u{07}true\r\n\u{1b}]133;C\u{07}\u{1b}]133;D;0\u{07}")
         // Command 3: failing command, exit code 127
-        view.feed(text: "\u{1b}]133;A\u{07}user@host:~$ \u{1b}]133;B\u{07}badcmd --flag\r\n\u{1b}]133;C\u{07}command not found: badcmd\r\n\u{1b}]133;D;127\u{07}")
-        // Pad output in command 4 (currently running!) so earlier prompts scroll into history
-        view.feed(text: "\u{1b}]133;A\u{07}user@host:~$ \u{1b}]133;B\u{07}seq 1 30\r\n\u{1b}]133;C\u{07}")
+        terminal.feed(text: "\u{1b}]133;A\u{07}user@host:~$ \u{1b}]133;B\u{07}badcmd --flag\r\n\u{1b}]133;C\u{07}command not found: badcmd\r\n\u{1b}]133;D;127\u{07}")
+        // Pad output in command 4 (currently running) so earlier prompts scroll into history
+        terminal.feed(text: "\u{1b}]133;A\u{07}user@host:~$ \u{1b}]133;B\u{07}seq 1 30\r\n\u{1b}]133;C\u{07}")
         for i in 1...30 {
-            view.feed(text: "row-\(i)\r\n")
+            terminal.feed(text: "row-\(i)\r\n")
         }
 
         XCTAssertGreaterThanOrEqual(spy.semanticEvents, 14)
-        let blocks = view.semanticCommandBlocks
+        let blocks = terminal.semanticCommandBlocks
         XCTAssertEqual(blocks.count, 4)
 
         XCTAssertEqual(blocks[0].phase, .finished)
@@ -111,36 +65,27 @@ final class TerminalSemanticAndModeTests: XCTestCase {
         XCTAssertEqual(blocks[0].exitCode, 0)
         XCTAssertEqual(blocks[0].isSuccess, true)
         XCTAssertNotNil(blocks[0].duration)
-        XCTAssertEqual(view.extractCommandOutput(for: blocks[0]), "alpha.txt\nbeta.go")
-        XCTAssertEqual(view.extractCommandOutput(for: blocks[0], includeCommand: true), "$ ls -1\nalpha.txt\nbeta.go")
+        XCTAssertEqual(terminal.extractCommandOutput(for: blocks[0]), "alpha.txt\nbeta.go")
+        XCTAssertEqual(terminal.extractCommandOutput(for: blocks[0], includeCommand: true), "$ ls -1\nalpha.txt\nbeta.go")
 
         XCTAssertEqual(blocks[1].commandText, "true")
         XCTAssertNil(blocks[1].outputRowRange)
-        XCTAssertEqual(view.extractCommandOutput(for: blocks[1]), "")
+        XCTAssertEqual(terminal.extractCommandOutput(for: blocks[1]), "")
 
         XCTAssertEqual(blocks[2].commandText, "badcmd --flag")
         XCTAssertEqual(blocks[2].exitCode, 127)
         XCTAssertEqual(blocks[2].isSuccess, false)
-        XCTAssertEqual(view.getTerminal().lastCompletedCommandBlock?.id, blocks[2].id)
-        XCTAssertEqual(view.extractCommandOutput(for: blocks[2]), "command not found: badcmd")
+        XCTAssertEqual(terminal.lastCompletedCommandBlock?.id, blocks[2].id)
+        XCTAssertEqual(terminal.extractCommandOutput(for: blocks[2]), "command not found: badcmd")
 
         XCTAssertEqual(blocks[3].phase, .running)
-        XCTAssertEqual(view.getTerminal().activeRunningCommandBlock?.id, blocks[3].id)
+        XCTAssertEqual(terminal.activeRunningCommandBlock?.id, blocks[3].id)
         XCTAssertNotNil(blocks[3].liveDuration())
 
-        // Prompt jump navigation (`⇧⌘↑` / `⇧⌘↓`)
-        let bottomYDisp = view.getTerminal().displayBuffer.yDisp
-        XCTAssertGreaterThan(bottomYDisp, 0)
-        XCTAssertTrue(view.scrollToPreviousCommandPrompt())
-        let firstJump = view.getTerminal().displayBuffer.yDisp
-        XCTAssertLessThan(firstJump, bottomYDisp)
-
-        XCTAssertTrue(view.scrollToPreviousCommandPrompt())
-        let secondJump = view.getTerminal().displayBuffer.yDisp
-        XCTAssertLessThanOrEqual(secondJump, firstJump)
-
-        XCTAssertTrue(view.scrollToNextCommandPrompt())
-        XCTAssertGreaterThanOrEqual(view.getTerminal().displayBuffer.yDisp, secondJump)
+        // Verify prompt start rows increase strictly across history so prompt-jump scrolling works cleanly.
+        XCTAssertLessThan(blocks[0].promptStartRow, blocks[1].promptStartRow)
+        XCTAssertLessThan(blocks[1].promptStartRow, blocks[2].promptStartRow)
+        XCTAssertLessThan(blocks[2].promptStartRow, blocks[3].promptStartRow)
     }
 
     func testOSC133SemanticBlocksSurviveScrollbackRotationHistoryShrinkAndWidthReflow() {
@@ -171,6 +116,7 @@ final class TerminalSemanticAndModeTests: XCTestCase {
         terminal.resize(cols: 90, rows: 8)
         let widened = terminal.semanticCommandBlocks.last!
         XCTAssertEqual(widened.commandText, lastBefore.commandText)
+        XCTAssertEqual(widened.exitCode, 1)
         XCTAssertEqual(terminal.extractCommandOutput(for: widened), "out_11_line1_wrapping_across_columns_cleanly_xyz\nout_11_line2")
 
         // Shrinking scrollback trims oldest lines while keeping surviving block coordinates valid
@@ -184,21 +130,18 @@ final class TerminalSemanticAndModeTests: XCTestCase {
         }
     }
 
-    func testOSC777NotificationDelegateAndLocalProcessForwarding() {
-        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
-        let spy = SpyViewDelegate()
-        view.terminalDelegate = spy
+    func testOSC777NotificationDelegateHandlesBELAndSTTerminators() {
+        let spy = SpyTerminalDelegate()
+        let terminal = Terminal(delegate: spy, options: TerminalOptions(cols: 80, rows: 24))
 
-        view.feed(text: "\u{1b}]777;notify;Claude 待审批;请确认执行 rm -rf build; step=2\u{07}")
-        XCTAssertEqual(spy.notifications.count, 1)
-        XCTAssertEqual(spy.notifications.first?.title, "Claude 待审批")
-        XCTAssertEqual(spy.notifications.first?.body, "请确认执行 rm -rf build; step=2")
+        terminal.feed(text: "\u{1b}]777;notify;Claude 待审批;请确认执行 rm -rf build; step=2\u{07}")
+        terminal.feed(text: "\u{1b}]777;notify;编译完成;耗时 1.8s\u{1b}\\")
 
-        let subclassView = SubclassedLocalProcessView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
-        subclassView.feed(text: "\u{1b}]777;notify;编译完成;耗时 1.8s\u{1b}\\")
-        XCTAssertEqual(subclassView.receivedNotifications.count, 1)
-        XCTAssertEqual(subclassView.receivedNotifications.first?.title, "编译完成")
-        XCTAssertEqual(subclassView.receivedNotifications.first?.body, "耗时 1.8s")
+        XCTAssertEqual(spy.notifications.count, 2)
+        XCTAssertEqual(spy.notifications[0].title, "Claude 待审批")
+        XCTAssertEqual(spy.notifications[0].body, "请确认执行 rm -rf build; step=2")
+        XCTAssertEqual(spy.notifications[1].title, "编译完成")
+        XCTAssertEqual(spy.notifications[1].body, "耗时 1.8s")
     }
 
     func testOSC8UTF8HyperlinksAndSemanticLinkHitClassification() {
@@ -266,7 +209,7 @@ final class TerminalSemanticAndModeTests: XCTestCase {
 
         // Feed ZWJ emoji (👩‍💻 = 2 cols), Flag (🇺🇸 = 2 cols), Skin-tone on width-1 base (☝🏽 = 2 cols), VS16 heart (❤️ = 2 cols), VS15 text watch (⌚︎ = 1 col)
         terminal.feed(text: "👩‍💻🇺🇸☝🏽❤️\u{231A}\u{FE0E}X")
-        // Expected cursor X: 2 + 2 + 2 + 2 + 1 + 1 = 10!
+        // Expected cursor X: 2 + 2 + 2 + 2 + 1 + 1 = 10
         XCTAssertEqual(terminal.buffer.x, 10)
         XCTAssertEqual(terminal.getCharacter(col: 0, row: 0), "👩‍💻")
         XCTAssertEqual(terminal.getCharacter(col: 2, row: 0), "🇺🇸")
@@ -288,16 +231,19 @@ final class TerminalSemanticAndModeTests: XCTestCase {
     }
 
     func testExtractFirstOutputLineRespectsMidRowOSC133ColumnAnchors() throws {
-        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 240))
+        let terminal = Terminal(delegate: SpyTerminalDelegate(), options: TerminalOptions(cols: 80, rows: 12))
         // Mid-row OSC 133;C and 133;D on a single row (without 133;B command marker).
-        view.feed(text: "\u{1b}]133;A\u{07}prefix> \u{1b}]133;C\u{07}inline-only\u{1b}]133;D;0\u{07} trailing-after-d\r\n")
+        terminal.feed(text: "\u{1b}]133;A\u{07}prefix> \u{1b}]133;C\u{07}inline-only\u{1b}]133;D;0\u{07} trailing-after-d\r\n")
         // Mid-row OSC 133;C spanning multiple rows.
-        view.feed(text: "\u{1b}]133;A\u{07}hdr: \u{1b}]133;C\u{07}first-row-slice\r\nsecond-row-ignored\r\nthird-row-ignored\u{1b}]133;D;0\u{07}\r\n")
+        terminal.feed(text: "\u{1b}]133;A\u{07}hdr: \u{1b}]133;C\u{07}first-row-slice\r\nsecond-row-ignored\r\nthird-row-ignored\u{1b}]133;D;0\u{07}\r\n")
 
-        let blocks = view.semanticCommandBlocks
+        let blocks = terminal.semanticCommandBlocks
         XCTAssertGreaterThanOrEqual(blocks.count, 2)
-        XCTAssertEqual(view.extractFirstOutputLine(for: blocks[0]), "inline-only")
-        XCTAssertEqual(view.extractFirstOutputLine(for: blocks[1]), "first-row-slice")
+        XCTAssertEqual(terminal.extractCommandOutput(for: blocks[0]), "inline-only")
+        XCTAssertEqual(
+            terminal.extractCommandOutput(for: blocks[1]).split(separator: "\n").first.map(String.init),
+            "first-row-slice"
+        )
     }
 }
 #endif

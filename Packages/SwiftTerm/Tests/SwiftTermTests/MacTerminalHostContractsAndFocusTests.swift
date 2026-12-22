@@ -82,7 +82,7 @@ final class MacTerminalHostContractsAndFocusTests: XCTestCase {
         sinkProto.updateDisplayAppearance(TerminalAppearancePresentation(appearanceRevision: 1, isDarkAppearance: true), accessibility: .default)
         sinkProto.updateSurfacePolicy(.default)
 
-        let summary = MacTerminalSearchSummary(
+        let summary = TerminalSearchSummary(
             generation: 7,
             matchCount: 12,
             currentIndex: 2,
@@ -120,7 +120,7 @@ final class MacTerminalHostContractsAndFocusTests: XCTestCase {
         delegateProto.terminalView(dummyView, didRequestSelection: .line(row: 0))
         delegateProto.terminalView(dummyView, didRequestSelection: .all)
         delegateProto.terminalView(dummyView, didRequestScroll: .lines(-3))
-        delegateProto.terminalView(dummyView, didRequestSearch: MacTerminalSearchQuery(text: "needle", caseSensitive: true, isRegex: false))
+        delegateProto.terminalView(dummyView, didRequestSearch: TerminalSearchQuery(text: "needle", caseSensitive: true, isRegex: false))
         delegateProto.terminalView(dummyView, didRequestSearch: nil)
         delegateProto.terminalView(dummyView, didRequestMoveSearch: .next, generation: 7)
         delegateProto.terminalView(dummyView, didUpdateIMEComposition: TerminalIMEComposition(text: "你好"))
@@ -164,7 +164,7 @@ private final class StubWindowRenderProvider: MacWindowRenderThreadProviding {
 @MainActor
 private final class StubPresentationSink: MacTerminalPresentationSink {
     var recordedEvents: [String] = []
-    var lastSearchSummary: MacTerminalSearchSummary?
+    var lastSearchSummary: TerminalSearchSummary?
 
     func updateIMEComposition(_ composition: TerminalIMEComposition?) {
         _ = composition
@@ -199,7 +199,7 @@ private final class StubPresentationSink: MacTerminalPresentationSink {
         recordedEvents.append("policy")
     }
 
-    func updateSearchSummary(_ summary: MacTerminalSearchSummary) {
+    func updateSearchSummary(_ summary: TerminalSearchSummary) {
         lastSearchSummary = summary
         recordedEvents.append("searchSummary")
     }
@@ -210,7 +210,7 @@ private final class StubViewEventDelegate: MacTerminalViewEventDelegate {
     var inputs: [MacTerminalViewInput] = []
     var selections: [MacTerminalSelectionAction] = []
     var scrollCount = 0
-    var searchQueries: [MacTerminalSearchQuery?] = []
+    var searchQueries: [TerminalSearchQuery?] = []
     var lastSearchMove: (step: TerminalSearchStep, generation: UInt64)?
     var lastIME: TerminalIMEComposition?
     var lastLayout: TerminalLayoutSnapshot?
@@ -230,7 +230,7 @@ private final class StubViewEventDelegate: MacTerminalViewEventDelegate {
         scrollCount += 1
     }
 
-    func terminalView(_ view: NSView, didRequestSearch query: MacTerminalSearchQuery?) {
+    func terminalView(_ view: NSView, didRequestSearch query: TerminalSearchQuery?) {
         _ = view
         searchQueries.append(query)
     }
