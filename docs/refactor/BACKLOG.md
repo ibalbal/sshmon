@@ -155,3 +155,4 @@
 
 - **P2（05C-D 审查，Claude 不采纳本卡修）**：共享内核 `DirectoryTracker` 只把回显的 `cd` 目标记为 `unverifiedCDTarget`，不再当成当前目录；没有 OSC 7、提示符里也不含路径时，SFTP 跟随目录的功能比旧 Mac 版少了。等 shell 集成自动注入的覆盖面评估完，再决定是否需要采用「cd 之后用提示符确认」的启发式。
 - **05D 范围（05C-D 返工 1 裁定）**：Mac 后台会话列表（分离后的会话从这里重新接回）。冷恢复不再自动接回孤儿 PTY；`SSHTerminalSession+Lifecycle.swift:118` 的提示文案「请在后台会话列表核对」等列表上线后才成立。
+- **P2（测试缺陷，06C-D fix2 门禁发现）**：`TerminalCoreEmulationTests/testInverseVideoRendersOpaquePillOverTransparentTerminalBacking` 依赖宿主机的系统外观（断言 `.darkAqua`），在浅色模式下必然失败。测试里应显式设置外观。可以并入 test-all 只保留最近 10 次产物的那张小卡一起做。
