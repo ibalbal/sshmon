@@ -347,7 +347,7 @@ final class TerminalSurfaceMailbox: Sendable {
     func handleNonScreenCompletion(_ event: TerminalGPUNonScreenCompletionEvent, diagnostics: TerminalRenderDiagnostics) -> Bool {
         let id = event.token.submissionID
         let out = storage.withLock { box -> (eligible: Bool, wake: Bool, presSp: SendableSignpostState?, rec: TerminalSubmissionCorrelationRecord?, slotRelease: OnceDrawableSlotRelease?) in
-            box.inFlightSnapshots.removeValue(forKey: id)
+            let snapshot = box.inFlightSnapshots.removeValue(forKey: id)
             let presSp = box.inFlightPresentSignposts.removeValue(forKey: id)
             let slotRelease = box.inFlightDrawableReleases.removeValue(forKey: id)
             var wake = false
@@ -355,6 +355,9 @@ final class TerminalSurfaceMailbox: Sendable {
             guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else { return (false, wake, presSp, nil, slotRelease) }
             if event.succeeded {
                 _ = box.droppedTracker.noteRealPresentation(sceneRevision: event.token.sceneRevision)
+                if event.kind == .simulator, let snapshot, event.token.sceneRevision >= box.publishedSceneRevision {
+                    box.publishedSnapshot = snapshot; box.publishedSceneRevision = event.token.sceneRevision
+                }
             }
             if var rec = box.submissionRecords[id] {
                 rec.gpuCompleted = true; rec.gpuSucceeded = event.succeeded; rec.gpuErrorDescription = event.errorDescription

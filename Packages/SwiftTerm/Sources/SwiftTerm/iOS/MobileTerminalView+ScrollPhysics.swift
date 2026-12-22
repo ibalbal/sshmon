@@ -1,151 +1,168 @@
 #if os(iOS) || os(visionOS)
-import UIKit
 import QuartzCore
+import UIKit
 
-// MARK: - 120Hz ProMotion Kinetic Scroll Physics (`CADisplayLink`)
+// MARK: - 120Hz ProMotion Kinetic Scroll Physics (`UIScrollView.DecelerationRate.normal` Aligned)
 
 extension MobileTerminalView {
     private final class DisplayLinkProxy {
         weak var owner: MobileTerminalView?
         init(owner: MobileTerminalView) { self.owner = owner }
         @objc func tick(_ link: CADisplayLink) {
-            owner?.handleDisplayLinkTick(link)
-        }
-    }
-
-    public func scrollToBottom() {
-        stopKineticScroll()
-        isScrollbackLocked = false
-        subRowPixelOffset = 0
-        terminal.scrollToBottom()
-        layoutSelectionHandles()
-        notifyScrollState()
-        setNeedsDisplay()
-    }
-
-    public func scrollLines(_ deltaLines: Int) {
-        guard deltaLines != 0 else { return }
-        let target = min(terminal.buffer.yBase, max(0, terminal.buffer.yDisp + deltaLines))
-        if target != terminal.buffer.yDisp {
-            terminal.buffer.yDisp = target
-            if target >= terminal.buffer.yBase {
-                subRowPixelOffset = 0
+            MainActor.assumeIsolated {
+                owner?.handleScrollDisplayLinkTick(link)
             }
-            terminal.userScrolling = isScrollbackLocked || (target < terminal.buffer.yBase)
-            layoutSelectionHandles()
-            notifyScrollState()
-            setNeedsDisplay()
         }
     }
 
-    /// Translates continuous touch drag or momentum delta in points (`dy > 0` = finger moving down = scrolling up into history).
+    /// Translates continuous touch drag or kinetic momentum delta in points
+    /// (`dyPoints > 0` = finger moving down = pulling older scrollback into view).
+    ///
+    /// Computes strictly relative line deltas against `subRowPixelOffset` clamped by
+    /// `interactionContext.scroll`, so full-buffer history trimming never drifts the viewport.
+    /// Emits whole-line scroll requests and fractional `subrowOffsetPoints` atomically in one
+    /// `@MainActor` turn (`MobileTerminalHostContracts.swift`).
+    @discardableResult
     public func scrollByPixelDelta(_ dyPoints: CGFloat) -> Bool {
-        guard cellHeight > 0, terminal.buffer.yBase > 0 else {
-            subRowPixelOffset = 0
+        let cellH = effectiveCellHeightPoints
+        let scroll = interactionContext.scroll
+        guard cellH > 0, !interactionContext.isAlternateScreen, scroll.bottomLine > 0 else {
+            if subRowPixelOffset != 0 {
+                subRowPixelOffset = 0
+                eventReceiver?.hostView(self, didRequestScroll: nil, subrowOffsetPoints: 0)
+            }
             return false
         }
-        let prevYDisp = terminal.buffer.yDisp
+
         let prevSub = subRowPixelOffset
+        let candidate = prevSub - dyPoints
+        var deltaLines = Int(floor(candidate / cellH))
+        var nextSub = candidate - CGFloat(deltaLines) * cellH
 
-        let maxTotalPx = CGFloat(terminal.buffer.yBase) * cellHeight
-        let currentTotalPx = CGFloat(prevYDisp) * cellHeight + prevSub
-        let nextTotalPx = min(maxTotalPx, max(0, currentTotalPx - dyPoints))
+        let minDeltaLines = -scroll.topLine
+        let maxDeltaLines = max(0, scroll.bottomLine - scroll.topLine)
+        var hitBoundary = false
 
-        let newYDisp = min(terminal.buffer.yBase, max(0, Int(floor(nextTotalPx / cellHeight))))
-        let newSub = (newYDisp >= terminal.buffer.yBase) ? 0 : (nextTotalPx - CGFloat(newYDisp) * cellHeight)
-
-        let changed = (newYDisp != prevYDisp) || (abs(newSub - prevSub) > 0.1)
-        if changed {
-            terminal.buffer.yDisp = newYDisp
-            subRowPixelOffset = newSub
-            terminal.userScrolling = isScrollbackLocked || (newYDisp < terminal.buffer.yBase) || (newSub > 0.5)
-            layoutSelectionHandles()
-            notifyScrollState()
-            setNeedsDisplay()
+        if deltaLines < minDeltaLines {
+            deltaLines = minDeltaLines
+            nextSub = 0
+            hitBoundary = true
+        } else if deltaLines > maxDeltaLines || (deltaLines == maxDeltaLines && nextSub > 0) {
+            deltaLines = maxDeltaLines
+            nextSub = 0
+            hitBoundary = true
+        } else if deltaLines == minDeltaLines && nextSub < 0 {
+            nextSub = 0
+            hitBoundary = true
         }
-        let hitBoundary = (nextTotalPx <= 0 && dyPoints > 0) || (nextTotalPx >= maxTotalPx && dyPoints < 0)
+
+        let clampedSub = min(max(0, nextSub), max(0, cellH - 0.001))
+        let request: TerminalScrollRequest? = (deltaLines != 0) ? .lines(deltaLines) : nil
+        let subChanged = abs(clampedSub - prevSub) > 0.05
+
+        if request != nil || subChanged {
+            subRowPixelOffset = clampedSub
+            eventReceiver?.hostView(self, didRequestScroll: request, subrowOffsetPoints: Double(clampedSub))
+            layoutSelectionHandles()
+        }
         return !hitBoundary
     }
 
     func startKineticScroll(initialVelocityPointsPerSec velocityY: CGFloat) {
+        guard !interactionContext.isAlternateScreen,
+              interactionContext.scroll.bottomLine > 0,
+              window != nil else {
+            stopKineticScroll()
+            return
+        }
         scrollVelocityPointsPerSec = velocityY
-        ensureDisplayLinkRunning()
+        ensureScrollDisplayLinkRunning()
+        syncInteractiveGestureActiveState()
     }
 
-    func updateSelectionEdgeAutoScroll(velocityPointsPerSec: CGFloat) {
+    func updateSelectionEdgeAutoScroll(velocityPointsPerSec: CGFloat, fingerPoint: CGPoint?) {
         selectionEdgeAutoScrollVelocity = velocityPointsPerSec
+        lastEdgeAutoScrollPoint = fingerPoint
         if abs(velocityPointsPerSec) > 1.0 {
-            ensureDisplayLinkRunning()
+            ensureScrollDisplayLinkRunning()
+            syncInteractiveGestureActiveState()
         } else if abs(scrollVelocityPointsPerSec) <= 8.0 {
             stopKineticScroll()
         }
     }
 
     public func stopKineticScroll() {
+        let hadMotion = (scrollDisplayLink != nil)
+            || abs(scrollVelocityPointsPerSec) > 0
+            || abs(selectionEdgeAutoScrollVelocity) > 0
         scrollVelocityPointsPerSec = 0
         selectionEdgeAutoScrollVelocity = 0
-        displayLink?.invalidate()
-        displayLink = nil
+        lastEdgeAutoScrollPoint = nil
+        scrollDisplayLink?.invalidate()
+        scrollDisplayLink = nil
         lastDisplayLinkTimestamp = 0
+        if hadMotion {
+            syncInteractiveGestureActiveState()
+        }
     }
 
-    private func ensureDisplayLinkRunning() {
-        guard displayLink == nil, window != nil else { return }
-        let link = CADisplayLink(target: DisplayLinkProxy(owner: self), selector: #selector(DisplayLinkProxy.tick(_:)))
-        if #available(iOS 15.0, *) {
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        }
+    private func ensureScrollDisplayLinkRunning() {
+        guard scrollDisplayLink == nil, window != nil else { return }
+        let link = CADisplayLink(
+            target: DisplayLinkProxy(owner: self),
+            selector: #selector(DisplayLinkProxy.tick(_:))
+        )
+        let maxHz = Float(max(60, window?.screen.maximumFramesPerSecond ?? 120))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: maxHz, preferred: maxHz)
         lastDisplayLinkTimestamp = 0
         link.add(to: .main, forMode: .common)
-        displayLink = link
+        scrollDisplayLink = link
     }
 
-    private func handleDisplayLinkTick(_ link: CADisplayLink) {
+    private func handleScrollDisplayLinkTick(_ link: CADisplayLink) {
+        guard window != nil, !interactionContext.isAlternateScreen else {
+            stopKineticScroll()
+            return
+        }
+
         let now = link.targetTimestamp > link.timestamp ? link.targetTimestamp : link.timestamp
         let dt: CGFloat
         if lastDisplayLinkTimestamp > 0 {
             dt = CGFloat(min(0.05, max(0.002, now - lastDisplayLinkTimestamp)))
         } else {
-            dt = 1.0 / 120.0
+            let nominal = link.duration > 0 ? link.duration : (1.0 / 120.0)
+            dt = CGFloat(min(0.05, max(0.002, nominal)))
         }
         lastDisplayLinkTimestamp = now
 
         if abs(selectionEdgeAutoScrollVelocity) > 1.0 {
             _ = scrollByPixelDelta(selectionEdgeAutoScrollVelocity * dt)
-            extendSelectionAtCurrentHandlePosition()
+            extendSelectionAtCurrentAutoScrollPosition()
             return
         }
 
         guard abs(scrollVelocityPointsPerSec) > 12.0 else {
             if subRowPixelOffset > 0 && subRowPixelOffset < 0.75 {
                 subRowPixelOffset = 0
-                setNeedsDisplay()
+                eventReceiver?.hostView(self, didRequestScroll: nil, subrowOffsetPoints: 0)
+                layoutSelectionHandles()
             }
             stopKineticScroll()
             return
         }
 
-        let dy = scrollVelocityPointsPerSec * dt
+        // Exact frame-rate-independent integral of `UIScrollView.DecelerationRate.normal` (0.998/ms).
+        let decelPerMs = Double(UIScrollView.DecelerationRate.normal.rawValue)
+        let dtMs = Double(dt) * 1000.0
+        let decayFactor = pow(decelPerMs, dtMs)
+        let logDecel = log(decelPerMs)
+        let dy = CGFloat(Double(scrollVelocityPointsPerSec) * (decayFactor - 1.0) / (1000.0 * logDecel))
+
         let canContinue = scrollByPixelDelta(dy)
-        let decay = pow(0.998, dt * 1000.0)
-        scrollVelocityPointsPerSec *= decay
+        scrollVelocityPointsPerSec *= CGFloat(decayFactor)
         if !canContinue {
             stopKineticScroll()
         }
-    }
-
-    func notifyScrollState() {
-        let dispBuf = terminal.displayBuffer
-        let distance = max(0, dispBuf.yBase - dispBuf.yDisp)
-        let locked = isScrollbackLocked || distance > 0
-        guard locked != lastNotifiedScrollLocked || distance != lastNotifiedScrollDistance else { return }
-        lastNotifiedScrollLocked = locked
-        lastNotifiedScrollDistance = distance
-        mobileDelegate?.mobileTerminalScrollStateChanged(
-            source: self,
-            isScrollLocked: locked,
-            scrolledLinesFromBottom: distance
-        )
     }
 }
 #endif
