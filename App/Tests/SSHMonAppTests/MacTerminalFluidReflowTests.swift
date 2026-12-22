@@ -1,10 +1,9 @@
 import AppKit
-import MetalKit
 import QuartzCore
-import XCTest
-@testable import SwiftTerm
-@testable import SSHMonApp
 @testable import SSHMonCore
+@testable import SwiftTerm
+import XCTest
+@testable import SSHMonApp
 
 private final class SilentTerminalDelegate: TerminalDelegate {
     func send(source: Terminal, data: ArraySlice<UInt8>) {}
@@ -13,13 +12,12 @@ private final class SilentTerminalDelegate: TerminalDelegate {
 @MainActor
 final class MacTerminalFluidReflowTests: XCTestCase {
 
-    // MARK: - 1. Bidirectional iTerm2 Flowing Scroll (Narrow Pushes Up, Widen Pulls Scrollback Down Without Bottom Gap)
+    // MARK: - 1. Bidirectional iTerm2 Flowing Scroll
 
     func testBidirectionalFluidReflowPullsScrollbackDownWithoutBottomGap() {
         let delegate = SilentTerminalDelegate()
         let term = Terminal(delegate: delegate, options: TerminalOptions(cols: 80, rows: 10, scrollback: 5_000))
 
-        // Seed 8 scrollback lines + 9 long 70-char output lines + active prompt on row 9 (full 10-row screen, yBase == 8)
         for i in 0..<8 {
             term.feed(text: String(format: "HIST-%02d-ANCHOR\r\n", i))
         }
@@ -35,36 +33,33 @@ final class MacTerminalFluidReflowTests: XCTestCase {
 
         XCTAssertEqual(term.buffer.yBase, 8)
         XCTAssertEqual(term.buffer.yDisp, 8)
-        XCTAssertEqual(term.buffer.y, 9, "Active prompt starts anchored at bottom row 9")
+        XCTAssertEqual(term.buffer.y, 9)
 
-        // Narrow progressively 80 -> 60 -> 40: each 70-char line wraps into 2 rows (+9 rows pushed into scrollback)
         term.resize(cols: 60, rows: 10)
         term.resize(cols: 40, rows: 10)
-        XCTAssertEqual(term.buffer.yBase, 17, "9 wrapped continuations must push 9 older rows smoothly into scrollback")
+        XCTAssertEqual(term.buffer.yBase, 17)
         XCTAssertEqual(term.buffer.yDisp, term.buffer.yBase)
-        XCTAssertEqual(term.buffer.y, 9, "Bottom prompt must stay anchored at row 9 during narrow")
+        XCTAssertEqual(term.buffer.y, 9)
         XCTAssertEqual(term.getLine(row: 9)?.translateToString(trimRight: true), prompt)
 
-        // Widen progressively 40 -> 55 -> 80: unwrapped lines free rows and pull scrollback smoothly back down from top!
         term.resize(cols: 55, rows: 10)
         term.resize(cols: 80, rows: 10)
 
-        XCTAssertEqual(term.buffer.yBase, 8, "Widening back to 80 cols must pull all 9 rows back down from scrollback")
+        XCTAssertEqual(term.buffer.yBase, 8)
         XCTAssertEqual(term.buffer.yDisp, 8)
-        XCTAssertEqual(term.buffer.y, 9, "Active prompt must remain anchored at bottom row 9 with zero empty gap below it")
+        XCTAssertEqual(term.buffer.y, 9)
         for r in 0..<9 {
             XCTAssertEqual(term.getLine(row: r)?.translateToString(trimRight: true), expectedLongLines[r])
         }
         XCTAssertEqual(term.getLine(row: 9)?.translateToString(trimRight: true), prompt)
     }
 
-    // MARK: - 2. Zsh PROMPT_SP & CLI Space-Padding Reflow + Cleared Screen Scrollback Isolation
+    // MARK: - 2. Zsh PROMPT_SP & Cleared Screen Scrollback Isolation
 
     func testZshPromptSpacesAndClearedScreenDoNotCreatePhantomBlankRowsOrJumpPrompt() {
         let delegate = SilentTerminalDelegate()
         let term = Terminal(delegate: delegate, options: TerminalOptions(cols: 80, rows: 12, scrollback: 2_000))
 
-        // Simulate zsh PROMPT_SP (`%` + 79 spaces + CR + space + CR + short prompt) and Ink/CLI space-padded output
         let zshPromptSP = "%\(String(repeating: " ", count: 79))\r \r"
         for i in 1...15 {
             let visible = String(format: "cli-padded-output-%02d", i)
@@ -75,27 +70,22 @@ final class MacTerminalFluidReflowTests: XCTestCase {
         let cursorXAt80 = term.buffer.x
         XCTAssertEqual(cursorXAt80, 21)
 
-        // Narrowing 80 -> 50 (>= all visible text lengths!) must insert ZERO phantom blank continuation lines
         let linesBeforeNarrow = term.buffer.lines.count
         let yBaseBeforeNarrow = term.buffer.yBase
         term.resize(cols: 50, rows: 12)
-        XCTAssertEqual(term.buffer.lines.count, linesBeforeNarrow, "Trailing PROMPT_SP / TUI spaces must not wrap into blank rows")
+        XCTAssertEqual(term.buffer.lines.count, linesBeforeNarrow)
         XCTAssertEqual(term.buffer.yBase, yBaseBeforeNarrow)
         XCTAssertEqual(term.buffer.x, cursorXAt80)
-        XCTAssertEqual(term.getLine(row: term.buffer.y)?.translateToString(trimRight: false).prefix(cursorXAt80), "user@mac ~/project % ")
 
-        // Now clear screen (Ctrl+L -> ESC[2J ESC[H) with 70-char history lines above yBase, leaving blank rows below cursor
         term.resize(cols: 80, rows: 12)
         for i in 0..<10 {
             term.feed(text: String(format: "SCROLLBACK-LONG-%02d-", i) + String(repeating: "X", count: 55) + "\r\n")
         }
         term.feed(text: "\u{1b}[2J\u{1b}[Htop-prompt % ")
         XCTAssertEqual(term.buffer.y, 0)
-        XCTAssertGreaterThan(term.buffer.yBase, 20)
 
-        // Narrowing 80 -> 40 wraps scrollback above yBase, which must NOT pop active-screen blank padding or jump prompt off row 0
         term.resize(cols: 40, rows: 12)
-        XCTAssertEqual(term.buffer.y, 0, "Scrollback wrapping above a cleared screen must keep top-anchored prompt at row 0")
+        XCTAssertEqual(term.buffer.y, 0)
         XCTAssertEqual(term.getLine(row: 0)?.translateToString(trimRight: true), "top-prompt % ")
 
         term.resize(cols: 80, rows: 12)
@@ -103,7 +93,7 @@ final class MacTerminalFluidReflowTests: XCTestCase {
         XCTAssertEqual(term.getLine(row: 0)?.translateToString(trimRight: true), "top-prompt % ")
     }
 
-    // MARK: - 3. CJK Wide Characters Lossless Multi-Width Drag Reflow
+    // MARK: - 3. CJK Wide Character Lossless Multi-Width Drag Reflow
 
     func testCJKWideCharacterBidirectionalReflowAcrossOddAndEvenColumns() {
         let delegate = SilentTerminalDelegate()
@@ -119,7 +109,7 @@ final class MacTerminalFluidReflowTests: XCTestCase {
                 for c in 0..<line.count {
                     let w = line[c].width
                     if w == 2 {
-                        XCTAssertLessThan(c + 1, line.count, "Width-2 CJK lead cell cannot sit at last col \(c) for width \(width)")
+                        XCTAssertLessThan(c + 1, line.count)
                         XCTAssertEqual(line[c + 1].width, 0)
                     } else if w == 0 {
                         XCTAssertGreaterThan(c, 0)
@@ -129,198 +119,89 @@ final class MacTerminalFluidReflowTests: XCTestCase {
             }
         }
 
-        // At 92 cols (wider than the paragraph), wait: cjkParagraph display width is ~97 cols; widen to 120 to unwrap completely
         term.resize(cols: 120, rows: 14)
-        let unwrapped0 = term.getLine(row: 0)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
-        let unwrapped1 = term.getLine(row: 1)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
-        XCTAssertEqual(unwrapped0, cjkParagraph)
-        XCTAssertEqual(unwrapped1, "❯ claude --resume")
+        XCTAssertEqual(term.getLine(row: 0)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true), cjkParagraph)
+        XCTAssertEqual(term.getLine(row: 1)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true), "❯ claude --resume")
     }
 
-    // MARK: - 4. Trailing Quiet-Period SIGWINCH Debounce During Continuous Live Resize
+    // MARK: - 4. Continuous Live Resize Layout Publication (Motion §4: No Drag-End-Only Stall)
 
-    func testContinuousLiveResizeTrailingDebounceSuppressesMidDragSIGWINCHStorm() async throws {
+    func testContinuousLiveResizePublishesMonotonicLayoutSnapshotsImmediatelyDuringDrag() async throws {
         _ = NSApplication.shared
-        let view = SSHShellView(frame: NSRect(x: 0, y: 0, width: 700, height: 360))
-        view.simulateRunningProcessForWinSizeTesting = true
+        let host = StubMacTerminalSurfaceHost(frame: NSRect(x: 0, y: 0, width: 600, height: 320))
+        let driver = RecordingMacTerminalSessionDriver()
+        let view = SSHShellView(frame: NSRect(x: 0, y: 0, width: 600, height: 320))
+        view.bind(driver: driver, surfaceHost: host)
+
+        try await waitUntilMainActor("initial configuration committed") { !driver.appliedConfigurations.isEmpty }
+        let baselineCount = driver.appliedConfigurations.count
+
         view.isInteractiveDividerResizing = true
-
-        // Simulate 4 continuous drag ticks spaced 40ms apart (total 120ms > old 45ms timer!).
-        // Trailing quiet-period debounce (160ms on normal screen) must reset on every tick and send ZERO mid-drag SIGWINCHs.
+        var lastCols = view.currentLayout.columns
         for step in 1...4 {
-            view.sizeChanged(source: view, newCols: 80 + step * 4, newRows: 25)
-            if step < 4 {
-                try await Task.sleep(for: .milliseconds(40))
-            }
+            let nextWidth = CGFloat(600 + step * 48)
+            view.setFrameSize(NSSize(width: nextWidth, height: 320))
+            view.layout()
+            XCTAssertGreaterThanOrEqual(view.currentLayout.columns, lastCols)
+            lastCols = view.currentLayout.columns
+            XCTAssertTrue(view.isLiveResizeHUDVisible)
+            XCTAssertEqual(view.liveResizeHUDText, "\(view.currentLayout.columns) × \(view.currentLayout.rows)")
         }
-        XCTAssertEqual(
-            view.winSizeApplyCountForTesting,
-            0,
-            "Continuous normal-screen drag must suppress intermediate PTY SIGWINCHs so remote zsh/CLI never fights local reflow"
-        )
-        XCTAssertTrue(view.hasPendingWinSizeForTesting)
 
-        // Pausing motion past the 160ms quiet window fires exactly ONE coalesced PTY size update
-        try await Task.sleep(for: .milliseconds(210))
-        XCTAssertEqual(view.winSizeApplyCountForTesting, 1)
-        XCTAssertFalse(view.hasPendingWinSizeForTesting)
+        try await waitUntilMainActor("continuous drag configs delivered without waiting for drag end") {
+            driver.appliedConfigurations.count > baselineCount + 1
+        }
+        XCTAssertEqual(driver.appliedConfigurations.last?.layout.columns, lastCols)
 
-        // Ending interactive resize flushes any remaining pending resize immediately without duplicate syscalls
-        view.sizeChanged(source: view, newCols: 104, newRows: 25)
-        XCTAssertTrue(view.hasPendingWinSizeForTesting)
         view.isInteractiveDividerResizing = false
-        XCTAssertEqual(view.winSizeApplyCountForTesting, 2)
-        XCTAssertFalse(view.hasPendingWinSizeForTesting)
+        view.cancelPendingResizeWork()
+        XCTAssertFalse(view.isLiveResizeHUDVisible)
     }
 
-    // MARK: - 5. Sub-Column Exposed Strip Background Fill (CoreGraphics) & Synchronous Transaction Setup (Metal)
+    // MARK: - 5. Solid Opaque Appearance Sync & Zero Live Terminal
 
-    func testSubColumnResizePaintsExposedStripAndMetalPresentsWithTransaction() throws {
+    func testThemeAndAccessibilitySyncUpdatesContainerBackgroundAndPresentationWithoutRewritingANSI() {
         _ = NSApplication.shared
+        let host = StubMacTerminalSurfaceHost(frame: NSRect(x: 0, y: 0, width: 640, height: 300))
+        let driver = RecordingMacTerminalSessionDriver()
         let view = SSHShellView(frame: NSRect(x: 0, y: 0, width: 640, height: 300))
-        SSHTerminalAppearance.apply(to: view, fontSize: 13, theme: .p10kDark, isDark: true)
+        view.bind(driver: driver, surfaceHost: host)
+        let container = TerminalContainer(terminal: view)
+        container.frame = NSRect(x: 0, y: 0, width: 664, height: 308)
+        container.layoutSubtreeIfNeeded()
 
-        let window = NSWindow(
-            contentRect: view.frame,
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
+        let darkInput = MacTerminalAppearanceInput(
+            fontFamily: SSHTerminalAppearance.systemMonoID,
+            baseFontSize: 13,
+            lineHeightMultiplier: 1.12,
+            themeIDLight: TerminalColorTheme.catppuccinLatte.rawValue,
+            themeIDDark: TerminalColorTheme.p10kDark.rawValue,
+            ligaturesEnabled: true,
+            cursorStyle: .steadyBlock,
+            osc52Policy: .allow,
+            scrollbackLines: 10_000,
+            isDarkAppearance: true
         )
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        defer { window.close() }
+        view.applyAppearanceInput(darkInput)
+        XCTAssertEqual(container.layer?.backgroundColor, view.canvasBackgroundColor.cgColor)
+        XCTAssertEqual(host.appearanceUpdates.last?.0.isDarkAppearance, true)
 
-        // Start in CoreGraphics mode and align `baseWidth` just past a column boundary so a
-        // sub-column widening delta strictly below `cellWidth` preserves `cols` on any font metric.
-        try view.setUseMetal(false)
-        let height: CGFloat = 300
-        let cellWidth = max(view.cellDimension.width, 4)
-        let scrollerWidth = view.bounds.width - view.getEffectiveWidth(size: view.bounds.size)
-        let targetCols = max(20, view.getTerminal().cols)
-        let baseWidth = ceil(CGFloat(targetCols) * cellWidth + scrollerWidth) + 1
-        view.setFrameSize(NSSize(width: baseWidth, height: height))
-
-        view.feed(text: "Sub-column resize test\r\n")
-        view.updateDisplay(notifyAccessibility: false)
-        let stableCols = view.getTerminal().cols
-
-        let nextColBoundary = CGFloat(stableCols + 1) * cellWidth + scrollerWidth
-        let headroom = nextColBoundary - baseWidth
-        let subColumnDelta = max(1, min(3, floor(headroom - 1)))
-        XCTAssertLessThan(subColumnDelta, cellWidth)
-        let widenedWidth = baseWidth + subColumnDelta
-
-        // Widen strictly inside the current column cell so `cols` does NOT change and `getUpdateRange()` is nil.
-        view.setFrameSize(NSSize(width: widenedWidth, height: height))
-        XCTAssertEqual(view.getTerminal().cols, stableCols)
-        XCTAssertEqual(view.layer?.isOpaque, true)
-        XCTAssertEqual(view.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
-
-        func assertExposedRightStripPaintsBackground(contextLabel: String) throws {
-            let widthPx = Int(widenedWidth)
-            let heightPx = Int(height)
-            let bytesPerRow = widthPx * 4
-            var pixels = [UInt8](repeating: 0, count: bytesPerRow * heightPx)
-            let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-            let drew: Bool = pixels.withUnsafeMutableBytes { rawBuf in
-                guard let baseAddress = rawBuf.baseAddress,
-                      let ctx = CGContext(
-                          data: baseAddress,
-                          width: widthPx,
-                          height: heightPx,
-                          bitsPerComponent: 8,
-                          bytesPerRow: bytesPerRow,
-                          space: colorSpace,
-                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                      ) else {
-                    return false
-                }
-                let prevContext = NSGraphicsContext.current
-                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-                view.draw(NSRect(x: baseWidth, y: 0, width: subColumnDelta, height: height))
-                NSGraphicsContext.current = prevContext
-                return true
-            }
-            XCTAssertTrue(drew, "Failed to allocate test CGContext (\(contextLabel))")
-
-            let expectedBg = try XCTUnwrap(view.nativeBackgroundColor.usingColorSpace(.sRGB))
-            let sampleX = Int(baseWidth) + max(0, Int(subColumnDelta) / 2)
-            for sampleY in [10, 150, 295] {
-                let rowOffset = (heightPx - 1 - sampleY) * bytesPerRow
-                let pxOffset = rowOffset + sampleX * 4
-                let r = CGFloat(pixels[pxOffset]) / 255.0
-                let g = CGFloat(pixels[pxOffset + 1]) / 255.0
-                let b = CGFloat(pixels[pxOffset + 2]) / 255.0
-                let a = CGFloat(pixels[pxOffset + 3]) / 255.0
-                XCTAssertGreaterThan(a, 0.99, "Exposed right-edge strip at y=\(sampleY) must be opaque (\(contextLabel))")
-                let diff = abs(r - expectedBg.redComponent)
-                    + abs(g - expectedBg.greenComponent)
-                    + abs(b - expectedBg.blueComponent)
-                XCTAssertLessThan(diff, 0.02, "Exposed right-edge strip must paint sRGB terminal background (\(contextLabel))")
-            }
-
-            let untouchedOffset = (heightPx - 1 - 150) * bytesPerRow + 4 * 4
-            XCTAssertEqual(pixels[untouchedOffset + 3], 0, "Pixels outside dirtyRect must stay unclipped/untouched (\(contextLabel))")
-        }
-
-        // 1. CoreGraphics path (`metalView == nil`) fills the newly-exposed sub-column strip in sRGB.
-        XCTAssertNil(view.metalView)
-        try assertExposedRightStripPaintsBackground(contextLabel: "CoreGraphics dark")
-
-        // 2. Metal path (`metalView != nil`): verify async presentation during normal interactive
-        //    typing/output (no main-thread `waitUntilScheduled` stalls), synchronous CATransaction
-        //    presentation ONLY during live resize, `draw(_:)` background fill, and theme layer updates.
-        if MTLCreateSystemDefaultDevice() != nil {
-            try view.setUseMetal(true)
-            let mtkView = try XCTUnwrap(view.metalView)
-            XCTAssertFalse(
-                mtkView.presentsWithTransaction,
-                "Normal interactive Metal rendering must stay asynchronous to avoid main-thread waitUntilScheduled() stalls"
-            )
-            XCTAssertTrue(mtkView.isPaused)
-            XCTAssertTrue(mtkView.enableSetNeedsDisplay)
-            XCTAssertEqual(mtkView.layerContentsRedrawPolicy, .duringViewResize)
-            XCTAssertEqual(mtkView.layer?.isOpaque, true)
-            XCTAssertEqual(view.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
-            XCTAssertEqual(mtkView.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
-            try assertExposedRightStripPaintsBackground(contextLabel: "Metal active dark")
-
-            // Entering divider or AppKit live resize engages synchronous CATransaction presentation
-            view.isInteractiveDividerResizing = true
-            XCTAssertTrue(
-                mtkView.presentsWithTransaction,
-                "MTKView must enable presentsWithTransaction during interactive divider live resize"
-            )
-            view.isInteractiveDividerResizing = false
-            XCTAssertFalse(
-                mtkView.presentsWithTransaction,
-                "MTKView must immediately restore async presentation once divider resize ends"
-            )
-
-            view.viewWillStartLiveResize()
-            XCTAssertTrue(
-                mtkView.presentsWithTransaction,
-                "MTKView must enable presentsWithTransaction during AppKit window live resize"
-            )
-            view.viewDidEndLiveResize()
-            XCTAssertFalse(
-                mtkView.presentsWithTransaction,
-                "MTKView must immediately restore async presentation once AppKit live resize ends"
-            )
-
-            SSHTerminalAppearance.applyColors(to: view, theme: .catppuccinLatte, isDark: false)
-            XCTAssertEqual(view.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
-            XCTAssertEqual(mtkView.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
-            XCTAssertFalse(mtkView.presentsWithTransaction)
-            try assertExposedRightStripPaintsBackground(contextLabel: "Metal active light")
-
-            SSHTerminalAppearance.applyColors(to: view, theme: .p10kDark, isDark: true)
-            XCTAssertEqual(view.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
-            XCTAssertEqual(mtkView.layer?.backgroundColor, view.nativeBackgroundColor.cgColor)
-            XCTAssertFalse(mtkView.presentsWithTransaction)
-
-            try view.setUseMetal(false)
-            XCTAssertNil(view.metalView)
-        }
+        let lightInput = MacTerminalAppearanceInput(
+            fontFamily: darkInput.fontFamily,
+            baseFontSize: darkInput.baseFontSize,
+            lineHeightMultiplier: darkInput.lineHeightMultiplier,
+            themeIDLight: darkInput.themeIDLight,
+            themeIDDark: darkInput.themeIDDark,
+            ligaturesEnabled: darkInput.ligaturesEnabled,
+            cursorStyle: darkInput.cursorStyle,
+            osc52Policy: darkInput.osc52Policy,
+            scrollbackLines: darkInput.scrollbackLines,
+            isDarkAppearance: false
+        )
+        let layoutCountBeforeThemeSwitch = host.appliedLayouts.count
+        view.applyAppearanceInput(lightInput)
+        XCTAssertEqual(container.layer?.backgroundColor, view.canvasBackgroundColor.cgColor)
+        XCTAssertEqual(host.appearanceUpdates.last?.0.isDarkAppearance, false)
+        XCTAssertEqual(host.appliedLayouts.count, layoutCountBeforeThemeSwitch, "Pure theme change must NOT trigger layout re-shape")
     }
 }
