@@ -135,3 +135,5 @@
 
 - **P2 · 既有竞态**（2026-12-21，B2c 观察）：`Packages/SwiftTerm/Sources/SwiftTerm/LocalProcess.swift:430` `childStopped` 写与 `handleReadablePTY` 读 `running` 的数据竞争（TSan，`TerminalSyncAndViewportTests.testLocalProcessFlushesTrailingOutputBeforeProcessTerminated` 触发）。本机进程已由 netd 托管（P2-01），`LocalProcess` 是否仍有生产调用需先确认：无则随旧路径删除，有则单独修。
 - **P2 · iOS**（2026-12-21，B2c 观察）：`Packages/SwiftTerm/Sources/SwiftTerm/iOS/MobileTerminalView+SelectionAndSearch.swift:465` 旧链接识别 `:\d{2,5}`，与 B2c 端口范围 `1…65535` 不一致；06C 接入新内核时统一（或随旧 iOS 视图删除）。
+
+- **P2 · 本地 PTY 投递在写缓冲满时可能截断（Codex 2026-12-22，B1 投递复审）**：`App/macOS/Workbench/LocalPTYMasterIO.swift:98–121` `enqueueWrite` 在 1 MiB 待写缓冲将满时会先追加部分字节、再返回 false，Diff 批注可能只送出半条（截断括号粘贴结束符），重试会重复。触发条件是本地进程停止读取输入、积压超过 1 MiB，属于既有行为。修法：写入前确认整帧能容纳，否则零字节拒绝（内核已接受的直写部分另行处理）。
