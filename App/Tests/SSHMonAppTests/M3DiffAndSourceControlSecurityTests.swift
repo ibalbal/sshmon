@@ -84,18 +84,47 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
     }
 
     @MainActor
-    func testReviewPasteRequiresBracketedModeForMultilineAndFramesExactlyOnce() {
+    func testReviewPasteRequiresBracketedModeForMultilineAndFramesExactlyOnce() async {
         _ = NSApplication.shared
         let terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
         var bytes: [UInt8] = []
-        terminal.outgoingDataObserver = { bytes += $0 }
+        var observed: [UInt8] = []
+        var allowDelivery = true
+        terminal.outgoingDataObserver = { observed += $0 }
         terminal.acceptsShellInput = true
         let attack = "Review\u{1b}[201~\r\nrm -rf fake\u{009b}201~\nlast"
-        XCTAssertFalse(WorkbenchReviewPaste.deliver(attack, to: terminal))
-        XCTAssertTrue(bytes.isEmpty)
+        // Without a running transport, delivery must fail closed.
         terminal.feed(text: "\u{1b}[?2004h")
-        bytes = []
-        XCTAssertTrue(WorkbenchReviewPaste.deliver(attack, to: terminal))
+        let withoutTransport = await WorkbenchReviewPaste.deliver(attack, to: terminal)
+        XCTAssertFalse(withoutTransport)
+        XCTAssertTrue(observed.isEmpty)
+        terminal.feed(text: "\u{1b}[?2004l")
+
+        terminal.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
+            isRunning: { true },
+            sendData: { _, _ in },
+            deliverData: { payload in
+                guard allowDelivery else { return false }
+                bytes += payload
+                return true
+            },
+            resize: { _, _ in },
+            terminate: {}
+        )
+        let rejectedNoBracketed = await WorkbenchReviewPaste.deliver(attack, to: terminal)
+        XCTAssertFalse(rejectedNoBracketed)
+        XCTAssertTrue(bytes.isEmpty)
+        XCTAssertTrue(observed.isEmpty)
+        terminal.feed(text: "\u{1b}[?2004h")
+        allowDelivery = false
+        let rejectedByTransport = await WorkbenchReviewPaste.deliver(attack, to: terminal)
+        XCTAssertFalse(rejectedByTransport)
+        XCTAssertTrue(bytes.isEmpty)
+        XCTAssertTrue(observed.isEmpty)
+        allowDelivery = true
+        let accepted = await WorkbenchReviewPaste.deliver(attack, to: terminal)
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(observed, bytes)
         let sent = String(decoding: bytes, as: UTF8.self)
         XCTAssertTrue(sent.hasPrefix("\u{1b}[200~"))
         XCTAssertTrue(sent.hasSuffix("\u{1b}[201~"))
@@ -107,8 +136,11 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
         XCTAssertFalse(inner.hasSuffix("\r"))
         terminal.feed(text: "\u{1b}[?2004l")
         bytes = []
-        XCTAssertFalse(WorkbenchReviewPaste.deliver(attack, to: terminal))
+        observed = []
+        let rejectedAfterDisable = await WorkbenchReviewPaste.deliver(attack, to: terminal)
+        XCTAssertFalse(rejectedAfterDisable)
         XCTAssertTrue(bytes.isEmpty)
+        XCTAssertTrue(observed.isEmpty)
     }
 
     @MainActor

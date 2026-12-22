@@ -147,6 +147,7 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         view.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
             isRunning: { true },
             sendData: { bytes, _ in sentBytes.append(bytes) },
+            deliverData: { bytes in sentBytes.append(bytes); return true },
             resize: { _, _ in },
             terminate: {}
         )
@@ -215,6 +216,7 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         view.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
             isRunning: { true },
             sendData: { _, _ in },
+            deliverData: { _ in true },
             resize: { cols, rows in sentResizes.append((cols, rows)) },
             terminate: {}
         )

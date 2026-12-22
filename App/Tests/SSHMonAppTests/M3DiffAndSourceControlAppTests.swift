@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SSHMonTestSupport
 import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore
@@ -137,6 +138,118 @@ final class M3DiffAndSourceControlAppTests: XCTestCase {
         XCTAssertEqual(reloaded.comments.count, 1)
         XCTAssertEqual(reloaded.comments.first?.status, .sentToAgent)
         XCTAssertEqual(reloaded.comments.first?.replies.count, 1)
+    }
+
+    @MainActor
+    func testDiffDeliveryWritesStrictlyToDesignatedTerminalSession() async throws {
+        let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 6, observedAt: Date())
+        let service = FakeConnectionService(defaultRoute: route)
+        let appearance = makeTestAppearanceStore()
+        let doc = UnifiedDiffParser.parse(Self.samplePatch)
+        func makeSession(host: String, username: String = "deploy") -> SSHTerminalSession {
+            SSHTerminalSession(
+                server: ServerDefinition(host: host, username: username, usesSSHConfig: false),
+                isDemo: false, useSavedCredentials: { false }, connectionService: service, appearanceStore: appearance
+            )
+        }
+        func makeReviewStore(workspaceID: String, body: String, for target: SSHTerminalSession) async -> DiffReviewStore {
+            let store = DiffReviewStore(diffLoader: { _ in DiffReviewLoadResult(document: doc, truncated: false) })
+            store.configure(repoPath: "/tmp/repo", workspaceID: workspaceID)
+            await store.reload()
+            store.beginComment(at: DiffCommentAnchor(filePath: "Sources/App.swift", side: .new, line: 2, anchorText: "let newVal = 3"))
+            let added = await store.submitComment(body: body)
+            XCTAssertTrue(added)
+            store.sendToTerminal = { [weak target] text in
+                guard let target, target.status == .connected, target.terminal.acceptsShellInput else { return false }
+                return await WorkbenchReviewPaste.deliver(text, to: target.terminal)
+            }
+            return store
+        }
+
+        let s1 = makeSession(host: "prod-01.invalid")
+        let s2 = makeSession(host: "mysql-01.invalid", username: "dba")
+        defer { s1.stop(); s2.stop() }
+        // Even with split broadcast active, Diff review delivery must write strictly to s1.
+        s1.terminal.broadcastInputHandler = { [weak s2] bytes in
+            s2?.terminal.sendBroadcastBytes(bytes, scope: .interactive)
+        }
+        s1.start()
+        let h1 = try await nextAirTTYTestEvent(service.openedPTYHandles, "s1 PTY open")
+        s2.start()
+        let h2 = try await nextAirTTYTestEvent(service.openedPTYHandles, "s2 PTY open")
+        try await waitForAirTTYTerminalState("s1 and s2 connected") { s1.status == .connected && s2.status == .connected }
+        s1.terminal.feed(text: "\u{1b}[?2004h")
+        s2.terminal.feed(text: "\u{1b}[?2004h")
+
+        let (writes1, receipt1) = AsyncStream<Data>.makeStream()
+        h1.setWriteAction { receipt1.yield($0) }
+        let reviewStore = await makeReviewStore(workspaceID: "ws-designated", body: "check designated delivery", for: s1)
+
+        let delivered = await reviewStore.sendOpenNotesToAgent()
+        XCTAssertTrue(delivered)
+        XCTAssertEqual(reviewStore.comments.first?.status, .sentToAgent)
+        let data1 = try await nextAirTTYTestEvent(writes1, "designated s1 diff write")
+        let text1 = String(decoding: data1, as: UTF8.self)
+        XCTAssertTrue(text1.hasPrefix("\u{1b}[200~"))
+        XCTAssertTrue(text1.hasSuffix("\u{1b}[201~"))
+        XCTAssertTrue(text1.contains("check designated delivery"))
+        XCTAssertTrue(h2.writtenData.isEmpty, "Diff delivery must not write to non-designated session s2")
+
+        // Writing immediately on didConnect must already pass admission and return true.
+        let immediate = makeSession(host: "imm.invalid")
+        defer { immediate.stop() }
+        immediate.terminal.feed(text: "\u{1b}[?2004h")
+        let (immWrites, immReceipt) = AsyncStream<Data>.makeStream()
+        var immediateTask: Task<Bool, Never>?
+        immediate.didConnect = { [weak immediate] in
+            guard let immediate, immediateTask == nil else { return }
+            immediateTask = Task { @MainActor in
+                await WorkbenchReviewPaste.deliver("immediate-on-connect", to: immediate.terminal)
+            }
+        }
+        immediate.start()
+        let hImm = try await nextAirTTYTestEvent(service.openedPTYHandles, "immediate PTY open")
+        hImm.setWriteAction { immReceipt.yield($0) }
+        let immData = try await nextAirTTYTestEvent(immWrites, "immediate diff write on didConnect")
+        let immediateDelivered = try await XCTUnwrap(immediateTask).value
+        XCTAssertTrue(immediateDelivered)
+        XCTAssertTrue(String(decoding: immData, as: UTF8.self).contains("immediate-on-connect"))
+
+        // Exclusive observer connects cleanly, rejects Diff writes while read-only (keeping comment open),
+        // surfaces write errors as false, and accepts once promoted to controller.
+        service.scriptPTYMetadata([.init(control: .init(role: .observer, writeMode: "exclusive"))])
+        let obs = makeSession(host: "obs.invalid", username: "viewer")
+        defer { obs.stop() }
+        obs.start()
+        let hObs = try await nextAirTTYTestEvent(service.openedPTYHandles, "observer PTY open")
+        try await waitForAirTTYTerminalState("observer connected") { obs.status == .connected }
+        obs.terminal.feed(text: "\u{1b}[?2004h")
+        let (obsWrites, obsReceipt) = AsyncStream<Data>.makeStream()
+        hObs.setWriteAction { obsReceipt.yield($0) }
+        let obsStore = await makeReviewStore(workspaceID: "ws-observer", body: "observer-note-must-stay-open", for: obs)
+        let obsDirect = await WorkbenchReviewPaste.deliver("must-not-write", to: obs.terminal)
+        XCTAssertFalse(obsDirect, "Read-only observer delivery must return false")
+        let obsSent = await obsStore.sendOpenNotesToAgent()
+        XCTAssertFalse(obsSent, "DiffReviewStore must report false when observer rejects delivery")
+        XCTAssertEqual(obsStore.comments.first?.status, .open, "Rejected observer comment must remain open")
+        XCTAssertTrue(hObs.writtenData.isEmpty)
+
+        let promoted = observeAirTTYTerminalOutput(obs.terminal, containing: "promoted-fence")
+        hObs.emitEvent(.controlChanged(.init(role: .controller, writeMode: "exclusive")))
+        hObs.emitOutput("promoted-fence")
+        try await nextAirTTYTestEvent(promoted, "controller promotion fence")
+        hObs.scriptWriteError(AirTTYConnError(code: .policyDenied, message: "write denied"))
+        let failedOnError = await obsStore.sendOpenNotesToAgent()
+        XCTAssertFalse(failedOnError, "Thrown write error must return false rather than swallowing")
+        XCTAssertEqual(obsStore.comments.first?.status, .open, "Comment must remain open when write throws")
+        let grantedSent = await obsStore.sendOpenNotesToAgent()
+        XCTAssertTrue(grantedSent, "Promoted controller delivery must return true")
+        XCTAssertEqual(obsStore.comments.first?.status, .sentToAgent)
+        let grantedData = try await nextAirTTYTestEvent(obsWrites, "post-promotion write")
+        let grantedText = String(decoding: grantedData, as: UTF8.self)
+        XCTAssertTrue(grantedText.contains("observer-note-must-stay-open"))
+        XCTAssertFalse(grantedText.contains("must-not-write"))
+        XCTAssertEqual(hObs.writtenData.count, 2)
     }
 
     // MARK: - 2. SourceControlStore: Commit Validation, Confirmation Guards, Checks Visibility & Links
@@ -346,47 +459,36 @@ private final class MockGitRunner: GitSourceControlRunning, @unchecked Sendable 
     func stage(paths: [String], in repo: URL) async throws {}
     func unstage(paths: [String], in repo: URL) async throws {}
     func commit(message: String, in repo: URL) async throws -> String {
-        commitCalls.withLock { $0.append(message) }
-        return "abc1234"
+        commitCalls.withLock { $0.append(message) }; return "abc1234"
     }
     func push(in repo: URL, remote: String, branch: String?, setUpstream: Bool, confirmed: Bool) async throws -> String {
         guard confirmed else { throw GitSourceControlError.confirmationRequired("needs confirmation") }
-        pushConfirmedCalls.withLock { $0 += 1 }
-        return "ok"
+        pushConfirmedCalls.withLock { $0 += 1 }; return "ok"
     }
 }
 
 private final class MockGitHubRunner: GitHubCLIRunning, @unchecked Sendable {
-    let pr: PRSummary
-    let checks: [PRCheckItem]
-    let checksCalls = LockedBox<Int>(0)
-    let createPRCalls = LockedBox<Int>(0)
-
+    let pr: PRSummary; let checks: [PRCheckItem]
+    let checksCalls = LockedBox<Int>(0); let createPRCalls = LockedBox<Int>(0)
     init(pr: PRSummary, checks: [PRCheckItem]) { self.pr = pr; self.checks = checks }
     func prStatus(in repo: URL) async throws -> PRSummary { pr }
     func prChecks(in repo: URL, prNumber: Int?) async throws -> [PRCheckItem] {
-        checksCalls.withLock { $0 += 1 }
-        return checks
+        checksCalls.withLock { $0 += 1 }; return checks
     }
     func createPR(in repo: URL, title: String, body: String, base: String?, draft: Bool, confirmed: Bool) async throws -> String {
         guard confirmed else { throw GitHubCLIError.confirmationRequired("needs confirmation") }
-        createPRCalls.withLock { $0 += 1 }
-        return pr.url
+        createPRCalls.withLock { $0 += 1 }; return pr.url
     }
 }
 
 private final class MockSnippetTransport: SnippetSyncTransport, @unchecked Sendable {
-    let fetchResponse: SnippetSyncResponse
-    let pushResponse: SnippetSyncResponse
+    let fetchResponse: SnippetSyncResponse; let pushResponse: SnippetSyncResponse
     let pushedRequests = LockedBox<[SnippetSyncRequest]>([])
-
     init(fetchResponse: SnippetSyncResponse, pushResponse: SnippetSyncResponse) {
-        self.fetchResponse = fetchResponse
-        self.pushResponse = pushResponse
+        self.fetchResponse = fetchResponse; self.pushResponse = pushResponse
     }
     func fetchSnippets(sinceUnixMs: Int64?) async throws -> SnippetSyncResponse { fetchResponse }
     func pushSnippets(_ request: SnippetSyncRequest) async throws -> SnippetSyncResponse {
-        pushedRequests.withLock { $0.append(request) }
-        return pushResponse
+        pushedRequests.withLock { $0.append(request) }; return pushResponse
     }
 }

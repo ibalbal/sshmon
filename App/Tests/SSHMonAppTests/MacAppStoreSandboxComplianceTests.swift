@@ -30,6 +30,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         view.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
             isRunning: { running },
             sendData: { bytes, _ in sentChunks.append(bytes) },
+            deliverData: { bytes in sentChunks.append(bytes); return running },
             resize: { cols, rows in resizeEvents.append((cols: cols, rows: rows)) },
             terminate: { running = false; terminateCount += 1 }
         )

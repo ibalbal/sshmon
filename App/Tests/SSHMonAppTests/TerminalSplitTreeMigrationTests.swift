@@ -595,6 +595,10 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
                 sendData: { bytes, _ in
                     delivered[pane.id, default: []].append(Data(bytes))
                 },
+                deliverData: { bytes in
+                    delivered[pane.id, default: []].append(Data(bytes))
+                    return true
+                },
                 resize: { _, _ in },
                 terminate: {}
             )
