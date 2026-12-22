@@ -14,3 +14,8 @@
    - 删除 `encode` 里自己写的各协议分支。原有的「逐字节一致」测试保留，作为抽取后的回归测试。
 3. SwiftTerm 与 SSHMonKit 全量测试，加上 `scripts/check-unwired-hooks.sh`，全部通过。
 4. 在报告末尾追加「返工 1」一节：改了哪些文件，删了哪些重复代码。然后停止。
+
+### 追加（Codex P1，Claude 已核实，2026-12-22）：后台标签关闭未确认后无法再附着
+- 现象：后台标签还没附着时执行 `forget(terminating: true)`，`TerminalSessionLifecycle.swift:150–152、248–262、282–285` 会直接清空延迟启动许可并结束 Core，返回 `.terminationUnconfirmed`。按 §13.8.2，平台此时要保留标签；但之后切到该标签，`TerminalSessionRestoration.swift:209–212` 永久返回 `.revoked`，用户再也接不回仍在运行的进程。
+- 要求：只有终结结果已经确认（`.forgotten`），才清除 deferred 状态和启动许可；`.terminationUnconfirmed` / `.denied` 时保留原许可和 deferred 状态，Core 不进入结束态。
+- 补测试：后台标签关闭未确认 → 切到前台 → 用原许可成功附着一次；第二次调用 `attachIfDeferred` 返回 `.alreadyStarted`。
