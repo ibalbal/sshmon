@@ -23,8 +23,8 @@ struct MobileTerminalTextSnapshot: Equatable, Sendable {
     let scrollbackText: String
 }
 
-/// Pending checkpoint removal failure surfaced when `TerminalSessionCore.forget(terminating:)`
-/// returns `.removalFailed(hostExitConfirmed:)` (§13.8.2). Retrying invokes `forget(terminating: false)`
+/// Pending checkpoint removal failure surfaced when `TerminalSessionCore.forget(_:)`
+/// returns `.removalFailed(hostExitConfirmed:)` (§13.8.2). Retrying invokes `forget(.historyOnly)`
 /// without re-sending a host termination request.
 struct MobileTerminalRemovalRetryState: Equatable, Sendable {
     let hostExitConfirmed: Bool
@@ -175,8 +175,13 @@ protocol MobileTerminalSessionDriving: AnyObject, Identifiable where ID == UUID 
     /// Locked write target for explicit business deliveries (Diff review / AIOps); `nil` when unwritable (§13.6.2).
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.writeTarget`.
     var writeTarget: TerminalWriteTarget? { get }
-    /// Non-nil when the previous `forget(terminating:)` returned `.removalFailed(hostExitConfirmed:)` (§13.8.2).
-    /// - Unique implementer: `06C-B`. Core API: settled from `TerminalSessionCore.forget(terminating:)`.
+    /// Immutable identity of the active live attachment and shell generation, available to both controllers
+    /// and observers and captured when destructive confirmations open so `close(expecting:)` and
+    /// `forget(.terminating(expecting:))` never target a replaced shell (P2-0506-confirm-target).
+    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.currentAttachmentIdentity`.
+    var currentAttachmentIdentity: TerminalAttachmentIdentity? { get }
+    /// Non-nil when the previous `forget(_:)` returned `.removalFailed(hostExitConfirmed:)` (§13.8.2).
+    /// - Unique implementer: `06C-B`. Core API: settled from `TerminalSessionCore.forget(_:)`.
     var pendingRemovalRetry: MobileTerminalRemovalRetryState? { get }
 
     // MARK: Host Focus, B -> C Presentation Events & Single-Owner Search Summary
@@ -251,13 +256,17 @@ protocol MobileTerminalSessionDriving: AnyObject, Identifiable where ID == UUID 
     /// Detaches locally after committing a final checkpoint while keeping the managed host process running.
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.detach()`.
     func detach() async
-    /// Sends a host termination request and awaits host verdict without deleting checkpoints.
-    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.close()`.
-    func close() async
-    /// Forgets the session checkpoint; when `terminating == true`, requires `.confirmedHostExit` before removing (§13.8.2).
-    /// When `pendingRemovalRetry != nil`, retries checkpoint deletion without re-terminating the process.
-    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.forget(terminating:)`.
-    @discardableResult func forget(terminating: Bool) async -> TerminalForgetOutcome
+    /// Sends a host termination request for a previously captured attachment identity and awaits the host verdict
+    /// without deleting checkpoints. Returns `.targetChanged` without sending a close frame if the live attachment
+    /// or shell generation changed since confirmation opened (P2-0506-confirm-target).
+    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.close(expecting:)`.
+    @discardableResult func close(expecting expected: TerminalAttachmentIdentity) async -> TerminalCloseOutcome
+    /// Forgets the session checkpoint in `.historyOnly` mode or terminates the previously captured attachment via
+    /// `.terminating(expecting:)`, requiring `.confirmedHostExit` before removing and returning `.targetChanged` if
+    /// the attachment or shell generation changed (§13.8.2, P2-0506-confirm-target).
+    /// When `pendingRemovalRetry != nil`, retrying `.historyOnly` deletes the checkpoint without re-terminating.
+    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.forget(_:)`.
+    @discardableResult func forget(_ mode: TerminalForgetMode) async -> TerminalForgetOutcome
     /// Explicitly requests write control (`claim_control`) from an observer attachment (§13.1).
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.requestControl()`.
     @discardableResult func requestControl() async -> TerminalControlRequestResult
@@ -417,14 +426,14 @@ protocol MobileTerminalRecoveryControlling: AnyObject {
     /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.detach()`.
     @discardableResult func detachSession(id: UUID) async -> Bool
     /// Closes/forgets an open session via Core and removes the tab strictly when `.forgotten` is returned (§13.8.2, Ruling D).
-    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.forget(terminating:)`.
+    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.forget(_:)`.
     @discardableResult func forgetSession(id: UUID, terminating: Bool) async -> TerminalForgetOutcome
     /// Deletes an unopened 「上次画面」 checkpoint via an unstarted `.historyOnly` Core (I-1 #4; zero Store bypass).
-    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore(restoring: read, restorationMode: .historyOnly)` + `TerminalSessionCore.forget(terminating: false)`.
+    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore(restoring: read, restorationMode: .historyOnly)` + `TerminalSessionCore.forget(.historyOnly)`.
     @discardableResult func forgetUnopenedHistoryEntry(_ entry: MobileTerminalHistoryEntry) async -> TerminalForgetOutcome
     /// Deletes ONLY local checkpoint history for an unopened managed 「正在进行」 entry (`openSessionID == nil && checkpointSessionID != nil`),
     /// keeping the managed process running via an unstarted `.historyOnly` Core (pre-card I-1 #4; never calls `PTYSessionService.terminate`).
-    /// - Unique implementer: `06C-D`. Core API: `TerminalCheckpointStore.all(for:)` + `TerminalSessionCore(restoring: read, restorationMode: .historyOnly)` + `TerminalSessionCore.forget(terminating: false)`.
+    /// - Unique implementer: `06C-D`. Core API: `TerminalCheckpointStore.all(for:)` + `TerminalSessionCore(restoring: read, restorationMode: .historyOnly)` + `TerminalSessionCore.forget(.historyOnly)`.
     @discardableResult func forgetHistoryOnlyForUnopenedActiveEntry(_ entry: MobileTerminalActiveEntry) async -> TerminalForgetOutcome
     /// Terminates a non-open remote managed PTY (or owner-managed share-guest session) via `PTYSessionService`.
     /// - Unique implementer: `06C-D`. Core API: `PTYSessionService.terminate(ptySessionID:peerNodeID:)`.
