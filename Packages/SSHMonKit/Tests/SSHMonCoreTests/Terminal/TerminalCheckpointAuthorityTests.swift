@@ -204,10 +204,14 @@ final class TerminalCheckpointAuthorityTests: XCTestCase {
     func testA22DeniedAndUnknownPreserveEligibility() throws {
         let a = try bind()
         let current = try XCTUnwrap(authority.issueSave(a))
-        for outcome in [TerminalCloseOutcome.denied(reason: "owner"), .attachmentEndedWithoutConfirmedExit(error: nil)] {
+        let cases: [(TerminalCloseOutcome, TerminalForgetOutcome)] = [
+            (.denied(reason: "owner"), .denied(reason: "owner")),
+            (.attachmentEndedWithoutConfirmedExit(error: nil), .terminationUnconfirmed(error: nil)),
+            (.targetChanged, .targetChanged)
+        ]
+        for (outcome, expected) in cases {
             guard case .finished(let result) = authority.forget(a, outcome: outcome) else { return XCTFail() }
-            XCTAssertEqual(result, outcome == .denied(reason: "owner") ? .denied(reason: "owner") :
-                            .terminationUnconfirmed(error: nil))
+            XCTAssertEqual(result, expected)
             XCTAssertTrue(authority.isCurrent(current))
             XCTAssertNotNil(authority.issueSave(a))
         }

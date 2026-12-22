@@ -1,9 +1,10 @@
 import Foundation
 
 public struct TerminalWriteTarget: Sendable, Equatable {
-    public let sessionID: UUID
-    public let attachmentID: String
-    public let generation: UInt64
+    public let identity: TerminalAttachmentIdentity
+    public var sessionID: UUID { identity.sessionID }
+    public var attachmentID: String { identity.attachmentID }
+    public var generation: UInt64 { identity.generation }
 
     // Keep an issued target bound even across same-name, same-generation reattachments.
     fileprivate let admission: WriteAdmission
@@ -38,9 +39,14 @@ extension TerminalSessionCore {
     public var writeTarget: TerminalWriteTarget? {
         guard canRead, !isDetaching, !isEnded,
               let admission = driver.inputGate.currentAdmissionSnapshot().capture(.delivery, from: publishedInputStamp),
-              let attachmentID = admission.sessionID, let generation = admission.generation else { return nil }
-        return TerminalWriteTarget(sessionID: id, attachmentID: attachmentID,
-                                   generation: generation, admission: admission)
+              let stamp = admission.attachmentStamp else { return nil }
+        let identity = TerminalAttachmentIdentity(
+            sessionID: id,
+            attachmentID: stamp.sessionID,
+            generation: stamp.generation,
+            stamp: stamp
+        )
+        return TerminalWriteTarget(identity: identity, admission: admission)
     }
 
     public func deliver(
@@ -53,12 +59,18 @@ extension TerminalSessionCore {
 
         let input: TerminalSessionPendingInput
         var requireBracketed = false
+        let follow: TerminalInputFollow?
         switch request {
-        case .text(let text): input = .write(Data(text.utf8), .typing)
-        case .bytes(let data): input = .write(data, .typing)
+        case .text(let text):
+            input = .write(Data(text.utf8), .typing)
+            follow = nil
+        case .bytes(let data):
+            input = .write(data, .typing)
+            follow = nil
         case .paste(let text, let required):
             input = .paste(text)
             requireBracketed = required
+            follow = inputFollow()
         }
         let id = UUID()
         let writes = driver.writer.writes
@@ -66,7 +78,7 @@ extension TerminalSessionCore {
             await withCheckedContinuation { continuation in
                 let delivery = TerminalDelivery(id: id, admission: target.admission, requireBracketed: requireBracketed,
                                                 completion: continuation)
-                driver.enqueueInput(input, source: .delivery(delivery))
+                driver.enqueueInput(input, source: .delivery(delivery), follow: follow)
             }
         } onCancel: {
             writes.cancel(id)

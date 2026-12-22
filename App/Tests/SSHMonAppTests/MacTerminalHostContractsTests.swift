@@ -141,6 +141,8 @@ final class MacTerminalHostContractsTests: XCTestCase {
         XCTAssertEqual(realDriver.renderSource.sourceID, core.renderSource.sourceID)
         XCTAssertFalse(realDriver.isRequestingControl)
         let target = try XCTUnwrap(realDriver.writeTarget)
+        let attachmentIdentity = try XCTUnwrap(realDriver.currentAttachmentIdentity)
+        XCTAssertEqual(attachmentIdentity, target.identity)
         XCTAssertNil(realDriver.lastCloseOutcome)
 
         let configOutcome = await realDriver.applyConfiguration(engineConfig)
@@ -152,11 +154,13 @@ final class MacTerminalHostContractsTests: XCTestCase {
         // Also verify `MacTerminalSessionDriver` can be substituted by a lightweight test double.
         let driver = StubMacTerminalSessionDriver()
         driver.stubWriteTarget = target
+        driver.stubAttachmentIdentity = attachmentIdentity
         XCTAssertEqual(driver.id, driver.stubSessionID)
         XCTAssertEqual(driver.state, TerminalSessionState())
         XCTAssertNotEqual(driver.renderSource.sourceID, 0)
         XCTAssertFalse(driver.isRequestingControl)
         XCTAssertEqual(driver.writeTarget, target)
+        XCTAssertEqual(driver.currentAttachmentIdentity, attachmentIdentity)
         XCTAssertNil(driver.lastCloseOutcome)
 
         driver.send(.text("abc"))
@@ -209,9 +213,12 @@ final class MacTerminalHostContractsTests: XCTestCase {
         driver.clearRestoreGap()
         driver.clearShellReplacedNotice()
         await driver.detach()
-        await driver.close()
-        let forgetResult = await driver.forget(terminating: false)
-        XCTAssertEqual(forgetResult, .forgotten)
+        let closeOutcome = await driver.close(expecting: attachmentIdentity)
+        XCTAssertEqual(closeOutcome, .confirmedHostExit(exitCode: 0))
+        let forgetHistoryResult = await driver.forget(.historyOnly)
+        XCTAssertEqual(forgetHistoryResult, .forgotten)
+        let forgetTerminatingResult = await driver.forget(.terminating(expecting: attachmentIdentity))
+        XCTAssertEqual(forgetTerminatingResult, .forgotten)
 
         XCTAssertEqual(
             driver.recordedActions,
@@ -221,7 +228,7 @@ final class MacTerminalHostContractsTests: XCTestCase {
                 "selectAnchored", "select",
                 "reconnectNow", "saveCheckpoint",
                 "clearInputNotice", "clearRestoreGap", "clearShellReplacedNotice",
-                "detach", "close"
+                "detach", "close", "forget:historyOnly", "forget:terminating"
             ]
         )
     }
@@ -404,6 +411,7 @@ private final class StubMacTerminalSessionDriver: MacTerminalSessionDriver {
     let stubSessionID = UUID()
     private let guardState = TerminalStateGuard(options: .default)
     var stubWriteTarget: TerminalWriteTarget?
+    var stubAttachmentIdentity: TerminalAttachmentIdentity?
     var recordedActions: [String] = []
 
     var id: UUID { stubSessionID }
@@ -411,6 +419,7 @@ private final class StubMacTerminalSessionDriver: MacTerminalSessionDriver {
     var renderSource: TerminalRenderSource { TerminalRenderSource(state: guardState) }
     var isRequestingControl: Bool { false }
     var writeTarget: TerminalWriteTarget? { stubWriteTarget }
+    var currentAttachmentIdentity: TerminalAttachmentIdentity? { stubAttachmentIdentity }
     var lastCloseOutcome: TerminalCloseOutcome? { nil }
 
     func send(_ input: TerminalInput) { _ = input; recordedActions.append("send") }
@@ -446,8 +455,18 @@ private final class StubMacTerminalSessionDriver: MacTerminalSessionDriver {
     func reconnectNow() { recordedActions.append("reconnectNow") }
     func attachIfDeferred() async -> AirTTYTerminalStartResult { .started }
     func detach() async { recordedActions.append("detach") }
-    func close() async { recordedActions.append("close") }
-    func forget(terminating: Bool) async -> TerminalForgetOutcome { _ = terminating; return .forgotten }
+    @discardableResult
+    func close(expecting expected: TerminalAttachmentIdentity) async -> TerminalCloseOutcome {
+        _ = expected; recordedActions.append("close"); return .confirmedHostExit(exitCode: 0)
+    }
+    @discardableResult
+    func forget(_ mode: TerminalForgetMode) async -> TerminalForgetOutcome {
+        switch mode {
+        case .historyOnly: recordedActions.append("forget:historyOnly")
+        case .terminating: recordedActions.append("forget:terminating")
+        }
+        return .forgotten
+    }
     func saveCheckpoint() async { recordedActions.append("saveCheckpoint") }
     func clearInputNotice() { recordedActions.append("clearInputNotice") }
     func clearRestoreGap() { recordedActions.append("clearRestoreGap") }

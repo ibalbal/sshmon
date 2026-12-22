@@ -287,7 +287,14 @@ protocol MacTerminalSessionDriver: AnyObject {
     /// - Core API: `TerminalSessionCore.writeTarget`.
     var writeTarget: TerminalWriteTarget? { get }
 
-    /// Most recent host close-request verdict settled by `close()` / `forget(terminating: true)`.
+    /// Immutable identity of the active live attachment and shell generation, available to both
+    /// controllers and observers and captured when destructive confirmations open so `close(expecting:)`
+    /// and `forget(.terminating(expecting:))` never target a replaced shell (P2-0506-confirm-target).
+    /// - Unique Implementer: `TerminalSessionCore` (adopted directly in `05C-D`).
+    /// - Core API: `TerminalSessionCore.currentAttachmentIdentity`.
+    var currentAttachmentIdentity: TerminalAttachmentIdentity? { get }
+
+    /// Most recent host close-request verdict settled by `close(expecting:)` / `forget(.terminating(expecting:))`.
     /// - Unique Implementer: `TerminalSessionCore` (adopted directly in `05C-D`).
     /// - Core API: `TerminalSessionCore.lastCloseOutcome`.
     var lastCloseOutcome: TerminalCloseOutcome? { get }
@@ -415,18 +422,23 @@ protocol MacTerminalSessionDriver: AnyObject {
     /// - Core API: `TerminalSessionCore.detach()`.
     func detach() async
 
-    /// Requests host process termination without deleting checkpoints (used for non-archived sessions
-    /// such as Demo/unverified sessions or explicit process termination before forget).
+    /// Requests host process termination for a previously captured attachment identity without deleting
+    /// checkpoints (used for non-archived sessions such as Demo/unverified sessions or explicit process
+    /// termination before forget). Returns `.targetChanged` without sending a close frame if the live
+    /// attachment or shell generation changed since confirmation opened (P2-0506-confirm-target).
     /// - Unique Implementer: `TerminalSessionCore` (adopted directly in `05C-D`).
-    /// - Core API: `TerminalSessionCore.close()`.
-    func close() async
-
-    /// Forgets the session checkpoint; when `terminating == true` (`⌘W` on active session after confirmation),
-    /// waits for confirmed host exit before deleting checkpoint or closing the tab (P2-00 §13.8.2).
-    /// - Unique Implementer: `TerminalSessionCore` (adopted directly in `05C-D`).
-    /// - Core API: `TerminalSessionCore.forget(terminating:)`.
+    /// - Core API: `TerminalSessionCore.close(expecting:)`.
     @discardableResult
-    func forget(terminating: Bool) async -> TerminalForgetOutcome
+    func close(expecting expected: TerminalAttachmentIdentity) async -> TerminalCloseOutcome
+
+    /// Forgets the session checkpoint in `.historyOnly` mode or terminates the previously captured
+    /// attachment via `.terminating(expecting:)` (`⌘W` on active session after confirmation), waiting
+    /// for confirmed host exit before deleting the checkpoint or returning `.targetChanged` if the
+    /// attachment or shell generation changed (P2-00 §13.8.2, P2-0506-confirm-target).
+    /// - Unique Implementer: `TerminalSessionCore` (adopted directly in `05C-D`).
+    /// - Core API: `TerminalSessionCore.forget(_:)`.
+    @discardableResult
+    func forget(_ mode: TerminalForgetMode) async -> TerminalForgetOutcome
 
     /// Performs a best-effort checkpoint save (e.g. window close or app deactivation).
     /// - Unique Implementer: `TerminalSessionCore` (adopted directly in `05C-D`).

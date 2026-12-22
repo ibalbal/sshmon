@@ -58,8 +58,8 @@ public final class TerminalSessionCore: Identifiable {
     let checkpoints: TerminalCheckpointStore
     let checkpointing: TerminalCheckpointContext?
     nonisolated let scope: TerminalSessionScope
-    @ObservationIgnored var pendingForget: (Bool, Task<TerminalForgetOutcome, Never>)?
-    var failedRemoval: AirTTYCheckpointRemovalPermit?
+    @ObservationIgnored var pendingForget: (mode: TerminalForgetMode, task: Task<TerminalForgetOutcome, Never>)?
+    var failedRemoval: FailedCheckpointRemoval?
     var pendingRestoringCheckpoint: TerminalCheckpoint?
     let hasInitialRestoreCheckpoint: Bool
     let restorationMode: TerminalRestorationMode

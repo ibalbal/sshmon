@@ -237,7 +237,7 @@ final class TerminalCheckpointReworkGroupCTests: XCTestCase {
 
         let saveTask2 = Task { await core2.saveCheckpoint() }
         await committed2.wait()
-        let forgetOutcome = await core2.forget(terminating: false)
+        let forgetOutcome = await core2.forget(.historyOnly)
         XCTAssertEqual(forgetOutcome, .forgotten)
         release2.signal()
         await saveTask2.value

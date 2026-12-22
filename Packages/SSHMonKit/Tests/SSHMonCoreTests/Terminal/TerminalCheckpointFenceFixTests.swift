@@ -26,7 +26,7 @@ final class TerminalCheckpointFenceFixTests: XCTestCase {
             hostingResolver: TestHostingResolver(.localDaemon),
             opening: .restore(.init(ptySessionID: "pty", resumeOffset: 0)), initialSize: size)
         XCTAssertNil(core.checkpointAccess)
-        let result = await core.forget(terminating: false)
+        let result = await core.forget(.historyOnly)
         XCTAssertEqual(result, .removalFailed(hostExitConfirmed: false))
         let current = await store.load(sessionID: cp.sessionID)
         XCTAssertEqual(current, cp)
@@ -141,7 +141,7 @@ final class TerminalCheckpointFenceFixTests: XCTestCase {
         await core.saveCheckpoint()
         let before = await store.load(sessionID: cp.sessionID)
         XCTAssertEqual(before, cp)
-        let result = await core.forget(terminating: false)
+        let result = await core.forget(.historyOnly)
         XCTAssertEqual(result, .forgotten)
         let after = await store.load(sessionID: cp.sessionID)
         XCTAssertNil(after)

@@ -1,12 +1,22 @@
 import Foundation
 
-/// Explicit session teardown (`detach`, `close`, `forget(terminating:)`) and settlement logic
+/// Explicit session teardown (`detach`, `close(expecting:)`, `forget(_:)`) and settlement logic
 /// for `TerminalSessionCore` (P2-00 §3, §6.2, §13.8.2, Card §7, User Ruling D).
+struct FailedCheckpointRemoval: Sendable {
+    let permit: AirTTYCheckpointRemovalPermit
+    let target: TerminalAttachmentIdentity?
+}
+
 extension TerminalSessionCore {
     @MainActor
     final class CloseSettlementBox {
+        let target: AttachmentIdentityStamp?
         private var outcome: TerminalCloseOutcome?
         private var waiters: [CheckedContinuation<TerminalCloseOutcome, Never>] = []
+
+        init(target: AttachmentIdentityStamp? = nil) {
+            self.target = target
+        }
 
         func settle(_ value: TerminalCloseOutcome) {
             guard outcome == nil else { return }
@@ -101,8 +111,10 @@ extension TerminalSessionCore {
         }
     }
 
-    public func close() async {
-        _ = await closeInternal()
+    @discardableResult
+    public func close(expecting expected: TerminalAttachmentIdentity) async -> TerminalCloseOutcome {
+        guard matchesCurrentAttachment(expected) else { return .targetChanged }
+        return await closeInternal(target: expected.stamp)
     }
 
     private var hasConfirmedHostExit: Bool {
@@ -149,6 +161,33 @@ extension TerminalSessionCore {
         return id
     }
 
+    /// Current live attachment and shell identity, available to both controllers and observers.
+    public var currentAttachmentIdentity: TerminalAttachmentIdentity? {
+        guard canRead, !isDetaching, !isEnded,
+              let stamp = driver.inputGate.currentAdmissionSnapshot().captureAttachmentIdentity(from: publishedInputStamp) else {
+            return nil
+        }
+        return TerminalAttachmentIdentity(
+            sessionID: id,
+            attachmentID: stamp.sessionID,
+            generation: stamp.generation,
+            stamp: stamp
+        )
+    }
+
+    func matchesCurrentAttachment(_ expected: TerminalAttachmentIdentity) -> Bool {
+        guard expected.sessionID == id, canRead, !isEnded else { return false }
+        let snapshot = driver.inputGate.currentAdmissionSnapshot()
+        if let activeCloseBox {
+            guard activeCloseBox.target == expected.stamp else { return false }
+            return isDetaching
+                ? snapshot.currentAttachmentStamp == expected.stamp
+                : snapshot.matchesAttachmentIdentity(expected.stamp)
+        }
+        guard !isDetaching else { return false }
+        return snapshot.matchesAttachmentIdentity(expected.stamp)
+    }
+
     private enum ForgetPreparation {
         case remove(AirTTYCheckpointRemovalPermit)
         case noCheckpoint
@@ -172,14 +211,18 @@ extension TerminalSessionCore {
                 return .remove(permit)
             }
             // No checkpoint binding exists for this controller: treat as no checkpoint to remove
-            // only when this Core never had checkpoint access (e.g., unlogged-in direct session or
-            // guest/unverified policy) or already attached without binding and owns no disk slot.
-            // Unattached checkpoint-authorized Cores (e.g. stale pre-start Core) remain rejected.
+            // when this Core never had checkpoint access (e.g., unlogged-in direct session or
+            // guest/unverified policy), or when authority holds no committed slot for this session
+            // (including logged-in new sessions whose connection failed before first attach).
+            // Cores whose session ID already has a committed slot (e.g. stale pre-start Core)
+            // remain rejected.
             let hasNoCheckpointToRemove: Bool
             if entry.access == nil {
                 hasNoCheckpointToRemove = true
-            } else if entry.attached && !hasInitialRestoreCheckpoint && version == nil {
-                hasNoCheckpointToRemove = authority.lock.withLock { authority.slots[self.id]?.file == nil }
+            } else if !hasInitialRestoreCheckpoint && version == nil, let access = entry.access {
+                hasNoCheckpointToRemove = authority.lock.withLock {
+                    authority.liveLocked(access.login) && authority.slots[self.id]?.file == nil
+                }
             } else {
                 hasNoCheckpointToRemove = false
             }
@@ -190,10 +233,13 @@ extension TerminalSessionCore {
         }
     }
 
-    private func settleForget(_ preparation: ForgetPreparation) async -> Bool {
+    private func settleForget(
+        _ preparation: ForgetPreparation,
+        target: TerminalAttachmentIdentity? = nil
+    ) async -> Bool {
         switch preparation {
         case .remove(let permit):
-            return await finishForget(permit)
+            return await finishForget(permit, target: target)
         case .noCheckpoint:
             return true
         case .rejected:
@@ -201,39 +247,64 @@ extension TerminalSessionCore {
         }
     }
 
-    private func finishForget(_ permit: AirTTYCheckpointRemovalPermit?) async -> Bool {
+    private func finishForget(
+        _ permit: AirTTYCheckpointRemovalPermit?,
+        target: TerminalAttachmentIdentity? = nil
+    ) async -> Bool {
         guard let permit else { return false }
         do {
             try await checkpoints.remove(sessionID: id, using: permit)
             failedRemoval = nil
             return true
         } catch {
-            failedRemoval = permit
+            failedRemoval = FailedCheckpointRemoval(permit: permit, target: target)
             return false
         }
     }
 
     @discardableResult
-    public func forget(terminating: Bool) async -> TerminalForgetOutcome {
-        if let (mode, task) = pendingForget, terminating == mode { return await task.value }
-        let preparation: ForgetPreparation = (terminating || failedRemoval != nil) ? .rejected : beginForget(nil)
-        if !terminating { isForgotten = true }
-        let task = Task { await performForget(terminating: terminating, preparation: preparation) }
-        pendingForget = (terminating, task)
-        defer { pendingForget = nil }
+    public func forget(_ mode: TerminalForgetMode) async -> TerminalForgetOutcome {
+        if let active = pendingForget, active.mode == mode { return await active.task.value }
+        if case .terminating(let expected) = mode {
+            if let failedRemoval {
+                guard failedRemoval.target == expected else { return .targetChanged }
+            } else {
+                guard matchesCurrentAttachment(expected) else { return .targetChanged }
+            }
+        }
+        let preparation: ForgetPreparation
+        switch mode {
+        case .historyOnly:
+            preparation = (failedRemoval != nil) ? .rejected : beginForget(nil)
+            isForgotten = true
+        case .terminating:
+            preparation = .rejected
+        }
+        let task = Task { await performForget(mode, preparation: preparation) }
+        pendingForget = (mode, task)
+        defer { if pendingForget?.task == task { pendingForget = nil } }
         return await task.value
     }
 
-    private func performForget(terminating: Bool, preparation: ForgetPreparation) async -> TerminalForgetOutcome {
+    private func performForget(
+        _ mode: TerminalForgetMode,
+        preparation: ForgetPreparation
+    ) async -> TerminalForgetOutcome {
         if let failedRemoval {
-            if failedRemoval.request.unreadable != nil {
-                do { try await checkpoints.rescanForRemoval() }
-                catch { return failedRemoval.request.failure }
+            if case .terminating(let expected) = mode, failedRemoval.target != expected {
+                return .targetChanged
             }
-            let retry = checkpoints.authority.retry(failedRemoval)
-            return await finishForget(retry) ? .forgotten : failedRemoval.request.failure
+            if failedRemoval.permit.request.unreadable != nil {
+                do { try await checkpoints.rescanForRemoval() }
+                catch { return failedRemoval.permit.request.failure }
+            }
+            let retry = checkpoints.authority.retry(failedRemoval.permit)
+            return await finishForget(retry, target: failedRemoval.target)
+                ? .forgotten
+                : failedRemoval.permit.request.failure
         }
-        if !terminating {
+        switch mode {
+        case .historyOnly:
             pendingRestoringCheckpoint = nil
             deferredStart.clearPending()
             await driver.revokePersistenceAndPublish()
@@ -251,28 +322,31 @@ extension TerminalSessionCore {
                 }
             }
             return removed ? .forgotten : .removalFailed(hostExitConfirmed: hasConfirmedHostExit)
-        }
 
-        // terminating == true (§13.8.2, User Ruling D): only `.confirmedHostExit` deletes checkpoint
-        // and clears deferred startup state. Unconfirmed / denied outcomes keep deferred permit & Core live.
-        let outcome = await closeInternal()
-        switch outcome {
-        case .confirmedHostExit:
-            pendingRestoringCheckpoint = nil
-            deferredStart.clearPending()
-            let preparation = beginForget(outcome)
-            isForgotten = true
-            await driver.revokePersistenceAndPublish()
-            let removed = await settleForget(preparation)
-            return removed ? .forgotten : .removalFailed(hostExitConfirmed: true)
-        case .denied(let reason):
-            return .denied(reason: reason)
-        case .attachmentEndedWithoutConfirmedExit(let error):
-            return .terminationUnconfirmed(error: error)
+        case .terminating(let expected):
+            // terminating (§13.8.2, User Ruling D): only `.confirmedHostExit` deletes checkpoint
+            // and clears deferred startup state. Unconfirmed / denied / stale outcomes keep Core live.
+            let outcome = await close(expecting: expected)
+            switch outcome {
+            case .confirmedHostExit:
+                pendingRestoringCheckpoint = nil
+                deferredStart.clearPending()
+                let preparation = beginForget(outcome)
+                isForgotten = true
+                await driver.revokePersistenceAndPublish()
+                let removed = await settleForget(preparation, target: expected)
+                return removed ? .forgotten : .removalFailed(hostExitConfirmed: true)
+            case .denied(let reason):
+                return .denied(reason: reason)
+            case .attachmentEndedWithoutConfirmedExit(let error):
+                return .terminationUnconfirmed(error: error)
+            case .targetChanged:
+                return .targetChanged
+            }
         }
     }
 
-    func closeInternal() async -> TerminalCloseOutcome {
+    func closeInternal(target: AttachmentIdentityStamp? = nil) async -> TerminalCloseOutcome {
         // 1. Coalesce onto any active close box FIRST, even while detaching concurrently (B3, Structural #3).
         if let existing = activeCloseBox {
             return await existing.wait()
@@ -328,7 +402,7 @@ extension TerminalSessionCore {
         }
 
         // 7. Normal active close: coalesce future callers on this box until host verdict settles.
-        let box = CloseSettlementBox()
+        let box = CloseSettlementBox(target: target ?? driver.inputGate.currentAdmissionSnapshot().currentAttachmentStamp)
         activeCloseBox = box
         invalidateControlRequest()
         isClosePending = true
