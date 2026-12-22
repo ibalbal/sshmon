@@ -2,6 +2,9 @@ import AppKit
 import QuartzCore
 import SwiftTerm
 
+/// Hosts an `SSHShellView` alongside `SemanticCommandGutterView`, maintains opaque solid canvas
+/// padding, and coordinates per-window `TerminalWindowRenderThread` attachment & cross-window
+/// `movePane` handoff via `NSWindow.macWindowRenderThreadProvider`.
 final class TerminalContainer: NSView, FloatingDragExcluding {
     private static let horizontalInset: CGFloat = 12
     private static let compactHorizontalInset: CGFloat = 6
@@ -18,6 +21,8 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
     private var terminal: SSHShellView
     private let semanticGutterView = SemanticCommandGutterView(frame: .zero)
     private var lastSyncedBackgroundColor: CGColor?
+    private weak var attachedRenderThread: TerminalWindowRenderThread?
+    private var attachedSurfaceID: UInt64?
 
     init(terminal: SSHShellView) {
         self.terminal = terminal
@@ -36,7 +41,7 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
     override var isOpaque: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    var visibleSemanticMarkersForTesting: [SemanticCommandGutterView.VisibleMarker] {
+    var visibleSemanticMarkers: [SemanticCommandGutterView.VisibleMarker] {
         semanticGutterView.visibleMarkers
     }
 
@@ -52,7 +57,7 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
         } else {
             layer?.isOpaque = true
         }
-        let nextColor = terminal.nativeBackgroundColor.cgColor
+        let nextColor = terminal.canvasBackgroundColor.cgColor
         if lastSyncedBackgroundColor != nextColor {
             lastSyncedBackgroundColor = nextColor
             layer?.backgroundColor = nextColor
@@ -70,10 +75,57 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
         semanticGutterView.refresh(terminalFrame: terminal.frame)
     }
 
+    func syncWindowRenderThreadBinding() {
+        let nextProvider = window?.macWindowRenderThreadProvider
+        let nextThread = nextProvider?.windowRenderThread
+        let surface = terminal.surfaceHost?.renderSurface
+        let metalLayer = terminal.surfaceHost?.hostedSurfaceView?.layer as? CAMetalLayer
+
+        if let surface, let metalLayer, let nextThread {
+            if let prevThread = attachedRenderThread, prevThread !== nextThread {
+                if let prevID = attachedSurfaceID, prevID != surface.surfaceID {
+                    prevThread.detachPaneAsync(surfaceID: prevID)
+                    nextThread.attachPane(surface: surface, layer: metalLayer)
+                } else {
+                    TerminalWindowRenderThread.movePane(
+                        surface: surface,
+                        from: prevThread,
+                        to: nextThread,
+                        layer: metalLayer
+                    )
+                }
+                attachedRenderThread = nextThread
+                attachedSurfaceID = surface.surfaceID
+                nextProvider?.refreshDisplayCadence(for: terminal)
+                return
+            }
+
+            if attachedRenderThread === nextThread && attachedSurfaceID == surface.surfaceID {
+                return
+            }
+
+            if let prevThread = attachedRenderThread, let prevID = attachedSurfaceID {
+                prevThread.detachPaneAsync(surfaceID: prevID)
+            }
+            nextThread.attachPane(surface: surface, layer: metalLayer)
+            attachedRenderThread = nextThread
+            attachedSurfaceID = surface.surfaceID
+            nextProvider?.refreshDisplayCadence(for: terminal)
+            return
+        }
+
+        if let prevThread = attachedRenderThread, let prevID = attachedSurfaceID {
+            prevThread.detachPaneAsync(surfaceID: prevID)
+            attachedRenderThread = nil
+            attachedSurfaceID = nil
+        }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         configureBackingLayer()
         syncBackgroundColor()
+        syncWindowRenderThreadBinding()
         refreshSemanticCommandGutter()
     }
 
@@ -86,6 +138,7 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
     func install(terminal next: SSHShellView) {
         if terminal === next && next.superview === self {
             syncBackgroundColor()
+            syncWindowRenderThreadBinding()
             refreshSemanticCommandGutter()
             return
         }
@@ -94,18 +147,21 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
             return
         }
         let previous = terminal
-        if previous !== next && previous.superview === self {
-            previous.removeFromSuperview()
+        if previous !== next {
+            if let prevThread = attachedRenderThread, let prevID = attachedSurfaceID {
+                prevThread.detachPaneAsync(surfaceID: prevID)
+                attachedRenderThread = nil
+                attachedSurfaceID = nil
+            }
+            if previous.superview === self {
+                previous.removeFromSuperview()
+            }
         }
         terminal = next
         semanticGutterView.terminal = next
         syncBackgroundColor()
         attachTerminalPreservingFocus(next)
-        if semanticGutterView.superview !== self {
-            addSubview(semanticGutterView, positioned: .above, relativeTo: next)
-        } else {
-            addSubview(semanticGutterView, positioned: .above, relativeTo: next)
-        }
+        addSubview(semanticGutterView, positioned: .above, relativeTo: next)
         if !next.geometrySuspended {
             let targetFrame = computedTerminalFrame(for: bounds)
             if targetFrame.width >= 60, targetFrame.height >= 36, next.frame != targetFrame {
@@ -115,11 +171,17 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
                 CATransaction.commit()
             }
         }
+        syncWindowRenderThreadBinding()
         refreshSemanticCommandGutter()
         needsLayout = true
     }
 
     func detachIfOwned() {
+        if let prevThread = attachedRenderThread, let prevID = attachedSurfaceID {
+            prevThread.detachPaneAsync(surfaceID: prevID)
+            attachedRenderThread = nil
+            attachedSurfaceID = nil
+        }
         if terminal.superview === self {
             terminal.removeFromSuperview()
         }
@@ -150,9 +212,6 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
         return (insetBounds.width >= 60 && insetBounds.height >= 36) ? insetBounds : containerBounds
     }
 
-    /// Prevents infinite AppKit display-cycle reparenting loops when two visible windows
-    /// (for example `WorkspaceWindowController` and `WorkbenchWindowController`) host the same
-    /// `SSHTerminalSession` simultaneously.
     func shouldClaimTerminal(_ target: SSHShellView) -> Bool {
         guard target.superview !== self else { return false }
         guard let currentSuperview = target.superview else { return true }
@@ -181,6 +240,7 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
         syncBackgroundColor()
         if shouldClaimTerminal(terminal) {
             attachTerminalPreservingFocus(terminal)
+            syncWindowRenderThreadBinding()
         }
         let ownsTerminal = (terminal.superview === self)
         CATransaction.begin()
@@ -212,11 +272,12 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
                     CATransaction.commit()
                 }
             }
+            syncWindowRenderThreadBinding()
             refreshSemanticCommandGutter()
             needsLayout = true
         }
         if window?.firstResponder !== terminal {
-            window?.makeFirstResponder(terminal)
+            _ = window?.makeFirstResponder(terminal)
         }
         terminal.mouseDown(with: event)
     }

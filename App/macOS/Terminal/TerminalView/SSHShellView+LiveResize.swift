@@ -1,123 +1,93 @@
 import AppKit
 import Foundation
 import QuartzCore
+import SSHMonCore
 import SwiftTerm
 
 extension SSHShellView {
-    var isPtyRunningForWinSize: Bool {
-        process.running || (inProcessCallbacks?.isRunning() == true) || simulateRunningProcessForWinSizeTesting
+    // MARK: - Continuous Live Resize & Monotonic Layout Publication (P2-00 §5.2.1, §13.4; Motion §4)
+
+    static let liveResizeHUDAutoHideDelay: DispatchTimeInterval = .milliseconds(450)
+
+    var isInInteractiveLiveResize: Bool {
+        inLiveResize || isInteractiveDividerResizing || (window?.inLiveResize == true)
     }
 
-    func applyPtyWindowSizeNow() {
-        resizeWorkItems.pendingWinSize?.cancel()
-        resizeWorkItems.pendingWinSize = nil
-        guard isPtyRunningForWinSize else { return }
-        lastWinSizeSentNs = DispatchTime.now().uptimeNanoseconds
-        var size = getWindowSize()
-        let cols = max(1, Int(size.ws_col))
-        let rows = max(1, Int(size.ws_row))
-        if let cb = inProcessCallbacks, cb.isRunning() {
-            cb.resize(cols, rows)
-        } else if process.running {
-            _ = PseudoTerminalHelpers.setWinSize(masterPtyDescriptor: process.childfd, windowSize: &size)
+    /// Recomputes the authoritative `TerminalLayoutSnapshot` from current view bounds, backing scale,
+    /// and font description, publishes it to `surfaceHost`, and commits the matching
+    /// `TerminalEngineConfiguration` to `driver` immediately (Core coalesces superseded configs on
+    /// `parserQueue` without deferring until drag release).
+    func recomputeLayoutAndCommitIfNeeded(force: Bool = false) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let scale = Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
+        let font = SSHTerminalAppearance.presentationBuilder.fontDescription(for: appearanceInput)
+        let nextRevision = layoutRevision &+ 1
+        let candidate = SSHTerminalAppearance.layoutMetrics.layoutSnapshot(
+            revision: nextRevision,
+            boundsSize: bounds.size,
+            backingScale: scale,
+            font: font,
+            contentInsets: .zero,
+            subrowOffset: subrowOffset
+        )
+
+        let geometryChanged = candidate.drawableSize != currentLayout.drawableSize
+            || abs(candidate.scale - currentLayout.scale) > 1e-4
+            || candidate.cellMetrics != currentLayout.cellMetrics
+            || candidate.columns != currentLayout.columns
+            || candidate.rows != currentLayout.rows
+            || candidate.contentInsets != currentLayout.contentInsets
+        guard force || geometryChanged else { return }
+
+        let gridChanged = candidate.columns != currentLayout.columns || candidate.rows != currentLayout.rows
+        layoutRevision = nextRevision
+        currentLayout = candidate
+
+        let layoutPresentation = TerminalLayoutPresentation(
+            layoutRevision: layoutRevision,
+            layout: candidate,
+            font: font,
+            ligaturesEnabled: appearanceInput.ligaturesEnabled,
+            customProceduralGlyphsEnabled: true,
+            antiAliasCustomBlockGlyphs: false
+        )
+        surfaceHost?.applyLayout(layoutPresentation)
+        publishSurfacePolicy()
+        commitCurrentEngineConfiguration()
+
+        if isInInteractiveLiveResize && (gridChanged || force) {
+            showLiveResizeHUD(cols: candidate.columns, rows: candidate.rows)
         }
-        lastSyncedPtyDimensions = (cols: cols, rows: rows)
-        winSizeApplyCountForTesting &+= 1
-        onPtyWindowSizeAppliedForTesting?(size)
-    }
-
-    /// Reconciles remote PTY dimensions against the current SwiftTerm grid when the session
-    /// connects, migrates links, re-attaches to a window, or exits a geometry transition.
-    func syncPtyWindowSizeIfNeeded(force: Bool = false) {
-        guard isPtyRunningForWinSize else { return }
-        let term = getTerminal()
-        let cols = max(1, term.cols)
-        let rows = max(1, term.rows)
-        if !force, let last = lastSyncedPtyDimensions, last.cols == cols, last.rows == rows {
-            return
+        if gridChanged {
+            notifyViewport()
         }
-        applyPtyWindowSizeNow()
     }
 
-    func resetSyncedPtyDimensions() {
-        lastSyncedPtyDimensions = nil
-    }
-
-    func flushPendingWindowSizeIfNeeded() {
-        guard resizeWorkItems.pendingWinSize != nil else { return }
-        applyPtyWindowSizeNow()
+    func commitCurrentEngineConfiguration() {
+        guard let driver else { return }
+        engineConfigRevision &+= 1
+        let config = SSHTerminalAppearance.presentationBuilder.engineConfiguration(
+            revision: engineConfigRevision,
+            layout: currentLayout,
+            input: appearanceInput
+        )
+        Task { @MainActor in
+            _ = await driver.applyConfiguration(config)
+        }
     }
 
     func cancelPendingResizeWork() {
         let wasHUDVisible = isLiveResizeHUDVisible
         resizeWorkItems.cancelAll()
         if let pill = liveResizeHUDView {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             pill.isHidden = true
             pill.alphaValue = 0
+            CATransaction.commit()
         }
         if wasHUDVisible {
             onLiveResizeDimensionsChanged?(nil)
-        }
-    }
-
-    var isInInteractiveLiveResize: Bool {
-        #if canImport(MetalKit)
-        return isInteractiveLiveResizeActive
-        #else
-        return inLiveResize || isInteractiveDividerResizing || (window?.inLiveResize == true)
-        #endif
-    }
-
-    func handleTerminalSizeChanged(newCols: Int, newRows: Int) {
-        processDelegate?.sizeChanged(source: self, newCols: newCols, newRows: newRows)
-        if scrollbackDistance != lastNotifiedScrollback {
-            notifyViewport()
-        }
-        let interactiveResize = isInInteractiveLiveResize
-        if interactiveResize {
-            showLiveResizeHUD(cols: newCols, rows: newRows)
-        }
-        guard isPtyRunningForWinSize else { return }
-
-        if interactiveResize {
-            // Trailing quiet-period debounce (iTerm2 pattern): while the user actively drags the
-            // window border or column/split divider, local SwiftTerm reflows at 60/120fps on every
-            // frame while PTY SIGWINCH is deferred until motion pauses (or drag ends via flush),
-            // preventing delayed remote zsh/prompt/CLI cursor-up + ESC[J redraws from fighting local reflow.
-            resizeWorkItems.pendingWinSize?.cancel()
-            let debounceNs = isAlternateScreen
-                ? Self.liveResizeAlternateWinSizeDebounceNs
-                : Self.liveResizeNormalWinSizeDebounceNs
-            let item = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                self.resizeWorkItems.pendingWinSize = nil
-                self.applyPtyWindowSizeNow()
-            }
-            resizeWorkItems.pendingWinSize = item
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + .nanoseconds(Int(debounceNs)),
-                execute: item
-            )
-            return
-        }
-
-        let nowNs = DispatchTime.now().uptimeNanoseconds
-        let elapsedNs = nowNs >= lastWinSizeSentNs ? (nowNs - lastWinSizeSentNs) : Self.winSizeCoalesceIntervalNs
-        if elapsedNs >= Self.winSizeCoalesceIntervalNs && resizeWorkItems.pendingWinSize == nil {
-            applyPtyWindowSizeNow()
-            return
-        }
-        if resizeWorkItems.pendingWinSize == nil {
-            let item = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                self.resizeWorkItems.pendingWinSize = nil
-                self.applyPtyWindowSizeNow()
-            }
-            resizeWorkItems.pendingWinSize = item
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + .nanoseconds(Int(Self.winSizeCoalesceIntervalNs)),
-                execute: item
-            )
         }
     }
 
@@ -127,7 +97,7 @@ extension SSHShellView {
         if label.stringValue != text {
             label.stringValue = text
         }
-        let paletteIsDark = appliedColorKey?.paletteIsDark ?? true
+        let paletteIsDark = appliedPaletteIsDark
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if paletteIsDark {
@@ -152,15 +122,17 @@ extension SSHShellView {
         resizeWorkItems.hudAutoHide = nil
         guard isLiveResizeHUDVisible else { return }
         let item = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.resizeWorkItems.hudAutoHide = nil
-            guard let pill = self.liveResizeHUDView else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            pill.isHidden = true
-            pill.alphaValue = 0
-            CATransaction.commit()
-            self.onLiveResizeDimensionsChanged?(nil)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.resizeWorkItems.hudAutoHide = nil
+                guard let pill = self.liveResizeHUDView else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                pill.isHidden = true
+                pill.alphaValue = 0
+                CATransaction.commit()
+                self.onLiveResizeDimensionsChanged?(nil)
+            }
         }
         resizeWorkItems.hudAutoHide = item
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.liveResizeHUDAutoHideDelay, execute: item)

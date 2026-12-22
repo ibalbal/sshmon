@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
+import SSHMonCore
 import SwiftTerm
 
 extension SSHShellView {
-    // MARK: - Window Attachment, Occlusion, Backing Scale & Focus Recovery
+    // MARK: - Window Lifecycle, Surface Policy & DEC 1004 Focus Reporting
 
     func requestFocusWhenAttached() {
         if let window, window.isVisible {
@@ -11,7 +12,6 @@ extension SSHShellView {
             if window.firstResponder !== self {
                 _ = window.makeFirstResponder(self)
             }
-            resetCursorBlink()
             return
         }
         pendingFocusOnAttach = true
@@ -21,18 +21,60 @@ extension SSHShellView {
         pendingFocusOnAttach = false
     }
 
+    func currentSurfacePolicy() -> TerminalSurfacePolicyState {
+        let win = window
+        let visible = (win != nil) && !isHiddenOrHasHiddenAncestor && (win?.occlusionState.contains(.visible) ?? true)
+        let minimized = win?.isMiniaturized ?? false
+        let isKey = win?.isKeyWindow ?? false
+        let focused = isKey && ownsInputResponder
+        let scale = Double(win?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
+        let drawableSize = TerminalPixelSize(
+            width: Int(floor(max(0, Double(bounds.width)) * scale + 1e-6)),
+            height: Int(floor(max(0, Double(bounds.height)) * scale + 1e-6))
+        )
+        let maxHz = win?.macWindowRenderThreadProvider?.displayMaxRefreshRateHz
+            ?? win?.screen?.maximumFramesPerSecond
+            ?? 60
+        return TerminalSurfacePolicyState(
+            isVisible: visible,
+            isWindowMinimized: minimized,
+            isAppActive: NSApp?.isActive ?? true,
+            isFocused: focused,
+            isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            displayMaxRefreshRateHz: max(30, maxHz),
+            drawableSize: drawableSize,
+            accessibility: appearanceInput.accessibility
+        )
+    }
+
+    func publishSurfacePolicy() {
+        surfaceHost?.updateSurfacePolicy(currentSurfacePolicy())
+    }
+
+    func reportFocusChange(_ focused: Bool) {
+        surfaceHost?.updateInteraction(.focus(focused, at: .now))
+        publishSurfacePolicy()
+        guard lastReportedFocusState != focused else { return }
+        lastReportedFocusState = focused
+        driver?.send(.focus(focused))
+    }
+
     func handleViewDidMoveToWindow() {
         rebindWindowObservers(to: window)
         guard let window else {
+            cancelMomentumScrolling()
+            clearIMEComposition()
+            reportFocusChange(false)
             windowAttachmentChanged?(false)
+            publishSurfacePolicy()
             return
         }
         registerForDraggedTypes([.fileURL, .string])
         lastAppliedBackingScaleFactor = window.backingScaleFactor
         windowAttachmentChanged?(true)
-        performSurfaceActivationRefresh(forceFullRedraw: true)
+        publishSurfacePolicy()
+        recomputeLayoutAndCommitIfNeeded(force: true)
         notifyViewport()
-        syncPtyWindowSizeIfNeeded()
         fulfillPendingFocusIfPossible(in: window)
     }
 
@@ -41,19 +83,26 @@ extension SSHShellView {
         let scale = window.backingScaleFactor
         guard scale > 0, abs(scale - lastAppliedBackingScaleFactor) > 0.001 else { return }
         lastAppliedBackingScaleFactor = scale
-        performSurfaceActivationRefresh(forceFullRedraw: true)
-        syncPtyWindowSizeIfNeeded()
+        window.macWindowRenderThreadProvider?.refreshDisplayCadence(for: self)
+        publishSurfacePolicy()
+        recomputeLayoutAndCommitIfNeeded(force: true)
     }
 
     func handleWindowOcclusionChanged() {
-        guard let window, window.occlusionState.contains(.visible) else { return }
-        performSurfaceActivationRefresh(forceFullRedraw: true)
-        notifyViewport()
+        publishSurfacePolicy()
+        if window?.occlusionState.contains(.visible) == true {
+            notifyViewport()
+        }
+    }
+
+    func handleWindowMiniaturized() {
+        cancelMomentumScrolling()
+        publishSurfacePolicy()
     }
 
     func handleWindowDeminiaturized() {
         guard let window else { return }
-        performSurfaceActivationRefresh(forceFullRedraw: true)
+        publishSurfacePolicy()
         notifyViewport()
         fulfillPendingFocusIfPossible(in: window)
     }
@@ -64,29 +113,23 @@ extension SSHShellView {
         }
         let ownsFocus = isKey && ownsInputResponder
         windowKeyFocusChanged?(ownsFocus)
-        performSurfaceActivationRefresh(forceFullRedraw: false)
-        if ownsFocus {
-            resetCursorBlink()
-        }
+        reportFocusChange(ownsFocus)
     }
 
-    /// Resets transient VT / AI CLI modes (DEC 2026 sync output, hidden DECTCEM cursor, alt-screen,
-    /// DECSTBM margins, Kitty keyboard stack, mouse reporting, bracketed paste, scroll lock)
-    /// without clearing scrollback history.
+    /// Resets transient VT / AI CLI modes (DEC 2026 sync output, hidden cursor, alt-screen,
+    /// Kitty keyboard stack, mouse reporting, DEC 1004 focus reporting, bracketed paste)
+    /// via `MacTerminalSessionDriver.resetTerminalModes()` while preserving scrollback history.
     func resetTerminalModesPreservingHistory() {
+        cancelMomentumScrolling()
         scrollAccumulator.reset()
-        pendingSyncNewOutput = false
-        resetModesPreservingHistory()
-        selectNone()
-        mutateTypedPromptBuffer { $0 = "" }
-        markUserTyping(nil)
+        subrowOffset = 0
+        surfaceHost?.updateSubrowOffset(0)
+        clearIMEComposition()
+        clearLocalSelectionAnchors()
+        driver?.select(.clear)
+        driver?.resetTerminalModes()
+        selectionDidChange?(false)
         notifyViewport()
-        resetCursorBlink()
-    }
-
-    func performSurfaceActivationRefresh(forceFullRedraw: Bool) {
-        surfaceActivationRefreshCountForTesting &+= 1
-        refreshDisplayForSurfaceActivation(forceFullRedraw: forceFullRedraw)
     }
 
     private func fulfillPendingFocusIfPossible(in window: NSWindow) {
@@ -96,7 +139,6 @@ extension SSHShellView {
             if window.firstResponder !== self {
                 _ = window.makeFirstResponder(self)
             }
-            resetCursorBlink()
             return
         }
         DispatchQueue.main.async { [weak self, weak window] in
@@ -108,7 +150,6 @@ extension SSHShellView {
             if window.firstResponder !== self {
                 _ = window.makeFirstResponder(self)
             }
-            self.resetCursorBlink()
         }
     }
 
@@ -124,6 +165,9 @@ extension SSHShellView {
             },
             makeWindowObserver(name: NSWindow.didChangeOcclusionStateNotification, object: window) {
                 $0.handleWindowOcclusionChanged()
+            },
+            makeWindowObserver(name: NSWindow.didMiniaturizeNotification, object: window) {
+                $0.handleWindowMiniaturized()
             },
             makeWindowObserver(name: NSWindow.didDeminiaturizeNotification, object: window) {
                 $0.handleWindowDeminiaturized()

@@ -1,8 +1,12 @@
 import AppKit
+import Carbon.HIToolbox
 import Foundation
+import SSHMonCore
 import SwiftTerm
 
 extension SSHShellView {
+    // MARK: - Key Equivalents, Keyboard Input & Broadcast Forwarding
+
     func handlePerformKeyEquivalent(
         with event: NSEvent,
         superPerform: (NSEvent) -> Bool
@@ -12,24 +16,32 @@ extension SSHShellView {
             return superPerform(event)
         }
 
-        // Ctrl+Tab / Ctrl+Shift+Tab switches terminal tabs
-        if event.keyCode == 48 && (mods == [.control] || mods == [.control, .shift]) {
+        // Keep Shift+Tab inside the terminal when directly focused so AppKit key-view loop never steals focus.
+        if event.keyCode == UInt16(kVK_Tab), mods == [.shift], window?.firstResponder === self, !hasMarkedText() {
+            handleKeyDown(with: event)
+            return true
+        }
+
+        // Ctrl+Tab / Ctrl+Shift+Tab switches terminal tabs.
+        if event.keyCode == UInt16(kVK_Tab) && (mods == [.control] || mods == [.control, .shift]) {
             if let switchTabByDeltaRequested {
                 switchTabByDeltaRequested(mods.contains(.shift) ? -1 : 1)
                 return true
             }
         }
 
-        // Option+Shift+Cmd+C copies last OSC 133 command output
+        // Option+Shift+Cmd+C copies last OSC 133 command output.
         if mods == [.command, .option, .shift] {
             let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
             if chars == "c" {
-                _ = copyLastCommandOutput(includeCommand: false)
+                Task { @MainActor [weak self] in
+                    _ = await self?.copyLastCommandOutput(includeCommand: false)
+                }
                 return true
             }
         }
 
-        // Cmd+Shift shortcuts: Command Palette (`⇧⌘P`), Prompt Jump (`⇧⌘↑`/`⇧⌘↓`), Split Down (`⇧⌘D`), Tab Step
+        // Cmd+Shift shortcuts: Command Palette, Prompt Jump, Split Down, Tab Step, Font Zoom, Find Previous.
         if mods == [.command, .shift] {
             let chars = event.charactersIgnoringModifiers ?? ""
             let lower = chars.lowercased()
@@ -39,11 +51,11 @@ extension SSHShellView {
             }
             if !isAlternateScreen {
                 let scalarVal = chars.unicodeScalars.first.map { Int($0.value) }
-                if event.keyCode == 126 || scalarVal == NSUpArrowFunctionKey {
+                if event.keyCode == UInt16(kVK_UpArrow) || scalarVal == NSUpArrowFunctionKey {
                     _ = jumpToPreviousCommandPrompt()
                     return true
                 }
-                if event.keyCode == 125 || scalarVal == NSDownArrowFunctionKey {
+                if event.keyCode == UInt16(kVK_DownArrow) || scalarVal == NSDownArrowFunctionKey {
                     _ = jumpToNextCommandPrompt()
                     return true
                 }
@@ -52,13 +64,13 @@ extension SSHShellView {
                 splitDownRequested()
                 return true
             }
-            if chars == "[" || chars == "{" || event.keyCode == 123 {
+            if chars == "[" || chars == "{" || event.keyCode == UInt16(kVK_LeftArrow) {
                 if let switchTabByDeltaRequested {
                     switchTabByDeltaRequested(-1)
                     return true
                 }
             }
-            if chars == "]" || chars == "}" || event.keyCode == 124 {
+            if chars == "]" || chars == "}" || event.keyCode == UInt16(kVK_RightArrow) {
                 if let switchTabByDeltaRequested {
                     switchTabByDeltaRequested(1)
                     return true
@@ -78,22 +90,27 @@ extension SSHShellView {
             }
         }
 
-        // Option+Cmd+I toggles Broadcast Input across split panes; Option+Cmd+Arrow cycles focus across split panes
+        // Option+Cmd+I toggles Broadcast Input; Option+Cmd+O toggles Option-as-Meta;
+        // Option+Cmd+Arrow cycles focus across split panes.
         if mods == [.command, .option] {
             let lower = event.charactersIgnoringModifiers?.lowercased() ?? ""
             if lower == "i", let toggleBroadcastInputRequested {
                 toggleBroadcastInputRequested()
                 return true
             }
+            if lower == "o" {
+                contextToggleOptionAsMeta(self)
+                return true
+            }
             let scalarVal = event.charactersIgnoringModifiers?.unicodeScalars.first.map { Int($0.value) }
-            if event.keyCode == 123 || event.keyCode == 126
+            if event.keyCode == UInt16(kVK_LeftArrow) || event.keyCode == UInt16(kVK_UpArrow)
                 || scalarVal == NSLeftArrowFunctionKey || scalarVal == NSUpArrowFunctionKey {
                 if let focusPreviousPaneRequested {
                     focusPreviousPaneRequested()
                     return true
                 }
             }
-            if event.keyCode == 124 || event.keyCode == 125
+            if event.keyCode == UInt16(kVK_RightArrow) || event.keyCode == UInt16(kVK_DownArrow)
                 || scalarVal == NSRightArrowFunctionKey || scalarVal == NSDownArrowFunctionKey {
                 if let focusNextPaneRequested {
                     focusNextPaneRequested()
@@ -108,48 +125,30 @@ extension SSHShellView {
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         let isEditingTextField = (window?.firstResponder is NSTextView)
         let isDirectTerminalResponder = (window?.firstResponder === self) || (!isEditingTextField && ownsInputResponder)
+
         if isDirectTerminalResponder && !isAlternateScreen {
-            switch event.keyCode {
-            case 126: // Cmd+Up Arrow: jump to top of scrollback
-                scrollAccumulator.reset()
-                scroll(toPosition: 0)
-                subRowPixelOffset = 0
-                showScrollIndicator()
-                fadeScrollIndicator()
-                (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
-                notifyViewport()
+            switch Int(event.keyCode) {
+            case kVK_UpArrow:
+                scrollToHistoryTop()
                 return true
-            case 125: // Cmd+Down Arrow: jump to latest bottom
+            case kVK_DownArrow:
                 returnToLatest()
                 return true
-            case 116: // Cmd+PageUp
-                scrollAccumulator.reset()
-                pageUp()
-                subRowPixelOffset = 0
-                showScrollIndicator()
-                fadeScrollIndicator()
-                (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
-                notifyViewport()
+            case kVK_PageUp:
+                scrollByPages(-1)
                 return true
-            case 121: // Cmd+PageDown
-                scrollAccumulator.reset()
-                pageDown()
-                subRowPixelOffset = 0
-                showScrollIndicator()
-                fadeScrollIndicator()
-                (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
-                notifyViewport()
+            case kVK_PageDown:
+                scrollByPages(1)
                 return true
             default:
                 break
             }
         }
+
         if isDirectTerminalResponder {
             switch key {
             case "c":
-                if hasSelection, let text = getSelection(), !text.isEmpty {
-                    copy(self)
-                }
+                copy(self)
                 return true
             case "v":
                 if acceptsShellInput {
@@ -163,10 +162,12 @@ extension SSHShellView {
                 break
             }
         }
+
         if let digit = Int(key), (1...9).contains(digit), let selectTabIndexRequested {
             selectTabIndexRequested(digit)
             return true
         }
+
         switch key {
         case "o":
             if let openCommandPaletteRequested {
@@ -192,21 +193,28 @@ extension SSHShellView {
                 return true
             }
             return superPerform(event)
-        case "f": findInOutput()
-        case "g": findMatch(next: true)
-        case "+", "=": fontAdjustment?(1)
-        case "-": fontAdjustment?(-1)
-        case "0": resetFontRequested?()
-        case "k": clearRequested?()
-        default: return superPerform(event)
+        case "f":
+            findInOutput()
+        case "g":
+            findMatch(next: true)
+        case "+", "=":
+            fontAdjustment?(1)
+        case "-":
+            fontAdjustment?(-1)
+        case "0":
+            resetFontRequested?()
+        case "k":
+            contextClearScreen(self)
+        default:
+            return superPerform(event)
         }
         return true
     }
 
-    func handleKeyDown(with event: NSEvent, superKeyDown: (NSEvent) -> Void) {
+    func handleKeyDown(with event: NSEvent) {
         guard acceptsShellInput else {
             if event.modifierFlags.intersection([.command, .control, .option]).isEmpty
-                && (event.keyCode == 36 || event.keyCode == 76) {
+                && (event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter)) {
                 sshmonReconnectSession(nil)
                 return
             }
@@ -215,146 +223,228 @@ extension SSHShellView {
             }
             return
         }
-        let mods = event.modifierFlags.intersection([.command, .control, .option])
-        let hasShift = event.modifierFlags.contains(.shift)
-        let term = getTerminal()
-        let isReturnKey = event.keyCode == 36 || event.keyCode == 76
-        let isShiftedNewlineEdit = isReturnKey && hasShift && (!term.keyboardEnhancementFlags.isEmpty || term.modifyOtherKeys > 0)
-        let isControlC = (mods == .control && event.charactersIgnoringModifiers?.lowercased() == "c")
-        let isControlUOrD = (mods == .control && {
-            let ch = event.charactersIgnoringModifiers?.lowercased()
-            return ch == "u" || ch == "d"
-        }())
-        if isShiftedNewlineEdit {
-            markUserTyping(.now)
-            if !typedPromptBuffer.isEmpty && typedPromptBuffer.count < 240 {
-                mutateTypedPromptBuffer { $0.append(" ") }
-            }
-        } else if isReturnKey || isControlC {
-            markUserTyping(nil)
-        } else if !mods.contains(.command) {
-            markUserTyping(.now)
+
+        // Preserve active selection on Command-modified keyDown (e.g. ⌘C).
+        let flags = event.modifierFlags
+        if !flags.contains(.command), hasSelection {
+            clearLocalSelectionAnchors()
+            driver?.select(.clear)
+            selectionDidChange?(false)
         }
-        if !hasMarkedText() {
-            if isControlUOrD || event.keyCode == 53 || event.keyCode == 126 || event.keyCode == 125 {
-                mutateTypedPromptBuffer { $0 = "" }
-            } else if mods.isEmpty && event.keyCode == 51 && !typedPromptBuffer.isEmpty {
-                mutateTypedPromptBuffer { $0.removeLast() }
+
+        // While IME composition is active, let macOS interpret every key so Arrows/Backspace/Enter/Esc
+        // control the candidate window without leaking raw keystrokes to the remote terminal.
+        if hasMarkedText() {
+            pendingKeyDownEvent = nil
+            interpretKeyEvents([event])
+            return
+        }
+
+        // Shift+PageUp / Shift+PageDown scroll local scrollback on the normal screen.
+        let cleanMods = flags.intersection([.command, .control, .option, .shift])
+        if cleanMods == [.shift], !isAlternateScreen {
+            let scalar = MacTerminalEventMapper.specialFunctionKeyScalar(from: event)
+            if scalar == NSPageUpFunctionKey {
+                scrollByPages(-1)
+                return
             }
-            let inInteractiveCLI = isInteractiveCLISessionProvider?() == true
-            if mods.isEmpty && !hasShift && isReturnKey {
-                if inInteractiveCLI {
-                    let candidate = currentInteractivePromptLine() ?? ""
-                    mutateTypedPromptBuffer { $0 = "" }
-                    commandLineSubmitted?(candidate)
-                } else if !isAlternateScreen {
-                    let rawRow = currentEchoedCursorRow()
-                    mutateTypedPromptBuffer { $0 = "" }
-                    commandLineSubmitted?(rawRow)
-                } else {
-                    mutateTypedPromptBuffer { $0 = "" }
-                }
-            } else if isControlC {
-                mutateTypedPromptBuffer { $0 = "" }
-                if !isAlternateScreen {
-                    interruptSent?()
-                }
+            if scalar == NSPageDownFunctionKey {
+                scrollByPages(1)
+                return
             }
         }
-        if !mods.contains(.command) {
-            resetCursorBlink()
+
+        // Esc dismisses active find bar when search is open and not composing.
+        if event.keyCode == UInt16(kVK_Escape), currentSearchQuery != nil, cleanMods.isEmpty {
+            dismissFindBar()
+            return
         }
-        superKeyDown(event)
+
+        let eventType: TerminalKeyEventType = event.isARepeat ? .repeatPress : .press
+
+        // Functional keys (Arrows, Enter, Tab, Backspace, Escape, Function, Keypad) and
+        // Control / Option-as-Meta chords map straight to `TerminalKeyEvent` for Core parser-queue encoding.
+        if let functional = MacTerminalEventMapper.functionalKey(from: event, isComposing: false) {
+            let mods = MacTerminalEventMapper.modifiers(from: flags, includeOptionAsAlt: optionAsMetaKey)
+            let keyEvent = TerminalKeyEvent(
+                key: .functional(functional),
+                modifiers: mods,
+                eventType: eventType,
+                text: MacTerminalEventMapper.textForFunctionalKey(functional, event: event),
+                textKind: .normal
+            )
+            emitKeyInput(keyEvent)
+            return
+        }
+
+        if flags.contains(.control) || (optionAsMetaKey && flags.contains(.option)) {
+            if let keyEvent = MacTerminalEventMapper.keyEvent(
+                from: event,
+                eventType: eventType,
+                optionAsMeta: optionAsMetaKey,
+                isComposing: false
+            ) {
+                emitKeyInput(keyEvent)
+                return
+            }
+        }
+
+        // Ordinary text & IME entry flow through AppKit's input manager; `insertText` / `setMarkedText`
+        // consumes `pendingKeyDownEvent` cleanly with zero duplicate emissions.
+        pendingKeyDownEvent = event
+        didEmitFromInterpretKeyEvents = false
+        interpretKeyEvents([event])
+        let unconsumed = pendingKeyDownEvent
+        pendingKeyDownEvent = nil
+        if !didEmitFromInterpretKeyEvents, !hasMarkedText(), let unconsumed,
+           let fallback = MacTerminalEventMapper.keyEvent(
+               from: unconsumed,
+               eventType: eventType,
+               optionAsMeta: optionAsMetaKey,
+               isComposing: false
+           ) {
+            emitKeyInput(fallback)
+        }
     }
 
-    func handleInsertText(
-        _ string: Any,
-        replacementRange: NSRange,
-        superInsertText: (Any, NSRange) -> Void
+    func handleKeyUp(with event: NSEvent) {
+        guard acceptsShellInput, !hasMarkedText() else { return }
+        if let keyEvent = MacTerminalEventMapper.keyEvent(
+            from: event,
+            eventType: .release,
+            optionAsMeta: optionAsMetaKey,
+            isComposing: false
+        ) {
+            dispatchInteractiveInput(.key(keyEvent), recordActivity: false)
+        }
+    }
+
+    func handleFlagsChanged(with event: NSEvent) {
+        let cmdDown = event.modifierFlags.contains(.command)
+        if cmdDown != commandModifierActive {
+            commandModifierActive = cmdDown
+            surfaceHost?.updateInteraction(.hoveredLink(hoveredLink, modifierActive: cmdDown))
+        }
+        guard acceptsShellInput,
+              let modifierKey = MacTerminalEventMapper.modifierFunctionalKey(for: event.keyCode),
+              let flag = MacTerminalEventMapper.modifierFlag(for: modifierKey) else {
+            return
+        }
+        let isDown = event.modifierFlags.contains(flag)
+        let keyEvent = TerminalKeyEvent(
+            key: .functional(modifierKey),
+            modifiers: MacTerminalEventMapper.modifiers(from: event.modifierFlags, includeOptionAsAlt: true),
+            eventType: isDown ? .press : .release,
+            text: nil,
+            textKind: hasMarkedText() ? .composing : .normal
+        )
+        dispatchInteractiveInput(.key(keyEvent), recordActivity: false)
+    }
+
+    override func doCommand(by selector: Selector) {
+        // Handled explicitly via `keyDown` / `performKeyEquivalent`; prevent AppKit from beeping or
+        // moving focus away on unhandled control selectors during `interpretKeyEvents`.
+        if selector == #selector(insertBacktab(_:)) {
+            didEmitFromInterpretKeyEvents = true
+            emitKeyInput(TerminalKeyEvent(key: .functional(.tab), modifiers: [.shift]))
+            return
+        }
+        if selector == #selector(insertTab(_:)) {
+            didEmitFromInterpretKeyEvents = true
+            emitKeyInput(TerminalKeyEvent(key: .functional(.tab)))
+            return
+        }
+        if selector == #selector(insertNewline(_:)) {
+            didEmitFromInterpretKeyEvents = true
+            emitKeyInput(TerminalKeyEvent(key: .functional(.enter)))
+            return
+        }
+        if selector == #selector(deleteBackward(_:)) {
+            didEmitFromInterpretKeyEvents = true
+            emitKeyInput(TerminalKeyEvent(key: .functional(.backspace)))
+            return
+        }
+        if selector == #selector(cancelOperation(_:)) {
+            didEmitFromInterpretKeyEvents = true
+            if currentSearchQuery != nil {
+                dismissFindBar()
+            } else {
+                emitKeyInput(TerminalKeyEvent(key: .functional(.escape)))
+            }
+            return
+        }
+    }
+
+    func recordInputActivity() {
+        inputEventSequence &+= 1
+        surfaceHost?.updateInteraction(.inputActivity(sequence: inputEventSequence, at: .now))
+    }
+
+    func emitKeyInput(_ keyEvent: TerminalKeyEvent) {
+        dispatchInteractiveInput(.key(keyEvent), recordActivity: true)
+    }
+
+    func emitCommittedTextInput(_ text: String) {
+        guard !text.isEmpty else { return }
+        dispatchInteractiveInput(.text(text), recordActivity: true)
+    }
+
+    /// Captures primary and all broadcast sibling write targets atomically in one pass and
+    /// enqueues `input` onto each pane's FIFO input lane in that same order.
+    func dispatchInteractiveInput(_ input: TerminalInput, recordActivity: Bool) {
+        guard acceptsShellInput, let driver else { return }
+        let primaryTarget = driver.writeTarget
+        let capturedSiblings: [(shell: SSHShellView, driver: any MacTerminalSessionDriver, target: TerminalWriteTarget?)] =
+            captureBroadcastSiblingShells().compactMap { sibling in
+                guard sibling.acceptsShellInput, let siblingDriver = sibling.driver else { return nil }
+                return (sibling, siblingDriver, siblingDriver.writeTarget)
+            }
+
+        enqueueOrderedInteractiveInput(
+            input,
+            expectedTarget: primaryTarget,
+            on: driver,
+            recordActivity: recordActivity
+        )
+        for sibling in capturedSiblings {
+            sibling.shell.enqueueOrderedInteractiveInput(
+                input,
+                expectedTarget: sibling.target,
+                on: sibling.driver,
+                recordActivity: recordActivity
+            )
+        }
+    }
+
+    func enqueueOrderedInteractiveInput(
+        _ input: TerminalInput,
+        expectedTarget: TerminalWriteTarget?,
+        on targetDriver: any MacTerminalSessionDriver,
+        recordActivity: Bool
     ) {
-        let committedText = (string as? NSAttributedString)?.string ?? (string as? String)
-        if acceptsShellInput, let committedText, !committedText.isEmpty,
-           !committedText.contains("\r"), !committedText.contains("\n") {
-            markUserTyping(.now)
-            let remaining = 240 - typedPromptBuffer.count
-            if remaining > 0 {
-                let printable = String(committedText.unicodeScalars.filter { scalar in
-                    scalar.value >= 0x20 && scalar.value != 0x7F && !(0x80...0x9F).contains(scalar.value)
-                })
-                if !printable.isEmpty {
-                    mutateTypedPromptBuffer { $0.append(String(printable.prefix(remaining))) }
-                }
+        guard pendingOrderedInputTail != nil else {
+            if recordActivity {
+                recordInputActivity()
             }
-        }
-        superInsertText(string, replacementRange)
-    }
-
-    // MARK: - Paste Interception & OSC 52 Clipboard Policy (`Allow` / `Toast Confirm` / `Block`)
-
-    static let maxOSC52ClipboardBytes = 1_048_576
-
-    // Safe write-only OSC 52 support (never allows clipboard reads; bounded to 1 MB UTF-8).
-    func handleOSC52ClipboardCopy(content: Data) {
-        guard osc52Policy != .block,
-              !content.isEmpty,
-              content.count <= Self.maxOSC52ClipboardBytes,
-              let text = String(data: content, encoding: .utf8),
-              !text.isEmpty else {
+            targetDriver.send(input)
             return
         }
-        switch osc52Policy {
-        case .allow:
-            clipboard.clearContents()
-            clipboard.setString(text, forType: .string)
-            clipboardCopiedFeedback?()
-        case .confirmToast:
-            osc52ConfirmRequested?(text, content.count)
-        case .block:
-            return
+        let previous = pendingOrderedInputTail
+        orderedInputTailToken &+= 1
+        let token = orderedInputTailToken
+        pendingOrderedInputTail = Task { @MainActor [weak self, weak targetDriver] in
+            await previous?.value
+            defer { self?.finishOrderedInputIfTail(token) }
+            guard let self, let targetDriver, self.driver === targetDriver, self.acceptsShellInput else {
+                return
+            }
+            if let expectedTarget, targetDriver.writeTarget != expectedTarget {
+                return
+            }
+            if recordActivity {
+                self.recordInputActivity()
+            }
+            targetDriver.send(input)
         }
-    }
-
-    nonisolated static func sanitizePastedText(_ raw: String, bracketedMode: Bool = true) -> String {
-        _ = bracketedMode
-        return TerminalView.sanitizePastedText(raw)
-    }
-
-    func handlePasteText(_ rawText: String) {
-        guard acceptsShellInput, !rawText.isEmpty else { return }
-        let bracketed = getTerminal().bracketedPasteMode
-        let sanitized = Self.sanitizePastedText(rawText, bracketedMode: bracketed)
-        guard !sanitized.isEmpty else { return }
-        let requiresConfirmation = rawText.contains("\u{1b}[201~")
-            || rawText.contains("\u{009b}201~")
-            || rawText.contains("\n")
-            || rawText.contains("\r")
-        if requiresConfirmation, confirmMultilinePasteEnabled, let multilinePasteRequested {
-            multilinePasteRequested(sanitized)
-            return
-        }
-        sendPasteTextDirectly(sanitized)
-    }
-
-    func encodedPasteBytes(for text: String) -> [UInt8]? {
-        guard acceptsShellInput, !text.isEmpty else { return nil }
-        let bracketed = getTerminal().bracketedPasteMode
-        let sanitized = Self.sanitizePastedText(text, bracketedMode: bracketed)
-        guard !sanitized.isEmpty else { return nil }
-        let normalized = sanitized
-            .replacingOccurrences(of: "\r\n", with: "\r")
-            .replacingOccurrences(of: "\n", with: "\r")
-        let payload = bracketed ? "\u{1b}[200~\(normalized)\u{1b}[201~" : normalized
-        return Array(payload.utf8)
-    }
-
-    func sendPasteTextDirectly(_ text: String) {
-        guard let bytes = encodedPasteBytes(for: text) else { return }
-        sendSessionBytes(bytes)
-        requestFocusWhenAttached()
-    }
-
-    static func shellEscapePath(_ raw: String) -> String {
-        let safe = String(raw.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
-        return "'" + safe.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 }

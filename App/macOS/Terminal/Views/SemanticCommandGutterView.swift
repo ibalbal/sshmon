@@ -1,11 +1,14 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import SSHMonCore
 import SwiftTerm
 
-/// Renders per-command OSC 133 exit-code gutter dots (emerald/coral/amber) in the left margin and
-/// execution duration readouts along the right edge, staying pixel-locked during 120Hz smooth scrolling
-/// across both Metal and CoreGraphics renderers with zero idle timers.
+/// Renders per-command OSC 133 exit-code gutter indicators and right-edge duration badges.
+///
+/// Row pixel geometry is sourced EXCLUSIVELY from `TerminalPresentedSnapshot.line(forAbsoluteRow:)?.lineRect`
+/// paired with `TerminalSemanticSnapshot` (P2-00 §13.6.1) — never reading a live `Terminal` or
+/// duplicating row-height/scrollback pixel formulas.
 final class SemanticCommandGutterView: NSView {
     struct VisibleMarker: Equatable {
         let blockID: UInt64
@@ -44,6 +47,7 @@ final class SemanticCommandGutterView: NSView {
 
     weak var terminal: SSHShellView?
     private(set) var visibleMarkers: [VisibleMarker] = []
+    private var lastPaletteIsDark = true
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -73,71 +77,52 @@ final class SemanticCommandGutterView: NSView {
     }
 
     func refresh(terminalFrame: NSRect) {
-        guard let terminal, !terminal.isAlternateScreen else {
+        refresh(
+            terminalFrame: terminalFrame,
+            snapshot: terminal?.latestPresentedSnapshot,
+            semanticSnapshot: terminal?.cachedSemanticSnapshot,
+            isAlternateScreen: terminal?.isAlternateScreen ?? false,
+            isDark: terminal?.appliedPaletteIsDark ?? true
+        )
+    }
+
+    func refresh(
+        terminalFrame: NSRect,
+        snapshot: TerminalPresentedSnapshot?,
+        semanticSnapshot: TerminalSemanticSnapshot?,
+        isAlternateScreen: Bool,
+        isDark: Bool
+    ) {
+        lastPaletteIsDark = isDark
+        guard !isAlternateScreen,
+              let snapshot,
+              let blocks = semanticSnapshot?.blocks,
+              !blocks.isEmpty,
+              !snapshot.visibleLines.isEmpty,
+              bounds.height > 0 else {
             if !visibleMarkers.isEmpty {
                 visibleMarkers.removeAll()
                 needsDisplay = true
             }
             return
         }
-        let term = terminal.getTerminal()
-        let blocks = term.semanticCommandBlocks
-        let rowH = max(12, terminal.rowHeight)
-        guard !blocks.isEmpty, term.rows > 0, bounds.height > 0 else {
-            if !visibleMarkers.isEmpty {
-                visibleMarkers.removeAll()
-                needsDisplay = true
-            }
-            return
-        }
 
-        let yDisp = term.getTopVisibleRow()
-        let subOffset = terminal.subRowPixelOffset
-        let minVisibleRow = max(0, yDisp - 1)
-        let maxVisibleRow = yDisp + term.rows + 1
-
-        // Blocks are ordered monotonically by `promptStartRow`; bail out early when disjoint.
-        if blocks[blocks.count - 1].promptStartRow < minVisibleRow || blocks[0].promptStartRow > maxVisibleRow {
-            if !visibleMarkers.isEmpty {
-                visibleMarkers.removeAll(keepingCapacity: true)
-                needsDisplay = true
-            }
-            return
-        }
-
-        var lo = 0
-        var hi = blocks.count
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2
-            if blocks[mid].promptStartRow < minVisibleRow {
-                lo = mid + 1
-            } else {
-                hi = mid
-            }
-        }
-        guard lo < blocks.count, blocks[lo].promptStartRow <= maxVisibleRow else {
-            if !visibleMarkers.isEmpty {
-                visibleMarkers.removeAll(keepingCapacity: true)
-                needsDisplay = true
-            }
-            return
-        }
-
+        // Convert non-flipped parent `terminalFrame` top edge into this flipped gutter's top-down Y space.
+        let terminalTopInGutter = bounds.height - terminalFrame.maxY
         var nextMarkers: [VisibleMarker] = []
-        nextMarkers.reserveCapacity(min(blocks.count - lo, term.rows + 2))
-        for idx in lo..<blocks.count {
-            let block = blocks[idx]
-            let promptRow = block.promptStartRow
-            if promptRow > maxVisibleRow { break }
-            let rowTopInTerminal = CGFloat(promptRow - yDisp) * rowH - subOffset
-            let topY = terminalFrame.minY + rowTopInTerminal
+        nextMarkers.reserveCapacity(min(blocks.count, snapshot.visibleLines.count))
+
+        for block in blocks {
+            guard let line = snapshot.line(forAbsoluteRow: block.promptStartRow) else { continue }
+            let rowH = max(1, CGFloat(line.lineRect.height))
+            let topY = terminalTopInGutter + CGFloat(line.lineRect.minY)
             guard topY + rowH >= 0 && topY <= bounds.height else { continue }
 
             let durationString = block.duration.flatMap(Self.formatDuration)
             nextMarkers.append(
                 VisibleMarker(
                     blockID: block.id,
-                    bufferRow: promptRow,
+                    bufferRow: block.promptStartRow,
                     topY: topY,
                     rowHeight: rowH,
                     phase: block.phase,
@@ -166,7 +151,6 @@ final class SemanticCommandGutterView: NSView {
                 || abs(a.rowHeight - b.rowHeight) >= 0.25 {
                 return true
             }
-            // `draw(_:)` snaps dot & pill vertical positions to integer `centerY`.
             if round(a.topY + a.rowHeight * 0.5) != round(b.topY + b.rowHeight * 0.5) {
                 return true
             }
@@ -176,7 +160,7 @@ final class SemanticCommandGutterView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard !visibleMarkers.isEmpty, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let isDark = terminal?.appliedColorKey?.paletteIsDark ?? true
+        let isDark = lastPaletteIsDark
         let leftCenterX = max(5.5, min(6.5, bounds.width * 0.015))
         let canDrawBadges = bounds.width >= 260
         let promptDotCG = isDark ? Self.promptDotColorDark : Self.promptDotColorLight
@@ -211,7 +195,6 @@ final class SemanticCommandGutterView: NSView {
             ctx.setFillColor(dotColor)
             ctx.fillEllipse(in: dotRect)
 
-            // Draw right-aligned duration + non-zero exit status badge when room permits
             guard canDrawBadges else { continue }
             let nonZeroCode = (marker.exitCode ?? 0) != 0 ? marker.exitCode : nil
             let badgeText: String

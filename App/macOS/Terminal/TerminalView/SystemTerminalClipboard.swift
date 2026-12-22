@@ -7,8 +7,6 @@ import AppKit
 /// a null pointer inside a Swift existential container.
 @MainActor
 final class SystemTerminalClipboard: TerminalClipboard {
-    static let shared = SystemTerminalClipboard()
-
     init() {}
 
     private var pasteboard: NSPasteboard? {

@@ -1,5 +1,4 @@
 import AppKit
-import CoreText
 import Foundation
 import SSHMonCore
 import SwiftTerm
@@ -17,6 +16,9 @@ enum SSHTerminalAppearance {
     static let maxScrollbackLimit = 100_000
     static let scrollbackLimitOptions: [Int] = [5_000, 10_000, 25_000, 50_000, 100_000]
 
+    @MainActor static var layoutMetrics: any MacTerminalLayoutMetrics { MacTerminalAppearanceProvider() }
+    @MainActor static var presentationBuilder: any MacTerminalPresentationBuilder { MacTerminalAppearanceProvider() }
+
     private static let optionAsMetaKey = "terminal.optionAsMeta.v1"
     private static let confirmMultilinePasteKey = "terminal.confirmMultilinePaste.v1"
     private static let copyOnSelectKey = "terminal.copyOnSelect.v1"
@@ -24,10 +26,6 @@ enum SSHTerminalAppearance {
     private static let rightClickMouseReportingKey = "terminal.rightClickMouseReporting.v1"
     private static let shellIntegrationAutoInjectKey = "terminal.shellIntegrationAutoInject.v1"
 
-    /// Strictly 1-cell monospace Nerd Fonts for Powerlevel10k / Oh My Zsh / modern CLIs.
-    /// Non-Mono Nerd Font families (e.g. "MesloLGS Nerd Font", "Hack Nerd Font") use 2-cell
-    /// wide proportional icons (`isFixedPitch == false`) that overflow adjacent terminal columns,
-    /// so they must never be used as primary or fallback cascade fonts.
     private static let preferredNerdFontCandidates: [String] = [
         "MesloLGS NF",
         "MesloLGS Nerd Font Mono",
@@ -53,12 +51,13 @@ enum SSHTerminalAppearance {
         let title: String
     }
 
-    @MainActor private static var cachedFontOptions: [FontOption]?
+    struct ResolvedFontInfo: Equatable, Sendable {
+        let familyName: String
+        let postScriptName: String?
+        let fallbackFamilies: [String]
+    }
 
     @MainActor static func availableFontOptions() -> [FontOption] {
-        if let cachedFontOptions {
-            return cachedFontOptions
-        }
         var options: [FontOption] = [
             FontOption(id: autoFontID, title: "自动适配（优先 p10k / Nerd Font）"),
             FontOption(id: systemMonoID, title: "SF Mono（系统等宽）")
@@ -71,7 +70,6 @@ enum SSHTerminalAppearance {
         for builtin in ["Menlo", "Monaco"] where availableFamilies.contains(builtin) && seen.insert(builtin).inserted {
             options.append(FontOption(id: builtin, title: builtin))
         }
-        cachedFontOptions = options
         return options
     }
 
@@ -179,17 +177,9 @@ enum SSHTerminalAppearance {
         return nil
     }
 
-    @MainActor private static var resolvedFontCache: [String: NSFont] = [:]
-
-    /// Builds a terminal font with a CoreText cascade list that includes installed
-    /// 1-cell monospace Nerd Fonts (for Powerlevel10k / Oh My Zsh / CLI glyphs) and PingFang SC (for crisp Chinese).
-    @MainActor static func resolvedFont(family: String, size: CGFloat) -> NSFont {
-        let clampedSize = size.isFinite ? min(22, max(10, size)) : defaultFontSize
-        let normalizedFamily = legacyNonMonoUpgrades[family] ?? family
-        let cacheKey = "\(normalizedFamily)|\(Int(round(clampedSize * 100)))"
-        if let cached = resolvedFontCache[cacheKey] {
-            return cached
-        }
+    @MainActor static func resolveFontDescriptorInfo(family: String, size: CGFloat) -> ResolvedFontInfo {
+        let clampedSize = size.isFinite ? min(maxFontSize, max(minFontSize, size)) : defaultFontSize
+        let normalizedFamily = normalizedFontFamily(family)
         let availableFamilies = Set(NSFontManager.shared.availableFontFamilies)
 
         let baseFont: NSFont
@@ -208,89 +198,41 @@ enum SSHTerminalAppearance {
             baseFont = .monospacedSystemFont(ofSize: clampedSize, weight: .regular)
         }
 
-        var cascadeDescriptors: [NSFontDescriptor] = []
+        var fallbacks: [String] = []
         for candidate in preferredNerdFontCandidates where availableFamilies.contains(candidate) && candidate != baseFont.familyName {
             if instantiateMonospaceFont(family: candidate, size: clampedSize) != nil {
-                cascadeDescriptors.append(NSFontDescriptor(fontAttributes: [.family: candidate]))
+                fallbacks.append(candidate)
             }
         }
         for cjkFamily in ["PingFang SC", "Hiragino Sans GB", "Heiti SC"] where availableFamilies.contains(cjkFamily) {
-            cascadeDescriptors.append(NSFontDescriptor(fontAttributes: [.family: cjkFamily]))
+            fallbacks.append(cjkFamily)
         }
-        let resolved: NSFont
-        if cascadeDescriptors.isEmpty {
-            resolved = baseFont
-        } else {
-            let descriptor = baseFont.fontDescriptor.addingAttributes([.cascadeList: cascadeDescriptors])
-            resolved = NSFont(descriptor: descriptor, size: clampedSize) ?? baseFont
-        }
-        resolvedFontCache[cacheKey] = resolved
-        return resolved
+        return ResolvedFontInfo(
+            familyName: baseFont.familyName ?? "Menlo",
+            postScriptName: baseFont.fontName,
+            fallbackFamilies: fallbacks
+        )
     }
 
-    @MainActor static func apply(
-        to terminal: SSHShellView,
-        fontSize: CGFloat = defaultFontSize,
-        fontFamily: String = autoFontID,
-        lineHeightMultiplier: CGFloat = lineHeight,
-        fontLigatures: Bool = true,
-        scrollbackLimit: Int? = nil,
-        cursorStyle: TerminalCursorStyle? = nil,
-        theme: TerminalColorTheme = .adaptive,
-        isDark: Bool = true
-    ) {
-        terminal.lineHeightMultiplier = lineHeightMultiplier.isFinite ? min(1.5, max(1.0, lineHeightMultiplier)) : lineHeight
-        terminal.fontLigaturesEnabled = fontLigatures
-        terminal.font = resolvedFont(family: fontFamily, size: fontSize)
-        terminal.clearsDefaultBackground = false
-        terminal.disableFullRedrawOnAnyChanges = true
-        terminal.layerContentsPlacement = .topLeft
-        terminal.layerContentsRedrawPolicy = .duringViewResize
-        terminal.useBrightColors = true
-        let currentScrollback = terminal.getTerminal().options.scrollback
-        let targetScrollback: Int
-        if let scrollbackLimit {
-            targetScrollback = clampScrollbackLimit(scrollbackLimit)
-        } else {
-            targetScrollback = max(currentScrollback, defaultScrollbackLimit)
+    @MainActor static func resolvedFont(family: String, size: CGFloat) -> NSFont {
+        let clampedSize = size.isFinite ? min(maxFontSize, max(minFontSize, size)) : defaultFontSize
+        let info = resolveFontDescriptorInfo(family: family, size: clampedSize)
+        let baseFont = (info.postScriptName.flatMap { NSFont(name: $0, size: clampedSize) })
+            ?? instantiateMonospaceFont(family: info.familyName, size: clampedSize)
+            ?? .monospacedSystemFont(ofSize: clampedSize, weight: .regular)
+        guard !info.fallbackFamilies.isEmpty else { return baseFont }
+        let cascadeDescriptors = info.fallbackFamilies.map {
+            NSFontDescriptor(fontAttributes: [.family: $0])
         }
-        if currentScrollback != targetScrollback {
-            terminal.changeScrollback(targetScrollback)
-        }
-        if let cursorStyle {
-            terminal.getTerminal().setCursorStyle(swiftTermCursorStyle(for: cursorStyle))
-        }
-        applyColors(to: terminal, theme: theme, isDark: isDark)
-        terminal.configureScrollIndicator()
-    }
-
-    @MainActor static func applyColors(to terminal: SSHShellView, theme: TerminalColorTheme = .adaptive, isDark: Bool) {
-        let palette = theme.palette(appIsDark: isDark)
-        let desiredName: NSAppearance.Name = palette.isDark ? .darkAqua : .aqua
-        let nextKey = SSHShellView.AppliedColorKey(theme: theme, paletteIsDark: palette.isDark)
-        if terminal.appliedColorKey == nextKey, terminal.appearance?.name == desiredName {
-            (terminal.superview as? TerminalContainer)?.syncBackgroundColor()
-            return
-        }
-        terminal.appliedColorKey = nextKey
-        if terminal.appearance?.name != desiredName {
-            terminal.appearance = NSAppearance(named: desiredName)
-        }
-        terminal.nativeForegroundColor = nsColor(palette.foreground)
-        terminal.nativeBackgroundColor = nsColor(palette.background)
-        terminal.caretColor = nsColor(palette.caret)
-        terminal.caretTextColor = terminal.nativeBackgroundColor
-        terminal.selectedTextBackgroundColor = nsColor(palette.selection, alpha: palette.selectionAlpha)
-        terminal.installColors(palette.ansi.map(ansiColor))
-        (terminal.superview as? TerminalContainer)?.syncBackgroundColor()
-        terminal.refreshDisplayForSurfaceActivation(forceFullRedraw: true)
+        let descriptor = baseFont.fontDescriptor.addingAttributes([.cascadeList: cascadeDescriptors])
+        return NSFont(descriptor: descriptor, size: clampedSize) ?? baseFont
     }
 
     static func swiftUICanvasColor(theme: TerminalColorTheme, appIsDark: Bool) -> NSColor {
         nsColor(theme.palette(appIsDark: appIsDark).background)
     }
 
-    private static func nsColor(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
+    static func nsColor(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
         NSColor(
             srgbRed: CGFloat((hex >> 16) & 0xFF) / 255.0,
             green: CGFloat((hex >> 8) & 0xFF) / 255.0,
@@ -299,11 +241,12 @@ enum SSHTerminalAppearance {
         )
     }
 
-    private static func ansiColor(_ value: UInt32) -> SwiftTerm.Color {
-        SwiftTerm.Color(
-            red: UInt16((value >> 16) & 255) * 257,
-            green: UInt16((value >> 8) & 255) * 257,
-            blue: UInt16(value & 255) * 257
+    static func nsColor(from frame: TerminalFrameColor, alpha: CGFloat = 1) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat(frame.redUnit),
+            green: CGFloat(frame.greenUnit),
+            blue: CGFloat(frame.blueUnit),
+            alpha: alpha
         )
     }
 }
