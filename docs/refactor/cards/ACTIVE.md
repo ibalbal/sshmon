@@ -6,7 +6,8 @@
 | P2-02b-2 B2b 引擎配置 | — | — | ✅ 合入主线 |
 | P2-02b-2 B2c 语义 / 完成 / 端口 | — | — | ✅ 合入 34d15d5 |
 | 接口补充 replaceLeaf | — | — | ✅ 2026-12-22 |
-| B1 回归 · 旧控制器指定投递 | agy（单进程，主仓库） | 见 [卡](../dispatch/P2-B1-legacy-delivery-fix-agy.md) | 执行中（2026-12-22） |
+| B1 回归 · 旧控制器指定投递 | — | — | ✅ 2026-12-22（f4a0c00–bf59a5b，direct/mas PASS） |
+| P2-0506-pre 共用接口 | agy（worktree `sshmon-wt/p2-0506-pre`） | SSHMonCore 存档 / 恢复 / 输入、SwiftTerm 鼠标编码（见卡） | 执行中（2026-12-22） |
 | P2-06A+B | — | — | ✅ 合入 65a7b3a |
 
 各卡完成情况见 [TASKS.md](../TASKS.md)。
