@@ -17,6 +17,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         let completion: @Sendable () -> Void
     }
 
+    let sessionID: UUID
     let parserQueue: DispatchQueue
     let stateGuard: TerminalStateGuard
     let platformCallbacks: TerminalSessionPlatformCallbacks
@@ -57,6 +58,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     var lastAttachedInfo: AirTTYTerminalAttachedInfo?
     var currentSessionID: String?
     var currentPTYSessionID: String?
+    var ptyOutputIdentity = PTYOutputIdentity()
     var pendingRestoredBaseline: TerminalSessionRestoredBaseline?
     var hasEverAttached = false
     var allowLiveProbes = false
@@ -90,6 +92,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     ) {
         let queue = DispatchQueue(label: "com.airtty.terminal.parser.\(id.uuidString)", qos: .userInitiated)
         queue.setSpecific(key: queueKey, value: ())
+        self.sessionID = id
         self.parserQueue = queue
         self.stateGuard = stateGuard
         self.platformCallbacks = platformCallbacks
@@ -108,6 +111,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
 
         var initialState = TerminalSessionState()
         initialState.scroll = stateGuard.scrollState
+        _ = stateGuard.applySemanticSummary(to: &initialState)
         initialState.checkpoint = checkpointController.currentStatus
         self.state = initialState
 
@@ -204,6 +208,18 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
             let segment = batch.segments[batch.segmentIndex]
             if !batch.currentSegmentPrepared {
                 guard validateSegment(segment) else { completeActiveBatch(batch); return }
+                if segment.bytes.isEmpty {
+                    batch.segmentIndex += 1
+                    continue
+                }
+                if segment.kind != .synthetic,
+                   ptyOutputIdentity.prepareNonEmptyOutputFeed(
+                       shellGeneration: segment.shellGeneration,
+                       stateGuard: stateGuard
+                   ) {
+                    allowLiveProbes = false
+                    probes.cancelProbeTimer()
+                }
                 if segment.kind == .live {
                     if !allowLiveProbes { probes.captureHintBaseline(into: &state) }
                     allowLiveProbes = true
@@ -211,10 +227,6 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
                 } else {
                     allowLiveProbes = false
                     probes.cancelProbeTimer()
-                }
-                if segment.bytes.isEmpty {
-                    batch.segmentIndex += 1
-                    continue
                 }
                 batch.remaining = Array(segment.bytes)[...]
                 batch.currentSegmentPrepared = true
@@ -419,6 +431,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         restoreToken: CheckpointGrant? = nil,
         completion: (@MainActor @Sendable (Bool) -> Void)?
     ) {
+        _ = stateGuard.applySemanticSummary(to: &state)
         let effectiveRestoreToken = restoreToken ?? pendingRestorePublishToken
         let snapshot = TerminalSessionSnapshot(
             inputStamp: inputGate.parsedStamp,

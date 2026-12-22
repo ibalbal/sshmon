@@ -103,26 +103,109 @@ public struct TerminalClipboardRequest: Sendable, Equatable {
     }
 }
 
-/// Platform-side effect callbacks dispatched by `TerminalSessionCore` (§3, revised Addendum 7, P2-03 handoff).
+/// Point-in-time snapshot of parser-owned interaction modes (§13.6.1).
+/// Actual input encoding and paste admission always re-read live modes on `parserQueue`.
+public struct TerminalModeSnapshot: Sendable, Equatable {
+    public let alternateScreen: Bool
+    public let bracketedPasteMode: Bool
+    public let mouseReportingEnabled: Bool
+    public let cursorHidden: Bool
+    public let synchronizedOutput: Bool
+
+    public init(
+        alternateScreen: Bool = false,
+        bracketedPasteMode: Bool = false,
+        mouseReportingEnabled: Bool = false,
+        cursorHidden: Bool = false,
+        synchronizedOutput: Bool = false
+    ) {
+        self.alternateScreen = alternateScreen
+        self.bracketedPasteMode = bracketedPasteMode
+        self.mouseReportingEnabled = mouseReportingEnabled
+        self.cursorHidden = cursorHidden
+        self.synchronizedOutput = synchronizedOutput
+    }
+}
+
+/// Atomic point-in-time snapshot of OSC 133 semantic command blocks and buffer coordinates (§13.6.1).
+public struct TerminalSemanticSnapshot: Sendable, Equatable {
+    public let sessionID: UUID
+    public let revision: UInt64
+    public let bufferGeneration: UInt64
+    public let reflowGeneration: UInt64
+    public let historyTrimBaseline: Int
+    public let blocks: [SemanticCommandBlock]
+
+    public init(
+        sessionID: UUID,
+        revision: UInt64,
+        bufferGeneration: UInt64,
+        reflowGeneration: UInt64,
+        historyTrimBaseline: Int,
+        blocks: [SemanticCommandBlock]
+    ) {
+        self.sessionID = sessionID
+        self.revision = revision
+        self.bufferGeneration = bufferGeneration
+        self.reflowGeneration = reflowGeneration
+        self.historyTrimBaseline = historyTrimBaseline
+        self.blocks = blocks
+    }
+}
+
+/// Errors thrown by `TerminalSessionCore.commandOutput(blockID:revision:includeCommand:)` (§13.6.1).
+public enum TerminalSemanticReadError: Error, Sendable, Equatable {
+    case stale
+    case unavailable
+    case notFound
+}
+
+/// Live first-completion event delivered in parse order when an OSC 133 command enters `.finished` (§13.6.1).
+public struct TerminalCommandCompletion: Sendable, Equatable {
+    public let sessionID: UUID
+    public let blockID: UInt64
+    public let revision: UInt64
+    public let command: String?
+    public let exitCode: Int?
+
+    public init(
+        sessionID: UUID,
+        blockID: UInt64,
+        revision: UInt64,
+        command: String?,
+        exitCode: Int?
+    ) {
+        self.sessionID = sessionID
+        self.blockID = blockID
+        self.revision = revision
+        self.command = command
+        self.exitCode = exitCode
+    }
+}
+
+/// Platform-side effect callbacks dispatched by `TerminalSessionCore` (§3, §13.6.1, §13.7, P2-03 handoff).
 public struct TerminalSessionPlatformCallbacks: Sendable {
     public var clipboardCopy: (@Sendable (TerminalClipboardRequest) -> Void)?
     public var notification: (@Sendable (_ title: String, _ body: String) -> Void)?
     public var sizeChanged: (@Sendable (TerminalSize) -> Void)?
     public var inputFollowRequested: (@MainActor @Sendable () -> Void)?
     public var reconnectFailed: (@Sendable (AirTTYConnError) -> Void)?
+    public var commandFinished: (@Sendable (TerminalCommandCompletion) -> Void)?
 
     public init(
         clipboardCopy: (@Sendable (TerminalClipboardRequest) -> Void)? = nil,
         notification: (@Sendable (_ title: String, _ body: String) -> Void)? = nil,
         sizeChanged: (@Sendable (TerminalSize) -> Void)? = nil,
         reconnectFailed: (@Sendable (AirTTYConnError) -> Void)? = nil,
-        inputFollowRequested: (@MainActor @Sendable () -> Void)? = nil
+        inputFollowRequested: (@MainActor @Sendable () -> Void)? = nil,
+        commandFinished: (@Sendable (TerminalCommandCompletion) -> Void)? = nil
     ) {
         self.clipboardCopy = clipboardCopy
         self.notification = notification
         self.sizeChanged = sizeChanged
         self.inputFollowRequested = inputFollowRequested
         self.reconnectFailed = reconnectFailed
+        self.commandFinished = commandFinished
     }
 }
 

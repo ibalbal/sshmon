@@ -207,7 +207,8 @@ final class TerminalProgressReportEventTests: XCTestCase {
             .synchronizedOutput(false),
             .progress(.init(state: .error, progress: 60)),
             .progress(.init(state: .remove, progress: nil)),
-            .semanticMark(.commandFinished(exitCode: 0))
+            .semanticMark(.commandFinished(exitCode: 0)),
+            .semanticCommandFinished(.init(blockID: 1, command: "cargo build", exitCode: 0))
         ]
 
         XCTAssertEqual(parseEvents(input, maxSlice: 0), expected)

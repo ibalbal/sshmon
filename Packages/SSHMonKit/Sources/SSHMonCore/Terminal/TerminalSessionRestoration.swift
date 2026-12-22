@@ -346,6 +346,7 @@ extension TerminalSessionParserDriver {
         parsedShellGeneration = nil
         writableShellGeneration = nil
         currentPTYSessionID = nil
+        ptyOutputIdentity.reset()
         pendingRestoredBaseline = nil
         hasUncommittedSyntheticOutput = false
         probes.applyRestoredMetadata(title: "", workingDirectory: nil, into: &state)

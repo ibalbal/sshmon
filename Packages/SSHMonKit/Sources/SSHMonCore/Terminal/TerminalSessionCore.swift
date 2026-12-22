@@ -208,6 +208,7 @@ public final class TerminalSessionCore: Identifiable {
                 : .disabled
         var initialState = TerminalSessionState()
         initialState.scroll = guardState.scrollState
+        _ = guardState.applySemanticSummary(to: &initialState)
         initialState.checkpoint = TerminalCheckpointStatus(
             eligibility: initialEligibility,
             lastSavedAt: nil,

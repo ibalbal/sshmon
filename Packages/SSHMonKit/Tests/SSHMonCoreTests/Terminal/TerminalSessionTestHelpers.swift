@@ -16,10 +16,12 @@ final class RecordedPlatformCallbacks: Sendable {
         var notifications: [RecordedNotification] = []
         var sizeChanges: [TerminalSize] = []
         var reconnectFailures: [AirTTYConnError] = []
+        var commandCompletions: [TerminalCommandCompletion] = []
         var onClipboard: (@Sendable (TerminalClipboardRequest) -> Void)?
         var onNotification: (@Sendable (RecordedNotification) -> Void)?
         var onSizeChanged: (@Sendable (TerminalSize) -> Void)?
         var onReconnectFailed: (@Sendable (AirTTYConnError) -> Void)?
+        var onCommandFinished: (@Sendable (TerminalCommandCompletion) -> Void)?
     }
     private let storage = OSAllocatedUnfairLock(initialState: Storage())
 
@@ -27,11 +29,13 @@ final class RecordedPlatformCallbacks: Sendable {
         onClipboard: (@Sendable (TerminalClipboardRequest) -> Void)? = nil,
         onNotification: (@Sendable (RecordedNotification) -> Void)? = nil,
         onSizeChanged: (@Sendable (TerminalSize) -> Void)? = nil,
-        onReconnectFailed: (@Sendable (AirTTYConnError) -> Void)? = nil
+        onReconnectFailed: (@Sendable (AirTTYConnError) -> Void)? = nil,
+        onCommandFinished: (@Sendable (TerminalCommandCompletion) -> Void)? = nil
     ) {
         storage.withLock {
             $0.onClipboard = onClipboard; $0.onNotification = onNotification
             $0.onSizeChanged = onSizeChanged; $0.onReconnectFailed = onReconnectFailed
+            $0.onCommandFinished = onCommandFinished
         }
     }
 
@@ -49,6 +53,9 @@ final class RecordedPlatformCallbacks: Sendable {
             },
             reconnectFailed: { [weak self] error in
                 self?.storage.withLock { $0.reconnectFailures.append(error); return $0.onReconnectFailed }?(error)
+            },
+            commandFinished: { [weak self] completion in
+                self?.storage.withLock { $0.commandCompletions.append(completion); return $0.onCommandFinished }?(completion)
             }
         )
     }
@@ -58,6 +65,7 @@ final class RecordedPlatformCallbacks: Sendable {
     var notifications: [RecordedNotification] { storage.withLock { $0.notifications } }
     var sizeChanges: [TerminalSize] { storage.withLock { $0.sizeChanges } }
     var reconnectFailures: [AirTTYConnError] { storage.withLock { $0.reconnectFailures } }
+    var commandCompletions: [TerminalCommandCompletion] { storage.withLock { $0.commandCompletions } }
 }
 
 final class ManualTerminalSessionScheduler: TerminalSessionScheduling {
