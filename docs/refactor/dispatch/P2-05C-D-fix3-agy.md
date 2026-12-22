@@ -71,7 +71,6 @@ static func resolve(state: WorkbenchState, bots: WorkbenchBotStore, localSession
 ## 不做（已记入 BACKLOG）
 
 - 删除主分屏后，恢复出的选中项会丢失。
-- 广播失败屏障放在视图里，关窗重开后会被清掉。
 
 ## 验收
 
