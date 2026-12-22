@@ -1,4 +1,4 @@
-# 阶段 3 · 多账号换号与续跑：设计与验收规格（v2，2026-12-22）
+# 阶段 3 · 多账号换号与续跑：设计与验收规格（v3，2026-12-22；号池经 Codex 窄审 `dispatch/P3-account-pool-review-codex.last.md`）
 
 状态：用户已确认目标。v1 经 Codex 对抗审查判为 REJECT（`dispatch/P3-account-switching-review-codex.last.md`），v2 吸收全部 P0 / P1 后，等用户确认再写入 PLAN §3.4 / P3-05。凡标「需实测」的事实，用真实 CLI 验证，不凭记忆。
 
@@ -14,15 +14,27 @@
 - **硬约束**：
   1. 只用官方 CLI 登录和运行。不伪造客户端或设备指纹，不调用非公开接口，不改官方 CLI 的二进制、请求或会话文件。
   2. AirTTY 不读、不存、不复制、不跨机器传输凭据。每台机器各自登录。登录终端不进入录屏、回放和事件记录。
-  3. **并发作用域**：同一个 AI，在 AirTTY 管理的全部执行中（本机，以及 Mesh 内能协调到的节点），同一时间只有一个号在执行。AirTTY 之外用户自己开的终端不在承诺范围内，界面上注明。
+  3. **并发作用域 = 号池内单号**（Codex 审查 2026-12-22）：每个号池（执行节点 × 引擎 × 工作域）同一时间只有一个号在执行。不同节点（如 Mac 与服务器 Bot）、不同工作域（个人 / 公司）各自用各自的号，相当于用户在不同机器、不同身份下各用一个号；不做跨节点协调，断网时各节点仍能独立运行。AirTTY 之外用户自己开的终端不在承诺范围内，界面上注明。
   4. 只在官方信号确认额度用尽时才换号。限流、断网、登录失效、服务故障都不换号；登录失效提示用户重新登录，不自动反复登录。
   5. 不在后台逐号轮询额度。只读取每个号自己运行时官方给出的信号，加上用户主动刷新。
   6. 重置后的恢复加随机延迟，避免多个 Run 同时扎堆启动。
 - **身份隔离需实测**：配置目录隔离不等于身份隔离，CLI 可能使用系统钥匙串。P3-00 实测时一并验证：环境变量是否会继承进来、已有的登录是否会串号、同一个账号能否被重复登记（重复登记要拒绝）。
 
-## 2. 模型：Run 持有任务，Attempt 持有执行，Profile 只代表身份
+## 2. 模型：号池持有当前号，Run 持有任务，Attempt 持有执行，Profile 只代表身份
+**v3 号池（用户 2026-12-22 同意）**：同一个 AI 会有多个 Workspace 并行（阶段 4 验收要求同仓库 3 个 Workspace 并行）。如果每个 Run 各自选号，就会同时用多个号，违反「不并发用多个号」。
+- 池键 **AccountPool = (executionNode, engine, workDomain)**，由**执行节点的 netd 独占**；Profile 属于该节点（凭据不跨机）。服务器上的 Bot 由服务器 netd 的号池管理，Mac 离线不影响。池内同一时间只有一个 **activeProfile**。
+- 该引擎在该工作域下的所有 Run 都用 activeProfile。一个号同时跑多个会话属于正常使用。
+- activeProfile 额度用尽时**整池切换** = 冻结启动 → 旧号执行清零 → 原子更新当前号 → 各 Run 独立恢复（只出一张确认卡或一条通知）。
+  - **换号只提交一次，各 Run 独立恢复**：新号下某个 Run 启动失败，只影响该 Run（按第 5 节处理），不触发整池回滚或重新选号，避免重放其他 Run 已交付的输入（P0）。
+  - **跨域授权只作用于获授权的 Workspace**，禁止整池跨工作域（P0）。
+  - 冻结期间禁止旧号新启动；某个 Attempt 卡在 draining 超时 → 明确显示阻塞的任务，允许用户终止；未确认旧执行全部结束前不启用新号（P1）。
+  - 只恢复因本次换号而中断、且仍允许运行的 Run；原本暂停、等待用户确认、已取消的 Run 保持原状（P1）。
+  - 额度用尽由池统一判断，只接受「当前号 + 当前执行批次」的事件；多个 Attempt 同时报用尽只触发一次，旧号迟到事件忽略（P1）。
+- Workspace 归属一个工作域，只能使用该工作域的号池。跨工作域交接默认不发生，只有用户为某个 Workspace 显式授权另一个池时才发生。
+- Attempt = PLAN §3.0 里已有的「运行尝试」（审批本来就绑定在它上面），不新增概念。
 ```
-Profile  { id, engine, node, displayName, priority, enabled, configDir,
+AccountPool { executionNode, engine, workDomain, members: [ProfileID] (priority 顺序), activeProfileID?, mode: oneTap | auto, switchEpoch }
+Profile  { id, engine, node, displayName, enabled, configDir,
            login: unknown | loggedIn(accountLabel) | loggedOut | expired,
            quota: QuotaSnapshot?, workDomain: personal | work(orgLabel) }
 Run      { id, workspace, engine, constraints: [PinnedConstraint], checkpoints }   // 一件事
@@ -78,7 +90,7 @@ Profile 增加 `kind = apiKey`。Key 存 Keychain，通过官方 CLI 支持的�
 2. 一键模式：不点击就不换号。点击与定时器同时触发，只生效一次。
 3. 全部用尽 → waiting → 到点重新判断（周额度仍用尽则继续等）→ 续跑。
 4. 遇到 429、断网、5xx 不换号；登录失效时提示重新登录，不继续选号。
-5. 任何时刻，AirTTY 管理范围内同一个 AI 只有一个号在执行。
+5. 任何时刻，每个号池内只有一个号在执行；整池切换：3 个 Workspace 并行、其中 1 个卡在 draining、1 个原本暂停、新号下 1 个启动失败 → 其余 Run 各自正常恢复，暂停的保持暂停，失败的不影响他人且无重放。
 6. 在每个故障注入点杀掉 netd 再重启：不重复启动、不重放已交付的输入；结果不明时进入 paused。
 7. 旧审批迟到、重投，都不能批准新 Attempt 的动作。
 8. 跨工作域交接未授权时暂停，不发送任何内容。
@@ -91,7 +103,7 @@ Profile 增加 `kind = apiKey`。Key 存 Keychain，通过官方 CLI 支持的�
 |---|---|---|
 | P3-00 补充 | Profile / Attempt / PinnedConstraint / 审批绑定 / 数据授权契约；实测各引擎的配置目录、钥匙串隔离、登录状态命令、额度信号，以及 A 方式的实验结论 | 同 P3-00 |
 | P3-05a | 账号隔离、官方登录流程、额度识别与显示 | P3-02 |
-| P3-05b | **手动换号**：交接视图、PinnedConstraint、审批终止、启动幂等、崩溃恢复、副作用验收 | P3-05a、P3-04 |
-| P3-05c | **自动换号策略**：风险确认、资格判断、waiting 定时续跑 | P3-05b |
-| P3-05d（后做） | API Key 额度与预算 | P3-05c |
+| P3-05b | **手动换号（含整池切换）**：号池与当前号、交接视图、PinnedConstraint、审批终止、启动幂等、崩溃恢复、副作用验收；验收第 5 条整池场景 | P3-05a、P3-04 |
+| P3-05c | **自动换号策略**：风险确认、资格判断、waiting 定时续跑（只增加触发策略） | P3-05b、P3-01b（Codex 已接入） |
+| P3-05d → 并入 P4-04 | API Key 额度、预算上限、费用统计；Bot 选号池 | P4-04 |
 | UI | 号管理页、额度环、换号确认卡、风险确认页：先出 SwiftUI 原型由用户审批 | P3-05a |

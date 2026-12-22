@@ -55,22 +55,24 @@
 | P2-11 | Codex → 返工 agy（用户 2026-12-13） | P2-01 | ✅ 5f0f9dc…0aacec2（[审查](cards/P2-11.review.md)：返工 2 轮后通过，独立 worktree 门禁 PASS） | 协议版本与能力握手（Claude 补充，用户 2026-12-12 同意）：统一复用 `proto.ProtocolHandshake`，`GET /v1/conn/hello`、请求带版本头、`upgradeRequired`、能力列表；对端同样握手；Swift 按能力而非字段存在判断。契约见 [P2-11-interface A 部分](cards/P2-11-interface.md)；一张卡分本机与对端两段；先于 P2-02b-1a 与 P2-09 [卡](cards/P2-11.md) |
 | PW-01 | 待定 | P2-01 | ⏸ | **暂不安排（用户 2026-12-12）**：Windows 客户端迁移到 P1/P2 新接口（删除旧 `/v1/bridge/pty` 等调用与 `MeshLinkType` 旧路由模型，共享 IPC、错误码、状态机与 golden）（全项目审阅 M6） |
 | **阶段 3 · Agent CLI** | | | | |
-| P3-00 | Claude | P2-08 | ⬜ | Agent 层接口契约，先定四项前置（PLAN §3.0）：最小领域模型（Workspace/Session/Run 身份，提前自 P4-01）、五引擎能力矩阵（交互 PTY 与结构化进程/RPC 两种执行方式）、审批状态机（唯一 `brokerNodeID`，可重同步不丢事件）、远端三种运行模式分开验收 |
+| P3-00 | Claude | P2-08 | ⬜ | Agent 层接口契约，先定四项前置（PLAN §3.0）：最小领域模型（Workspace/Session/Run 身份，提前自 P4-01）、五引擎能力矩阵（交互 PTY 与结构化进程/RPC 两种执行方式）、审批状态机（唯一 `brokerNodeID`，可重同步不丢事件）、远端三种运行模式分开验收；补充号池 / 运行尝试 / PinnedConstraint / 跨域授权契约与各引擎实测（[方案](design/P3-account-switching.md) §9） |
 | P3-01 | agy | P3-00 | ⬜ | Catalog + **首个引擎** Adapter（发现/启动/解析/审批参数/配额），用于纵向闭环；首个引擎为 **Claude Code**（用户 2026-12-12） |
 | P3-02 | agy | P3-01 | ⬜ | SessionManager + EventBus（SSE） |
 | P3-03 | agy | P3-02 | ⬜ | 远端 Agent：有 netd 远端 + 零安装（ReverseHookTunnel）+ 远端会话托管程序（P2-00 U4） |
 | P3-04 | agy | P3-02 | ⬜ | 唯一审批链到手机（netd→服务端→APNs→决定回流）（可与 P3-03 并行） |
-| P3-05 | agy | P3-02 | ⬜ | 配额统一 + 续跑真正重启 + 多账号配置档与一键 / 自动换号（用户 2026-12-21；**方案待 12-22 讨论**：[待议](design/P3-account-continuation-pending.md)）（可与 P3-03/04 并行） |
+| P3-05a | agy | P3-02 | ⬜ | 多账号：号的登记与官方登录、额度识别与显示、位置页额度摘要（[方案](design/P3-account-switching.md)，用户 2026-12-22 确认）（可与 P3-03/04 并行） |
+| P3-05b | agy | P3-05a, P3-04 | ⬜ | 手动一键换号（含号池与整池切换）+ 配额统一 + 续跑真正重启 + 全部执行安全（启动幂等、不重放、审批终止、崩溃恢复）；验收含 3 Workspace 并行整池切换 |
+| P3-05c | agy | P3-05b, P3-01b | ⬜ | 自动换号策略（风险确认、资格判断、等待后定时续跑），只增加触发策略 |
 | P3-06 | agy | P3-02 | ⬜ | Swift 改为消费 netd：删除 BotCLI*/PATH/配额解析；启动 Agent UI |
-| P3-07 | agy | P3-04, P3-06 | ⬜ | 审批卡（招牌组件）Mac/iPhone/Watch（SwiftUI 原型先审） |
+| P3-07 | agy | P3-04, P3-06 | ⬜ | 审批卡（招牌组件，含换号确认卡、风险确认页）Mac/iPhone/Watch（SwiftUI 原型先审） |
 | P3-01b | agy | P3-03, P3-04 | ⬜ | 首个引擎纵向闭环（本机交互 + headless → 真实审批 + 手机决定 + 断线恢复 → 远端两种模式）验收通过后，扩展其余 4 个引擎 Adapter |
-| P3-08 | agy | P3-01b, P3-05..07 | ⬜ | `scripts/agent-smoke.sh` 5 引擎冒烟 + 端到端验收 + 故障矩阵中阶段 3 相关的行 |
+| P3-08 | agy | P3-01b, P3-05..07 | ⬜ | `scripts/agent-smoke.sh` 5 引擎冒烟（含两个真实号换号续跑） + 端到端验收 + 故障矩阵中阶段 3 相关的行 |
 | **阶段 4 · Bots/编排 + 操作页面** | | | | |
 | P4-01 | Claude | P3-08 | ⬜ | 领域模型接口契约（Location/Project/Workspace/Session/Bot/Automation/Run/Task/TaskAttempt），附能力清单、需保留的测试、数据迁移方案；按三个里程碑组织 |
 | P4-00 | Claude + agy | P4-01 | ⬜ | 删除半成品（Go 与 Swift 各一份，可并行）：**在替代契约之后**执行 |
 | P4-02 | agy | P4-00 | ⬜ | 里程碑 1：领域模型 + SQLite + 订阅 API |
 | P4-03 | agy | P4-02 | ⬜ | 里程碑 1：Workspace/worktree 全功能 |
-| P4-04 | agy | P4-07 | ⬜ | 里程碑 2：Bots + Automation（cron/webhook/CI/告警），在里程碑 1 主链路验收后开工 |
+| P4-04 | agy | P4-07 | ⬜ | 里程碑 2：Bots + Automation（cron/webhook/CI/告警），在里程碑 1 主链路验收后开工；Bot 选号池 + API Key 额度与预算（[方案](design/P3-account-switching.md) §7） |
 | P4-05 | agy | P4-04 | ⬜ | 里程碑 3：编排 Run/Task/TaskAttempt + `airtty` CLI + `--on` 跨机 + 竞赛配方 |
 | P4-06 | agy | P4-01 | ⬜ | 页面信息架构 SwiftUI 原型（全部页面，先审） |
 | P4-07 | agy | P4-03, P4-06 | ⬜ | 里程碑 1：macOS 项目/Workspace + 审查交付（diff 批注→Session、PR、Checks），完成即验收主链路 |
@@ -177,9 +179,12 @@ CLI 实测参数见 `phase-0-evidence/cli-help/`（agy 1.5.26、opencode 1.18.15
 - 删除：iOS 对不存在的 `/api/v1/autopilot/runs` 的服务端依赖（Swift 侧由 P3-06/P4 处理）。
 - 测试：两端同时决定只生效一次、过期拒绝、离线补发。
 
-### P3-05 · 配额与续跑（Claude）
-- 配额只在 Go 计算（终端文本、JSONL、headless 流三来源），经 EventBus 推送；`resume_scheduler` 触发 `SessionManager.Resume` 真正重启/续跑，删除 `resume_control.go:155` 合成事件做法。
-- 多账号配置档 + 一键换号 / 自动换号 + 交接摘要续跑（PLAN §3.4，用户 2026-12-21）；P3-00 能力矩阵须列出各 CLI 的配置目录指定方式；P3-07 审批卡同批出「换号」提示与设置原型（SwiftUI 原型先审）。
+### P3-05a / b / c · 配额、续跑与多账号换号（规格 [`design/P3-account-switching.md`](design/P3-account-switching.md)，用户 2026-12-22 确认）
+- 配额只在 Go 计算（终端文本、JSONL、headless 流三来源），经 EventBus 推送；`resume_scheduler` 触发 `SessionManager.Resume` 真正重启/续跑，删除 `resume_control.go:155` 合成事件做法（P3-05b）。
+- 05a：号的登记（官方 CLI 登录、独立配置目录、重复登记拒绝）、额度识别与显示、位置页额度摘要。
+- 05b：号池 `(执行节点, 引擎, 工作域)` 与当前号、手动一键换号与整池切换、交接视图 + PinnedConstraint、启动幂等、输入交付后不重放、审批随 Attempt 终止、崩溃恢复；验收规格 §8 全部（自动触发除外）。
+- 05c：自动换号策略（风险确认、资格判断、等待后定时续跑加随机延迟），只增加触发策略。
+- P3-07 审批卡同批出换号确认卡、风险确认页与号管理页原型（SwiftUI 原型先审）。API Key 额度并入 P4-04。
 
 ### P3-06 · Swift 消费 netd（agy）
 - 删除：`BotCLIInvocationBuilder`、`BotCLIStreamParser(+Adapters/+FieldHelpers)`、`BotCLIRunner`、`LocalAgentDiscovery`/`RemoteAgentDiscovery` 的 PATH 拼装（4 份）、`AgentQuotaTextParser`、`LocalCodexQuotaReader`、`mergedPATHPrefix`、Swift `AgentCLICatalog`、Mac 对 `/v1/agent/approvals/pending` 的轮询、`TerminalApprovalRegistry`。
