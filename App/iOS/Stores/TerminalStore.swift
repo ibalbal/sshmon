@@ -249,6 +249,7 @@ public final class TerminalStore {
             guard tree.leaves.count == 2 else { return false }
         } else if tree.leaves.count == 2 {
             guard tree.replaceLeaf(tree.leaves[1], with: sessionID) else { return false }
+            tree.focus(sessionID)
         } else {
             let anchorID = tree.focused ?? tree.leaves[0]
             var dual = TerminalSplitTree(leaf: anchorID)

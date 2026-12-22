@@ -101,43 +101,6 @@ public struct TerminalSplitWorkspaceLayout: Equatable, Sendable {
     }
 }
 
-extension TerminalSplitTree {
-    /// Replaces `oldID` with `newID` using only public tree operations while preserving exact topology and ratios.
-    mutating func replaceLeaf(_ oldID: UUID, with newID: UUID) -> Bool {
-        guard oldID != newID, leaves.contains(oldID), !leaves.contains(newID) else { return false }
-        if leaves.count <= 1 { self = TerminalSplitTree(leaf: newID); return true }
-        if leaves.count < TerminalSplitTree.maxLeaves {
-            let count = leaves.count
-            split(oldID, axis: .horizontal, inserting: newID)
-            guard leaves.count == count + 1, leaves.contains(newID) else { return false }
-            remove(oldID)
-            return leaves.count == count && focused == newID
-        }
-        guard let root else { return false }
-        func mapped(_ id: UUID) -> UUID { id == oldID ? newID : id }
-        func firstLeaf(_ n: Node) -> UUID {
-            switch n { case .leaf(let id): mapped(id); case .split(_, _, let f, _, _): firstLeaf(f) }
-        }
-        func splitID(holding lhs: UUID, and rhs: UUID, in n: Node) -> UUID? {
-            guard case let .split(id, _, first, second, _) = n else { return nil }
-            if case .leaf(lhs) = first, case .leaf(rhs) = second { return id }
-            return splitID(holding: lhs, and: rhs, in: first) ?? splitID(holding: lhs, and: rhs, in: second)
-        }
-        var rebuilt = TerminalSplitTree(leaf: firstLeaf(root))
-        func expand(_ n: Node) {
-            guard case let .split(_, axis, first, second, ratio) = n else { return }
-            let anchor = firstLeaf(first), sibling = firstLeaf(second)
-            rebuilt.split(anchor, axis: axis, inserting: sibling, before: false)
-            if let r = rebuilt.root, let createdID = splitID(holding: anchor, and: sibling, in: r) {
-                rebuilt.setRatio(ratio, split: createdID)
-            }
-            expand(first); expand(second)
-        }
-        expand(root); rebuilt.focus(newID); self = rebuilt
-        return leaves.contains(newID) && focused == newID
-    }
-}
-
 /// Regular-width terminal workspace rendering directly from `TerminalStore`'s unified layout.
 struct TerminalSplitWorkspaceView: View {
     @Environment(TerminalStore.self) private var terminalStore
