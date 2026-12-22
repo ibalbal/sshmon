@@ -1,0 +1,11 @@
+## 06C-0 · 返工 1 补充：hostedPTYSessionID 改由所有者直接记录（agy，worktree `sshmon-wt/p2-06c`）
+**先读 `docs/refactor/cards/AGY-CODE-RULES.md`。** 所有命令都在前台运行，加 `timeout 1200`，不要在后台运行任何命令。不要执行 kill/pkill，不要读 `.git`，不要运行 git。返工 1 的其他内容已通过 Claude 审查，不要改动。
+
+问题（Claude 读代码时发现）：`TerminalSessionCore.swift:197–216` 用 `HostedPTYObserver` 包了一层 `hostingResolver`，在解析回调里旁路抓取 PTY ID，再用 `OSAllocatedUnfairLock` 和一份已发布副本做同步。这是在别人的调用点挂钩子，而不是让所有者直接记录。
+
+要求：
+- 删除 `HostedPTYObserver`、`latestHostedPTYSessionIDLock`，以及构造时对 resolver 的包装。
+- 在 Core 主线程发布 `state` 的同一处，即现有的 `commit` 路径：新的 `state.link` 为 `.attached(info)`，并且 `hostingResolver.hosting(for: info)` 是托管类型时，把 `publishedHostedPTYSessionID` 设为 `info.ptySessionID`；同时发出 `hostedPTYSessionID` 的观察变更。
+- 构造时的初始值 `initialHostedPTYSessionID` 保留。
+- 现有的 `TerminalSessionDeferredAndIdentityTests` 必须全部通过（断线后 ID 不变；首次附着后得到 ID）。
+- 跑 SSHMonKit 全量测试和 `scripts/check-unwired-hooks.sh`。在报告「返工 1」末尾追加一小段说明，然后停止。
