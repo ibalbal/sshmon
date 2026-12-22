@@ -149,17 +149,55 @@ extension TerminalSessionCore {
         return id
     }
 
-    private func beginForget(_ outcome: TerminalCloseOutcome?) -> AirTTYCheckpointRemovalPermit? {
+    private enum ForgetPreparation {
+        case remove(AirTTYCheckpointRemovalPermit)
+        case noCheckpoint
+        case rejected
+    }
+
+    private func beginForget(_ outcome: TerminalCloseOutcome?) -> ForgetPreparation {
         let authority = checkpoints.authority
-        guard !restoreRejected, scope.isLive else { return nil }
+        guard !restoreRejected, scope.isLive else { return .rejected }
         let coordinator = checkpoints.coordinator
         let version = scope.unreadable
         return coordinator.lock.withLock {
-            let id = driver.checkpointController.controllerID
-            guard let binding = coordinator.controllers[id]?.binding else { return nil }
-            coordinator.controllers[id]?.forgotten = true
-            guard case .attempt(let permit) = authority.forget(binding, outcome: outcome, unreadable: version) else { return nil }
-            return permit
+            let controllerID = driver.checkpointController.controllerID
+            guard var entry = coordinator.controllers[controllerID] else { return .rejected }
+            if let binding = entry.binding {
+                entry.forgotten = true
+                coordinator.controllers[controllerID] = entry
+                guard case .attempt(let permit) = authority.forget(binding, outcome: outcome, unreadable: version) else {
+                    return .rejected
+                }
+                return .remove(permit)
+            }
+            // No checkpoint binding exists for this controller: treat as no checkpoint to remove
+            // only when this Core never had checkpoint access (e.g., unlogged-in direct session or
+            // guest/unverified policy) or already attached without binding and owns no disk slot.
+            // Unattached checkpoint-authorized Cores (e.g. stale pre-start Core) remain rejected.
+            let hasNoCheckpointToRemove: Bool
+            if entry.access == nil {
+                hasNoCheckpointToRemove = true
+            } else if entry.attached && !hasInitialRestoreCheckpoint && version == nil {
+                hasNoCheckpointToRemove = authority.lock.withLock { authority.slots[self.id]?.file == nil }
+            } else {
+                hasNoCheckpointToRemove = false
+            }
+            guard hasNoCheckpointToRemove else { return .rejected }
+            entry.forgotten = true
+            coordinator.controllers[controllerID] = entry
+            return .noCheckpoint
+        }
+    }
+
+    private func settleForget(_ preparation: ForgetPreparation) async -> Bool {
+        switch preparation {
+        case .remove(let permit):
+            return await finishForget(permit)
+        case .noCheckpoint:
+            return true
+        case .rejected:
+            return false
         }
     }
 
@@ -178,15 +216,15 @@ extension TerminalSessionCore {
     @discardableResult
     public func forget(terminating: Bool) async -> TerminalForgetOutcome {
         if let (mode, task) = pendingForget, terminating == mode { return await task.value }
-        let permit = terminating || failedRemoval != nil ? nil : beginForget(nil)
+        let preparation: ForgetPreparation = (terminating || failedRemoval != nil) ? .rejected : beginForget(nil)
         if !terminating { isForgotten = true }
-        let task = Task { await performForget(terminating: terminating, permit: permit) }
+        let task = Task { await performForget(terminating: terminating, preparation: preparation) }
         pendingForget = (terminating, task)
         defer { pendingForget = nil }
         return await task.value
     }
 
-    private func performForget(terminating: Bool, permit: AirTTYCheckpointRemovalPermit?) async -> TerminalForgetOutcome {
+    private func performForget(terminating: Bool, preparation: ForgetPreparation) async -> TerminalForgetOutcome {
         if let failedRemoval {
             if failedRemoval.request.unreadable != nil {
                 do { try await checkpoints.rescanForRemoval() }
@@ -203,7 +241,7 @@ extension TerminalSessionCore {
                 cancelPendingRestore()
                 await waitForRestoreTask()
             }
-            let removed = await finishForget(permit)
+            let removed = await settleForget(preparation)
             if !isEnded {
                 if hasStarted && hasLaunchedTransport && !state.isHistoryOnly && restorationMode != .historyOnly {
                     await detachInternal(saveFinalCheckpoint: false)
@@ -222,10 +260,10 @@ extension TerminalSessionCore {
         case .confirmedHostExit:
             pendingRestoringCheckpoint = nil
             deferredStart.clearPending()
-            let permit = beginForget(outcome)
+            let preparation = beginForget(outcome)
             isForgotten = true
             await driver.revokePersistenceAndPublish()
-            let removed = await finishForget(permit)
+            let removed = await settleForget(preparation)
             return removed ? .forgotten : .removalFailed(hostExitConfirmed: true)
         case .denied(let reason):
             return .denied(reason: reason)
