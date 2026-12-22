@@ -149,3 +149,6 @@
 
 - **P2 · 关闭帧不带期望的 shellGeneration**（confirm-target 审查，2026-12-22）：Core 已经在发出关闭之前校验附着身份，但换壳事件如果还卡在背压队列里没到 Core，关闭帧仍可能结束新 shell（`TerminalSessionLifecycle.swift:325–328、402–407`、`AirTTYPTYActivity.swift:433–434`）。要彻底解决，需要在 `pty.closeRequest` 帧里带上 `expectShellGeneration`，由宿主校验（Go 与 Swift 双方协议改动，契约由 Claude 改）。**以后再评估**：做 P2-08 端到端验收时，或者出现会自动重生 shell 的宿主时。
 - **P2 · 不同 forget mode 的并发重试争用 failedRemoval**（同上）：`TerminalSessionLifecycle.swift:265–283、291–302`。
+
+- **P2 · 远端吊销设备后，离线冷启动仍可查看本地历史**（06C-D 审查，2026-12-23）：`restoreSession` 用缓存的凭据离线成功，存档仍可读。离线时无法在本机强制执行吊销，因为数据已经在磁盘上。**重新评估的时机**：P2-09 的威胁模型升级时。
+- **06D 范围 · 移除主机时一并忘记它的存档**（06C-D 审查）：现在已移除主机的存档在冷恢复时仍会恢复成标签，然后附着失败（`TerminalStore+ColdRestore.swift:155–168、403–407`）。Mac 端的 05D 也做同样处理。
