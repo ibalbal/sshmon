@@ -165,12 +165,13 @@ final class TerminalSessionB1bTests: XCTestCase {
         let denied = await core.deliver(paste, to: target)
         XCTAssertEqual(denied, .rejected(.bracketedPasteRequired))
         await f.feed(.output(makeOutputSegment("\u{1b}[?2004h", at: 0)))
+        XCTAssertEqual(f.follows, 0)
         let written = await core.deliver(paste, to: target)
         await f.feed(.input(.discarded(bytes: 15)))
         XCTAssertEqual(written, .written(bytes: 15))
         let writes = await f.fake.acceptedWrites
         XCTAssertEqual(writes, [Data("中".utf8), Data([0, 255]), Data((start + "a\rb" + end).utf8)])
-        XCTAssertEqual(f.follows, 0)
+        XCTAssertEqual(f.follows, 1)
         await core.detach()
         XCTAssertNotNil(other.core.writeTarget)
         await other.feed(observer)
@@ -361,7 +362,7 @@ final class TerminalSessionB1bTests: XCTestCase {
             let pending = await enqueue(core, target)
             switch event {
             case .detach: await core.detach()
-            case .close: await core.close()
+            case .close: _ = await core.close(expecting: target.identity)
             case .revoke:
                 await f.fake.inject(observer)
                 await f.fake.inject(controller)

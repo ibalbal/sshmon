@@ -164,7 +164,7 @@ final class TerminalSessionB1aTests: XCTestCase {
         XCTAssertEqual(ended, .unavailable)
     }
 
-    func testR3PermissionMatrixAndNotices() async {
+    func testR3PermissionMatrixAndNotices() async throws {
         for role in [nil, observer, shared, controller] {
             let f = Fixture()
             f.core.start()
@@ -199,12 +199,14 @@ final class TerminalSessionB1aTests: XCTestCase {
             }.map(\.count), [2])
             if role == shared {
                 await f.fake.enqueueCloseVerdict([.controlDenied(reason: "owner", kind: .close)])
-                let close = Task { await f.core.close() }
+                let target = try XCTUnwrap(f.core.currentAttachmentIdentity)
+                let close = Task { await f.core.close(expecting: target) }
                 await f.demand.wait(count: f.count + 1)
                 let unavailable = await f.core.requestControl()
                 XCTAssertEqual(unavailable, .unavailable)
                 await f.core.waitUntilParserIdle()
-                await close.value
+                let outcome = await close.value
+                XCTAssertEqual(outcome, .denied(reason: "owner"))
                 XCTAssertEqual(f.core.lastCloseOutcome, .denied(reason: "owner"))
             }
             await f.core.detach()
@@ -227,7 +229,7 @@ final class TerminalSessionB1aTests: XCTestCase {
         }
     }
 
-    func testR4CoalescesAndFencesLateResults() async {
+    func testR4CoalescesAndFencesLateResults() async throws {
         for event in [AirTTYTerminalEvent.shellReplaced(generation: 2),
                       .attached(makeTestAttachedInfo()), .ended(exitCode: 0, error: nil),
                       .controlDenied(reason: "write", kind: .write)] {
@@ -238,6 +240,7 @@ final class TerminalSessionB1aTests: XCTestCase {
             }
             f.core.start()
             await f.feed(.attached(makeTestAttachedInfo()), .controlChanged(observer))
+            let target = try XCTUnwrap(f.core.currentAttachmentIdentity)
             let first = Task { await f.core.requestControl() }
             await entered.wait()
             let second = Task { @MainActor in
@@ -248,7 +251,7 @@ final class TerminalSessionB1aTests: XCTestCase {
             var expected = TerminalControlRequestResult.superseded
             switch event {
             case .ended:
-                await f.core.close()
+                _ = await f.core.close(expecting: target)
             case .attached:
                 await f.feed(event, .controlChanged(observer))
             case .controlDenied:
@@ -376,14 +379,16 @@ final class TerminalSessionB1aTests: XCTestCase {
         await f.core.detach()
     }
 
-    func testR1FinalBarrierSettlesPendingKeysOnce() async {
+    func testR1FinalBarrierSettlesPendingKeysOnce() async throws {
         let f = Fixture()
         f.core.start()
         await f.feed(.attached(makeTestAttachedInfo()), .controlChanged(controller))
+        let target = try XCTUnwrap(f.core.currentAttachmentIdentity)
         let writes = f.core.driver.writer.writes
         XCTAssertNotNil(writes.reserve(.key(.init(key: .functional(.up))), source: f.core.inputSource))
         XCTAssertNotNil(writes.reserve(.key(.init(key: .functional(.up), eventType: .release)), source: f.core.inputSource))
-        await f.core.close()
+        let outcome = await f.core.close(expecting: target)
+        XCTAssertEqual(outcome, .confirmedHostExit(exitCode: 0))
         XCTAssertEqual(f.core.recentFeedbackEvents.compactMap {
             if case .inputNotice(let notice) = $0.kind { return notice }
             return nil

@@ -213,7 +213,7 @@ final class TerminalPre0506InterfaceTests: XCTestCase {
         await transport.finishStream()
     }
 
-    // MARK: - I-1.4: Unopened .historyOnly Core can forget(terminating: false)
+    // MARK: - I-1.4: Unopened .historyOnly Core can forget(.historyOnly)
 
     func testI1UnopenedHistoryOnlyCoreCanForgetManagedAndInProcessCheckpointsWithoutStart() async throws {
         let (store, _) = makeIsolatedCheckpointStore()
@@ -241,7 +241,7 @@ final class TerminalPre0506InterfaceTests: XCTestCase {
                 initialSize: size
             )
             // Deliberately do NOT call core.start().
-            let outcome = await core.forget(terminating: false)
+            let outcome = await core.forget(.historyOnly)
             XCTAssertEqual(outcome, .forgotten)
             let calls = await fake.calls
             XCTAssertTrue(calls.isEmpty, "historyOnly forget must never touch transport")
@@ -269,7 +269,7 @@ final class TerminalPre0506InterfaceTests: XCTestCase {
             restorationMode: .historyOnly,
             initialSize: size
         )
-        let denied = await revokedCore.forget(terminating: false)
+        let denied = await revokedCore.forget(.historyOnly)
         XCTAssertEqual(denied, .removalFailed(hostExitConfirmed: false))
         let stillThere = try await store.all(for: freshLogin)
         XCTAssertEqual(stillThere.count, 1)
