@@ -57,7 +57,7 @@ extension TerminalSessionCore {
         hasStarted ? .user(publishedInputStamp) : .unbound
     }
 
-    private func inputFollow() -> TerminalInputFollow? {
+    func inputFollow() -> TerminalInputFollow? {
         guard inputAppearance.scrollToBottomOnInput else { return nil }
         return { [weak self, revision = scrollRevision] in
             guard let self, self.scrollRevision == revision, self.canRead,
@@ -119,10 +119,16 @@ extension TerminalSessionParserDriver {
         guard let id = writer.writes.reserve(input, source: source) else { return }
         parserQueue.async { [weak self] in
             guard let self else { return }
-            guard let kind = self.writer.writes.commit(id, encode: self.encodeInput) else { return }
-            self.dispatchUserInputAndSchedule(kind)
-            if let follow, !self.stateGuard.readContent({ $0.isCurrentBufferAlternate }) {
-                DispatchQueue.main.async { follow() }
+            switch self.writer.writes.commit(id, encode: self.encodeInput) {
+            case .notAccepted:
+                return
+            case .accepted(let kind):
+                if let kind {
+                    self.dispatchUserInputAndSchedule(kind)
+                }
+                if let follow, !self.stateGuard.readContent({ $0.isCurrentBufferAlternate }) {
+                    DispatchQueue.main.async { follow() }
+                }
             }
         }
     }

@@ -115,7 +115,7 @@ final class TerminalSessionConcurrencyTests: XCTestCase {
         XCTAssertGreaterThan(session.metrics.totalParsedBytes, 0)
     }
 
-    func testConcurrentOutputStormSearchAndHostClose() async {
+    func testConcurrentOutputStormSearchAndHostClose() async throws {
         let corpus = Self.makeStressCorpus(lines: 6_000)
         let transport = ReleaseBenchmarkTransport(
             corpus: corpus,
@@ -146,7 +146,11 @@ final class TerminalSessionConcurrencyTests: XCTestCase {
             session.scroll(.toBottom)
         }
 
-        await session.close()
+        let attached = await waitUntil(session) { $0.currentAttachmentIdentity != nil }
+        XCTAssertTrue(attached)
+        let target = try XCTUnwrap(session.currentAttachmentIdentity)
+        let outcome = await session.close(expecting: target)
+        XCTAssertEqual(outcome, .confirmedHostExit(exitCode: 0))
         let copiedFrames = await pump.stop()
 
         XCTAssertEqual(session.state.link, .ended(exitCode: 0, error: nil))

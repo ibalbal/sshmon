@@ -146,7 +146,7 @@ final class TerminalDeferredAttachTests: XCTestCase {
             XCTAssertTrue(calls.isEmpty, "Revoked deferred Core must never start transport")
         }
 
-        // 2. forget(terminating: false) before attachIfDeferred()
+        // 2. forget(.historyOnly) before attachIfDeferred()
         do {
             let (store, _) = makeIsolatedCheckpointStore()
             let login = try XCTUnwrap(store.signIn(account: "acct-fgt"))
@@ -163,7 +163,7 @@ final class TerminalDeferredAttachTests: XCTestCase {
             )
             core.start()
             await core.waitForRestoreTask()
-            let forgot = await core.forget(terminating: false)
+            let forgot = await core.forget(.historyOnly)
             XCTAssertEqual(forgot, .forgotten)
 
             let r = await core.attachIfDeferred()
@@ -387,6 +387,7 @@ final class TerminalDeferredAttachTests: XCTestCase {
     }
 
     func testDeferredAttachForgetUnconfirmedKeepsPermitAndAttachesOnce() async throws {
+        let foreignID = try await makeProbeAttachmentIdentity(size: size)
         let transport = FakeTerminalPTYTransport(
             script: [.attached(makeTestAttachedInfo(ptySessionID: "pty-bg-keep"))],
             closeVerdicts: [[.controlDenied(reason: "observer-only", kind: .close)], [.ended(exitCode: 0, error: nil)]]
@@ -397,20 +398,22 @@ final class TerminalDeferredAttachTests: XCTestCase {
         XCTAssertTrue(restored)
         await f.core.waitForRestoreTask()
 
-        // Closing unattached background tab returns .terminationUnconfirmed and keeps Core + permit intact.
-        let unconfirmed = await f.core.forget(terminating: true)
-        XCTAssertEqual(unconfirmed, .terminationUnconfirmed(error: nil))
+        // Closing unattached background tab has no live identity, returns .targetChanged, and keeps Core + permit intact.
+        XCTAssertNil(f.core.currentAttachmentIdentity)
+        let unconfirmed = await f.core.forget(.terminating(expecting: foreignID))
+        XCTAssertEqual(unconfirmed, .targetChanged)
         XCTAssertFalse(f.core.isEnded)
         if case .restored = f.core.state.link {} else { XCTFail("expected .restored, got \(f.core.state.link)") }
         let text = await f.core.screenText(range: .init(startRow: 0, startCol: 0, endRow: 0, endCol: 40))
         XCTAssertTrue(text.contains("KEEP_BG_SCREEN"))
         let file = try XCTUnwrap(f.store.authority.lock.withLock { f.store.authority.slots[f.cp.sessionID]?.file })
-        XCTAssertNil(f.store.authority.eviction(file), "display protection must remain active after unconfirmed forget")
+        XCTAssertNil(f.store.authority.eviction(file), "display protection must remain active after rejected terminating forget")
         let callsAfterForget = await f.transport.calls
         XCTAssertTrue(callsAfterForget.isEmpty)
 
-        // Direct close() while still unattached also leaves deferred state intact.
-        await f.core.close()
+        // Direct close(expecting:) while still unattached returns .targetChanged and leaves deferred state intact.
+        let closeOutcome = await f.core.close(expecting: foreignID)
+        XCTAssertEqual(closeOutcome, .targetChanged)
         XCTAssertFalse(f.core.isEnded)
         let callsAfterClose = await f.transport.calls
         XCTAssertTrue(callsAfterClose.isEmpty)
@@ -425,7 +428,8 @@ final class TerminalDeferredAttachTests: XCTestCase {
         // Once attached, close denial preserves live Core & checkpoint; confirmed exit deletes checkpoint.
         let attached = await waitUntil(f.core) { if case .attached = $0.state.link { return true }; return false }
         XCTAssertTrue(attached)
-        let denied = await f.core.forget(terminating: true)
+        let attachedID = try XCTUnwrap(f.core.currentAttachmentIdentity)
+        let denied = await f.core.forget(.terminating(expecting: attachedID))
         XCTAssertEqual(denied, .denied(reason: "observer-only"))
         XCTAssertFalse(f.core.isEnded)
         let r3 = await f.core.attachIfDeferred()
@@ -433,7 +437,7 @@ final class TerminalDeferredAttachTests: XCTestCase {
         let kept = try await f.store.all(for: f.login)
         XCTAssertEqual(kept.compactMap { $0.checkpoint?.sessionID }, [f.cp.sessionID])
 
-        let confirmed = await f.core.forget(terminating: true)
+        let confirmed = await f.core.forget(.terminating(expecting: attachedID))
         XCTAssertEqual(confirmed, .forgotten)
         XCTAssertTrue(f.core.isEnded)
         let gone = try await f.store.all(for: f.login)
@@ -441,6 +445,7 @@ final class TerminalDeferredAttachTests: XCTestCase {
     }
 
     func testDeferredAttachForgetUnconfirmedDuringRestoreBeforeStartAndNoCheckpoint() async throws {
+        let foreignID = try await makeProbeAttachmentIdentity()
         // 1. In-flight restore (isRestoring == true)
         let f1 = try await makeDeferredFixture(account: "acct-bg-inflight", ptyID: "pty-inflight", offset: 8)
         let reached = TestAsyncGate(), release = DispatchSemaphore(value: 0)
@@ -448,10 +453,9 @@ final class TerminalDeferredAttachTests: XCTestCase {
         f1.core.driver.setBeforePublishRestoreHookForTesting { reached.signal(); _ = release.wait(timeout: .now() + .seconds(10)) }
         f1.core.start()
         await reached.wait()
-        XCTAssertTrue(f1.core.isRestoring)
-        let u1 = await f1.core.forget(terminating: true)
-        XCTAssertEqual(u1, .terminationUnconfirmed(error: nil))
-        XCTAssertFalse(f1.core.isEnded)
+        XCTAssertTrue(f1.core.isRestoring); XCTAssertNil(f1.core.currentAttachmentIdentity)
+        let u1 = await f1.core.forget(.terminating(expecting: foreignID))
+        XCTAssertEqual(u1, .targetChanged); XCTAssertFalse(f1.core.isEnded)
         release.signal()
         let a1 = await f1.core.attachIfDeferred(), a1b = await f1.core.attachIfDeferred()
         XCTAssertEqual(a1, .started); XCTAssertEqual(a1b, .alreadyStarted)
@@ -459,8 +463,9 @@ final class TerminalDeferredAttachTests: XCTestCase {
 
         // 2. Before start() (!hasStarted) and no-checkpoint (.new)
         let f2 = try await makeDeferredFixture(account: "acct-bg-pre", ptyID: "pty-pre", offset: 4)
-        let u2 = await f2.core.forget(terminating: true)
-        XCTAssertEqual(u2, .terminationUnconfirmed(error: nil)); XCTAssertFalse(f2.core.isEnded)
+        XCTAssertNil(f2.core.currentAttachmentIdentity)
+        let u2 = await f2.core.forget(.terminating(expecting: foreignID))
+        XCTAssertEqual(u2, .targetChanged); XCTAssertFalse(f2.core.isEnded)
         f2.core.start(); await f2.core.waitForRestoreTask()
         let a2 = await f2.core.attachIfDeferred(), a2b = await f2.core.attachIfDeferred()
         XCTAssertEqual(a2, .started); XCTAssertEqual(a2b, .alreadyStarted)
@@ -473,18 +478,17 @@ final class TerminalDeferredAttachTests: XCTestCase {
             hostingResolver: TestHostingResolver(.localDaemon),
             restoring: nil, restorationMode: .deferredAttach, opening: .new, initialSize: size
         )
-        c3.start(); await c3.waitUntilParserIdle()
-        let u3 = await c3.forget(terminating: true)
-        XCTAssertEqual(u3, .terminationUnconfirmed(error: nil)); XCTAssertFalse(c3.isEnded)
+        c3.start(); await c3.waitUntilParserIdle(); XCTAssertNil(c3.currentAttachmentIdentity)
+        let u3 = await c3.forget(.terminating(expecting: foreignID))
+        XCTAssertEqual(u3, .targetChanged); XCTAssertFalse(c3.isEnded)
         let a3 = await c3.attachIfDeferred(), a3b = await c3.attachIfDeferred()
         XCTAssertEqual(a3, .started); XCTAssertEqual(a3b, .alreadyStarted)
         await t3.finishStream()
 
-        // 3. Revocation after unconfirmed forget still rejects attach (original permit is never re-acquired)
+        // 3. Revocation after rejected terminating forget still rejects attach (original permit is never re-acquired)
         let f4 = try await makeDeferredFixture(account: "acct-bg-rev", ptyID: "pty-rev-keep")
         f4.core.start(); await f4.core.waitForRestoreTask()
-        let u4 = await f4.core.forget(terminating: true)
-        XCTAssertEqual(u4, .terminationUnconfirmed(error: nil))
+        let u4 = await f4.core.forget(.terminating(expecting: foreignID)); XCTAssertEqual(u4, .targetChanged)
         try await f4.store.removeAll(for: f4.login)
         let revoked = await f4.core.attachIfDeferred()
         XCTAssertEqual(revoked, .revoked)

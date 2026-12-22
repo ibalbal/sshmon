@@ -281,20 +281,30 @@ final class TerminalColdRestoreTests: XCTestCase {
         XCTAssertEqual(starts.count, 1)
         await core.detach()
 
-        // Cancel restore prep immediately via detach(), close(), and forget(false): zero transport.start, zero hang.
-        for action in ["detach", "close", "forget"] {
+        // Cancel restore prep immediately via detach() and forget(.historyOnly): zero transport.start, zero hang.
+        for action in ["detach", "forget"] {
             let f = FakeTerminalPTYTransport()
             let c = makeCore(id: cp.sessionID, transport: f, context: ctx, restoring: cp)
             c.start()
             switch action {
             case "detach": await c.detach()
-            case "close": await c.close()
-            default: _ = await c.forget(terminating: false)
+            default: _ = await c.forget(.historyOnly)
             }
             let cStarts = await f.calls.filter { if case .start = $0 { return true }; return false }
             XCTAssertTrue(cStarts.isEmpty, "cancelled restore (\(action)) must not launch transport")
             if case .ended = c.state.link {} else { XCTFail("expected .ended after \(action)") }
         }
+
+        // Unattached close(expecting:) during restore returns .targetChanged with zero transport.close.
+        let foreignID = try await makeProbeAttachmentIdentity()
+        let fClose = FakeTerminalPTYTransport()
+        let cClose = makeCore(id: cp.sessionID, transport: fClose, context: ctx, restoring: cp)
+        cClose.start()
+        let closeOutcome = await cClose.close(expecting: foreignID)
+        XCTAssertEqual(closeOutcome, .targetChanged)
+        let closeCalls = await fClose.calls.filter { $0 == .close }
+        XCTAssertTrue(closeCalls.isEmpty)
+        await cClose.detach()
     }
 
     // MARK: - Parser Continuation, DEC 2026, Plugin Metadata & Side-Effect Isolation

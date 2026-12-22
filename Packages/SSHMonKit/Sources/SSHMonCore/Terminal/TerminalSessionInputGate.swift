@@ -12,6 +12,25 @@ struct WriteAdmissionStamp: Sendable, Equatable {
     fileprivate(set) var online = false
     fileprivate(set) var inReplay = false
     fileprivate(set) var connectionEpoch: UInt64 = 0
+
+    var attachmentStamp: AttachmentIdentityStamp? {
+        guard online, let sessionID, let generation = writableGeneration else { return nil }
+        return AttachmentIdentityStamp(
+            attachEpoch: attachEpoch,
+            handleID: handleID,
+            sessionID: sessionID,
+            generation: generation,
+            generationEpoch: generationEpoch
+        )
+    }
+}
+
+struct AttachmentIdentityStamp: Sendable, Equatable {
+    let attachEpoch: UInt64
+    let handleID: String?
+    let sessionID: String
+    let generation: UInt64
+    let generationEpoch: UInt64
 }
 
 struct TerminalControlTarget: Sendable, Equatable {
@@ -86,6 +105,7 @@ struct WriteAdmission: Sendable, Equatable {
 
     var sessionID: String? { stamp.sessionID }
     var generation: UInt64? { stamp.writableGeneration }
+    var attachmentStamp: AttachmentIdentityStamp? { stamp.attachmentStamp }
     var immediateSessionID: String? {
         switch kind {
         case .reply, .delivery: sessionID
@@ -104,6 +124,18 @@ struct WriteAdmissionSnapshot: Sendable, Equatable {
     func capture(_ kind: WriteAdmission.Kind, from stamp: WriteAdmissionStamp) -> WriteAdmission? {
         let admission = WriteAdmission(kind: kind, stamp: stamp)
         return validate(admission) == nil ? admission : nil
+    }
+
+    var currentAttachmentStamp: AttachmentIdentityStamp? { current.attachmentStamp }
+
+    func captureAttachmentIdentity(from stamp: WriteAdmissionStamp) -> AttachmentIdentityStamp? {
+        guard let candidate = stamp.attachmentStamp, matchesAttachmentIdentity(candidate) else { return nil }
+        return candidate
+    }
+
+    func matchesAttachmentIdentity(_ identity: AttachmentIdentityStamp) -> Bool {
+        guard isOpen, let current = current.attachmentStamp else { return false }
+        return current == identity
     }
 
     /// A nil rejection means valid. Only Connection decides how to queue offline input.

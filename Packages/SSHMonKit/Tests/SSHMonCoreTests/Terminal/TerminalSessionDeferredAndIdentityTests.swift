@@ -98,9 +98,11 @@ final class TerminalSessionDeferredAndIdentityTests: XCTestCase {
         let callsBefore = await transport.calls
         XCTAssertTrue(callsBefore.isEmpty)
 
-        // Unconfirmed forget(terminating: true) keeps deferred permit & flag intact.
-        let unconfirmed = await core.forget(terminating: true)
-        XCTAssertEqual(unconfirmed, .terminationUnconfirmed(error: nil))
+        // Unattached deferred Core has no attachment identity; mismatched terminating forget keeps permit & flag intact.
+        XCTAssertNil(core.currentAttachmentIdentity)
+        let foreignID = try await makeProbeAttachmentIdentity(size: size)
+        let unconfirmed = await core.forget(.terminating(expecting: foreignID))
+        XCTAssertEqual(unconfirmed, .targetChanged)
         XCTAssertTrue(core.isAwaitingDeferredAttach)
 
         // Foreground focus launches the staged permit and clears isAwaitingDeferredAttach.

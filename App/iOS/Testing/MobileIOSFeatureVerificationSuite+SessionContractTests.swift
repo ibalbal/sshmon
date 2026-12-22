@@ -48,6 +48,7 @@ extension MobileIOSFeatureVerificationSuite {
         var recentFeedbackEvents: [TerminalSessionFeedbackEvent] = []
         var feedbackSequence: UInt64 = 0
         var writeTarget: TerminalWriteTarget?
+        var currentAttachmentIdentity: TerminalAttachmentIdentity?
         var pendingRemovalRetry: MobileTerminalRemovalRetryState?
 
         var isHostMountedInWindow = true
@@ -74,9 +75,12 @@ extension MobileIOSFeatureVerificationSuite {
         private(set) var moveSearchGenerations: [UInt64] = []
         private(set) var scrollLockCalls = 0
         private(set) var scrollToBottomCalls = 0
+        private(set) var recordedCloseTargets: [TerminalAttachmentIdentity] = []
+        private(set) var recordedForgetModes: [TerminalForgetMode] = []
 
         var nextDeferredAttachResult: AirTTYTerminalStartResult = .started
         var nextControlRequestResult: TerminalControlRequestResult = .submitted
+        var nextCloseOutcome: TerminalCloseOutcome = .confirmedHostExit(exitCode: 0)
         var nextForgetOutcome: TerminalForgetOutcome = .forgotten
         var nextDeliveryResult: TerminalDeliveryResult = .rejected(.notAttached)
 
@@ -136,15 +140,20 @@ extension MobileIOSFeatureVerificationSuite {
         func reconnectNow() {}
         func saveCheckpoint() async {}
         func detach() async {}
-        func close() async {}
 
         @discardableResult
-        func forget(terminating: Bool) async -> TerminalForgetOutcome {
-            _ = terminating
+        func close(expecting expected: TerminalAttachmentIdentity) async -> TerminalCloseOutcome {
+            recordedCloseTargets.append(expected)
+            return nextCloseOutcome
+        }
+
+        @discardableResult
+        func forget(_ mode: TerminalForgetMode) async -> TerminalForgetOutcome {
+            recordedForgetModes.append(mode)
             switch nextForgetOutcome {
             case .removalFailed(let confirmed): pendingRemovalRetry = MobileTerminalRemovalRetryState(hostExitConfirmed: confirmed)
             case .forgotten: pendingRemovalRetry = nil
-            case .denied, .terminationUnconfirmed: break
+            case .denied, .terminationUnconfirmed, .targetChanged: break
             }
             return nextForgetOutcome
         }
@@ -308,6 +317,13 @@ extension MobileIOSFeatureVerificationSuite {
             // Compile-time cross-module visibility proof (plain `import SSHMonCore`, no @testable).
             let _: (TerminalSessionCore) -> Bool = \.isAwaitingDeferredAttach
             let _: (TerminalSessionCore) -> String? = \.hostedPTYSessionID
+            let _: (TerminalSessionCore) -> TerminalAttachmentIdentity? = \.currentAttachmentIdentity
+            let _: @MainActor (TerminalSessionCore, TerminalAttachmentIdentity) async -> TerminalCloseOutcome = {
+                await $0.close(expecting: $1)
+            }
+            let _: @MainActor (TerminalSessionCore, TerminalForgetMode) async -> TerminalForgetOutcome = {
+                await $0.forget($1)
+            }
 
             let route = AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 12, peerService: .peer, observedAt: Date())
             let attachedInfo = AirTTYTerminalAttachedInfo(
@@ -447,6 +463,26 @@ extension MobileIOSFeatureVerificationSuite {
                   recovery.recoverySnapshot.activeEntries.count == 1,
                   recovery.recoverySnapshot.activeEntries[0].checkpointSessionID == nil else {
                 throw TestFailure("History-only forget on unopened managed active entry must clear checkpoint while preserving running process")
+            }
+
+            guard driver.currentAttachmentIdentity == nil else {
+                throw TestFailure("Fake driver without attached identity should report nil currentAttachmentIdentity")
+            }
+            driver.nextForgetOutcome = .removalFailed(hostExitConfirmed: true)
+            guard await driver.forget(.historyOnly) == .removalFailed(hostExitConfirmed: true),
+                  driver.pendingRemovalRetry == MobileTerminalRemovalRetryState(hostExitConfirmed: true) else {
+                throw TestFailure("removalFailed must record pendingRemovalRetry")
+            }
+            driver.nextForgetOutcome = .targetChanged
+            guard await driver.forget(.historyOnly) == .targetChanged,
+                  driver.pendingRemovalRetry == MobileTerminalRemovalRetryState(hostExitConfirmed: true) else {
+                throw TestFailure("targetChanged must preserve existing pendingRemovalRetry")
+            }
+            driver.nextForgetOutcome = .forgotten
+            guard await driver.forget(.historyOnly) == .forgotten,
+                  driver.pendingRemovalRetry == nil,
+                  driver.recordedForgetModes == [.historyOnly, .historyOnly, .historyOnly] else {
+                throw TestFailure("Retry forget(.historyOnly) succeeding must clear pendingRemovalRetry")
             }
 
             let windowProvider = FakeMobileWindowRenderThreadProvider()

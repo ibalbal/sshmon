@@ -336,7 +336,7 @@ final class TerminalCheckpointReworkGroupBTests: XCTestCase {
 
         // Inject unlink failure and call forget(false) per Ruling D (closing already-ended tab).
         failRemove.withLock { $0 = true }
-        let outcome1 = await core1.forget(terminating: false)
+        let outcome1 = await core1.forget(.historyOnly)
         XCTAssertEqual(outcome1, .removalFailed(hostExitConfirmed: true), "B7: natural confirmed exit + forget(false) removal failure must preserve hostExitConfirmed == true")
         XCTAssertEqual(core1.state.checkpoint.eligibility, .disabled, "B7: post-ended revocation must publish .disabled")
         XCTAssertNil(core1.state.checkpoint.failure, "B7: post-ended revocation must clear failure")
@@ -385,9 +385,10 @@ final class TerminalCheckpointReworkGroupBTests: XCTestCase {
         XCTAssertEqual(core2.state.checkpoint.eligibility, .enabled)
         XCTAssertEqual(core2.state.checkpoint.failure, .io)
 
-        // Now host confirms exit during forget(true), while unlink fails with EACCES.
+        // Now host confirms exit during terminating forget, while unlink fails with EACCES.
+        let target2 = try XCTUnwrap(core2.currentAttachmentIdentity)
         failRemove2.withLock { $0 = true }
-        let outcome2 = await core2.forget(terminating: true)
+        let outcome2 = await core2.forget(.terminating(expecting: target2))
         XCTAssertEqual(outcome2, .removalFailed(hostExitConfirmed: true))
         XCTAssertEqual(core2.state.checkpoint.eligibility, .disabled, "B7: post-ended revocation must publish .disabled even after .io failure")
         XCTAssertNil(core2.state.checkpoint.failure, "B7: post-ended revocation must clear stale .io failure warning")
@@ -408,14 +409,15 @@ final class TerminalCheckpointReworkGroupBTests: XCTestCase {
         histCore.start()
         let histReady = await waitUntil(histCore) { $0.state.isHistoryOnly }
         XCTAssertTrue(histReady)
-        let termOutcome = await histCore.forget(terminating: true)
-        XCTAssertEqual(termOutcome, .terminationUnconfirmed(error: nil))
+        XCTAssertNil(histCore.currentAttachmentIdentity)
+        let termOutcome = await histCore.forget(.terminating(expecting: target2))
+        XCTAssertEqual(termOutcome, .targetChanged)
         let afterTerm = await store3.load(sessionID: cp3.sessionID)
-        XCTAssertEqual(afterTerm, cp3, "B7: historyOnly forget(true) must keep checkpoint for unknown host")
+        XCTAssertEqual(afterTerm, cp3, "B7: historyOnly terminating forget must keep checkpoint for unknown host")
         await histCore.detach()
         let afterDetach = await store3.load(sessionID: cp3.sessionID)
-        XCTAssertEqual(afterDetach, cp3, "B7: historyOnly local close/detach must keep checkpoint until explicit forget(false)")
-        let explicitForget = await histCore.forget(terminating: false)
+        XCTAssertEqual(afterDetach, cp3, "B7: historyOnly local close/detach must keep checkpoint until explicit forget(.historyOnly)")
+        let explicitForget = await histCore.forget(.historyOnly)
         XCTAssertEqual(explicitForget, .forgotten)
         let afterForget = await store3.load(sessionID: cp3.sessionID)
         XCTAssertNil(afterForget, "B7: explicit forget(false) deletes owned historyOnly checkpoint")

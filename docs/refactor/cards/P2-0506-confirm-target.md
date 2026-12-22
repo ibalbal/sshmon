@@ -35,3 +35,24 @@ Wave 1 六路里，有四路出现了同一类 P0：用户在确认框里点「�
 
 ## 追加 2（05C-C 复审，2026-12-22）
 `TerminalSessionDelivery.swift:69`：交互粘贴投递时没有传入 `inputFollow()`，默认开启跟随时粘贴后不回到底部，违反 `P2-00-interface.md:1758`。修法：`deliver(.paste…)` 与 `paste(_:)` 走同一个输入跟随判定。补测试：跟随开启时回底，关闭时不动。
+
+## Claude 对 Codex 审查的裁定（2026-12-22）
+- **P0 采纳**：公开的 `close()`（`TerminalSessionLifecycle.swift:114–116`）可以绕过 `expecting`。改为 `close(expecting: TerminalAttachmentIdentity)`，身份不一致时不发关闭帧，并返回 `.targetChanged`（返回值类型可以与 forget 共用，也可以新建一个 close outcome，取最简单的方案）。删除不带参数的 `close()`。Mac 与 iOS 契约中 `close()` 的签名，由 05C-D / 06C-D 跟进更新，本卡不改 App。
+- **P0 降为 P2，进 BACKLOG**：Codex 指出，身份校验之后，换壳事件可能还卡在背压队列里没送到 Core，此时关闭帧可能结束新 shell。要彻底解决，需要关闭帧带上期望的 shellGeneration，并由宿主校验，这是 Go 与 Swift 双方的协议改动。降级理由：用户确认的是「关闭这个终端会话」，同一会话里刚被替换出来的新 shell 也属于用户要关闭的会话；而且这个窗口极窄，只有背压加换壳同时发生才会出现。这个问题不涉及安全，不会造成数据丢失，也不会把内容送错对象。
+- **P1 降为 P2，进 BACKLOG**：不同 mode 的并发重试会争用同一个 `failedRemoval`，可能误报 `.removalFailed`。触发需要同时对同一会话发起两种 forget 并重试，窗口极窄，用户只会看到一次多余的重试提示。
+
+本轮只做第一条（`close(expecting:)`），补测试，然后跑 SSHMonKit 全量。在报告末尾追加一段，然后停止。
+
+## 契约跟进（Claude 2026-12-22，合入主线之前必须完成）
+主线上的两份平台契约仍然引用旧签名。旧签名删掉后，主线 App 测试（Mac 的 `extension TerminalSessionCore: MacTerminalSessionDriver {}`，以及 iOS 契约测试替身）会编译失败，所以契约要跟着一起改。契约由 Claude 改，本卡代为执行：
+- `App/macOS/Terminal/Host/MacTerminalHostContracts.swift`：
+  - `close()` 改为 `close(expecting:) -> TerminalCloseOutcome`；
+  - `forget(terminating:)` 改为 `forget(_ mode: TerminalForgetMode)`；
+  - 新增 `var currentAttachmentIdentity: TerminalAttachmentIdentity? { get }`；
+  - 文档注释同步更新。
+- `App/iOS/Terminal/MobileTerminalSessionContracts.swift`：同样的三处改动，同时更新文档注释。
+- 对应的测试替身与测试一起更新：`App/Tests/SSHMonAppTests/MacTerminalHostContractsTests.swift`，以及 `App/iOS/Testing/` 下实现 `MobileTerminalSessionDriving` 的替身。
+- 验证：
+  1. macOS App 测试目标中 `MacTerminalHostContractsTests` 通过（空 extension 的一致性声明仍能编译）；
+  2. iOS 构建（`scripts/build-ios.sh`）通过；
+  3. `scripts/check-unwired-hooks.sh` 通过。

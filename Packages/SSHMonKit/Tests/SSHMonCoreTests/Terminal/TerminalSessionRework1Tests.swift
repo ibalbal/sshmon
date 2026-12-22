@@ -269,7 +269,7 @@ final class TerminalSessionRework1Tests: XCTestCase {
 
     // MARK: - B3: Concurrent close() and detach() preserves confirmed exit & error
 
-    private func runB3Case(endedEvent: AirTTYTerminalEvent, expected: TerminalCloseOutcome) async {
+    private func runB3Case(endedEvent: AirTTYTerminalEvent, expected: TerminalCloseOutcome) async throws {
         let closeEntered = AsyncGate(); let detachEntered = AsyncGate(); let detachRelease = AsyncGate()
         defer { detachRelease.open() }
         let h = await startSession(
@@ -277,21 +277,22 @@ final class TerminalSessionRework1Tests: XCTestCase {
             onDetach: { _ in detachEntered.open(); await detachRelease.wait() },
             onClose: { _ in closeEntered.open() }
         )
-        let closeA = Task { @MainActor in await h.session.close() }
+        let target = try XCTUnwrap(h.session.currentAttachmentIdentity)
+        let closeA = Task { @MainActor in await h.session.close(expecting: target) }
         await closeEntered.wait(); await hopMainActor()
         let detachTask = Task { @MainActor in await h.session.detach() }
         await detachEntered.wait()
-        let closeB = Task { @MainActor in await h.session.close() }
+        let closeB = Task { @MainActor in await h.session.close(expecting: target) }
         await hopMainActor()
         await h.fake.inject(endedEvent); detachRelease.open()
-        await closeA.value; await detachTask.value; await closeB.value
-        XCTAssertEqual(h.session.lastCloseOutcome, expected)
+        let outcomeA = await closeA.value; await detachTask.value; let outcomeB = await closeB.value
+        XCTAssertEqual([outcomeA, outcomeB, h.session.lastCloseOutcome], [expected, expected, expected])
     }
 
-    func testB3ConcurrentCloseAndDetachPreservesConfirmedExitAndError() async {
-        await runB3Case(endedEvent: .ended(exitCode: 130, error: nil), expected: .confirmedHostExit(exitCode: 130))
+    func testB3ConcurrentCloseAndDetachPreservesConfirmedExitAndError() async throws {
+        try await runB3Case(endedEvent: .ended(exitCode: 130, error: nil), expected: .confirmedHostExit(exitCode: 130))
         let timedOut = AirTTYConnError(code: .timedOut, message: "close timed out")
-        await runB3Case(endedEvent: .ended(exitCode: nil, error: timedOut), expected: .attachmentEndedWithoutConfirmedExit(error: timedOut))
+        try await runB3Case(endedEvent: .ended(exitCode: nil, error: timedOut), expected: .attachmentEndedWithoutConfirmedExit(error: timedOut))
     }
 
     // MARK: - B4: Detach during blocked callback suppresses remaining side effects in same slice
