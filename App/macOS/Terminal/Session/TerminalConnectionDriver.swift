@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SSHMonCore
 
 /// Renders a shared terminal attachment in one macOS terminal pane.
@@ -6,13 +7,35 @@ import SSHMonCore
 final class TerminalConnectionDriver {
     private enum Input: Sendable {
         case bytes(TerminalAdmittedInput)
+        case deliver(TerminalAdmittedInput, sessionID: String, DeliveryContinuation)
         case size(TerminalSize)
+    }
+
+    private final class DeliveryContinuation: Sendable {
+        private let pending: OSAllocatedUnfairLock<CheckedContinuation<Bool, Never>?>
+
+        init(_ continuation: CheckedContinuation<Bool, Never>) {
+            pending = OSAllocatedUnfairLock(initialState: continuation)
+        }
+
+        func resume(returning value: Bool) {
+            pending.withLock { slot in
+                let continuation = slot
+                slot = nil
+                return continuation
+            }?.resume(returning: value)
+        }
+
+        deinit {
+            resume(returning: false)
+        }
     }
 
     let service: (any ConnectionService)?
     private(set) var generation = UUID()
     private(set) var attached: AirTTYTerminalAttachedInfo?
 
+    private var pendingAttached: AirTTYTerminalAttachedInfo?
     private var admission = TerminalSessionInputAdmission()
     private var attachment: AirTTYTerminalAttachment?
     private var eventTask: Task<Void, Never>?
@@ -96,15 +119,46 @@ final class TerminalConnectionDriver {
                     inputs.yield(.bytes(input))
                 }
             },
+            deliverData: { [weak self, weak attachment] bytes in
+                guard let self, let attachment else { return false }
+                return await self.deliverData(bytes, to: attachment)
+            },
             resize: { inputs.yield(.size(TerminalSize(cols: $0, rows: $1))) },
             terminate: { [weak self] in self?.close() }
         )
-        inputTask = Task {
+        inputTask = Task { [weak self] in
             for await input in stream {
                 switch input {
                 case .bytes(let input): _ = try? await input.submit(to: attachment)
+                case .deliver(let input, let sessionID, let reply):
+                    guard let self, self.attachment === attachment, self.attached?.sessionID == sessionID else {
+                        reply.resume(returning: false)
+                        continue
+                    }
+                    do {
+                        let sent = try await input.submit(to: attachment)
+                        let stayedAttached = self.attachment === attachment && self.attached?.sessionID == sessionID
+                        reply.resume(returning: sent && stayedAttached)
+                    } catch {
+                        reply.resume(returning: false)
+                    }
                 case .size(let size): await attachment.resize(size)
                 }
+            }
+        }
+    }
+
+    private func deliverData(_ bytes: [UInt8], to attachment: AirTTYTerminalAttachment) async -> Bool {
+        guard !bytes.isEmpty, self.attachment === attachment, let attached, let inputs,
+              let input = admission.admit(Data(bytes), forSessionID: attached.sessionID) else {
+            return false
+        }
+        let sessionID = attached.sessionID
+        return await withCheckedContinuation { continuation in
+            let reply = DeliveryContinuation(continuation)
+            let result = inputs.yield(.deliver(input, sessionID: sessionID, reply))
+            if case .terminated = result {
+                reply.resume(returning: false)
             }
         }
     }
@@ -116,6 +170,10 @@ final class TerminalConnectionDriver {
         admission.observe(event)
         switch event {
         case .attached(let info):
+            pendingAttached = info
+        case .controlChanged:
+            guard let info = pendingAttached else { break }
+            pendingAttached = nil
             generation = UUID()
             attached = info
             session.applyAttachedConnection(info)
@@ -124,9 +182,10 @@ final class TerminalConnectionDriver {
             session.receiveAttachedOutput(segment.bytes, generation: generation)
         case .input(let notice):
             session.applyInputNotice(notice)
-        case .shellReplaced, .streamGap, .replayEnded, .routeChanged, .controlChanged, .controlDenied, .reconnecting, .reconnected:
+        case .shellReplaced, .streamGap, .replayEnded, .routeChanged, .controlDenied, .reconnecting, .reconnected:
             break // P2-05/06 接入
         case .daemonRestarting:
+            pendingAttached = nil
             stateTask?.cancel()
             stateTask = nil
             session.beginDaemonRestart()
@@ -200,6 +259,7 @@ final class TerminalConnectionDriver {
         eventTask = nil
         attachment = nil
         attached = nil
+        pendingAttached = nil
         admission = TerminalSessionInputAdmission()
     }
 

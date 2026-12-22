@@ -115,6 +115,7 @@ public final class MobileTerminalSessionController: Identifiable {
     @ObservationIgnored var lastAppliedColorSchemeIsDark: Bool = true
     @ObservationIgnored var lastAppliedStoreCursorStyle: TerminalCursorStyle?
     @ObservationIgnored private var attachment: AirTTYTerminalAttachment?
+    @ObservationIgnored private var pendingAttachment: AirTTYTerminalAttachedInfo?
     @ObservationIgnored private var attachedSessionID: String?
     @ObservationIgnored private var admission = TerminalSessionInputAdmission()
     @ObservationIgnored private var eventTask: Task<Void, Never>?
@@ -255,10 +256,10 @@ public final class MobileTerminalSessionController: Identifiable {
                 switch event {
                 case .output(let segment):
                     coalescer.enqueue(segment.bytes)
-                case .streamGap, .replayEnded, .routeChanged,
-                     .controlDenied, .reconnecting, .reconnected:
-                    break // P2-05/06 接入
-                case .attached, .controlChanged, .shellReplaced, .daemonRestarting, .reconnectFailed, .input, .ended:
+                case .attached, .controlChanged, .controlDenied, .shellReplaced,
+                     .streamGap, .replayEnded, .routeChanged,
+                     .reconnecting, .reconnected,
+                     .daemonRestarting, .reconnectFailed, .input, .ended:
                     let rendered = await MainActor.run { [weak self] in
                         guard let self, self.attachment === attachment else { return false }
                         coalescer.flushSynchronously()
@@ -309,20 +310,18 @@ public final class MobileTerminalSessionController: Identifiable {
         admission.observe(event)
         switch event {
         case .attached(let info):
-            let previousPTY = ptySessionID
-            ptySessionID = info.ptySessionID ?? ""
-            attachedSessionID = info.sessionID
-            isResumedPersistentPTY = info.resumed
-            sessionSnapshot = nil
-            if info.replacedSession {
-                terminalView.resetModesPreservingHistory()
-                connectionNotice = String(localized: "原会话已结束，已打开新会话")
-                removePersistedRecord(previousPTY)
-            }
-            savePersistedRecord()
-            setPhase(.connected)
-            observeSession(info.sessionID, events: events)
+            pendingAttachment = info
+        case .controlChanged:
+            guard let info = pendingAttachment else { break }
+            pendingAttachment = nil
+            applyAttached(info, events: events)
+        case .reconnecting:
+            if case .reconnecting = phase { break }
+            setPhase(.reconnecting(Date()))
+        case .reconnected:
+            if case .reconnecting = phase { setPhase(.connected) }
         case .daemonRestarting:
+            pendingAttachment = nil
             stateTask?.cancel()
             stateTask = nil
             sessionSnapshot = nil
@@ -357,11 +356,25 @@ public final class MobileTerminalSessionController: Identifiable {
             } else {
                 setPhase(.exited(exitCode.map(Int.init)))
             }
-        case .shellReplaced, .output:
+        case .shellReplaced, .output, .streamGap, .replayEnded, .routeChanged, .controlDenied:
             break
-        case .streamGap, .replayEnded, .routeChanged, .controlChanged, .controlDenied, .reconnecting, .reconnected:
-            break // P2-05/06 接入
         }
+    }
+
+    private func applyAttached(_ info: AirTTYTerminalAttachedInfo, events: ConnectionEventStore) {
+        let previousPTY = ptySessionID
+        ptySessionID = info.ptySessionID ?? ""
+        attachedSessionID = info.sessionID
+        isResumedPersistentPTY = info.resumed
+        sessionSnapshot = nil
+        if info.replacedSession {
+            terminalView.resetModesPreservingHistory()
+            connectionNotice = String(localized: "原会话已结束，已打开新会话")
+            removePersistedRecord(previousPTY)
+        }
+        savePersistedRecord()
+        setPhase(.connected)
+        observeSession(info.sessionID, events: events)
     }
 
     private func observeSession(_ id: String, events: ConnectionEventStore) {
@@ -372,21 +385,6 @@ public final class MobileTerminalSessionController: Identifiable {
                 let previous = self.sessionSnapshot
                 self.sessionSnapshot = snapshot
                 if previous?.route != snapshot?.route { self.onPhaseOrActivityChanged?() }
-                guard let snapshot else { continue }
-                switch snapshot.state.phase {
-                case .reconnecting:
-                    if case .reconnecting = self.phase { continue }
-                    self.setPhase(.reconnecting(Date()))
-                // A route can arrive before the first state event. Only a real
-                // connected → connecting transition starts the recovery UI.
-                case .connecting where previous?.state.phase == .connected && self.phase == .connected:
-                    self.setPhase(.reconnecting(Date()))
-                case .connected:
-                    self.setPhase(.connected)
-                case .connecting, .failed, .closed:
-                    // The attachment delivers the stream's terminal result.
-                    break
-                }
             }
         }
     }
@@ -439,6 +437,7 @@ public final class MobileTerminalSessionController: Identifiable {
 
     private func forgetAttachment() {
         attachment = nil
+        pendingAttachment = nil
         attachedSessionID = nil
         admission = TerminalSessionInputAdmission()
         sessionSnapshot = nil
