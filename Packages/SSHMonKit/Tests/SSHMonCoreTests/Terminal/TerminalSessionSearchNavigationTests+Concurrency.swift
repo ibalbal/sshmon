@@ -87,7 +87,10 @@ extension TerminalSessionSearchNavigationTests {
         let newResult = await newTask.value
         XCTAssertEqual(
             newResult,
-            TerminalSearchSummary(generation: 2, matchCount: 1, currentIndex: 0, truncated: false, status: .ready)
+            TerminalSearchSummary(
+                generation: 2, matchCount: 1, currentIndex: 0, truncated: false, status: .ready,
+                matchRows: [22], totalRows: 26
+            )
         )
         XCTAssertEqual(session.stateGuard.scrollState.topLine, 18)
         XCTAssertEqual(session.state.scroll, session.stateGuard.scrollState)
@@ -150,7 +153,9 @@ extension TerminalSessionSearchNavigationTests {
                 matchCount: expectedMatchCount,
                 currentIndex: expectedCurrentIndex,
                 truncated: false,
-                status: expectedStatus
+                status: expectedStatus,
+                matchRows: expectedHighlightRow.map { [$0] } ?? [],
+                totalRows: expectedStatus == .ready ? 26 : 0
             )
         )
         XCTAssertEqual(session.stateGuard.scrollState.topLine, 1)
@@ -363,7 +368,10 @@ extension TerminalSessionSearchNavigationTests {
         await typeTask.value
         XCTAssertEqual(
             summary,
-            TerminalSearchSummary(generation: 1, matchCount: 1, currentIndex: 0, truncated: false, status: .ready)
+            TerminalSearchSummary(
+                generation: 1, matchCount: 1, currentIndex: 0, truncated: false, status: .ready,
+                matchRows: [1], totalRows: 26
+            )
         )
         XCTAssertEqual(session.stateGuard.scrollState.topLine, 1)
         XCTAssertEqual(session.state.scroll, session.stateGuard.scrollState)

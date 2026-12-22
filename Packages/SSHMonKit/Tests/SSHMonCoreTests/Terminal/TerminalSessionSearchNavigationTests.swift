@@ -73,7 +73,13 @@ final class TerminalSessionSearchNavigationTests: XCTestCase {
 
         // Case-insensitive search selects index 0 (row 0) and scrolls minimally to 0.
         let insensitive = await session.search(TerminalSearchQuery(text: "alpha", caseSensitive: false))
-        XCTAssertEqual(insensitive, TerminalSearchSummary(generation: 1, matchCount: 20, currentIndex: 0, truncated: false, status: .ready))
+        XCTAssertEqual(
+            insensitive,
+            TerminalSearchSummary(
+                generation: 1, matchCount: 20, currentIndex: 0, truncated: false, status: .ready,
+                matchRows: Array(0..<20), totalRows: 21
+            )
+        )
         XCTAssertEqual(session.state.scroll.topLine, 0)
 
         // Move to row 6, then invalid regex -> .invalidRegex, clears highlights, does NOT scroll.
@@ -88,7 +94,13 @@ final class TerminalSessionSearchNavigationTests: XCTestCase {
 
         // Valid regex beta10..beta19: first hit is row 10, already visible in 6..<11 -> NO scroll.
         let regexHit = await session.search(TerminalSearchQuery(text: "beta1[0-9]", caseSensitive: true, isRegex: true))
-        XCTAssertEqual(regexHit, TerminalSearchSummary(generation: 3, matchCount: 10, currentIndex: 0, truncated: false, status: .ready))
+        XCTAssertEqual(
+            regexHit,
+            TerminalSearchSummary(
+                generation: 3, matchCount: 10, currentIndex: 0, truncated: false, status: .ready,
+                matchRows: Array(10..<20), totalRows: 21
+            )
+        )
         XCTAssertEqual(session.state.scroll.topLine, 6)
 
         // Case-sensitive miss -> .noMatches, clears highlights, does NOT scroll.
@@ -117,7 +129,13 @@ final class TerminalSessionSearchNavigationTests: XCTestCase {
         XCTAssertEqual(zero, TerminalSearchSummary(generation: 1, matchCount: 0, currentIndex: nil, truncated: false, status: .noMatches))
 
         let one = await small.search(TerminalSearchQuery(text: "unique-token"))
-        XCTAssertEqual(one, TerminalSearchSummary(generation: 2, matchCount: 1, currentIndex: 0, truncated: false, status: .ready))
+        XCTAssertEqual(
+            one,
+            TerminalSearchSummary(
+                generation: 2, matchCount: 1, currentIndex: 0, truncated: false, status: .ready,
+                matchRows: [0], totalRows: 5
+            )
+        )
         let stayNext = await small.moveSearch(.next, generation: one.generation)
         XCTAssertEqual(stayNext, one)
         let stayPrev = await small.moveSearch(.previous, generation: one.generation)
@@ -127,13 +145,26 @@ final class TerminalSessionSearchNavigationTests: XCTestCase {
         let (exact, _) = makeSession(size: .init(cols: 80, rows: 5), scrollbackLines: 2_000)
         let row25 = String(repeating: "aa ", count: 25) + "\r\n"
         feed(String(repeating: row25, count: 400), to: exact)
+        let expected10kRows = (0..<400).flatMap { Array(repeating: $0, count: 25) }
         let exactSummary = await exact.search(TerminalSearchQuery(text: "aa", caseSensitive: true))
-        XCTAssertEqual(exactSummary, TerminalSearchSummary(generation: 1, matchCount: 10_000, currentIndex: 0, truncated: false, status: .ready))
+        XCTAssertEqual(
+            exactSummary,
+            TerminalSearchSummary(
+                generation: 1, matchCount: 10_000, currentIndex: 0, truncated: false, status: .ready,
+                matchRows: expected10kRows, totalRows: 401
+            )
+        )
 
         // 10,001st hit exists -> capped at 10,000 with truncated == true.
         feed("aa\r\n", to: exact)
         let overflow = await exact.search(TerminalSearchQuery(text: "aa", caseSensitive: true))
-        XCTAssertEqual(overflow, TerminalSearchSummary(generation: 2, matchCount: 10_000, currentIndex: 0, truncated: true, status: .ready))
+        XCTAssertEqual(
+            overflow,
+            TerminalSearchSummary(
+                generation: 2, matchCount: 10_000, currentIndex: 0, truncated: true, status: .ready,
+                matchRows: expected10kRows, totalRows: 402
+            )
+        )
     }
 
     func testInitialSelectionCyclicAndRapidConsecutiveNavigationOrder() async {
@@ -142,7 +173,13 @@ final class TerminalSessionSearchNavigationTests: XCTestCase {
         feed(lines.joined(separator: "\r\n") + "\r\n", to: session)
 
         let first = await session.search(TerminalSearchQuery(text: "HIT", caseSensitive: true))
-        XCTAssertEqual(first, TerminalSearchSummary(generation: 1, matchCount: 4, currentIndex: 0, truncated: false, status: .ready))
+        XCTAssertEqual(
+            first,
+            TerminalSearchSummary(
+                generation: 1, matchCount: 4, currentIndex: 0, truncated: false, status: .ready,
+                matchRows: [1, 3, 10, 18], totalRows: 25
+            )
+        )
         XCTAssertEqual(session.state.scroll.topLine, 1)
 
         // Rapid consecutive navigation executes strictly in MainActor acceptance order (no Task.yield):
@@ -229,7 +266,13 @@ final class TerminalSessionSearchNavigationTests: XCTestCase {
 
         let (r1, r2, _) = await (slowFirst.value, newerSecond.value, release.value)
         XCTAssertEqual(r1, TerminalSearchSummary(generation: 1, matchCount: 0, currentIndex: nil, truncated: false, status: .superseded))
-        XCTAssertEqual(r2, TerminalSearchSummary(generation: 2, matchCount: 1, currentIndex: 0, truncated: false, status: .ready))
+        XCTAssertEqual(
+            r2,
+            TerminalSearchSummary(
+                generation: 2, matchCount: 1, currentIndex: 0, truncated: false, status: .ready,
+                matchRows: [20], totalRows: 26
+            )
+        )
         XCTAssertEqual(session.state.scroll.topLine, 20)
 
         var frame = TerminalRenderFrame()
@@ -368,7 +411,13 @@ final class TerminalSessionSearchNavigationTests: XCTestCase {
         XCTAssertTrue(ready)
 
         let hSearch = await historyCore.search(TerminalSearchQuery(text: "token", caseSensitive: true))
-        XCTAssertEqual(hSearch, TerminalSearchSummary(generation: 1, matchCount: 20, currentIndex: 0, truncated: false, status: .ready))
+        XCTAssertEqual(
+            hSearch,
+            TerminalSearchSummary(
+                generation: 1, matchCount: 20, currentIndex: 0, truncated: false, status: .ready,
+                matchRows: Array(0..<20), totalRows: 21
+            )
+        )
         XCTAssertEqual(historyCore.state.scroll.topLine, 0)
         let hPrev = await historyCore.moveSearch(.previous, generation: hSearch.generation)
         XCTAssertEqual(hPrev.currentIndex, 19)
