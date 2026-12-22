@@ -8,6 +8,7 @@ enum TerminalSessionPendingInput: Sendable {
     case paste(String)
     case key(TerminalKeyEvent)
     case mouse(TerminalMouseEvent)
+    case focus(Bool)
 
     var byteCount: Int {
         switch self {
@@ -15,12 +16,13 @@ enum TerminalSessionPendingInput: Sendable {
         case .paste(let text): text.utf8.count
         case .key(let key): max(1, key.text?.utf8.count ?? 0)
         case .mouse: 1
+        case .focus: 1
         }
     }
 
     var encodesOnParserQueue: Bool {
         switch self {
-        case .key, .mouse: return true
+        case .key, .mouse, .focus: return true
         case .write, .paste: return false
         }
     }
@@ -77,6 +79,9 @@ extension TerminalSessionCore {
         case .mouse(let event):
             driver.enqueueInput(.mouse(event), source: inputSource, follow: nil)
             return
+        case .focus(let focused):
+            driver.enqueueInput(.focus(focused), source: inputSource, follow: nil)
+            return
         case .text(let text): data = Data(text.utf8)
         case .bytes(let raw):
             guard !raw.isEmpty else { return }
@@ -132,6 +137,10 @@ extension TerminalSessionParserDriver {
             return (data, TerminalSessionTextAndSearch.classifyUserInput(data))
         case .mouse(let mouse):
             let data = stateGuard.readContent { Data($0.encode(mouse)) }
+            guard !data.isEmpty else { return nil }
+            return (data, .typing)
+        case .focus(let focused):
+            let data = stateGuard.readContent { Data($0.encodeFocus(focused)) }
             guard !data.isEmpty else { return nil }
             return (data, .typing)
         case .paste(let text):

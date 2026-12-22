@@ -755,10 +755,17 @@ open class Terminal {
         }
     }
     
+    /// Encodes a DEC 1004 focus report according to the terminal's live `sendFocus` mode.
+    /// Returns `CSI I` (focus in) or `CSI O` (focus out) when enabled, or empty when disabled.
+    public func encodeFocus(_ focused: Bool) -> [UInt8] {
+        guard sendFocus else { return [] }
+        return cc.CSI + [focused ? 0x49 : 0x4f]
+    }
+
     /// Invoke this command when the terminal receives and loses focus
     public func setTerminalFocus(_ focused: Bool) {
-        if sendFocus {
-            let data: [UInt8] = cc.CSI + [focused ? 0x49 : 0x4f]
+        let data = encodeFocus(focused)
+        if !data.isEmpty {
             tdel?.send(source: self, data: data[0...])
         }
     }

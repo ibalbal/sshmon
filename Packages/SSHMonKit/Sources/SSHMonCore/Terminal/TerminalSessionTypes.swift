@@ -26,6 +26,7 @@ public enum TerminalControlRequestResult: Sendable, Equatable {
 public enum TerminalInput: Sendable, Equatable {
     case key(TerminalKeyEvent)
     case mouse(TerminalMouseEvent)
+    case focus(Bool)
     case text(String)
     case bytes(Data)
 }
