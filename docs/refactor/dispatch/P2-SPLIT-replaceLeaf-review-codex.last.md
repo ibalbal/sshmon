@@ -1,0 +1,4 @@
+- **Core 实现：APPROVE，无 P0 / P1。** 符合契约，结构与焦点语义正确。
+- **质询 1：裁定正确，属于 iOS 调用方 P1 回退。**
+- `TerminalStore.swift:251` 替换成功后显式 `tree.focus(sessionID)`，再统一 `updateLayout`。Store 拥有该动作的布局焦点策略。
+- UIKit 的 become / resign 仍由 `TerminalFirstResponderCoordinator` 独占。补左叶聚焦时替换右叶的回归测试即可。
