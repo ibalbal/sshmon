@@ -1,13 +1,33 @@
+import SSHMonCore
 import SwiftUI
 
 // MARK: - 4. Tactile Inline Display & Live Terminal Preview Card
 
 struct MobileSettingsDisplayTerminalCard: View {
-    @Environment(TerminalStore.self) private var terminalStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    @Binding var terminalFontSize: CGFloat
+    let appearanceStore: TerminalAppearanceStore
     @State private var fontStepTrigger = 0
+
+    private var baseFontSize: CGFloat {
+        MobileTerminalAppearancePolicy.resolvedBaseFontSize(from: appearanceStore)
+    }
+
+    private var previewDisplayFontSize: CGFloat {
+        MobileTerminalAppearancePolicy.effectiveDisplayFontSize(
+            baseSize: baseFontSize,
+            dynamicTypeSize: dynamicTypeSize,
+            temporaryOffset: 0
+        )
+    }
+
+    private var canDecreaseBaseFontSize: Bool {
+        baseFontSize > MobileTerminalAppearancePolicy.minBaseFontSize
+    }
+
+    private var canIncreaseBaseFontSize: Bool {
+        baseFontSize < MobileTerminalAppearancePolicy.maxBaseFontSize
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -41,34 +61,29 @@ struct MobileSettingsDisplayTerminalCard: View {
 
                 // Live Terminal Font Size Stepper + Real Preview Strip
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) {
-                        Text("终端字号")
-                            .font(MobileType.subheadlineStrong)
-                            .foregroundStyle(MobilePalette.text)
-                        Spacer(minLength: 6)
-                        HStack(spacing: 6) {
-                            fontStepButton(
-                                label: "A-",
-                                enabled: terminalFontSize > MobileTerminalFontStore.minSize
-                            ) {
-                                updateTerminalFontSize(max(MobileTerminalFontStore.minSize, terminalFontSize - 1))
+                    Group {
+                        if dynamicTypeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("终端字号")
+                                    .font(MobileType.subheadlineStrong)
+                                    .foregroundStyle(MobilePalette.text)
+                                fontSizeStepperControls
                             }
-                            Text("\(Int(terminalFontSize.rounded()))pt")
-                                .font(MobileType.monoCaptionStrong)
-                                .foregroundStyle(MobilePalette.text)
-                                .contentTransition(.numericText(value: Double(terminalFontSize)))
-                                .frame(minWidth: 38)
-                            fontStepButton(
-                                label: "A+",
-                                enabled: terminalFontSize < MobileTerminalFontStore.maxSize
-                            ) {
-                                updateTerminalFontSize(min(MobileTerminalFontStore.maxSize, terminalFontSize + 1))
+                        } else {
+                            HStack(spacing: 10) {
+                                Text("终端字号")
+                                    .font(MobileType.subheadlineStrong)
+                                    .foregroundStyle(MobilePalette.text)
+                                Spacer(minLength: 6)
+                                fontSizeStepperControls
                             }
                         }
-                        .sensoryFeedback(.impact(weight: .light), trigger: fontStepTrigger)
                     }
 
-                    MobileSettingsTerminalFontPreview(fontSize: terminalFontSize)
+                    MobileSettingsTerminalFontPreview(
+                        baseFontSize: baseFontSize,
+                        displayFontSize: previewDisplayFontSize
+                    )
                 }
             }
             .padding(14)
@@ -76,53 +91,111 @@ struct MobileSettingsDisplayTerminalCard: View {
         }
     }
 
-    private func fontStepButton(label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private var fontSizeStepperControls: some View {
+        let baseLabel = MobileTerminalAppearancePolicy.formattedFontSize(baseFontSize)
+        return HStack(spacing: 6) {
+            fontStepButton(
+                label: "A-",
+                accessibilityLabel: "减小终端字号",
+                enabled: canDecreaseBaseFontSize
+            ) {
+                stepBaseFontSize(by: -1)
+            }
+            Text("\(baseLabel)pt")
+                .font(MobileType.monoCaptionStrong)
+                .foregroundStyle(MobilePalette.text)
+                .contentTransition(.numericText(value: Double(baseFontSize)))
+                .frame(minWidth: 38)
+                .accessibilityLabel("终端基础字号 \(baseLabel) 磅")
+            fontStepButton(
+                label: "A+",
+                accessibilityLabel: "增大终端字号",
+                enabled: canIncreaseBaseFontSize
+            ) {
+                stepBaseFontSize(by: 1)
+            }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: fontStepTrigger)
+    }
+
+    private func fontStepButton(
+        label: String,
+        accessibilityLabel: String,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let baseLabel = MobileTerminalAppearancePolicy.formattedFontSize(baseFontSize)
+        return Button(action: action) {
             Text(label)
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .font(dynamicTypeSize.isAccessibilitySize ? MobileType.captionBold : .system(size: 12, weight: .bold, design: .rounded))
                 .foregroundStyle(enabled ? MobilePalette.text : MobilePalette.muted)
-                .frame(width: 32, height: 28)
+                .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 10 : 0)
+                .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 6 : 0)
+                .frame(
+                    minWidth: dynamicTypeSize.isAccessibilitySize ? MobileMetrics.minTapSize : 32,
+                    minHeight: dynamicTypeSize.isAccessibilitySize ? MobileMetrics.minTapSize : 28
+                )
                 .background(MobilePalette.wellBackground, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle())
         .disabled(!enabled)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue("\(baseLabel) 磅")
     }
 
-    private func updateTerminalFontSize(_ newSize: CGFloat) {
+    private func stepBaseFontSize(by delta: CGFloat) {
+        let next = MobileTerminalAppearancePolicy.clampBaseFontSize(baseFontSize + delta)
+        guard abs(next - baseFontSize) >= 0.01 else { return }
         fontStepTrigger += 1
-        terminalFontSize = newSize
-        MobileTerminalFontStore.save(newSize)
-        for session in terminalStore.sessions {
-            session.applySharedFontSize(newSize)
-        }
+        MobileTerminalAppearancePolicy.setBaseFontSize(next, in: appearanceStore)
     }
 }
 
-/// Live dark terminal command preview strip that tracks the chosen font size.
+/// Live dark terminal command preview strip rendering the actual effective terminal display size
+/// (base preference scaled by current Dynamic Type, without double-scaling).
 struct MobileSettingsTerminalFontPreview: View {
-    let fontSize: CGFloat
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let baseFontSize: CGFloat
+    let displayFontSize: CGFloat
+
+    private var previewAccessibilityLabel: String {
+        let baseText = MobileTerminalAppearancePolicy.formattedFontSize(baseFontSize)
+        let displayText = MobileTerminalAppearancePolicy.formattedFontSize(displayFontSize)
+        if abs(displayFontSize - baseFontSize) >= 0.25 {
+            return "终端字号实时预览，基础 \(baseText) 磅，当前显示 \(displayText) 磅"
+        }
+        return "终端字号实时预览 \(displayText) 磅"
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
-            Text("deploy@prod-01")
-                .foregroundStyle(MobilePalette.pulse)
-            Text(":")
-                .foregroundStyle(Color.white.opacity(0.65))
-            Text("~")
-                .foregroundStyle(MobilePalette.accentText)
-            Text("$ uptime")
-                .foregroundStyle(Color.white.opacity(0.92))
+        HStack(spacing: 8) {
+            Group {
+                Text("deploy@prod-01")
+                    .foregroundStyle(MobilePalette.pulse)
+                + Text(":")
+                    .foregroundStyle(Color.white.opacity(0.65))
+                + Text("~")
+                    .foregroundStyle(MobilePalette.accentText)
+                + Text("$ uptime")
+                    .foregroundStyle(Color.white.opacity(0.92))
+            }
+            .lineLimit(displayFontSize >= 18 || dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            .fixedSize(horizontal: false, vertical: true)
+
             Spacer(minLength: 8)
+
             RoundedRectangle(cornerRadius: 1)
                 .fill(MobilePalette.accentText)
-                .frame(width: 6, height: max(11, fontSize * 0.92))
+                .frame(width: 6, height: max(11, displayFontSize * 0.92))
         }
-        .font(.system(size: fontSize, weight: .medium, design: .monospaced))
-        .lineLimit(1)
+        .font(.system(size: displayFontSize, weight: .medium, design: .monospaced))
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(MobilePalette.terminalPreviewSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .motionAware(MobileMotion.springSnappy, value: fontSize)
-        .accessibilityLabel("终端字号实时预览 \(Int(fontSize.rounded())) 磅")
+        .motionAware(MobileMotion.springSnappy, value: displayFontSize)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(previewAccessibilityLabel)
     }
 }

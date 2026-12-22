@@ -1,0 +1,4 @@
+# Metal 帧节奏修正审查（续接你的会话）
+**目标**：GPU 忙时最后一帧也一定画出来（槽位释放后自动补画），且不引入新的可见回退（窗口缩放、双重绘帧）。agy 按 `docs/refactor/dispatch/FLAKY-metal-drawable-fix2-agy.md` 修改（主仓库未提交 diff，报告 `docs/refactor/phase-2-evidence/flaky-metal-drawable.md`）：`MetalTerminalRenderer.swift` 新增私有 `FramePacingState` + `tryAcquireFrameSlot` / `releaseFrameSlot`（同一把锁），删除 `frameSemaphore`；测试用 `MTLSharedEvent` 确定性占满三槽。
+**Claude 裁定：漏唤醒的结构修复成立，但有两处卡外行为变化，倾向要求说明或恢复**：1) 删除了 `isDrawableResize && presentsWithTransaction` 时最多等 16 ms 取槽的路径（窗口实时缩放与 CA 事务同步呈现）——现在槽满直接延后，可能造成缩放时画面拉伸 / 抖动；2) 在 `draw(in:)` 入口新增 `driver.pause()`（理由「防止 AppKit 与 DisplayLink 双重绘帧」），超出卡范围且改变 DisplayLink 调度。
+请核对：a) 16 ms 等待原本解决什么可见问题、删除后是否回退，若需保留，如何在单锁所有者模型内表达（例如缩放帧允许有界等待槽位释放，而非信号量）；b) `driver.pause()` 是否必要、会不会让 DisplayLink 停摆或漏帧；c) 测试是否为生产加了测试分支（报告称没有）；d) 有无新 P0/P1。结论 APPROVE / REJECT（列返工项）。只读、不运行 git、只读改动片段、半页到 1 页、中文、省额度。

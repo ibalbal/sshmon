@@ -20,7 +20,8 @@ private enum TerminalPreviewFixtures {
 
     @MainActor
     static func launcherModel(hasSessions: Bool, hasRecent: Bool) -> MobileAppModel {
-        let m = MobileAppModel(autoBootstrap: false)
+        let appearanceStore = TerminalAppearanceStore.makeIsolated()
+        let m = MobileAppModel(autoBootstrap: false, terminalAppearanceStore: appearanceStore)
         m.fleetStore.configureForPreview(cloudHosts: FleetStore.demoFleetSnapshots(), isDemoMode: false)
         if hasRecent {
             let srv = ServerDefinition(
@@ -31,10 +32,15 @@ private enum TerminalPreviewFixtures {
             try? m.fleetStore.upsertServer(srv, basis: .unsaved, password: nil, privateKeyPEM: "", passphrase: "")
         }
         if hasSessions {
-            let s1 = MobileTerminalSessionController.makePreviewSession(title: "prod-01", phase: .connected, cols: 120, rows: 40, sampleOutput: sampleANSI)
-            let s2 = MobileTerminalSessionController.makePreviewSession(title: "mysql-01", phase: .connecting, cols: 80, rows: 24)
-            m.terminalStore.sessions = [s1, s2]
-            m.terminalStore.selectedSessionID = s1.id
+            let s1 = MobileTerminalSessionController.makePreviewSession(
+                title: "prod-01", phase: .connected, cols: 120, rows: 40,
+                sampleOutput: sampleANSI, appearanceStore: appearanceStore
+            )
+            let s2 = MobileTerminalSessionController.makePreviewSession(
+                title: "mysql-01", phase: .connecting, cols: 80, rows: 24,
+                appearanceStore: appearanceStore
+            )
+            m.terminalStore.registerSessions([s1, s2], selecting: s1.id)
         }
         return m
     }
@@ -44,7 +50,8 @@ private enum TerminalPreviewFixtures {
         phase: MobileTerminalSessionController.ConnectionPhase,
         sessionCount: Int = 3
     ) -> TerminalStore {
-        let store = TerminalStore()
+        let appearanceStore = TerminalAppearanceStore.makeIsolated()
+        let store = TerminalStore(appearanceStore: appearanceStore)
         let titles = ["prod-01", "mysql-01", "staging", "worker-01"]
         var list: [MobileTerminalSessionController] = []
         for idx in 0..<max(1, sessionCount) {
@@ -62,12 +69,12 @@ private enum TerminalPreviewFixtures {
                 MobileTerminalSessionController.makePreviewSession(
                     title: titles[idx % titles.count],
                     phase: p,
-                    sampleOutput: sampleANSI
+                    sampleOutput: sampleANSI,
+                    appearanceStore: appearanceStore
                 )
             )
         }
-        store.sessions = list
-        store.selectedSessionID = list.first?.id
+        store.registerSessions(list, selecting: list.first?.id, presentWorkspace: true)
         return store
     }
 }

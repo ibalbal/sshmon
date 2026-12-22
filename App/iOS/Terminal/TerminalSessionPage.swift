@@ -8,6 +8,7 @@ struct TerminalSessionPage: View {
     let isActive: Bool
     var previewShowFontHUD: Bool = false
     var onFocusRequested: (() -> Void)?
+    let responderCoordinator: TerminalFirstResponderCoordinator
 
     @State private var showingFontSizeHUD = false
     @State private var fontHUDDismissTask: Task<Void, Never>?
@@ -50,12 +51,10 @@ struct TerminalSessionPage: View {
                             searchTotalMatches = res.total
                         },
                         onClose: {
-                            session.isSearchBarVisible = false
                             searchQuery = ""
                             searchCurrentMatch = 0
                             searchTotalMatches = 0
-                            session.terminalView.clearSearch()
-                            _ = session.terminalView.becomeFirstResponder()
+                            Self.closeSearch(for: session, responderCoordinator: responderCoordinator)
                         }
                     )
                 }
@@ -132,7 +131,10 @@ struct TerminalSessionPage: View {
                 if session.canReconnect { connectionFeedback }
 
                 ZStack(alignment: .bottomTrailing) {
-                    MobileTerminalRepresentable(session: session, isFocusedSession: isActive)
+                    MobileTerminalRepresentable(
+                        session: session,
+                        responderCoordinator: responderCoordinator
+                    )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .simultaneousGesture(
                             TapGesture().onEnded {
@@ -176,19 +178,32 @@ struct TerminalSessionPage: View {
             .motionAware(MobileMotion.content, value: isDisconnected)
 
             if showingFontSizeHUD || previewShowFontHUD {
-                Text("\(Int(session.fontSize.rounded())) pt")
-                    .font(MobileType.tileMetric)
-                    .monospacedDigit()
-                    .foregroundStyle(MobilePalette.text)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(MobilePalette.line, lineWidth: 0.5)
-                    )
-                    .motionAwareTransition(.opacity.combined(with: .scale(scale: 0.9)))
-                    .allowsHitTesting(false)
+                VStack(spacing: 2) {
+                    Text("\(MobileTerminalAppearancePolicy.formattedFontSize(session.fontSize)) pt")
+                        .font(MobileType.tileMetric)
+                        .monospacedDigit()
+                        .foregroundStyle(MobilePalette.text)
+                    if abs(session.temporaryFontSizeOffset) >= 0.25 {
+                        let sign = session.temporaryFontSizeOffset > 0 ? "+" : "-"
+                        let offsetText = MobileTerminalAppearancePolicy.formattedFontSize(abs(session.temporaryFontSizeOffset))
+                        Text("临时缩放 \(sign)\(offsetText) pt")
+                            .font(MobileType.captionStrong)
+                            .monospacedDigit()
+                            .foregroundStyle(MobilePalette.secondary)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(MobilePalette.line, lineWidth: 0.5)
+                )
+                .padding(.horizontal, 16)
+                .motionAwareTransition(.opacity.combined(with: .scale(scale: 0.9)))
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .combine)
             }
         }
         .onChange(of: searchQuery) { _, _ in recomputeSearch() }
@@ -204,16 +219,16 @@ struct TerminalSessionPage: View {
                 disconnectWarningTrigger += 1
             }
         }
-        .onChange(of: session.fontSize) { oldSize, newSize in
-            guard abs(oldSize - newSize) >= 0.25 else { return }
+        .onChange(of: session.fontHUDRevision) { _, _ in
             let anim = MobileMotion.animation(for: .select, reduceMotion: reduceMotion)
             withAnimation(anim) { showingFontSizeHUD = true }
-            if newSize <= session.terminalView.minFontSize || newSize >= session.terminalView.maxFontSize {
-                fontBoundaryTrigger += 1
-            }
             fontHUDDismissTask?.cancel()
             fontHUDDismissTask = Task {
-                try? await Task.sleep(for: .milliseconds(800))
+                do {
+                    try await Task.sleep(for: .milliseconds(800))
+                } catch {
+                    return
+                }
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     withAnimation(MobileMotion.animation(for: .select, reduceMotion: reduceMotion)) {
@@ -221,6 +236,9 @@ struct TerminalSessionPage: View {
                     }
                 }
             }
+        }
+        .onChange(of: session.fontBoundaryHitCount) { _, _ in
+            fontBoundaryTrigger += 1
         }
         .sensoryFeedback(.warning, trigger: disconnectWarningTrigger)
         .sensoryFeedback(.impact(flexibility: .rigid), trigger: fontBoundaryTrigger)
@@ -347,6 +365,15 @@ struct TerminalSessionPage: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .background(MobilePalette.surface)
+    }
+
+    static func closeSearch(
+        for session: MobileTerminalSessionController,
+        responderCoordinator: TerminalFirstResponderCoordinator
+    ) {
+        session.isSearchBarVisible = false
+        session.terminalView.clearSearch()
+        responderCoordinator.activate(session)
     }
 
     private func recomputeSearch() {

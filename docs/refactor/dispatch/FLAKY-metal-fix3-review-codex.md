@@ -1,0 +1,3 @@
+# Metal fix3 复审（续接你的会话）
+agy 按 `docs/refactor/dispatch/FLAKY-metal-fix3-agy.md` 修改（主仓库未提交 diff，报告 `docs/refactor/phase-2-evidence/flaky-metal-drawable.md`「fix3」节）：新增值类型 `MetalFramePacingState`（`acquireOrMarkPending` / `tryAcquireSlot` / `releaseSlot`）与 `MetalFramePacer`（唯一 `NSCondition`；普通帧立即返回并登记待重绘，缩放且尺寸变化时同锁有界等待 16 ms，超时锁内登记）；恢复 `lastPresentedDrawableSize`；撤销 `driver.pause()`；状态机测试做漏唤醒 RED。19/19、压力 20 次、TSan 通过。
+Claude 裁定：APPROVE（释放槽位时同时唤醒缩放等待者并消费待重绘，可能多补画一帧，无害）。只核对：你上轮三项返工是否闭合；RED 是否真正对旧顺序失败；`acquireSlot` 等待循环与 `releaseSlot` 是否有新的漏唤醒或主线程长时间阻塞；有无新 P0/P1。结论 APPROVE / REJECT，半页、中文、只读、不运行 git、省额度。

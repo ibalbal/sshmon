@@ -260,7 +260,7 @@ struct AlertsInboxView: View {
 private struct AlertsInboxPreviewHost: View {
     let model: MobileAppModel
     init(events: [MobileAlertEventItem], readIDs: Set<String> = []) {
-        let m = MobileAppModel(autoBootstrap: false)
+        let m = MobileAppModel(autoBootstrap: false, terminalAppearanceStore: .makeIsolated())
         m.fleetStore.configureForPreview(cloudHosts: FleetStore.demoFleetSnapshots(), isDemoMode: false)
         m.alertStore.configureForPreview(events: events, readIDs: readIDs)
         self.model = m

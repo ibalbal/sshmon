@@ -62,7 +62,7 @@
 | 2026-12-12 | Claude（P1-06 设计，用户裁定） | `WorkbenchNodeTier`（Autopilot、Worktree 中的字段）、`WorkspaceNodeTier` 及其 SQLite 列 | 按主机名猜的层级标签。所在的半成品模块会在 P4-00 整体删除，或在 P4 重新设计，因此 P1-06 不再改接真实路由，随所在模块一起删除。工作台节点行的 `.local` 后缀判断仍在 P1-06 删除。 | P4-00 |
 | 2026-12-12 | Claude（P1-06 阶段一审查） | Windows 客户端中的 `MeshLinkType`（24 处） | Q52 之后，netd 的对端状态和端口转发状态改为输出 `route`，Windows 客户端仍在解码旧的 `linkType`。不在阶段 1（macOS 和 iOS）范围内。 | 做 Windows 客户端时 |
 | 2026-12-12 | Claude（P2-00 设计，用户裁定） | 终端输入（SSHCore/Mesh 远端会话） | 高延迟（蜂窝网络、跨国）时打字要等一个 RTT 才上屏。做 mosh 风格的本地预测回显：先画出预测字符，服务器确认后校正；密码输入（回显关闭）与全屏程序中自动关闭。独立功能，单独立卡。 | 阶段 3 之后单独立卡 |
-| 2026-12-12 | Claude（审 P2-03 返工） | SwiftTerm `testMetalDisplayLinkFramesRotateDrawablesAcrossSmoothScroll`（第 294 行） | 既有 Metal 测试偶发失败：相邻两帧拿到同一个 drawable。CAMetalLayer 不保证相邻帧换 drawable，断言本身依赖实现细节。执行方失败 1 次；Claude 复审单独跑 8 次全过。所在的旧 Metal 路径由 P2-04 重写，新渲染线程的测试不得再断言 drawable 身份。 | P2-04 |
+| 2026-12-12 | Claude（审 P2-03 返工） | SwiftTerm `testMetalDisplayLinkFramesRotateDrawablesAcrossSmoothScroll`（第 294 行） | 既有 Metal 测试偶发失败：相邻两帧拿到同一个 drawable。CAMetalLayer 不保证相邻帧换 drawable，断言本身依赖实现细节。执行方失败 1 次；Claude 复审单独跑 8 次全过。所在的旧 Metal 路径由 P2-04 重写，新渲染线程的测试不得再断言 drawable 身份。 | ✅ 2026-12-22 已修（单锁帧节奏 + 行为断言，见 `phase-2-evidence/flaky-metal-drawable.md`） |
 | 2026-12-12 | Codex 全项目审阅 M9（Claude 采纳） | `mesh/netd` 整体 | netd 正承担网络、SSH、PTY、Agent、审批、调度、SQLite、Git 工作树与自动化，各模块生命周期和故障成本差别大。保持单一守护进程部署，但内部划清三个独立生命周期（连接与信任 / 进程与回放 / Agent·调度·工作树），各自有启动、停止与崩溃隔离边界，一处故障不拖垮托管中的终端 | P3-00 契约时定边界，P4 前落实 |
 | 2026-12-12 | Codex 全项目审阅（产品建议） | App 首页信息架构 | 首页围绕「继续工作」组织，最高频入口压缩为四个：新建本机终端、连接最近主机、恢复正在运行的会话、查看需要我处理的审批。普通 SSH 与本机终端允许跳过账号与 Mesh 配置，高级网络能力按需出现 | P4-06 原型 / P5 |
 | 2026-12-12 | Codex 全项目审阅（产品建议） | 审批卡（P3-07） | 审批卡优先回答五个问题：哪个 Agent 在请求、在哪台机器哪个工作区、准备做什么、可能影响什么、批准后是否已实际执行。Mac 完整上下文，iPhone 快速判断可展开，Watch 提醒与低风险决策；锁屏通知不出现敏感内容 | P3-07 |
@@ -132,3 +132,6 @@
 - **P2 · 测试卫生**（2026-12-21，P2-06A+B 复审）：iOS 隔离外观 `UserDefaults` 域在 Demo / Preview / 部分 06A 测试中不清理，会累积 plist。由创建方管理清理（测试 `defer` 删除域），不重新引入控制器保活句柄。
 
 - **P2 · 性能**（2026-12-21，B2b 复审）：`TerminalGuardImageRelayout.swift:94–139,207–274` 图片重排原子提交在锁内仍有线性工作量（索引收集、逐图片提交、条带增删、重叠删除扫描行内图片），缺持锁耗时基准。P2-08 性能门补多图片配置提交的持锁时长基准。
+
+- **P2 · 既有竞态**（2026-12-21，B2c 观察）：`Packages/SwiftTerm/Sources/SwiftTerm/LocalProcess.swift:430` `childStopped` 写与 `handleReadablePTY` 读 `running` 的数据竞争（TSan，`TerminalSyncAndViewportTests.testLocalProcessFlushesTrailingOutputBeforeProcessTerminated` 触发）。本机进程已由 netd 托管（P2-01），`LocalProcess` 是否仍有生产调用需先确认：无则随旧路径删除，有则单独修。
+- **P2 · iOS**（2026-12-21，B2c 观察）：`Packages/SwiftTerm/Sources/SwiftTerm/iOS/MobileTerminalView+SelectionAndSearch.swift:465` 旧链接识别 `:\d{2,5}`，与 B2c 端口范围 `1…65535` 不一致；06C 接入新内核时统一（或随旧 iOS 视图删除）。

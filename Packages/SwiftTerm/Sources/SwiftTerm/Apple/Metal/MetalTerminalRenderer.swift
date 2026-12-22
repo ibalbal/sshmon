@@ -86,6 +86,108 @@ final class MetalDisplayLinkDriver: NSObject {
     }
 }
 
+/// Pure value-type state machine owning in-flight frame slots, deferred redraw, and surface
+/// recovery flags. All transitions execute atomically under `MetalFramePacer`'s single `NSCondition`.
+struct MetalFramePacingState: Equatable {
+    static let maxInFlightFrames = 3
+
+    private(set) var inFlightFrames = 0
+    private(set) var pendingRedraw = false
+    var surfaceNeedsRecovery = false
+
+    var needsSurfaceRecovery: Bool {
+        surfaceNeedsRecovery || pendingRedraw
+    }
+
+    /// Acquires a slot when under `maxInFlightFrames` without marking `pendingRedraw` on failure
+    /// (used while a bounded live-resize wait is still in progress).
+    mutating func tryAcquireSlot() -> Bool {
+        guard inFlightFrames < Self.maxInFlightFrames else {
+            return false
+        }
+        inFlightFrames += 1
+        return true
+    }
+
+    /// Atomically acquires a slot or records `pendingRedraw` in the same transition, eliminating
+    /// the split-lock lost-wakeup window between failed acquisition and marking pending redraw.
+    mutating func acquireOrMarkPending() -> Bool {
+        if tryAcquireSlot() {
+            return true
+        }
+        pendingRedraw = true
+        return false
+    }
+
+    /// Releases one in-flight slot and atomically consumes `pendingRedraw`.
+    /// Returns `true` when the caller must schedule a follow-up redraw.
+    mutating func releaseSlot() -> Bool {
+        inFlightFrames = max(0, inFlightFrames - 1)
+        let shouldRequestRedraw = pendingRedraw
+        pendingRedraw = false
+        return shouldRequestRedraw
+    }
+}
+
+/// Single-lock frame-pacing owner backed by one `NSCondition` (no semaphore).
+/// Normal frames fail fast and mark `pendingRedraw`; live-resize frames wait up to a fixed
+/// deadline on the same condition lock and mark `pendingRedraw` under the lock on timeout.
+final class MetalFramePacer {
+    static let resizeSlotWaitTimeout: TimeInterval = 0.016
+
+    private let condition = NSCondition()
+    private var state = MetalFramePacingState()
+
+    var pendingRedraw: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return state.pendingRedraw
+    }
+
+    var needsSurfaceRecovery: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return state.needsSurfaceRecovery
+    }
+
+    func setSurfaceNeedsRecovery(_ value: Bool) {
+        condition.lock()
+        state.surfaceNeedsRecovery = value
+        condition.unlock()
+    }
+
+    func acquireSlot(waitTimeout: TimeInterval = 0) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+
+        guard waitTimeout > 0 else {
+            return state.acquireOrMarkPending()
+        }
+        if state.tryAcquireSlot() {
+            return true
+        }
+        let deadline = Date(timeIntervalSinceNow: waitTimeout)
+        while Date() < deadline {
+            let signaled = condition.wait(until: deadline)
+            if state.tryAcquireSlot() {
+                return true
+            }
+            if !signaled {
+                break
+            }
+        }
+        return state.acquireOrMarkPending()
+    }
+
+    func releaseSlot() -> Bool {
+        condition.lock()
+        let shouldRequestRedraw = state.releaseSlot()
+        condition.signal()
+        condition.unlock()
+        return shouldRequestRedraw
+    }
+}
+
 /// Orchestrates GPU terminal rendering via Metal with scroll-invariant row-local GPU buffer
 /// caching, resilient drawable/occlusion recovery, independent glyph atlases, and native IME
 /// marked-text rendering.
@@ -111,14 +213,11 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     var cursorBlinkTimer: Timer?
     var cursorBlinkOn = true
 
-    private let frameSemaphore = DispatchSemaphore(value: 3)
     private var lastPresentedDrawableSize: CGSize = .zero
     private var lastPresentedVSyncTimestamp: CFTimeInterval = 0
     private var isDrawingFrame = false
     private var isInActiveVSyncDraw = false
-    let stateLock = NSLock()
-    var pendingRedraw = false
-    var surfaceNeedsRecovery = false
+    private let framePacer = MetalFramePacer()
     var consecutiveDrawableRetryCount = 0
     var drawableRetryWorkItem: DispatchWorkItem?
     private var displayLinkStorage: AnyObject?
@@ -131,10 +230,12 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         displayLinkStorage as? MetalDisplayLinkDriver
     }
 
+    var pendingRedraw: Bool {
+        framePacer.pendingRedraw
+    }
+
     var needsSurfaceRecovery: Bool {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return surfaceNeedsRecovery || pendingRedraw
+        framePacer.needsSurfaceRecovery
     }
 
     init(view: MTKView, terminalView: TerminalView) throws {
@@ -275,7 +376,6 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         rowCache.removeAll(keepingCapacity: true)
         cacheSignature = nil
         atlasStore.fontCache.reset()
-        lastPresentedDrawableSize = .zero
     }
 
     func handleSurfaceActivated(forceRedraw: Bool) {
@@ -339,6 +439,20 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         }
     }
 
+    // MARK: - Frame Pacing & Surface State (Single Lock Owner)
+
+    private func releaseFrameSlot() {
+        if framePacer.releaseSlot() {
+            DispatchQueue.main.async { [weak self] in
+                self?.requestVSyncFrame()
+            }
+        }
+    }
+
+    func setSurfaceNeedsRecovery(_ value: Bool) {
+        framePacer.setSurfaceNeedsRecovery(value)
+    }
+
     // MARK: - MTKViewDelegate
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -369,17 +483,23 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             width: max(1, round(view.bounds.width * scale)),
             height: max(1, round(view.bounds.height * scale))
         )
-        let isDrawableResize = targetDrawableSize != lastPresentedDrawableSize
-        let waitTimeout: DispatchTime = (isDrawableResize && view.presentsWithTransaction)
-            ? (.now() + .milliseconds(16))
-            : .now()
+        let isDrawableResize = externalDrawable == nil
+            && view.presentsWithTransaction
+            && (view.drawableSize != targetDrawableSize
+                || (lastPresentedDrawableSize != .zero && lastPresentedDrawableSize != targetDrawableSize))
 
-        if frameSemaphore.wait(timeout: waitTimeout) != .success {
-            markPendingRedraw()
+        guard framePacer.acquireSlot(
+            waitTimeout: isDrawableResize ? MetalFramePacer.resizeSlotWaitTimeout : 0
+        ) else {
             return
         }
-        if externalDrawable == nil && view.drawableSize != targetDrawableSize {
-            view.drawableSize = targetDrawableSize
+        if externalDrawable == nil {
+            if view.drawableSize != targetDrawableSize {
+                view.drawableSize = targetDrawableSize
+            }
+            if let metalLayer = view.layer as? CAMetalLayer, metalLayer.drawableSize != targetDrawableSize {
+                metalLayer.drawableSize = targetDrawableSize
+            }
         }
 
         syncBlinkTimerState()
@@ -399,7 +519,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
 
         guard let drawable = resolvedDrawable,
               let passDescriptor = resolvedPassDescriptor else {
-            frameSemaphore.signal()
+            releaseFrameSlot()
             markSurfaceRecoveryNeeded(scheduleRetryIfVisible: true)
             return
         }
@@ -412,7 +532,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
 
         guard let commandBuffer = commandQueue.makeCommandBuffer(),
               let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: passDescriptor) else {
-            frameSemaphore.signal()
+            releaseFrameSlot()
             markSurfaceRecoveryNeeded(scheduleRetryIfVisible: true)
             return
         }
@@ -425,15 +545,8 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         drawableRetryWorkItem?.cancel()
         drawableRetryWorkItem = nil
 
-        let semaphore = self.frameSemaphore
         commandBuffer.addCompletedHandler { [weak self] _ in
-            semaphore.signal()
-            guard let self else { return }
-            if self.consumePendingRedraw() {
-                DispatchQueue.main.async { [weak self] in
-                    self?.requestVSyncFrame()
-                }
-            }
+            self?.releaseFrameSlot()
         }
 
         bufferPool.beginFrame()
@@ -452,7 +565,9 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             bufferPool.commit(commandBuffer: commandBuffer)
             commandBuffer.commit()
         }
-        lastPresentedDrawableSize = CGSize(width: activeTex.width, height: activeTex.height)
+        if externalDrawable == nil {
+            lastPresentedDrawableSize = CGSize(width: activeTex.width, height: activeTex.height)
+        }
         onDidPresentDrawableForTesting?(drawable)
     }
 

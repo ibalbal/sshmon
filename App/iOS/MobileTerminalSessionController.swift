@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SSHMonCore
 import SwiftTerm
+import SwiftUI
 import UIKit
 
 @Observable
@@ -41,7 +42,12 @@ public final class MobileTerminalSessionController: Identifiable {
     public var isCtrlActive: Bool = false
     public var currentCols: Int = 80
     public var currentRows: Int = 24
-    public var fontSize: CGFloat = MobileTerminalFontStore.currentSize
+    public internal(set) var fontSize: CGFloat = MobileTerminalAppearancePolicy.defaultBaseFontSize
+    public internal(set) var temporaryFontSizeOffset: CGFloat = 0
+    public internal(set) var dynamicTypeSize: DynamicTypeSize = .large
+    public internal(set) var resolvedTerminalThemeID: String = "adaptive"
+    public internal(set) var fontHUDRevision: UInt64 = 0
+    public internal(set) var fontBoundaryHitCount: UInt64 = 0
     public var pendingMultilinePaste: PendingMultilinePasteItem?
     public private(set) var queuedInputBytes = 0
     public private(set) var connectionNotice: String?
@@ -76,7 +82,6 @@ public final class MobileTerminalSessionController: Identifiable {
     @ObservationIgnored var viewportHysteresis = TerminalActivityHysteresis()
     @ObservationIgnored var viewportSettleTask: Task<Void, Never>?
 
-    @ObservationIgnored public var onFontSizePersisted: (@MainActor (CGFloat) -> Void)?
     @ObservationIgnored public var onShortcutAction: (@MainActor (MobileTerminalShortcutAction) -> Void)?
     @ObservationIgnored public var onBroadcastInputData: (@MainActor (MobileTerminalSessionController, Data) -> Void)?
     @ObservationIgnored public var onPhaseOrActivityChanged: (@MainActor () -> Void)?
@@ -106,6 +111,9 @@ public final class MobileTerminalSessionController: Identifiable {
     var canReconnect: Bool { connectionFailure?.code != .policyDenied }
 
     @ObservationIgnored private let delegateBridge = SessionViewDelegateBridge()
+    @ObservationIgnored public let appearanceStore: TerminalAppearanceStore
+    @ObservationIgnored var lastAppliedColorSchemeIsDark: Bool = true
+    @ObservationIgnored var lastAppliedStoreCursorStyle: TerminalCursorStyle?
     @ObservationIgnored private var attachment: AirTTYTerminalAttachment?
     @ObservationIgnored private var attachedSessionID: String?
     @ObservationIgnored private var admission = TerminalSessionInputAdmission()
@@ -120,15 +128,20 @@ public final class MobileTerminalSessionController: Identifiable {
         subtitle: String,
         serverID: UUID? = nil,
         target: AirTTYConnectionTarget,
-        credentialSource: (any AirTTYCredentialSource)? = nil
+        credentialSource: (any AirTTYCredentialSource)? = nil,
+        appearanceStore: TerminalAppearanceStore
     ) {
         self.title = title
         self.subtitle = subtitle
         self.serverID = serverID
         self.target = target
         self.credentialSource = credentialSource
+        self.appearanceStore = appearanceStore
 
-        let initialSize = MobileTerminalFontStore.currentSize
+        let initialSize = MobileTerminalAppearancePolicy.effectiveDisplayFontSize(
+            baseSize: MobileTerminalAppearancePolicy.resolvedBaseFontSize(from: appearanceStore),
+            dynamicTypeSize: .large
+        )
         self.fontSize = initialSize
         let view = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         view.setFontSize(initialSize)
@@ -136,6 +149,8 @@ public final class MobileTerminalSessionController: Identifiable {
         self.delegateBridge.owner = self
         view.mobileDelegate = self.delegateBridge
         syncToolbarSnippets()
+        observeAppearanceStore()
+        syncAppearanceFromStore(emitHUDOnFontChange: false)
     }
 
     public func sendCommandText(_ text: String, executeImmediately: Bool) {
@@ -144,11 +159,25 @@ public final class MobileTerminalSessionController: Identifiable {
         terminalView.sendBytes(Array(payload.utf8))
     }
 
-    public func applySharedFontSize(_ size: CGFloat) {
-        fontSize = size
-        if abs(terminalView.fontSize - size) >= 0.25 {
-            terminalView.setFontSize(size)
+    public func adjustTerminalFontSize(by delta: CGFloat) {
+        guard delta.isFinite, delta != 0 else { return }
+        let next = MobileTerminalAppearancePolicy.clampDisplayFontSize(
+            fontSize + delta, minSize: terminalView.minFontSize, maxSize: terminalView.maxFontSize
+        )
+        if abs(next - fontSize) >= 0.25 {
+            temporaryFontSizeOffset = MobileTerminalAppearancePolicy.quantizeHalfPoint(
+                next - currentBaselineDisplayFontSize
+            )
         }
+        applyDisplayFontSize(next, emitHUD: true, forceHUD: true)
+        if (delta > 0 && next >= terminalView.maxFontSize) || (delta < 0 && next <= terminalView.minFontSize) {
+            fontBoundaryHitCount &+= 1
+        }
+    }
+
+    public func resetTerminalFontSize() {
+        temporaryFontSizeOffset = 0
+        applyDisplayFontSize(expectedDisplayFontSize, emitHUD: true, forceHUD: true)
     }
 
     deinit {
@@ -165,6 +194,22 @@ public final class MobileTerminalSessionController: Identifiable {
 
     func start(resuming record: PersistentPTYSessionRecord?, source: AirTTYPromptPresenter.Source) {
         guard attachment == nil else { return }
+        let service: ConnectionClient
+        do {
+            service = try MobileBridgeClient.connectionClient()
+        } catch {
+            setPhase(.failed(error.localizedDescription))
+            return
+        }
+        start(using: service, resuming: record, source: source)
+    }
+
+    func start(
+        using service: any ConnectionService,
+        resuming record: PersistentPTYSessionRecord?,
+        source: AirTTYPromptPresenter.Source
+    ) {
+        guard attachment == nil else { return }
         ptySessionID = record?.ptySessionID ?? ""
         workspaceID = record?.workspaceID
         isResumedPersistentPTY = false
@@ -178,13 +223,6 @@ public final class MobileTerminalSessionController: Identifiable {
         persistenceError = nil
         setPhase(.connecting)
 
-        let service: ConnectionClient
-        do {
-            service = try MobileBridgeClient.connectionClient()
-        } catch {
-            setPhase(.failed(error.localizedDescription))
-            return
-        }
         let requestContext = AirTTYConnectionRequestContext(source: source, owner: id)
         let intent: AirTTYTerminalOpenIntent = record.map {
             .restore(.init(ptySessionID: $0.ptySessionID, resumeOffset: 0))

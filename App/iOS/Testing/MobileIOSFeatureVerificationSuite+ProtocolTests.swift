@@ -28,6 +28,7 @@ extension MobileIOSFeatureVerificationSuite {
             }
         }
 
+        runTerminalSplitChecks(check: check)
     }
 }
 #endif

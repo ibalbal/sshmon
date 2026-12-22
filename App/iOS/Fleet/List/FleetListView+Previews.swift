@@ -17,7 +17,7 @@ private struct FleetListPreviewHost: View {
         pollError: String = "",
         searchQuery: String = ""
     ) {
-        let m = MobileAppModel(autoBootstrap: false)
+        let m = MobileAppModel(autoBootstrap: false, terminalAppearanceStore: .makeIsolated())
         if loggedIn {
             m.authStore.configureForPreview(serverURL: "https://api.sshmon.com", username: "y")
         }

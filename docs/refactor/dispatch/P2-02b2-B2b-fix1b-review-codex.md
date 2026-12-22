@@ -1,0 +1,2 @@
+# B2b fix1b 微修复审（续接你的会话）
+你同意的 nit（`TransportWriter.swift:78` 字面量 `attachEpoch == 1`）已由 agy 按 `docs/refactor/dispatch/P2-02b2-B2b-fix1b-agy.md` 修改：`LocalResizeTarget` 改为枚举 `awaitingFirstAttachment | attached(attachEpoch, handleID, sessionID)`，用 `parsed.isFirstAttachment` 判断（`TransportWriter.swift:20–80`）；报告 `p2-02b2-B2b.md`「fix1b」节，定向 132/132、TSan 0 告警。Claude 裁定：APPROVE。只核对语义是否与之前完全等价（未绑定意图只绑首个附着、跨过则丢弃）、`isFirstAttachment` 定义是否正确。结论一句话 + 理由，只读、不运行 git、省额度。

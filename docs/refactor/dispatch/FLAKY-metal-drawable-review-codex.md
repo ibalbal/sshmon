@@ -1,0 +1,5 @@
+# 不稳定 Metal 测试修正审查（只读，新会话）
+**目标**：门禁必须可信——测试只断言用户可感知的渲染行为（平滑滚动每个 VSync tick 真正呈现一帧、视口按步推进、不卡住），不依赖系统实现细节；但若偶发失败暴露的是真实产品缺陷，必须修产品而不是改测试。
+背景：`Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderingAndMetalTests.swift` 的 `testMetalDisplayLinkFramesRotateDrawablesAcrossSmoothScroll` 曾在负载下偶发失败（相邻两帧 `ObjectIdentifier(drawable)` 相同；门禁 `/Users/y/data/ios/sshmon-wt/p2-06b/.build/test-all/20261221-221300-93658`）。agy 按 `docs/refactor/dispatch/FLAKY-metal-drawable-agy.md` 修改（主仓库未提交 diff，报告 `docs/refactor/phase-2-evidence/flaky-metal-drawable.md`）。
+**Claude 裁定：REJECT**。新增的呈现次数、视口偏移逐步推进、dirty 被消费、不进入 surface 恢复这些行为断言是对的；但 (1) `drawableID` 严格递增断言本质仍是 drawable 身份断言；(2) 每个 tick 之间插入 GPU 命令队列完成栅栏，改变了时序使其通过，等于为测试调整场景。需要先判定：负载下「相邻两次 present 拿到同一 drawable」在产品中意味着什么——是渲染器在三缓冲信号量 / `MTKView.currentDrawable` 生命周期上的真实缺陷（重复呈现旧画面），还是无害的实现细节？
+请读渲染器相关代码（SwiftTerm Metal 渲染器、`MetalDisplayLinkDriver`、`onDidPresentDrawableForTesting` 调用点、`currentDrawable` 获取与 present 路径）回答：a) 是真实缺陷还是实现细节，依据文件:行；b) 若是缺陷，最小的结构性修复在哪；若不是，测试应断言什么、栅栏是否应删除；c) `CAMetalDrawable.drawableID` 的语义你确知什么（区分事实与推测）。中文、半页到 1 页、只读、不运行 git、省额度。

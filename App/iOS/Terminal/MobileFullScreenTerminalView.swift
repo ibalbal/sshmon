@@ -1,52 +1,100 @@
 import SwiftUI
 import UIKit
 
-/// Full-screen terminal view: depends strictly on `TerminalStore` ONLY (never reads `FleetStore` or `MobileAppModel`)
-/// so 3s/15s fleet snapshot polls trigger 0 body re-evaluations here.
+/// Single workspace-owned coordinator for UIKit first responder across initial mount, tab switches,
+/// split focus changes, search close, keyboard toggle, dismissal, and `⌘W` close.
+/// Real `TerminalHostContainerView` instances notify it directly upon `didMoveToWindow()` / `attach(...)`.
+@MainActor
+final class TerminalFirstResponderCoordinator {
+    weak var store: TerminalStore?
+    private weak var pendingSession: MobileTerminalSessionController?
+
+    func requestFocus(for session: MobileTerminalSessionController?) {
+        pendingSession = nil
+        guard store?.isPresentingWorkspace == true, let session else { return }
+        claimOrDeferFocus(for: session)
+    }
+
+    func activate(_ session: MobileTerminalSessionController) {
+        pendingSession = nil
+        guard let store, store.isPresentingWorkspace else { return }
+        if store.activeSession?.id != session.id {
+            guard store.focusSession(id: session.id) else { return }
+        }
+        claimOrDeferFocus(for: session)
+    }
+
+    func toggleKeyboard() {
+        pendingSession = nil
+        guard store?.isPresentingWorkspace == true,
+              let active = store?.activeSession else { return }
+        if active.terminalView.isFirstResponder {
+            _ = active.terminalView.resignFirstResponder()
+        } else {
+            claimOrDeferFocus(for: active)
+        }
+    }
+
+    func handleHandoff(previousHadFirstResponder: Bool, nextSession: MobileTerminalSessionController?) {
+        let hadPendingFocus = pendingSession != nil
+        pendingSession = nil
+        guard previousHadFirstResponder || hadPendingFocus,
+              store?.isPresentingWorkspace == true,
+              let nextSession else { return }
+        claimOrDeferFocus(for: nextSession)
+    }
+
+    func terminalHostDidMount(sessionID: UUID) {
+        guard let target = pendingSession,
+              store?.isPresentingWorkspace == true,
+              store?.activeSession?.id == target.id else {
+            pendingSession = nil
+            return
+        }
+        guard target.id == sessionID, target.terminalView.window != nil else { return }
+        pendingSession = nil
+        _ = target.terminalView.becomeFirstResponder()
+    }
+
+    func resignAndCancel() {
+        pendingSession = nil
+        _ = store?.activeSession?.terminalView.resignFirstResponder()
+    }
+
+    func cancel() {
+        pendingSession = nil
+    }
+
+    private func claimOrDeferFocus(for session: MobileTerminalSessionController) {
+        guard store?.activeSession?.id == session.id else { return }
+        if session.terminalView.window != nil {
+            if !session.terminalView.isFirstResponder {
+                _ = session.terminalView.becomeFirstResponder()
+            }
+        } else {
+            pendingSession = session
+        }
+    }
+}
+
+/// Full-screen terminal host: depends strictly on `TerminalStore` ONLY (never reads `FleetStore` or `MobileAppModel`)
+/// and acts as the single owner coordinating first-responder handoff across tab switches, split focus, and `⌘W` close.
 struct MobileFullScreenTerminalView: View {
     @Environment(TerminalStore.self) private var terminalStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dismiss) private var dismiss
     @State private var showingNewConnectionSheet = false
+    @State private var responderCoordinator = TerminalFirstResponderCoordinator()
     var previewShowFontHUD: Bool = false
 
     private var activeSession: MobileTerminalSessionController? {
-        terminalStore.primarySession
+        terminalStore.activeSession
     }
 
-    private var stripFocusedSession: MobileTerminalSessionController? {
-        if horizontalSizeClass == .regular,
-           terminalStore.splitMode == .sideBySideTerminals,
-           terminalStore.focusedSplitPane == .secondary,
-           let sec = terminalStore.secondarySession {
-            return sec
-        }
-        return activeSession
-    }
-
-    private var selectionBinding: Binding<UUID> {
+    private func selectionBinding(for currentID: UUID) -> Binding<UUID> {
         Binding(
-            get: { activeSession?.id ?? UUID() },
-            set: { newID in
-                if horizontalSizeClass == .regular,
-                   terminalStore.splitMode == .sideBySideTerminals,
-                   terminalStore.focusedSplitPane == .secondary,
-                   newID != terminalStore.selectedSessionID {
-                    terminalStore.secondarySessionID = newID
-                    if let next = terminalStore.sessions.first(where: { $0.id == newID }) {
-                        DispatchQueue.main.async { _ = next.terminalView.becomeFirstResponder() }
-                    }
-                    return
-                }
-                guard terminalStore.selectedSessionID != newID else { return }
-                let hadKeyboard = activeSession?.terminalView.isFirstResponder == true
-                terminalStore.selectedSessionID = newID
-                if hadKeyboard, let next = terminalStore.sessions.first(where: { $0.id == newID }) {
-                    DispatchQueue.main.async {
-                        _ = next.terminalView.becomeFirstResponder()
-                    }
-                }
-            }
+            get: { terminalStore.selectedSessionID ?? currentID },
+            set: { _ = terminalStore.selectSession($0) }
         )
     }
 
@@ -55,40 +103,45 @@ struct MobileFullScreenTerminalView: View {
         let _ = { TerminalRenderDiagnostics.fullScreenBodyEvaluations += 1 }()
         #endif
         Group {
-            if let session = activeSession, let topSession = stripFocusedSession {
+            if let session = activeSession {
                 VStack(spacing: 0) {
                     TerminalTopStrip(
                         sessions: terminalStore.sessions,
-                        activeSession: topSession,
+                        activeSession: session,
+                        responderCoordinator: responderCoordinator,
                         onDismissCover: {
-                            _ = topSession.terminalView.resignFirstResponder()
+                            responderCoordinator.resignAndCancel()
                             terminalStore.isPresentingWorkspace = false
                             dismiss()
                         },
-                        onSelectSession: { selectionBinding.wrappedValue = $0 },
+                        onSelectSession: { _ = terminalStore.selectSession($0) },
                         onNewSession: { showingNewConnectionSheet = true },
                         onCloseSession: { terminalStore.closeSession(id: $0) }
                     )
 
-                    MobileShareReadOnlyLockBanner(session: topSession)
+                    MobileShareReadOnlyLockBanner(session: session)
 
-                    if horizontalSizeClass == .regular && terminalStore.splitMode != .single {
+                    if horizontalSizeClass == .regular {
                         TerminalSplitWorkspaceView(
-                            primarySession: session,
-                            previewShowFontHUD: previewShowFontHUD
+                            previewShowFontHUD: previewShowFontHUD,
+                            responderCoordinator: responderCoordinator
                         )
                     } else {
-                        TabView(selection: selectionBinding) {
+                        TabView(selection: selectionBinding(for: session.id)) {
                             ForEach(terminalStore.sessions) { item in
                                 TerminalSessionPage(
                                     session: item,
                                     isActive: item.id == session.id,
-                                    previewShowFontHUD: previewShowFontHUD && item.id == session.id
+                                    previewShowFontHUD: previewShowFontHUD && item.id == session.id,
+                                    responderCoordinator: responderCoordinator
                                 )
                                 .tag(item.id)
                             }
                         }
                         .tabViewStyle(.page(indexDisplayMode: .never))
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+                            terminalStore.updateWorkspaceViewport(size: newSize, isCompactWidth: true)
+                        }
 
                         if terminalStore.sessions.count > 1 {
                             sessionPageIndicators(activeID: session.id)
@@ -104,12 +157,23 @@ struct MobileFullScreenTerminalView: View {
             }
         }
         .onAppear {
+            terminalStore.setCompactWidth(horizontalSizeClass != .regular)
+            responderCoordinator.store = terminalStore
             terminalStore.onRequestNewSessionSheet = {
                 showingNewConnectionSheet = true
             }
+            terminalStore.onActiveSessionHandoff = { hadResponder, next in
+                responderCoordinator.handleHandoff(previousHadFirstResponder: hadResponder, nextSession: next)
+            }
+            responderCoordinator.requestFocus(for: terminalStore.activeSession)
+        }
+        .onChange(of: horizontalSizeClass) { _, newSizeClass in
+            terminalStore.setCompactWidth(newSizeClass != .regular)
         }
         .onDisappear {
+            responderCoordinator.cancel()
             terminalStore.onRequestNewSessionSheet = nil
+            terminalStore.onActiveSessionHandoff = nil
         }
         .sheet(isPresented: $showingNewConnectionSheet) {
             NewTerminalSessionSheet()
