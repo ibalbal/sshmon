@@ -233,6 +233,7 @@ public final class TerminalSessionCore: Identifiable {
                 guard let self else { return }
                 self.state = self.state
                 self.receivedFeedback = .init()
+                self.lastCloseOutcome = nil
                 self.lastReconnectFailure = nil
                 self.withMutation(keyPath: \.metrics) {}
                 self.withMutation(keyPath: \.hostedPTYSessionID) {}
@@ -353,6 +354,10 @@ public final class TerminalSessionCore: Identifiable {
         clearedShellReplacedNoticeGen = max(clearedShellReplacedNoticeGen, appliedShellReplacedNoticeGen)
         if state.shellReplacedNotice { state.shellReplacedNotice = false }
         driver.clearNotice(.shellReplacedNotice, expectedGen: clearedShellReplacedNoticeGen)
+    }
+
+    public func clearCloseOutcome() {
+        if lastCloseOutcome != nil { lastCloseOutcome = nil }
     }
 
     public func clearReconnectFailure() {
