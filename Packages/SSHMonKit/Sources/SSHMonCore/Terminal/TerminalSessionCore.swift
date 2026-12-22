@@ -11,44 +11,6 @@ import SwiftTerm
 /// cold restoration & startup decision table lives in `TerminalSessionRestoration.swift`.
 @MainActor @Observable
 public final class TerminalSessionCore: Identifiable {
-    @MainActor
-    final class CloseSettlementBox {
-        private var outcome: TerminalCloseOutcome?
-        private var waiters: [CheckedContinuation<TerminalCloseOutcome, Never>] = []
-
-        func settle(_ value: TerminalCloseOutcome) {
-            guard outcome == nil else { return }
-            outcome = value
-            let pending = waiters
-            waiters.removeAll()
-            for waiter in pending { waiter.resume(returning: value) }
-        }
-
-        func wait() async -> TerminalCloseOutcome {
-            if let outcome { return outcome }
-            return await withCheckedContinuation { waiters.append($0) }
-        }
-    }
-
-    @MainActor
-    final class DetachSettlementBox {
-        private var done = false
-        private var waiters: [CheckedContinuation<Void, Never>] = []
-
-        func settle() {
-            guard !done else { return }
-            done = true
-            let pending = waiters
-            waiters.removeAll()
-            for waiter in pending { waiter.resume() }
-        }
-
-        func wait() async {
-            if done { return }
-            await withCheckedContinuation { waiters.append($0) }
-        }
-    }
-
     private var receivedFeedback = TerminalFeedbackBatch()
 
     public nonisolated let id: UUID
@@ -113,6 +75,7 @@ public final class TerminalSessionCore: Identifiable {
     var isForgotten = false
     var activeCloseBox: CloseSettlementBox?
     var activeDetachBox: DetachSettlementBox?
+    @ObservationIgnored var deferredStart = TerminalDeferredStartState()
     var terminalCloseOutcome: TerminalCloseOutcome?
     var endedWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -311,8 +274,8 @@ public final class TerminalSessionCore: Identifiable {
     // MARK: - Inputs & Resize
 
     public func resize(_ size: TerminalSize) {
-        let blocksAutoRestoreResize = (restorationMode == .automatic && (isRestoring || (!hasStarted && hasInitialRestoreCheckpoint)))
-        guard hasStarted, scope.isLive, !isDetaching, !isEnded, !blocksAutoRestoreResize else { return }
+        let blocksRestoreResize = (restorationMode != .historyOnly && (isRestoring || (!hasStarted && hasInitialRestoreCheckpoint)))
+        guard hasStarted, scope.isLive, !isDetaching, !isEnded, !blocksRestoreResize else { return }
         let clamped = TerminalSize(
             cols: min(TerminalEngineConfiguration.maxGridDimension, max(TerminalEngineConfiguration.minColumns, size.cols)),
             rows: min(TerminalEngineConfiguration.maxGridDimension, max(TerminalEngineConfiguration.minRows, size.rows))
@@ -463,11 +426,16 @@ public final class TerminalSessionCore: Identifiable {
         let authority = checkpoints.authority
         let changed = published != nextState
         var applied = false
+        var derivedStart: DeferredTransportStart?
         let install = {
             guard let connection = self.scope.connection,
                   authority.connections[connection.serial]?.binding == connection else { return }
             if let token = snapshot.restoreToken {
                 guard authority.validLocked(token), token.operation == .publish else { return }
+                if let restoreIntent = snapshot.restoreStartIntent {
+                    guard let permit = authority.deriveStartFromPublishLocked(token, intent: restoreIntent) else { return }
+                    derivedStart = DeferredTransportStart(intent: restoreIntent, permit: permit)
+                }
                 token.consumed = true
             }
             self.publishedInputStamp = snapshot.inputStamp
@@ -483,6 +451,9 @@ public final class TerminalSessionCore: Identifiable {
         if changed { withMutation(keyPath: \.state, update) } else { update() }
         if applied && changed { statePublishCount &+= 1 }
         if applied && snapshot.restoreToken != nil {
+            if let derivedStart {
+                self.deferredStart.publishedRestoreStart = derivedStart
+            }
             if nextState.isHistoryOnly { driver.enterHistoryOnlyMode() }
             stateGuard.authorizeRenderAccess()
         }

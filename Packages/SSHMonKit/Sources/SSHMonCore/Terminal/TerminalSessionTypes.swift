@@ -25,6 +25,7 @@ public enum TerminalControlRequestResult: Sendable, Equatable {
 
 public enum TerminalInput: Sendable, Equatable {
     case key(TerminalKeyEvent)
+    case mouse(TerminalMouseEvent)
     case text(String)
     case bytes(Data)
 }
@@ -109,6 +110,8 @@ public struct TerminalModeSnapshot: Sendable, Equatable {
     public let alternateScreen: Bool
     public let bracketedPasteMode: Bool
     public let mouseReportingEnabled: Bool
+    public let mouseButtonMotionEnabled: Bool
+    public let mouseAnyMotionEnabled: Bool
     public let cursorHidden: Bool
     public let synchronizedOutput: Bool
 
@@ -116,12 +119,16 @@ public struct TerminalModeSnapshot: Sendable, Equatable {
         alternateScreen: Bool = false,
         bracketedPasteMode: Bool = false,
         mouseReportingEnabled: Bool = false,
+        mouseButtonMotionEnabled: Bool = false,
+        mouseAnyMotionEnabled: Bool = false,
         cursorHidden: Bool = false,
         synchronizedOutput: Bool = false
     ) {
         self.alternateScreen = alternateScreen
         self.bracketedPasteMode = bracketedPasteMode
         self.mouseReportingEnabled = mouseReportingEnabled
+        self.mouseButtonMotionEnabled = mouseButtonMotionEnabled
+        self.mouseAnyMotionEnabled = mouseAnyMotionEnabled
         self.cursorHidden = cursorHidden
         self.synchronizedOutput = synchronizedOutput
     }

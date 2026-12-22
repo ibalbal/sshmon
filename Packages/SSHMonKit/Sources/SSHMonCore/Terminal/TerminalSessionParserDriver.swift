@@ -66,6 +66,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     var isEnded = false
     var hasUncommittedSyntheticOutput = false
     var pendingRestorePublishToken: CheckpointGrant?
+    var pendingRestoreStartIntent: AirTTYTerminalOpenIntent?
     var currentParsedSize: TerminalSize
     var currentOSC52Policy: TerminalOSC52Policy
     private var activeBatch: ActiveBatchState?
@@ -116,7 +117,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         self.state = initialState
 
         let gate = TerminalSessionInputGate(
-            startsInRestorePreparation: restorationMode == .automatic && hasPendingRestoreCheckpoint,
+            startsInRestorePreparation: restorationMode != .historyOnly && hasPendingRestoreCheckpoint,
             startsInHistoryOnly: restorationMode == .historyOnly,
             awaitingRestorePublish: hasPendingRestoreCheckpoint,
             scope: scope
@@ -421,18 +422,25 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
 
     func flushImmediately(
         restoreToken: CheckpointGrant? = nil,
+        restoreStartIntent: AirTTYTerminalOpenIntent? = nil,
         completion: (@MainActor @Sendable (Bool) -> Void)? = nil
     ) {
         _ = probes.consumePendingPublishFlag()
-        publishCurrentSnapshot(restoreToken: restoreToken, completion: completion)
+        publishCurrentSnapshot(
+            restoreToken: restoreToken,
+            restoreStartIntent: restoreStartIntent,
+            completion: completion
+        )
     }
 
     private func publishCurrentSnapshot(
         restoreToken: CheckpointGrant? = nil,
+        restoreStartIntent: AirTTYTerminalOpenIntent? = nil,
         completion: (@MainActor @Sendable (Bool) -> Void)?
     ) {
         _ = stateGuard.applySemanticSummary(to: &state)
         let effectiveRestoreToken = restoreToken ?? pendingRestorePublishToken
+        let effectiveRestoreStartIntent = restoreStartIntent ?? pendingRestoreStartIntent
         let snapshot = TerminalSessionSnapshot(
             inputStamp: inputGate.parsedStamp,
             state: state,
@@ -443,7 +451,8 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
             inputNoticeGen: inputNoticeGen,
             restoreGapGen: restoreGapGen,
             shellReplacedNoticeGen: shellReplacedNoticeGen,
-            restoreToken: effectiveRestoreToken
+            restoreToken: effectiveRestoreToken,
+            restoreStartIntent: effectiveRestoreStartIntent
         )
         if let hooks = currentHooks() {
             needsPostHooksPublish = false

@@ -1,6 +1,48 @@
 import Foundation
 import os
 
+/// Retained one-shot transport startup intent and permit derived at restore/init/cleanup time.
+struct DeferredTransportStart {
+    let intent: AirTTYTerminalOpenIntent
+    let permit: AirTTYTerminalStartPermit
+}
+
+@MainActor
+final class TransportStartBox {
+    private var result: AirTTYTerminalStartResult?
+    private var waiters: [CheckedContinuation<AirTTYTerminalStartResult, Never>] = []
+
+    func settle(_ value: AirTTYTerminalStartResult) {
+        guard result == nil else { return }
+        result = value
+        let pending = waiters
+        waiters.removeAll()
+        for waiter in pending { waiter.resume(returning: value) }
+    }
+
+    func wait() async -> AirTTYTerminalStartResult {
+        if let result { return result }
+        return await withCheckedContinuation { waiters.append($0) }
+    }
+}
+
+@MainActor
+struct TerminalDeferredStartState {
+    var publishedRestoreStart: DeferredTransportStart?
+    var pending: DeferredTransportStart?
+    var startBox: TransportStartBox?
+
+    mutating func takePublishedRestoreStart() -> DeferredTransportStart? {
+        defer { publishedRestoreStart = nil }
+        return publishedRestoreStart
+    }
+
+    mutating func clearPending() {
+        publishedRestoreStart = nil
+        pending = nil
+    }
+}
+
 /// Cold restoration & initial transport startup decision table for `TerminalSessionCore`
 /// (P2-00 §6.3, §13.9.2, Card §2.2, §4.2, §8; B4 revocation re-verification, B5 weak-self lifecycle).
 extension TerminalSessionCore {
@@ -27,7 +69,7 @@ extension TerminalSessionCore {
                 rejectStartSynchronously(error: Self.restoreDeniedError("Invalid or expired terminal target"))
                 return
             }
-            launchUniqueTransport(intent: openingIntent, permit: permit)
+            admitTransportStart(intent: openingIntent, permit: permit)
             return
         }
 
@@ -120,14 +162,14 @@ extension TerminalSessionCore {
                 core.stateGuard.authorizeRenderAccess()
                 core.driver.finishRestorePreparation()
                 core.driver.releaseRestoreConfigurationGate()
-                core.launchUniqueTransport(intent: fallback, permit: permit)
+                core.admitTransportStart(intent: fallback, permit: permit)
             } catch {
                 getCore()?.restoreRejected = true
                 await context.driver.finishRestoreRejected(error: Self.restoreDeniedError("Checkpoint cleanup rejected"))
             }
 
-        case .restored(_, let ptySessionID, let streamOffset, _, let historyOnly):
-            guard !isCancelled(), getCore()?.scope.isLive == true else { return }
+        case .restored(_, let ptySessionID, _, _, let historyOnly):
+            guard !isCancelled(), let core = getCore(), core.scope.isLive else { return }
             if historyOnly { return }
 
             guard let ptySessionID, !ptySessionID.isEmpty else {
@@ -135,31 +177,64 @@ extension TerminalSessionCore {
                 return
             }
 
-            guard let core = getCore(), !core.isRestoreCancelled, !Task.isCancelled else { return }
-            core.driver.finishRestorePreparation()
-            let restoreIntent = AirTTYTerminalOpenIntent.restore(
-                AirTTYPTYResume(
-                    ptySessionID: ptySessionID,
-                    resumeOffset: streamOffset,
-                    attachIntent: .observe,
-                    controlLease: nil
-                )
-            )
-            let authority = context.checkpoints.authority
-            let permit = authority.lock.withLock { () -> AirTTYTerminalStartPermit? in
-                guard token.consumed, token.fence == authority.fences[token.binding.identity, default: 0],
-                      (authority.slots[context.sessionID]?.version ?? 0) == token.slot else { return nil }
-                return authority.startLocked(token.binding, intent: restoreIntent)
-            }
-            guard let permit else {
+            guard !core.isRestoreCancelled, !Task.isCancelled else { return }
+            guard let derived = core.deferredStart.takePublishedRestoreStart() else {
                 core.rejectStartSynchronously(error: Self.restoreDeniedError("Restore expired"))
                 return
             }
-            core.launchUniqueTransport(intent: restoreIntent, permit: permit)
+            core.driver.finishRestorePreparation()
+            core.admitTransportStart(intent: derived.intent, permit: derived.permit)
+        }
+    }
+
+    /// Launches the retained one-shot `.start` permit staged by `start()` in `.deferredAttach` mode.
+    /// Never re-acquires authority permission; idempotent across repeated or concurrent calls.
+    @discardableResult
+    public func attachIfDeferred() async -> AirTTYTerminalStartResult {
+        guard restorationMode == .deferredAttach else {
+            if let existing = deferredStart.startBox {
+                let result = await existing.wait()
+                return result == .started ? .alreadyStarted : result
+            }
+            return .revoked
+        }
+        guard hasStarted else { return .revoked }
+        if isRestoring {
+            await waitForRestoreTask()
+        }
+        if let existing = deferredStart.startBox {
+            let result = await existing.wait()
+            return result == .started ? .alreadyStarted : result
+        }
+        guard !isDetaching, !isEnded, !isForgotten, !restoreRejected,
+              let deferred = deferredStart.pending else {
+            deferredStart.clearPending()
+            return .revoked
+        }
+        deferredStart.pending = nil
+        let box = launchUniqueTransport(intent: deferred.intent, permit: deferred.permit)
+        return await box.wait()
+    }
+
+    /// Single transport startup admission point shared by no-checkpoint, corrupt-fallback,
+    /// `.automatic`, and `.deferredAttach` branches.
+    private func admitTransportStart(
+        intent: AirTTYTerminalOpenIntent,
+        permit: AirTTYTerminalStartPermit
+    ) {
+        guard !hasLaunchedTransport, !isDetaching, !isEnded, !isForgotten, !restoreRejected else { return }
+        switch restorationMode {
+        case .automatic:
+            _ = launchUniqueTransport(intent: intent, permit: permit)
+        case .deferredAttach:
+            deferredStart.pending = DeferredTransportStart(intent: intent, permit: permit)
+        case .historyOnly:
+            return
         }
     }
 
     private func rejectStartSynchronously(error: AirTTYConnError) {
+        deferredStart.clearPending()
         driver.beginRestorePreparation()
         isRestoring = true
         restoreRejected = true
@@ -172,16 +247,26 @@ extension TerminalSessionCore {
         restoreTaskLock.withLock { $0 = task }
     }
 
+    @discardableResult
     private func launchUniqueTransport(
         intent: AirTTYTerminalOpenIntent,
         permit: AirTTYTerminalStartPermit
-    ) {
-        guard !hasLaunchedTransport, !isDetaching, !isEnded, !isForgotten else { return }
+    ) -> TransportStartBox {
+        if let existing = deferredStart.startBox { return existing }
+        let box = TransportStartBox()
+        deferredStart.startBox = box
+        guard !hasLaunchedTransport, !isDetaching, !isEnded, !isForgotten else {
+            box.settle(.revoked)
+            return box
+        }
         hasLaunchedTransport = true
         var permit = permit
         permit.lifetime = scope.connection
         let (transport, coalescer, driver) = (self.transport, self.coalescer, self.driver)
         let revokedError = Self.restoreDeniedError("Terminal start revoked")
+        let onStartResult: @Sendable (AirTTYTerminalStartResult) async -> Void = { [box] result in
+            await MainActor.run { box.settle(result) }
+        }
         let onStartRevoked: @Sendable () async -> Void = { [weak self, driver] in
             await MainActor.run { [weak self] in self?.restoreRejected = true }
             await driver.finishRestoreRejected(error: revokedError)
@@ -193,10 +278,12 @@ extension TerminalSessionCore {
                 coalescer: coalescer,
                 driver: driver,
                 permit: permit,
+                onStartResult: onStartResult,
                 onStartRevoked: onStartRevoked
             )
         }
         readerTaskLock.withLock { $0 = task }
+        return box
     }
 
     static func restoreDeniedError(_ message: String) -> AirTTYConnError {
@@ -277,7 +364,19 @@ extension TerminalSessionParserDriver {
                     cont.resume(returning: .cancelled)
                     return
                 }
+                let restoreStartIntent: AirTTYTerminalOpenIntent? = if !isHistoryOnly,
+                    let ptySessionID = checkpoint.ptySessionID, !ptySessionID.isEmpty {
+                    .restore(AirTTYPTYResume(
+                        ptySessionID: ptySessionID,
+                        resumeOffset: checkpoint.streamOffset,
+                        attachIntent: .observe,
+                        controlLease: nil
+                    ))
+                } else {
+                    nil
+                }
                 self.pendingRestorePublishToken = restoreToken
+                self.pendingRestoreStartIntent = restoreStartIntent
                 self.invokeBeforePublishRestoreHook()
                 let result = TerminalRestoreExecutionResult.restored(
                     savedAt: checkpoint.savedAt,
@@ -286,11 +385,12 @@ extension TerminalSessionParserDriver {
                     shellGeneration: checkpoint.shellGeneration,
                     isHistoryOnly: isHistoryOnly
                 )
-                self.flushImmediately(restoreToken: restoreToken) { [weak self] applied in
+                self.flushImmediately(restoreToken: restoreToken, restoreStartIntent: restoreStartIntent) { [weak self] applied in
                     guard let self else { cont.resume(returning: .cancelled); return }
                     if applied {
                         self.parserQueue.async { [weak self] in
                             self?.pendingRestorePublishToken = nil
+                            self?.pendingRestoreStartIntent = nil
                             self?.releaseRestoreConfigurationGateOnParserQueue()
                             cont.resume(returning: result)
                         }
@@ -339,6 +439,7 @@ extension TerminalSessionParserDriver {
 
     func resetRestoredParserState() {
         pendingRestorePublishToken = nil
+        pendingRestoreStartIntent = nil
         stateGuard.withLock { $0.resetToInitialState() }
         _ = stateGuard.drainEvents()
         parsedOffset = 0

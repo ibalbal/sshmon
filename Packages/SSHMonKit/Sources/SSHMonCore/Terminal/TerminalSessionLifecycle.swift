@@ -3,6 +3,44 @@ import Foundation
 /// Explicit session teardown (`detach`, `close`, `forget(terminating:)`) and settlement logic
 /// for `TerminalSessionCore` (P2-00 §3, §6.2, §13.8.2, Card §7, User Ruling D).
 extension TerminalSessionCore {
+    @MainActor
+    final class CloseSettlementBox {
+        private var outcome: TerminalCloseOutcome?
+        private var waiters: [CheckedContinuation<TerminalCloseOutcome, Never>] = []
+
+        func settle(_ value: TerminalCloseOutcome) {
+            guard outcome == nil else { return }
+            outcome = value
+            let pending = waiters
+            waiters.removeAll()
+            for waiter in pending { waiter.resume(returning: value) }
+        }
+
+        func wait() async -> TerminalCloseOutcome {
+            if let outcome { return outcome }
+            return await withCheckedContinuation { waiters.append($0) }
+        }
+    }
+
+    @MainActor
+    final class DetachSettlementBox {
+        private var done = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func settle() {
+            guard !done else { return }
+            done = true
+            let pending = waiters
+            waiters.removeAll()
+            for waiter in pending { waiter.resume() }
+        }
+
+        func wait() async {
+            if done { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+    }
+
     public func detach() async {
         await detachInternal(saveFinalCheckpoint: true)
     }
@@ -24,6 +62,7 @@ extension TerminalSessionCore {
         invalidateControlRequest()
         isDetaching = true
         pendingRestoringCheckpoint = nil
+        deferredStart.clearPending()
         if isRestoring {
             cancelPendingRestore()
             await waitForRestoreTask()
@@ -71,6 +110,10 @@ extension TerminalSessionCore {
         return false
     }
 
+    private var isAwaitingDeferredAttach: Bool {
+        restorationMode == .deferredAttach && !hasLaunchedTransport && !isEnded && !isDetaching
+    }
+
     private func beginForget(_ outcome: TerminalCloseOutcome?) -> AirTTYCheckpointRemovalPermit? {
         let authority = checkpoints.authority
         guard !restoreRejected, scope.isLive else { return nil }
@@ -109,7 +152,6 @@ extension TerminalSessionCore {
     }
 
     private func performForget(terminating: Bool, permit: AirTTYCheckpointRemovalPermit?) async -> TerminalForgetOutcome {
-        pendingRestoringCheckpoint = nil
         if let failedRemoval {
             if failedRemoval.request.unreadable != nil {
                 do { try await checkpoints.rescanForRemoval() }
@@ -119,6 +161,8 @@ extension TerminalSessionCore {
             return await finishForget(retry) ? .forgotten : failedRemoval.request.failure
         }
         if !terminating {
+            pendingRestoringCheckpoint = nil
+            deferredStart.clearPending()
             await driver.revokePersistenceAndPublish()
             if isRestoring {
                 cancelPendingRestore()
@@ -136,25 +180,13 @@ extension TerminalSessionCore {
             return removed ? .forgotten : .removalFailed(hostExitConfirmed: hasConfirmedHostExit)
         }
 
-        // terminating == true (§13.8.2, User Ruling D): only `.confirmedHostExit` deletes checkpoint.
-        if isRestoring {
-            cancelPendingRestore()
-            await waitForRestoreTask()
-            if !hasLaunchedTransport {
-                if !isEnded {
-                    await endWithoutStart()
-                }
-                return .terminationUnconfirmed(error: nil)
-            }
-        }
-
-        if state.isHistoryOnly || restorationMode == .historyOnly {
-            return .terminationUnconfirmed(error: nil)
-        }
-
+        // terminating == true (§13.8.2, User Ruling D): only `.confirmedHostExit` deletes checkpoint
+        // and clears deferred startup state. Unconfirmed / denied outcomes keep deferred permit & Core live.
         let outcome = await closeInternal()
         switch outcome {
         case .confirmedHostExit:
+            pendingRestoringCheckpoint = nil
+            deferredStart.clearPending()
             let permit = beginForget(outcome)
             isForgotten = true
             await driver.revokePersistenceAndPublish()
@@ -176,8 +208,9 @@ extension TerminalSessionCore {
         if isEnded {
             return terminalCloseOutcome ?? .attachmentEndedWithoutConfirmedExit(error: nil)
         }
-        // 3. History-only sessions never send host close frames (§13.8.2, §13.9.2).
-        if state.isHistoryOnly || restorationMode == .historyOnly {
+        // 3. Sessions without a live host attachment (history-only or awaiting deferred attach)
+        // never send host close frames or end locally when termination is unconfirmed (§13.8.2, §13.9.2).
+        if state.isHistoryOnly || restorationMode == .historyOnly || isAwaitingDeferredAttach {
             return .attachmentEndedWithoutConfirmedExit(error: nil)
         }
         // 4. Cancel in-flight restore preparation before transport opens.
@@ -239,6 +272,7 @@ extension TerminalSessionCore {
     }
 
     private func endWithoutStart() async {
+        deferredStart.clearPending()
         isEnded = true
         guard !(await driver.finishWithoutStart()) else { return }
         // A cancelled restore may reject its snapshot. Retain only the local end transition.

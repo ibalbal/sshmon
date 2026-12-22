@@ -36,10 +36,10 @@ extension TerminalCheckpointCoordinator {
         }
     }
 
-    func removeAll(account: String, access: AirTTYCheckpointAccess, io: CheckpointIO) throws {
-        guard access.login.account == account else { throw TerminalCheckpointStoreError.staleWrite }
+    func removeAll(for login: CheckpointLogin, io: CheckpointIO) throws {
+        let account = login.account
         let retry = authority.lock.withLock { authority.quarantine[account] }
-        guard let cleanup = retry ?? authority.revoke(access), cleanup.login == access.login else {
+        guard let cleanup = retry ?? authority.revoke(login), cleanup.login == login else {
             throw TerminalCheckpointStoreError.staleWrite
         }
         let notify = lock.withLock {

@@ -104,7 +104,7 @@ final class TerminalSessionWriteQueue: Sendable {
                     guard let failure = rejection(admission, reservation.delivery) else { continue }
                     reason = failure
                 }
-                if case .key = reservation.input {
+                if reservation.input.encodesOnParserQueue {
                     // Retain only bounded parser work to measure the discarded wire bytes.
                     pending[key]?.purpose = .discarded
                 } else {
@@ -199,7 +199,7 @@ final class TerminalSessionWriteQueue: Sendable {
                     purpose = .write(admission)
                 } else {
                     guard snapshot.isOpen else { return (nil, nil, nil) }
-                    guard case .key = input, state.fits(cost) else {
+                    guard input.encodesOnParserQueue, state.fits(cost) else {
                         return (nil, state.record(Self.denied), nil)
                     }
                     purpose = .denied

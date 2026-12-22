@@ -101,6 +101,10 @@ final class TerminalCheckpointAuthority: @unchecked Sendable {
         }
     }
 
+    func isCurrent(_ login: CheckpointLogin) -> Bool {
+        lock.withLock { liveLocked(login) }
+    }
+
     func isCurrent(_ access: AirTTYCheckpointAccess) -> Bool {
         lock.withLock { liveLocked(access.login) }
     }
@@ -292,6 +296,27 @@ final class TerminalCheckpointAuthority: @unchecked Sendable {
             guard sessionLocked(binding) != nil else { return }
             slots[binding.identity.session]?.displayed.remove(binding.serial)
         }
+    }
+
+    /// Atomically derives a one-shot `.start` permit from a still-valid `.publish` grant
+    /// under `authority.lock`, inheriting the original binding, fence, slot, and expected file.
+    func deriveStartFromPublishLocked(
+        _ publishGrant: CheckpointGrant,
+        intent: AirTTYTerminalOpenIntent
+    ) -> AirTTYTerminalStartPermit? {
+        guard publishGrant.operation == .publish, validLocked(publishGrant),
+              publishGrant.binding.identity.matches(intent),
+              sessions[publishGrant.binding.serial]?.started == false,
+              let order = nextLocked() else { return nil }
+        let startGrant = CheckpointGrant(
+            publishGrant.binding,
+            fence: publishGrant.fence,
+            slot: publishGrant.slot,
+            expected: publishGrant.expected,
+            operation: .start(intent),
+            order: order
+        )
+        return AirTTYTerminalStartPermit(authority: self, source: .archive(startGrant))
     }
 
     func startLocked(_ binding: CheckpointBinding, intent: AirTTYTerminalOpenIntent) -> AirTTYTerminalStartPermit? {
