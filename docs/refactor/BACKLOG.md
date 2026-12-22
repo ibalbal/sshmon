@@ -125,7 +125,7 @@
 
 - **P2 · 测试脆弱**（2026-12-21，P2-02b-2 B1 门禁 `sshmon-wt/p2-02b2/.build/test-all/20261221-185244-12285`）：`TerminalSplitAndPasteSanitizationTests.testMetalRendererPreferenceTogglePersistenceAndCrossSessionSync` 偶发 `XCTAssertFalse` 失败——读写全局 `UserDefaults.standard` 并以 50 ms `RunLoop` 等待跨会话同步，同代码 mas 轨通过。该测试覆盖旧 Mac Metal 开关，按计划随 05C 删除旧渲染开关一并删除；05C 前若再现可先改为注入隔离 defaults。
 
-- **P2 · 接口**（2026-12-21，P2-06A 复审）：`TerminalSplitTree` 缺原生 `replaceLeaf(_:with:)`，06A 在 App 内用公开 API 重建满树（保拓扑与比例，但重新生成全部 split ID，App 承担树遍历）。由 Claude 出 SSHMonCore 接口补充（保留节点身份），05C/06C 前处理，届时删除 App 内重建实现。
+- **P2 · 接口**（2026-12-21，P2-06A 复审）：`TerminalSplitTree` 缺原生 `replaceLeaf(_:with:)`，06A 在 App 内用公开 API 重建满树（保拓扑与比例，但重新生成全部 split ID，App 承担树遍历）。由 Claude 出 SSHMonCore 接口补充（保留节点身份），05C/06C 前处理，届时删除 App 内重建实现。 ✅ 2026-12-22 已补 Core API 并删除 App 重建实现（见 `phase-2-evidence/p2-split-replaceLeaf.md`）。
 
 - **P2 · 存档契约**（2026-12-21，P2-02b-2 B2b 裁定）：终端存档只保存颜色值，不保存来源（主题默认 / OSC 显式覆盖）。B2b 起冷恢复后全部颜色视为主题默认，恢复前远端程序设置的 OSC 4/10/11/12 覆盖不跨冷恢复保留，直到程序重新发送。若需精确保留，另开存档契约卡（`CheckpointMetadata` 增加来源掩码）。
 
