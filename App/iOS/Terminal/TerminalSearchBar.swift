@@ -1,4 +1,5 @@
 import SSHMonCore
+import SwiftTerm
 import SwiftUI
 
 /// Pure formatter turning `TerminalSearchSummary` (§13.3) into accessible status text.

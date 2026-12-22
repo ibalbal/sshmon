@@ -7,7 +7,7 @@ mesh/agent/adapters/codex/adapter.go 3219
 mesh/agent/adapters/gemini/adapter.go 2116
 mesh/agent/adapters/opencode/adapter.go 1868
 mesh/agent/adapters/opencode/sse_client.go 968
-mesh/agent/broker.go 1107
+mesh/agent/broker.go 1034
 mesh/agent/policy.go 3643
 mesh/agent/quota.go 1691
 mesh/agent/resume_scheduler.go 1712
@@ -31,7 +31,7 @@ mesh/conn/bypass/bypass_windows.go 603
 mesh/diff/comments.go 677
 mesh/diff/diff.go 996
 mesh/dispatch/dag.go 1818
-mesh/netd/agent_broker_control.go 888
+mesh/netd/agent_broker_control.go 813
 mesh/netd/control.go 651
 mesh/netd/daemon.go 3628
 mesh/netd/magicsock.go 3480
