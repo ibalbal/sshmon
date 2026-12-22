@@ -156,3 +156,4 @@
 - **P2（05C-D 审查，Claude 不采纳本卡修）**：共享内核 `DirectoryTracker` 只把回显的 `cd` 目标记为 `unverifiedCDTarget`，不再当成当前目录；没有 OSC 7、提示符里也不含路径时，SFTP 跟随目录的功能比旧 Mac 版少了。等 shell 集成自动注入的覆盖面评估完，再决定是否需要采用「cd 之后用提示符确认」的启发式。
 - **05D 范围（05C-D 返工 1 裁定）**：Mac 后台会话列表（分离后的会话从这里重新接回）。冷恢复不再自动接回孤儿 PTY；`SSHTerminalSession+Lifecycle.swift:118` 的提示文案「请在后台会话列表核对」等列表上线后才成立。
 - **05D 范围（P1，旧代码就有，05C-D 复审发现）**：在副工作台窗口新建本机终端时，`AppModel+WorkbenchSessions.swift:48` 会改写共享 `workbenchState`（即主窗口）的 `selectedSessionID`。根因是 `WorkbenchState` 把「会话注册表」和「主窗口的选中项」混在了一个对象里。05D 要把注册表拆出来，由 App 级对象独占；每个窗口只保留自己的选中状态。
+- **P2（05C-D 复审 2 发现）**：Mac 上删除主分屏后，布局保存的标签 ID 仍是原来的主窗格；恢复时改成了存活窗格的 ID，导致原来的选中项丢失（`MacTerminalColdRestoreCoordinator.swift:155–157,273`）。
