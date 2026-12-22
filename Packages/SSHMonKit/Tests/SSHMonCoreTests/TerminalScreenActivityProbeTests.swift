@@ -232,7 +232,7 @@ final class TerminalScreenActivityProbeTests: XCTestCase {
         XCTAssertEqual(TerminalScreenActivityProbe.classify(flaggedSnapshot), .none)
     }
 
-    func testLocalhostPortDetectionSupportsIPv4AndIPv6AndIgnoresPrivilegedPorts() {
+    func testLocalhostPortDetectionSupportsFullValidRangeIPv4IPv6AndRejectsInvalidPorts() {
         let lines = [
             "ssh listening on 127.0.0.1:22 and http://localhost:80",
             "API at http://0.0.0.0:8080/health",
@@ -240,12 +240,44 @@ final class TerminalScreenActivityProbeTests: XCTestCase {
         ]
         XCTAssertEqual(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: lines), 5173)
 
-        let fallback = [
+        // Most recent valid port across lines wins, including 1...1023 privileged ports.
+        let recentPrivileged = [
             "Listening on http://127.0.0.1:3000",
-            "Healthcheck at http://localhost:443"
+            "Healthcheck at https://localhost:443/ready"
         ]
-        XCTAssertEqual(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: fallback), 3000)
-        XCTAssertNil(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: ["localhost:22", "127.0.0.1:80"]))
+        XCTAssertEqual(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: recentPrivileged), 443)
+
+        // Boundary and privileged ports in 1...65535.
+        XCTAssertEqual(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: ["http://localhost:1"]), 1)
+        XCTAssertEqual(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: ["localhost:22"]), 22)
+        XCTAssertEqual(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: ["127.0.0.1:80"]), 80)
+        XCTAssertEqual(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: ["https://[::1]:443"]), 443)
+        XCTAssertEqual(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: ["0.0.0.0:1023"]), 1023)
+        XCTAssertEqual(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: ["0.0.0.0:1024"]), 1024)
+        XCTAssertEqual(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: ["http://[::1]:65535/"]), 65535)
+
+        // Trailing invalid port falls back to earlier valid port on the same or previous line.
+        XCTAssertEqual(
+            TerminalScreenActivityProbe.detectRecentLocalhostPort(in: [
+                "ready at http://127.0.0.1:1 and localhost:0 and localhost:65536"
+            ]),
+            1
+        )
+
+        // Invalid / out-of-range / malformed ports must return nil.
+        XCTAssertNil(TerminalScreenActivityProbe.detectRecentLocalhostPort(in: [
+            "localhost:0",
+            "127.0.0.1:00",
+            "localhost:080",
+            "0.0.0.0:65536",
+            "[::1]:99999",
+            "localhost:100000",
+            "localhost:-1",
+            "localhost:80abc",
+            "notlocalhost:5173",
+            "my-localhost:5173",
+            "10.127.0.0.1:5173"
+        ]))
     }
 
     func testAsymmetricHysteresisHoldsAcrossBriefPausesAndSettlesAfterDwell() {

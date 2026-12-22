@@ -133,6 +133,7 @@ final class TerminalSliceTests: XCTestCase {
             .title("终端"), .workingDirectory(try XCTUnwrap(URL(string: "file:///tmp"))),
             .semanticMark(.promptStart), .semanticMark(.commandStart),
             .semanticMark(.commandExecuted), .semanticMark(.commandFinished(exitCode: 1)),
+            .semanticCommandFinished(.init(blockID: 1, command: "false", exitCode: 1)),
             .alternateScreen(true), .synchronizedOutput(true), .bell, .synchronizedOutput(false),
             .alternateScreen(false), .clipboardCopy(Data("abc".utf8)),
             .notification(title: "title", body: "body"), .notification(title: "", body: "hello"),
@@ -170,7 +171,8 @@ final class TerminalSliceTests: XCTestCase {
         let text = "\u{1b}]133;D;7\u{7}\u{1b}]133;A\u{7}\u{1b}]133;D;0\u{7}\u{1b}]133;D;2\u{7}"
         XCTAssertEqual(parse(text, maxSlice: 1).events, [
             .semanticMark(.commandFinished(exitCode: 7)), .semanticMark(.promptStart),
-            .semanticMark(.commandFinished(exitCode: 0)), .semanticMark(.commandFinished(exitCode: 2))
+            .semanticMark(.commandFinished(exitCode: 0)),
+            .semanticMark(.commandFinished(exitCode: 2))
         ])
     }
 
