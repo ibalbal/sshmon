@@ -32,3 +32,6 @@ Wave 1 六路里，有四路出现了同一类 P0：用户在确认框里点「�
 `TerminalSessionLifecycle.swift:179–186、244–253`：一个已登录的新建会话，如果首次附着之前连接就失败了（`access != nil && !attached`，而且还没有任何存档），用户明确选择「忘记」时会永久返回 `.removalFailed`。
 
 修法：「有没有可删的存档」以 Core 的存档绑定事实为准，也就是 authority 中这个 session 有没有已提交的槽位；不要用 `attached` 推断。没有已提交的存档时，「忘记」直接成功。补一个测试。
+
+## 追加 2（05C-C 复审，2026-12-22）
+`TerminalSessionDelivery.swift:69`：交互粘贴投递时没有传入 `inputFollow()`，默认开启跟随时粘贴后不回到底部，违反 `P2-00-interface.md:1758`。修法：`deliver(.paste…)` 与 `paste(_:)` 走同一个输入跟随判定。补测试：跟随开启时回底，关闭时不动。
