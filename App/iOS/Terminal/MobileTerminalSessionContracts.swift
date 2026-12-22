@@ -31,14 +31,17 @@ struct MobileTerminalRemovalRetryState: Equatable, Sendable {
 }
 
 /// One-shot B -> C presentation event emitted by `06C-B` (`MobileTerminalSessionController`)
-/// when hardware shortcuts, accessory-toolbar snippet triggers, or localhost link activations arrive
-/// from `06C-A`, and consumed by `06C-C` (`TerminalSessionPage`).
+/// when hardware shortcuts, accessory-toolbar snippet triggers, localhost link activations,
+/// OSC 52 confirmation requests, or target-locked delivery failures arrive, and consumed by
+/// `06C-C` (`TerminalSessionPage`).
 struct MobileTerminalPresentationEvent: Identifiable, Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case toggleSearch
         case openTextSnapshot
         case openSnippets(parameterSnippet: TerminalSnippet?)
         case openPortForward(port: Int)
+        case clipboardCopyRequest(id: UUID, preview: String)
+        case deliveryFailed(reason: String)
     }
 
     let id: UInt64
@@ -270,12 +273,21 @@ protocol MobileTerminalSessionDriving: AnyObject, Identifiable where ID == UUID 
     /// Encodes and enqueues user-confirmed paste text using live bracketed-paste mode (follows `scrollToBottomOnInput`, §14.4).
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.paste(_:)`.
     func paste(_ text: String)
-    /// Commits `pendingMultilinePaste` via `TerminalSessionCore.paste(_:)` and clears the confirmation bar.
-    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.paste(_:)`.
+    /// Commits `pendingMultilinePaste` via `TerminalSessionCore.deliver(_:to:)` bound to the
+    /// `writeTarget` captured when the confirmation prompt appeared, clearing the confirmation bar
+    /// and emitting `.deliveryFailed(reason:)` if the target is stale or rejected.
+    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.deliver(_:to:)`.
     func confirmPendingMultilinePaste()
     /// Dismisses `pendingMultilinePaste` without writing to the terminal.
     /// - Unique implementer: `06C-B`. Core API: none (clears staged confirmation item).
     func cancelPendingMultilinePaste()
+    /// Confirms a pending OSC 52 `.confirmToast` clipboard copy request matching `id` and writes
+    /// its decoded text to the system clipboard (no-op if unknown, cancelled, expired, or superseded).
+    /// - Unique implementer: `06C-B`. Core API: settles `TerminalSessionPlatformCallbacks.clipboardCopy`.
+    func confirmClipboardCopy(id: UUID)
+    /// Cancels and discards a pending OSC 52 `.confirmToast` clipboard copy request matching `id`.
+    /// - Unique implementer: `06C-B`. Core API: settles `TerminalSessionPlatformCallbacks.clipboardCopy`.
+    func cancelClipboardCopy(id: UUID)
     /// Reads the system clipboard, stages confirmation for multiline text, or forwards single-line paste to Core.
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.paste(_:)`.
     func requestPasteFromClipboard()
