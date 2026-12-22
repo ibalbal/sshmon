@@ -9,3 +9,8 @@
 - 构造时的初始值 `initialHostedPTYSessionID` 保留。
 - 现有的 `TerminalSessionDeferredAndIdentityTests` 必须全部通过（断线后 ID 不变；首次附着后得到 ID）。
 - 跑 SSHMonKit 全量测试和 `scripts/check-unwired-hooks.sh`。在报告「返工 1」末尾追加一小段说明，然后停止。
+
+### 追加（Codex P1，Claude 已核实）
+`MobileTerminalSessionContracts.swift:365–370` 的 `hasLiveOrConnectingTransport` 没有排除 `isAwaitingDeferredAttach`。存档损坏回退时，`link == .connecting`，但 transport 实际还没启动，这个会话会被误算进运行列表、Live Activity 和 Mesh 保活需求。
+
+修法：直接使用 Core 的 `isAwaitingDeferredAttach`，为 `true` 时返回 `false`。补一个测试：存档损坏回退、处于延迟状态时，`hasLiveOrConnectingTransport == false`。
