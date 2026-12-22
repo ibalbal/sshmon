@@ -137,3 +137,5 @@
 - **P2 · iOS**（2026-12-21，B2c 观察）：`Packages/SwiftTerm/Sources/SwiftTerm/iOS/MobileTerminalView+SelectionAndSearch.swift:465` 旧链接识别 `:\d{2,5}`，与 B2c 端口范围 `1…65535` 不一致；06C 接入新内核时统一（或随旧 iOS 视图删除）。
 
 - **P2 · 本地 PTY 投递在写缓冲满时可能截断（Codex 2026-12-22，B1 投递复审）**：`App/macOS/Workbench/LocalPTYMasterIO.swift:98–121` `enqueueWrite` 在 1 MiB 待写缓冲将满时会先追加部分字节、再返回 false，Diff 批注可能只送出半条（截断括号粘贴结束符），重试会重复。触发条件是本地进程停止读取输入、积压超过 1 MiB，属于既有行为。修法：写入前确认整帧能容纳，否则零字节拒绝（内核已接受的直写部分另行处理）。
+
+- **P2 · hostedPTYSessionID 在 PTY 被替换为非托管或无效 ID 时仍保留旧 ID**（Codex 06C-0 复审，2026-12-22）：`TerminalSessionEventHandler.swift:407–414` 在 `.replacedWithNewPTY` 时，如果新附着解析为 `.inProcess` / `.unknown`，或者新 PTY ID 无效，不会清空旧 ID。同一个 Core 在生命周期内不会从托管切到进程内（hosting 由目标和路由决定），所以定为 P2。**以后再评估**：出现同一会话可以改变托管方式的路径时。修法：确认被替换时，按新身份赋值，无效则置 `nil`。
