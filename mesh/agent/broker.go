@@ -29,7 +29,6 @@ const (
 	defaultBrokerMaxResolved     = 2048
 	defaultBrokerMaxSessions     = 4096
 	defaultBrokerMaxBodyBytes    = 256 * 1024
-	defaultBrokerSubBuffer       = 64
 )
 
 // Sentinel errors returned by Broker approval lifecycle methods.
@@ -63,8 +62,11 @@ type BrokerConfig struct {
 	MaxResolvedHistory     int
 	MaxTrackedSessions     int
 	MaxRequestBodyBytes    int64
-	SubscriberBuffer       int
-	Now                    func() time.Time
+	// OnEvent is invoked synchronously while the broker holds b.mu whenever a
+	// canonical event is emitted. Callbacks must be non-blocking and must not
+	// call back into the Broker.
+	OnEvent func(proto.AgentEvent)
+	Now     func() time.Time
 }
 
 // EventIngestResponse is returned by POST /v1/events.
@@ -110,14 +112,13 @@ type PendingApprovalsResponse struct {
 	Approvals []proto.ApprovalEnvelope `json:"approvals"`
 }
 
-// BrokerStats summarizes approval counts and non-blocking fanout drops.
+// BrokerStats summarizes approval counts.
 type BrokerStats struct {
-	Pending            int    `json:"pending"`
-	AutoApproved       uint64 `json:"autoApproved"`
-	Approved           uint64 `json:"approved"`
-	Denied             uint64 `json:"denied"`
-	Expired            uint64 `json:"expired"`
-	DroppedEventsTotal uint64 `json:"droppedEventsTotal"`
+	Pending      int    `json:"pending"`
+	AutoApproved uint64 `json:"autoApproved"`
+	Approved     uint64 `json:"approved"`
+	Denied       uint64 `json:"denied"`
+	Expired      uint64 `json:"expired"`
 }
 
 type sessionSeqKey struct {
@@ -164,46 +165,18 @@ type pendingApproval struct {
 	resolved   bool
 }
 
-// Subscription receives canonical AgentEvents from a Broker without ever
-// stalling the broker when the consumer lags behind.
-type Subscription struct {
-	id      uint64
-	broker  *Broker
-	ch      chan proto.AgentEvent
-	dropped atomic.Uint64
-	once    sync.Once
-}
-
-// Events returns the read-only event channel closed upon Close().
-func (s *Subscription) Events() <-chan proto.AgentEvent {
-	return s.ch
-}
-
-// Dropped returns the number of events dropped due to a full subscriber buffer.
-func (s *Subscription) Dropped() uint64 {
-	return s.dropped.Load()
-}
-
-// Close unsubscribes from the Broker and closes Events() idempotently.
-func (s *Subscription) Close() {
-	s.once.Do(func() {
-		s.broker.removeSubscriber(s.id)
-	})
-}
-
 // Broker is a thread-safe loopback approval & event broker implementing http.Handler.
-// Lock hierarchy: mu -> subMu (never reverse). subMu only performs non-blocking channel ops.
 type Broker struct {
-	authToken        []byte
-	resolveToken     []byte
-	policy           *PolicyEngine
-	defaultNodeID    string
-	defaultTimeout   time.Duration
-	maxTimeout       time.Duration
-	maxBodyBytes     int64
-	subscriberBuffer int
-	now              func() time.Time
-	mux              *http.ServeMux
+	authToken      []byte
+	resolveToken   []byte
+	policy         *PolicyEngine
+	defaultNodeID  string
+	defaultTimeout time.Duration
+	maxTimeout     time.Duration
+	maxBodyBytes   int64
+	onEvent        func(proto.AgentEvent)
+	now            func() time.Time
+	mux            *http.ServeMux
 
 	mu             sync.Mutex
 	pending        map[string]*pendingApproval
@@ -221,11 +194,6 @@ type Broker struct {
 	denied         uint64
 	expired        uint64
 	idCounter      atomic.Uint64
-
-	subMu        sync.RWMutex
-	nextSubID    uint64
-	subscribers  map[uint64]*Subscription
-	totalDropped atomic.Uint64
 }
 
 // NewBroker constructs a Broker with safe defaults for omitted config values.
@@ -261,10 +229,6 @@ func NewBroker(cfg BrokerConfig) *Broker {
 	if maxBody <= 0 {
 		maxBody = defaultBrokerMaxBodyBytes
 	}
-	subBuf := cfg.SubscriberBuffer
-	if subBuf <= 0 {
-		subBuf = defaultBrokerSubBuffer
-	}
 	nowFn := cfg.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -279,26 +243,25 @@ func NewBroker(cfg BrokerConfig) *Broker {
 	}
 
 	b := &Broker{
-		authToken:        hookTok,
-		resolveToken:     resTok,
-		policy:           pol,
-		defaultNodeID:    strings.TrimSpace(cfg.DefaultNodeID),
-		defaultTimeout:   defTO,
-		maxTimeout:       maxTO,
-		maxBodyBytes:     maxBody,
-		subscriberBuffer: subBuf,
-		now:              nowFn,
-		pending:          make(map[string]*pendingApproval),
-		resolved:         make(map[string]proto.ApprovalStatus),
-		resolvedRing:     newBoundedRing[string](maxRes),
-		eventIDSet:       make(map[string]struct{}),
-		eventIDRing:      newBoundedRing[string](maxDedup),
-		seqSet:           make(map[sessionSeqKey]struct{}),
-		seqRing:          newBoundedRing[sessionSeqKey](maxDedup),
-		sessionSeq:       make(map[string]int64),
-		sessionSeqRing:   newBoundedRing[string](maxSess),
-		workspaceRules:   make(map[string]*WorkspacePolicyRules),
-		subscribers:      make(map[uint64]*Subscription),
+		authToken:      hookTok,
+		resolveToken:   resTok,
+		policy:         pol,
+		defaultNodeID:  strings.TrimSpace(cfg.DefaultNodeID),
+		defaultTimeout: defTO,
+		maxTimeout:     maxTO,
+		maxBodyBytes:   maxBody,
+		onEvent:        cfg.OnEvent,
+		now:            nowFn,
+		pending:        make(map[string]*pendingApproval),
+		resolved:       make(map[string]proto.ApprovalStatus),
+		resolvedRing:   newBoundedRing[string](maxRes),
+		eventIDSet:     make(map[string]struct{}),
+		eventIDRing:    newBoundedRing[string](maxDedup),
+		seqSet:         make(map[sessionSeqKey]struct{}),
+		seqRing:        newBoundedRing[sessionSeqKey](maxDedup),
+		sessionSeq:     make(map[string]int64),
+		sessionSeqRing: newBoundedRing[string](maxSess),
+		workspaceRules: make(map[string]*WorkspacePolicyRules),
 	}
 
 	mux := http.NewServeMux()
@@ -368,45 +331,10 @@ func (b *Broker) WorkspaceRules(workspaceID string) *WorkspacePolicyRules {
 	return b.workspaceRules[ws].Clone()
 }
 
-// Subscribe registers a non-blocking event subscriber. If bufferSize <= 0, the
-// broker's configured SubscriberBuffer is used.
-func (b *Broker) Subscribe(bufferSize int) *Subscription {
-	if bufferSize <= 0 {
-		bufferSize = b.subscriberBuffer
-	}
-	b.subMu.Lock()
-	defer b.subMu.Unlock()
-	b.nextSubID++
-	sub := &Subscription{
-		id:     b.nextSubID,
-		broker: b,
-		ch:     make(chan proto.AgentEvent, bufferSize),
-	}
-	b.subscribers[sub.id] = sub
-	return sub
-}
-
-func (b *Broker) removeSubscriber(id uint64) {
-	b.subMu.Lock()
-	sub, ok := b.subscribers[id]
-	if ok {
-		delete(b.subscribers, id)
-		close(sub.ch)
-	}
-	b.subMu.Unlock()
-}
-
 func (b *Broker) publish(ev proto.AgentEvent) {
-	b.subMu.RLock()
-	for _, sub := range b.subscribers {
-		select {
-		case sub.ch <- cloneAgentEvent(ev):
-		default:
-			sub.dropped.Add(1)
-			b.totalDropped.Add(1)
-		}
+	if b.onEvent != nil {
+		b.onEvent(cloneAgentEvent(ev))
 	}
-	b.subMu.RUnlock()
 }
 
 // Stats returns a point-in-time snapshot of broker counters.
@@ -414,17 +342,16 @@ func (b *Broker) Stats() BrokerStats {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return BrokerStats{
-		Pending:            len(b.pending),
-		AutoApproved:       b.autoApproved,
-		Approved:           b.approved,
-		Denied:             b.denied,
-		Expired:            b.expired,
-		DroppedEventsTotal: b.totalDropped.Load(),
+		Pending:      len(b.pending),
+		AutoApproved: b.autoApproved,
+		Approved:     b.approved,
+		Denied:       b.denied,
+		Expired:      b.expired,
 	}
 }
 
 // IngestEvent validates, redacts summary text, deduplicates on both eventId and
-// (sessionId, seq) when seq > 0, and fans out novel events to subscribers.
+// (sessionId, seq) when seq > 0, and emits novel events to OnEvent.
 func (b *Broker) IngestEvent(ev proto.AgentEvent) (bool, error) {
 	if ev.NodeID == "" && b.defaultNodeID != "" {
 		ev.NodeID = b.defaultNodeID

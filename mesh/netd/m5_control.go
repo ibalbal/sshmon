@@ -242,13 +242,10 @@ func parseM5TranscriptPath(r *http.Request) (string, int, error) {
 	return sessionID, http.StatusOK, nil
 }
 
-func (d *Daemon) snapshotM5Transcript(ctx context.Context, rt *m5ControlRuntime, sessionID string, sinceSeq int64, limit int) transport.TranscriptSlice {
+func (d *Daemon) snapshotM5Transcript(rt *m5ControlRuntime, sessionID string, sinceSeq int64, limit int) transport.TranscriptSlice {
 	d.agentMu.Lock()
 	agentRT := d.agentRT
 	d.agentMu.Unlock()
-	if agentRT != nil {
-		agentRT.flush(ctx)
-	}
 
 	key := m5TranscriptKeyFor(sessionID)
 	rt.transcriptMu.Lock()
@@ -316,7 +313,7 @@ func (d *Daemon) handleControlAgentSessionSubroute(w http.ResponseWriter, r *htt
 		writeWorkspaceControlError(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	slice := d.snapshotM5Transcript(r.Context(), rt, sessionID, sinceSeq, limit)
+	slice := d.snapshotM5Transcript(rt, sessionID, sinceSeq, limit)
 	writeControlJSON(w, http.StatusOK, slice)
 }
 
