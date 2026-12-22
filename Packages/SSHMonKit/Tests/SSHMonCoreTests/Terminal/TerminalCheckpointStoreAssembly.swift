@@ -98,7 +98,12 @@ extension TerminalCheckpointStore {
     }
 
     func removeAll(accountID: String) async {
-        do { try await removeAll(accountID: accountID, using: fixtureAccess(accountID, "fixture")) }
+        do {
+            guard let login = authority.signIn(account: accountID) else {
+                throw TerminalCheckpointStoreError.staleWrite
+            }
+            try await removeAll(for: login)
+        }
         catch { XCTFail("Account cleanup failed: \(error)") }
     }
 

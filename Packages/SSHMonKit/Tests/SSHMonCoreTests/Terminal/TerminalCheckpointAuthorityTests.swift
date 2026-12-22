@@ -177,7 +177,7 @@ final class TerminalCheckpointAuthorityTests: XCTestCase {
         let other = try bind(as: access("other"))
         let noFile = try XCTUnwrap(authority.bind(original, session: UUID(), hosting: .localDaemon,
                                                   pty: "C", target: .unspecified, scope: .owner))
-        let cleanup = try XCTUnwrap(authority.revoke(original))
+        let cleanup = try XCTUnwrap(authority.revoke(original.login))
         XCTAssertThrowsError(try authority.commitCleanup(cleanup, files: [id]) { throw CocoaError(.fileWriteNoPermission) })
         XCTAssertNil(authority.signIn(account: original.login.account))
         XCTAssertFalse(authority.isCurrent(noFile))
@@ -264,7 +264,7 @@ extension TerminalCheckpointAuthorityTests {
         let start = try XCTUnwrap(authority.issueStart(a, intent: intent))
         let connection = try XCTUnwrap(authority.connection(login: login.login, intent: .new))
         let plain = try XCTUnwrap(authority.issueStart(connection))
-        XCTAssertNotNil(authority.revoke(login))
+        XCTAssertNotNil(authority.revoke(login.login))
         XCTAssertFalse(authority.publish(publication) { XCTFail("stale publication") })
         XCTAssertFalse(authority.protectDisplay(display))
         XCTAssertEqual(start.commit(intent) { XCTFail("opened") }, .revoked)

@@ -168,7 +168,7 @@ final class TerminalSemanticSnapshotTests: XCTestCase {
         await assertCommandOutputError(.notFound, core: coreA, blockID: cmd2ID, revision: snapAfterED2.revision)
 
         // Account revocation makes semanticSnapshot empty/redacted and commandOutput throw .unavailable.
-        try await store.removeAll(accountID: "acct-sem", using: XCTUnwrap(coreA.checkpointAccess))
+        try await store.removeAll(for: XCTUnwrap(coreA.checkpointAccess).login)
         let revokedSnap = await coreA.semanticSnapshot()
         XCTAssertEqual(revokedSnap.revision, 0); XCTAssertTrue(revokedSnap.blocks.isEmpty)
         await assertCommandOutputError(.unavailable, core: coreA, blockID: cmd2ID, revision: snapAfterED2.revision)

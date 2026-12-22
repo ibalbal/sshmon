@@ -279,7 +279,7 @@ extension TerminalCheckpointTransactionTests {
                 permit = try XCTUnwrap(auth.cleanCorrupt(grant, fallback: .restore(.init(ptySessionID: "A", resumeOffset: 0))))
             } else { permit = try XCTUnwrap(auth.remove(owner)) }
             let writer = TerminalCheckpointStore(directory: dir, step: {
-                if $0 == .marker { XCTAssertNotNil(auth.revoke(access)) }
+                if $0 == .marker { XCTAssertNotNil(auth.revoke(access.login)) }
             })
             do {
                 if corrupt { _ = try await writer.removeCorrupt(using: permit) }
@@ -289,7 +289,7 @@ extension TerminalCheckpointTransactionTests {
             catch { XCTAssertEqual(error as? TerminalCheckpointStoreError, .staleWrite) }
             let bytes = try Data(contentsOf: dir.appendingPathComponent(cp.sessionID.uuidString + ".checkpoint"))
             XCTAssertEqual(bytes, try cp.header() + cp.state)
-            try await store.removeAll(accountID: "acct", using: access)
+            try await store.removeAll(for: access.login)
             try await check(store, dir, [])
         }
     }
@@ -393,12 +393,12 @@ extension TerminalCheckpointTransactionTests {
         let failing = TerminalCheckpointStore(directory: dir, step: {
             if $0 == .marker { throw POSIXError(.EIO) }
         })
-        do { try await failing.removeAll(accountID: "acct", using: access); XCTFail("cleanup succeeded") }
+        do { try await failing.removeAll(for: access.login); XCTFail("cleanup succeeded") }
         catch { XCTAssertEqual((error as? POSIXError)?.code, .EIO) }
         XCTAssertNil(read?.checkpoint)
         XCTAssertFalse(store.authority.isCurrent(writer))
         XCTAssertNil(store.authority.signIn(account: "acct"))
-        try await store.removeAll(accountID: "acct", using: access)
+        try await store.removeAll(for: access.login)
         let fresh = try store.fixtureAccess("acct", "node")
         let empty = try await store.all(using: fresh)
         XCTAssertTrue(empty.isEmpty)
@@ -466,7 +466,7 @@ extension TerminalCheckpointTransactionTests {
             let failing = TerminalCheckpointStore(directory: dir, step: {
                 if $0 == .marker { throw POSIXError(.EIO) }
             })
-            do { try await failing.removeAll(accountID: "acct", using: access); XCTFail("cleanup succeeded") }
+            do { try await failing.removeAll(for: access.login); XCTFail("cleanup succeeded") }
             catch { XCTAssertEqual((error as? POSIXError)?.code, .EIO) }
         }
         let path = dir.appendingPathComponent(cp.sessionID.uuidString + ".checkpoint")
@@ -477,7 +477,7 @@ extension TerminalCheckpointTransactionTests {
         let access = try reopened.fixtureAccess("acct", "node")
         let hidden = try await reopened.all(using: access)
         XCTAssertTrue(hidden.isEmpty)
-        do { try await reopened.removeAll(accountID: "acct", using: access); XCTFail("deleted replacement") }
+        do { try await reopened.removeAll(for: access.login); XCTFail("deleted replacement") }
         catch { XCTAssertEqual(error as? TerminalCheckpointStoreError, .staleWrite) }
         XCTAssertEqual(try Data(contentsOf: path), bytes)
     }
