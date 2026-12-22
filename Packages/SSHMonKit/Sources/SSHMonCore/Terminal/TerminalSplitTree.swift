@@ -42,6 +42,17 @@ public struct TerminalSplitTree: Sendable, Equatable, Codable {
         focused = result.focus
     }
 
+    /// 把叶子 `old` 换成 `new`：拓扑、split ID、比例全部保持不变；若 `old` 是焦点，焦点移到 `new`。
+    /// `old == new`、`old` 不在树中、`new` 已在树中 → 不改树，返回 false。
+    @discardableResult
+    public mutating func replaceLeaf(_ old: UUID, with new: UUID) -> Bool {
+        let ids = leaves
+        guard old != new, ids.contains(old), !ids.contains(new) else { return false }
+        root = root?.mapLeaves { $0 == old ? .leaf(new) : .leaf($0) }
+        if focused == old { focused = new }
+        return true
+    }
+
     public mutating func setRatio(_ ratio: Double, split: UUID) {
         let clamped = ratio.isFinite ? min(0.9, max(0.1, ratio)) : 0.5
         root = root?.mapRatios { id, current in id == split ? clamped : current }
