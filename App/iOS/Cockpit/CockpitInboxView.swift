@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Default iPhone launch tab (`待处理`): high-signal pending approvals, Autopilot acceptance summaries,
 /// inline one-sentence Autopilot goal input bar (text + keyboard dictation ready), and
-/// 「最近活跃终端」 quick-reattach list so an empty inbox is never a dead blank screen.
+/// unified two-group recent terminal recovery section backed by `MobileTerminalRecoveryControlling`.
 struct CockpitInboxView: View {
     @Environment(MobileAppModel.self) private var model
     @Environment(AuthStore.self) private var authStore
@@ -16,13 +16,11 @@ struct CockpitInboxView: View {
 
     @State private var showingNewSessionSheet = false
     @State private var pendingPresentAfterSheet = false
-    @State private var persistedRecords: [PersistentPTYSessionRecord] = []
     @State private var refreshSuccessTrigger = 0
     @State private var refreshErrorTrigger = 0
 
-    private var recoverableRecords: [PersistentPTYSessionRecord] {
-        let openPTYIDs = Set(terminalStore.sessions.map(\.ptySessionID).filter { !$0.isEmpty })
-        return persistedRecords.filter { !openPTYIDs.contains($0.ptySessionID) }
+    private var recovery: MobileTerminalRecoverySnapshot {
+        TerminalRecoveryGrouping.deduplicated(terminalStore.recoverySnapshot)
     }
 
     private var unreadTriggeredAlerts: [MobileAlertEventItem] {
@@ -48,22 +46,7 @@ struct CockpitInboxView: View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    if !cockpitStore.feedbackMessage.isEmpty {
-                        statusBanner(cockpitStore.feedbackMessage, tint: MobilePalette.pulse, icon: "checkmark.circle.fill")
-                            .motionAwareTransition(MobileMotion.cardTransition)
-                    }
-                    if !orchestrationStore.feedbackMessage.isEmpty {
-                        statusBanner(orchestrationStore.feedbackMessage, tint: MobilePalette.pulse, icon: "checkmark.circle.fill")
-                            .motionAwareTransition(MobileMotion.cardTransition)
-                    }
-                    if !cockpitStore.lastError.isEmpty {
-                        statusBanner(cockpitStore.lastError, tint: MobilePalette.coral, icon: "exclamationmark.circle.fill")
-                            .motionAwareTransition(MobileMotion.cardTransition)
-                    }
-                    if !orchestrationStore.lastError.isEmpty {
-                        statusBanner(orchestrationStore.lastError, tint: MobilePalette.coral, icon: "exclamationmark.circle.fill")
-                            .motionAwareTransition(MobileMotion.cardTransition)
-                    }
+                    feedbackBannersSection
 
                     CockpitAutopilotPromptBar(
                         text: $bindableCockpit.autopilotPromptDraft,
@@ -79,106 +62,13 @@ struct CockpitInboxView: View {
                             .motionAwareTransition(.opacity)
                     }
 
-                    if !cockpitStore.pendingApprovals.isEmpty {
-                        sectionHeader(
-                            "待拍板审批 · \(cockpitStore.pendingApprovals.count)",
-                            tint: cockpitStore.highRiskPendingCount > 0 ? MobilePalette.coral : MobilePalette.amber
-                        )
-                        VStack(spacing: 12) {
-                            ForEach(cockpitStore.pendingApprovals) { item in
-                                CockpitApprovalCard(
-                                    item: item,
-                                    isSubmitting: cockpitStore.submittingApprovalIDs.contains(item.id),
-                                    onDeny: {
-                                        Task { _ = await model.submitCockpitApprovalDecision(item, allow: false) }
-                                    },
-                                    onApproveOnce: {
-                                        Task { _ = await model.submitCockpitApprovalDecision(item, allow: true, requestedScope: .once) }
-                                    },
-                                    onQuickReply: { cockpitStore.quickReplyTarget = item },
-                                    onOpenDetail: { cockpitStore.selectedApprovalForDetail = item }
-                                )
-                                .motionAwareTransition(MobileMotion.cardTransition)
-                            }
-                        }
-                    }
-
-                    if !orchestrationStore.pendingGates.isEmpty {
-                        sectionHeader(
-                            "待拍板决策门 · \(orchestrationStore.pendingGates.count)",
-                            tint: MobilePalette.amber
-                        )
-                        VStack(spacing: 12) {
-                            ForEach(orchestrationStore.pendingGates) { gate in
-                                CockpitDecisionGateCard(
-                                    gate: gate,
-                                    isSubmitting: orchestrationStore.submittingGateIDs.contains(gate.id),
-                                    isAuthenticated: authStore.authBundle != nil,
-                                    isHighlighted: orchestrationStore.highlightedGateID == gate.id
-                                ) { allow, option in
-                                    await model.submitDecisionGateDecision(gate, allow: allow, selectedOption: option)
-                                }
-                                .motionAwareTransition(MobileMotion.cardTransition)
-                            }
-                        }
-                    }
-
-                    if !orchestrationStore.dagRuns.isEmpty {
-                        sectionHeader("跨机 DAG 编排 · \(orchestrationStore.dagRuns.count)", tint: MobilePalette.accentText)
-                        VStack(spacing: 12) {
-                            ForEach(orchestrationStore.dagRuns) { run in
-                                CockpitDAGProgressCard(run: run) {
-                                    orchestrationStore.selectedDAGRun = run
-                                }
-                                .motionAwareTransition(MobileMotion.cardTransition)
-                            }
-                        }
-                    }
-
-                    if !cockpitStore.autopilotSummaries.isEmpty {
-                        sectionHeader("Autopilot 验收摘要 · \(cockpitStore.autopilotSummaries.count)", tint: MobilePalette.pulse)
-                        VStack(spacing: 12) {
-                            ForEach(cockpitStore.autopilotSummaries) { summary in
-                                CockpitAutopilotCard(
-                                    summary: summary,
-                                    onInspectDiff: { cockpitStore.selectedAutopilotForDiff = summary },
-                                    onOpenTerminal: {
-                                        model.openTerminalFromIdentifier(sessionID: summary.sessionID, nodeID: summary.nodeID)
-                                    },
-                                    onConfirmDelivery: { cockpitStore.confirmAutopilotDelivery(runID: summary.id) }
-                                )
-                                .motionAwareTransition(MobileMotion.cardTransition)
-                            }
-                        }
-                    }
-
-                    if !orchestrationStore.aiopsCards.isEmpty {
-                        sectionHeader("AIOps 只读巡检 · \(orchestrationStore.aiopsCards.count)", tint: MobilePalette.cyan)
-                        VStack(spacing: 12) {
-                            ForEach(orchestrationStore.aiopsCards) { card in
-                                CockpitAIOpsCard(card: card) {
-                                    orchestrationStore.selectedAIOpsCard = card
-                                }
-                                .motionAwareTransition(MobileMotion.cardTransition)
-                            }
-                        }
-                    }
-
+                    pendingApprovalsSection
+                    pendingGatesSection
+                    dagRunsSection
+                    autopilotSummariesSection
+                    aiopsCardsSection
                     alertsCompactSection
-
-                    CockpitRecentTerminalsSection(
-                        sessions: terminalStore.sessions,
-                        recoverableRecords: recoverableRecords,
-                        quickLaunchHosts: quickLaunchHosts,
-                        onShowAllTerminals: { model.selectedTab = .terminal },
-                        onSelectSession: { sid in
-                            terminalStore.selectedSessionID = sid
-                            model.isPresentingTerminal = true
-                        },
-                        onReattachRecord: { rec in _ = model.reattachPersistedPTYSession(rec) },
-                        onOpenHost: { hid in _ = model.openTerminalForHost(hid) },
-                        onNewSession: { showingNewSessionSheet = true }
-                    )
+                    recentTerminalsSection
                 }
                 .padding(.horizontal, MobileMetrics.horizontalPadding)
                 .padding(.top, 8)
@@ -211,12 +101,17 @@ struct CockpitInboxView: View {
                     } label: {
                         Image(systemName: "plus")
                             .font(MobileType.headline)
+                            .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("新建终端会话")
                 }
             }
+            .task {
+                await terminalStore.refreshRecoveryEntries()
+            }
             .refreshable {
-                persistedRecords = PersistentPTYSessionStore.shared.activeRecords()
+                await terminalStore.refreshRecoveryEntries()
                 await model.refreshCockpitInbox()
                 await model.refreshAlertsData()
                 await model.refreshSnapshotsOnce()
@@ -231,7 +126,6 @@ struct CockpitInboxView: View {
             .onAppear {
                 cockpitStore.pruneExpiredApprovals()
                 orchestrationStore.pruneExpiredGates()
-                persistedRecords = PersistentPTYSessionStore.shared.activeRecords()
             }
             .sheet(isPresented: $showingNewSessionSheet, onDismiss: {
                 if pendingPresentAfterSheet {
@@ -252,6 +146,7 @@ struct CockpitInboxView: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 22))
                 .foregroundStyle(MobilePalette.pulse)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("全部已处理")
                     .font(MobileType.subheadlineStrong)
@@ -277,8 +172,9 @@ struct CockpitInboxView: View {
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: unreadTriggeredAlerts.isEmpty ? "bell" : "bell.badge.fill")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(MobileType.footnoteStrong)
                         .foregroundStyle(unreadTriggeredAlerts.isEmpty ? MobilePalette.secondary : MobilePalette.amber)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(unreadTriggeredAlerts.first.map { "\($0.hostName) · \($0.message)" } ?? "系统监控告警记录")
                             .font(MobileType.subheadlineStrong)
@@ -291,8 +187,9 @@ struct CockpitInboxView: View {
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(MobileType.captionStrong)
                         .foregroundStyle(MobilePalette.muted)
+                        .accessibilityHidden(true)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
@@ -300,6 +197,158 @@ struct CockpitInboxView: View {
             }
             .buttonStyle(BentoCardPressStyle())
         }
+    }
+
+    @ViewBuilder
+    private var feedbackBannersSection: some View {
+        if !cockpitStore.feedbackMessage.isEmpty {
+            statusBanner(cockpitStore.feedbackMessage, tint: MobilePalette.pulse, icon: "checkmark.circle.fill")
+                .motionAwareTransition(MobileMotion.cardTransition)
+        }
+        if !orchestrationStore.feedbackMessage.isEmpty {
+            statusBanner(orchestrationStore.feedbackMessage, tint: MobilePalette.pulse, icon: "checkmark.circle.fill")
+                .motionAwareTransition(MobileMotion.cardTransition)
+        }
+        if !cockpitStore.lastError.isEmpty {
+            statusBanner(cockpitStore.lastError, tint: MobilePalette.coral, icon: "exclamationmark.circle.fill")
+                .motionAwareTransition(MobileMotion.cardTransition)
+        }
+        if !orchestrationStore.lastError.isEmpty {
+            statusBanner(orchestrationStore.lastError, tint: MobilePalette.coral, icon: "exclamationmark.circle.fill")
+                .motionAwareTransition(MobileMotion.cardTransition)
+        }
+    }
+
+    @ViewBuilder
+    private var pendingApprovalsSection: some View {
+        if !cockpitStore.pendingApprovals.isEmpty {
+            sectionHeader(
+                "待拍板审批 · \(cockpitStore.pendingApprovals.count)",
+                tint: cockpitStore.highRiskPendingCount > 0 ? MobilePalette.coral : MobilePalette.amber
+            )
+            VStack(spacing: 12) {
+                ForEach(cockpitStore.pendingApprovals) { item in
+                    CockpitApprovalCard(
+                        item: item,
+                        isSubmitting: cockpitStore.submittingApprovalIDs.contains(item.id),
+                        onDeny: {
+                            Task { _ = await model.submitCockpitApprovalDecision(item, allow: false) }
+                        },
+                        onApproveOnce: {
+                            Task { _ = await model.submitCockpitApprovalDecision(item, allow: true, requestedScope: .once) }
+                        },
+                        onQuickReply: { cockpitStore.quickReplyTarget = item },
+                        onOpenDetail: { cockpitStore.selectedApprovalForDetail = item }
+                    )
+                    .motionAwareTransition(MobileMotion.cardTransition)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var pendingGatesSection: some View {
+        if !orchestrationStore.pendingGates.isEmpty {
+            sectionHeader("待拍板决策门 · \(orchestrationStore.pendingGates.count)", tint: MobilePalette.amber)
+            VStack(spacing: 12) {
+                ForEach(orchestrationStore.pendingGates) { gate in
+                    CockpitDecisionGateCard(
+                        gate: gate,
+                        isSubmitting: orchestrationStore.submittingGateIDs.contains(gate.id),
+                        isAuthenticated: authStore.authBundle != nil,
+                        isHighlighted: orchestrationStore.highlightedGateID == gate.id
+                    ) { allow, option in
+                        await model.submitDecisionGateDecision(gate, allow: allow, selectedOption: option)
+                    }
+                    .motionAwareTransition(MobileMotion.cardTransition)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var dagRunsSection: some View {
+        if !orchestrationStore.dagRuns.isEmpty {
+            sectionHeader("跨机 DAG 编排 · \(orchestrationStore.dagRuns.count)", tint: MobilePalette.accentText)
+            VStack(spacing: 12) {
+                ForEach(orchestrationStore.dagRuns) { run in
+                    CockpitDAGProgressCard(run: run) {
+                        orchestrationStore.selectedDAGRun = run
+                    }
+                    .motionAwareTransition(MobileMotion.cardTransition)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var autopilotSummariesSection: some View {
+        if !cockpitStore.autopilotSummaries.isEmpty {
+            sectionHeader("Autopilot 验收摘要 · \(cockpitStore.autopilotSummaries.count)", tint: MobilePalette.pulse)
+            VStack(spacing: 12) {
+                ForEach(cockpitStore.autopilotSummaries) { summary in
+                    CockpitAutopilotCard(
+                        summary: summary,
+                        onInspectDiff: { cockpitStore.selectedAutopilotForDiff = summary },
+                        onOpenTerminal: {
+                            model.openTerminalFromIdentifier(sessionID: summary.sessionID, nodeID: summary.nodeID)
+                        },
+                        onConfirmDelivery: { cockpitStore.confirmAutopilotDelivery(runID: summary.id) }
+                    )
+                    .motionAwareTransition(MobileMotion.cardTransition)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var aiopsCardsSection: some View {
+        if !orchestrationStore.aiopsCards.isEmpty {
+            sectionHeader("AIOps 只读巡检 · \(orchestrationStore.aiopsCards.count)", tint: MobilePalette.cyan)
+            VStack(spacing: 12) {
+                ForEach(orchestrationStore.aiopsCards) { card in
+                    CockpitAIOpsCard(card: card) {
+                        orchestrationStore.selectedAIOpsCard = card
+                    }
+                    .motionAwareTransition(MobileMotion.cardTransition)
+                }
+            }
+        }
+    }
+
+    private var recentTerminalsSection: some View {
+        CockpitRecentTerminalsSection(
+            activeEntries: recovery.activeEntries,
+            historyEntries: recovery.historyEntries,
+            quickLaunchHosts: quickLaunchHosts,
+            onShowAllTerminals: { model.selectedTab = .terminal },
+            onAttachActiveEntry: { entry in
+                let action = TerminalRecoveryGrouping.openAction(for: entry, in: terminalStore.recoverySnapshot)
+                Task {
+                    switch action {
+                    case .attachActive(let target):
+                        if await terminalStore.attachActiveEntry(target, presentWorkspace: true) != nil {
+                            model.isPresentingTerminal = true
+                        }
+                    case .openHistory(let history):
+                        if await terminalStore.openHistoryEntry(history, presentWorkspace: true) != nil {
+                            model.isPresentingTerminal = true
+                        }
+                    case .none:
+                        break
+                    }
+                }
+            },
+            onOpenHistoryEntry: { entry in
+                Task {
+                    if await terminalStore.openHistoryEntry(entry, presentWorkspace: true) != nil {
+                        model.isPresentingTerminal = true
+                    }
+                }
+            },
+            onOpenHost: { hid in _ = model.openTerminalForHost(hid) },
+            onNewSession: { showingNewSessionSheet = true }
+        )
     }
 
     private func sectionHeader(_ title: LocalizedStringKey, tint: Color) -> some View {
@@ -313,9 +362,10 @@ struct CockpitInboxView: View {
     private func statusBanner(_ message: String, tint: Color, icon: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
+                .font(MobileType.footnoteStrong)
                 .foregroundStyle(tint)
-            Text(message)
+                .accessibilityHidden(true)
+            Text(verbatim: message)
                 .font(MobileType.captionStrong)
                 .foregroundStyle(MobilePalette.text)
                 .lineLimit(2)

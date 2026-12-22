@@ -7,41 +7,83 @@ struct TerminalRecentTarget: Identifiable {
     let subtitle: String
 }
 
-struct TerminalActiveSessionRow: View {
-    let session: MobileTerminalSessionController
+/// Standard active session row strictly programming against `MobileTerminalSessionDriving`.
+struct TerminalActiveSessionRow<Session: MobileTerminalSessionDriving>: View {
+    @Environment(\.locale) private var locale
+
+    let session: Session
     let onSelect: () -> Void
 
+    private var displayTitle: String {
+        let osc = session.state.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return osc.isEmpty ? session.title : osc
+    }
+
+    private var statusVisual: (symbol: String, tint: Color, summary: String) {
+        if session.state.isHistoryOnly {
+            return ("clock.arrow.circlepath", MobilePalette.secondary, "上次画面 · 只读")
+        }
+        if session.isAwaitingDeferredAttach {
+            return ("archivebox", MobilePalette.secondary, "本地存档 · 切换后附着")
+        }
+        switch session.state.link {
+        case .attached:
+            let route = session.routeSource.summary(languageCode: locale.identifier)
+            let role = session.state.canWrite ? "可输入" : "旁观 · 只读"
+            let text = [role, route].compactMap { $0 }.joined(separator: " · ")
+            return (session.state.canWrite ? "keyboard" : "eye",
+                    session.state.canWrite ? MobilePalette.pulse : MobilePalette.secondary,
+                    text)
+        case .connecting:
+            return ("arrow.triangle.2.circlepath", MobilePalette.amber, "正在连接…")
+        case .reconnecting:
+            return ("arrow.triangle.2.circlepath", MobilePalette.amber, "正在重连…")
+        case .daemonRestarting:
+            return ("arrow.triangle.2.circlepath", MobilePalette.amber, "连接服务重启中…")
+        case .restored:
+            return ("archivebox", MobilePalette.secondary, "本地存档")
+        case .ended(let code, let error):
+            if let code, error == nil {
+                return ("checkmark.circle", MobilePalette.secondary, "会话已结束（退出码 \(code)）")
+            }
+            return ("wifi.slash", MobilePalette.coral, "连接已断开")
+        }
+    }
+
     var body: some View {
+        let visual = statusVisual
         Button(action: onSelect) {
             HStack(spacing: 10) {
-                Circle()
-                    .fill(phaseDotColor(session.phase))
-                    .frame(width: MobileMetrics.statusDotSize, height: MobileMetrics.statusDotSize)
+                Image(systemName: visual.symbol)
+                    .font(MobileType.footnoteStrong)
+                    .foregroundStyle(visual.tint)
+                    .frame(width: 20)
+                    .accessibilityHidden(true)
+
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(session.dynamicTitle.isEmpty ? session.title : session.dynamicTitle)
+                        Text(verbatim: displayTitle)
                             .font(MobileType.bodyStrong)
                             .foregroundStyle(MobilePalette.text)
                             .lineLimit(1)
-                        if let aiBadge = session.aiActivityState.shortBadgeText {
-                            Text(aiBadge)
+                        if session.state.activity == .waitingApproval {
+                            Text("待审批")
                                 .font(MobileType.monoMicro)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
-                                .background(
-                                    (session.aiActivityState.isWaitingApproval ? MobilePalette.amber : MobilePalette.pulse).opacity(0.18),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(session.aiActivityState.isWaitingApproval ? MobilePalette.amber : MobilePalette.pulse)
+                                .background(MobilePalette.amber.opacity(0.18), in: Capsule())
+                                .foregroundStyle(MobilePalette.amber)
                         }
                     }
-                    Text(sessionStatus)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.primary)
+                    Text(verbatim: visual.summary)
+                        .font(MobileType.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(MobilePalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+
                 Spacer(minLength: 8)
-                Text("\(session.currentCols)×\(session.currentRows)")
+                Text(verbatim: "\(session.currentCols)×\(session.currentRows)")
                     .font(MobileType.footnote)
                     .monospacedDigit()
                     .foregroundStyle(MobilePalette.muted)
@@ -50,26 +92,6 @@ struct TerminalActiveSessionRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private func phaseDotColor(_ phase: MobileTerminalSessionController.ConnectionPhase) -> Color {
-        switch phase {
-        case .connected: return MobilePalette.pulse
-        case .connecting, .reconnecting, .daemonRestarting: return MobilePalette.amber
-        case .exited, .failed: return MobilePalette.coral
-        }
-    }
-
-    private var sessionStatus: String {
-        switch session.phase {
-        case .connected, .connecting, .reconnecting:
-            return session.routeSummary ?? ""
-        case .daemonRestarting: return String(localized: "连接服务重启中…")
-        case .exited(let code):
-            return code.map { String(localized: "会话已结束（退出码 \($0)）") }
-                ?? String(localized: "会话已结束（退出码未知）")
-        case .failed: return String(localized: "连接已断开")
-        }
     }
 }
 
@@ -86,12 +108,13 @@ struct TerminalRecentTargetRow: View {
                     .font(MobileType.footnoteStrong)
                     .foregroundStyle(MobilePalette.secondary)
                     .frame(width: 22)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(target.name)
+                    Text(verbatim: target.name)
                         .font(MobileType.bodyStrong)
                         .foregroundStyle(MobilePalette.text)
                         .lineLimit(1)
-                    Text(model.routeSource(for: target.id).summary(languageCode: locale.identifier) ?? target.subtitle)
+                    Text(verbatim: model.routeSource(for: target.id).summary(languageCode: locale.identifier) ?? target.subtitle)
                         .font(MobileType.caption)
                         .foregroundStyle(MobilePalette.secondary)
                         .lineLimit(1)
@@ -100,6 +123,7 @@ struct TerminalRecentTargetRow: View {
                 Image(systemName: "chevron.right")
                     .font(MobileType.captionStrong)
                     .foregroundStyle(MobilePalette.muted)
+                    .accessibilityHidden(true)
             }
             .frame(minHeight: MobileMetrics.minTapSize)
             .contentShape(Rectangle())
@@ -127,13 +151,14 @@ struct TerminalMeshPeerRow: View {
                 Circle()
                     .fill(MobilePalette.pulse)
                     .frame(width: MobileMetrics.statusDotSize, height: MobileMetrics.statusDotSize)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(peer.node.name.isEmpty ? peer.node.hostname : peer.node.name)
+                    Text(verbatim: peer.node.name.isEmpty ? peer.node.hostname : peer.node.name)
                         .font(MobileType.bodyStrong)
                         .foregroundStyle(MobilePalette.text)
                         .lineLimit(1)
                     HStack(spacing: 6) {
-                        Text(peer.node.osType)
+                        Text(verbatim: peer.node.osType)
                             .font(MobileType.caption)
                             .foregroundStyle(MobilePalette.secondary)
                             .lineLimit(1)
@@ -146,6 +171,7 @@ struct TerminalMeshPeerRow: View {
                 Image(systemName: "chevron.right")
                     .font(MobileType.captionStrong)
                     .foregroundStyle(MobilePalette.muted)
+                    .accessibilityHidden(true)
             }
             .frame(minHeight: MobileMetrics.minTapSize)
             .contentShape(Rectangle())
@@ -167,13 +193,14 @@ struct TerminalLocalServerRow: View {
                     .font(MobileType.footnoteStrong)
                     .foregroundStyle(MobilePalette.pulse)
                     .frame(width: 22)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(server.displayName)
+                    Text(verbatim: server.displayName)
                         .font(MobileType.bodyStrong)
                         .foregroundStyle(MobilePalette.text)
                         .lineLimit(1)
                     HStack(spacing: 6) {
-                        Text(model.routeSource(for: server.id).summary(languageCode: locale.identifier) ?? subtitle)
+                        Text(verbatim: model.routeSource(for: server.id).summary(languageCode: locale.identifier) ?? subtitle)
                             .font(MobileType.caption)
                             .foregroundStyle(MobilePalette.secondary)
                             .lineLimit(1)
@@ -186,6 +213,7 @@ struct TerminalLocalServerRow: View {
                 Image(systemName: "chevron.right")
                     .font(MobileType.captionStrong)
                     .foregroundStyle(MobilePalette.muted)
+                    .accessibilityHidden(true)
             }
             .frame(minHeight: MobileMetrics.minTapSize)
             .contentShape(Rectangle())
