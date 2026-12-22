@@ -111,6 +111,163 @@ final class TerminalSplitTreeTests: XCTestCase {
         }
     }
 
+    func testReplaceLeafSingleLeafUpdatesLeafAndFocus() throws {
+        var tree = TerminalSplitTree(leaf: a)
+        XCTAssertTrue(tree.replaceLeaf(a, with: b))
+        XCTAssertEqual(tree.root, .leaf(b))
+        XCTAssertEqual(tree.leaves, [b])
+        XCTAssertEqual(tree.focused, b)
+        XCTAssertEqual(try roundTrip(tree), tree)
+    }
+
+    func testReplaceLeafNestedPreservesSplitIDsRatiosOrderAndFocusSemantics() throws {
+        let e = UUID(), f = UUID()
+        var tree = TerminalSplitTree(leaf: a)
+        tree.split(a, axis: .horizontal, inserting: b)
+        tree.split(b, axis: .vertical, inserting: c)
+        tree.split(c, axis: .horizontal, inserting: d, before: true)
+        guard case let .split(rootID, .horizontal, .leaf(leaf0),
+                              .split(rightID, .vertical, .leaf(leaf1),
+                                     .split(innerID, .horizontal, .leaf(leaf2), .leaf(leaf3), _), _), _) = tree.root
+        else { return XCTFail("Unexpected nested topology") }
+        XCTAssertEqual([leaf0, leaf1, leaf2, leaf3], [a, b, d, c])
+
+        tree.setRatio(0.25, split: rootID)
+        tree.setRatio(0.70, split: rightID)
+        tree.setRatio(0.35, split: innerID)
+
+        // Replace focused leaf -> focus moves to replacement; topology, split IDs, ratios unchanged.
+        tree.focus(d)
+        XCTAssertTrue(tree.replaceLeaf(d, with: e))
+        let expectedAfterFocusedReplace: TerminalSplitTree.Node = .split(
+            id: rootID, axis: .horizontal,
+            first: .leaf(a),
+            second: .split(
+                id: rightID, axis: .vertical,
+                first: .leaf(b),
+                second: .split(id: innerID, axis: .horizontal, first: .leaf(e), second: .leaf(c), ratio: 0.35),
+                ratio: 0.70
+            ),
+            ratio: 0.25
+        )
+        XCTAssertEqual(tree.root, expectedAfterFocusedReplace)
+        XCTAssertEqual(tree.leaves, [a, b, e, c])
+        XCTAssertEqual(tree.focused, e)
+        XCTAssertEqual(try roundTrip(tree), tree)
+
+        // Replace non-focused leaf -> focus remains unchanged; topology, split IDs, ratios unchanged.
+        XCTAssertTrue(tree.replaceLeaf(b, with: f))
+        let expectedAfterNonFocusedReplace: TerminalSplitTree.Node = .split(
+            id: rootID, axis: .horizontal,
+            first: .leaf(a),
+            second: .split(
+                id: rightID, axis: .vertical,
+                first: .leaf(f),
+                second: .split(id: innerID, axis: .horizontal, first: .leaf(e), second: .leaf(c), ratio: 0.35),
+                ratio: 0.70
+            ),
+            ratio: 0.25
+        )
+        XCTAssertEqual(tree.root, expectedAfterNonFocusedReplace)
+        XCTAssertEqual(tree.leaves, [a, f, e, c])
+        XCTAssertEqual(tree.focused, e)
+        XCTAssertEqual(try roundTrip(tree), tree)
+    }
+
+    func testReplaceLeafFullEightLeafTreePreservesStructureAndRoundTrips() throws {
+        let ids = (0..<8).map { _ in UUID() }
+        let replacementFocused = UUID()
+        let replacementUnfocused = UUID()
+
+        var tree = TerminalSplitTree(leaf: ids[0])
+        tree.split(ids[0], axis: .horizontal, inserting: ids[1])
+        tree.split(ids[1], axis: .vertical, inserting: ids[2])
+        tree.split(ids[2], axis: .horizontal, inserting: ids[3], before: true)
+        tree.split(ids[0], axis: .vertical, inserting: ids[4])
+        tree.split(ids[4], axis: .horizontal, inserting: ids[5])
+        tree.split(ids[1], axis: .horizontal, inserting: ids[6])
+        tree.split(ids[3], axis: .vertical, inserting: ids[7])
+        XCTAssertEqual(tree.leaves.count, TerminalSplitTree.maxLeaves)
+
+        let initialSplits = collectSplits(tree.root)
+        XCTAssertEqual(initialSplits.count, 7)
+        XCTAssertEqual(Set(initialSplits.map(\.id)).count, 7)
+        let customRatios = [0.15, 0.25, 0.35, 0.45, 0.65, 0.75, 0.85]
+        for (split, ratio) in zip(initialSplits, customRatios) {
+            tree.setRatio(ratio, split: split.id)
+        }
+
+        let beforeSplits = collectSplits(tree.root)
+        let beforeLeaves = tree.leaves
+        let rightOfTarget = tree.neighbor(of: ids[3], .right)
+        let downOfTarget = tree.neighbor(of: ids[3], .down)
+
+        // Replace focused leaf in full 8-leaf tree.
+        tree.focus(ids[3])
+        XCTAssertTrue(tree.replaceLeaf(ids[3], with: replacementFocused))
+        XCTAssertEqual(tree.leaves, beforeLeaves.map { $0 == ids[3] ? replacementFocused : $0 })
+        XCTAssertEqual(tree.focused, replacementFocused)
+        XCTAssertEqual(collectSplits(tree.root), beforeSplits)
+        XCTAssertEqual(tree.neighbor(of: replacementFocused, .right), rightOfTarget)
+        XCTAssertEqual(tree.neighbor(of: replacementFocused, .down), downOfTarget)
+        XCTAssertEqual(try roundTrip(tree), tree)
+
+        // Replace non-focused leaf in full 8-leaf tree.
+        let leavesAfterFirst = tree.leaves
+        XCTAssertTrue(tree.replaceLeaf(ids[5], with: replacementUnfocused))
+        XCTAssertEqual(tree.leaves, leavesAfterFirst.map { $0 == ids[5] ? replacementUnfocused : $0 })
+        XCTAssertEqual(tree.focused, replacementFocused)
+        XCTAssertEqual(collectSplits(tree.root), beforeSplits)
+        XCTAssertEqual(try roundTrip(tree), tree)
+    }
+
+    func testReplaceLeafRejectsInvalidInputsWithoutMutatingTree() {
+        var tree = TerminalSplitTree(leaf: a)
+        tree.split(a, axis: .horizontal, inserting: b)
+        tree.split(b, axis: .vertical, inserting: c)
+        if case let .split(rootID, _, _, _, _) = tree.root {
+            tree.setRatio(0.3, split: rootID)
+        }
+        tree.focus(b)
+        let snapshot = tree
+        let missing = UUID()
+
+        XCTAssertFalse(tree.replaceLeaf(a, with: a))
+        XCTAssertEqual(tree, snapshot)
+        XCTAssertFalse(tree.replaceLeaf(missing, with: missing))
+        XCTAssertEqual(tree, snapshot)
+        XCTAssertFalse(tree.replaceLeaf(missing, with: d))
+        XCTAssertEqual(tree, snapshot)
+        XCTAssertFalse(tree.replaceLeaf(a, with: b))
+        XCTAssertEqual(tree, snapshot)
+
+        // Empty tree also rejects cleanly.
+        var empty = TerminalSplitTree(leaf: a)
+        empty.remove(a)
+        XCTAssertNil(empty.root)
+        XCTAssertFalse(empty.replaceLeaf(a, with: b))
+        XCTAssertNil(empty.root)
+        XCTAssertNil(empty.focused)
+    }
+
+    private struct SplitDescriptor: Equatable {
+        let id: UUID
+        let axis: TerminalSplitTree.Axis
+        let ratio: Double
+    }
+
+    private func collectSplits(_ node: TerminalSplitTree.Node?) -> [SplitDescriptor] {
+        guard let node else { return [] }
+        switch node {
+        case .leaf:
+            return []
+        case let .split(id, axis, first, second, ratio):
+            return [SplitDescriptor(id: id, axis: axis, ratio: ratio)]
+                + collectSplits(first)
+                + collectSplits(second)
+        }
+    }
+
     private func roundTrip(_ tree: TerminalSplitTree) throws -> TerminalSplitTree {
         try JSONDecoder().decode(TerminalSplitTree.self, from: JSONEncoder().encode(tree))
     }

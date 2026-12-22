@@ -158,6 +158,21 @@ extension MobileIOSFeatureVerificationSuite {
                   store.selectedSessionID == peerSess.id, store.splitLeafIDs.count == 4 else { throw TestFailure("Reattach did not select via tree") }
         }
 
+        check("P2-06A A2-LeftFocus: Right-split replacement from left-focused dual pane results in [A, C*] with focus on C") {
+            let store = try makeSplitTestStore()
+            let (sA, sB, sC) = (makeSplitSession(title: "pane-a", store: store), makeSplitSession(title: "pane-b", store: store), makeSplitSession(title: "tab-c", store: store))
+            var handoffs: [UUID?] = []; store.onActiveSessionHandoff = { _, next in handoffs.append(next?.id) }
+            store.registerSessions([sA, sB, sC], selecting: sA.id)
+            guard store.openSessionInRightSplit(sB.id), case let .split(dualID, .horizontal, _, _, _) = store.splitTree?.root else { throw TestFailure("Dual split setup failed") }
+            store.setSplitRatio(0.42, splitID: dualID); guard store.focusSession(id: sA.id), store.selectedSessionID == sA.id else { throw TestFailure("Left focus setup failed") }
+            handoffs.removeAll()
+            guard store.openSessionInRightSplit(sC.id), store.splitLeafIDs == [sA.id, sC.id],
+                  store.splitTree?.focused == sC.id, store.selectedSessionID == sC.id, store.activeSession === sC, handoffs == [sC.id],
+                  case let .split(keptID, .horizontal, _, _, keptRatio) = store.splitTree?.root, keptID == dualID, abs(keptRatio - 0.42) < 1e-9 else {
+                throw TestFailure("Left-focused right-split mismatch: leaves=\(store.splitLeafIDs) focused=\(String(describing: store.splitTree?.focused)) handoffs=\(handoffs)")
+            }
+        }
+
         check("P2-06A A3: Device leaf caps reject without extra sessions and nested 8-leaf replacement preserves topology") {
             let expectedCap = UIDevice.current.userInterfaceIdiom == .pad ? TerminalSplitTree.maxLeaves : 2
             guard TerminalStore(appearanceStore: try makeSplitAppearanceStore(tag: "a3cap")).maxTerminalLeaves == expectedCap else { throw TestFailure("Default maxTerminalLeaves mismatch") }
@@ -181,7 +196,7 @@ extension MobileIOSFeatureVerificationSuite {
             func matchesReplaced(_ lhs: TerminalSplitTree.Node, _ rhs: TerminalSplitTree.Node) -> Bool {
                 switch (lhs, rhs) {
                 case let (.leaf(a), .leaf(b)): return (a == list[0].id ? list[8].id : a) == b
-                case let (.split(_, axA, fA, sA, rA), .split(_, axB, fB, sB, rB)): return axA == axB && abs(rA - rB) < 1e-9 && matchesReplaced(fA, fB) && matchesReplaced(sA, sB)
+                case let (.split(idA, axA, fA, sA, rA), .split(idB, axB, fB, sB, rB)): return idA == idB && axA == axB && abs(rA - rB) < 1e-9 && matchesReplaced(fA, fB) && matchesReplaced(sA, sB)
                 default: return false
                 }
             }
