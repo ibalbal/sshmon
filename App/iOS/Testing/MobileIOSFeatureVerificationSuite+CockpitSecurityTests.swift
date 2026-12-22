@@ -221,18 +221,29 @@ extension MobileIOSFeatureVerificationSuite {
             }
             store.cancelTasks()
 
-            // PersistentPTYSessionStore rejects symlink file on read.
+            // TerminalWorkspaceLayoutStore rejects symlink files via O_NOFOLLOW on both load and save.
             let dir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("airtty-pty-sym-\(UUID().uuidString)", isDirectory: true)
+                .appendingPathComponent("airtty-layout-sym-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: dir) }
+            let layoutStore = TerminalWorkspaceLayoutStore(directoryURL: dir)
+            let acct = "https://mesh.example.com|sym-user"
             let real = dir.appendingPathComponent("real.json")
-            let link = dir.appendingPathComponent("link.json")
-            try PersistentPTYSessionStore(fileURL: real).upsert(PersistentPTYSessionRecord(sessionID: UUID(), ptySessionID: "mpty-s1"))
-            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
-            guard PersistentPTYSessionStore(fileURL: link).activeRecords().isEmpty else {
-                throw TestFailure("Expected symlink PTY store file to be refused via O_NOFOLLOW")
-            }
+            let targetFile = try layoutStore.fileURL(for: acct)
+            let sample = TerminalWorkspaceLayoutSnapshot(
+                splitTree: nil, companionPane: nil, companionFraction: 0.5,
+                activeSessionID: nil, sessionOrder: [], sessionHints: []
+            )
+            try JSONEncoder().encode(sample).write(to: real)
+            try FileManager.default.createSymbolicLink(at: targetFile, withDestinationURL: real)
+            do {
+                _ = try layoutStore.load(for: acct)
+                throw TestFailure("Expected symlink layout file load to be refused via O_NOFOLLOW")
+            } catch TerminalWorkspaceLayoutStoreError.symlinkRejected {}
+            do {
+                try layoutStore.save(sample, for: acct)
+                throw TestFailure("Expected symlink layout file save to be refused")
+            } catch TerminalWorkspaceLayoutStoreError.symlinkRejected {}
         }
     }
 }

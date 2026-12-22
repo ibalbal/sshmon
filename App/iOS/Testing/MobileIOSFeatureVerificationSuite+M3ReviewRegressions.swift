@@ -4,6 +4,7 @@ import Observation
 import SSHMonCore
 import SSHMonShared
 import SSHMonPersistence
+import SwiftTerm
 
 extension MobileIOSFeatureVerificationSuite {
     private struct MutationTransport: MobileSnippetSyncTransport {
@@ -126,20 +127,34 @@ extension MobileIOSFeatureVerificationSuite {
     }
 
     private static func reviewDeliveryRegressions() async throws {
-        let a = MobileTerminalSessionController.makePreviewSession(title: "same-title")
-        let b = MobileTerminalSessionController.makePreviewSession(title: "same-title")
+        let suite = "m3-review-\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw TestFailure("Missing UserDefaults suite") }
+        let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-m3-\(UUID().uuidString)", isDirectory: true)
+        defer { defaults.removePersistentDomain(forName: suite); MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
+        let appearance = TerminalAppearanceStore(defaults: defaults)
+        let registry = MobileTerminalWindowRenderRegistry()
+        let checkpoints = TerminalCheckpointStore(directory: cpDir)
+
+        let a = MobileTerminalSessionController.makePreviewSession(
+            title: "same-title", linkKind: .connecting,
+            hostView: MobileTerminalView(frame: .zero, windowRenderProvider: registry),
+            appearanceStore: appearance, checkpoints: checkpoints
+        )
+        let b = MobileTerminalSessionController.makePreviewSession(
+            title: "same-title", linkKind: .connecting,
+            hostView: MobileTerminalView(frame: .zero, windowRenderProvider: registry),
+            appearanceStore: appearance, checkpoints: checkpoints
+        )
         let summary = CockpitAutopilotSummary(id: "run-A", goal: "test", sessionID: a.id.uuidString,
                                              subtasksPassed: 1, subtasksTotal: 1, diffPatch: MobileDiffSampleData.sftpResumePatch)
         guard MobileDiffTerminalBridge.matches(summary, sessionID: a.id, ptySessionID: ""),
-              !MobileDiffTerminalBridge.matches(summary, sessionID: b.id, ptySessionID: ""),
-              MobileDiffTerminalBridge.reviewPayload("x; id; #\nsecond note", bracketedPasteMode: false) == nil else {
-            throw TestFailure("Review session match or bracketed-paste gate failed")
+              !MobileDiffTerminalBridge.matches(summary, sessionID: b.id, ptySessionID: "") else {
+            throw TestFailure("Review session match failed")
         }
         let aBinding = MobileDiffTerminalBridge.BindingIdentity(sessionID: a.id, ptySessionID: "", workspaceID: "run-A", patch: summary.diffPatch)
         let bBinding = MobileDiffTerminalBridge.BindingIdentity(sessionID: b.id, ptySessionID: "", workspaceID: "run-A", patch: summary.diffPatch)
         let nextRun = MobileDiffTerminalBridge.BindingIdentity(sessionID: a.id, ptySessionID: "", workspaceID: "run-B", patch: summary.diffPatch)
         guard aBinding != bBinding, aBinding != nextRun else { throw TestFailure("Identical patches masked session/run changes") }
-        a.terminalView.feedText("\u{001B}[?2004h")
         let store = MobileDiffReviewStore(workspaceID: "test")
         let comment = store.addComment(filePath: "file", side: .new, line: 1, body: "note")!
         store.deliverToAgent = { [weak a] text in await MobileDiffTerminalBridge.deliver(text, to: a) }
@@ -152,93 +167,82 @@ extension MobileIOSFeatureVerificationSuite {
         guard await store.sendOpenNotesToAgent() == 0, store.openCount == 1 else {
             throw TestFailure("Identical patch retained delivery to previous session")
         }
+        await a.detach(); await b.detach()
 
-        // Observer connects read-only (rejected by admission); controller rejects during SSHCore reconnect and recovers.
+        // Observer connects read-only (rejected by admission); controller rejects multiline without bracketed paste,
+        // rejects during reconnect, and recovers after reconnect.
         let service = FakeConnectionService()
-        let suite = "m3-review-\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else { throw TestFailure("Missing UserDefaults suite") }
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let appearance = TerminalAppearanceStore(defaults: defaults)
         service.scriptPTYMetadata([
             .init(ptySessionID: "m3-obs-pty", control: .init(role: .observer, writeMode: "exclusive")),
             .init(ptySessionID: "m3-ctrl-pty", control: .init(role: .controller, writeMode: "exclusive")),
         ])
         let target = AirTTYConnectionTarget(serverID: UUID().uuidString, host: "198.51.100.31", port: 22, username: "ops")
-        let obs = MobileTerminalSessionController(title: "obs", subtitle: "ops@obs", target: target, appearanceStore: appearance)
-        let ctrl = MobileTerminalSessionController(title: "ctrl", subtitle: "ops@ctrl", target: target, appearanceStore: appearance)
-        defer { obs.stop(); ctrl.stop() }
-        ctrl.terminalView.feedText("\u{001B}[?2004h")
-        var immediateTask: Task<Bool, Never>?
-        ctrl.onPhaseOrActivityChanged = { [weak ctrl] in
-            guard let ctrl, ctrl.phase == .connected, immediateTask == nil else { return }
-            immediateTask = Task { @MainActor in await MobileDiffTerminalBridge.deliver("immediate-on-connect", to: ctrl) }
+        let obs = MobileTerminalSessionController(
+            title: "obs", subtitle: "ops@obs", serverID: nil, target: target, credentialSource: nil,
+            service: service, requestSource: .foreground,
+            hostView: MobileTerminalView(frame: .zero, windowRenderProvider: registry),
+            appearanceStore: appearance, checkpoints: checkpoints, checkpointing: nil
+        )
+        let ctrl = MobileTerminalSessionController(
+            title: "ctrl", subtitle: "ops@ctrl", serverID: nil, target: target, credentialSource: nil,
+            service: service, requestSource: .foreground,
+            hostView: MobileTerminalView(frame: .zero, windowRenderProvider: registry),
+            appearanceStore: appearance, checkpoints: checkpoints, checkpointing: nil
+        )
+        obs.start()
+        try await MobileTerminalSessionControllerTests.waitUntil(description: "obs connected") { obs.isConnectedAndControlConfirmed }
+        ctrl.start()
+        try await MobileTerminalSessionControllerTests.waitUntil(description: "ctrl connected") {
+            ctrl.isConnectedAndControlConfirmed && ctrl.writeTarget != nil
         }
-        obs.start(using: service, resuming: nil, source: .foreground)
-        try await waitForPhase(obs) { $0 == .connected }
-        ctrl.start(using: service, resuming: nil, source: .foreground)
-        try await waitForPhase(ctrl) { $0 == .connected }
-        guard let immediateTask, await immediateTask.value else {
-            throw TestFailure("Immediate review delivery upon .connected transition was rejected")
+
+        // Multiline paste without bracketed paste mode MUST reject per §13.6.2 / Q4.
+        let multiNoBP = await MobileDiffTerminalBridge.deliverResult("x; id; #\nsecond note", to: ctrl)
+        guard multiNoBP == .rejected(.bracketedPasteRequired) else {
+            throw TestFailure("Multiline delivery without bracketed paste expected .bracketedPasteRequired, got \(multiNoBP)")
         }
-        obs.terminalView.feedText("\u{001B}[?2004h")
+        guard case .attached(let obsInfo) = obs.state.link,
+              let obsHandle = service.ptyHandles[obsInfo.sessionID] else {
+            throw TestFailure("Missing observer PTY handle")
+        }
         let obsDelivered = await MobileDiffTerminalBridge.deliver("observer blocked", to: obs)
-        let obsHandle = service.ptyHandles.values.first(where: { $0.ptySessionID == obs.ptySessionID })
-        guard !obsDelivered, (obsHandle?.writtenData ?? []).isEmpty else {
+        guard !obsDelivered, obsHandle.writtenData.isEmpty else {
             throw TestFailure("Exclusive observer admitted review delivery")
         }
-        let ctrlHandle = try {
-            guard let h = service.ptyHandles.values.first(where: { $0.ptySessionID == ctrl.ptySessionID }) else {
-                throw TestFailure("Missing controller PTY handle")
-            }
-            return h
-        }()
-        let initialCount = ctrlHandle.writtenData.count
-        guard initialCount == 1 else {
-            throw TestFailure("Expected 1 immediate write on controller handle, got \(initialCount)")
+
+        guard case .attached(let ctrlInfo) = ctrl.state.link,
+              let ctrlHandle = service.ptyHandles[ctrlInfo.sessionID] else {
+            throw TestFailure("Missing controller PTY handle")
         }
+        ctrlHandle.emitOutput(Data("\u{001B}[?2004h".utf8))
+        try await MobileTerminalSessionControllerTests.waitUntil(description: "ctrl bracketed paste mode enabled") {
+            ctrl.state.modes.bracketedPasteMode
+        }
+        let immediateDelivered = await MobileDiffTerminalBridge.deliver("immediate-on-connect", to: ctrl)
+        guard immediateDelivered, ctrlHandle.writtenData.count == 1 else {
+            throw TestFailure("Immediate review delivery failed: ok=\(immediateDelivered) count=\(ctrlHandle.writtenData.count)")
+        }
+
         await service.emitStateUpdate(.reconnecting(attempt: 1), forSession: ctrlHandle.sessionID)
-        try await waitForPhase(ctrl) { if case .reconnecting = $0 { return true }; return false }
+        try await MobileTerminalSessionControllerTests.waitUntil(description: "ctrl reconnecting") {
+            if case .reconnecting = ctrl.state.link { return true }
+            return false
+        }
         let offlineDelivered = await MobileDiffTerminalBridge.deliver("offline blocked", to: ctrl)
-        guard !offlineDelivered, ctrlHandle.writtenData.count == initialCount else {
+        guard !offlineDelivered, ctrlHandle.writtenData.count == 1 else {
             throw TestFailure("Reconnecting session admitted review delivery")
         }
         await service.emitStateUpdate(.connected, forSession: ctrlHandle.sessionID)
-        try await waitForPhase(ctrl) { $0 == .connected }
+        try await MobileTerminalSessionControllerTests.waitUntil(description: "ctrl reconnected") {
+            ctrl.isConnectedAndControlConfirmed && ctrl.writeTarget != nil
+        }
         let onlineDelivered = await MobileDiffTerminalBridge.deliver("recovered note", to: ctrl)
         let written = String(decoding: ctrlHandle.writtenData.flatMap { $0 }, as: UTF8.self)
         guard onlineDelivered, written.contains("immediate-on-connect"),
               written.contains("recovered note"), !written.contains("offline blocked") else {
             throw TestFailure("Post-reconnect review delivery failed: ok=\(onlineDelivered) written=\(written.count)B")
         }
-    }
-
-    private static func waitForPhase(
-        _ session: MobileTerminalSessionController,
-        timeout: Duration = .seconds(5),
-        matching predicate: @escaping @MainActor (MobileTerminalSessionController.ConnectionPhase) -> Bool
-    ) async throws {
-        let clock = ContinuousClock(); let deadline = clock.now + timeout
-        while !predicate(session.phase) {
-            guard clock.now < deadline else {
-                throw TestFailure("Timed out waiting for phase (current=\(session.phase))")
-            }
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-                var resumed = false
-                let finish: @MainActor (Result<Void, Error>) -> Void = { result in
-                    guard !resumed else { return }
-                    resumed = true
-                    cont.resume(with: result)
-                }
-                let rem = deadline - clock.now
-                let secs = max(0.001, Double(rem.components.seconds) + Double(rem.components.attoseconds) / 1e18)
-                DispatchQueue.main.asyncAfter(deadline: .now() + secs) {
-                    MainActor.assumeIsolated { finish(.failure(TestFailure("Timed out waiting for phase (current=\(session.phase))"))) }
-                }
-                withObservationTracking { _ = session.phase } onChange: {
-                    Task { @MainActor in finish(.success(())) }
-                }
-            }
-        }
+        await obs.detach(); await ctrl.detach()
     }
 
     private static func commentCapacityRegressions() async throws {

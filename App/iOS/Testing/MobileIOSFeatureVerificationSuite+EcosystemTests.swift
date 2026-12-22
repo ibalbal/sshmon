@@ -2,6 +2,7 @@
 import Foundation
 import SSHMonCore
 import SSHMonShared
+import SwiftTerm
 
 extension MobileIOSFeatureVerificationSuite {
     static func runEcosystemChecks(
@@ -159,16 +160,44 @@ extension MobileIOSFeatureVerificationSuite {
             }
 
             // Controller PTY lock + MobileDiffTerminalBridge.deliver fail-closed (0 bytes written) + APNs quick-action check.
-            let locked = MobileTerminalSessionController.makePreviewSession(title: "shared-01", phase: .connected)
-            locked.terminalView.feedText("\u{001B}[?2004h")
+            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.eco.\(UUID().uuidString)")
+            let registry = MobileTerminalWindowRenderRegistry()
+            let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-eco-\(UUID().uuidString)", isDirectory: true)
+            defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
+            let cpStore = TerminalCheckpointStore(directory: cpDir)
+            let peerTarget = AirTTYConnectionTarget(serverID: UUID().uuidString, peerNodeID: "peer-eco", peerService: .peer)
+            let lockedTransport = FakeTerminalPTYTransport(script: [
+                .attached(.init(
+                    sessionID: "conn-eco-1", ptySessionID: "mpty-late-arrived",
+                    route: AirTTYRoute(kind: .lan, engine: .netd, rttMs: 4, peerService: .peer, observedAt: Date()),
+                    resumed: false, replayFrom: 0, replayUntil: 0, shellGeneration: 1, replacedSession: false, accessScope: .owner
+                )),
+                .controlChanged(.init(role: .controller, writeMode: "exclusive")),
+                .output(.init(bytes: Data("\u{001B}[?2004h".utf8), kind: .live, offsets: 0..<8, shellGeneration: 1)),
+            ])
+            let locked = MobileTerminalSessionController(
+                title: "shared-01", subtitle: "peer-eco", serverID: nil,
+                target: peerTarget, credentialSource: nil,
+                transport: lockedTransport, connectionEvents: nil,
+                hostView: MobileTerminalView(frame: .zero, windowRenderProvider: registry),
+                appearanceStore: appearance, checkpoints: cpStore, checkpointing: nil,
+                hostingResolver: MobileHostingResolver(target: peerTarget)
+            )
+            locked.start()
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "locked controller attached") {
+                locked.isConnectedAndControlConfirmed && locked.ptySessionID == "mpty-late-arrived"
+            }
             locked.shareCollabID = spectate; locked.shareCollabPolicy = store.sharePoliciesByID[spectate]
-            locked.ptySessionID = "mpty-late-arrived"
             let deliveredLocked = await MobileDiffTerminalBridge.deliver("echo injected", to: locked)
             let spectateRoute = CockpitNotificationRoute(
                 kind: .quickApproveOnce, category: AirTTYNotificationCategory.aiApproval,
                 approvalID: "apr-1", sessionID: "mpty-late-arrived", policyTier: .tierBAsk
             )
-            let unknownTierCollab = MobileTerminalSessionController.makePreviewSession(title: "collab-01", phase: .connected)
+            let unknownTierCollab = MobileTerminalSessionController.makePreviewSession(
+                title: "collab-01", linkKind: .connected,
+                hostView: MobileTerminalView(frame: .zero, windowRenderProvider: registry),
+                appearanceStore: appearance, checkpoints: cpStore
+            )
             unknownTierCollab.shareCollabID = collab; unknownTierCollab.shareCollabPolicy = store.sharePoliciesByID[collab]
             let unknownTierRoute = CockpitNotificationRoute(
                 kind: .quickApproveOnce, category: AirTTYNotificationCategory.aiApproval,
@@ -184,6 +213,7 @@ extension MobileIOSFeatureVerificationSuite {
                   store.evaluateQuickNotificationApproval(route: ownedRoute, pendingApprovals: [], liveSessions: [locked]).allowed else {
                 throw TestFailure("MobileDiffTerminalBridge.deliver or APNs quick-action N8 lock bypassed")
             }
+            await locked.detach(); await unknownTierCollab.detach()
 
             // Pre-flight N8 Tier C rejection across API client (offline) & store + 410 revocation + dual demo verify.
             var badTierC = ShareCollabPolicy(shareId: collab, mode: .collabApprove, allowApprovalTierA: true, allowApprovalTierB: true)

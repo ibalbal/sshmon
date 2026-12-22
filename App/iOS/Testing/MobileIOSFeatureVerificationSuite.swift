@@ -5,40 +5,81 @@ import SSHMonCore
 import SwiftTerm
 import UIKit
 
-/// Self-contained iOS Simulator & Device verification suite exercising every architectural upgrade
-/// against real UIKit, CoreText, SwiftTerm, and POSIX socketpair primitives.
+/// Self-contained iOS & iPadOS Simulator verification suite exercising Metal/Core rendering,
+/// DECSET 2026 gating, scroll physics, IME/Kitty key encoding, paste sanitization, search,
+/// split workspaces, appearance sync, cold restoration, recovery UI, and security invariants.
 @MainActor
 public enum MobileIOSFeatureVerificationSuite {
     public struct Report: Sendable {
         public let passed: Int
+        public let passedNames: [String]
         public let failed: [String]
         public var allPassed: Bool { failed.isEmpty }
     }
 
-    private final class SentBytesRecorder: MobileTerminalViewDelegate {
-        var chunks: [[UInt8]] = []
-        var multilinePasteRequests: [(String, Int)] = []
+    static func makeSuiteController(
+        title: String = "suite",
+        subtitle: String = "ops@198.51.100.1:22",
+        target: AirTTYConnectionTarget? = nil,
+        transport: FakeTerminalPTYTransport? = nil,
+        registry: MobileTerminalWindowRenderRegistry,
+        appearance: TerminalAppearanceStore,
+        checkpoints: TerminalCheckpointStore,
+        frame: CGRect = CGRect(x: 0, y: 0, width: 390, height: 300),
+        platformAdapter: any MobileTerminalPlatformAdapting = LiveMobileTerminalPlatformAdapter()
+    ) -> (
+        ctrl: MobileTerminalSessionController,
+        view: MobileTerminalView,
+        transport: FakeTerminalPTYTransport,
+        observer: MobileTerminalSessionControllerTests.WriteObserver
+    ) {
+        let resolvedTarget = target ?? AirTTYConnectionTarget(
+            serverID: UUID().uuidString, host: "198.51.100.1", port: 22, username: "ops"
+        )
+        let tv = MobileTerminalView(frame: frame, windowRenderProvider: registry)
+        let tr = transport ?? FakeTerminalPTYTransport()
+        let spy = MobileTerminalSessionControllerTests.WriteObservingTransport(inner: tr)
+        let ctrl = MobileTerminalSessionController(
+            title: title, subtitle: subtitle, serverID: UUID(uuidString: resolvedTarget.serverID),
+            target: resolvedTarget, credentialSource: nil,
+            transport: spy, connectionEvents: nil,
+            hostView: tv, appearanceStore: appearance,
+            checkpoints: checkpoints, checkpointing: nil,
+            hostingResolver: MobileHostingResolver(target: resolvedTarget),
+            platformAdapter: platformAdapter
+        )
+        return (ctrl, tv, tr, spy.observer)
+    }
 
-        var flattenedBytes: [UInt8] { chunks.flatMap { $0 } }
-        func reset() { chunks.removeAll(); multilinePasteRequests.removeAll() }
-
-        func mobileTerminalSend(source: MobileTerminalView, data: Data) {
-            chunks.append(Array(data))
-        }
-        func mobileTerminalSizeChanged(source: MobileTerminalView, cols: Int, rows: Int) {}
-        func mobileTerminalRequestMultilinePaste(source: MobileTerminalView, text: String, lineCount: Int) {
-            multilinePasteRequests.append((text, lineCount))
+    static func connectLive(
+        _ ctrl: MobileTerminalSessionController,
+        transport: FakeTerminalPTYTransport,
+        ptySessionID: String? = nil,
+        route: AirTTYRoute? = nil
+    ) async throws {
+        ctrl.start()
+        let resolvedRoute = route ?? AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 6, observedAt: Date())
+        await transport.inject(.attached(.init(
+            sessionID: "conn-\(ctrl.id.uuidString.prefix(8))", ptySessionID: ptySessionID,
+            route: resolvedRoute, resumed: false, replayFrom: 0, replayUntil: 0,
+            shellGeneration: 1, replacedSession: false, accessScope: .owner
+        )))
+        await transport.inject(.controlChanged(.init(role: .controller, writeMode: "exclusive")))
+        try await MobileTerminalSessionControllerTests.waitUntil(description: "controller attached & writable") {
+            ctrl.isConnectedAndControlConfirmed && ctrl.writeTarget != nil
         }
     }
 
     public static func runAll() async -> Report {
         var passed = 0
+        var passedNames: [String] = []
         var failures: [String] = []
 
         func check(_ name: String, _ body: () throws -> Void) {
             do {
                 try body()
                 passed += 1
+                passedNames.append(name)
                 print("[IOS-TEST PASS] \(name)")
             } catch {
                 failures.append("\(name): \(error)")
@@ -50,6 +91,7 @@ public enum MobileIOSFeatureVerificationSuite {
             do {
                 try await body()
                 passed += 1
+                passedNames.append(name)
                 print("[IOS-TEST PASS] \(name)")
             } catch {
                 failures.append("\(name): \(error)")
@@ -57,179 +99,262 @@ public enum MobileIOSFeatureVerificationSuite {
             }
         }
 
-        check("1. CoreText Row-Cache Hits & CJK/Procedural Glyph Rendering") {
-            let tv = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 420, height: 320))
-            tv.layoutSubviews()
-            tv.feedText("\u{001B}[32m╭──────────────╮\u{001B}[0m \u{E0B0} \u{E0A0} main\r\n")
-            tv.feedText("│ 中文渲染测试 │ ▁▂▃▅▇█ ⠋⠙⠹\r\n")
-            tv.feedText("╰──────────────╯ deploy@prod-01\r\n")
+        await checkAsync("1. Shared TerminalRowModel Row-Cache Hits & CJK/Procedural Glyph Rendering") {
+            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s1.\(UUID().uuidString)")
+            let registry = MobileTerminalWindowRenderRegistry()
+            let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s1-\(UUID().uuidString)", isDirectory: true)
+            defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
+            let cp = TerminalCheckpointStore(directory: cpDir)
 
-            let expectedRows = UInt64(tv.terminal.rows)
-            let shaper: MobileTerminalRowShaper = tv.rowShaper
-            shaper.invalidateAll()
-            shaper.resetStats()
-            tv.setNeedsDisplay()
-            tv.layer.displayIfNeeded()
-            guard shaper.cacheMisses == expectedRows, shaper.cacheHits == 0 else {
-                throw TestFailure("Expected \(expectedRows) cold row misses and no hits, got \(shaper.cacheMisses) misses and \(shaper.cacheHits) hits")
+            let (ctrl, tv, tr, _) = makeSuiteController(registry: registry, appearance: appearance, checkpoints: cp, frame: CGRect(x: 0, y: 0, width: 420, height: 320))
+            try await connectLive(ctrl, transport: tr)
+            let sample = "\u{001B}[32m╭──────────────╮\u{001B}[0m \u{E0B0} \u{E0A0} main\r\n│ 中文渲染测试 │ ▁▂▃▅▇█ ⠋⠙⠹\r\n╰──────────────╯ deploy@prod-01\r\n"
+            let data = Data(sample.utf8)
+            await tr.inject(.output(.init(bytes: data, kind: .live, offsets: 0..<UInt64(data.count), shellGeneration: 1)))
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "CJK sample parsed") {
+                ctrl.core.metrics.totalParsedBytes >= UInt64(data.count)
             }
 
-            // Redraw the view so UIKit executes draw(_:) again with the same terminal rows.
-            tv.setNeedsDisplay()
-            tv.layer.displayIfNeeded()
-            guard shaper.cacheMisses == expectedRows, shaper.cacheHits == expectedRows else {
-                throw TestFailure("Expected \(expectedRows) row hits and no new misses on redraw, got \(shaper.cacheHits) hits and \(shaper.cacheMisses) total misses")
+            let rowModel = TerminalRowModel()
+            var frame = TerminalRenderFrame()
+            _ = ctrl.core.renderSource.copyFrame(into: &frame)
+            let pres = TerminalPresentationState.default
+            _ = rowModel.buildScene(frame: frame, presentation: pres, sessionID: ctrl.core.renderSource.sourceID, bindingGeneration: 1, sceneRevision: 1)
+            let firstShaped = rowModel.metrics.shapedRows
+            _ = rowModel.buildScene(frame: frame, presentation: pres, sessionID: ctrl.core.renderSource.sourceID, bindingGeneration: 1, sceneRevision: 2)
+            let secondShaped = rowModel.metrics.shapedRows
+            let secondHits = rowModel.metrics.rowCacheHits
+            let snap = await ctrl.captureTextSnapshot(maxScrollbackLines: 20)
+            guard firstShaped > 0, secondShaped == firstShaped, secondHits > 0,
+                  snap.visibleText.contains("中文渲染测试"), tv.visibilityState.scale > 0 else {
+                throw TestFailure("RowModel cache hit or CJK output failed: first=\(firstShaped) second=\(secondShaped) hits=\(secondHits)")
             }
+            await ctrl.detach()
         }
 
-        check("2. DECSET 2026 Synchronized Output Frame Gating") {
-            let tv = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 360, height: 240))
-            tv.layoutSubviews()
-            tv.feedText("BASELINE")
-            guard tv.visibleScreenText().contains("BASELINE") else {
-                throw TestFailure("Missing baseline screen content")
+        await checkAsync("2. DECSET 2026 Synchronized Output Frame Gating via TerminalRenderSource") {
+            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s2.\(UUID().uuidString)")
+            let registry = MobileTerminalWindowRenderRegistry()
+            let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s2-\(UUID().uuidString)", isDirectory: true)
+            defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
+            let cp = TerminalCheckpointStore(directory: cpDir)
+
+            let (ctrl, _, tr, _) = makeSuiteController(registry: registry, appearance: appearance, checkpoints: cp)
+            try await connectLive(ctrl, transport: tr)
+            let base = Data("BASELINE".utf8)
+            await tr.inject(.output(.init(bytes: base, kind: .live, offsets: 0..<UInt64(base.count), shellGeneration: 1)))
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "baseline parsed") {
+                ctrl.core.metrics.totalParsedBytes >= UInt64(base.count)
+            }
+            var frame = TerminalRenderFrame()
+            _ = ctrl.core.renderSource.copyFrame(into: &frame)
+            let firstLineText = String((frame.lines.first?.cells.prefix(8) ?? []).map { $0.getCharacter() })
+            guard firstLineText == "BASELINE" else {
+                throw TestFailure("Missing BASELINE in initial TerminalRenderFrame: \(firstLineText)")
             }
 
-            // Start DECSET 2026 sync frame and write partial destructive screen erase + text
-            tv.feedText("\u{001B}[?2026h\u{001B}[2J\u{001B}[HPATIAL_TEAR")
-            guard tv.terminal.isSynchronizedOutputActive,
-                  tv.pendingSynchronizedFrameCommit,
-                  tv.suppressedTornFramesCount >= 1 else {
-                throw TestFailure("DECSET 2026 active flag or suppressed torn frame counter not set")
+            let tear = Data("\u{001B}[?2026h\u{001B}[2J\u{001B}[HPARTIAL_TEAR".utf8)
+            let o1 = UInt64(base.count)
+            await tr.inject(.output(.init(bytes: tear, kind: .live, offsets: o1..<(o1 + UInt64(tear.count)), shellGeneration: 1)))
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "DECSET 2026 active") {
+                ctrl.state.modes.synchronizedOutput && ctrl.core.metrics.totalParsedBytes >= o1 + UInt64(tear.count)
             }
-            // Frozen displayBuffer must still expose BASELINE while sync batch is open!
-            guard tv.visibleScreenText().contains("BASELINE"),
-                  !tv.visibleScreenText().contains("PATIAL_TEAR") else {
-                throw TestFailure("DECSET 2026 leaked torn intermediate frame into displayBuffer")
+            let copiedDuringSync = ctrl.core.renderSource.copyFrame(into: &frame)
+            let textDuringSync = String((frame.lines.first?.cells.prefix(12) ?? []).map { $0.getCharacter() })
+            guard !copiedDuringSync, textDuringSync.hasPrefix("BASELINE"), !textDuringSync.contains("PARTIAL_TEAR") else {
+                throw TestFailure("DECSET 2026 leaked torn intermediate frame: copied=\(copiedDuringSync) text=\(textDuringSync)")
             }
 
-            // Close DECSET 2026 sync batch -> atomic commit!
-            tv.feedText("_ATOMIC_OK\u{001B}[?2026l")
-            guard !tv.terminal.isSynchronizedOutputActive,
-                  !tv.pendingSynchronizedFrameCommit,
-                  tv.visibleScreenText().contains("PATIAL_TEAR_ATOMIC_OK") else {
-                throw TestFailure("DECSET 2026 failed to commit atomic frame on CSI ? 2026 l")
+            let endSync = Data("_ATOMIC_OK\u{001B}[?2026l".utf8)
+            let o2 = o1 + UInt64(tear.count)
+            await tr.inject(.output(.init(bytes: endSync, kind: .live, offsets: o2..<(o2 + UInt64(endSync.count)), shellGeneration: 1)))
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "DECSET 2026 committed") {
+                !ctrl.state.modes.synchronizedOutput && ctrl.core.metrics.totalParsedBytes >= o2 + UInt64(endSync.count)
             }
+            _ = ctrl.core.renderSource.copyFrame(into: &frame)
+            let committedText = String((frame.lines.first?.cells.prefix(22) ?? []).map { $0.getCharacter() })
+            guard committedText.contains("PARTIAL_TEAR_ATOMIC_OK") else {
+                throw TestFailure("DECSET 2026 failed to commit atomic frame: \(committedText)")
+            }
+            await ctrl.detach()
         }
 
-        check("3. 120Hz Sub-Row Scroll Physics & TabView(.page) Gesture Decoupling") {
+        await checkAsync("3. 120Hz Sub-Row Scroll Physics & TabView(.page) Gesture Decoupling") {
+            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s3.\(UUID().uuidString)")
+            let registry = MobileTerminalWindowRenderRegistry()
+            let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s3-\(UUID().uuidString)", isDirectory: true)
+            defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
+            let cp = TerminalCheckpointStore(directory: cpDir)
+
             let parentScroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
-            let tv = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+            let (ctrl, tv, tr, _) = makeSuiteController(registry: registry, appearance: appearance, checkpoints: cp, frame: CGRect(x: 0, y: 0, width: 390, height: 600))
             parentScroll.addSubview(tv)
             tv.layoutSubviews()
+            try await connectLive(ctrl, transport: tr)
 
-            for i in 1...80 {
-                tv.feedText("line-\(i)\r\n")
-            }
-            let moved = tv.scrollByPixelDelta(30.5)
-            guard moved, tv.terminal.buffer.yDisp < tv.terminal.buffer.yBase else {
-                throw TestFailure("scrollByPixelDelta did not scroll into history")
+            let lines = (1...80).map { "line-\($0)" }.joined(separator: "\r\n") + "\r\n"
+            let data = Data(lines.utf8)
+            await tr.inject(.output(.init(bytes: data, kind: .live, offsets: 0..<UInt64(data.count), shellGeneration: 1)))
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "scrollback populated") {
+                ctrl.state.scroll.bottomLine > 0
             }
 
+            let moved = tv.scrollByPixelDelta(36.5)
+            guard moved, ctrl.state.scroll.isUserScrolling, ctrl.state.scroll.topLine < ctrl.state.scroll.bottomLine else {
+                throw TestFailure("scrollByPixelDelta did not scroll Core into history")
+            }
             guard let termPan = tv.gestureRecognizers?.first(where: { $0 is UIPanGestureRecognizer }),
                   tv.gestureRecognizer(termPan, shouldBeRequiredToFailBy: parentScroll.panGestureRecognizer) else {
                 throw TestFailure("Terminal pan gesture failed to preempt ancestor UIScrollView pan")
             }
+            ctrl.scrollToBottom()
+            guard !ctrl.state.scroll.isUserScrolling, tv.subRowPixelOffset == 0 else {
+                throw TestFailure("scrollToBottom did not reset subRowPixelOffset and jump to bottom")
+            }
+            await ctrl.detach()
         }
 
-        check("4. UITextInput CJK Marked-Text Preedit, Modifiers & Kitty Shift+Enter") {
-            let tv = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 300))
-            let recorder = SentBytesRecorder()
-            tv.mobileDelegate = recorder
+        await checkAsync("4. UITextInput CJK Marked-Text Preedit, Sticky Modifiers & Kitty Shift+Enter") {
+            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s4.\(UUID().uuidString)")
+            let registry = MobileTerminalWindowRenderRegistry()
+            let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s4-\(UUID().uuidString)", isDirectory: true)
+            defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
+            let cp = TerminalCheckpointStore(directory: cpDir)
+
+            let (ctrl, tv, tr, obs) = makeSuiteController(registry: registry, appearance: appearance, checkpoints: cp)
+            try await connectLive(ctrl, transport: tr)
 
             tv.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0))
-            guard tv.markedTextRange != nil, recorder.flattenedBytes.isEmpty else {
+            guard tv.markedTextRange != nil, obs.acceptedWrites.isEmpty else {
                 throw TestFailure("Marked text preedit prematurely emitted wire bytes")
             }
             tv.insertText("你好")
-            guard tv.markedTextRange == nil,
-                  recorder.flattenedBytes == Array("你好".utf8) else {
-                throw TestFailure("Committed CJK text mismatch: \(recorder.flattenedBytes)")
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "CJK committed bytes") {
+                obs.acceptedWrites.flatMap { $0 } == Array("你好".utf8)
             }
+            guard tv.markedTextRange == nil else { throw TestFailure("Marked text range not cleared after commit") }
 
-            recorder.reset()
-            tv.sendSpecialKey(.shiftEnter)
-            guard recorder.flattenedBytes == Array("\u{001B}[13;2u".utf8) else {
-                throw TestFailure("Shift+Enter did not emit Kitty CSI 13;2u")
-            }
-
-            recorder.reset()
+            let beforeCtrl = obs.acceptedWrites.count
             tv.ctrlModifierState.registerTap(doubleTap: false)
             tv.insertText("c")
-            guard recorder.flattenedBytes == [0x03], !tv.ctrlModifierState.isActive else {
-                throw TestFailure("Latched Ctrl+c failed to emit 0x03 and auto-release")
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "Ctrl+C encoded") {
+                obs.acceptedWrites.count > beforeCtrl
+            }
+            let ctrlBytes = obs.acceptedWrites.dropFirst(beforeCtrl).flatMap { $0 }
+            guard ctrlBytes == [0x03], !tv.ctrlModifierState.isActive else {
+                throw TestFailure("Latched Ctrl+c expected [0x03], got \(ctrlBytes)")
             }
 
-            recorder.reset()
+            let beforeAlt = obs.acceptedWrites.count
             tv.altModifierState.registerTap(doubleTap: false)
             tv.insertText("b")
-            guard recorder.flattenedBytes == [0x1B, 0x62], !tv.altModifierState.isActive else {
-                throw TestFailure("Latched Alt+b failed to emit ESC b")
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "Alt+b encoded") {
+                obs.acceptedWrites.count > beforeAlt
             }
+            let altBytes = obs.acceptedWrites.dropFirst(beforeAlt).flatMap { $0 }
+            guard altBytes == [0x1B, 0x62], !tv.altModifierState.isActive else {
+                throw TestFailure("Latched Alt+b expected ESC b, got \(altBytes)")
+            }
+
+            let kittyEnable = Data("\u{001B}[>1u".utf8)
+            await tr.inject(.output(.init(bytes: kittyEnable, kind: .live, offsets: 0..<UInt64(kittyEnable.count), shellGeneration: 1)))
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "Kitty keyboard mode enabled") {
+                ctrl.core.metrics.totalParsedBytes >= UInt64(kittyEnable.count)
+            }
+            let beforeShift = obs.acceptedWrites.count
+            tv.sendSpecialKey(.shiftEnter)
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "Shift+Enter encoded") {
+                obs.acceptedWrites.count > beforeShift
+            }
+            let shiftBytes = obs.acceptedWrites.dropFirst(beforeShift).flatMap { $0 }
+            guard shiftBytes == Array("\u{001B}[13;2u".utf8) else {
+                throw TestFailure("Shift+Enter expected Kitty CSI 13;2u, got \(shiftBytes)")
+            }
+            await ctrl.detach()
         }
 
-        check("5. Bracketed-Paste Breakout Sanitizer & Multiline Preview Gate") {
+        await checkAsync("5. Bracketed-Paste Breakout Sanitizer & Core Multiline Delivery Gate") {
             let malicious = "echo ok\u{001B}[201~\nrm -rf /\u{001B}[200~\u{009B}201~\0"
             let inspected = MobileTerminalPasteSanitizer.inspect(malicious)
-            guard inspected.isMultiline,
-                  inspected.strippedDangerousControls,
+            guard inspected.isMultiline, inspected.strippedDangerousControls,
                   !inspected.sanitizedText.contains("\u{001B}"),
                   !inspected.sanitizedText.contains("\u{009B}"),
                   !inspected.sanitizedText.contains("\0") else {
                 throw TestFailure("Paste sanitizer failed to strip breakout sequences")
             }
-
-            let wire = MobileTerminalPasteSanitizer.makeWirePayload(for: malicious, bracketedPasteMode: true)
-            let prefix = Array("\u{001B}[200~".utf8)
-            let suffix = Array("\u{001B}[201~".utf8)
+            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s5.\(UUID().uuidString)")
+            let registry = MobileTerminalWindowRenderRegistry()
+            let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s5-\(UUID().uuidString)", isDirectory: true)
+            defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
+            let cp = TerminalCheckpointStore(directory: cpDir)
+            let (ctrl, _, tr, obs) = makeSuiteController(registry: registry, appearance: appearance, checkpoints: cp)
+            try await connectLive(ctrl, transport: tr)
+            let bp = Data("\u{001B}[?2004h".utf8)
+            await tr.inject(.output(.init(bytes: bp, kind: .live, offsets: 0..<UInt64(bp.count), shellGeneration: 1)))
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "bracketed paste on") {
+                ctrl.state.modes.bracketedPasteMode
+            }
+            ctrl.paste(inspected.sanitizedText)
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "paste written") {
+                !obs.acceptedWrites.isEmpty
+            }
+            let wire = obs.acceptedWrites.flatMap { $0 }
+            let prefix = Array("\u{001B}[200~".utf8), suffix = Array("\u{001B}[201~".utf8)
             guard wire.starts(with: prefix), wire.suffix(suffix.count).elementsEqual(suffix) else {
                 throw TestFailure("Missing outer bracketed paste markers")
             }
             let inner = Array(wire.dropFirst(prefix.count).dropLast(suffix.count))
             guard !inner.contains(0x1B), !inner.contains(0x9B), !inner.contains(0x00) else {
-                throw TestFailure("Inner bracketed paste body still contained ESC/CSI/NUL bytes!")
+                throw TestFailure("Inner bracketed paste body contained ESC/CSI/NUL")
             }
+            await ctrl.detach()
         }
 
-        check("6. Accessory Trackpad Scrubbing, Customizable Slots & Parameterized Snippets") {
-            let tv = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 300))
-            let recorder = SentBytesRecorder()
-            tv.mobileDelegate = recorder
+        await checkAsync("6. Accessory Trackpad Scrubbing & Parameterized Snippets") {
+            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s6.\(UUID().uuidString)")
+            let registry = MobileTerminalWindowRenderRegistry()
+            let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s6-\(UUID().uuidString)", isDirectory: true)
+            defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
+            let cp = TerminalCheckpointStore(directory: cpDir)
+            let (ctrl, tv, tr, obs) = makeSuiteController(registry: registry, appearance: appearance, checkpoints: cp)
+            try await connectLive(ctrl, transport: tr)
             guard let bar = tv.accessoryToolbar else { throw TestFailure("Missing accessoryToolbar") }
 
             let delta = bar.applyTrackpadScrubDelta(dx: 39.5, dy: 0)
-            guard delta.horizontalSteps == 3, recorder.chunks.count == 3 else {
-                throw TestFailure("Trackpad scrub expected 3 horizontal steps, got \(delta)")
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "trackpad 3 arrows") {
+                obs.acceptedWrites.flatMap { $0 }.count >= 9
             }
+            guard delta.horizontalSteps == 3 else { throw TestFailure("Trackpad scrub expected 3 steps, got \(delta)") }
 
-            let snippet = TerminalSnippet(
-                title: "Logs",
-                commandTemplate: "docker logs --tail {{lines:50}} {{svc}}",
-                autoExecute: false
-            )
+            let snippet = TerminalSnippet(title: "Logs", commandTemplate: "docker logs --tail {{lines:50}} {{svc}}", autoExecute: false)
             let injectedRender = snippet.render(values: ["svc": "api\r\nrm -rf /\u{001B}[201~\u{009B}\0"])
             guard snippet.variables.count == 2,
                   snippet.render(values: ["svc": "api"]) == "docker logs --tail 50 api",
-                  !injectedRender.contains("\n"),
-                  !injectedRender.contains("\r"),
-                  !injectedRender.contains("\0"),
-                  !injectedRender.contains("\u{001B}"),
-                  !injectedRender.contains("\u{009B}") else {
-                throw TestFailure("Snippet variable extraction or control-char stripping failed: \(injectedRender)")
+                  !injectedRender.contains("\n"), !injectedRender.contains("\r"), !injectedRender.contains("\0"),
+                  !injectedRender.contains("\u{001B}"), !injectedRender.contains("\u{009B}") else {
+                throw TestFailure("Snippet variable extraction or control-char stripping failed")
             }
+            await ctrl.detach()
         }
 
-        check("7. Scrollback Multi-Match Search & iOS Base Font Range 11...22pt") {
-            let tv = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 260))
-            tv.layoutSubviews()
-            tv.feedText("alpha WARN_TOKEN one\r\nbeta WARN_TOKEN two\r\ngamma WARN_TOKEN three\r\n")
-            let initial = tv.updateSearch(query: "WARN_TOKEN")
-            guard initial.total == 3, initial.current == 3 else {
-                throw TestFailure("Expected 3/3 search matches, got \(initial)")
+        await checkAsync("7. Core Async Scrollback Multi-Match Search & iOS Base Font Range 11...22pt") {
+            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s7.\(UUID().uuidString)")
+            let registry = MobileTerminalWindowRenderRegistry()
+            let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s7-\(UUID().uuidString)", isDirectory: true)
+            defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
+            let cp = TerminalCheckpointStore(directory: cpDir)
+            let (ctrl, _, tr, _) = makeSuiteController(registry: registry, appearance: appearance, checkpoints: cp)
+            try await connectLive(ctrl, transport: tr)
+            let sample = Data("alpha WARN_TOKEN one\r\nbeta WARN_TOKEN two\r\ngamma WARN_TOKEN three\r\n".utf8)
+            await tr.inject(.output(.init(bytes: sample, kind: .live, offsets: 0..<UInt64(sample.count), shellGeneration: 1)))
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "search sample parsed") {
+                ctrl.core.metrics.totalParsedBytes >= UInt64(sample.count)
             }
-            let prev = tv.findPreviousSearchMatch()
-            guard prev.current == 2, prev.total == 3 else {
-                throw TestFailure("Expected 2/3 after findPreviousSearchMatch, got \(prev)")
+            let initial = await ctrl.search(TerminalSearchQuery(text: "WARN_TOKEN"))
+            let nextHit = await ctrl.moveSearch(.next)
+            guard initial.status == .ready, initial.matchCount == 3,
+                  nextHit.generation == initial.generation, nextHit.currentIndex != initial.currentIndex else {
+                throw TestFailure("Expected 3 Core search matches and generation navigation: initial=\(initial) next=\(nextHit)")
             }
             guard MobileTerminalAppearancePolicy.defaultBaseFontSize == 13.0,
                   MobileTerminalAppearancePolicy.minBaseFontSize == 11.0,
@@ -239,192 +364,37 @@ public enum MobileIOSFeatureVerificationSuite {
                   MobileTerminalAppearancePolicy.clampBaseFontSize(.nan) == 13.0 else {
                 throw TestFailure("iOS base font policy must enforce default 13pt and 11...22pt bounds")
             }
-        }
-
-        check("New subnet session requires an exit node and forwards it to the SSH target") {
-            @MainActor func draft(_ exitID: String, mode: MeshPeerRouteMode? = .subnet) throws -> ServerDefinition {
-                try NewTerminalSessionSheet.makeSSHServer(
-                    name: "", host: "db.internal", port: 2222, username: "ops", authentication: .password,
-                    jumpChannelID: nil, peerMode: mode, peerID: exitID
-                )
-            }
-            for missing in ["", " \n "] {
-                do {
-                    _ = try draft(missing)
-                    throw TestFailure("Missing exit node accepted")
-                } catch MobileBridgeError.message(let message)
-                    where message == String(localized: "请选择作为内网穿透出口的组网节点。") {}
-            }
-            guard try draft("exit-01", mode: nil).peerNodeID == nil else {
-                throw TestFailure("Direct SSH inherited a previously selected exit node")
-            }
-            let server = try draft(" exit-01 ")
-            let target = try FleetStore().configuration.connectionTarget(for: server, hasInlinePrivateKey: false)
-            guard server.validationMessage == nil, server.peerRouteMode == .subnet,
-                  server.peerNodeID == "exit-01", target.peerNodeID == "exit-01", target.peerService == .subnet,
-                  target.host == "db.internal", target.port == 2222, target.persistentPeerID == nil else {
-                throw TestFailure("Expected subnet SSH via exit-01 to db.internal:2222")
-            }
-        }
-
-        check("Route summaries share the badge language for pending, disconnected and reconnecting states") {
-            let cases: [(AirTTYRouteBadgeState, String, String)] = [
-                (.observing, "等待路由", "Waiting for route"),
-                (.disconnected, "已断开", "Disconnected"),
-                (.reconnecting(waitedSeconds: 3), "正在重新连接…", "Reconnecting…"),
-            ]
-            for (state, zh, en) in cases {
-                let source = AirTTYRouteBadgeSource(route: nil, state: state)
-                guard source.summary(languageCode: "ZH-Hant-TW") == zh,
-                      source.summary(languageCode: "fr-FR") == en else {
-                    throw TestFailure("Unexpected language for \(state)")
-                }
-            }
-        }
-
-        check("Saved SSH routes require a supported configured jump channel") {
-            let parent = SSHJumpChannel(host: "bastion.example.invalid", username: "ops")
-            let child = SSHJumpChannel(
-                host: "nested.example.invalid", username: "ops", parentJumpChannelID: parent.id
-            )
-            let direct = ServerDefinition(host: "direct.example.invalid", username: "ops")
-            let singleHop = ServerDefinition(
-                host: "internal.example.invalid", username: "ops", jumpChannelID: parent.id
-            )
-            let missing = ServerDefinition(
-                host: "missing.example.invalid", username: "ops", jumpChannelID: UUID()
-            )
-            let nested = ServerDefinition(
-                host: "nested-target.example.invalid", username: "ops", jumpChannelID: child.id
-            )
-            let mixed = ServerDefinition(
-                host: "mesh-target.example.invalid", username: "ops",
-                jumpChannelID: parent.id, peerNodeID: "test-mesh-peer"
-            )
-            let native = ServerDefinition(name: "node", peerNodeID: "test-peer", isPeerSelfHost: true)
-            let hostSSH = ServerDefinition(
-                host: ServerDefinition.hostSSHPlaceholderHost, username: "ops", peerNodeID: "test-host-ssh",
-                peerRouteMode: .hostSSH
-            )
-            let store = FleetStore()
-            store.configureForPreview(
-                localServers: [direct, singleHop, missing, nested, mixed, native, hostSSH],
-                jumpChannels: [parent, child],
-                isDemoMode: store.isDemoMode
-            )
-            let daemon = MeshDaemonStatus()
-            guard let ssh = store.resolveConnectionTarget(for: direct.id, daemonStatus: daemon)?.connectionTarget,
-                  ssh.jumpChain == nil, ssh.peerNodeID == nil, ssh.peerService == nil,
-                  let peer = store.resolveConnectionTarget(for: native.id, daemonStatus: daemon)?.connectionTarget,
-                  peer.peerService == .peer, peer.persistentPeerID == "test-peer",
-                  let user = store.resolveConnectionTarget(for: hostSSH.id, daemonStatus: daemon)?.connectionTarget,
-                  user.peerService == .hostSSH, user.peerNodeID == "test-host-ssh", user.persistentPeerID == nil,
-                  let jump = store.resolveConnectionTarget(for: singleHop.id, daemonStatus: daemon),
-                  jump.connectionTarget.peerNodeID == nil, jump.connectionTarget.peerService == nil,
-                  jump.connectionTarget.jumpChain?.last?.id == parent.id.uuidString.lowercased() else {
-                throw TestFailure("Expected direct, single-hop, native and host SSH targets to resolve")
-            }
-            for server in [missing, nested, mixed] {
-                guard store.resolveConnectionTarget(for: server.id, daemonStatus: daemon) == nil,
-                      store.resolveConnectionTarget(for: server.id, daemonStatus: daemon, purpose: .metrics) == nil,
-                      store.connectionConfigurationError(for: server.id) != nil else {
-                    throw TestFailure("Expected a route diagnostic for unsupported jump configuration")
-                }
-            }
-            let terminalStore = TerminalStore(appearanceStore: .makeIsolated())
-            let incomplete = PersistentPTYSessionRecord(sessionID: UUID(), ptySessionID: "stale", hostID: direct.id)
-            guard !terminalStore.reattachPersistedPTY(incomplete, resolvedTarget: ("ssh", "", ssh, nil)),
-                  terminalStore.sessions.isEmpty else {
-                throw TestFailure("A missing node ID must never allow an SSH target to resume a native PTY")
-            }
-        }
-
-        await checkAsync("Fleet identifies hosts and uses only active session and Q52 observations") {
-            let model = MobileAppModel(autoBootstrap: false, terminalAppearanceStore: .makeIsolated())
-            model.authStore.configureForPreview(serverURL: nil)
-            let node = MeshNodeInfo(id: "peer-a", name: "Workstation")
-            let ssh = ServerDefinition(name: node.name, host: "workstation.local", username: "ops")
-            let native = ServerDefinition(name: node.name, peerNodeID: node.id, isPeerSelfHost: true)
-            let subnet = ServerDefinition(host: "192.168.1.7", username: "ops", peerNodeID: node.id)
-            let observed = AirTTYRoute(kind: .meshRelay, engine: .netd, peerService: .peer, observedAt: .now)
-            let peer = MeshPeerRuntimeStatus(node: node, route: observed)
-            model.fleetStore.configureForPreview(localServers: [ssh, native, subnet])
-            model.authStore.applyDaemonStatus(.init(peers: [peer]))
-            guard model.routeSource(for: ssh.id).state == .hidden,
-                  model.routeSource(for: subnet.id).state == .hidden,
-                  model.routeSource(for: native.id).route == observed,
-                  model.routeSource(for: peer).summary(languageCode: "zh") == "Mesh 中继" else {
-                throw TestFailure("Idle SSH hosts must not inherit a route from a peer or an endpoint")
-            }
-            let target = AirTTYConnectionTarget(serverID: native.id.uuidString, peerNodeID: node.id, peerService: .peer)
-            let terminal = MobileTerminalSessionController.makePreviewSession(
-                title: node.name, target: target, appearanceStore: model.terminalAppearanceStore
-            )
-            model.terminalStore.registerSession(terminal)
-            guard model.routeSource(for: peer).summary(languageCode: "zh") == "等待路由" else {
-                throw TestFailure("An active terminal must not fall back to Q52")
-            }
-            let route = AirTTYRoute(kind: .lan, engine: .netd, rttMs: 0, peerService: .peer, observedAt: .now)
-            let service = FakeConnectionService()
-            await service.emitRouteUpdate(route, forSession: "terminal")
-            terminal.sessionSnapshot = await service.events.current.sessions["terminal"]
-            guard model.routeSource(for: peer).route == route, model.routeSource(for: ssh.id).state == .hidden else {
-                throw TestFailure("Only the matching node may inherit the terminal route")
-            }
-            let streamID = UUID()
-            let transfer = AirTTYRoute(kind: .meshDirect, engine: .netd, peerService: .peer, observedAt: .distantPast)
-            await service.emitRouteUpdate(transfer, forSession: "sftp")
-            let snapshot = await service.events.current.sessions["sftp"]
-            model.fleetStore.activeStreams[streamID] = .init(hostID: nil, peerID: node.id, snapshot: snapshot)
-            guard model.routeSource(for: native.id).route == transfer else {
-                throw TestFailure("The last received route must win across terminal and SFTP streams")
-            }
-            await service.emitRouteUpdate(route, forSession: "terminal")
-            terminal.sessionSnapshot = await service.events.current.sessions["terminal"]
-            guard model.routeSource(for: native.id).route == route else {
-                throw TestFailure("A repeat observation must refresh the host even if the terminal route did not change")
-            }
-            terminal.phase = .exited(0)
-            guard model.routeSource(for: native.id).route == transfer else {
-                throw TestFailure("The remaining stream must supply the host route after the terminal closes")
-            }
-            model.fleetStore.activeStreams.removeValue(forKey: streamID)
-            model.authStore.applyDaemonStatus(.init())
-            guard model.routeSource(for: native.id).summary(languageCode: "zh") == "已断开" else {
-                throw TestFailure("Ended terminals must release their node's route")
-            }
-        }
-
-        check("SSH jump deletion protects saved host and upstream references") {
-            let referenced = SSHJumpChannel(host: "referenced.example.invalid", username: "ops")
-            let upstream = SSHJumpChannel(host: "upstream.example.invalid", username: "ops")
-            let child = SSHJumpChannel(
-                host: "child.example.invalid", username: "ops", parentJumpChannelID: upstream.id
-            )
-            let server = ServerDefinition(
-                host: "internal.example.invalid", username: "ops", jumpChannelID: referenced.id
-            )
-            let store = FleetStore()
-            store.configureForPreview(
-                localServers: [server], jumpChannels: [referenced, upstream, child], isDemoMode: store.isDemoMode
-            )
-            guard store.jumpChannelDeletionError(for: referenced.id) != nil,
-                  store.jumpChannelDeletionError(for: upstream.id) != nil,
-                  store.jumpChannelDeletionError(for: child.id) == nil else {
-                throw TestFailure("Expected deletion to check saved host and upstream references")
-            }
+            await ctrl.detach()
         }
 
         runProtocolAndLifecycleChecks(check: check)
+        await runRoutingAndFleetChecks(check: check, checkAsync: checkAsync)
         await runCockpitChecks(check: check, checkAsync: checkAsync)
         await runSFTPQueueAndPreviewChecks(check: check, checkAsync: checkAsync)
         await runDiffAndSnippetSyncChecks(check: check, checkAsync: checkAsync)
         await runOrchestrationChecks(check: check, checkAsync: checkAsync)
         await runEcosystemChecks(check: check, checkAsync: checkAsync)
+        await runTerminalSplitChecks(checkAsync: checkAsync)
         await runTerminalSplitAsyncChecks(checkAsync: checkAsync)
         await runTerminalAppearanceChecks(check: check, checkAsync: checkAsync)
         await runSessionContractChecks(checkAsync: checkAsync)
-        return Report(passed: passed, failed: failures)
+        await runRecoveryUIAndParityChecks(checkAsync: checkAsync)
+        let sharedKeychainBeforeCoreIntegration = MobileKeychainStore.shared.readData(
+            account: MobileKeychainStore.defaultAuthSessionAccount
+        )
+        await runCoreIntegrationChecks(check: check, checkAsync: checkAsync)
+        await runRework1Checks(
+            sharedKeychainBeforeCoreIntegration: sharedKeychainBeforeCoreIntegration,
+            check: check,
+            checkAsync: checkAsync
+        )
+        await runFix2Checks(checkAsync: checkAsync)
+
+        let controllerReport = await MobileTerminalSessionControllerTests.runAll()
+        passed += controllerReport.passed
+        passedNames.append(contentsOf: controllerReport.passedNames.map { "[06C-B] \($0)" })
+        failures.append(contentsOf: controllerReport.failed)
+        return Report(passed: passed, passedNames: passedNames, failed: failures)
     }
 
     struct TestFailure: Error, CustomStringConvertible {

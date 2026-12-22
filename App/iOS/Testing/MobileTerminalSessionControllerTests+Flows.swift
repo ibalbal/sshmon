@@ -108,7 +108,7 @@ extension MobileTerminalSessionControllerTests {
 
         // Unlogged-in -> trustContext == nil (Q5 / §13.9.1).
         let unloggedTrust = MobileTerminalTrustContext.make(
-            authBundle: nil, daemonStatus: nil, store: checkpoints
+            authBundle: nil, daemonStatus: nil, isLiveVerified: false, store: checkpoints
         )
         guard unloggedTrust == nil else { throw Failure("Unlogged-in state must produce nil trust context") }
 
@@ -123,26 +123,33 @@ extension MobileTerminalSessionControllerTests {
             user: user, status: cachedLoggedInStatus
         )
 
+        // 06C-B P0: Keychain-cached bundle with cached loggedIn == true status MUST fail closed when isLiveVerified == false!
+        guard MobileTerminalTrustContext.make(
+            authBundle: authBundle, daemonStatus: cachedLoggedInStatus, isLiveVerified: false, store: checkpoints
+        ) == nil else {
+            throw Failure("Cached bundle with loggedIn==true status must return nil when isLiveVerified == false (06C-B P0)")
+        }
+
         // P0-1 fail-closed matrix: cached bundle / default unlogged-in daemonStatus / mismatched account or server / missing selfNodeId must ALL return nil.
         let defaultUnloggedStatus = MeshDaemonStatus(running: true, signalConnected: true, selfNodeId: "ios-self-1")
-        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: defaultUnloggedStatus, store: checkpoints) == nil else {
+        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: defaultUnloggedStatus, isLiveVerified: true, store: checkpoints) == nil else {
             throw Failure("Default unlogged-in daemonStatus must return nil trust context")
         }
-        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: nil, store: checkpoints) == nil else {
+        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: nil, isLiveVerified: true, store: checkpoints) == nil else {
             throw Failure("Nil live daemonStatus must not fall back to cached authBundle.status")
         }
         let stoppedStatus = MeshDaemonStatus(
             running: false, loggedIn: true, serverUrl: "https://mesh.example.com",
             selfNodeId: "ios-self-1", user: user
         )
-        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: stoppedStatus, store: checkpoints) == nil else {
+        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: stoppedStatus, isLiveVerified: true, store: checkpoints) == nil else {
             throw Failure("Non-running daemonStatus must return nil")
         }
         let wrongServerStatus = MeshDaemonStatus(
             running: true, loggedIn: true, serverUrl: "https://evil.example.com",
             selfNodeId: "ios-self-1", user: user
         )
-        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: wrongServerStatus, store: checkpoints) == nil else {
+        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: wrongServerStatus, isLiveVerified: true, store: checkpoints) == nil else {
             throw Failure("Mismatched server origin between bundle and daemonStatus must return nil")
         }
         let wrongUserStatus = MeshDaemonStatus(
@@ -150,32 +157,32 @@ extension MobileTerminalSessionControllerTests {
             selfNodeId: "ios-self-1",
             user: MeshUserInfo(id: "user-99", username: "other", role: "member", maxNodes: 5, relayKbpsCap: 1024)
         )
-        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: wrongUserStatus, store: checkpoints) == nil else {
+        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: wrongUserStatus, isLiveVerified: true, store: checkpoints) == nil else {
             throw Failure("Mismatched user ID between bundle and daemonStatus must return nil")
         }
         let missingNodeStatus = MeshDaemonStatus(
             running: true, loggedIn: true, serverUrl: "https://mesh.example.com",
             selfNodeId: "", user: user
         )
-        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: missingNodeStatus, store: checkpoints) == nil else {
+        guard MobileTerminalTrustContext.make(authBundle: authBundle, daemonStatus: missingNodeStatus, isLiveVerified: true, store: checkpoints) == nil else {
             throw Failure("Missing selfNodeId must return nil without falling back to stale disk identity")
         }
         let emptyTokenBundle = MobileAuthBundle(
             serverUrl: authBundle.serverUrl, accessToken: "   ", refreshToken: "ref",
             expiresAt: authBundle.expiresAt, user: user
         )
-        guard MobileTerminalTrustContext.make(authBundle: emptyTokenBundle, daemonStatus: cachedLoggedInStatus, store: checkpoints) == nil else {
+        guard MobileTerminalTrustContext.make(authBundle: emptyTokenBundle, daemonStatus: cachedLoggedInStatus, isLiveVerified: true, store: checkpoints) == nil else {
             throw Failure("Empty accessToken bundle must return nil")
         }
         guard MobileTerminalTrustContext.make(
-            authBundle: authBundle, daemonStatus: cachedLoggedInStatus, isAuthenticating: true, store: checkpoints
+            authBundle: authBundle, daemonStatus: cachedLoggedInStatus, isLiveVerified: true, isAuthenticating: true, store: checkpoints
         ) == nil else {
             throw Failure("Account switch (isAuthenticating == true) must return nil")
         }
 
         // Only a fully verified live logged-in status matching bundle account + server + verified selfNodeId succeeds.
         guard let trust = MobileTerminalTrustContext.make(
-            authBundle: authBundle, daemonStatus: cachedLoggedInStatus, store: checkpoints
+            authBundle: authBundle, daemonStatus: cachedLoggedInStatus, isLiveVerified: true, store: checkpoints
         ) else {
             throw Failure("Verified logged-in bundle + matching live daemonStatus must produce MobileTerminalTrustContext")
         }
@@ -309,16 +316,19 @@ extension MobileTerminalSessionControllerTests {
             deferredCtrl.state.canWrite && !deferredCtrl.isRequestingControl
         }
 
-        // 5c. forget(terminating: true): denied retains checkpoint; confirmedHostExit deletes checkpoint!
+        // 5c. forget(.terminating(expecting:)): denied retains checkpoint; confirmedHostExit deletes checkpoint!
+        guard let targetIdentity = deferredCtrl.currentAttachmentIdentity else {
+            throw Failure("Expected live currentAttachmentIdentity before terminating forget")
+        }
         await deferredTransport.enqueueCloseVerdict([.controlDenied(reason: "owner busy", kind: .close)])
-        let deniedForget = await deferredCtrl.forget(terminating: true)
+        let deniedForget = await deferredCtrl.forget(.terminating(expecting: targetIdentity))
         guard deniedForget == .denied(reason: "owner busy"),
               !(try await checkpoints.all(for: trust.login)).isEmpty else {
             throw Failure("Denied forget must preserve session and checkpoint, got \(deniedForget)")
         }
 
         await deferredTransport.enqueueCloseVerdict([.ended(exitCode: 0, error: nil)])
-        let confirmedForget = await deferredCtrl.forget(terminating: true)
+        let confirmedForget = await deferredCtrl.forget(.terminating(expecting: targetIdentity))
         guard confirmedForget == .forgotten,
               (try await checkpoints.all(for: trust.login)).isEmpty else {
             throw Failure("Confirmed host exit must delete checkpoint and return .forgotten, got \(confirmedForget)")
@@ -346,7 +356,10 @@ extension MobileTerminalSessionControllerTests {
         try await waitUntil(description: "unlogged direct connected") {
             unloggedDirectCtrl.isConnectedAndControlConfirmed
         }
-        let unloggedForget = await unloggedDirectCtrl.forget(terminating: true)
+        guard let directIdentity = unloggedDirectCtrl.currentAttachmentIdentity else {
+            throw Failure("Expected live currentAttachmentIdentity for direct session")
+        }
+        let unloggedForget = await unloggedDirectCtrl.forget(.terminating(expecting: directIdentity))
         guard unloggedForget == .forgotten,
               unloggedDirectCtrl.pendingRemovalRetry == nil,
               unloggedDirectHost.unbindCount == 1 else {

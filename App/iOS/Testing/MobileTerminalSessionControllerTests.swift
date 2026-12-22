@@ -23,18 +23,21 @@ public enum MobileTerminalSessionControllerTests {
 
     public struct Report: Sendable {
         public let passed: Int
+        public let passedNames: [String]
         public let failed: [String]
         public var allPassed: Bool { failed.isEmpty }
     }
 
     public static func runAll() async -> Report {
         var passed = 0
+        var passedNames: [String] = []
         var failures: [String] = []
 
         func checkAsync(_ name: String, _ body: @MainActor () async throws -> Void) async {
             do {
                 try await body()
                 passed += 1
+                passedNames.append(name)
                 print("[06C-B PASS] \(name)")
             } catch {
                 failures.append("\(name): \(error)")
@@ -67,7 +70,7 @@ public enum MobileTerminalSessionControllerTests {
             try await testOSC52ClipboardConfirmationLifecycle()
         }
 
-        return Report(passed: passed, failed: failures)
+        return Report(passed: passed, passedNames: passedNames, failed: failures)
     }
 
     // MARK: - Test 1: B1 Semantics & Core.deliver
@@ -210,20 +213,37 @@ public enum MobileTerminalSessionControllerTests {
             command: "rm -rf /tmp/old-cache",
             riskLevel: .medium, rationale: "clean cache"
         )
+        guard let aiopsTargetA = sessionA.writeTarget else {
+            throw Failure("Missing sessionA writeTarget before AIOps paste")
+        }
         let aiopsOK = await orch.signAndPasteAIOpsFix(
-            card: card, suggestion: fix, to: sessionA, authBundle: nil,
+            card: card, suggestion: fix, to: sessionA, writeTarget: aiopsTargetA, authBundle: nil,
             deviceNodeID: "ios-test-node", privateKey: key, stateDirectory: dir
         )
         let lastWritten = (await transportA.acceptedWrites).last.map { String(decoding: $0, as: UTF8.self) } ?? ""
         guard aiopsOK, lastWritten.contains("rm -rf /tmp/old-cache"), !lastWritten.contains("\r"), !lastWritten.contains("\n") else {
             throw Failure("AIOps paste must succeed without trailing newline, got ok=\(aiopsOK) payload=\(lastWritten.debugDescription)")
         }
+        let aiopsObsMatched = CockpitOrchestrationStore.matchingConnectedSession(forNodeID: card.nodeId, in: [sessionObs])
         let aiopsObs = await orch.signAndPasteAIOpsFix(
-            card: card, suggestion: fix, to: sessionObs, authBundle: nil,
+            card: card, suggestion: fix, to: sessionObs, writeTarget: aiopsTargetA, authBundle: nil,
             deviceNodeID: "ios-test-node", privateKey: key, stateDirectory: dir
         )
-        guard !aiopsObs, (await transportObs.acceptedWrites).isEmpty else {
+        guard aiopsObsMatched == nil, sessionObs.writeTarget == nil, !aiopsObs, (await transportObs.acceptedWrites).isEmpty else {
             throw Failure("AIOps paste must reject exclusive observer with 0 bytes written")
+        }
+        // Demoting sessionA to observer invalidates the previously captured writeTarget with 0 extra writes.
+        let writesBeforeDemote = (await transportA.acceptedWrites).count
+        await transportA.inject(.controlChanged(.init(role: .observer, writeMode: "exclusive")))
+        try await waitUntil(description: "sessionA demoted to observer") {
+            !sessionA.state.canWrite && sessionA.writeTarget == nil
+        }
+        let aiopsAfterDemote = await orch.signAndPasteAIOpsFix(
+            card: card, suggestion: fix, to: sessionA, writeTarget: aiopsTargetA, authBundle: nil,
+            deviceNodeID: "ios-test-node", privateKey: key, stateDirectory: dir
+        )
+        guard !aiopsAfterDemote, (await transportA.acceptedWrites).count == writesBeforeDemote else {
+            throw Failure("AIOps paste must reject previously captured writeTarget after observer demotion")
         }
 
         await sessionA.detach()

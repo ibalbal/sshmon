@@ -184,8 +184,10 @@ extension MobileTerminalSessionControllerTests {
     @Observable @MainActor
     final class WriteObserver {
         private(set) var acceptedWrites: [Data] = []
+        private(set) var reconnectCount: Int = 0
         nonisolated init() {}
         func record(_ writes: [Data]) { acceptedWrites = writes }
+        func recordReconnect() { reconnectCount += 1 }
     }
 
     final class WriteObservingTransport: TerminalPTYTransport {
@@ -222,7 +224,10 @@ extension MobileTerminalSessionControllerTests {
         }
 
         func resize(_ size: TerminalSize) async { await inner.resize(size) }
-        func reconnectNow() async { await inner.reconnectNow() }
+        func reconnectNow() async {
+            await inner.reconnectNow()
+            await MainActor.run { observer.recordReconnect() }
+        }
         func detach() async { await inner.detach() }
         func close() async { await inner.close() }
     }

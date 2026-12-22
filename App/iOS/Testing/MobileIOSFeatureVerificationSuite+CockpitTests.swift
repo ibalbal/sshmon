@@ -9,36 +9,44 @@ extension MobileIOSFeatureVerificationSuite {
         check: (String, () throws -> Void) -> Void,
         checkAsync: (String, @MainActor () async throws -> Void) async -> Void
     ) async {
-        check("11. Managed PTY history stores server IDs with 0600 permissions") {
+        check("11. TerminalWorkspaceLayoutStore enforces account isolation, 0600 permissions, FileProtection & backup exclusion") {
             let tempDir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("airtty-pty-store-\(UUID().uuidString)", isDirectory: true)
+                .appendingPathComponent("airtty-layout-store-\(UUID().uuidString)", isDirectory: true)
             defer { try? FileManager.default.removeItem(at: tempDir) }
-            let storeURL = tempDir.appendingPathComponent("sessions.json")
-            let store = PersistentPTYSessionStore(fileURL: storeURL)
-            let record = PersistentPTYSessionRecord(
-                sessionID: UUID(), ptySessionID: "server-pty-01", hostID: UUID(),
-                nodeID: "node-mac-01", workspaceID: "ws-auth", title: "This Mac", subtitle: "T3 Mesh"
+            let store = TerminalWorkspaceLayoutStore(directoryURL: tempDir)
+            let s1 = UUID(), s2 = UUID()
+            var tree = TerminalSplitTree(leaf: s1)
+            tree.split(s1, axis: .horizontal, inserting: s2, before: false)
+            let hint1 = TerminalWorkspaceLayoutSnapshot.SessionHint(
+                sessionID: s1, title: "This Mac", subtitle: "Mac Studio", serverID: nil,
+                host: "", port: 22, username: "", peerNodeID: "node-mac-01", peerService: .peer,
+                hostNodeID: "node-mac-01", ptySessionID: "server-pty-01", temporaryFontSizeOffset: 1.5
             )
-            try store.upsert(record)
-            let reloaded = PersistentPTYSessionStore(fileURL: storeURL)
-            guard reloaded.activeRecords() == [record] else {
-                throw TestFailure("Expected the server PTY identifier and host metadata to survive relaunch")
+            let snapshot = TerminalWorkspaceLayoutSnapshot(
+                splitTree: tree, companionPane: nil, companionFraction: 0.5,
+                activeSessionID: s2, sessionOrder: [s1, s2], sessionHints: [hint1]
+            )
+            let accountA = "https://mesh.example.com|user-a"
+            let accountB = "https://mesh.example.com|user-b"
+            try store.save(snapshot, for: accountA)
+            let reloaded = try store.load(for: accountA)
+            guard reloaded == snapshot,
+                  try store.load(for: accountB) == nil else {
+                throw TestFailure("Expected account-isolated layout snapshot round-trip")
             }
-
-            var updated = record
-            updated.sessionID = UUID()
-            updated.title = "This Mac (attached again)"
-            try reloaded.upsert(updated)
-            guard reloaded.activeRecords() == [updated] else {
-                throw TestFailure("Expected a server PTY identifier to identify one history record")
+            let fileURL = try store.fileURL(for: accountA)
+            let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+            let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+            let protection = attrs[.protectionKey] as? FileProtectionType
+            let resourceValues = try fileURL.resourceValues(forKeys: [.isExcludedFromBackupKey])
+            guard (perms & 0o777) == 0o600,
+                  resourceValues.isExcludedFromBackup == true,
+                  protection == nil || protection == .completeUntilFirstUserAuthentication else {
+                throw TestFailure("Expected 0600 perms, backup exclusion, and completeUntilFirstUserAuthentication protection")
             }
-            let attrs = try FileManager.default.attributesOfItem(atPath: storeURL.path)
-            guard let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue, (perms & 0o777) == 0o600 else {
-                throw TestFailure("Expected 0o600 permissions on PTY history")
-            }
-            try reloaded.remove(ptySessionID: record.ptySessionID)
-            guard reloaded.activeRecords().isEmpty else {
-                throw TestFailure("Expected the closed PTY to disappear from history")
+            try store.clear(for: accountA)
+            guard try store.load(for: accountA) == nil else {
+                throw TestFailure("Expected cleared account layout to be removed")
             }
         }
 
