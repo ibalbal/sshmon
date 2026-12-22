@@ -334,8 +334,9 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         reCore.send(.text("printf 'REATTACHED_OK_05CB\\n'\r"))
         try await waitForScreen(reCore, containing: "REATTACHED_OK_05CB")
 
-        // Closing with terminating: true ends the hosted process cleanly.
-        let outcome = await reattached.forget(terminating: true)
+        // Closing with terminating(expecting:) ends the hosted process cleanly.
+        let reattachedIdentity = try XCTUnwrap(reattached.currentAttachmentIdentity)
+        let outcome = await reattached.forget(.terminating(expecting: reattachedIdentity))
         XCTAssertEqual(outcome, .forgotten)
         let afterClose = try await connectionClient.ptySessions.list(peerNodeID: nil)
         if let residual = afterClose.first(where: { $0.ptySessionID == ptyID }) {
@@ -430,7 +431,8 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         try await waitForScreen(core2, containing: "RUN2 HOOK=\(sessionID.uuidString)")
         let screen2 = await core2.screenText(range: TerminalSelectionRange(startRow: 0, startCol: 0, endRow: 29, endCol: 99))
         XCTAssertTrue(screen2.contains("WS=\(resolvedWorkDir)"), screen2)
-        let closed = await controller.forget(terminating: true)
+        let run2Identity = try XCTUnwrap(controller.currentAttachmentIdentity)
+        let closed = await controller.forget(.terminating(expecting: run2Identity))
         XCTAssertEqual(closed, .forgotten)
 
         // 2. Reconcile indeterminate POST against a real netd session that already executed and exited with code 7.

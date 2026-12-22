@@ -255,9 +255,10 @@ public struct AirTTYLocalPTYReconciledExit: Sendable, Equatable {
     }
 }
 
-/// Actionable lifecycle outcome surfaced when `forget(terminating:)` / `close()` cannot remove a tab.
+/// Actionable lifecycle outcome surfaced when `forget(_:)` / `close(expecting:)` cannot remove a tab.
 public enum AirTTYLocalPTYLifecycleNotice: Sendable, Equatable {
     case closeDenied(reason: String)
     case terminationUnconfirmed(message: String)
     case removalFailed(hostExitConfirmed: Bool)
+    case targetChanged
 }

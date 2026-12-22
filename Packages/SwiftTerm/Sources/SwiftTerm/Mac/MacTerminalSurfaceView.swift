@@ -35,6 +35,7 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
     let handoffCoordinator: MacRenderThreadHandoffCoordinator
     var metalBackingView: MacTerminalDirectMetalBackingView?
     var layoutRevisionCounter: UInt64 = 0
+    private var presentedBindingIdentity: TerminalBindingIdentity = .unbound
 
     public private(set) var presentationState: TerminalPresentationState
     public private(set) var surfacePolicy: TerminalSurfacePolicyState
@@ -145,15 +146,15 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
             onLayerReplaced: { oldBox, newBox, _ in
                 if let freshBox = newBox {
                     if Thread.isMainThread {
-                        MainActor.assumeIsolated { weakBox.view?.installMetalBackingView(for: freshBox.layer) }
+                        MainActor.assumeIsolated { weakBox.view?.installMetalBackingView(for: freshBox) }
                     } else {
-                        DispatchQueue.main.async { weakBox.view?.installMetalBackingView(for: freshBox.layer) }
+                        DispatchQueue.main.async { weakBox.view?.installMetalBackingView(for: freshBox) }
                     }
                 } else if let oldBox {
                     if Thread.isMainThread {
-                        MainActor.assumeIsolated { weakBox.view?.handleDetachedMetalLayer(detachedLayer: oldBox.layer) }
+                        MainActor.assumeIsolated { weakBox.view?.handleDetachedMetalLayer(detachedBox: oldBox) }
                     } else {
-                        DispatchQueue.main.async { weakBox.view?.handleDetachedMetalLayer(detachedLayer: oldBox.layer) }
+                        DispatchQueue.main.async { weakBox.view?.handleDetachedMetalLayer(detachedBox: oldBox) }
                     }
                 }
             }
@@ -182,6 +183,13 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
                 DispatchQueue.main.async { weakBox.view?.syncPresentedSnapshotAccessibility() }
             }
         }
+        surface.onBindingIdentityChanged = { _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { weakBox.view?.syncBindingIdentity() }
+            } else {
+                DispatchQueue.main.async { weakBox.view?.syncBindingIdentity() }
+            }
+        }
 
         self.layerSwapDriver = swapDriver
         self.layerIsolator = isolator
@@ -203,7 +211,7 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
         self.layer?.backgroundColor = TerminalMetalLayerSwapDriver.cgColor(from: clearLinear)
         CATransaction.commit()
 
-        installMetalBackingView(for: initialMetalLayer)
+        installMetalBackingView(for: TerminalMetalLayerBox(initialMetalLayer, layerID: swapDriver.activeLayerID))
     }
 
     public convenience override init(frame frameRect: NSRect) {
@@ -228,7 +236,9 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
     // MARK: - Session Binding & Offscreen Capture
 
     public func bind(to source: TerminalRenderSource, clearColor: TerminalLinearColor? = nil) {
-        if renderSurface.activeGenerations.sessionID != source.sourceID {
+        let targetIdentity = source.currentBindingIdentity
+        if targetIdentity != presentedBindingIdentity {
+            presentedBindingIdentity = targetIdentity
             resetSessionPresentation()
         }
         let resolvedClear = clearColor ?? MetalColorSpace.linearColor(from: presentationState.appearance.defaultBackground)
@@ -241,13 +251,20 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
         CATransaction.commit()
 
         renderSurface.bind(to: source, clearColor: resolvedClear)
-        if renderSurface.activeGenerations.sessionID == 0 {
-            resetSessionPresentation()
-        }
+        syncBindingIdentity()
     }
 
     public func unbind() {
         renderSurface.unbind()
+        syncBindingIdentity()
+    }
+
+    /// Synchronizes session-scoped presentation exclusively against the authoritative binding source
+    /// identity (`sessionID` + `accessGeneration`), completely decoupled from layer callback timing.
+    func syncBindingIdentity() {
+        let current = renderSurface.currentBindingIdentity
+        guard current != presentedBindingIdentity else { return }
+        presentedBindingIdentity = current
         resetSessionPresentation()
     }
 
@@ -255,28 +272,7 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
     /// metadata, sub-row offset, search results/ticks, and VoiceOver snapshot cache) while
     /// preserving view-scoped layout, appearance, and focus ownership.
     func resetSessionPresentation() {
-        var presentationChanged = false
-        if presentationState.interaction.ime != nil
-            || presentationState.interaction.hoveredLink != nil
-            || presentationState.interaction.linkModifierActive
-            || presentationState.interaction.isInteractiveGestureActive
-            || presentationState.interaction.lastInputEventSequence != 0
-            || presentationState.interaction.lastInputActivityTime != nil {
-            presentationState.interaction.ime = nil
-            presentationState.interaction.hoveredLink = nil
-            presentationState.interaction.linkModifierActive = false
-            presentationState.interaction.isInteractiveGestureActive = false
-            presentationState.interaction.lastInputEventSequence = 0
-            presentationState.interaction.lastInputActivityTime = nil
-            presentationState.interaction.interactionRevision &+= 1
-            presentationChanged = true
-        }
-        if abs(presentationState.transform.subrowOffset) > 1e-6 {
-            presentationState.transform.subrowOffset = 0
-            presentationState.transform.transformRevision &+= 1
-            presentationChanged = true
-        }
-        if presentationChanged {
+        if presentationState.clearSessionScopedState() {
             renderSurface.updatePresentation(presentationState)
         }
         updateSearchSummary(

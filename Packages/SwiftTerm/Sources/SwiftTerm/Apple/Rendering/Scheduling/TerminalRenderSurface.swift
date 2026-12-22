@@ -16,7 +16,7 @@ public final class TerminalRenderSurface: @unchecked Sendable {
     public var onCrossSessionIsolation: (@Sendable (_ oldSessionID: UInt64, _ newSessionID: UInt64) -> Void)?
 
     private let accessBinding = TerminalSurfaceRenderAccess()
-    private let mailbox: TerminalSurfaceMailbox
+    let mailbox: TerminalSurfaceMailbox
     private var submitter: TerminalSurfaceSubmitter
     private let rowModel: any TerminalRowModeling
     private let scheduler: TerminalFrameScheduler

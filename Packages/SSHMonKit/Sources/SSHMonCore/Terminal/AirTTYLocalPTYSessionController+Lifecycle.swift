@@ -24,16 +24,24 @@ extension AirTTYLocalPTYSessionController {
     }
 
     @discardableResult
-    public func close() async -> TerminalCloseOutcome? {
-        guard let active = core else { return nil }
-        let outcome = await active.closeInternal()
+    public func close(expecting expected: TerminalAttachmentIdentity) async -> TerminalCloseOutcome {
+        guard let active = core else {
+            lastLifecycleNotice = .targetChanged
+            onStateChanged?()
+            return .targetChanged
+        }
+        let outcome = await active.close(expecting: expected)
+        if outcome == .targetChanged {
+            lastLifecycleNotice = .targetChanged
+        }
         onStateChanged?()
         return outcome
     }
 
     @discardableResult
-    public func forget(terminating: Bool) async -> TerminalForgetOutcome {
-        if !terminating {
+    public func forget(_ mode: TerminalForgetMode) async -> TerminalForgetOutcome {
+        switch mode {
+        case .historyOnly:
             cancelInFlightLaunch()
             guard let active = core else {
                 lastLifecycleNotice = nil
@@ -42,16 +50,54 @@ extension AirTTYLocalPTYSessionController {
             }
             let outcome: TerminalForgetOutcome
             if checkpointing != nil {
-                outcome = await active.forget(terminating: false)
+                outcome = await active.forget(.historyOnly)
             } else {
                 await active.detach()
                 outcome = .forgotten
             }
             applyLifecycleOutcome(outcome)
             return outcome
-        }
 
-        // §13.8.2: never discard a tab while creation/reconciliation is in flight or host fate is unconfirmed.
+        case .terminating(let expected):
+            if isCreating || isReconciling {
+                lastLifecycleNotice = .terminationUnconfirmed(
+                    message: "终端正在创建或核对中，无法确认后台进程状态，已保留标签；请在后台会话列表核对。"
+                )
+                onStateChanged?()
+                return .terminationUnconfirmed(error: nil)
+            }
+            if case .indeterminate = createFailure {
+                lastLifecycleNotice = .terminationUnconfirmed(
+                    message: "创建结果未知，后台可能仍有进程运行，已保留标签；请在后台会话列表核对。"
+                )
+                onStateChanged?()
+                return .terminationUnconfirmed(error: nil)
+            }
+            guard let active = core else {
+                applyLifecycleOutcome(.targetChanged)
+                return .targetChanged
+            }
+            let outcome: TerminalForgetOutcome
+            if checkpointing != nil {
+                outcome = await active.forget(.terminating(expecting: expected))
+            } else {
+                switch await active.close(expecting: expected) {
+                case .confirmedHostExit: outcome = .forgotten
+                case .denied(let reason): outcome = .denied(reason: reason)
+                case .attachmentEndedWithoutConfirmedExit(let error): outcome = .terminationUnconfirmed(error: error)
+                case .targetChanged: outcome = .targetChanged
+                }
+            }
+            applyLifecycleOutcome(outcome)
+            return outcome
+        }
+    }
+
+    /// Closes a local session tab that has NO live attachment (`currentAttachmentIdentity == nil`).
+    /// Enforces §13.8.2 unconfirmed-termination guards and returns `.targetChanged` if a live
+    /// attachment appeared concurrently so an unconfirmed process is never killed.
+    @discardableResult
+    public func closeUnattachedTab() async -> TerminalForgetOutcome {
         if isCreating || isReconciling {
             lastLifecycleNotice = .terminationUnconfirmed(
                 message: "终端正在创建或核对中，无法确认后台进程状态，已保留标签；请在后台会话列表核对。"
@@ -66,31 +112,37 @@ extension AirTTYLocalPTYSessionController {
             onStateChanged?()
             return .terminationUnconfirmed(error: nil)
         }
-        guard let active = core else {
-            if reconciledExit != nil || createdPTYSessionID == nil {
-                lastLifecycleNotice = nil
-                onStateChanged?()
-                return .forgotten
+        if let active = core {
+            if active.currentAttachmentIdentity != nil {
+                applyLifecycleOutcome(.targetChanged)
+                return .targetChanged
             }
-            lastLifecycleNotice = .terminationUnconfirmed(
-                message: "后台终端已创建但尚未确认退出，已保留标签；请在后台会话列表核对。"
-            )
+            if case .ended(let exitCode, let error) = active.state.link {
+                if exitCode != nil && error == nil {
+                    let outcome: TerminalForgetOutcome = checkpointing != nil
+                        ? await active.forget(.historyOnly)
+                        : .forgotten
+                    applyLifecycleOutcome(outcome)
+                    return outcome
+                }
+                let outcome: TerminalForgetOutcome = .terminationUnconfirmed(error: error)
+                applyLifecycleOutcome(outcome)
+                return outcome
+            }
+            let outcome: TerminalForgetOutcome = .terminationUnconfirmed(error: nil)
+            applyLifecycleOutcome(outcome)
+            return outcome
+        }
+        if reconciledExit != nil || createdPTYSessionID == nil {
+            lastLifecycleNotice = nil
             onStateChanged?()
-            return .terminationUnconfirmed(error: nil)
+            return .forgotten
         }
-
-        let outcome: TerminalForgetOutcome
-        if checkpointing != nil {
-            outcome = await active.forget(terminating: true)
-        } else {
-            switch await active.closeInternal() {
-            case .confirmedHostExit: outcome = .forgotten
-            case .denied(let reason): outcome = .denied(reason: reason)
-            case .attachmentEndedWithoutConfirmedExit(let error): outcome = .terminationUnconfirmed(error: error)
-            }
-        }
-        applyLifecycleOutcome(outcome)
-        return outcome
+        lastLifecycleNotice = .terminationUnconfirmed(
+            message: "后台终端已创建但尚未确认退出，已保留标签；请在后台会话列表核对。"
+        )
+        onStateChanged?()
+        return .terminationUnconfirmed(error: nil)
     }
 
     func applyLifecycleOutcome(_ outcome: TerminalForgetOutcome) {
@@ -107,6 +159,8 @@ extension AirTTYLocalPTYSessionController {
             lastLifecycleNotice = .terminationUnconfirmed(message: msg)
         case .removalFailed(let hostExitConfirmed):
             lastLifecycleNotice = .removalFailed(hostExitConfirmed: hostExitConfirmed)
+        case .targetChanged:
+            lastLifecycleNotice = .targetChanged
         }
         onStateChanged?()
     }

@@ -12,6 +12,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
     public private(set) var core: TerminalSessionCore?
     public private(set) var isCreating = false
     public private(set) var isReconciling = false
+    public private(set) var isCreationAbandoned = false
     public private(set) var createFailure: AirTTYLocalPTYLaunchError?
     public private(set) var createdPTYSessionID: String?
     public private(set) var reconciledExit: AirTTYLocalPTYReconciledExit?
@@ -66,6 +67,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
     // MARK: - Single-Source Read-Only Projections
 
     public var state: TerminalSessionState? { core?.state }
+    public var currentAttachmentIdentity: TerminalAttachmentIdentity? { core?.currentAttachmentIdentity }
     public var hostedPTYSessionID: String? { core?.hostedPTYSessionID ?? createdPTYSessionID ?? reconciledExit?.ptySessionID }
     public var isRequestingControl: Bool { core?.isRequestingControl == true }
     public var isHistoryOnly: Bool { core?.state.isHistoryOnly == true }
@@ -109,6 +111,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
     // MARK: - Launch, Restore, Retry & Reconcile
 
     public func start(request: AirTTYLocalPTYLaunchRequest) {
+        guard createFailure?.isIndeterminate != true else { return }
         guard let (generation, launcher) = prepareLaunch(request: request) else { return }
         launchTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -118,8 +121,9 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
 
     /// Restarts an ended hosted PTY preserving the exact `request.sessionID` (pane/hook single owner).
     /// Clears any already-exited tombstone for `request.sessionID` in `netd`'s 5-minute TTL table first
-    /// without ever terminating a still-running session.
+    /// without ever terminating a still-running session. Refuses to create while creation is `.indeterminate`.
     public func restart(request: AirTTYLocalPTYLaunchRequest) {
+        guard createFailure?.isIndeterminate != true else { return }
         guard let (generation, launcher) = prepareLaunch(request: request) else { return }
         launchTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -159,6 +163,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
     ) -> (UInt64, any AirTTYLocalPTYLaunching)? {
         cancelInFlightLaunch()
         let generation = launchGeneration
+        isCreationAbandoned = false
         createFailure = nil
         createdPTYSessionID = nil
         reconciledExit = nil
@@ -227,10 +232,12 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         resumeOffset: UInt64 = 0,
         labels: [String: String] = [:],
         term: String = "xterm-256color",
+        size: TerminalSize? = nil,
         checkpointRead: AirTTYCheckpointRead? = nil,
         restorationMode: TerminalRestorationMode = .automatic
     ) {
         cancelInFlightLaunch()
+        isCreationAbandoned = false
         createFailure = nil
         reconciledExit = nil
         lastControlClaimError = nil
@@ -239,7 +246,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         hasAttemptedInitialControlClaim = true
         attachToHostedPTY(
             ptySessionID: ptySessionID, resumeOffset: resumeOffset,
-            term: term, labels: labels, size: initialSize,
+            term: term, labels: labels, size: size ?? initialSize,
             claimControlOnce: false, checkpointRead: checkpointRead, restorationMode: restorationMode
         )
     }
@@ -251,6 +258,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         size: TerminalSize? = nil
     ) {
         cancelInFlightLaunch()
+        isCreationAbandoned = false
         createFailure = nil
         createdPTYSessionID = nil
         reconciledExit = nil
@@ -317,7 +325,9 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
                 )
                 return true
             }
-            createFailure = .daemonUnavailable(message: "后台会话列表中未找到该会话，可重新发起新会话。")
+            // 05C-B leftover #1: absence from list does NOT clear `.indeterminate`.
+            // Only a confirmed host outcome or explicit `abandonIndeterminateCreation()` exits `.indeterminate`.
+            createFailure = .indeterminate(message: "后台会话列表中暂未找到该会话，请继续检查后台会话或显式放弃创建。")
             onStateChanged?()
             return false
         } catch {
@@ -327,6 +337,17 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
             onStateChanged?()
             return false
         }
+    }
+
+    /// Explicitly abandons an `.indeterminate` creation so the user can close the tab or start fresh.
+    public func abandonIndeterminateCreation() {
+        guard case .indeterminate = createFailure else { return }
+        cancelInFlightLaunch()
+        createFailure = nil
+        createdPTYSessionID = nil
+        lastLifecycleNotice = nil
+        isCreationAbandoned = true
+        onStateChanged?()
     }
 
     public func waitForLaunchSettlement() async { await launchTask?.value }

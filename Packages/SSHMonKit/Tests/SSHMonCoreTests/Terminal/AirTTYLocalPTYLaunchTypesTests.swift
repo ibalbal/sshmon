@@ -509,7 +509,7 @@ final class AirTTYLocalPTYLaunchTypesTests: XCTestCase {
             XCTAssertEqual(service.openedPTYRequests.count, 0)
 
             // Closing a tab whose session is already confirmed exited settles cleanly.
-            let closeOutcome = await controller.forget(terminating: true)
+            let closeOutcome = await controller.closeUnattachedTab()
             XCTAssertEqual(closeOutcome, .forgotten)
         }
     }
@@ -545,7 +545,7 @@ final class AirTTYLocalPTYLaunchTypesTests: XCTestCase {
             await gate.waitUntilEntered()
             XCTAssertTrue(controller.isCreating)
 
-            let outcome = await controller.forget(terminating: true)
+            let outcome = await controller.closeUnattachedTab()
             XCTAssertEqual(outcome, .terminationUnconfirmed(error: nil))
             guard case .terminationUnconfirmed(let message) = controller.lastLifecycleNotice else {
                 return XCTFail("Expected .terminationUnconfirmed notice, got \(String(describing: controller.lastLifecycleNotice))")
@@ -582,7 +582,7 @@ final class AirTTYLocalPTYLaunchTypesTests: XCTestCase {
             ))
             await controller.waitForLaunchSettlement()
 
-            let outcome = await controller.forget(terminating: true)
+            let outcome = await controller.closeUnattachedTab()
             XCTAssertEqual(outcome, .terminationUnconfirmed(error: nil))
             guard case .terminationUnconfirmed(let message) = controller.lastLifecycleNotice else {
                 return XCTFail("Expected .terminationUnconfirmed notice, got \(String(describing: controller.lastLifecycleNotice))")
@@ -590,13 +590,29 @@ final class AirTTYLocalPTYLaunchTypesTests: XCTestCase {
             XCTAssertTrue(message.contains("后台会话列表"), message)
 
             // Clicking "检查后台会话" after an unconfirmed close must clear the stale lifecycle notice
-            // even when the session is absent from ptySessions.list().
+            // AND keep `.indeterminate` when absent from ptySessions.list() (05C-B leftover #1),
+            // blocking `restart(request:)` from creating a duplicate process.
             let found = await controller.reconcileIndeterminateCreation()
             XCTAssertFalse(found)
             XCTAssertNil(controller.lastLifecycleNotice, "Reconciling after unconfirmed close must clear stale lifecycle notice")
-            guard case .daemonUnavailable = controller.createFailure else {
-                return XCTFail("Expected .daemonUnavailable when absent from list, got \(String(describing: controller.createFailure))")
+            guard case .indeterminate = controller.createFailure else {
+                return XCTFail("Expected .indeterminate to remain when absent from list, got \(String(describing: controller.createFailure))")
             }
+            controller.restart(request: AirTTYLocalPTYLaunchRequest(
+                sessionID: sessionID,
+                cwd: "/tmp",
+                command: "/bin/zsh",
+                args: ["-l", "-i", "-c", "claude"]
+            ))
+            await controller.waitForLaunchSettlement()
+            XCTAssertEqual(launcher.requests.count, 1, "Restart MUST be blocked while creation remains .indeterminate")
+
+            // Only explicit abandon exits `.indeterminate` and unlocks closing or starting fresh.
+            controller.abandonIndeterminateCreation()
+            XCTAssertNil(controller.createFailure)
+            XCTAssertTrue(controller.isCreationAbandoned)
+            let abandonedClose = await controller.closeUnattachedTab()
+            XCTAssertEqual(abandonedClose, .forgotten)
         }
     }
 
@@ -670,7 +686,7 @@ final class AirTTYLocalPTYLaunchTypesTests: XCTestCase {
                 if case .ended(nil, let err) = controller.state?.link { return err != nil }
                 return false
             }
-            let outcome = await controller.forget(terminating: true)
+            let outcome = await controller.closeUnattachedTab()
             XCTAssertEqual(outcome, .terminationUnconfirmed(error: dropError))
         }
 
@@ -703,7 +719,8 @@ final class AirTTYLocalPTYLaunchTypesTests: XCTestCase {
             try await waitForCondition("observer plain shell attaches") {
                 controller.isAttached && controller.state?.controlRole == .observer
             }
-            let deniedOutcome = await controller.forget(terminating: true)
+            let identity = try XCTUnwrap(controller.currentAttachmentIdentity)
+            let deniedOutcome = await controller.forget(.terminating(expecting: identity))
             guard case .denied = deniedOutcome else {
                 return XCTFail("Expected .denied when observer closes, got \(deniedOutcome)")
             }
@@ -727,7 +744,8 @@ final class AirTTYLocalPTYLaunchTypesTests: XCTestCase {
             try await waitForCondition("plain shell attaches for unconfirmed close") { controller.isAttached }
             let handle = try XCTUnwrap(service.ptyHandles[service.openedPTYRequests[0].sessionID])
             handle.scriptExitCode(nil)
-            let eofOutcome = await controller.forget(terminating: true)
+            let identity = try XCTUnwrap(controller.currentAttachmentIdentity)
+            let eofOutcome = await controller.forget(.terminating(expecting: identity))
             XCTAssertEqual(eofOutcome, .terminationUnconfirmed(error: nil))
         }
 
@@ -748,8 +766,38 @@ final class AirTTYLocalPTYLaunchTypesTests: XCTestCase {
             try await waitForCondition("plain shell attaches for confirmed non-zero exit") { controller.isAttached }
             let handle = try XCTUnwrap(service.ptyHandles[service.openedPTYRequests[0].sessionID])
             handle.scriptExitCode(130)
-            let okOutcome = await controller.forget(terminating: true)
+            let identity = try XCTUnwrap(controller.currentAttachmentIdentity)
+            let okOutcome = await controller.forget(.terminating(expecting: identity))
             XCTAssertEqual(okOutcome, .forgotten)
+        }
+
+        // 3. Stale attachment identity after shell replacement returns .targetChanged and leaves replacement alive.
+        do {
+            let service = FakeConnectionService(defaultRoute: Self.localRoute)
+            let controller = AirTTYLocalPTYSessionController(
+                id: UUID(),
+                displayName: "zsh",
+                appearanceStore: appearance,
+                checkpoints: store,
+                checkpointing: nil,
+                hostingResolver: AirTTYLocalPTYHostingResolver(isDirectDaemon: true),
+                connectionService: service,
+                launcher: ScriptedLocalPTYLauncher(results: []),
+                initialSize: TerminalSize(cols: 80, rows: 24)
+            )
+            controller.start(request: AirTTYLocalPTYLaunchRequest(sessionID: controller.id))
+            try await waitForCondition("plain shell attaches for targetChanged check") { controller.isAttached }
+            let staleIdentity = try XCTUnwrap(controller.currentAttachmentIdentity)
+            let handle = try XCTUnwrap(service.ptyHandles[service.openedPTYRequests[0].sessionID])
+            handle.emitEvent(.shellReplaced(generation: staleIdentity.generation + 1))
+            try await waitForCondition("shell generation advances") {
+                controller.currentAttachmentIdentity?.generation == staleIdentity.generation + 1
+            }
+            let staleOutcome = await controller.forget(.terminating(expecting: staleIdentity))
+            XCTAssertEqual(staleOutcome, .targetChanged)
+            XCTAssertEqual(controller.lastLifecycleNotice, .targetChanged)
+            XCTAssertTrue(controller.isAttached, "Replacement shell must remain alive after .targetChanged")
+            await controller.detach()
         }
     }
 

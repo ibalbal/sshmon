@@ -312,7 +312,7 @@ final class MacTerminalSurfaceRework2Tests: XCTestCase {
         let driver = view.layerSwapDriver
         DispatchQueue.global(qos: .userInitiated).async {
             guardB.authorizeRenderAccess()
-            staleLayerBox.withLock { $0 = driver.currentMetalLayer.map(TerminalMetalLayerBox.init) }
+            staleLayerBox.withLock { $0 = driver.currentMetalLayer.map { TerminalMetalLayerBox($0) } }
             reauthQueued.signal()
         }
         XCTAssertEqual(reauthQueued.wait(timeout: .now() + 5), .success)

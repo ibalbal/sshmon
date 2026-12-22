@@ -22,6 +22,8 @@ final class TerminalSurfaceMailbox: Sendable {
         var pendingDroppedPresentationWasEffective: Bool = false
         var pendingDroppedPresentationBackoffDeadline: ContinuousClock.Instant?
         var boundTicket: TerminalRenderAccessTicket?
+        var activeBindingIdentity: TerminalBindingIdentity = .unbound
+        var onBindingIdentityChanged: (@Sendable (TerminalBindingIdentity) -> Void)?
         var publishedSnapshot: TerminalPresentedSnapshot?
         var onPresentedSnapshot: (@Sendable (TerminalPresentedSnapshot) -> Void)?
         var publishedSceneRevision: UInt64 = 0
@@ -50,7 +52,7 @@ final class TerminalSurfaceMailbox: Sendable {
         let hasUnpresentedTarget: Bool
     }
 
-    private let storage: OSAllocatedUnfairLock<State>
+    let storage: OSAllocatedUnfairLock<State>
     let sessionGate: TerminalSurfaceSessionGate
     private let clock: any TerminalRenderClock
 
@@ -80,6 +82,8 @@ final class TerminalSurfaceMailbox: Sendable {
     }
 
     var latestPresentedSnapshot: TerminalPresentedSnapshot? { storage.withLock { $0.boundTicket?.isVisible == false ? nil : $0.publishedSnapshot } }
+    var currentBindingIdentity: TerminalBindingIdentity { storage.withLock { $0.activeBindingIdentity } }
+    var onBindingIdentityChanged: (@Sendable (TerminalBindingIdentity) -> Void)? { get { storage.withLock { $0.onBindingIdentityChanged } } set { storage.withLock { $0.onBindingIdentityChanged = newValue } } }
     var onPresentedSnapshot: (@Sendable (TerminalPresentedSnapshot) -> Void)? { get { storage.withLock { $0.onPresentedSnapshot } } set { storage.withLock { $0.onPresentedSnapshot = newValue } } }
     var latestPresentation: TerminalPresentationState { storage.withLock { $0.presentation } }
     var latestPolicy: TerminalSurfacePolicyState { storage.withLock { $0.policy } }
@@ -98,88 +102,6 @@ final class TerminalSurfaceMailbox: Sendable {
 
     func submissionRecord(forSubmissionID id: UInt64) -> TerminalSubmissionCorrelationRecord? {
         storage.withLock { $0.submissionRecords[id] }
-    }
-
-    func beginBind(
-        source: any TerminalFrameProviding, clearColor: TerminalLinearColor?, ticket: TerminalRenderAccessTicket? = nil
-    ) -> (oldBinding: TerminalRenderBinding?, isCrossSession: Bool, previousSessionID: UInt64, tuple: TerminalSurfaceGenerationTuple, resolvedClearColor: TerminalLinearColor, accepted: Bool) {
-        storage.withLock { box in
-            let fallbackClear = clearColor ?? MetalColorSpace.linearColor(from: box.presentation.appearance.defaultBackground)
-            guard !box.isClosed else { return (nil, false, 0, sessionGate.current, fallbackClear, false) }
-            let newSessionID = source.sourceID
-            let previousID = box.activeSourceID
-            let crossSession = (previousID != newSessionID)
-            if crossSession { box.pendingCrossSessionTransition = true }
-            let old = box.activeBinding
-            box.boundTicket = ticket
-            box.activeBinding = nil; box.activeSourceID = newSessionID
-
-            let tuple = sessionGate.update { t in
-                t.sessionID = newSessionID; t.bindingGeneration &+= 1
-                if crossSession { t.surfaceGeneration &+= 1 }
-            }
-            Self.resetDroppedPresentationState(&box)
-            if crossSession {
-                box.publishedSnapshot = nil; box.publishedSceneRevision = 0
-                box.lastPresentedSubmissionID = 0; box.pendingAsyncFailureSubmissionID = 0
-                box.inFlightSnapshots.removeAll(keepingCapacity: true)
-            }
-            box.pendingRebind = TerminalPendingSourceRebind(
-                source: source, clearColorOverride: clearColor, isCrossSession: crossSession,
-                hadCrossSessionTransition: box.pendingCrossSessionTransition,
-                previousSessionID: previousID, newSessionID: newSessionID,
-                newBindingGeneration: tuple.bindingGeneration, newSurfaceGeneration: tuple.surfaceGeneration
-            )
-            return (old, crossSession, previousID, tuple, fallbackClear, true)
-        }
-    }
-
-    func finishBind(newBinding: TerminalRenderBinding, expectedGeneration: UInt64) -> Bool {
-        storage.withLock { box in
-            guard !box.isClosed, sessionGate.current.bindingGeneration == expectedGeneration else { return true }
-            box.activeBinding = newBinding
-            return false
-        }
-    }
-
-    func unbind(diagnostics: TerminalRenderDiagnostics) -> (oldBinding: TerminalRenderBinding?, previousSessionID: UInt64, tuple: TerminalSurfaceGenerationTuple) {
-        let result = storage.withLock { box -> (TerminalRenderBinding?, UInt64, TerminalSurfaceGenerationTuple, [SendableSignpostState], [SendableSignpostState]) in
-            let old = box.activeBinding; let prev = box.activeSourceID
-            box.pendingAsyncFailureSubmissionID = 0
-            box.boundTicket = nil
-            box.activeBinding = nil; box.activeSourceID = 0
-            box.publishedSnapshot = nil; box.publishedSceneRevision = 0; box.lastPresentedSubmissionID = 0
-            Self.resetDroppedPresentationState(&box)
-            box.inFlightSnapshots.removeAll(keepingCapacity: true)
-            let (gpuSp, presSp) = Self.drainAllSignposts(&box)
-            let tuple = sessionGate.update { t in t.sessionID = 0; t.bindingGeneration &+= 1; t.surfaceGeneration &+= 1 }
-            box.pendingCrossSessionTransition = true
-            box.pendingRebind = TerminalPendingSourceRebind(
-                source: nil, clearColorOverride: nil, isCrossSession: true,
-                hadCrossSessionTransition: true,
-                previousSessionID: prev, newSessionID: 0,
-                newBindingGeneration: tuple.bindingGeneration, newSurfaceGeneration: tuple.surfaceGeneration
-            )
-            return (old, prev, tuple, gpuSp, presSp)
-        }
-        Self.endSignposts(gpu: result.3, presented: result.4, diagnostics: diagnostics)
-        return (result.0, result.1, result.2)
-    }
-
-    func close(diagnostics: TerminalRenderDiagnostics) -> TerminalRenderBinding? {
-        let result = storage.withLock { box -> (TerminalRenderBinding?, [SendableSignpostState], [SendableSignpostState]) in
-            guard !box.isClosed else { return (nil, [], []) }
-            box.isClosed = true
-            let old = box.activeBinding
-            box.activeBinding = nil; box.publishedSnapshot = nil; box.lastPresentedSubmissionID = 0; box.onPresentedSnapshot = nil
-            Self.resetDroppedPresentationState(&box)
-            box.inFlightSnapshots.removeAll(); box.inFlightSubmitTimes.removeAll()
-            let (gpuSp, presSp) = Self.drainAllSignposts(&box)
-            _ = sessionGate.update { t in t.sessionID = 0; t.surfaceGeneration &+= 1; t.bindingGeneration &+= 1 }
-            return (old, gpuSp, presSp)
-        }
-        Self.endSignposts(gpu: result.1, presented: result.2, diagnostics: diagnostics)
-        return result.0
     }
 
     func updatePresentation(_ presentation: TerminalPresentationState) -> (changed: Bool, isRenderable: Bool) {
@@ -484,16 +406,16 @@ final class TerminalSurfaceMailbox: Sendable {
         return out.retry
     }
 
-    private static func resetDroppedPresentationState(_ box: inout State) {
+    static func resetDroppedPresentationState(_ box: inout State) {
         box.droppedTracker.reset(); box.pendingDroppedPresentationRetry = false
         box.pendingDroppedPresentationWasEffective = false; box.pendingDroppedPresentationBackoffDeadline = nil
     }
-    private static func drainAllSignposts(_ box: inout State) -> ([SendableSignpostState], [SendableSignpostState]) {
+    static func drainAllSignposts(_ box: inout State) -> ([SendableSignpostState], [SendableSignpostState]) {
         let gpu = Array(box.inFlightGPUSignposts.values); let pres = Array(box.inFlightPresentSignposts.values)
         box.inFlightGPUSignposts.removeAll(keepingCapacity: true); box.inFlightPresentSignposts.removeAll(keepingCapacity: true)
         return (gpu, pres)
     }
-    private static func endSignposts(gpu: [SendableSignpostState], presented: [SendableSignpostState], diagnostics: TerminalRenderDiagnostics) {
+    static func endSignposts(gpu: [SendableSignpostState], presented: [SendableSignpostState], diagnostics: TerminalRenderDiagnostics) {
         for sp in gpu { diagnostics.signposter.endInterval(.gpuComplete, sp.state) }
         for sp in presented { diagnostics.signposter.endInterval(.presented, sp.state) }
     }

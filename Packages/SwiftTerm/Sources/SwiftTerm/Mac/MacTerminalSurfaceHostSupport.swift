@@ -10,9 +10,11 @@ import os
 /// while preserving `useDirectBackingLayer == true` direct Metal scanout and instant layer swaps.
 final class MacTerminalDirectMetalBackingView: NSView {
     let metalLayer: CAMetalLayer
+    let layerID: UInt64
 
-    init(frame frameRect: NSRect, metalLayer: CAMetalLayer) {
+    init(frame frameRect: NSRect, metalLayer: CAMetalLayer, layerID: UInt64) {
         self.metalLayer = metalLayer
+        self.layerID = layerID
         super.init(frame: frameRect)
         self.wantsLayer = true
         self.layerContentsRedrawPolicy = .duringViewResize

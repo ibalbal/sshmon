@@ -160,7 +160,7 @@ extension MacTerminalSurfaceView {
         configuration: TerminalMetalLayerConfiguration,
         clearColor: TerminalLinearColor
     ) -> CAMetalLayer {
-        let layer = CAMetalLayer()
+        let layer = TerminalTokenizedMetalLayer(token: 1)
         layer.device = MTLCreateSystemDefaultDevice()
         layer.pixelFormat = MetalPipelineSet.preferredColorPixelFormat
         layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
@@ -175,12 +175,15 @@ extension MacTerminalSurfaceView {
         return layer
     }
 
-    func installMetalBackingView(for freshLayer: CAMetalLayer) {
-        guard currentMetalLayer === freshLayer,
+    func installMetalBackingView(for freshBox: TerminalMetalLayerBox) {
+        let freshLayer = freshBox.layer
+        let freshID = freshBox.layerID != 0 ? freshBox.layerID : layerSwapDriver.layerID(for: freshLayer)
+        guard freshID != 0,
+              freshID == layerSwapDriver.activeLayerID,
               layerSwapDriver.isMetalLayerEligible(freshLayer) else {
             return
         }
-        guard metalBackingView?.metalLayer !== freshLayer else { return }
+        guard metalBackingView?.layerID != freshID else { return }
 
         let scale = currentBackingScale()
         CATransaction.begin()
@@ -193,7 +196,7 @@ extension MacTerminalSurfaceView {
         freshLayer.drawableSize = CGSize(width: wPx, height: hPx)
 
         let previousView = metalBackingView
-        let freshView = MacTerminalDirectMetalBackingView(frame: bounds, metalLayer: freshLayer)
+        let freshView = MacTerminalDirectMetalBackingView(frame: bounds, metalLayer: freshLayer, layerID: freshID)
         if let firstOverlay = subviews.first(where: { $0 !== previousView }) {
             addSubview(freshView, positioned: .below, relativeTo: firstOverlay)
         } else {
@@ -204,12 +207,11 @@ extension MacTerminalSurfaceView {
         CATransaction.commit()
     }
 
-    func handleDetachedMetalLayer(detachedLayer: CAMetalLayer) {
-        guard currentMetalLayer == nil, layerSwapDriver.activeLayerID == 0 else { return }
+    func handleDetachedMetalLayer(detachedBox: TerminalMetalLayerBox) {
+        guard layerSwapDriver.activeLayerID == 0 else { return }
         guard let installed = metalBackingView else { return }
-        let installedID = layerSwapDriver.layerID(for: installed.metalLayer)
-        let detachedID = layerSwapDriver.layerID(for: detachedLayer)
-        guard detachedID != 0, installedID <= detachedID else { return }
+        let detachedID = detachedBox.layerID != 0 ? detachedBox.layerID : layerSwapDriver.layerID(for: detachedBox.layer)
+        guard detachedID != 0, installed.layerID <= detachedID else { return }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -217,7 +219,6 @@ extension MacTerminalSurfaceView {
         metalBackingView = nil
         self.layer?.backgroundColor = TerminalMetalLayerSwapDriver.cgColor(from: .black)
         CATransaction.commit()
-        resetSessionPresentation()
     }
 
     func syncCurrentMetalLayerGeometry(boundsSize: CGSize, backingScale: Double) {
