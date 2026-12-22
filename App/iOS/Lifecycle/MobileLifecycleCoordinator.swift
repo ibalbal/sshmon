@@ -206,6 +206,13 @@ public final class MobileLifecycleCoordinator {
     public func handleSceneActiveChanged(_ active: Bool) {
         guard isSceneActive != active else { return }
         isSceneActive = active
+        if !active, let sessions = terminalStore?.sessions, !sessions.isEmpty {
+            Task { @MainActor in
+                for session in sessions where !session.state.isHistoryOnly {
+                    await session.saveCheckpoint()
+                }
+            }
+        }
         schedulePowerPolicyEvaluation(immediate: !active)
         syncLiveActivity()
     }
@@ -247,8 +254,8 @@ public final class MobileLifecycleCoordinator {
         isSceneActive && (terminalStore?.isSessionVisibleInWorkspace(sessionID) == true)
     }
 
-    public func notifySessionEventIfNeeded(
-        session: MobileTerminalSessionController,
+    func notifySessionEventIfNeeded<Session: MobileTerminalSessionDriving>(
+        session: Session,
         title: String,
         body: String,
         isApprovalRequired: Bool

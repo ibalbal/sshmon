@@ -3,12 +3,11 @@ import SwiftUI
 import UIKit
 
 /// iPad `.diffAndTerminal` companion: live native `MobileDiffReviewView` bound to the active session's
-/// Autopilot patch (sample patch in demo mode) with `[发送给当前终端]` injection into the sibling terminal pane.
-/// Isolated `CockpitInboxStore` observer so inbox updates never re-evaluate `TerminalSessionPage`.
-struct TerminalSplitDiffCompanionPane: View {
+/// Autopilot patch with target-locked `TerminalSessionCore.deliver(.paste(...), to: target)` (§13.6.2).
+struct TerminalSplitDiffCompanionPane<Session: MobileTerminalSessionDriving>: View {
     @Environment(CockpitInboxStore.self) private var cockpitStore: CockpitInboxStore?
     @Environment(MobileAppModel.self) private var model: MobileAppModel?
-    let session: MobileTerminalSessionController
+    let session: Session
 
     @State private var reviewStore: MobileDiffReviewStore?
     @State private var clipboardPatch: String?
@@ -17,31 +16,43 @@ struct TerminalSplitDiffCompanionPane: View {
     @State private var sendSuccessHaptic = 0
     @State private var sendErrorHaptic = 0
 
+    private var sessionPTYID: String {
+        session.ptySessionID ?? ""
+    }
+
     private var bindingIdentity: MobileDiffTerminalBridge.BindingIdentity {
-        let fallback = "session:\(session.id.uuidString):\(session.ptySessionID)"
+        let fallback = "session:\(session.id.uuidString):\(sessionPTYID)"
         let workspace = clipboardOwner == session.id && clipboardPatch != nil ? fallback
             : MobileDiffTerminalBridge.workspaceID(for: matchingSummary, fallback: fallback)
-        return MobileDiffTerminalBridge.BindingIdentity(sessionID: session.id, ptySessionID: session.ptySessionID,
-                               workspaceID: "\(fallback):\(workspace)", patch: currentPatch)
+        return MobileDiffTerminalBridge.BindingIdentity(
+            sessionID: session.id,
+            ptySessionID: sessionPTYID,
+            workspaceID: "\(fallback):\(workspace)",
+            patch: currentPatch
+        )
     }
 
     private var matchingSummary: CockpitAutopilotSummary? {
         guard let summaries = cockpitStore?.autopilotSummaries else { return nil }
         return summaries.first {
-            MobileDiffTerminalBridge.matches($0, sessionID: session.id, ptySessionID: session.ptySessionID)
+            MobileDiffTerminalBridge.matches($0, sessionID: session.id, ptySessionID: sessionPTYID)
         }
     }
 
     private var isDemoMode: Bool { model?.fleetStore.isDemoMode ?? false }
 
     private var currentPatch: String? {
-        (clipboardOwner == session.id ? clipboardPatch : nil) ?? MobileDiffTerminalBridge.patch(for: matchingSummary, isDemoMode: isDemoMode)
+        (clipboardOwner == session.id ? clipboardPatch : nil)
+            ?? MobileDiffTerminalBridge.patch(for: matchingSummary, isDemoMode: isDemoMode)
     }
 
     private var canSend: Bool {
         reviewStore?.workspaceID == bindingIdentity.workspaceID
-            && (reviewStore?.openCount ?? 0) > 0 && session.phase == .connected
-            && !session.isPTYInputLocked && reviewStore?.isDelivering == false
+            && (reviewStore?.openCount ?? 0) > 0
+            && session.isConnectedAndControlConfirmed
+            && session.writeTarget != nil
+            && !session.isPTYInputLocked
+            && reviewStore?.isDelivering == false
     }
 
     var body: some View {
@@ -63,8 +74,9 @@ struct TerminalSplitDiffCompanionPane: View {
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "doc.text.magnifyingglass")
-                .font(.system(size: 13, weight: .semibold))
+                .font(MobileType.footnoteStrong)
                 .foregroundStyle(MobilePalette.accentText)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Diff 审查")
                     .font(MobileType.headline)
@@ -78,7 +90,7 @@ struct TerminalSplitDiffCompanionPane: View {
                 }
             }
             Spacer(minLength: 4)
-            AgentQuotaPill(snapshot: cockpitStore?.quotaSnapshot(for: session) ?? matchingSummary?.quota)
+            AgentQuotaPill(snapshot: matchingSummary?.quota)
             if let reviewStore, reviewStore.workspaceID == bindingIdentity.workspaceID {
                 Button {
                     Task {
@@ -166,36 +178,61 @@ struct TerminalSplitDiffCompanionPane: View {
             }
             return
         }
+        // Strictly target-locked Core delivery (P2-00 §13.6.2, preserving B1 f4a0c00 real-result semantics).
         store.deliverToAgent = { [weak session] text in
-            await MobileDiffTerminalBridge.deliver(text, to: session)
+            guard let session,
+                  !text.isEmpty,
+                  !session.isPTYInputLocked,
+                  let target = session.writeTarget else {
+                return false
+            }
+            let result = await session.deliver(
+                .paste(text, requireBracketedForMultiline: true),
+                to: target
+            )
+            if case .written = result { return true }
+            return false
         }
         reviewStore = store
     }
 }
 
 /// Embeds the shared SFTP browser beside a connected iPad terminal.
-struct TerminalSplitSFTPCompanionPane: View {
-    let session: MobileTerminalSessionController
+struct TerminalSplitSFTPCompanionPane<Session: MobileTerminalSessionDriving>: View {
+    let session: Session
+    var initialPath: String? = nil
 
     var body: some View {
         Group {
-            if session.phase == .connected {
+            if session.isConnectedAndControlConfirmed && !session.state.isHistoryOnly {
                 MobileSFTPBrowserSheet(
                     title: session.title,
                     target: session.target,
                     credentialSource: session.credentialSource,
-                    initialPath: session.requestedSFTPInitialPath,
+                    initialPath: initialPath,
                     isEmbedded: true
                 )
                 .id(session.id)
             } else {
                 VStack(spacing: 12) {
-                    ProgressView()
-                    Text("等待终端连接后自动挂载 SFTP · \(session.title)")
-                        .font(MobileType.footnoteMedium)
-                        .foregroundStyle(MobilePalette.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 16)
+                    if session.state.isHistoryOnly {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.title2)
+                            .foregroundStyle(MobilePalette.secondary)
+                            .accessibilityHidden(true)
+                        Text("历史只读画面未连接远端 · 重新连接后可使用 SFTP")
+                            .font(MobileType.footnoteMedium)
+                            .foregroundStyle(MobilePalette.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                    } else {
+                        ProgressView()
+                        Text("等待终端连接后自动挂载 SFTP · \(session.title)")
+                            .font(MobileType.footnoteMedium)
+                            .foregroundStyle(MobilePalette.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

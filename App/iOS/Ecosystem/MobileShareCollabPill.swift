@@ -30,7 +30,7 @@ struct MobileShareCollabPill: View {
                 "checkmark.shield.fill",
                 "协作审批",
                 MobilePalette.cyan,
-                String(localized: "协作审批模式，禁止终端输入，Tier C 高危不可开放")
+                String(localized: "协作审批模式，禁止终端输入，高危操作仅限所有者")
             )
         }
     }
@@ -64,12 +64,12 @@ struct MobileShareCollabPill: View {
     }
 }
 
-/// Inline lock strip shown above a shared terminal session so users clearly see N8 fail-closed input locking.
-struct MobileShareReadOnlyLockBanner: View {
+/// Inline lock strip shown above a shared terminal session, programming against `MobileTerminalSessionDriving`.
+struct MobileShareReadOnlyLockBanner<Session: MobileTerminalSessionDriving>: View {
     @Environment(MobileAppModel.self) private var model
     @Environment(MobileEcosystemStore.self) private var ecosystemStore
 
-    let session: MobileTerminalSessionController
+    let session: Session
 
     var body: some View {
         if let shareId = session.shareCollabID, !shareId.isEmpty {
@@ -85,8 +85,8 @@ struct MobileShareReadOnlyLockBanner: View {
                     isRevoked
                         ? "共享已撤销 · 已断开输入与审批权限"
                         : (mode == .readonlySpectate
-                            ? "已锁定终端输入与审批（N8）"
-                            : "已锁定终端输入 · Tier C 仅限所有者")
+                            ? "已锁定终端输入与审批"
+                            : "已锁定终端输入 · 高危操作仅限所有者")
                 )
                 .font(MobileType.caption)
                 .foregroundStyle(MobilePalette.secondary)
