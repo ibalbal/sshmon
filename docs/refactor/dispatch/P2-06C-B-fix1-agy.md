@@ -29,3 +29,14 @@ Codex 审出 3 个 P0、2 个 P1。Claude 逐条读代码核实，全部成立�
 - 测试覆盖确认、取消两种情况。
 
 跑本块的模拟器测试、SSHMonKit 全量（因为改了 Lifecycle）和 `scripts/check-unwired-hooks.sh`。在报告末尾追加「返工 1」，然后停止。
+
+### Claude 裁定（回复 2 项质询，2026-12-22）
+两项都批准。契约由 Claude 改，本块代为执行：
+1. **P0-3**：本块获准编辑 `App/iOS/Terminal/TerminalMultilinePasteBar.swift`。这个文件不在任何 Wave 1 块的白名单里。`PendingMultilinePasteItem` 在**弹出提示时**记录 `writeTarget`，规则见 `AGY-CODE-RULES.md` 末尾的「确认绑定目标」。
+2. **契约扩展**：本块获准修改 `App/iOS/Terminal/MobileTerminalSessionContracts.swift` 中的 `MobileTerminalPresentationEvent`，新增两个事件：
+   - `.clipboardCopyRequest(id:, preview:)`：OSC 52 需要确认时发出，配套控制器动作 `confirmClipboardCopy(id:)` / `cancelClipboardCopy(id:)`；
+   - `.deliveryFailed(reason:)`：投递目标失效或被拒绝时发出。
+
+   06C-C 的 switch 因此出现的编译断点，交给 06C-D 处理，在报告中写明。
+
+完成这两项后，在报告「返工 1」末尾追加一节说明，然后停止。
