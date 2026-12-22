@@ -229,7 +229,6 @@ public struct AgentBrokerStatus: Codable, Equatable, Sendable {
     public var approvedCount: UInt64?
     public var deniedCount: UInt64?
     public var expiredCount: UInt64?
-    public var droppedEventsTotal: UInt64?
 
     public init(
         enabled: Bool,
@@ -240,8 +239,7 @@ public struct AgentBrokerStatus: Codable, Equatable, Sendable {
         autoApprovedCount: UInt64 = 0,
         approvedCount: UInt64? = nil,
         deniedCount: UInt64? = nil,
-        expiredCount: UInt64? = nil,
-        droppedEventsTotal: UInt64? = nil
+        expiredCount: UInt64? = nil
     ) {
         self.enabled = enabled
         self.hookEndpoint = hookEndpoint
@@ -252,7 +250,6 @@ public struct AgentBrokerStatus: Codable, Equatable, Sendable {
         self.approvedCount = approvedCount
         self.deniedCount = deniedCount
         self.expiredCount = expiredCount
-        self.droppedEventsTotal = droppedEventsTotal
     }
 }
 
@@ -300,18 +297,15 @@ public struct AgentEventsResponse: Codable, Equatable, Sendable {
     public var events: [CanonicalAgentEvent]
     public var nextSeq: Int64
     public var truncated: Bool?
-    public var droppedEventsTotal: UInt64?
 
     public init(
         events: [CanonicalAgentEvent] = [],
         nextSeq: Int64 = 0,
-        truncated: Bool? = nil,
-        droppedEventsTotal: UInt64? = nil
+        truncated: Bool? = nil
     ) {
         self.events = events
         self.nextSeq = nextSeq
         self.truncated = truncated
-        self.droppedEventsTotal = droppedEventsTotal
     }
 }
 

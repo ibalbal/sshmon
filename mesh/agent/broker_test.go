@@ -98,13 +98,15 @@ func TestBrokerAuthAndLoopbackDefenseInDepth(t *testing.T) {
 }
 
 func TestBrokerEventDedupBounded(t *testing.T) {
+	var emitted []proto.AgentEvent
 	b := NewBroker(BrokerConfig{
 		AuthToken:     "tok",
 		DefaultNodeID: "node-mac",
 		MaxEventDedup: 3,
+		OnEvent: func(ev proto.AgentEvent) {
+			emitted = append(emitted, ev)
+		},
 	})
-	sub := b.Subscribe(16)
-	defer sub.Close()
 
 	now := time.Now().UnixMilli()
 	ev1 := proto.AgentEvent{
@@ -145,15 +147,13 @@ func TestBrokerEventDedupBounded(t *testing.T) {
 		t.Fatalf("dup (session,seq) resp = %+v, want duplicate", resp)
 	}
 
-	// Confirm subscriber got exactly 1 redacted event with DefaultNodeID.
-	got := <-sub.Events()
+	// Confirm OnEvent received exactly 1 redacted event with DefaultNodeID.
+	if len(emitted) != 1 {
+		t.Fatalf("expected 1 emitted event, got %d: %+v", len(emitted), emitted)
+	}
+	got := emitted[0]
 	if got.NodeID != "node-mac" || strings.Contains(got.SummaryRedacted, "secret123456") {
 		t.Fatalf("unexpected emitted event: %+v", got)
-	}
-	select {
-	case extra := <-sub.Events():
-		t.Fatalf("unexpected duplicate broadcast: %+v", extra)
-	default:
 	}
 
 	// Push 3 more distinct events to evict ev-1 from bounded ring (MaxEventDedup=3).
@@ -171,12 +171,21 @@ func TestBrokerEventDedupBounded(t *testing.T) {
 	if dup, err := b.IngestEvent(ev1); err != nil || dup {
 		t.Fatalf("expected evicted ev-1 to be accepted again, got dup=%v err=%v", dup, err)
 	}
+	if len(emitted) != 5 {
+		t.Fatalf("expected 5 total emitted events after eviction, got %d", len(emitted))
+	}
 }
 
 func TestBrokerApprovalAutoApproveFastPath(t *testing.T) {
-	b := NewBroker(BrokerConfig{AuthToken: "tok", ResolveToken: "admin-tok", DefaultNodeID: "node-mac"})
-	sub := b.Subscribe(16)
-	defer sub.Close()
+	var emitted []proto.AgentEvent
+	b := NewBroker(BrokerConfig{
+		AuthToken:     "tok",
+		ResolveToken:  "admin-tok",
+		DefaultNodeID: "node-mac",
+		OnEvent: func(ev proto.AgentEvent) {
+			emitted = append(emitted, ev)
+		},
+	})
 
 	rec := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/wait", "127.0.0.1:1000", "tok", ApprovalWaitRequest{
 		ApprovalID:    "apr-auto-1",
@@ -199,8 +208,10 @@ func TestBrokerApprovalAutoApproveFastPath(t *testing.T) {
 	}
 
 	// Audit trail must emit approval.requested strictly before approval.resolved.
-	e1 := <-sub.Events()
-	e2 := <-sub.Events()
+	if len(emitted) != 2 {
+		t.Fatalf("expected 2 emitted events, got %d", len(emitted))
+	}
+	e1, e2 := emitted[0], emitted[1]
 	if e1.Kind != proto.EventApprovalRequested || e1.Approval.Status != proto.ApprovalPending {
 		t.Fatalf("first event = %+v", e1)
 	}
@@ -222,9 +233,17 @@ func TestBrokerApprovalAutoApproveFastPath(t *testing.T) {
 }
 
 func TestBrokerBlockingResolveSingleWinnerAndWorkspaceGrant(t *testing.T) {
-	b := NewBroker(BrokerConfig{AuthToken: "tok", ResolveToken: "admin-tok"})
-	sub := b.Subscribe(32)
-	defer sub.Close()
+	eventsCh := make(chan proto.AgentEvent, 32)
+	b := NewBroker(BrokerConfig{
+		AuthToken:    "tok",
+		ResolveToken: "admin-tok",
+		OnEvent: func(ev proto.AgentEvent) {
+			select {
+			case eventsCh <- ev:
+			default:
+			}
+		},
+	})
 
 	waitDone := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
@@ -242,7 +261,7 @@ func TestBrokerBlockingResolveSingleWinnerAndWorkspaceGrant(t *testing.T) {
 
 	// Wait for approval.requested event.
 	select {
-	case ev := <-sub.Events():
+	case ev := <-eventsCh:
 		if ev.Kind != proto.EventApprovalRequested || ev.Approval.ApprovalID != "apr-edit-1" {
 			t.Fatalf("unexpected event: %+v", ev)
 		}
@@ -339,9 +358,17 @@ func TestBrokerBlockingResolveSingleWinnerAndWorkspaceGrant(t *testing.T) {
 }
 
 func TestBrokerTimeoutFailClosedAndGoneStatus(t *testing.T) {
-	b := NewBroker(BrokerConfig{AuthToken: "tok", ResolveToken: "admin-tok"})
-	sub := b.Subscribe(8)
-	defer sub.Close()
+	var evMu sync.Mutex
+	var emitted []proto.AgentEvent
+	b := NewBroker(BrokerConfig{
+		AuthToken:    "tok",
+		ResolveToken: "admin-tok",
+		OnEvent: func(ev proto.AgentEvent) {
+			evMu.Lock()
+			emitted = append(emitted, ev)
+			evMu.Unlock()
+		},
+	})
 
 	rec := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/wait", "127.0.0.1:1000", "tok", ApprovalWaitRequest{
 		ApprovalID: "apr-timeout-1",
@@ -378,53 +405,223 @@ func TestBrokerTimeoutFailClosedAndGoneStatus(t *testing.T) {
 		t.Fatalf("missing resolve got %d, want 404", missing.Code)
 	}
 
-	// Both approval.requested and approval.resolved(expired) fanned out.
-	e1 := <-sub.Events()
-	e2 := <-sub.Events()
+	// Both approval.requested and approval.resolved(expired) emitted synchronously.
+	evMu.Lock()
+	defer evMu.Unlock()
+	if len(emitted) != 2 {
+		t.Fatalf("expected 2 emitted events, got %d", len(emitted))
+	}
+	e1, e2 := emitted[0], emitted[1]
 	if e1.Kind != proto.EventApprovalRequested || e2.Kind != proto.EventApprovalResolved || e2.Approval.Status != proto.ApprovalExpired {
-		t.Fatalf("unexpected timeout fanout: %+v / %+v", e1, e2)
+		t.Fatalf("unexpected timeout events: %+v / %+v", e1, e2)
 	}
 }
 
-func TestBrokerSlowSubscriberNeverBlocks(t *testing.T) {
-	b := NewBroker(BrokerConfig{AuthToken: "tok"})
-	slow := b.Subscribe(1)
-	defer slow.Close()
-	fast := b.Subscribe(32)
-	defer fast.Close()
+func TestBrokerOnEventSynchronousZeroDropAllPaths(t *testing.T) {
+	var clkMu sync.Mutex
+	curTime := time.Unix(1765076400, 0)
+	nowFn := func() time.Time {
+		clkMu.Lock()
+		defer clkMu.Unlock()
+		return curTime
+	}
+	advance := func(d time.Duration) {
+		clkMu.Lock()
+		curTime = curTime.Add(d)
+		clkMu.Unlock()
+	}
 
-	now := time.Now().UnixMilli()
-	for i := int64(1); i <= 10; i++ {
-		_, err := b.IngestEvent(proto.AgentEvent{
-			EventID:          "ev-slow-" + string(rune('a'+i)),
-			SessionID:        "sess-s",
+	var evMu sync.Mutex
+	var emitted []proto.AgentEvent
+	reqCh := make(chan string, 8)
+
+	b := NewBroker(BrokerConfig{
+		AuthToken:    "tok",
+		ResolveToken: "admin-tok",
+		Now:          nowFn,
+		OnEvent: func(ev proto.AgentEvent) {
+			evMu.Lock()
+			emitted = append(emitted, ev)
+			evMu.Unlock()
+			if ev.Kind == proto.EventApprovalRequested && ev.Approval != nil {
+				// Mutate callback copy to verify broker clones before invoking OnEvent.
+				id := ev.Approval.ApprovalID
+				ev.Approval.ToolName = "MUTATED"
+				select {
+				case reqCh <- id:
+				default:
+				}
+			}
+		},
+	})
+
+	snapshotCount := func() int {
+		evMu.Lock()
+		defer evMu.Unlock()
+		return len(emitted)
+	}
+
+	// 1. IngestEvent burst: 2000 events delivered synchronously in exact order, zero drops.
+	const burst = 2000
+	baseMs := nowFn().UnixMilli()
+	for i := int64(1); i <= burst; i++ {
+		if dup, err := b.IngestEvent(proto.AgentEvent{
+			EventID:          "burst-" + string(rune('a'+(i%26))) + "-" + time.UnixMilli(baseMs+i).UTC().Format("150405.000"),
+			SessionID:        "sess-burst",
 			Seq:              i,
 			Kind:             proto.EventTurnWorking,
 			AgentKind:        proto.AgentKindOpenCode,
 			Source:           proto.IntegrationAdapterL1,
 			TurnState:        proto.TurnStateToolRunning,
-			OccurredAtUnixMs: now,
-		})
-		if err != nil {
-			t.Fatalf("ingest %d failed: %v", i, err)
+			OccurredAtUnixMs: baseMs + i,
+		}); err != nil || dup {
+			t.Fatalf("ingest %d failed: dup=%v err=%v", i, dup, err)
+		}
+		if got := snapshotCount(); got != int(i) {
+			t.Fatalf("after IngestEvent %d, synchronous OnEvent count = %d, want %d", i, got, i)
 		}
 	}
+	evMu.Lock()
+	for i := 0; i < burst; i++ {
+		if emitted[i].Seq != int64(i+1) {
+			evMu.Unlock()
+			t.Fatalf("burst[%d].Seq = %d, want %d", i, emitted[i].Seq, i+1)
+		}
+	}
+	evMu.Unlock()
 
-	if slow.Dropped() != 9 {
-		t.Fatalf("slow.Dropped() = %d, want 9", slow.Dropped())
+	// 2. WaitApproval Tier A auto-approve emits requested then resolved synchronously before returning.
+	beforeAuto := snapshotCount()
+	autoResp, err := b.WaitApproval(context.Background(), ApprovalWaitRequest{
+		ApprovalID:    "apr-sync-auto",
+		SessionID:     "sess-lifecycle",
+		WorkspaceID:   "ws-sync",
+		WorkspaceRoot: "/repo",
+		AgentKind:     proto.AgentKindClaude,
+		ToolName:      "Bash",
+		Command:       "go test ./...",
+	})
+	if err != nil || autoResp.Envelope.Status != proto.ApprovalAutoApproved {
+		t.Fatalf("tier A WaitApproval failed: err=%v resp=%+v", err, autoResp)
 	}
-	if fast.Dropped() != 0 || len(fast.Events()) != 10 {
-		t.Fatalf("fast subscriber affected: dropped=%d len=%d", fast.Dropped(), len(fast.Events()))
+	if autoResp.Envelope.ToolName != "Bash" {
+		t.Fatalf("broker envelope mutated by OnEvent callback: %+v", autoResp.Envelope)
 	}
-	if stats := b.Stats(); stats.DroppedEventsTotal != 9 {
-		t.Fatalf("stats.DroppedEventsTotal = %d, want 9", stats.DroppedEventsTotal)
+	if got := snapshotCount(); got != beforeAuto+2 {
+		t.Fatalf("tier A expected +2 synchronous events, got +%d", got-beforeAuto)
+	}
+	evMu.Lock()
+	eAutoReq, eAutoRes := emitted[beforeAuto], emitted[beforeAuto+1]
+	evMu.Unlock()
+	if eAutoReq.Kind != proto.EventApprovalRequested || eAutoRes.Kind != proto.EventApprovalResolved ||
+		eAutoRes.Approval.Status != proto.ApprovalAutoApproved || eAutoReq.Seq >= eAutoRes.Seq {
+		t.Fatalf("unexpected tier A event pair: %+v / %+v", eAutoReq, eAutoRes)
+	}
+	<-reqCh // drain apr-sync-auto notification
+
+	// 3. WaitApproval Tier B + Resolve emits requested then resolved synchronously before Resolve returns.
+	beforeResolve := snapshotCount()
+	waitResDone := make(chan ApprovalWaitResponse, 1)
+	go func() {
+		resp, _ := b.WaitApproval(context.Background(), ApprovalWaitRequest{
+			ApprovalID:    "apr-sync-resolve",
+			SessionID:     "sess-lifecycle",
+			WorkspaceID:   "ws-sync",
+			WorkspaceRoot: "/repo",
+			AgentKind:     proto.AgentKindCodex,
+			ToolName:      "Edit",
+			TargetPath:    "/repo/a.go",
+			TimeoutSec:    60,
+		})
+		waitResDone <- resp
+	}()
+	if gotID := <-reqCh; gotID != "apr-sync-resolve" {
+		t.Fatalf("expected apr-sync-resolve request, got %q", gotID)
+	}
+	resEnv, err := b.Resolve(proto.ApprovalDecision{
+		ApprovalID: "apr-sync-resolve",
+		Allow:      false,
+		Source:     proto.DecisionUserMac,
+	})
+	if err != nil || resEnv.Status != proto.ApprovalDenied {
+		t.Fatalf("Resolve failed: err=%v env=%+v", err, resEnv)
+	}
+	if resEnv.ToolName != "Edit" {
+		t.Fatalf("pending envelope mutated by OnEvent callback: %+v", resEnv)
+	}
+	if got := snapshotCount(); got != beforeResolve+2 {
+		t.Fatalf("resolve expected +2 synchronous events immediately on return, got +%d", got-beforeResolve)
+	}
+	<-waitResDone
+	evMu.Lock()
+	eResReq, eResDone := emitted[beforeResolve], emitted[beforeResolve+1]
+	evMu.Unlock()
+	if eResReq.Kind != proto.EventApprovalRequested || eResDone.Kind != proto.EventApprovalResolved ||
+		eResDone.Approval.Status != proto.ApprovalDenied || eResReq.Seq >= eResDone.Seq {
+		t.Fatalf("unexpected resolve event pair: %+v / %+v", eResReq, eResDone)
+	}
+
+	// 4. PendingApprovals expiry sweep emits approval.resolved(expired) synchronously before returning.
+	beforeExpire := snapshotCount()
+	waitExpDone := make(chan ApprovalWaitResponse, 1)
+	go func() {
+		resp, _ := b.WaitApproval(context.Background(), ApprovalWaitRequest{
+			ApprovalID: "apr-sync-expire",
+			SessionID:  "sess-lifecycle",
+			AgentKind:  proto.AgentKindGemini,
+			ToolName:   "Bash",
+			Command:    "git push origin main",
+			TimeoutSec: 30,
+		})
+		waitExpDone <- resp
+	}()
+	if gotID := <-reqCh; gotID != "apr-sync-expire" {
+		t.Fatalf("expected apr-sync-expire request, got %q", gotID)
+	}
+	advance(31 * time.Second)
+	if pending := b.PendingApprovals("sess-lifecycle", ""); len(pending) != 0 {
+		t.Fatalf("expected expired approval swept, got %+v", pending)
+	}
+	if got := snapshotCount(); got != beforeExpire+2 {
+		t.Fatalf("expiry sweep expected +2 synchronous events immediately on return, got +%d", got-beforeExpire)
+	}
+	expResp := <-waitExpDone
+	if expResp.Envelope.Status != proto.ApprovalExpired || expResp.Decision.Allow {
+		t.Fatalf("expected fail-closed expired waiter resp, got %+v", expResp)
+	}
+	evMu.Lock()
+	eExpReq, eExpDone := emitted[beforeExpire], emitted[beforeExpire+1]
+	evMu.Unlock()
+	if eExpReq.Kind != proto.EventApprovalRequested || eExpDone.Kind != proto.EventApprovalResolved ||
+		eExpDone.Approval.Status != proto.ApprovalExpired || eExpReq.Seq >= eExpDone.Seq {
+		t.Fatalf("unexpected expiry event pair: %+v / %+v", eExpReq, eExpDone)
+	}
+
+	// Verify strictly increasing session sequence across all 6 lifecycle events on sess-lifecycle.
+	evMu.Lock()
+	defer evMu.Unlock()
+	lifecycleEvents := emitted[burst:]
+	if len(lifecycleEvents) != 6 {
+		t.Fatalf("expected 6 lifecycle events, got %d", len(lifecycleEvents))
+	}
+	for i, ev := range lifecycleEvents {
+		if ev.Seq != int64(i+1) {
+			t.Fatalf("lifecycleEvents[%d].Seq = %d, want %d (kind=%s)", i, ev.Seq, i+1, ev.Kind)
+		}
 	}
 }
 
 func TestBrokerRedactsCommandPreviewAndNeverGrantsTierC(t *testing.T) {
-	b := NewBroker(BrokerConfig{AuthToken: "tok"})
-	sub := b.Subscribe(8)
-	defer sub.Close()
+	reqCh := make(chan proto.AgentEvent, 8)
+	b := NewBroker(BrokerConfig{
+		AuthToken: "tok",
+		OnEvent: func(ev proto.AgentEvent) {
+			select {
+			case reqCh <- ev:
+			default:
+			}
+		},
+	})
 
 	done := make(chan ApprovalWaitResponse, 1)
 	go func() {
@@ -442,7 +639,7 @@ func TestBrokerRedactsCommandPreviewAndNeverGrantsTierC(t *testing.T) {
 		}
 	}()
 
-	reqEv := <-sub.Events()
+	reqEv := <-reqCh
 	if strings.Contains(reqEv.Approval.CommandPreviewRedacted, "topsecret") ||
 		strings.Contains(reqEv.Approval.CommandPreviewRedacted, "sk-proj-secretkey1234567890") ||
 		strings.Contains(reqEv.SummaryRedacted, "topsecret") {
@@ -513,9 +710,17 @@ func TestBrokerIgnoresUntrustedHTTPWorkspaceRulesAndUsesServerSide(t *testing.T)
 }
 
 func TestBrokerResolveShellGlobGrantIsLiteral(t *testing.T) {
-	b := NewBroker(BrokerConfig{AuthToken: "hook-tok", ResolveToken: "admin-tok"})
-	sub := b.Subscribe(8)
-	defer sub.Close()
+	reqCh := make(chan proto.AgentEvent, 8)
+	b := NewBroker(BrokerConfig{
+		AuthToken:    "hook-tok",
+		ResolveToken: "admin-tok",
+		OnEvent: func(ev proto.AgentEvent) {
+			select {
+			case reqCh <- ev:
+			default:
+			}
+		},
+	})
 
 	done := make(chan ApprovalWaitResponse, 1)
 	go func() {
@@ -532,7 +737,7 @@ func TestBrokerResolveShellGlobGrantIsLiteral(t *testing.T) {
 		done <- resp
 	}()
 
-	<-sub.Events()
+	<-reqCh
 	if _, err := b.Resolve(proto.ApprovalDecision{
 		ApprovalID: "apr-glob-1",
 		Allow:      true,

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -673,5 +674,123 @@ func TestAgentBrokerRuntimeCloseCancelsBaseContextAndDrainsWaiterPromptly(t *tes
 		}
 	case <-time.After(time.Second):
 		t.Fatal("WaitApproval did not unblock promptly after rt.close()")
+	}
+}
+
+func TestAgentBrokerSyncRingNoDropUnderSingleCoreBurst(t *testing.T) {
+	prev := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(prev)
+
+	d := newHandlerOnlyTestDaemon(t, http.NotFoundHandler())
+	broker := d.AgentBroker()
+	ctrl := d.ControlHandler()
+
+	const burstEvents = agentEventRingCapacity * 4
+	const autoApprovals = 32
+	nowMs := time.Now().UnixMilli()
+
+	// Burst events on a single P to reproduce the burst condition that previously
+	// overflowed the async subscriber channel and dropped newest entries.
+	for i := 1; i <= burstEvents; i++ {
+		if _, err := broker.IngestEvent(proto.AgentEvent{
+			EventID:          fmt.Sprintf("burst-ev-%d", i),
+			SessionID:        "sess-burst",
+			Seq:              int64(i),
+			Kind:             proto.EventTurnWorking,
+			AgentKind:        proto.AgentKindClaude,
+			Source:           proto.IntegrationAdapterL1,
+			TurnState:        proto.TurnStateToolRunning,
+			OccurredAtUnixMs: nowMs + int64(i),
+		}); err != nil {
+			t.Fatalf("ingest burst %d: %v", i, err)
+		}
+	}
+
+	// Follow immediately with Tier A auto-approvals (each emits approval.requested
+	// + approval.resolved) to verify audit entries are never dropped under burst.
+	for i := 1; i <= autoApprovals; i++ {
+		resp, err := broker.WaitApproval(context.Background(), agent.ApprovalWaitRequest{
+			ApprovalID:    fmt.Sprintf("apr-burst-%d", i),
+			SessionID:     "sess-burst-audit",
+			WorkspaceID:   "ws-burst",
+			WorkspaceRoot: "/tmp/ws",
+			AgentKind:     proto.AgentKindClaude,
+			ToolName:      "Bash",
+			Command:       "git status",
+		})
+		if err != nil || resp.Envelope.Status != proto.ApprovalAutoApproved {
+			t.Fatalf("auto approval %d: err=%v status=%q", i, err, resp.Envelope.Status)
+		}
+	}
+
+	totalEmitted := int64(burstEvents + autoApprovals*2)
+	wantOldestStreamSeq := totalEmitted - int64(agentEventRingCapacity) + 1
+
+	evRec := httptest.NewRecorder()
+	ctrl.ServeHTTP(evRec, httptest.NewRequest(http.MethodGet,
+		fmt.Sprintf("/v1/agent/events?sinceSeq=1&limit=%d", agentEventRingCapacity), nil))
+	if evRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/agent/events: got %d (%s)", evRec.Code, evRec.Body.String())
+	}
+	var evResp agentEventsResponse
+	if err := json.Unmarshal(evRec.Body.Bytes(), &evResp); err != nil {
+		t.Fatalf("decode events: %v", err)
+	}
+	if !evResp.Truncated {
+		t.Fatal("expected truncated=true after single-core burst wrap-around")
+	}
+	if len(evResp.Events) != agentEventRingCapacity {
+		t.Fatalf("expected %d events in full ring, got %d", agentEventRingCapacity, len(evResp.Events))
+	}
+	if evResp.NextSeq != totalEmitted {
+		t.Fatalf("expected nextSeq=%d (zero drops), got %d", totalEmitted, evResp.NextSeq)
+	}
+	wantOldestID := fmt.Sprintf("burst-ev-%d", wantOldestStreamSeq)
+	if evResp.Events[0].EventID != wantOldestID {
+		t.Fatalf("oldest retained eventId = %q, want %q", evResp.Events[0].EventID, wantOldestID)
+	}
+	lastEv := evResp.Events[len(evResp.Events)-1]
+	if lastEv.Kind != proto.EventApprovalResolved || lastEv.Approval == nil || lastEv.Approval.ApprovalID != fmt.Sprintf("apr-burst-%d", autoApprovals) {
+		t.Fatalf("newest retained event = %+v, want last approval.resolved", lastEv)
+	}
+
+	auditRec := httptest.NewRecorder()
+	ctrl.ServeHTTP(auditRec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/v1/agent/audit?limit=%d", autoApprovals+10), nil))
+	if auditRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/agent/audit: got %d (%s)", auditRec.Code, auditRec.Body.String())
+	}
+	var auditResp agentAuditResponse
+	if err := json.Unmarshal(auditRec.Body.Bytes(), &auditResp); err != nil {
+		t.Fatalf("decode audit: %v", err)
+	}
+	if auditResp.AutoApprovedCount != autoApprovals || auditResp.TotalRecorded != autoApprovals || len(auditResp.Entries) != autoApprovals {
+		t.Fatalf("audit mismatch: autoApproved=%d totalRecorded=%d len=%d (want %d)",
+			auditResp.AutoApprovedCount, auditResp.TotalRecorded, len(auditResp.Entries), autoApprovals)
+	}
+	if auditResp.Entries[0].ApprovalID != fmt.Sprintf("apr-burst-%d", autoApprovals) ||
+		auditResp.Entries[autoApprovals-1].ApprovalID != "apr-burst-1" {
+		t.Fatalf("unexpected audit order: newest=%q oldest=%q",
+			auditResp.Entries[0].ApprovalID, auditResp.Entries[autoApprovals-1].ApprovalID)
+	}
+
+	// Verify response schemas expose only the active contract fields.
+	var evRaw map[string]any
+	if err := json.Unmarshal(evRec.Body.Bytes(), &evRaw); err != nil {
+		t.Fatalf("decode raw events json: %v", err)
+	}
+	if len(evRaw) != 3 {
+		t.Fatalf("unexpected /v1/agent/events JSON fields: %v", evRaw)
+	}
+	stRec := httptest.NewRecorder()
+	ctrl.ServeHTTP(stRec, httptest.NewRequest(http.MethodGet, "/v1/agent/status", nil))
+	if stRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/agent/status: got %d", stRec.Code)
+	}
+	var stRaw map[string]any
+	if err := json.Unmarshal(stRec.Body.Bytes(), &stRaw); err != nil {
+		t.Fatalf("decode raw status json: %v", err)
+	}
+	if len(stRaw) != 9 {
+		t.Fatalf("unexpected /v1/agent/status JSON fields: %v", stRaw)
 	}
 }

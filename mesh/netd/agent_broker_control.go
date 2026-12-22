@@ -25,7 +25,6 @@ import (
 const (
 	agentEventRingCapacity   = 512
 	agentAuditRingCapacity   = 256
-	agentEventSubBuffer      = 512
 	defaultAgentListLimit    = 100
 	maxAgentControlBodyBytes = 256 * 1024
 
@@ -59,10 +58,6 @@ type agentBrokerRuntime struct {
 	hookEndpoint  string
 	hookClosed    bool
 
-	sub       *agent.Subscription
-	stopCh    chan struct{}
-	doneCh    chan struct{}
-	flushCh   chan chan struct{}
 	closeOnce sync.Once
 
 	ringMu        sync.RWMutex
@@ -105,24 +100,20 @@ func newAgentBrokerRuntime(defaultNodeID string) (*agentBrokerRuntime, error) {
 		return nil, errors.New("failed to generate distinct broker resolve token")
 	}
 
-	broker := agent.NewBroker(agent.BrokerConfig{
-		AuthToken:        hookTok,
-		ResolveToken:     resolveTok,
-		DefaultNodeID:    strings.TrimSpace(defaultNodeID),
-		SubscriberBuffer: agentEventSubBuffer,
-	})
-
 	rt := &agentBrokerRuntime{
-		broker:       broker,
 		hookToken:    hookTok,
 		resolveToken: resolveTok,
-		sub:          broker.Subscribe(agentEventSubBuffer),
-		stopCh:       make(chan struct{}),
-		doneCh:       make(chan struct{}),
-		flushCh:      make(chan chan struct{}),
 		events:       make([]agentEventEntry, agentEventRingCapacity),
 		audit:        make([]proto.ApprovalEnvelope, agentAuditRingCapacity),
 	}
+
+	broker := agent.NewBroker(agent.BrokerConfig{
+		AuthToken:     hookTok,
+		ResolveToken:  resolveTok,
+		DefaultNodeID: strings.TrimSpace(defaultNodeID),
+		OnEvent:       rt.recordEvent,
+	})
+	rt.broker = broker
 
 	// Defense-in-depth: loopback hook listener exposes ONLY hook ingest/wait routes,
 	// never resolve or pending listing routes (those live solely on authenticated c.sock).
@@ -133,7 +124,6 @@ func newAgentBrokerRuntime(defaultNodeID string) (*agentBrokerRuntime, error) {
 	hookMux.Handle("POST /v1/approvals/wait", broker.Handler())
 	rt.hookMux = hookMux
 
-	go rt.runSubscriberPump()
 	return rt, nil
 }
 
@@ -200,59 +190,6 @@ func (rt *agentBrokerRuntime) handleHookPostEvent(w http.ResponseWriter, r *http
 		Duplicate: dup,
 		EventID:   ev.EventID,
 	})
-}
-
-func (rt *agentBrokerRuntime) runSubscriberPump() {
-	defer close(rt.doneCh)
-	ch := rt.sub.Events()
-	for {
-		select {
-		case ev, ok := <-ch:
-			if !ok {
-				return
-			}
-			rt.recordEvent(ev)
-		case ack := <-rt.flushCh:
-			for {
-				select {
-				case ev, ok := <-ch:
-					if !ok {
-						close(ack)
-						return
-					}
-					rt.recordEvent(ev)
-				case <-rt.stopCh:
-					close(ack)
-					return
-				default:
-					goto drained
-				}
-			}
-		drained:
-			close(ack)
-		case <-rt.stopCh:
-			return
-		}
-	}
-}
-
-func (rt *agentBrokerRuntime) flush(ctx context.Context) {
-	ack := make(chan struct{})
-	select {
-	case rt.flushCh <- ack:
-	case <-rt.stopCh:
-		return
-	case <-rt.doneCh:
-		return
-	case <-ctx.Done():
-		return
-	}
-	select {
-	case <-ack:
-	case <-rt.stopCh:
-	case <-rt.doneCh:
-	case <-ctx.Done():
-	}
 }
 
 func (rt *agentBrokerRuntime) recordEvent(ev proto.AgentEvent) {
@@ -445,11 +382,6 @@ func (rt *agentBrokerRuntime) close() {
 		if serveDone != nil {
 			<-serveDone
 		}
-		close(rt.stopCh)
-		if rt.sub != nil {
-			rt.sub.Close()
-		}
-		<-rt.doneCh
 	})
 }
 
@@ -585,7 +517,6 @@ type agentBrokerStatusResponse struct {
 	ApprovedCount      uint64 `json:"approvedCount"`
 	DeniedCount        uint64 `json:"deniedCount"`
 	ExpiredCount       uint64 `json:"expiredCount"`
-	DroppedEventsTotal uint64 `json:"droppedEventsTotal"`
 }
 
 type agentSessionEnvRequest struct {
@@ -603,10 +534,9 @@ type agentSessionEnvResponse struct {
 }
 
 type agentEventsResponse struct {
-	Events             []proto.AgentEvent `json:"events"`
-	NextSeq            int64              `json:"nextSeq"`
-	Truncated          bool               `json:"truncated,omitempty"`
-	DroppedEventsTotal uint64             `json:"droppedEventsTotal"`
+	Events    []proto.AgentEvent `json:"events"`
+	NextSeq   int64              `json:"nextSeq"`
+	Truncated bool               `json:"truncated,omitempty"`
 }
 
 type agentAuditResponse struct {
@@ -686,7 +616,6 @@ func (d *Daemon) handleControlAgentStatus(w http.ResponseWriter, r *http.Request
 		ApprovedCount:      stats.Approved,
 		DeniedCount:        stats.Denied,
 		ExpiredCount:       stats.Expired,
-		DroppedEventsTotal: stats.DroppedEventsTotal,
 	})
 }
 
@@ -837,14 +766,11 @@ func (d *Daemon) handleControlAgentEvents(w http.ResponseWriter, r *http.Request
 		writeControlError(w, http.StatusBadRequest, err)
 		return
 	}
-	rt.flush(r.Context())
 	events, nextSeq, truncated := rt.snapshotEvents(sinceSeq, limit, q.Get("sessionId"))
-	stats := rt.broker.Stats()
 	writeControlJSON(w, http.StatusOK, agentEventsResponse{
-		Events:             events,
-		NextSeq:            nextSeq,
-		Truncated:          truncated,
-		DroppedEventsTotal: stats.DroppedEventsTotal,
+		Events:    events,
+		NextSeq:   nextSeq,
+		Truncated: truncated,
 	})
 }
 
@@ -875,7 +801,6 @@ func (d *Daemon) handleControlAgentAudit(w http.ResponseWriter, r *http.Request)
 	}
 	// Sweep expired approvals so their timeout_deny envelopes reach the audit ring.
 	_ = rt.broker.PendingApprovals("", "")
-	rt.flush(r.Context())
 	entries, totalRecorded := rt.snapshotAudit(limit, statusFilter)
 	stats := rt.broker.Stats()
 	writeControlJSON(w, http.StatusOK, agentAuditResponse{
