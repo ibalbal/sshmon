@@ -143,3 +143,6 @@
 - **P2 · 同会话重绑清掉切换清屏标志**（05C-A 观察，2026-12-22）：`Apple/Rendering/Scheduling/TerminalRenderSurfaceTypes.swift:398` 的 `applySourceRebind` 走同会话分支时，会把 `isClearingForSessionSwitch` 和 `needsPresentation` 置为 false。如果 A→B 切换后，B 正处于 DEC 2026 同步输出、还没有完整帧，紧接着又发生 B→B 重绑，可能短暂显示旧画面。窗口极窄，定为 P2。**以后再评估**：做 P2-08 渲染验收时，用像素隔离测试复现。
 
 - **P2 · 粘贴策略两端各一份**（2026-12-22，05C-C / 06C-B 返工时发现）：Mac 的 `SSHShellView.sanitizePastedText` 加多行确认，和 iOS 的 `MobileTerminalPasteSanitizer` 加 `PendingMultilinePasteItem`，是两份实现。现在两端都已改为用 `deliver(to: 捕获的 target)`，所以不会投错进程，但清洗规则与多行判定仍可能分叉。**以后再评估**：06C-E 收尾时，考虑把清洗、多行判定和目标绑定收进 Core 的一个粘贴票据 API，两端共用。
+
+- **P2 · Mac 隐式链接跨出快照边界时截断**（05C-C 复审，2026-12-22）：`SSHShellView+SemanticShellAndLinks.swift:242–269` 只拼接快照里的行。一个很长的 URL 如果超出当前可见区域，点击得到的是被截断的 URL。修法：链接命中时，向 Core 请求该逻辑行的完整文本（`screenText(range:)`）。
+- **P2-07 范围补充 · Mac 终端滚动条**（05C-C 复审，2026-12-22）：`SSHShellView+Viewport.swift:33–39、73–75` 查找的 `NSScroller` 实际上并没有被创建。滚动条的显示与渐隐并入 P2-07 滚动统一卡，一起实现并测试。
