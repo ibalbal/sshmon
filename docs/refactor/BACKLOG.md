@@ -146,3 +146,6 @@
 
 - **P2 · Mac 隐式链接跨出快照边界时截断**（05C-C 复审，2026-12-22）：`SSHShellView+SemanticShellAndLinks.swift:242–269` 只拼接快照里的行。一个很长的 URL 如果超出当前可见区域，点击得到的是被截断的 URL。修法：链接命中时，向 Core 请求该逻辑行的完整文本（`screenText(range:)`）。
 - **P2-07 范围补充 · Mac 终端滚动条**（05C-C 复审，2026-12-22）：`SSHShellView+Viewport.swift:33–39、73–75` 查找的 `NSScroller` 实际上并没有被创建。滚动条的显示与渐隐并入 P2-07 滚动统一卡，一起实现并测试。
+
+- **P2 · 关闭帧不带期望的 shellGeneration**（confirm-target 审查，2026-12-22）：Core 已经在发出关闭之前校验附着身份，但换壳事件如果还卡在背压队列里没到 Core，关闭帧仍可能结束新 shell（`TerminalSessionLifecycle.swift:325–328、402–407`、`AirTTYPTYActivity.swift:433–434`）。要彻底解决，需要在 `pty.closeRequest` 帧里带上 `expectShellGeneration`，由宿主校验（Go 与 Swift 双方协议改动，契约由 Claude 改）。**以后再评估**：做 P2-08 端到端验收时，或者出现会自动重生 shell 的宿主时。
+- **P2 · 不同 forget mode 的并发重试争用 failedRemoval**（同上）：`TerminalSessionLifecycle.swift:265–283、291–302`。
