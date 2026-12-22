@@ -36,6 +36,7 @@ extension MobileIOSFeatureVerificationSuite {
         let credentialSource: (any AirTTYCredentialSource)? = nil
         var hosting: TerminalHosting
         var ptySessionID: String?
+        var canReconnectAsNew = true
 
         var state: TerminalSessionState
         var isRequestingControl = false
@@ -120,35 +121,15 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         @discardableResult
-        func requestHostFocus() -> Bool {
-            guard isHostMountedInWindow, !state.isHistoryOnly else { return false }
-            isHostFirstResponder = true
-            return true
-        }
-
-        @discardableResult
-        func resignHostFocus() -> Bool { isHostFirstResponder = false; return true }
-
+        func requestHostFocus() -> Bool { guard isHostMountedInWindow, !state.isHistoryOnly else { return false }; isHostFirstResponder = true; return true }
+        @discardableResult func resignHostFocus() -> Bool { isHostFirstResponder = false; return true }
         func start() {}
-
-        @discardableResult
-        func attachIfDeferred() async -> AirTTYTerminalStartResult {
-            if nextDeferredAttachResult == .started { isAwaitingDeferredAttach = false }
-            return nextDeferredAttachResult
-        }
-
+        @discardableResult func attachIfDeferred() async -> AirTTYTerminalStartResult { if nextDeferredAttachResult == .started { isAwaitingDeferredAttach = false }; return nextDeferredAttachResult }
         func reconnectNow() {}
         func saveCheckpoint() async {}
         func detach() async {}
-
-        @discardableResult
-        func close(expecting expected: TerminalAttachmentIdentity) async -> TerminalCloseOutcome {
-            recordedCloseTargets.append(expected)
-            return nextCloseOutcome
-        }
-
-        @discardableResult
-        func forget(_ mode: TerminalForgetMode) async -> TerminalForgetOutcome {
+        @discardableResult func close(expecting expected: TerminalAttachmentIdentity) async -> TerminalCloseOutcome { recordedCloseTargets.append(expected); return nextCloseOutcome }
+        @discardableResult func forget(_ mode: TerminalForgetMode) async -> TerminalForgetOutcome {
             recordedForgetModes.append(mode)
             switch nextForgetOutcome {
             case .removalFailed(let confirmed): pendingRemovalRetry = MobileTerminalRemovalRetryState(hostExitConfirmed: confirmed)
@@ -157,12 +138,7 @@ extension MobileIOSFeatureVerificationSuite {
             }
             return nextForgetOutcome
         }
-
-        @discardableResult
-        func requestControl() async -> TerminalControlRequestResult {
-            if nextControlRequestResult == .submitted { isRequestingControl = true }
-            return nextControlRequestResult
-        }
+        @discardableResult func requestControl() async -> TerminalControlRequestResult { if nextControlRequestResult == .submitted { isRequestingControl = true }; return nextControlRequestResult }
 
         func send(_ input: TerminalInput) { sentInputs.append(input) }
         func paste(_ text: String) { pastedTexts.append(text) }
@@ -171,6 +147,8 @@ extension MobileIOSFeatureVerificationSuite {
             pastedTexts.append(pending.text); pendingMultilinePaste = nil
         }
         func cancelPendingMultilinePaste() { pendingMultilinePaste = nil }
+        func confirmClipboardCopy(id: UUID) { _ = id }
+        func cancelClipboardCopy(id: UUID) { _ = id }
         func requestPasteFromClipboard() {}
         func deliver(_ request: TerminalDeliveryRequest, to target: TerminalWriteTarget) async -> TerminalDeliveryResult {
             _ = (request, target); return nextDeliveryResult
@@ -238,6 +216,7 @@ extension MobileIOSFeatureVerificationSuite {
         func clearInputNotice() { state.inputNotice = nil }
         func clearRestoreGap() { state.restoreGap = false }
         func clearShellReplacedNotice() { state.shellReplacedNotice = false }
+        func clearCloseOutcome() { lastCloseOutcome = nil }
         func clearReconnectFailure() { lastReconnectFailure = nil }
         func consumeFeedbackEvents(through sequence: UInt64) { recentFeedbackEvents.removeAll { $0.sequence <= sequence } }
         func adjustFontSize(by delta: CGFloat) { temporaryFontSizeOffset += delta; effectiveFontSize += delta; fontHUDRevision &+= 1 }
@@ -264,14 +243,17 @@ extension MobileIOSFeatureVerificationSuite {
         func openHistoryEntry(_ entry: MobileTerminalHistoryEntry, presentWorkspace: Bool) async -> UUID? {
             _ = presentWorkspace; openSessionIDs.insert(entry.id); return entry.id
         }
-        func reconnectAsNewSession(from sessionID: UUID) async -> UUID? {
-            _ = sessionID; let id = UUID(); openSessionIDs.insert(id); return id
+        func reconnectAsNewSession(from sessionID: UUID) async -> Result<UUID, AirTTYConnError> {
+            _ = sessionID; let id = UUID(); openSessionIDs.insert(id); return .success(id)
+        }
+        func currentAttachmentIdentity(for sessionID: UUID) -> TerminalAttachmentIdentity? {
+            _ = sessionID; return nil
         }
         @discardableResult
         func detachSession(id: UUID) async -> Bool { openSessionIDs.remove(id); return true }
         @discardableResult
-        func forgetSession(id: UUID, terminating: Bool) async -> TerminalForgetOutcome {
-            _ = terminating; if nextForgetOutcome == .forgotten { openSessionIDs.remove(id) }; return nextForgetOutcome
+        func forgetSession(id: UUID, mode: TerminalForgetMode) async -> TerminalForgetOutcome {
+            _ = mode; if nextForgetOutcome == .forgotten { openSessionIDs.remove(id) }; return nextForgetOutcome
         }
         @discardableResult
         func forgetUnopenedHistoryEntry(_ entry: MobileTerminalHistoryEntry) async -> TerminalForgetOutcome {

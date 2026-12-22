@@ -18,8 +18,9 @@ struct CockpitAutopilotPromptBar: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "sparkles")
-                .font(.system(size: 15, weight: .semibold))
+                .font(MobileType.subheadlineStrong)
                 .foregroundStyle(MobilePalette.accentText)
+                .accessibilityHidden(true)
 
             TextField("一句话 Autopilot（@\(targetNodeName)）…", text: $text)
                 .font(MobileType.subheadline)
@@ -37,7 +38,7 @@ struct CockpitAutopilotPromptBar: View {
                 isFocused = true
             } label: {
                 Image(systemName: "mic.fill")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(MobileType.footnoteStrong)
                     .foregroundStyle(MobilePalette.secondary)
                     .frame(width: 32, height: 32)
                     .background(MobilePalette.elevated, in: Circle())
@@ -57,7 +58,7 @@ struct CockpitAutopilotPromptBar: View {
                         ProgressView().controlSize(.mini).tint(MobilePalette.ctaForeground)
                     } else {
                         Image(systemName: "arrow.up")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(MobileType.footnoteBold)
                     }
                 }
                 .frame(width: 32, height: 32)
@@ -79,101 +80,77 @@ struct CockpitAutopilotPromptBar: View {
     }
 }
 
-/// Shows a managed terminal available in local session history.
-struct CockpitRecoverablePTYRow: View {
-    let record: PersistentPTYSessionRecord
-    let onReattach: () -> Void
-
-    var body: some View {
-        Button(action: onReattach) {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.clockwise.circle.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(MobilePalette.cyan)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(record.title.isEmpty ? record.ptySessionID : record.title)
-                        .font(MobileType.subheadlineStrong)
-                        .foregroundStyle(MobilePalette.text)
-                        .lineLimit(1)
-                    Text(record.subtitle)
-                        .font(MobileType.monoMicro)
-                        .monospacedDigit()
-                        .foregroundStyle(MobilePalette.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                Text("续接")
-                    .font(MobileType.captionBold)
-                    .foregroundStyle(MobilePalette.accentText)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(MobilePalette.accentSoft, in: Capsule())
-            }
-            .frame(minHeight: MobileMetrics.minTapSize)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// Quick-reattach 「最近活跃终端」 section rendered below inbox cards so empty inbox is never blank.
+/// Unified recent terminal recovery card rendered below inbox cards, consuming the exact same
+/// deduplicated `MobileTerminalActiveEntry` (「正在进行」) & `MobileTerminalHistoryEntry` (「上次画面」)
+/// models as `CockpitTerminalsView`.
 struct CockpitRecentTerminalsSection: View {
-    let sessions: [MobileTerminalSessionController]
-    let recoverableRecords: [PersistentPTYSessionRecord]
+    let activeEntries: [MobileTerminalActiveEntry]
+    let historyEntries: [MobileTerminalHistoryEntry]
     let quickLaunchHosts: [HostSnapshot]
     let onShowAllTerminals: () -> Void
-    let onSelectSession: (UUID) -> Void
-    let onReattachRecord: (PersistentPTYSessionRecord) -> Void
+    let onAttachActiveEntry: (MobileTerminalActiveEntry) -> Void
+    let onOpenHistoryEntry: (MobileTerminalHistoryEntry) -> Void
     let onOpenHost: (UUID) -> Void
     let onNewSession: () -> Void
 
     var body: some View {
+        let topActive = Array(activeEntries.prefix(3))
+        let topHistory = Array(historyEntries.prefix(2))
+
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("最近活跃终端")
+                Text("终端会话")
                     .font(MobileType.footnoteStrong)
                     .foregroundStyle(MobilePalette.secondary)
                     .padding(.leading, 4)
                 Spacer()
-                Button("全部终端", action: onShowAllTerminals)
-                    .font(MobileType.captionStrong)
-                    .foregroundStyle(MobilePalette.accentText)
+                Button(action: onShowAllTerminals) {
+                    Text("全部终端")
+                        .font(MobileType.captionStrong)
+                        .foregroundStyle(MobilePalette.accentText)
+                        .frame(minHeight: MobileMetrics.minTapSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
 
             VStack(spacing: 0) {
-                let topSessions = Array(sessions.prefix(4))
-                let topRecords = Array(recoverableRecords.prefix(3))
-
-                ForEach(topSessions) { sess in
-                    TerminalActiveSessionRow(session: sess) { onSelectSession(sess.id) }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 4)
-                    if sess.id != topSessions.last?.id || !topRecords.isEmpty {
-                        Divider().overlay(MobilePalette.line).padding(.leading, 32)
+                ForEach(topActive) { entry in
+                    TerminalActiveRecoveryRow(entry: entry) {
+                        onAttachActiveEntry(entry)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
+                    if entry.id != topActive.last?.id || !topHistory.isEmpty {
+                        Divider().overlay(MobilePalette.line).padding(.leading, 14)
                     }
                 }
 
-                ForEach(topRecords) { rec in
-                    CockpitRecoverablePTYRow(record: rec) { onReattachRecord(rec) }
-                        .padding(.horizontal, 14)
-                    if rec.id != topRecords.last?.id {
-                        Divider().overlay(MobilePalette.line).padding(.leading, 32)
+                ForEach(topHistory) { entry in
+                    TerminalHistoryRecoveryRow(entry: entry) {
+                        onOpenHistoryEntry(entry)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
+                    if entry.id != topHistory.last?.id {
+                        Divider().overlay(MobilePalette.line).padding(.leading, 14)
                     }
                 }
 
-                if topSessions.isEmpty && topRecords.isEmpty {
+                if topActive.isEmpty && topHistory.isEmpty {
                     ForEach(quickLaunchHosts) { host in
                         Button { onOpenHost(host.hostID) } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "terminal")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(MobileType.footnoteStrong)
                                     .foregroundStyle(MobilePalette.accentText)
-                                Text(host.name)
+                                    .accessibilityHidden(true)
+                                Text(verbatim: host.name)
                                     .font(MobileType.subheadlineStrong)
                                     .foregroundStyle(MobilePalette.text)
                                     .lineLimit(1)
                                 Spacer()
-                                Text("打开终端")
+                                Text("新建终端")
                                     .font(MobileType.captionStrong)
                                     .foregroundStyle(MobilePalette.secondary)
                             }
@@ -188,18 +165,20 @@ struct CockpitRecentTerminalsSection: View {
                     }
                 }
 
-                if topSessions.isEmpty && topRecords.isEmpty && quickLaunchHosts.isEmpty {
+                if topActive.isEmpty && topHistory.isEmpty && quickLaunchHosts.isEmpty {
                     Button(action: onNewSession) {
                         HStack(spacing: 8) {
                             Image(systemName: "plus.circle.fill")
                                 .foregroundStyle(MobilePalette.accentText)
-                            Text("新建终端会话")
+                                .accessibilityHidden(true)
+                            Text("新建终端")
                                 .font(MobileType.subheadlineStrong)
                                 .foregroundStyle(MobilePalette.text)
                             Spacer()
                         }
                         .padding(.horizontal, 14)
                         .frame(minHeight: MobileMetrics.minTapSize)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }

@@ -102,42 +102,68 @@ public struct TerminalSplitWorkspaceLayout: Equatable, Sendable {
 }
 
 /// Regular-width terminal workspace rendering directly from `TerminalStore`'s unified layout.
+/// Follows `interaction-motion.md` §4: 1:1 divider tracking, gentle magnetic detents at 1/3 · 1/2 · 2/3,
+/// live `"cols × rows"` readout during drag, double-tap single-divider reset, zero pane-resize animation.
 struct TerminalSplitWorkspaceView: View {
     @Environment(TerminalStore.self) private var terminalStore
     var previewShowFontHUD: Bool = false
+    let presentationState: TerminalWorkspacePresentationState
     let responderCoordinator: TerminalFirstResponderCoordinator
+
+    @State private var isDraggingDivider = false
 
     var body: some View {
         let resolved = terminalStore.displayedLayout
         VStack(spacing: 0) {
-            if terminalStore.canBroadcastInput && terminalStore.isBroadcastInputEnabled { broadcastSafetyBanner }
+            if terminalStore.canBroadcastInput && terminalStore.isBroadcastInputEnabled {
+                broadcastSafetyBanner
+            }
 
-            ZStack(alignment: .topLeading) {
-                if let companion = terminalStore.companionPane,
-                   let activeSession = terminalStore.activeSession,
-                   let compRect = resolved.companionRect {
-                    companionPaneView(companion: companion, session: activeSession)
-                        .frame(width: compRect.width, height: compRect.height).clipped()
-                        .offset(x: compRect.minX, y: compRect.minY)
-                    if let divRect = resolved.companionDividerRect {
-                        SplitDividerHandle(
-                            axis: .horizontal, currentRatio: terminalStore.companionFraction,
-                            availableSpan: resolved.companionAvailableSpan,
-                            onRatioChanged: { terminalStore.setCompanionFraction($0) },
-                            onDoubleTapReset: { terminalStore.resetCompanionFraction() }
-                        )
-                        .frame(width: divRect.width, height: divRect.height)
-                        .offset(x: divRect.minX, y: divRect.minY)
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topLeading) {
+                    ZStack(alignment: .topLeading) {
+                        if let companion = terminalStore.companionPane,
+                           let activeSession = terminalStore.activeSession,
+                           let compRect = resolved.companionRect {
+                            companionPaneView(companion: companion, session: activeSession)
+                                .frame(width: compRect.width, height: compRect.height).clipped()
+                                .offset(x: compRect.minX, y: compRect.minY)
+                            if let divRect = resolved.companionDividerRect {
+                                SplitDividerHandle(
+                                    axis: .horizontal, currentRatio: terminalStore.companionFraction,
+                                    availableSpan: resolved.companionAvailableSpan,
+                                    onDragActiveChanged: { isDraggingDivider = $0 },
+                                    onRatioChanged: { terminalStore.setCompanionFraction($0) },
+                                    onDoubleTapReset: { terminalStore.resetCompanionFraction() }
+                                )
+                                .frame(width: divRect.width, height: divRect.height)
+                                .offset(x: divRect.minX, y: divRect.minY)
+                            }
+                        }
+                        terminalTreeCanvas(layout: resolved)
+                            .frame(width: resolved.terminalAreaRect.width, height: resolved.terminalAreaRect.height, alignment: .topLeading)
+                            .offset(x: resolved.terminalAreaRect.minX, y: resolved.terminalAreaRect.minY)
                     }
                 }
-                terminalTreeCanvas(layout: resolved)
-                    .frame(width: resolved.terminalAreaRect.width, height: resolved.terminalAreaRect.height, alignment: .topLeading)
-                    .offset(x: resolved.terminalAreaRect.minX, y: resolved.terminalAreaRect.minY)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
-                terminalStore.updateWorkspaceViewport(size: newSize, isCompactWidth: false)
-            }
+                .clipped()
+                .overlay(alignment: .top) {
+                    if isDraggingDivider, let focused = terminalStore.activeSession {
+                        Text(verbatim: "\(focused.currentCols) × \(focused.currentRows)")
+                            .font(MobileType.monoCaptionStrong)
+                            .monospacedDigit()
+                            .foregroundStyle(MobilePalette.text)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(MobilePalette.surface.opacity(0.95), in: Capsule())
+                            .overlay(Capsule().strokeBorder(MobilePalette.strongLine, lineWidth: 0.75))
+                            .padding(.top, 10)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+                    terminalStore.updateWorkspaceViewport(size: newSize, isCompactWidth: false)
+                }
         }
     }
 
@@ -163,11 +189,29 @@ struct TerminalSplitWorkspaceView: View {
                         terminalStore.isBroadcastInputEnabled ? MobilePalette.amber.opacity(0.75) : MobilePalette.accentText.opacity(0.65)
                     } else { .clear }
                     TerminalSessionPage(
-                        session: session, isActive: isFocused,
+                        session: session,
+                        isActive: isFocused,
+                        isVisible: true,
+                        compactPane: isMultiPane,
                         previewShowFontHUD: previewShowFontHUD && isFocused,
-                        onFocusRequested: isMultiPane ? { _ = terminalStore.focusSession(id: session.id) } : nil,
-                        responderCoordinator: responderCoordinator
-                    )
+                        presentationState: presentationState,
+                        onFocusRequested: {
+                            if isMultiPane { _ = terminalStore.focusSession(id: session.id) }
+                            responderCoordinator.activate(session)
+                        },
+                        onRequestDetach: { _ = await terminalStore.detachSession(id: session.id) },
+                        onRequestForget: { mode in
+                            await terminalStore.forgetSession(id: session.id, mode: mode)
+                        },
+                        onRequestReconnectAsNew: {
+                            await terminalStore.reconnectAsNewSession(from: session.id)
+                        }
+                    ) {
+                        MobileTerminalRepresentable(
+                            session: session,
+                            responderCoordinator: responderCoordinator
+                        )
+                    }
                     .frame(width: pane.rect.width, height: pane.rect.height).clipped()
                     .overlay(Rectangle().strokeBorder(borderColor, lineWidth: 1.5).allowsHitTesting(false))
                     .offset(x: pane.rect.minX, y: pane.rect.minY)
@@ -176,6 +220,7 @@ struct TerminalSplitWorkspaceView: View {
             ForEach(layout.dividers, id: \.splitID) { divider in
                 SplitDividerHandle(
                     axis: divider.axis, currentRatio: divider.ratio, availableSpan: divider.availableSpan,
+                    onDragActiveChanged: { isDraggingDivider = $0 },
                     onRatioChanged: { terminalStore.setSplitRatio($0, splitID: divider.splitID) },
                     onDoubleTapReset: { terminalStore.resetSplitRatio(splitID: divider.splitID) }
                 )
@@ -187,36 +232,65 @@ struct TerminalSplitWorkspaceView: View {
 
     private var broadcastSafetyBanner: some View {
         HStack(spacing: 8) {
-            Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 13, weight: .bold)).foregroundStyle(MobilePalette.amber)
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(MobileType.footnoteStrong)
+                .foregroundStyle(MobilePalette.amber)
+                .accessibilityHidden(true)
             Text("广播输入已开启 · 键入内容将同步发送至当前 \(terminalStore.visibleTerminalSessions.count) 个分屏终端")
-                .font(MobileType.captionStrong).foregroundStyle(MobilePalette.text).lineLimit(1)
-            Spacer()
-            Button("关闭广播") { terminalStore.setBroadcastInputEnabled(false) }
-                .font(MobileType.captionStrong).foregroundStyle(MobilePalette.amber)
+                .font(MobileType.captionStrong)
+                .foregroundStyle(MobilePalette.text)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button {
+                terminalStore.setBroadcastInputEnabled(false)
+            } label: {
+                Text("关闭广播")
+                    .font(MobileType.captionStrong)
+                    .foregroundStyle(MobilePalette.amber)
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 14).padding(.vertical, 6)
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
         .background(MobilePalette.amber.opacity(0.14))
         .overlay(alignment: .bottom) { Rectangle().fill(MobilePalette.amber.opacity(0.35)).frame(height: 0.5) }
     }
 
     private var emptyTelemetryFallback: some View {
         VStack(spacing: 10) {
-            Image(systemName: "waveform.path.ecg").font(.system(size: 26)).foregroundStyle(MobilePalette.secondary)
-            Text("自定义会话暂无主机监控卡片").font(MobileType.footnoteMedium).foregroundStyle(MobilePalette.secondary)
+            Image(systemName: "waveform.path.ecg")
+                .font(.title2)
+                .foregroundStyle(MobilePalette.secondary)
+                .accessibilityHidden(true)
+            Text("自定义会话暂无主机监控卡片")
+                .font(MobileType.footnoteMedium)
+                .foregroundStyle(MobilePalette.secondary)
             Button("切换为双终端分屏") { terminalStore.setWorkspaceMode(.sideBySideTerminals) }
-                .font(MobileType.footnoteStrong).foregroundStyle(MobilePalette.accentText)
+                .font(MobileType.footnoteStrong)
+                .foregroundStyle(MobilePalette.accentText)
+                .frame(minHeight: MobileMetrics.minTapSize)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity).background(MobilePalette.background)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(MobilePalette.background)
     }
 }
 
 private struct SplitDividerHandle: View {
+    private static let snapDetents: [Double] = [1.0 / 3.0, 0.5, 2.0 / 3.0]
+    private static let snapThreshold: Double = 0.022
+
     let axis: TerminalSplitTree.Axis
     let currentRatio: Double
     let availableSpan: CGFloat
+    let onDragActiveChanged: (Bool) -> Void
     let onRatioChanged: (Double) -> Void
     let onDoubleTapReset: () -> Void
+
     @State private var dragBaseRatio: Double?
+    @State private var activeDetentIndex: Int?
 
     var body: some View {
         ZStack {
@@ -236,18 +310,40 @@ private struct SplitDividerHandle: View {
                 .onChanged { value in
                     if dragBaseRatio == nil {
                         dragBaseRatio = currentRatio
-                        UISelectionFeedbackGenerator().selectionChanged()
+                        onDragActiveChanged(true)
                     }
                     let delta = axis == .horizontal ? value.translation.width : value.translation.height
-                    onRatioChanged((dragBaseRatio ?? currentRatio) + Double(delta / max(1, availableSpan)))
+                    let rawRatio = (dragBaseRatio ?? currentRatio) + Double(delta / max(1, availableSpan))
+                    let (snapped, detentIndex) = applyMagneticDetents(to: rawRatio)
+                    if detentIndex != activeDetentIndex {
+                        activeDetentIndex = detentIndex
+                        if detentIndex != nil {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                        }
+                    }
+                    onRatioChanged(snapped)
                 }
-                .onEnded { _ in dragBaseRatio = nil }
+                .onEnded { _ in
+                    dragBaseRatio = nil
+                    activeDetentIndex = nil
+                    onDragActiveChanged(false)
+                }
         )
         .onTapGesture(count: 2) {
-            dragBaseRatio = nil; onDoubleTapReset()
+            dragBaseRatio = nil
+            activeDetentIndex = nil
+            onDragActiveChanged(false)
+            onDoubleTapReset()
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
-        .accessibilityLabel(axis == .horizontal ? "拖动调整分屏宽度（双击恢复等宽）" : "拖动调整分屏高度（双击恢复等高）")
+        .accessibilityLabel(axis == .horizontal ? "拖动调整分屏宽度，双击恢复等宽" : "拖动调整分屏高度，双击恢复等高")
+    }
+
+    private func applyMagneticDetents(to raw: Double) -> (Double, Int?) {
+        for (index, detent) in Self.snapDetents.enumerated() where abs(raw - detent) <= Self.snapThreshold {
+            return (detent, index)
+        }
+        return (raw, nil)
     }
 }
 

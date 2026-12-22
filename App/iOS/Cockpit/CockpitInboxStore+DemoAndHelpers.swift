@@ -151,9 +151,10 @@ public extension CockpitInboxStore {
 
     /// Autopilot run bound to `session` (by controller UUID or persistent PTY session id).
     func autopilotSummary(for session: MobileTerminalSessionController) -> CockpitAutopilotSummary? {
-        autopilotSummaries.first(where: {
-            $0.sessionID == session.id.uuidString
-                || (!session.ptySessionID.isEmpty && $0.sessionID == session.ptySessionID)
+        let ptyID = session.ptySessionID
+        return autopilotSummaries.first(where: { item in
+            item.sessionID == session.id.uuidString
+                || (ptyID.map { !$0.isEmpty && item.sessionID == $0 } ?? false)
         })
     }
 
@@ -163,10 +164,11 @@ public extension CockpitInboxStore {
     }
 
     func hasPendingApproval(for session: MobileTerminalSessionController) -> Bool {
-        if session.aiActivityState.isWaitingApproval { return true }
-        return pendingApprovals.contains {
-            $0.sessionID == session.id.uuidString
-                || (!session.ptySessionID.isEmpty && $0.sessionID == session.ptySessionID)
+        if session.state.activity == .waitingApproval || session.state.approvalHint != nil { return true }
+        let ptyID = session.ptySessionID
+        return pendingApprovals.contains { item in
+            item.sessionID == session.id.uuidString
+                || (ptyID.map { !$0.isEmpty && item.sessionID == $0 } ?? false)
         }
     }
 

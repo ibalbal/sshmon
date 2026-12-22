@@ -59,8 +59,7 @@ public extension MobileAppModel {
         let effective = (trimmed?.isEmpty == false) ? trimmed : nil
         session.shareCollabID = effective
         ecosystemStore.bindSession(session.id.uuidString, toShareID: effective)
-        let ptyID = session.ptySessionID.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !ptyID.isEmpty {
+        if let ptyID = session.ptySessionID?.trimmingCharacters(in: .whitespacesAndNewlines), !ptyID.isEmpty {
             ecosystemStore.bindSession(ptyID, toShareID: effective)
         }
         if let effective, !ecosystemStore.revokedShareIDs.contains(effective) {
@@ -113,7 +112,7 @@ public extension MobileEcosystemStore {
         if let mapped = shareID(forSessionID: clean) { return mapped }
         if let live = liveSessions.first(where: {
             $0.id.uuidString.caseInsensitiveCompare(clean) == .orderedSame
-                || (!$0.ptySessionID.isEmpty && $0.ptySessionID == clean)
+                || ($0.ptySessionID.map { !$0.isEmpty && $0 == clean } ?? false)
         }), let sid = live.shareCollabID?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty {
             return sid
         }

@@ -1,4 +1,5 @@
 import SSHMonCore
+import SwiftTerm
 import SwiftUI
 
 // MARK: - Previews (Terminal Launcher & Full-Screen States, Dark & Light)
@@ -33,12 +34,15 @@ private enum TerminalPreviewFixtures {
         }
         if hasSessions {
             let s1 = MobileTerminalSessionController.makePreviewSession(
-                title: "prod-01", phase: .connected, cols: 120, rows: 40,
-                sampleOutput: sampleANSI, appearanceStore: appearanceStore
+                title: "prod-01", linkKind: .connected, cols: 120, rows: 40,
+                sampleOutput: sampleANSI,
+                hostView: MobileTerminalView(frame: .zero, windowRenderProvider: m.windowRenderRegistry),
+                appearanceStore: appearanceStore, checkpoints: m.terminalCheckpointStore
             )
             let s2 = MobileTerminalSessionController.makePreviewSession(
-                title: "mysql-01", phase: .connecting, cols: 80, rows: 24,
-                appearanceStore: appearanceStore
+                title: "mysql-01", linkKind: .connecting, cols: 80, rows: 24,
+                hostView: MobileTerminalView(frame: .zero, windowRenderProvider: m.windowRenderRegistry),
+                appearanceStore: appearanceStore, checkpoints: m.terminalCheckpointStore
             )
             m.terminalStore.registerSessions([s1, s2], selecting: s1.id)
         }
@@ -47,30 +51,40 @@ private enum TerminalPreviewFixtures {
 
     @MainActor
     static func fullScreenStore(
-        phase: MobileTerminalSessionController.ConnectionPhase,
+        linkKind: MobileTerminalSessionController.PreviewLinkKind,
         sessionCount: Int = 3
     ) -> TerminalStore {
         let appearanceStore = TerminalAppearanceStore.makeIsolated()
-        let store = TerminalStore(appearanceStore: appearanceStore)
+        let registry = MobileTerminalWindowRenderRegistry()
+        let checkpoints = TerminalCheckpointStore(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent("airtty-preview-\(UUID().uuidString)", isDirectory: true)
+        )
+        let store = TerminalStore(
+            appearanceStore: appearanceStore,
+            windowRenderProvider: registry,
+            checkpoints: checkpoints
+        )
         let titles = ["prod-01", "mysql-01", "staging", "worker-01"]
         var list: [MobileTerminalSessionController] = []
         for idx in 0..<max(1, sessionCount) {
-            let p: MobileTerminalSessionController.ConnectionPhase
+            let kind: MobileTerminalSessionController.PreviewLinkKind
             if idx == 0 {
-                p = phase
+                kind = linkKind
             } else if idx == 1 {
-                p = .connecting
+                kind = .connecting
             } else if idx == 2 {
-                p = .failed("connection reset")
+                kind = .failed("connection reset")
             } else {
-                p = .connected
+                kind = .connected
             }
             list.append(
                 MobileTerminalSessionController.makePreviewSession(
                     title: titles[idx % titles.count],
-                    phase: p,
+                    linkKind: kind,
                     sampleOutput: sampleANSI,
-                    appearanceStore: appearanceStore
+                    hostView: MobileTerminalView(frame: .zero, windowRenderProvider: registry),
+                    appearanceStore: appearanceStore,
+                    checkpoints: checkpoints
                 )
             )
         }
@@ -99,16 +113,16 @@ private struct TerminalLauncherPreviewHost: View {
 #Preview("终端启动页 · 无最近连接 深色") { TerminalLauncherPreviewHost(model: TerminalPreviewFixtures.launcherModel(hasSessions: false, hasRecent: false)).preferredColorScheme(.dark) }
 #Preview("终端启动页 · 无最近连接 浅色") { TerminalLauncherPreviewHost(model: TerminalPreviewFixtures.launcherModel(hasSessions: false, hasRecent: false)).preferredColorScheme(.light) }
 
-#Preview("全屏终端 · 连接中 深色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(phase: .connecting)).preferredColorScheme(.dark) }
-#Preview("全屏终端 · 连接中 浅色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(phase: .connecting)).preferredColorScheme(.light) }
-#Preview("全屏终端 · 已连接 深色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(phase: .connected)).preferredColorScheme(.dark) }
-#Preview("全屏终端 · 已连接 浅色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(phase: .connected)).preferredColorScheme(.light) }
-#Preview("全屏终端 · 断开横幅 深色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(phase: .failed("timeout"))).preferredColorScheme(.dark) }
-#Preview("全屏终端 · 断开横幅 浅色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(phase: .failed("timeout"))).preferredColorScheme(.light) }
-#Preview("全屏终端 · 多标签滚动 深色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(phase: .connected, sessionCount: 4)).preferredColorScheme(.dark) }
-#Preview("全屏终端 · 多标签滚动 浅色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(phase: .connected, sessionCount: 4)).preferredColorScheme(.light) }
-#Preview("全屏终端 · 横屏 深色", traits: .landscapeLeft) { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(phase: .connected)).preferredColorScheme(.dark) }
-#Preview("全屏终端 · 横屏 浅色", traits: .landscapeLeft) { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(phase: .connected)).preferredColorScheme(.light) }
-#Preview("全屏终端 · 字号浮层 深色") { MobileFullScreenTerminalView(previewShowFontHUD: true).environment(TerminalPreviewFixtures.fullScreenStore(phase: .connected)).preferredColorScheme(.dark) }
-#Preview("全屏终端 · 字号浮层 浅色") { MobileFullScreenTerminalView(previewShowFontHUD: true).environment(TerminalPreviewFixtures.fullScreenStore(phase: .connected)).preferredColorScheme(.light) }
+#Preview("全屏终端 · 连接中 深色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .connecting)).preferredColorScheme(.dark) }
+#Preview("全屏终端 · 连接中 浅色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .connecting)).preferredColorScheme(.light) }
+#Preview("全屏终端 · 已连接 深色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .connected)).preferredColorScheme(.dark) }
+#Preview("全屏终端 · 已连接 浅色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .connected)).preferredColorScheme(.light) }
+#Preview("全屏终端 · 断开横幅 深色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .failed("timeout"))).preferredColorScheme(.dark) }
+#Preview("全屏终端 · 断开横幅 浅色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .failed("timeout"))).preferredColorScheme(.light) }
+#Preview("全屏终端 · 多标签滚动 深色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .connected, sessionCount: 4)).preferredColorScheme(.dark) }
+#Preview("全屏终端 · 多标签滚动 浅色") { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .connected, sessionCount: 4)).preferredColorScheme(.light) }
+#Preview("全屏终端 · 横屏 深色", traits: .landscapeLeft) { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .connected)).preferredColorScheme(.dark) }
+#Preview("全屏终端 · 横屏 浅色", traits: .landscapeLeft) { MobileFullScreenTerminalView().environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .connected)).preferredColorScheme(.light) }
+#Preview("全屏终端 · 字号浮层 深色") { MobileFullScreenTerminalView(previewShowFontHUD: true).environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .connected)).preferredColorScheme(.dark) }
+#Preview("全屏终端 · 字号浮层 浅色") { MobileFullScreenTerminalView(previewShowFontHUD: true).environment(TerminalPreviewFixtures.fullScreenStore(linkKind: .connected)).preferredColorScheme(.light) }
 #endif

@@ -6,7 +6,8 @@ import UIKit
 /// - Press-and-hold auto-repeating `↑` `↓` `←` `→` keys with acceleration
 /// - Sticky `Ctrl` / `Alt` / `Cmd` modifiers (tap = latch, double-tap = lock)
 /// - User-customizable key bar slots persisted in `UserDefaults`
-/// - Live Snippets / Runbooks `UIMenu` + dedicated Hide-Keyboard button
+/// - Live Snippets / Runbooks `UIMenu` (pushed via `MobileTerminalHostSnippet`) + dedicated Hide-Keyboard button
+@MainActor
 public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecognizerDelegate {
     public static let slotsDefaultsKey = "ios.terminal.toolbarSlots.v1"
 
@@ -43,9 +44,8 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
     // Double-tap sticky lock tracking
     private var lastModifierTapTime: [MobileTerminalKeySlot: TimeInterval] = [:]
 
-    // Dynamic snippets injected from `MobileSnippetVault`
-    public var customSnippets: [MobileTerminalSnippetItem] = []
-    public var onSelectCustomSnippet: ((MobileTerminalSnippetItem) -> Void)?
+    // Dynamic snippets projected from `06C-B` via `MobileTerminalHostView.updateCustomSnippets(_:)`
+    public var customSnippets: [MobileTerminalHostSnippet] = []
 
     public private(set) var activeSlots: [MobileTerminalKeySlot] = []
 
@@ -110,7 +110,8 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
     }
 
     deinit {
-        stopKeyRepeat()
+        repeatDelayWorkItem?.cancel()
+        repeatTimer?.invalidate()
     }
 
     override public var intrinsicContentSize: CGSize {
@@ -118,7 +119,7 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
     }
 
     public func attach(to view: MobileTerminalView) {
-        self.terminalView = view
+        terminalView = view
         syncModifierStates()
     }
 
@@ -199,7 +200,7 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
         keyScrollView.alwaysBounceHorizontal = false
         keyScrollView.delaysContentTouches = false
         keyScrollView.canCancelContentTouches = true
-        // Disable 1-finger scroll on keyScrollView so 1-finger horizontal slide acts as Cursor Trackpad!
+        // Disable 1-finger scroll on keyScrollView so 1-finger horizontal slide acts as Cursor Trackpad.
         keyScrollView.panGestureRecognizer.minimumNumberOfTouches = 2
         addSubview(keyScrollView)
 
@@ -210,7 +211,6 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
         keyStack.spacing = 4
         keyScrollView.addSubview(keyStack)
 
-        // Pinned trailing utility cluster: Snippets/Customize Menu (`⚡`) + Hide Keyboard (`⌄`)
         let trailingCluster = UIStackView()
         trailingCluster.translatesAutoresizingMaskIntoConstraints = false
         trailingCluster.axis = .horizontal
@@ -225,11 +225,10 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
 
         let hideKBButton = makeActionIconButton(systemImage: "keyboard.chevron.compact.down", accessibilityLabel: "收起软键盘") { [weak self] in
             self?.stopKeyRepeat()
-            _ = self?.terminalView?.resignFirstResponder()
+            _ = self?.terminalView?.resignHostFocus()
         }
         trailingCluster.addArrangedSubview(hideKBButton)
 
-        // Trackpad HUD pill (visible while sliding finger horizontally to scrub cursor)
         trackpadHUD.translatesAutoresizingMaskIntoConstraints = false
         trackpadHUD.font = UIFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
         trackpadHUD.textAlignment = .center
@@ -241,7 +240,7 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
         trackpadHUD.isUserInteractionEnabled = false
         addSubview(trackpadHUD)
 
-        let bottomConstraint = keyScrollView.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -5)
+        let bottomConstraint = keyScrollView.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -4)
         bottomConstraint.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
@@ -250,11 +249,11 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
             topBorder.trailingAnchor.constraint(equalTo: trailingAnchor),
             topBorder.heightAnchor.constraint(equalToConstant: 0.5),
 
-            keyScrollView.topAnchor.constraint(equalTo: topAnchor, constant: 5),
+            keyScrollView.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             keyScrollView.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 5),
             keyScrollView.trailingAnchor.constraint(equalTo: trailingCluster.leadingAnchor, constant: -5),
             bottomConstraint,
-            keyScrollView.heightAnchor.constraint(equalToConstant: 38),
+            keyScrollView.heightAnchor.constraint(equalToConstant: 40),
 
             keyStack.topAnchor.constraint(equalTo: keyScrollView.contentLayoutGuide.topAnchor),
             keyStack.bottomAnchor.constraint(equalTo: keyScrollView.contentLayoutGuide.bottomAnchor),
@@ -264,7 +263,7 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
 
             trailingCluster.centerYAnchor.constraint(equalTo: keyScrollView.centerYAnchor),
             trailingCluster.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -5),
-            trailingCluster.heightAnchor.constraint(equalToConstant: 38),
+            trailingCluster.heightAnchor.constraint(equalToConstant: 40),
 
             trackpadHUD.centerXAnchor.constraint(equalTo: centerXAnchor),
             trackpadHUD.centerYAnchor.constraint(equalTo: keyScrollView.centerYAnchor),
@@ -272,7 +271,6 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
             trackpadHUD.widthAnchor.constraint(greaterThanOrEqualToConstant: 164),
         ])
 
-        // 1-finger Trackpad Scrub pan across the entire toolbar
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleTrackpadPan(_:)))
         pan.maximumNumberOfTouches = 1
         pan.cancelsTouchesInView = true
@@ -309,7 +307,6 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
-    /// Programmatic entry point (also directly testable in unit tests) for cursor trackpad scrubbing.
     @discardableResult
     public func applyTrackpadScrubDelta(dx: CGFloat, dy: CGFloat) -> (horizontalSteps: Int, verticalSteps: Int) {
         let stepThresholdX: CGFloat = 13.0
@@ -350,10 +347,7 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
             totalScrubCols = 0
             selectionFeedback.prepare()
             updateTrackpadHUDLabel()
-            UIView.animate(withDuration: 0.14) {
-                self.trackpadHUD.alpha = 1.0
-                self.keyScrollView.alpha = 0.22
-            }
+            setTrackpadHUDVisible(true)
         case .changed:
             let delta = gesture.translation(in: self)
             gesture.setTranslation(.zero, in: self)
@@ -365,10 +359,19 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
             isTrackpadScrubbing = false
             scrubResidualX = 0
             scrubResidualY = 0
-            UIView.animate(withDuration: 0.18) {
-                self.trackpadHUD.alpha = 0.0
-                self.keyScrollView.alpha = 1.0
-            }
+            setTrackpadHUDVisible(false)
+        }
+    }
+
+    /// Peripheral status pill fade aligned strictly to `fade.quick` (0.15 s ease-out, interruptible).
+    private func setTrackpadHUDVisible(_ visible: Bool) {
+        UIView.animate(
+            withDuration: 0.15,
+            delay: 0,
+            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
+        ) {
+            self.trackpadHUD.alpha = visible ? 1.0 : 0.0
+            self.keyScrollView.alpha = visible ? 0.22 : 1.0
         }
     }
 
@@ -438,18 +441,19 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
     private func scheduleRepeatTimer(slot: MobileTerminalKeySlot, interval: TimeInterval) {
         repeatTimer?.invalidate()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            guard let self, !self.isTrackpadScrubbing else {
-                self?.stopKeyRepeat()
-                return
-            }
-            self.repeatTickCount += 1
-            self.triggerSlot(slot)
-            if self.repeatTickCount % 2 == 0 {
-                self.selectionFeedback.selectionChanged()
-            }
-            // Accelerate smoothly after 12 repeats
-            if self.repeatTickCount == 12 {
-                self.scheduleRepeatTimer(slot: slot, interval: 0.032)
+            MainActor.assumeIsolated {
+                guard let self, !self.isTrackpadScrubbing else {
+                    self?.stopKeyRepeat()
+                    return
+                }
+                self.repeatTickCount += 1
+                self.triggerSlot(slot)
+                if self.repeatTickCount % 2 == 0 {
+                    self.selectionFeedback.selectionChanged()
+                }
+                if self.repeatTickCount == 12 {
+                    self.scheduleRepeatTimer(slot: slot, interval: 0.032)
+                }
             }
         }
         RunLoop.main.add(timer, forMode: .common)

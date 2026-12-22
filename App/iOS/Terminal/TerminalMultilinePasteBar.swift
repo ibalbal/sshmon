@@ -1,3 +1,4 @@
+import SSHMonCore
 import SwiftUI
 import SwiftTerm
 import UIKit
@@ -7,13 +8,15 @@ public struct PendingMultilinePasteItem: Equatable, Sendable {
     public let lineCount: Int
     public let byteCount: Int
     public let strippedControlSequences: Bool
+    public let writeTarget: TerminalWriteTarget
 
-    public init(text: String, lineCount: Int) {
+    public init(text: String, lineCount: Int, writeTarget: TerminalWriteTarget) {
         let inspected = MobileTerminalPasteSanitizer.inspect(text)
         self.text = inspected.sanitizedText.isEmpty ? text : inspected.sanitizedText
         self.lineCount = max(lineCount, inspected.lineCount)
         self.byteCount = self.text.utf8.count
         self.strippedControlSequences = inspected.strippedDangerousControls
+        self.writeTarget = writeTarget
     }
 }
 

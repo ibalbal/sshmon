@@ -1,31 +1,32 @@
-import SwiftUI
 import SwiftTerm
+import SwiftUI
 import UIKit
 
 private struct TerminalPresentationEnvironment: Equatable {
     let sessionID: UUID
     let isDark: Bool
     let dynamicTypeSize: DynamicTypeSize
+    let accessibility: TerminalAccessibilityPreferences
 }
 
-/// Lightweight container UIView that attaches `session.terminalView` without recreating it on tab switches
-/// and directly notifies `TerminalFirstResponderCoordinator` once mounted into a window.
+/// Lightweight container UIView that attaches `session.hostView` without recreating it on tab/split switches
+/// and notifies `TerminalFirstResponderCoordinator` once mounted into a `UIWindow`.
 final class TerminalHostContainerView: UIView {
     private var sessionID: UUID?
     private weak var responderCoordinator: TerminalFirstResponderCoordinator?
 
     func attach(
-        _ terminalView: MobileTerminalView,
+        _ hostView: any MobileTerminalHostView,
         sessionID: UUID,
         responderCoordinator: TerminalFirstResponderCoordinator
     ) {
         self.sessionID = sessionID
         self.responderCoordinator = responderCoordinator
-        if terminalView.superview !== self {
+        if let uiView = hostView as? UIView, uiView.superview !== self {
             subviews.forEach { $0.removeFromSuperview() }
-            terminalView.frame = bounds
-            terminalView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            addSubview(terminalView)
+            uiView.frame = bounds
+            uiView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(uiView)
         }
         notifyHostMountedIfInWindow()
     }
@@ -54,20 +55,25 @@ private struct TerminalHostViewRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> TerminalHostContainerView {
         let container = TerminalHostContainerView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
-        container.attach(session.terminalView, sessionID: session.id, responderCoordinator: responderCoordinator)
+        container.attach(session.hostView, sessionID: session.id, responderCoordinator: responderCoordinator)
         return container
     }
 
     func updateUIView(_ uiView: TerminalHostContainerView, context: Context) {
-        uiView.attach(session.terminalView, sessionID: session.id, responderCoordinator: responderCoordinator)
+        uiView.attach(session.hostView, sessionID: session.id, responderCoordinator: responderCoordinator)
     }
 }
 
-/// Single SwiftUI environment sync owner for terminal appearance (`colorScheme` + `dynamicTypeSize`)
-/// and direct host mount bridge to `TerminalFirstResponderCoordinator`.
+/// Single SwiftUI environment sync owner for terminal appearance (`colorScheme`, `dynamicTypeSize`,
+/// and system accessibility preferences) and direct host mount bridge to `TerminalFirstResponderCoordinator`.
 struct MobileTerminalRepresentable: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var accessibilityReduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var accessibilityDifferentiateWithoutColor
+
     var session: MobileTerminalSessionController
     let responderCoordinator: TerminalFirstResponderCoordinator
 
@@ -75,7 +81,14 @@ struct MobileTerminalRepresentable: View {
         TerminalPresentationEnvironment(
             sessionID: session.id,
             isDark: colorScheme == .dark,
-            dynamicTypeSize: dynamicTypeSize
+            dynamicTypeSize: dynamicTypeSize,
+            accessibility: TerminalAccessibilityPreferences(
+                increasedContrast: colorSchemeContrast == .increased,
+                reduceMotion: accessibilityReduceMotion,
+                reduceTransparency: accessibilityReduceTransparency,
+                prefersNonBlinkingCursor: accessibilityReduceMotion,
+                differentiateWithoutColor: accessibilityDifferentiateWithoutColor
+            )
         )
     }
 
@@ -85,7 +98,11 @@ struct MobileTerminalRepresentable: View {
             responderCoordinator: responderCoordinator
         )
         .onChange(of: presentationEnvironment, initial: true) { _, next in
-            session.syncPresentation(isDark: next.isDark, dynamicTypeSize: next.dynamicTypeSize)
+            session.syncPresentation(
+                isDark: next.isDark,
+                dynamicTypeSize: next.dynamicTypeSize,
+                accessibility: next.accessibility
+            )
         }
     }
 }

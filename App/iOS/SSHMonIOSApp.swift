@@ -1,4 +1,5 @@
 import SSHMonCore
+import SwiftTerm
 import SwiftUI
 import UIKit
 import SSHMonShared
@@ -9,7 +10,7 @@ struct DebugLaunchOptions {
     static let isRouteSnapshot: Bool = {
         let options = parse()
         guard options.isDemo, let screen = options.screen else { return false }
-        return ["terminal", "terminal-split", "fleet", "nodes"].contains(screen)
+        return ["terminal", "terminal-split", "terminal-observer", "terminal-recovery", "fleet", "nodes"].contains(screen)
     }()
 
     let isDemo: Bool
@@ -94,11 +95,23 @@ struct SSHMonIOSApp: App {
         #if DEBUG
         let opts = DebugLaunchOptions.parse()
         self.debugOptions = opts
-        if opts.isDemo || opts.screen != nil {
+        if ProcessInfo.processInfo.arguments.contains("--run-ios-unit-tests") {
+            let isolated = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.root")
+            let isolatedAuthKeychain = MobileKeychainStore(service: "com.airtty.ios.test.root.auth")
+            _model = State(initialValue: MobileAppModel(
+                autoBootstrap: false,
+                terminalAppearanceStore: isolated,
+                authKeychainStore: isolatedAuthKeychain
+            ))
+        } else if opts.isDemo || opts.screen != nil {
             let demoAppearanceStore = TerminalAppearanceStore.makeIsolated(
                 suiteName: "com.airtty.ios.demo.terminalAppearance"
             )
-            let demoModel = MobileAppModel(autoBootstrap: false, terminalAppearanceStore: demoAppearanceStore)
+            let demoModel = MobileAppModel(
+                autoBootstrap: false,
+                terminalAppearanceStore: demoAppearanceStore,
+                authKeychainStore: MobileKeychainStore(service: "com.airtty.ios.demo.auth")
+            )
             if let appearance = opts.appearance {
                 demoModel.appearanceMode = appearance
             }
@@ -147,34 +160,43 @@ struct SSHMonIOSApp: App {
             case "detail":
                 demoModel.selectedTab = .nodes
                 demoModel.dashboardPath = [FleetStore.demoIDs[0]]
-            case "terminal", "terminal-split", "fleet", "nodes":
+            case "terminal", "terminal-split", "terminal-observer", "terminal-recovery", "fleet", "nodes":
+                let renderRegistry = demoModel.windowRenderRegistry
+                let checkpoints = demoModel.terminalCheckpointStore
                 let s1 = MobileTerminalSessionController.makePreviewSession(
                     title: "prod-01", subtitle: "node-preview",
                     target: .init(serverID: FleetStore.demoIDs[0].uuidString, peerNodeID: "node-preview", peerService: .peer),
                     route: .init(kind: .lan, engine: .netd, rttMs: 4, bypassTUN: true,
                                  interface: "en0", peerService: .peer, observedAt: .now),
-                    phase: .connected, cols: 80, rows: 24,
+                    linkKind: opts.screen == "terminal-observer" ? .observer(controllerName: "Mac Studio") : .connected,
+                    cols: 80, rows: 24,
                     sampleOutput: DebugLaunchOptions.sampleTerminalANSI,
-                    appearanceStore: demoAppearanceStore
+                    hostView: MobileTerminalView(frame: .zero, windowRenderProvider: renderRegistry),
+                    appearanceStore: demoAppearanceStore, checkpoints: checkpoints
                 )
                 let s2 = MobileTerminalSessionController.makePreviewSession(
                     title: "mysql-01", subtitle: "dba@mysql-01:22",
                     target: .init(serverID: FleetStore.demoIDs[1].uuidString, host: "10.0.0.11", port: 22, username: "dba"),
                     route: .init(kind: .direct, engine: .sshcore, rttMs: 24, observedAt: .now),
-                    phase: .connected, cols: 80, rows: 24,
+                    linkKind: .connected, cols: 80, rows: 24,
                     sampleOutput: "\u{001B}[32mdba@mysql-01\u{001B}[0m:~$ SHOW PROCESSLIST;\r\n+----+------+-----------+------+---------+------+\r\n| Id | User | Host      | db   | Command | Time |\r\n+----+------+-----------+------+---------+------+\r\n| 42 | app  | 10.0.0.10 | prod | Query   |    0 |\r\n+----+------+-----------+------+---------+------+\r\n",
-                    appearanceStore: demoAppearanceStore
+                    hostView: MobileTerminalView(frame: .zero, windowRenderProvider: renderRegistry),
+                    appearanceStore: demoAppearanceStore, checkpoints: checkpoints
                 )
                 let s3 = MobileTerminalSessionController.makePreviewSession(
-                    title: "staging", phase: .failed("connection reset"), cols: 80, rows: 24,
-                    appearanceStore: demoAppearanceStore
+                    title: "staging", linkKind: .failed("connection reset"), cols: 80, rows: 24,
+                    hostView: MobileTerminalView(frame: .zero, windowRenderProvider: renderRegistry),
+                    appearanceStore: demoAppearanceStore, checkpoints: checkpoints
                 )
                 demoModel.terminalStore.registerSessions([s1, s2, s3], selecting: s1.id)
                 if opts.screen == "terminal-split" {
                     _ = demoModel.terminalStore.openSessionInRightSplit(s2.id)
                     _ = demoModel.terminalStore.focusSession(id: s1.id)
                 }
-                if opts.screen == "fleet" || opts.screen == "nodes" {
+                if opts.screen == "terminal-recovery" {
+                    demoModel.selectedTab = .terminal
+                    demoModel.terminalStore.isPresentingWorkspace = false
+                } else if opts.screen == "fleet" || opts.screen == "nodes" {
                     demoModel.selectedTab = .nodes
                     demoModel.dashboardPath = []
                 } else {
@@ -208,7 +230,8 @@ struct SSHMonIOSApp: App {
             )
             .task {
                 #if DEBUG
-                if DebugLaunchOptions.isRouteSnapshot { return }
+                if DebugLaunchOptions.isRouteSnapshot
+                    || ProcessInfo.processInfo.arguments.contains("--run-ios-unit-tests") { return }
                 #endif
                 do {
                     let client = try MobileBridgeClient.connectionClient()
@@ -248,12 +271,19 @@ struct SSHMonIOSApp: App {
                 .task {
                 if ProcessInfo.processInfo.arguments.contains("--run-ios-unit-tests") {
                     let report = await MobileIOSFeatureVerificationSuite.runAll()
-                    let summary = "PASSED=\(report.passed) FAILED=\(report.failed.count)\n" + report.failed.joined(separator: "\n")
+                    var lines: [String] = ["PASSED=\(report.passed) FAILED=\(report.failed.count)"]
+                    lines.append(contentsOf: report.passedNames.map { "PASS\t\($0)" })
+                    lines.append(contentsOf: report.failed.map { "FAIL\t\($0)" })
+                    let summary = lines.joined(separator: "\n") + "\n"
                     if let outIdx = ProcessInfo.processInfo.arguments.firstIndex(where: { $0.hasPrefix("--test-report=") }) {
                         let path = String(ProcessInfo.processInfo.arguments[outIdx].dropFirst("--test-report=".count))
-                        try? summary.write(toFile: path, atomically: true, encoding: .utf8)
+                        do {
+                            try summary.write(toFile: path, atomically: true, encoding: .utf8)
+                        } catch {
+                            NSLog("[IOS-TEST] Failed to write report to %@: %@", path, error.localizedDescription)
+                        }
                     }
-                    print("[IOS-TEST SUMMARY] \(summary)")
+                    print("[IOS-TEST SUMMARY] PASSED=\(report.passed) FAILED=\(report.failed.count)")
                     exit(report.allPassed ? 0 : 1)
                 }
             }
@@ -267,6 +297,7 @@ struct SSHMonIOSApp: App {
             #endif
             model.setSceneActive(newPhase == .active)
             if newPhase == .background {
+                Task { await model.terminalStore.saveAllCheckpoints() }
                 MobileLifecycleCoordinator.shared.notifyEnvironment(.sleep)
             } else if oldPhase == .background {
                 MobileLifecycleCoordinator.shared.notifyEnvironment(.wake)

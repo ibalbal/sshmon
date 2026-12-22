@@ -40,8 +40,8 @@ silently drift CI/verification runs.
   go         go-vet, go-test, go-race
   swift      swift-sshmonkit, swift-swiftterm
   app        netd-fixture, macos-app
-  ios        ios-build
-  required-tests runs automatically after go-test, swift-sshmonkit or macos-app; macos-app pulls in netd-fixture.
+  ios        ios-build, ios-tests
+  required-tests runs automatically after go-test, swift-sshmonkit or macos-app; macos-app pulls in netd-fixture; ios-tests pulls in ios-build.
 
 The netd fixture is always built from the current source into the run directory and passed to the
 App tests. Setting TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR (or AIRTTY_NETD_KILL_FIXTURE_DIR) passes
@@ -234,7 +234,19 @@ step_macos_app() {
 }
 
 step_ios_build() {
+  if [[ -z "${IOS_DESTINATION:-}" ]]; then
+    local sim_udid="${IOS_SIMULATOR_IPHONE_UDID:-BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2}"
+    if xcrun simctl list devices available 2>/dev/null | grep -q "$sim_udid"; then
+      IOS_DESTINATION="id=$sim_udid" bash scripts/build-ios.sh
+      return $?
+    fi
+  fi
   bash scripts/build-ios.sh
+}
+
+step_ios_tests() {
+  local app_path="$ROOT/.build/IOSDerivedData/Build/Products/${CONFIGURATION:-Debug}-iphonesimulator/SSHMonIOS.app"
+  python3 -B "$ROOT/scripts/lib/test_all_ios_suite.py" "$app_path" "$RUN_DIR"
 }
 
 step_required_tests() {
@@ -252,6 +264,7 @@ ta_plan_step swift-swiftterm step_swift_swiftterm
 ta_plan_step netd-fixture step_netd_fixture
 ta_plan_step macos-app step_macos_app
 ta_plan_step ios-build step_ios_build
+ta_plan_step ios-tests step_ios_tests
 ta_plan_step required-tests step_required_tests
 
 # Resolve the selection before anything is recorded so that a bad --only fails fast.
@@ -264,11 +277,12 @@ else
       go) ta_select go-vet; ta_select go-test; ta_select go-race ;;
       swift) ta_select swift-sshmonkit; ta_select swift-swiftterm ;;
       app) ta_select netd-fixture; ta_select macos-app ;;
-      ios) ta_select ios-build ;;
+      ios) ta_select ios-build; ta_select ios-tests ;;
       *) ta_select "$item" ;;
     esac
   done
   if ta_is_selected macos-app; then ta_select netd-fixture; fi
+  if ta_is_selected ios-tests; then ta_select ios-build; fi
   if ta_is_selected go-test || ta_is_selected macos-app || ta_is_selected swift-sshmonkit; then ta_select required-tests; fi
 fi
 selected_count=0

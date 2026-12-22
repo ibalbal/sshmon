@@ -1,45 +1,52 @@
 #if os(iOS) || os(visionOS)
 import UIKit
 
-// MARK: - iPad Magic Keyboard & Bluetooth Hardware Keyboard Shortcuts
+// MARK: - iPad Magic Keyboard & Bluetooth Hardware Keyboard Shortcuts & Logical Key Routing
 
 extension MobileTerminalView {
     @discardableResult
-    func handleCommandEquivalent(key: String, shift: Bool) -> Bool {
+    func handleCommandEquivalent(key: String, shift: Bool, alt: Bool = false) -> Bool {
+        if alt { return false }
         switch key {
         case "t":
-            mobileDelegate?.mobileTerminalPerformShortcut(source: self, action: .newTab)
+            triggerShortcut(.newTab)
             return true
         case "w":
-            mobileDelegate?.mobileTerminalPerformShortcut(source: self, action: .closeTab)
+            triggerShortcut(.closeTab)
             return true
         case "f":
-            mobileDelegate?.mobileTerminalPerformShortcut(source: self, action: .toggleSearch)
+            triggerShortcut(.toggleSearch)
+            return true
+        case "g":
+            triggerShortcut(shift ? .searchPrevious : .searchNext)
             return true
         case "d":
-            mobileDelegate?.mobileTerminalPerformShortcut(source: self, action: .toggleSplitPane)
+            triggerShortcut(shift ? .splitDown : .splitRight)
             return true
-        case "c":
-            _ = copySelectionOrScreen()
+        case "=":
+            triggerShortcut(shift ? .equalizeSplits : .zoomIn)
             return true
-        case "v":
-            requestPasteFromClipboard()
-            return true
-        case "=", "+":
-            stepFontSize(delta: 1.0)
+        case "+":
+            triggerShortcut(shift ? .equalizeSplits : .zoomIn)
             return true
         case "-":
-            stepFontSize(delta: -1.0)
+            triggerShortcut(.zoomOut)
             return true
         case "0":
-            setFontSize(13.0)
+            triggerShortcut(.zoomReset)
+            return true
+        case "c":
+            triggerShortcut(.copySelection)
+            return true
+        case "v":
+            triggerShortcut(.pasteFromClipboard)
             return true
         case "k":
-            sendBytes([0x0C])
+            triggerShortcut(.clearScrollback)
             return true
         case "1", "2", "3", "4", "5", "6", "7", "8", "9":
             if let idx = Int(key) {
-                mobileDelegate?.mobileTerminalPerformShortcut(source: self, action: .selectTab(idx))
+                triggerShortcut(.selectTab(idx))
                 return true
             }
             return false
@@ -50,54 +57,95 @@ extension MobileTerminalView {
 
     override open var keyCommands: [UIKeyCommand]? {
         var cmds: [UIKeyCommand] = [
-            UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(hwEsc)),
-            UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(hwTab)),
-            UIKeyCommand(input: "\r", modifierFlags: [.shift], action: #selector(hwShiftReturn)),
-            UIKeyCommand(input: "t", modifierFlags: [.command], action: #selector(hwNewTab)),
-            UIKeyCommand(input: "w", modifierFlags: [.command], action: #selector(hwCloseTab)),
-            UIKeyCommand(input: "f", modifierFlags: [.command], action: #selector(hwSearch)),
-            UIKeyCommand(input: "d", modifierFlags: [.command], action: #selector(hwSplit)),
-            UIKeyCommand(input: "c", modifierFlags: [.command], action: #selector(hwCopy)),
-            UIKeyCommand(input: "v", modifierFlags: [.command], action: #selector(hwPaste)),
-            UIKeyCommand(input: "=", modifierFlags: [.command], action: #selector(hwZoomIn)),
-            UIKeyCommand(input: "+", modifierFlags: [.command, .shift], action: #selector(hwZoomIn)),
-            UIKeyCommand(input: "-", modifierFlags: [.command], action: #selector(hwZoomOut)),
-            UIKeyCommand(input: "0", modifierFlags: [.command], action: #selector(hwZoomReset)),
-            UIKeyCommand(input: "k", modifierFlags: [.command], action: #selector(hwClear)),
+            makeKeyCommand(input: "t", modifiers: [.command], action: #selector(hwNewTab), title: "新建终端标签"),
+            makeKeyCommand(input: "w", modifiers: [.command], action: #selector(hwCloseTab), title: "关闭当前标签"),
+            makeKeyCommand(input: "f", modifiers: [.command], action: #selector(hwSearch), title: "查找内容"),
+            makeKeyCommand(input: "g", modifiers: [.command], action: #selector(hwSearchNext), title: "查找下一个"),
+            makeKeyCommand(input: "g", modifiers: [.command, .shift], action: #selector(hwSearchPrevious), title: "查找上一个"),
+            makeKeyCommand(input: "d", modifiers: [.command], action: #selector(hwSplitRight), title: "向右分屏"),
+            makeKeyCommand(input: "d", modifiers: [.command, .shift], action: #selector(hwSplitDown), title: "向下分屏"),
+            makeKeyCommand(input: "=", modifiers: [.command, .shift], action: #selector(hwEqualizeSplits), title: "均分分屏尺寸"),
+            makeKeyCommand(input: UIKeyCommand.inputLeftArrow, modifiers: [.command, .alternate], action: #selector(hwFocusSplitLeft), title: "切换到左侧窗格"),
+            makeKeyCommand(input: UIKeyCommand.inputRightArrow, modifiers: [.command, .alternate], action: #selector(hwFocusSplitRight), title: "切换到右侧窗格"),
+            makeKeyCommand(input: UIKeyCommand.inputUpArrow, modifiers: [.command, .alternate], action: #selector(hwFocusSplitUp), title: "切换到上方窗格"),
+            makeKeyCommand(input: UIKeyCommand.inputDownArrow, modifiers: [.command, .alternate], action: #selector(hwFocusSplitDown), title: "切换到下方窗格"),
+            makeKeyCommand(input: "c", modifiers: [.command], action: #selector(hwCopy), title: "拷贝选中内容"),
+            makeKeyCommand(input: "v", modifiers: [.command], action: #selector(hwPaste), title: "粘贴"),
+            makeKeyCommand(input: "k", modifiers: [.command], action: #selector(hwClearScrollback), title: "清除回滚历史"),
+            makeKeyCommand(input: "=", modifiers: [.command], action: #selector(hwZoomIn), title: "放大字号"),
+            makeKeyCommand(input: "+", modifiers: [.command], action: #selector(hwZoomIn), title: "放大字号"),
+            makeKeyCommand(input: "-", modifiers: [.command], action: #selector(hwZoomOut), title: "缩小字号"),
+            makeKeyCommand(input: "0", modifiers: [.command], action: #selector(hwZoomReset), title: "重置字号"),
         ]
+
         for n in 1...9 {
-            let cmd = UIKeyCommand(input: "\(n)", modifierFlags: [.command], action: #selector(hwSelectTab(_:)))
-            cmds.append(cmd)
+            cmds.append(
+                makeKeyCommand(
+                    input: "\(n)",
+                    modifiers: [.command],
+                    action: #selector(hwSelectTab(_:)),
+                    title: "切换到标签 \(n)"
+                )
+            )
         }
-        if #available(iOS 15.0, *) {
-            for cmd in cmds {
-                cmd.wantsPriorityOverSystemBehavior = true
-            }
+
+        // Only register non-command functional keys when not actively composing IME text.
+        if markedTextBuffer == nil {
+            cmds.append(contentsOf: [
+                makeKeyCommand(input: UIKeyCommand.inputEscape, modifiers: [], action: #selector(hwEsc), title: nil),
+                makeKeyCommand(input: "\t", modifiers: [], action: #selector(hwTab), title: nil),
+                makeKeyCommand(input: "\t", modifiers: [.shift], action: #selector(hwShiftTab), title: nil),
+                makeKeyCommand(input: "\r", modifiers: [.shift], action: #selector(hwShiftReturn), title: nil),
+            ])
         }
         return cmds
     }
 
+    private func makeKeyCommand(
+        input: String,
+        modifiers: UIKeyModifierFlags,
+        action: Selector,
+        title: String?
+    ) -> UIKeyCommand {
+        let cmd = UIKeyCommand(input: input, modifierFlags: modifiers, action: action)
+        cmd.discoverabilityTitle = title
+        cmd.wantsPriorityOverSystemBehavior = true
+        return cmd
+    }
+
     @objc private func hwEsc() { sendSpecialKey(.esc) }
     @objc private func hwTab() { sendSpecialKey(.tab) }
+    @objc private func hwShiftTab() {
+        guard !interactionContext.isHistoryOnly else { return }
+        emitKey(TerminalKeyEvent(key: .functional(.tab), modifiers: [.shift]))
+    }
     @objc private func hwShiftReturn() { sendSpecialKey(.shiftEnter) }
-    @objc private func hwNewTab() { _ = handleCommandEquivalent(key: "t", shift: false) }
-    @objc private func hwCloseTab() { _ = handleCommandEquivalent(key: "w", shift: false) }
-    @objc private func hwSearch() { _ = handleCommandEquivalent(key: "f", shift: false) }
-    @objc private func hwSplit() { _ = handleCommandEquivalent(key: "d", shift: false) }
-    @objc private func hwCopy() { _ = copySelectionOrScreen() }
-    @objc private func hwPaste() { requestPasteFromClipboard() }
-    @objc private func hwZoomIn() { stepFontSize(delta: 1.0) }
-    @objc private func hwZoomOut() { stepFontSize(delta: -1.0) }
-    @objc private func hwZoomReset() { setFontSize(13.0) }
-    @objc private func hwClear() { sendBytes([0x0C]) }
+    @objc private func hwNewTab() { triggerShortcut(.newTab) }
+    @objc private func hwCloseTab() { triggerShortcut(.closeTab) }
+    @objc private func hwSearch() { triggerShortcut(.toggleSearch) }
+    @objc private func hwSearchNext() { triggerShortcut(.searchNext) }
+    @objc private func hwSearchPrevious() { triggerShortcut(.searchPrevious) }
+    @objc private func hwSplitRight() { triggerShortcut(.splitRight) }
+    @objc private func hwSplitDown() { triggerShortcut(.splitDown) }
+    @objc private func hwEqualizeSplits() { triggerShortcut(.equalizeSplits) }
+    @objc private func hwFocusSplitLeft() { triggerShortcut(.focusSplitNeighbor(.left)) }
+    @objc private func hwFocusSplitRight() { triggerShortcut(.focusSplitNeighbor(.right)) }
+    @objc private func hwFocusSplitUp() { triggerShortcut(.focusSplitNeighbor(.up)) }
+    @objc private func hwFocusSplitDown() { triggerShortcut(.focusSplitNeighbor(.down)) }
+    @objc private func hwCopy() { triggerShortcut(.copySelection) }
+    @objc private func hwPaste() { triggerShortcut(.pasteFromClipboard) }
+    @objc private func hwClearScrollback() { triggerShortcut(.clearScrollback) }
+    @objc private func hwZoomIn() { triggerShortcut(.zoomIn) }
+    @objc private func hwZoomOut() { triggerShortcut(.zoomOut) }
+    @objc private func hwZoomReset() { triggerShortcut(.zoomReset) }
     @objc private func hwSelectTab(_ sender: UIKeyCommand) {
-        if let input = sender.input {
-            _ = handleCommandEquivalent(key: input, shift: false)
+        if let input = sender.input, let idx = Int(input) {
+            triggerShortcut(.selectTab(idx))
         }
     }
 
     override open func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        // When CJK IME has active marked text, let UIKit's IME handle Return/Arrows/Esc/Backspace naturally!
+        // Never intercept Return/Arrows/Esc/Backspace/Tab while CJK IME has active marked text.
         if let marked = markedTextBuffer, !marked.isEmpty {
             super.pressesBegan(presses, with: event)
             return
@@ -119,8 +167,8 @@ extension MobileTerminalView {
         }
     }
 
-    /// Encodes Magic Keyboard / Bluetooth hardware keys (`Shift+Enter` Kitty `CSI u`, `Option` as Meta,
-    /// `Ctrl+A..Z`, modified arrows, Home/End/PageUp/PageDown) directly to wire bytes.
+    /// Maps Magic Keyboard / Bluetooth hardware keys to `MobileTerminalHostShortcut` or logical
+    /// `TerminalKeyEvent` (encoded exclusively on `TerminalSessionCore` via `Terminal.encode(_:)`).
     @discardableResult
     public func handleHardwareKey(_ key: UIKey) -> Bool {
         let flags = key.modifierFlags
@@ -131,72 +179,92 @@ extension MobileTerminalView {
         let charsIgnoring = key.charactersIgnoringModifiers
 
         if hasCmd {
-            return handleCommandEquivalent(key: charsIgnoring.lowercased(), shift: hasShift)
+            if hasAlt && !hasCtrl && !hasShift {
+                switch key.keyCode {
+                case .keyboardLeftArrow:
+                    triggerShortcut(.focusSplitNeighbor(.left)); return true
+                case .keyboardRightArrow:
+                    triggerShortcut(.focusSplitNeighbor(.right)); return true
+                case .keyboardUpArrow:
+                    triggerShortcut(.focusSplitNeighbor(.up)); return true
+                case .keyboardDownArrow:
+                    triggerShortcut(.focusSplitNeighbor(.down)); return true
+                default:
+                    break
+                }
+            }
+            return handleCommandEquivalent(key: charsIgnoring.lowercased(), shift: hasShift, alt: hasAlt)
         }
 
-        // Shift + Return -> Kitty Keyboard Protocol `CSI 13;2u`
-        if (key.keyCode == .keyboardReturnOrEnter || key.keyCode == .keypadEnter), hasShift, !hasCtrl, !hasAlt {
-            sendSpecialKey(.shiftEnter)
-            return true
-        }
+        guard !interactionContext.isHistoryOnly else { return false }
 
-        let xtermMod = 1 + (hasShift ? 1 : 0) + (hasAlt ? 2 : 0) + (hasCtrl ? 4 : 0)
-        switch key.keyCode {
-        case .keyboardUpArrow:
-            if xtermMod > 1 { sendBytes(Array("\u{001B}[1;\(xtermMod)A".utf8)) } else { sendSpecialKey(.up) }
+        let terminalModifiers = mapHardwareModifiers(flags)
+
+        if let functional = Self.functionalKey(for: key.keyCode) {
+            if (functional == .enter || functional == .keypadEnter || functional == .backspace),
+               !hasShift, !hasCtrl, !hasAlt {
+                // Let UITextInput handle unmodified Enter / Backspace to avoid double delivery.
+                return false
+            }
+            emitKey(TerminalKeyEvent(key: .functional(functional), modifiers: terminalModifiers))
             return true
-        case .keyboardDownArrow:
-            if xtermMod > 1 { sendBytes(Array("\u{001B}[1;\(xtermMod)B".utf8)) } else { sendSpecialKey(.down) }
-            return true
-        case .keyboardRightArrow:
-            if xtermMod > 1 { sendBytes(Array("\u{001B}[1;\(xtermMod)C".utf8)) } else { sendSpecialKey(.right) }
-            return true
-        case .keyboardLeftArrow:
-            if xtermMod > 1 { sendBytes(Array("\u{001B}[1;\(xtermMod)D".utf8)) } else { sendSpecialKey(.left) }
-            return true
-        case .keyboardHome:
-            sendSpecialKey(.home); return true
-        case .keyboardEnd:
-            sendSpecialKey(.end); return true
-        case .keyboardPageUp:
-            sendSpecialKey(.pageUp); return true
-        case .keyboardPageDown:
-            sendSpecialKey(.pageDown); return true
-        case .keyboardDeleteForward:
-            sendBytes(EscapeSequences.cmdDelKey); return true
-        case .keyboardEscape:
-            sendSpecialKey(.esc); return true
-        case .keyboardTab:
-            sendBytes(hasShift ? [0x1B, 0x5B, 0x5A] : EscapeSequences.cmdTab)
-            return true
-        default:
-            break
         }
 
         if hasCtrl, let scalar = charsIgnoring.unicodeScalars.first {
-            let v = scalar.value
-            var out: [UInt8] = (hasAlt && optionAsMeta) ? [0x1B] : []
-            if v >= 0x61 && v <= 0x7A {
-                out.append(UInt8((v - 0x20) & 0x1F))
-                sendBytes(out); return true
-            } else if v >= 0x40 && v <= 0x5F {
-                out.append(UInt8(v & 0x1F))
-                sendBytes(out); return true
-            } else if scalar == " " {
-                out.append(0x00)
-                sendBytes(out); return true
-            }
+            var mods = terminalModifiers
+            if !optionAsMeta { mods.remove(.alt) }
+            emitModifiedUnicodeKey(scalar: scalar, modifiers: mods)
+            return true
         }
 
-        if hasAlt && optionAsMeta, !charsIgnoring.isEmpty {
-            let base = hasShift ? charsIgnoring.uppercased() : charsIgnoring
-            var out: [UInt8] = [0x1B]
-            out.append(contentsOf: base.utf8)
-            sendBytes(out)
+        if hasAlt && optionAsMeta, let scalar = charsIgnoring.unicodeScalars.first {
+            emitModifiedUnicodeKey(scalar: scalar, modifiers: terminalModifiers)
             return true
         }
 
         return false
+    }
+
+    private func mapHardwareModifiers(_ flags: UIKeyModifierFlags) -> TerminalKeyModifiers {
+        var mods: TerminalKeyModifiers = []
+        if flags.contains(.shift) { mods.insert(.shift) }
+        if flags.contains(.alternate) { mods.insert(.alt) }
+        if flags.contains(.control) { mods.insert(.ctrl) }
+        if flags.contains(.alphaShift) { mods.insert(.capsLock) }
+        return mods
+    }
+
+    private static func functionalKey(for keyCode: UIKeyboardHIDUsage) -> TerminalFunctionalKey? {
+        switch keyCode {
+        case .keyboardReturnOrEnter: return .enter
+        case .keypadEnter: return .keypadEnter
+        case .keyboardEscape: return .escape
+        case .keyboardTab: return .tab
+        case .keyboardDeleteOrBackspace: return .backspace
+        case .keyboardDeleteForward: return .delete
+        case .keyboardInsert: return .insert
+        case .keyboardUpArrow: return .up
+        case .keyboardDownArrow: return .down
+        case .keyboardLeftArrow: return .left
+        case .keyboardRightArrow: return .right
+        case .keyboardHome: return .home
+        case .keyboardEnd: return .end
+        case .keyboardPageUp: return .pageUp
+        case .keyboardPageDown: return .pageDown
+        case .keyboardF1: return .f1
+        case .keyboardF2: return .f2
+        case .keyboardF3: return .f3
+        case .keyboardF4: return .f4
+        case .keyboardF5: return .f5
+        case .keyboardF6: return .f6
+        case .keyboardF7: return .f7
+        case .keyboardF8: return .f8
+        case .keyboardF9: return .f9
+        case .keyboardF10: return .f10
+        case .keyboardF11: return .f11
+        case .keyboardF12: return .f12
+        default: return nil
+        }
     }
 }
 #endif

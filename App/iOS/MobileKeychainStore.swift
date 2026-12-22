@@ -41,7 +41,7 @@ public struct MobileKeychainStore: Sendable {
         self.backend = backend ?? SystemMobileKeychainBackend()
     }
 
-    private static let authSessionKey = "mesh.auth.bundle.v1"
+    public static let defaultAuthSessionAccount = "mesh.auth.bundle.v1"
     private static let deviceMachineIDKey = "mesh.device.machine-id.v1"
 
     // MARK: - Raw Keychain Operations
@@ -158,18 +158,6 @@ public struct MobileKeychainStore: Sendable {
         public var isEmpty: Bool {
             password.isEmpty && privateKeyPEM.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && passphrase.isEmpty
         }
-    }
-
-    public func readAuthBundleData() -> Data? {
-        readData(account: Self.authSessionKey)
-    }
-
-    public func saveAuthBundleData(_ data: Data) throws {
-        try saveData(data, account: Self.authSessionKey)
-    }
-
-    public func clearAuthBundle() {
-        delete(account: Self.authSessionKey)
     }
 
     // MARK: - Stable Hardware-Bound Device Identity (Survives App Reinstall)

@@ -1,254 +1,287 @@
 #if os(iOS) || os(visionOS)
-import UIKit
 import CoreGraphics
+import Foundation
+import UIKit
 
-// MARK: - Selection Text Extraction, Snapshot Export & Multi-Match Search
+// MARK: - Teardrop Selection Handle View (Zero Animation, >= 44x44 pt Touch Target)
 
-extension MobileTerminalView {
-    public func copySelectionOrScreen() -> String {
-        let text = selectedText() ?? visibleScreenText()
-        if !text.isEmpty {
-            UIPasteboard.general.string = text
-        }
-        return text
+final class MobileSelectionHandleView: UIView {
+    let isStart: Bool
+    private var handleTint: UIColor = .tintColor
+
+    init(isStart: Bool) {
+        self.isStart = isStart
+        super.init(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+        isOpaque = false
+        backgroundColor = .clear
+        isHidden = true
+        isAccessibilityElement = true
+        accessibilityLabel = isStart ? "选择起点手柄" : "选择终点手柄"
+        accessibilityTraits = [.adjustable]
     }
 
-    public func selectedText() -> String? {
-        guard let range = orderedSelection() else { return nil }
-        let disp = terminal.displayBuffer
-        var linesOut: [String] = []
-        for bRow in range.start.bufferRow...range.end.bufferRow {
-            guard bRow >= 0, bRow < disp.lines.count else { continue }
-            let bufLine = disp.lines[bRow]
-            let cStart = (bRow == range.start.bufferRow) ? max(0, range.start.col) : 0
-            let cEnd = (bRow == range.end.bufferRow) ? min(terminal.cols - 1, range.end.col) : (terminal.cols - 1)
-            guard cStart <= cEnd else { continue }
-            linesOut.append(extractLineText(bufLine, colStart: cStart, colEnd: cEnd))
-        }
-        let joined = linesOut.joined(separator: "\n").trimmingCharacters(in: .newlines)
-        return joined.isEmpty ? nil : joined
+    required init?(coder: NSCoder) {
+        self.isStart = true
+        super.init(coder: coder)
+        isOpaque = false
+        backgroundColor = .clear
+        isHidden = true
     }
 
-    public func visibleScreenText() -> String {
-        let disp = terminal.displayBuffer
-        var out: [String] = []
-        for row in 0..<terminal.rows {
-            let bRow = disp.yDisp + row
-            guard bRow >= 0, bRow < disp.lines.count else { continue }
-            out.append(extractLineText(disp.lines[bRow], colStart: 0, colEnd: terminal.cols - 1))
-        }
-        while let last = out.last, last.isEmpty { out.removeLast() }
-        return out.joined(separator: "\n")
-    }
-
-    /// Exports recent scrollback + visible screen lines for the 1-tap Freeze / Text Snapshot Copy Sheet.
-    public func scrollbackSnapshotText(maxLines: Int = 400) -> String {
-        let disp = terminal.displayBuffer
-        let total = min(disp.lines.count, disp.yBase + terminal.rows)
-        guard total > 0 else { return "" }
-        let startRow = max(0, total - max(1, maxLines))
-        var out: [String] = []
-        out.reserveCapacity(total - startRow)
-        for bRow in startRow..<total {
-            out.append(extractLineText(disp.lines[bRow], colStart: 0, colEnd: terminal.cols - 1))
-        }
-        while let last = out.last, last.isEmpty { out.removeLast() }
-        while let first = out.first, first.isEmpty { out.removeFirst() }
-        return out.joined(separator: "\n")
-    }
-
-    private func extractLineText(_ bufLine: BufferLine, colStart: Int, colEnd: Int) -> String {
-        var s = ""
-        var col = max(0, colStart)
-        let limit = min(terminal.cols - 1, colEnd)
-        while col <= limit {
-            let cd = bufLine[col]
-            if cd.width == 0 { col += 1; continue }
-            let ch = terminal.getCharacter(for: cd)
-            s.append(ch == "\0" ? " " : ch)
-            col += max(1, Int(cd.width))
-        }
-        return s.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
-    }
-
-    public func clearSelection() {
-        if selectionAnchor != nil || selectionFocus != nil {
-            selectionAnchor = nil
-            selectionFocus = nil
-            layoutSelectionHandles()
-            dismissEditMenu()
-            setNeedsDisplay()
-        }
-    }
-
-    func orderedSelection() -> (start: GridPoint, end: GridPoint)? {
-        guard let a = selectionAnchor, let b = selectionFocus else { return nil }
-        if a.bufferRow < b.bufferRow || (a.bufferRow == b.bufferRow && a.col <= b.col) {
-            return (a, b)
-        }
-        return (b, a)
-    }
-
-    func wordBounds(at gp: GridPoint) -> (Int, Int) {
-        let disp = terminal.displayBuffer
-        guard gp.bufferRow >= 0, gp.bufferRow < disp.lines.count else {
-            return (gp.col, gp.col)
-        }
-        let line = disp.lines[gp.bufferRow]
-        let delimiters: Set<Character> = [" ", "\t", "\"", "'", "(", ")", "[", "]", "{", "}", "<", ">", ",", ";"]
-        func isTokenChar(_ col: Int) -> Bool {
-            guard col >= 0, col < terminal.cols else { return false }
-            let ch = terminal.getCharacter(for: line[col])
-            return ch != "\0" && !ch.isWhitespace && !delimiters.contains(ch)
-        }
-        guard isTokenChar(gp.col) else { return (gp.col, gp.col) }
-        var left = gp.col
-        var right = gp.col
-        while left > 0 && isTokenChar(left - 1) { left -= 1 }
-        while right + 1 < terminal.cols && isTokenChar(right + 1) { right += 1 }
-        return (left, right)
-    }
-
-    // MARK: - Scrollback Multi-Match Search
-
-    @discardableResult
-    public func updateSearch(query: String, caseSensitive: Bool = false, regex: Bool = false) -> (current: Int, total: Int) {
-        activeSearchQuery = query
-        guard !query.isEmpty else {
-            clearSearch()
-            return (0, 0)
-        }
-        searchService.invalidate()
-        let opts = SearchOptions(caseSensitive: caseSensitive, regex: regex, wholeWord: false)
-        let rawMatches = searchService.findAll(term: query, options: opts, limit: 1_000)
-        searchMatches = rawMatches.map { SearchMatch(bufferRow: $0.row, col: $0.col, length: max(1, $0.size)) }
-        if searchMatches.isEmpty {
-            activeSearchMatchIndex = nil
-            setNeedsDisplay()
-            return (0, 0)
-        }
-        let lastIdx = searchMatches.count - 1
-        activeSearchMatchIndex = lastIdx
-        revealSearchMatch(at: lastIdx)
+    func setHandleTint(_ color: UIColor) {
+        guard !handleTint.isEqual(color) else { return }
+        handleTint = color
         setNeedsDisplay()
-        return (lastIdx + 1, searchMatches.count)
     }
 
-    func refreshSearchMatches(keepCurrentIndex: Bool) {
-        guard !activeSearchQuery.isEmpty else { return }
-        let prevIdx = activeSearchMatchIndex
-        searchService.invalidate()
-        let rawMatches = searchService.findAll(term: activeSearchQuery, options: SearchOptions(), limit: 1_000)
-        searchMatches = rawMatches.map { SearchMatch(bufferRow: $0.row, col: $0.col, length: max(1, $0.size)) }
-        if searchMatches.isEmpty {
-            activeSearchMatchIndex = nil
-        } else if keepCurrentIndex, let prevIdx {
-            activeSearchMatchIndex = min(prevIdx, searchMatches.count - 1)
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        ctx.setFillColor(handleTint.cgColor)
+        let knobRadius: CGFloat = 5.5
+        let stemWidth: CGFloat = 2.2
+        let midX = bounds.midX
+        if isStart {
+            let knobCenterY = knobRadius + 4.0
+            ctx.fillEllipse(in: CGRect(x: midX - knobRadius, y: knobCenterY - knobRadius, width: knobRadius * 2, height: knobRadius * 2))
+            ctx.fill(CGRect(x: midX - stemWidth * 0.5, y: knobCenterY, width: stemWidth, height: max(8.0, bounds.height - knobCenterY - 4.0)))
         } else {
-            activeSearchMatchIndex = searchMatches.count - 1
+            let knobCenterY = bounds.height - knobRadius - 4.0
+            ctx.fill(CGRect(x: midX - stemWidth * 0.5, y: 4.0, width: stemWidth, height: max(8.0, knobCenterY - 4.0)))
+            ctx.fillEllipse(in: CGRect(x: midX - knobRadius, y: knobCenterY - knobRadius, width: knobRadius * 2, height: knobRadius * 2))
+        }
+    }
+}
+
+// MARK: - Selection Handle Dragging, Edit Menu & Link Detection (Strictly from TerminalPresentedSnapshot)
+
+extension MobileTerminalView: UIEditMenuInteractionDelegate {
+    func setupSelectionHandlesAndInteractions() {
+        addSubview(startSelectionHandle)
+        addSubview(endSelectionHandle)
+
+        let startPan = UIPanGestureRecognizer(target: self, action: #selector(handleStartHandlePan(_:)))
+        startPan.delegate = self
+        startSelectionHandle.addGestureRecognizer(startPan)
+
+        let endPan = UIPanGestureRecognizer(target: self, action: #selector(handleEndHandlePan(_:)))
+        endPan.delegate = self
+        endSelectionHandle.addGestureRecognizer(endPan)
+
+        let menuInteraction = UIEditMenuInteraction(delegate: self)
+        addInteraction(menuInteraction)
+        editMenuInteraction = menuInteraction
+    }
+
+    @objc private func handleStartHandlePan(_ gesture: UIPanGestureRecognizer) {
+        handleSelectionHandleDrag(gesture, isStartHandle: true)
+    }
+
+    @objc private func handleEndHandlePan(_ gesture: UIPanGestureRecognizer) {
+        handleSelectionHandleDrag(gesture, isStartHandle: false)
+    }
+
+    private func handleSelectionHandleDrag(_ gesture: UIPanGestureRecognizer, isStartHandle: Bool) {
+        let pt = gesture.location(in: self)
+        switch gesture.state {
+        case .began:
+            stopKineticScroll()
+            dismissEditMenu()
+            isTouchGestureActive = true
+            syncInteractiveGestureActiveState()
+            draggingHandleIsStart = isStartHandle
+            draggingHandleFixedHit = oppositeHandleHit(draggingStart: isStartHandle)
+            UISelectionFeedbackGenerator().selectionChanged()
+
+        case .changed:
+            guard let fixedAnchor = draggingHandleFixedHit else { return }
+            if let extent = hitTestPresentedSnapshot(at: pt) {
+                _ = submitAnchoredSelection(from: fixedAnchor, to: extent)
+            }
+            updateEdgeAutoScrollForFinger(at: pt)
+
+        default:
+            draggingHandleIsStart = nil
+            draggingHandleFixedHit = nil
+            updateSelectionEdgeAutoScroll(velocityPointsPerSec: 0, fingerPoint: nil)
+            isTouchGestureActive = false
+            syncInteractiveGestureActiveState()
+            layoutSelectionHandles()
+            if presentedSnapshot?.selection != nil { presentEditMenuForSelection() }
         }
     }
 
-    @discardableResult
-    public func findNextSearchMatch() -> (current: Int, total: Int) {
-        guard !searchMatches.isEmpty else { return (0, 0) }
-        let next = ((activeSearchMatchIndex ?? -1) + 1) % searchMatches.count
-        activeSearchMatchIndex = next
-        revealSearchMatch(at: next)
-        setNeedsDisplay()
-        return (next + 1, searchMatches.count)
+    private func oppositeHandleHit(draggingStart: Bool) -> TerminalHitTestResult? {
+        guard let snapshot = presentedSnapshot, let sel = snapshot.selection else { return nil }
+        let (sRow, sCol, eRow, eCol) = (sel.startRow, sel.startCol) <= (sel.endRow, sel.endCol)
+            ? (sel.startRow, sel.startCol, sel.endRow, sel.endCol)
+            : (sel.endRow, sel.endCol, sel.startRow, sel.startCol)
+        let targetRow = draggingStart ? eRow : sRow
+        let targetCol = draggingStart ? max(0, eCol - 1) : max(0, sCol)
+        guard let line = snapshot.line(forAbsoluteRow: targetRow) else { return nil }
+        let rect = line.cellRectPoints(column: targetCol, columnSpan: 1, layout: snapshot.layout)
+        return snapshot.hitTest(point: TerminalPoint(x: rect.minX + rect.width * 0.5, y: rect.minY + rect.height * 0.5))
     }
 
-    @discardableResult
-    public func findPreviousSearchMatch() -> (current: Int, total: Int) {
-        guard !searchMatches.isEmpty else { return (0, 0) }
-        let cur = activeSearchMatchIndex ?? 0
-        let prev = (cur - 1 + searchMatches.count) % searchMatches.count
-        activeSearchMatchIndex = prev
-        revealSearchMatch(at: prev)
-        setNeedsDisplay()
-        return (prev + 1, searchMatches.count)
-    }
+    func layoutSelectionHandles() {
+        guard let snapshot = presentedSnapshot,
+              let rects = snapshot.selectionHandleRects() else {
+            startSelectionHandle.isHidden = true
+            endSelectionHandle.isHidden = true
+            return
+        }
 
-    public func clearSearch() {
-        activeSearchQuery = ""
-        searchMatches.removeAll()
-        activeSearchMatchIndex = nil
-        searchService.reset()
-        setNeedsDisplay()
-    }
+        let handleWidth: CGFloat = 44.0
+        let cellH = CGFloat(snapshot.layout.cellMetrics.heightPoints)
+        let handleHeight = max(44.0, cellH + 20.0)
 
-    private func revealSearchMatch(at index: Int) {
-        guard index >= 0, index < searchMatches.count else { return }
-        let match = searchMatches[index]
-        let targetDisp = min(terminal.buffer.yBase, max(0, match.bufferRow - terminal.rows / 2))
-        if targetDisp != terminal.buffer.yDisp {
-            terminal.buffer.yDisp = targetDisp
-            subRowPixelOffset = 0
-            terminal.userScrolling = isScrollbackLocked || (targetDisp < terminal.buffer.yBase)
-            notifyScrollState()
+        let startRect = rects.start
+        if !startRect.isEmpty {
+            let x = CGFloat(startRect.minX) - handleWidth * 0.5
+            let y = CGFloat(startRect.minY) - (handleHeight - cellH) + 4.0
+            startSelectionHandle.frame = CGRect(x: x, y: y, width: handleWidth, height: handleHeight)
+            startSelectionHandle.isHidden = false
+            startSelectionHandle.setNeedsDisplay()
+        } else {
+            startSelectionHandle.isHidden = true
+        }
+
+        let endRect = rects.end
+        if !endRect.isEmpty {
+            let x = CGFloat(endRect.maxX) - handleWidth * 0.5
+            let y = CGFloat(endRect.minY) - 4.0
+            endSelectionHandle.frame = CGRect(x: x, y: y, width: handleWidth, height: handleHeight)
+            endSelectionHandle.isHidden = false
+            endSelectionHandle.setNeedsDisplay()
+        } else {
+            endSelectionHandle.isHidden = true
         }
     }
 
-    func drawSearchAndSelectionHighlights(forBufferRow bufferRow: Int, rowY: CGFloat, cols: Int, in ctx: CGContext) {
-        if !searchMatches.isEmpty {
-            for (idx, m) in searchMatches.enumerated() where m.bufferRow == bufferRow {
-                let x = horizontalInset + CGFloat(m.col) * cellWidth
-                let w = CGFloat(min(cols - m.col, m.length)) * cellWidth
-                let rect = CGRect(x: x, y: rowY, width: max(cellWidth, w), height: cellHeight)
-                if idx == activeSearchMatchIndex {
-                    let path = UIBezierPath(roundedRect: rect, cornerRadius: 3.0)
-                    ctx.setFillColor(colorPalette.activeSearchMatchTint.cgColor)
-                    ctx.addPath(path.cgPath)
-                    ctx.fillPath()
-                } else {
-                    ctx.setFillColor(colorPalette.searchMatchTint.cgColor)
-                    ctx.fill(rect)
+    func presentEditMenuForSelection() {
+        guard let snapshot = presentedSnapshot,
+              let rects = snapshot.selectionHandleRects() else { return }
+        let midX = CGFloat((rects.start.minX + rects.end.maxX) * 0.5)
+        let topY = CGFloat(min(rects.start.minY, rects.end.minY))
+        presentEditMenu(near: CGPoint(x: midX, y: topY))
+    }
+
+    func presentEditMenu(near point: CGPoint) {
+        guard let editMenu = editMenuInteraction else { return }
+        let clampedX = min(max(12.0, point.x), max(12.0, bounds.width - 12.0))
+        let clampedY = min(max(12.0, point.y), max(12.0, bounds.height - 12.0))
+        let cfg = UIEditMenuConfiguration(
+            identifier: "terminal.selection",
+            sourcePoint: CGPoint(x: clampedX, y: clampedY)
+        )
+        editMenu.presentEditMenu(with: cfg)
+    }
+
+    func dismissEditMenu() {
+        editMenuInteraction?.dismissMenu()
+    }
+
+    public func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction,
+        menuFor configuration: UIEditMenuConfiguration,
+        suggestedActions: [UIMenuElement]
+    ) -> UIMenu? {
+        _ = (interaction, configuration, suggestedActions)
+        var items: [UIMenuElement] = []
+
+        if let snapshot = presentedSnapshot, snapshot.selection != nil {
+            items.append(
+                UIAction(title: "复制", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                    guard let self else { return }
+                    self.eventReceiver?.hostViewDidRequestCopySelection(self)
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    self.eventReceiver?.hostView(self, didRequestSelection: .clear)
+                }
+            )
+            if let detectedURL = detectedLinkInCurrentSelection(snapshot: snapshot) {
+                items.append(
+                    UIAction(title: "打开链接", image: UIImage(systemName: "safari")) { [weak self] _ in
+                        guard let self else { return }
+                        self.eventReceiver?.hostView(self, didActivateLink: detectedURL)
+                    }
+                )
+            }
+        }
+
+        if !interactionContext.isHistoryOnly, UIPasteboard.general.hasStrings {
+            items.append(
+                UIAction(title: "粘贴", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in
+                    self?.requestPasteFromClipboard()
+                }
+            )
+        }
+
+        items.append(
+            UIAction(title: "全选", image: UIImage(systemName: "selection.pin.in.out")) { [weak self] _ in
+                guard let self else { return }
+                self.eventReceiver?.hostView(self, didRequestSelection: .all)
+            }
+        )
+
+        items.append(
+            UIAction(title: "文本快照", image: UIImage(systemName: "text.viewfinder")) { [weak self] _ in
+                guard let self else { return }
+                self.triggerShortcut(.openTextSnapshot)
+            }
+        )
+        return UIMenu(children: items)
+    }
+
+    private func detectedLinkInCurrentSelection(snapshot: TerminalPresentedSnapshot) -> URL? {
+        if let sel = snapshot.selection {
+            for line in snapshot.visibleLines where line.absoluteRow >= sel.startRow && line.absoluteRow <= sel.endRow {
+                let lo = line.absoluteRow == sel.startRow ? sel.startCol : 0
+                let hi = line.absoluteRow == sel.endRow ? sel.endCol : snapshot.layout.columns
+                for (col, rawURL) in line.hyperlinks where col >= lo && col < hi {
+                    if let url = URL(string: rawURL),
+                       let scheme = url.scheme?.lowercased(),
+                       scheme == "http" || scheme == "https" {
+                        return url
+                    }
                 }
             }
         }
-
-        if let (s, e) = orderedSelection(), bufferRow >= s.bufferRow && bufferRow <= e.bufferRow {
-            let startCol = (bufferRow == s.bufferRow) ? max(0, s.col) : 0
-            let endCol = (bufferRow == e.bufferRow) ? min(cols - 1, e.col) : (cols - 1)
-            if startCol <= endCol {
-                let x = horizontalInset + CGFloat(startCol) * cellWidth
-                let w = CGFloat(endCol - startCol + 1) * cellWidth
-                ctx.setFillColor(colorPalette.selectionTint.cgColor)
-                ctx.fill(CGRect(x: x, y: rowY, width: w, height: cellHeight))
-            }
+        if let visibleSelection = snapshot.selectedTextInVisibleLines(), !visibleSelection.isEmpty {
+            return Self.extractFirstURL(from: visibleSelection)
         }
+        return nil
     }
 
-    func drawScrollbarOverlays(in ctx: CGContext, displayBuffer: Buffer) {
-        let totalRows = max(1, displayBuffer.yBase + terminal.rows)
-        let trackTop = verticalInset
-        let trackH = max(20.0, bounds.height - verticalInset * 2)
+    public static func extractFirstURL(from text: String) -> URL? {
+        let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'<>()[]{},;"))
+        let trimmed = text.trimmingCharacters(in: trimSet)
+        guard !trimmed.isEmpty else { return nil }
 
-        if !searchMatches.isEmpty {
-            for (idx, m) in searchMatches.enumerated() {
-                let frac = CGFloat(min(totalRows - 1, max(0, m.bufferRow))) / CGFloat(max(1, totalRows - 1))
-                let y = trackTop + frac * (trackH - 3.0)
-                let color = (idx == activeSearchMatchIndex)
-                    ? colorPalette.activeSearchMatchTint.withAlphaComponent(0.95)
-                    : colorPalette.searchMatchTint.withAlphaComponent(0.75)
-                ctx.setFillColor(color.cgColor)
-                ctx.fill(CGRect(x: bounds.width - 4.0, y: y, width: 3.0, height: 3.0))
+        do {
+            let detector = try NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+            let ns = trimmed as NSString
+            if let match = detector.firstMatch(in: trimmed, options: [], range: NSRange(location: 0, length: ns.length)),
+               let url = match.url,
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                return url
             }
+        } catch {
+            assertionFailure("NSDataDetector link creation failed unexpectedly: \(error)")
         }
 
-        if displayBuffer.yBase > 0 && (displayBuffer.yDisp < displayBuffer.yBase || abs(scrollVelocityPointsPerSec) > 15.0) {
-            let thumbH = max(24.0, trackH * CGFloat(terminal.rows) / CGFloat(totalRows))
-            let maxDispPx = max(1.0, CGFloat(displayBuffer.yBase) * cellHeight)
-            let curDispPx = CGFloat(displayBuffer.yDisp) * cellHeight + subRowPixelOffset
-            let frac = min(1.0, max(0.0, curDispPx / maxDispPx))
-            let thumbY = trackTop + frac * (trackH - thumbH)
-            let thumbColor = colorPalette.defaultForeground.withAlphaComponent(0.28)
-            let pill = UIBezierPath(roundedRect: CGRect(x: bounds.width - 3.5, y: thumbY, width: 2.5, height: thumbH), cornerRadius: 1.25)
-            ctx.setFillColor(thumbColor.cgColor)
-            ctx.addPath(pill.cgPath)
-            ctx.fillPath()
+        let pattern = #"(?:https?://)?((?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d{2,5}(?:/[^\s"'<>)]*)?)"#
+        do {
+            let regex = try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            let ns = trimmed as NSString
+            if let m = regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: ns.length)) {
+                let matched = ns.substring(with: m.range)
+                let urlStr = matched.lowercased().hasPrefix("http") ? matched : "http://\(matched)"
+                return URL(string: urlStr)
+            }
+        } catch {
+            assertionFailure("Localhost URL regex failed unexpectedly: \(error)")
         }
+        return nil
     }
 }
 #endif

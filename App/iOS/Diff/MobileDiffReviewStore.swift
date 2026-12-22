@@ -26,6 +26,14 @@ enum MobileDiffCommentBackend: Sendable {
 @MainActor
 @Observable
 final class MobileDiffReviewStore {
+    /// Result of target-locked agent delivery, distinguishing stale/changed session targets
+    /// (`"会话已变化，未执行"`) from general disconnect/failure while preserving open notes.
+    enum AgentDeliveryResult: Equatable, Sendable {
+        case written
+        case targetChanged
+        case failed
+    }
+
     /// Delivers already-sanitized notes to the active terminal; returns `true` only when bytes were written.
     typealias AgentDelivery = @MainActor (String) async -> Bool
 
@@ -34,6 +42,7 @@ final class MobileDiffReviewStore {
         case sent(Int)
         case noOpenNotes
         case noTerminal
+        case targetChanged
         case failed
     }
 
@@ -253,19 +262,33 @@ final class MobileDiffReviewStore {
     // MARK: - Agent Injection
 
     /// Packs up to `maxNotesPerBatch` open notes through `DiffAgentNoteFormatter` (ANSI / `ESC[201~` stripped)
-    /// and writes them into the active terminal. Notes flip to `.sentToAgent` strictly when delivery returns `true`.
+    /// and writes them into the active terminal via `deliverToAgent`.
     @discardableResult
     func sendOpenNotesToAgent() async -> Int {
+        guard let deliverToAgent else {
+            guard !isDelivering, canEditComments else { return 0 }
+            let batch = Array(openComments.sorted(by: Self.noteOrder).prefix(Self.maxNotesPerBatch))
+            lastDeliveryOutcome = batch.isEmpty ? .noOpenNotes : .noTerminal
+            return 0
+        }
+        return await sendOpenNotesToAgent { text in
+            await deliverToAgent(text) ? .written : .failed
+        }
+    }
+
+    /// Target-locked batch delivery accepting a pre-captured delivery closure whose `TerminalWriteTarget`
+    /// was snapshotted synchronously at user tap time (06C-C #1, P2-0506-confirm-target).
+    /// Notes flip to `.sentToAgent` strictly when delivery returns `.written`.
+    @discardableResult
+    func sendOpenNotesToAgent(
+        using deliver: @escaping @MainActor (String) async -> AgentDeliveryResult
+    ) async -> Int {
         guard !isDelivering, canEditComments else { return 0 }
         isDelivering = true
         defer { isDelivering = false }
         let batch = Array(openComments.sorted(by: Self.noteOrder).prefix(Self.maxNotesPerBatch))
         guard !batch.isEmpty else {
             lastDeliveryOutcome = .noOpenNotes
-            return 0
-        }
-        guard let deliverToAgent else {
-            lastDeliveryOutcome = .noTerminal
             return 0
         }
         let batchIDs = Set(batch.map(\.id))
@@ -276,7 +299,17 @@ final class MobileDiffReviewStore {
         }
         guard acceptsSnapshot(staged) else { lastDeliveryOutcome = .failed; return 0 }
         let text = DiffAgentNoteFormatter.formatNotes(batch, maxNotes: Self.maxNotesPerBatch)
-        guard !text.isEmpty, await deliverToAgent(text) else {
+        guard !text.isEmpty else {
+            lastDeliveryOutcome = .failed
+            return 0
+        }
+        switch await deliver(text) {
+        case .written:
+            break
+        case .targetChanged:
+            lastDeliveryOutcome = .targetChanged
+            return 0
+        case .failed:
             lastDeliveryOutcome = .failed
             return 0
         }
@@ -298,6 +331,8 @@ final class MobileDiffReviewStore {
         lastDeliveryOutcome = .sent(changed.count)
         return changed.count
     }
+
+    func recordDeliveryOutcome(_ outcome: DeliveryOutcome) { lastDeliveryOutcome = outcome }
 
     func clearDeliveryOutcome() { lastDeliveryOutcome = .idle }
 

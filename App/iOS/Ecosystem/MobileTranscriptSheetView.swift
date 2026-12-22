@@ -2,16 +2,14 @@ import SSHMonCore
 import SwiftUI
 import UIKit
 
-/// Strictly read-only Structured Transcript sheet (Master Plan D4: native 120Hz terminal remains primary;
+/// Strictly read-only Structured Transcript sheet (native 120Hz terminal remains primary;
 /// zero fake chat composer). Displays sanitized entries from `StructuredTranscriptSanitizer`.
 struct MobileTranscriptSheetView: View {
     @Environment(MobileAppModel.self) private var model
     @Environment(AuthStore.self) private var authStore
     @Environment(FleetStore.self) private var fleetStore
     @Environment(MobileEcosystemStore.self) private var ecosystemStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
-    @Namespace private var filterThumbNS
 
     let target: TranscriptSheetTarget
     @State private var copyFeedbackTrigger = 0
@@ -43,7 +41,7 @@ struct MobileTranscriptSheetView: View {
                         MobileEcosystemNoticeBanner(
                             icon: "info.circle.fill", tint: MobilePalette.accentText,
                             title: "当前服务端尚未开启结构化记录代理",
-                            detail: String(localized: "原生终端会话不受影响；升级服务端或接入支持 M5 协议的节点后可下拉刷新。")
+                            detail: String(localized: "原生终端会话不受影响；升级服务端或接入支持结构化记录协议的节点后可下拉刷新。")
                         )
                     }
                     if !ecosystemStore.lastError.isEmpty {
@@ -64,7 +62,7 @@ struct MobileTranscriptSheetView: View {
                             icon: "checkmark.circle.fill", tint: MobilePalette.pulse,
                             verbatimTitle: copiedBannerText
                         )
-                        .motionAwareTransition(.opacity)
+                        .transition(.opacity)
                     }
                     if ecosystemStore.isLoadingTranscript && filteredEntries.isEmpty {
                         ProgressView("正在加载只读记录…").frame(maxWidth: .infinity, minHeight: 140)
@@ -164,9 +162,7 @@ struct MobileTranscriptSheetView: View {
                     let isSelected = ecosystemStore.transcriptFilter == mode
                     let count = (response?.entries ?? []).filter { mode.matches($0.kind) }.count
                     Button {
-                        MobileMotion.withMotionAwareAnimation(MobileMotion.springSnappy, reduceMotion: reduceMotion) {
-                            ecosystemStore.transcriptFilter = mode
-                        }
+                        ecosystemStore.transcriptFilter = mode
                     } label: {
                         HStack(spacing: 4) {
                             Text(filterTitle(for: mode))
@@ -176,18 +172,7 @@ struct MobileTranscriptSheetView: View {
                         }
                         .font(MobileType.captionStrong)
                         .padding(.horizontal, 12).frame(minHeight: 34)
-                        .background {
-                            if isSelected {
-                                if reduceMotion {
-                                    Capsule().fill(MobilePalette.ctaFill)
-                                } else {
-                                    Capsule().fill(MobilePalette.ctaFill)
-                                        .matchedGeometryEffect(id: "transcriptFilterThumb", in: filterThumbNS)
-                                }
-                            } else {
-                                Capsule().fill(MobilePalette.surface)
-                            }
-                        }
+                        .background(isSelected ? MobilePalette.ctaFill : MobilePalette.surface, in: Capsule())
                         .foregroundStyle(isSelected ? MobilePalette.ctaForeground : MobilePalette.text)
                         .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
                         .contentShape(Rectangle())
@@ -241,31 +226,40 @@ struct MobileTranscriptSheetView: View {
         AccessibilityNotification.Announcement(banner).post()
         copiedClearTask?.cancel()
         copiedClearTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2.5))
+            do {
+                try await Task.sleep(for: .seconds(2.5))
+            } catch {
+                return
+            }
             guard !Task.isCancelled else { return }
             copiedBannerText = ""
         }
     }
 }
 
-/// Compact 44×44pt toolbar button placed in `TerminalTopStrip` to open the read-only transcript sheet.
-struct TerminalTranscriptToolbarButton: View {
+/// Compact 44×44pt toolbar button placed in `TerminalTopStrip` to open the read-only transcript sheet,
+/// strictly consuming `MobileTerminalSessionDriving`.
+struct TerminalTranscriptToolbarButton<Session: MobileTerminalSessionDriving>: View {
     @Environment(MobileAppModel.self) private var model
-    var session: MobileTerminalSessionController
+    let session: Session
 
     var body: some View {
         Button {
-            let sid = session.ptySessionID.isEmpty ? session.id.uuidString : session.ptySessionID
+            let sid: String = if let hosted = session.ptySessionID, !hosted.isEmpty {
+                hosted
+            } else {
+                session.id.uuidString
+            }
+            let oscTitle = session.state.title.trimmingCharacters(in: .whitespacesAndNewlines)
             model.openTranscriptSheet(
                 sessionId: sid,
-                title: session.dynamicTitle.isEmpty ? session.title : session.dynamicTitle,
+                title: oscTitle.isEmpty ? session.title : oscTitle,
                 nodeName: session.title,
                 shareId: session.shareCollabID
             )
         } label: {
             Image(systemName: "list.bullet.rectangle.portrait")
                 .font(MobileType.subheadlineStrong).foregroundStyle(MobilePalette.text)
-                .frame(width: 34, height: 34)
                 .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
                 .contentShape(Rectangle())
         }

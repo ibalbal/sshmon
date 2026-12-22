@@ -14,8 +14,14 @@ struct CockpitAIOpsDetailSheet: View {
 
     let card: AIOpsDiagnosticCard
 
+    private struct PendingAIOpsFix {
+        let suggestion: AIOpsFixSuggestion
+        let targetSession: MobileTerminalSessionController?
+        let writeTarget: TerminalWriteTarget?
+    }
+
     @State private var showEvidenceLogs = true
-    @State private var pendingFix: AIOpsFixSuggestion?
+    @State private var pendingFix: PendingAIOpsFix?
     @State private var pasteSuccessHaptic = 0
     @State private var pasteErrorHaptic = 0
 
@@ -27,14 +33,22 @@ struct CockpitAIOpsDetailSheet: View {
         String(format: "%.1fs", Double(max(0, card.durationMs)) / 1000.0)
     }
 
-    private var matchingConnectedSession: MobileTerminalSessionController? {
-        let target = card.nodeId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else { return nil }
-        return terminalStore.sessions.first { sess in
-            guard sess.phase == .connected else { return false }
-            return sess.peerNodeID == target
-                || sess.title.localizedCaseInsensitiveCompare(target) == .orderedSame
+    static let noConnectedTerminalMessage = String(localized: "该节点没有已连接的终端")
+
+    static func confirmationDialogMessage(for command: String, hasConnectedTerminal: Bool) -> String {
+        let preview = CockpitOrchestrationStore.sanitizeAIOpsFixCommand(command)
+            ?? String(localized: "[已拦截含换行或非法控制字符的命令]")
+        if hasConnectedTerminal {
+            return String(localized: "不会静默执行：签名通过后仅以括号粘贴写入终端缓冲区，不自动回车。\n\n$ \(preview)")
         }
+        return String(localized: "该节点没有已连接的终端，无法粘贴到终端，仅可送入审批详情核对。\n\n$ \(preview)")
+    }
+
+    private var matchingConnectedSession: MobileTerminalSessionController? {
+        CockpitOrchestrationStore.matchingConnectedSession(
+            forNodeID: card.nodeId,
+            in: terminalStore.sessions
+        )
     }
 
     var body: some View {
@@ -76,14 +90,15 @@ struct CockpitAIOpsDetailSheet: View {
                 isPresented: Binding(get: { pendingFix != nil }, set: { if !$0 { pendingFix = nil } }),
                 titleVisibility: .visible,
                 presenting: pendingFix
-            ) { fix in
-                if let session = matchingConnectedSession {
+            ) { pending in
+                if let session = pending.targetSession, let capturedTarget = pending.writeTarget {
                     Button("Ed25519 签名并粘贴至 \(session.title)") {
                         Task {
                             let ok = await orchestrationStore.signAndPasteAIOpsFix(
                                 card: card,
-                                suggestion: fix,
+                                suggestion: pending.suggestion,
                                 to: session,
+                                writeTarget: capturedTarget,
                                 authBundle: authStore.authBundle,
                                 deviceNodeID: model.currentActorDeviceID
                             )
@@ -99,15 +114,18 @@ struct CockpitAIOpsDetailSheet: View {
                     }
                 }
                 Button("送入审批详情核对") {
-                    let approval = orchestrationStore.makeApprovalItemForAIOpsFix(card: card, suggestion: fix)
+                    let approval = orchestrationStore.makeApprovalItemForAIOpsFix(card: card, suggestion: pending.suggestion)
                     dismiss()
                     cockpitStore.selectedApprovalForDetail = approval
                 }
                 Button("取消", role: .cancel) { pendingFix = nil }
-            } message: { fix in
-                let preview = CockpitOrchestrationStore.sanitizeAIOpsFixCommand(fix.command)
-                    ?? String(localized: "[已拦截含换行或非法控制字符的命令]")
-                Text("不会静默执行：签名通过后仅以括号粘贴写入终端缓冲区，不自动回车。\n\n$ \(preview)")
+            } message: { pending in
+                Text(
+                    verbatim: Self.confirmationDialogMessage(
+                        for: pending.suggestion.command,
+                        hasConnectedTerminal: pending.targetSession != nil && pending.writeTarget != nil
+                    )
+                )
             }
             .sensoryFeedback(.success, trigger: pasteSuccessHaptic)
             .sensoryFeedback(.error, trigger: pasteErrorHaptic)
@@ -207,6 +225,12 @@ struct CockpitAIOpsDetailSheet: View {
                 .font(MobileType.captionStrong)
                 .foregroundStyle(MobilePalette.secondary)
                 .padding(.leading, 4)
+            if matchingConnectedSession == nil {
+                Label(Self.noConnectedTerminalMessage, systemImage: "terminal")
+                    .font(MobileType.footnote)
+                    .foregroundStyle(MobilePalette.secondary)
+                    .padding(.horizontal, 4)
+            }
             ForEach(Array(card.suggestedFixCommands.enumerated()), id: \.offset) { _, fix in
                 suggestionCard(fix)
             }
@@ -251,7 +275,12 @@ struct CockpitAIOpsDetailSheet: View {
                     .foregroundStyle(MobilePalette.secondary)
             }
             Button {
-                pendingFix = fix
+                let targetSession = matchingConnectedSession
+                pendingFix = PendingAIOpsFix(
+                    suggestion: fix,
+                    targetSession: targetSession,
+                    writeTarget: targetSession?.writeTarget
+                )
             } label: {
                 Label("需 Ed25519 审批并在终端执行", systemImage: "lock.shield.fill")
                     .font(MobileType.footnoteBold)

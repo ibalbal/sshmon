@@ -39,7 +39,7 @@ private struct SettingsPreviewHost: View {
     .preferredColorScheme(.dark)
 }
 #Preview("两步验证弹窗") {
-    let authStore = AuthStore()
+    let authStore = AuthStore.makeIsolated().store
     AccountTwoFactorSheet(
         username: "admin",
         serverAddress: "https://api.sshmon.com",

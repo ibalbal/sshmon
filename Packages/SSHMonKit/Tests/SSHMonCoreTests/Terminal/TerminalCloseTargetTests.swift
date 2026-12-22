@@ -387,5 +387,59 @@ final class TerminalCloseTargetTests: XCTestCase {
             XCTAssertEqual(closeCount.withLock { $0 }, 2)
         }
     }
+
+    func testClearCloseOutcomeClearsDeniedAndUncertainVerdictsAndAllowsSubsequentOutcome() async throws {
+        // (a) Denied outcome is cleared by clearCloseOutcome(), then a later close publishes fresh verdict.
+        do {
+            let h = makeSession(
+                script: [
+                    .attached(makeTestAttachedInfo(sessionID: "sess-clear-1", ptySessionID: "pty-clear-1", shellGeneration: 1)),
+                    observer
+                ],
+                closeVerdicts: [
+                    [.controlDenied(reason: "observer-denied", kind: .close)],
+                    [.ended(exitCode: 0, error: nil)]
+                ]
+            )
+            h.core.start()
+            await h.demand.wait(count: 3)
+            await h.core.waitUntilParserIdle()
+
+            let target = try XCTUnwrap(h.core.currentAttachmentIdentity)
+            let denied = await h.core.close(expecting: target)
+            XCTAssertEqual(denied, .denied(reason: "observer-denied"))
+            XCTAssertEqual(h.core.lastCloseOutcome, .denied(reason: "observer-denied"))
+
+            h.core.clearCloseOutcome()
+            XCTAssertNil(h.core.lastCloseOutcome)
+
+            await h.fake.inject(controller)
+            await h.demand.wait(count: 5)
+            await h.core.waitUntilParserIdle()
+            let confirmed = await h.core.close(expecting: target)
+            XCTAssertEqual(confirmed, .confirmedHostExit(exitCode: 0))
+            XCTAssertEqual(h.core.lastCloseOutcome, .confirmedHostExit(exitCode: 0))
+        }
+
+        // (b) Uncertain outcome is cleared cleanly by clearCloseOutcome().
+        do {
+            let err = AirTTYConnError(code: .timedOut, message: "close timed out")
+            let h = makeSession(
+                script: [.attached(makeTestAttachedInfo(sessionID: "sess-clear-2")), controller],
+                closeVerdicts: [[.ended(exitCode: nil, error: err)]]
+            )
+            h.core.start()
+            await h.demand.wait(count: 3)
+            await h.core.waitUntilParserIdle()
+
+            let target = try XCTUnwrap(h.core.currentAttachmentIdentity)
+            let uncertain = await h.core.close(expecting: target)
+            XCTAssertEqual(uncertain, .attachmentEndedWithoutConfirmedExit(error: err))
+            XCTAssertEqual(h.core.lastCloseOutcome, .attachmentEndedWithoutConfirmedExit(error: err))
+
+            h.core.clearCloseOutcome()
+            XCTAssertNil(h.core.lastCloseOutcome)
+        }
+    }
 }
 #endif

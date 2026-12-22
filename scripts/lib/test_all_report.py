@@ -50,6 +50,7 @@ STEP_LABELS = {
     "netd-fixture": "从当前源码构建 netd 夹具",
     "macos-app": "macOS App 测试（xcodebuild test）",
     "ios-build": "iOS 与 Widget 构建",
+    "ios-tests": "iOS / iPadOS 模拟器验证套件（iPhone + iPad）",
     "required-tests": "必跑真实进程用例",
 }
 CATEGORY_LABELS = (

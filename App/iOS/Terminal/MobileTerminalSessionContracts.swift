@@ -31,14 +31,17 @@ struct MobileTerminalRemovalRetryState: Equatable, Sendable {
 }
 
 /// One-shot B -> C presentation event emitted by `06C-B` (`MobileTerminalSessionController`)
-/// when hardware shortcuts, accessory-toolbar snippet triggers, or localhost link activations arrive
-/// from `06C-A`, and consumed by `06C-C` (`TerminalSessionPage`).
+/// when hardware shortcuts, accessory-toolbar snippet triggers, localhost link activations,
+/// OSC 52 confirmation requests, or target-locked delivery failures arrive, and consumed by
+/// `06C-C` (`TerminalSessionPage`).
 struct MobileTerminalPresentationEvent: Identifiable, Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case toggleSearch
         case openTextSnapshot
         case openSnippets(parameterSnippet: TerminalSnippet?)
         case openPortForward(port: Int)
+        case clipboardCopyRequest(id: UUID, preview: String)
+        case deliveryFailed(reason: String)
     }
 
     let id: UInt64
@@ -138,6 +141,10 @@ protocol MobileTerminalSessionDriving: AnyObject, Identifiable where ID == UUID 
     /// Stable managed host PTY ID preserved across disconnect, reconnect, daemon restart, and end (`nil` for `.inProcess`).
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.hostedPTYSessionID` (direct projection, never derived from `state.link`).
     var ptySessionID: String? { get }
+    /// Whether this session supports creating a brand-new connection via explicit "重新连接".
+    /// `false` for offline managed-peer history views opened from an unreachable peer (06C-C #3).
+    /// - Unique implementer: `06C-B`. Core API: none (session capability metadata).
+    var canReconnectAsNew: Bool { get }
 
     // MARK: Core State & Lifecycle Projections (Zero Second State)
 
@@ -279,12 +286,21 @@ protocol MobileTerminalSessionDriving: AnyObject, Identifiable where ID == UUID 
     /// Encodes and enqueues user-confirmed paste text using live bracketed-paste mode (follows `scrollToBottomOnInput`, §14.4).
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.paste(_:)`.
     func paste(_ text: String)
-    /// Commits `pendingMultilinePaste` via `TerminalSessionCore.paste(_:)` and clears the confirmation bar.
-    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.paste(_:)`.
+    /// Commits `pendingMultilinePaste` via `TerminalSessionCore.deliver(_:to:)` bound to the
+    /// `writeTarget` captured when the confirmation prompt appeared, clearing the confirmation bar
+    /// and emitting `.deliveryFailed(reason:)` if the target is stale or rejected.
+    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.deliver(_:to:)`.
     func confirmPendingMultilinePaste()
     /// Dismisses `pendingMultilinePaste` without writing to the terminal.
     /// - Unique implementer: `06C-B`. Core API: none (clears staged confirmation item).
     func cancelPendingMultilinePaste()
+    /// Confirms a pending OSC 52 `.confirmToast` clipboard copy request matching `id` and writes
+    /// its decoded text to the system clipboard (no-op if unknown, cancelled, expired, or superseded).
+    /// - Unique implementer: `06C-B`. Core API: settles `TerminalSessionPlatformCallbacks.clipboardCopy`.
+    func confirmClipboardCopy(id: UUID)
+    /// Cancels and discards a pending OSC 52 `.confirmToast` clipboard copy request matching `id`.
+    /// - Unique implementer: `06C-B`. Core API: settles `TerminalSessionPlatformCallbacks.clipboardCopy`.
+    func cancelClipboardCopy(id: UUID)
     /// Reads the system clipboard, stages confirmation for multiline text, or forwards single-line paste to Core.
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.paste(_:)`.
     func requestPasteFromClipboard()
@@ -344,6 +360,9 @@ protocol MobileTerminalSessionDriving: AnyObject, Identifiable where ID == UUID 
     /// Dismisses the one-shot `state.shellReplacedNotice` banner.
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.clearShellReplacedNotice()`.
     func clearShellReplacedNotice()
+    /// Clears `lastCloseOutcome` after user acknowledgment (single owner in Core, 06C-C #2).
+    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.clearCloseOutcome()`.
+    func clearCloseOutcome()
     /// Clears `lastReconnectFailure` after user acknowledgment.
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.clearReconnectFailure()`.
     func clearReconnectFailure()
@@ -420,14 +439,18 @@ protocol MobileTerminalRecoveryControlling: AnyObject {
     /// - Unique implementer: `06C-D`. Core API: `TerminalCheckpointStore.all(for:)` + `TerminalSessionCore(restoring: read, restorationMode: .historyOnly)`.
     func openHistoryEntry(_ entry: MobileTerminalHistoryEntry, presentWorkspace: Bool) async -> UUID?
     /// Explicitly creates a brand-new `.new` session from a `.historyOnly` or `.ended` session without reusing old input or leases (§13.9.2).
+    /// Returns a structured error on refusal or failure so the UI presents feedback to the user (06C-C #3).
     /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore(opening: .new, ...)`.
-    func reconnectAsNewSession(from sessionID: UUID) async -> UUID?
+    func reconnectAsNewSession(from sessionID: UUID) async -> Result<UUID, AirTTYConnError>
+    /// Captures the live attachment identity of an open session when opening a destructive confirmation dialog (P2-0506-confirm-target).
+    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.currentAttachmentIdentity`.
+    func currentAttachmentIdentity(for sessionID: UUID) -> TerminalAttachmentIdentity?
     /// Detaches an open session, commits its final checkpoint, and removes the local tab while keeping the host process running.
     /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.detach()`.
     @discardableResult func detachSession(id: UUID) async -> Bool
-    /// Closes/forgets an open session via Core and removes the tab strictly when `.forgotten` is returned (§13.8.2, Ruling D).
+    /// Closes/forgets an open session via Core and removes the tab strictly when `.forgotten` is returned (§13.8.2, Ruling D, P2-0506-confirm-target).
     /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.forget(_:)`.
-    @discardableResult func forgetSession(id: UUID, terminating: Bool) async -> TerminalForgetOutcome
+    @discardableResult func forgetSession(id: UUID, mode: TerminalForgetMode) async -> TerminalForgetOutcome
     /// Deletes an unopened 「上次画面」 checkpoint via an unstarted `.historyOnly` Core (I-1 #4; zero Store bypass).
     /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore(restoring: read, restorationMode: .historyOnly)` + `TerminalSessionCore.forget(.historyOnly)`.
     @discardableResult func forgetUnopenedHistoryEntry(_ entry: MobileTerminalHistoryEntry) async -> TerminalForgetOutcome

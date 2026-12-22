@@ -450,4 +450,48 @@ final class TerminalRenderSurfaceTests: XCTestCase {
         surface.updatePolicy(TerminalSurfacePolicyState(isVisible: false))
         XCTAssertNil(surface.prepareWakeup().nextWakeDeadline, "Hidden surface must pause watchdog timer completely")
     }
+
+    func testSimulatorNonScreenPublishesSnapshotPreservingB7WhileHeadlessUnbindAndRevokeStayNil() throws {
+        let (clock, _, backend, _, target, surface) = makeSurface(maxInFlight: 4, autoComplete: false)
+        func submit(_ g: TerminalStateGuard, _ text: String) throws -> TerminalSubmissionToken {
+            g.withLock { $0.feed(text: text) }
+            guard case .submitted(let t) = surface.renderTick(tick: dummyTick, target: target).submissionOutcome else { throw CancellationError() }
+            return t
+        }
+        // 1. `.headless` never publishes; `.simulator` publishes by sceneRevision with presentedTime == 0 & B7 = 0.
+        let guardA = TerminalStateGuard(options: TerminalOptions(cols: 40, rows: 10)); surface.bind(to: TerminalRenderSource(state: guardA))
+        let headTok = try submit(guardA, "HeadlessFirst")
+        XCTAssertTrue(backend.finishNonScreenSubmission(submissionID: headTok.submissionID, kind: .headless, succeeded: true))
+        XCTAssertNil(surface.latestPresentedSnapshot); XCTAssertEqual(surface.submissionRecord(forSubmissionID: headTok.submissionID)?.correlation.presentedTime, 0)
+        let simTok1 = try submit(guardA, "\r\nSimRev1"); let simTok2 = try submit(guardA, "\r\nSimRev2")
+        XCTAssertTrue(backend.finishNonScreenSubmission(submissionID: simTok2.submissionID, kind: .simulator, succeeded: true))
+        XCTAssertTrue(surface.latestPresentedSnapshot?.visibleText().contains("SimRev2") == true)
+        let rec2 = try XCTUnwrap(surface.submissionRecord(forSubmissionID: simTok2.submissionID))
+        XCTAssertEqual(rec2.nonScreenCompletionKind, .simulator); XCTAssertEqual(rec2.correlation.presentedTime, 0); XCTAssertFalse(rec2.isActuallyPresented)
+        let r = surface.diagnostics.report(); let d = r.snapshot
+        XCTAssertEqual(d.presentedFrames, 0); XCTAssertEqual(d.effectivePresentedFrames, 0); XCTAssertEqual(d.nonScreenCompletedFrames, 2)
+        XCTAssertEqual(r.measuredDisplayCadenceHz, 0); XCTAssertEqual(r.displayCadenceStats.sampleCount, 0); XCTAssertEqual(d.presentLatencyStats.sampleCount, 0); XCTAssertEqual(d.lastPresentedSceneRevision, 0)
+        // 2. Older sceneRevision & failed `.simulator` do not overwrite; `unbind` & `revokeRenderAccess` clear and reject late completions.
+        XCTAssertTrue(backend.finishNonScreenSubmission(submissionID: simTok1.submissionID, kind: .simulator, succeeded: true))
+        let failTok = try submit(guardA, "\r\nSimFail")
+        XCTAssertTrue(backend.finishNonScreenSubmission(submissionID: failTok.submissionID, kind: .simulator, succeeded: false))
+        XCTAssertTrue(surface.latestPresentedSnapshot?.visibleText().contains("SimRev2") == true)
+        if let dl = surface.prepareWakeup().nextWakeDeadline { clock.set(dl) }
+        let unbindTok = try submit(guardA, "\r\nLateUnbind"); surface.unbind(); XCTAssertNil(surface.latestPresentedSnapshot)
+        XCTAssertTrue(backend.finishNonScreenSubmission(submissionID: unbindTok.submissionID, kind: .simulator, succeeded: true)); XCTAssertNil(surface.latestPresentedSnapshot)
+        let guardB = TerminalStateGuard(options: TerminalOptions(cols: 40, rows: 10)); surface.bind(to: TerminalRenderSource(state: guardB))
+        let revTok1 = try submit(guardB, "BeforeRevoke")
+        XCTAssertTrue(backend.finishNonScreenSubmission(submissionID: revTok1.submissionID, kind: .simulator, succeeded: true))
+        XCTAssertTrue(surface.latestPresentedSnapshot?.visibleText().contains("BeforeRevoke") == true)
+        let revTok2 = try submit(guardB, "\r\nAfterRevoke"); guardB.revokeRenderAccess(); XCTAssertNil(surface.latestPresentedSnapshot)
+        XCTAssertTrue(backend.finishNonScreenSubmission(submissionID: revTok2.submissionID, kind: .simulator, succeeded: true)); XCTAssertNil(surface.latestPresentedSnapshot)
+        // 3. Direct mailbox check: `.simulator` publishes snapshot without advancing `lastPresentedSubmissionID`.
+        let gate = TerminalSurfaceSessionGate(initial: .init(sessionID: 9, surfaceGeneration: 1, deviceGeneration: 1, bindingGeneration: 1))
+        let diagBox = TerminalRenderDiagnostics(); let mbox = TerminalSurfaceMailbox(presentation: .default, policy: .default, sessionGate: gate, clock: clock)
+        let tok = TerminalSubmissionToken(sessionID: 9, surfaceGeneration: 1, deviceGeneration: 1, bindingGeneration: 1, sceneRevision: 3, submissionID: 77)
+        let snap = TerminalRowModel().buildScene(frame: TerminalRenderFixtureBuilder.makeFrame(lines: ["MboxSim"], cols: 10, rows: 2), presentation: .default, sessionID: 9, bindingGeneration: 1, sceneRevision: 3).presentedSnapshot
+        mbox.recordInFlightSubmission(token: tok, correlation: .init(submissionID: 77, sourceID: 9), snapshot: snap, isCrossSessionClear: false, submitTime: clock.now, gpuSignpost: diagBox.signposter.beginInterval(.gpuComplete), presentSignpost: diagBox.signposter.beginInterval(.presented), drawableSlotRelease: nil)
+        _ = mbox.handleNonScreenCompletion(.init(kind: .simulator, token: tok, succeeded: true, gpuCompletedTime: clock.now, correlation: .init(submissionID: 77, sourceID: 9)), diagnostics: diagBox)
+        XCTAssertEqual(mbox.latestPresentedSnapshot?.visibleText(), "MboxSim"); XCTAssertEqual(mbox.lastPresentedSubmissionID, 0)
+    }
 }

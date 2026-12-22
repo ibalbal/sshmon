@@ -8,6 +8,7 @@ struct MobileDiffReviewView: View {
     @Bindable var store: MobileDiffReviewStore
     var showsSendButton: Bool = true
     var autoSelectsRenderMode: Bool = true
+    var onSendOpenNotes: (() -> Void)? = nil
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
@@ -56,7 +57,7 @@ struct MobileDiffReviewView: View {
         .onChange(of: store.lastDeliveryOutcome) { _, outcome in
             switch outcome {
             case .sent: sendSuccessHaptic += 1
-            case .failed, .noTerminal: sendErrorHaptic += 1
+            case .failed, .noTerminal, .targetChanged: sendErrorHaptic += 1
             case .idle, .noOpenNotes: break
             }
         }
@@ -288,6 +289,8 @@ struct MobileDiffReviewView: View {
                 deliveryBanner(String(localized: "批注保存失败，请重试或减少批注内容"), tint: MobilePalette.coral)
             }
             switch store.lastDeliveryOutcome {
+            case .targetChanged:
+                deliveryBanner(String(localized: "会话已变化，未执行"), tint: MobilePalette.coral)
             case .failed, .noTerminal:
                 deliveryBanner(String(localized: "终端未连接，批注保留为待发送"), tint: MobilePalette.coral)
             case .sent(let count):
@@ -303,22 +306,26 @@ struct MobileDiffReviewView: View {
 
     private var sendButton: some View {
         Button {
+            if let onSendOpenNotes {
+                onSendOpenNotes()
+            } else {
                 Task { await store.sendOpenNotesToAgent() }
-            } label: {
-                Label("发送 \(store.openCount) 条批注给 Agent", systemImage: "paperplane.fill")
-                    .font(MobileType.footnoteBold)
-                    .monospacedDigit()
-                    .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
-                    .background(MobilePalette.ctaFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .foregroundStyle(MobilePalette.ctaForeground)
             }
-            .buttonStyle(PressableButtonStyle())
-            .disabled(store.deliverToAgent == nil || store.isDelivering || !store.canEditComments)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .liquidGlassChrome(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 6)
+        } label: {
+            Label("发送 \(store.openCount) 条批注给 Agent", systemImage: "paperplane.fill")
+                .font(MobileType.footnoteBold)
+                .monospacedDigit()
+                .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
+                .background(MobilePalette.ctaFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .foregroundStyle(MobilePalette.ctaForeground)
+        }
+        .buttonStyle(PressableButtonStyle())
+        .disabled((onSendOpenNotes == nil && store.deliverToAgent == nil) || store.isDelivering || !store.canEditComments)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .liquidGlassChrome(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
     }
 
     private func deliveryBanner(_ text: String, tint: Color) -> some View {

@@ -1,7 +1,6 @@
 #if os(iOS) || os(visionOS)
-import UIKit
-import CoreText
 import CoreGraphics
+import UIKit
 
 // MARK: - UITextPosition & UITextRange for Native CJK IME, Dictation & Scribble
 
@@ -30,13 +29,13 @@ final class MobileTerminalTextRange: UITextRange {
     override var isEmpty: Bool { rangeStart.offset == rangeEnd.offset }
 }
 
-// MARK: - Full UITextInput + Hardware Keyboard Pro Support
+// MARK: - Full UITextInput, IME Preedit Presentation & Logical Key Dispatch
 
 extension MobileTerminalView: UITextInput {
     public var hasText: Bool { true }
 
-    // Provide a 1-character virtual anchor at offset 0 so iOS keyboard / Dictation / Scribble
-    // always allows `deleteBackward()` even when `markedTextBuffer` is nil.
+    /// 1-character virtual leading anchor at offset 0 so iOS software keyboard, Dictation,
+    /// and Scribble always allow `deleteBackward()` even when no IME composition is active.
     private var virtualDocumentString: NSString {
         if let marked = markedTextBuffer, !marked.isEmpty {
             return (" " + marked) as NSString
@@ -55,20 +54,21 @@ extension MobileTerminalView: UITextInput {
     public var selectedTextRange: UITextRange? {
         get {
             if let marked = markedTextBuffer, !marked.isEmpty {
-                let start = 1 + min(markedSelectedNSRange.location, (marked as NSString).length)
-                let end = min(1 + (marked as NSString).length, start + markedSelectedNSRange.length)
+                let len = (marked as NSString).length
+                let start = 1 + min(markedSelectedNSRange.location, len)
+                let end = min(1 + len, start + markedSelectedNSRange.length)
                 return MobileTerminalTextRange(start: start, end: end)
             }
             return MobileTerminalTextRange(start: 1, end: 1)
         }
         set {
-            if let tr = newValue as? MobileTerminalTextRange,
-               let marked = markedTextBuffer, !marked.isEmpty {
-                let loc = max(0, tr.rangeStart.offset - 1)
-                let len = min((marked as NSString).length - loc, tr.nsRange.length)
-                markedSelectedNSRange = NSRange(location: loc, length: max(0, len))
-                setNeedsDisplay()
-            }
+            guard let tr = newValue as? MobileTerminalTextRange,
+                  let marked = markedTextBuffer, !marked.isEmpty else { return }
+            let utf16Len = (marked as NSString).length
+            let loc = min(utf16Len, max(0, tr.rangeStart.offset - 1))
+            let len = min(utf16Len - loc, max(0, tr.nsRange.length))
+            markedSelectedNSRange = NSRange(location: loc, length: len)
+            publishCurrentIMEComposition()
         }
     }
 
@@ -96,6 +96,7 @@ extension MobileTerminalView: UITextInput {
     }
 
     public func replace(_ range: UITextRange, withText text: String) {
+        _ = range
         if text.isEmpty {
             deleteBackward()
         } else {
@@ -105,22 +106,27 @@ extension MobileTerminalView: UITextInput {
     }
 
     public func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        guard !interactionContext.isHistoryOnly else { return }
         let content = markedText ?? ""
         if content.isEmpty {
             markedTextBuffer = nil
             markedSelectedNSRange = NSRange(location: 0, length: 0)
+            publishIMECompositionIfNeeded(nil)
         } else {
+            let utf16Len = (content as NSString).length
+            let loc = min(utf16Len, max(0, selectedRange.location))
+            let len = min(utf16Len - loc, max(0, selectedRange.length))
             markedTextBuffer = content
-            markedSelectedNSRange = selectedRange
+            markedSelectedNSRange = NSRange(location: loc, length: len)
+            publishCurrentIMEComposition()
         }
-        setNeedsDisplay()
     }
 
     public func unmarkText() {
-        guard markedTextBuffer != nil else { return }
+        guard markedTextBuffer != nil || lastPublishedIMEComposition != nil else { return }
         markedTextBuffer = nil
         markedSelectedNSRange = NSRange(location: 0, length: 0)
-        setNeedsDisplay()
+        publishIMECompositionIfNeeded(nil)
     }
 
     public func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {
@@ -171,171 +177,137 @@ extension MobileTerminalView: UITextInput {
     public func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
 
     public func firstRect(for range: UITextRange) -> CGRect {
-        let disp = terminal.displayBuffer
-        let curCol = min(max(0, disp.x), max(0, terminal.cols - 1))
-        let visRow = min(max(0, disp.yBase + disp.y - disp.yDisp), max(0, terminal.rows - 1))
-        let x = horizontalInset + CGFloat(curCol) * cellWidth
-        let y = verticalInset + CGFloat(visRow) * cellHeight
-        let spanCols = max(1, (markedTextBuffer?.count ?? 1))
-        return CGRect(x: x, y: y, width: cellWidth * CGFloat(spanCols), height: cellHeight)
+        if let preedit = presentedSnapshot?.preeditGeometry {
+            if let tr = range as? MobileTerminalTextRange {
+                let utf16Len = preedit.text.utf16.count
+                let lo = min(utf16Len, max(0, tr.rangeStart.offset - 1))
+                let hi = min(utf16Len, max(lo, tr.rangeEnd.offset - 1))
+                let rect = lo < hi ? preedit.rect(forUTF16Range: lo..<hi) : preedit.pillRect
+                return cgRect(from: rect)
+            }
+            return cgRect(from: preedit.pillRect)
+        }
+        if let insertion = presentedSnapshot?.insertionPointRect {
+            return cgRect(from: insertion)
+        }
+        return fallbackInsertionRect()
     }
 
     public func caretRect(for position: UITextPosition) -> CGRect {
-        let disp = terminal.displayBuffer
-        let extraCols = (markedTextBuffer as NSString?)?.length ?? 0
-        let curCol = min(max(0, disp.x + extraCols), max(0, terminal.cols - 1))
-        let visRow = min(max(0, disp.yBase + disp.y - disp.yDisp), max(0, terminal.rows - 1))
-        return CGRect(
-            x: horizontalInset + CGFloat(curCol) * cellWidth,
-            y: verticalInset + CGFloat(visRow) * cellHeight,
-            width: max(2.0, cellWidth),
-            height: cellHeight
-        )
+        _ = position
+        if let preedit = presentedSnapshot?.preeditGeometry {
+            return cgRect(from: preedit.insertionCaretRect)
+        }
+        if let insertion = presentedSnapshot?.insertionPointRect {
+            return cgRect(from: insertion)
+        }
+        return fallbackInsertionRect()
     }
 
     public func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
-        []
+        _ = range
+        return []
     }
 
     public func closestPosition(to point: CGPoint) -> UITextPosition? {
-        endOfDocument
+        _ = point
+        return endOfDocument
     }
 
     public func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
-        range.end
+        _ = point
+        return range.end
     }
 
     public func characterRange(at point: CGPoint) -> UITextRange? {
-        MobileTerminalTextRange(start: 1, end: 1)
+        _ = point
+        return MobileTerminalTextRange(start: 1, end: 1)
     }
 
-    // MARK: - Inline CJK Marked-Text Preedit Drawing
+    // MARK: - Paste Forwarding (Raw Text to Core)
 
-    func drawMarkedTextPreedit(_ marked: String, at origin: CGPoint, in ctx: CGContext) {
-        let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .medium)
-        let attr = NSAttributedString(string: marked, attributes: [
-            NSAttributedString.Key(kCTFontAttributeName as String): font as CTFont,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): colorPalette.defaultForeground.cgColor,
-        ])
-        let ctLine = CTLineCreateWithAttributedString(attr)
-        let typographicW = max(cellWidth, ceil(CGFloat(CTLineGetTypographicBounds(ctLine, nil, nil, nil))) + 4)
-        let boxRect = CGRect(
-            x: min(origin.x, max(horizontalInset, bounds.width - horizontalInset - typographicW)),
-            y: origin.y,
-            width: typographicW,
-            height: cellHeight
-        )
-
-        ctx.saveGState()
-        let bgPill = colorPalette.isDark
-            ? UIColor(red: 0.14, green: 0.20, blue: 0.25, alpha: 0.96)
-            : UIColor(red: 0.88, green: 0.93, blue: 0.98, alpha: 0.96)
-        ctx.setFillColor(bgPill.cgColor)
-        ctx.fill(boxRect)
-
-        // Crisp IME active underline
-        ctx.setFillColor(colorPalette.cursorTint.cgColor)
-        ctx.fill(CGRect(x: boxRect.minX, y: boxRect.maxY - 2.0, width: boxRect.width, height: 2.0))
-
-        ctx.translateBy(x: boxRect.minX + 2.0, y: boxRect.minY + rowShaper.baselineOffset)
-        ctx.scaleBy(x: 1.0, y: -1.0)
-        ctx.textMatrix = .identity
-        ctx.textPosition = .zero
-        CTLineDraw(ctLine, ctx)
-        ctx.restoreGState()
+    public func requestPasteFromClipboard() {
+        guard !interactionContext.isHistoryOnly else { return }
+        guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+        requestPaste(text)
     }
 
-    // MARK: - Text Insertion, Sticky Modifiers & Special Keys
+    public func requestPaste(_ text: String) {
+        guard !interactionContext.isHistoryOnly, !text.isEmpty else { return }
+        eventReceiver?.hostView(self, didRequestPaste: text)
+    }
+
+    // MARK: - Text Insertion, Sticky Modifiers & Logical Special Keys
 
     public func insertText(_ text: String) {
-        guard !text.isEmpty else { return }
-        if markedTextBuffer != nil {
+        guard !text.isEmpty, !interactionContext.isHistoryOnly else { return }
+        if markedTextBuffer != nil || lastPublishedIMEComposition != nil {
             markedTextBuffer = nil
             markedSelectedNSRange = NSRange(location: 0, length: 0)
-            setNeedsDisplay()
+            publishIMECompositionIfNeeded(nil)
         }
-        clearSelection()
-        terminal.recordUserInput()
+        clearSelectionIfNeeded()
 
-        // Handle sticky Cmd shortcut if active on touch bar
         if cmdModifierState.isActive, text.count == 1 {
             let lower = text.lowercased()
-            cmdModifierState.consumeIfLatched()
+            var nextCmd = cmdModifierState
+            nextCmd.consumeIfLatched()
+            cmdModifierState = nextCmd
             if handleCommandEquivalent(key: lower, shift: text != lower) {
                 return
             }
         }
 
-        let useCtrl = ctrlModifierState.isActive
-        let useAlt = altModifierState.isActive
-        if useCtrl { ctrlModifierState.consumeIfLatched() }
-        if useAlt { altModifierState.consumeIfLatched() }
-
-        if useCtrl, text.count == 1, let scalar = text.unicodeScalars.first {
-            let v = scalar.value
-            var out: [UInt8] = useAlt ? [0x1B] : []
-            if v >= 0x40 && v <= 0x7F {
-                out.append(UInt8(v & 0x1F))
-                sendBytes(out)
-                return
-            } else if v >= 0x61 && v <= 0x7A {
-                out.append(UInt8((v - 0x20) & 0x1F))
-                sendBytes(out)
-                return
-            } else if scalar == " " || scalar == "@" {
-                out.append(0x00)
-                sendBytes(out)
-                return
-            } else if scalar == "/" || scalar == "_" {
-                out.append(0x1F)
-                sendBytes(out)
-                return
-            }
-        }
+        let modifiers = consumeStickyCtrlAltModifiers()
 
         if text == "\n" || text == "\r" {
-            if !isScrollbackLocked { scrollToBottom() }
-            sendBytes(useAlt ? [0x1B, 0x0D] : EscapeSequences.cmdRet)
+            emitKey(TerminalKeyEvent(key: .functional(.enter), modifiers: modifiers))
+            return
+        }
+        if text == "\t" {
+            emitKey(TerminalKeyEvent(key: .functional(.tab), modifiers: modifiers))
             return
         }
 
-        if !isScrollbackLocked {
-            scrollToBottom()
+        if !modifiers.isEmpty {
+            if text.unicodeScalars.count == 1, let scalar = text.unicodeScalars.first {
+                emitModifiedUnicodeKey(scalar: scalar, modifiers: modifiers)
+                return
+            }
+            for scalar in text.unicodeScalars {
+                emitModifiedUnicodeKey(scalar: scalar, modifiers: modifiers)
+            }
+            return
         }
-        var payload: [UInt8] = useAlt ? [0x1B] : []
-        payload.append(contentsOf: text.utf8)
-        sendBytes(payload)
+
+        eventReceiver?.hostView(self, didReceiveText: text)
     }
 
     public func deleteBackward() {
+        guard !interactionContext.isHistoryOnly else { return }
         if let marked = markedTextBuffer, !marked.isEmpty {
             var chars = Array(marked)
             chars.removeLast()
-            markedTextBuffer = chars.isEmpty ? nil : String(chars)
-            setNeedsDisplay()
+            if chars.isEmpty {
+                markedTextBuffer = nil
+                markedSelectedNSRange = NSRange(location: 0, length: 0)
+                publishIMECompositionIfNeeded(nil)
+            } else {
+                let updated = String(chars)
+                let utf16Len = (updated as NSString).length
+                markedTextBuffer = updated
+                markedSelectedNSRange = NSRange(location: utf16Len, length: 0)
+                publishCurrentIMEComposition()
+            }
             return
         }
-        clearSelection()
-        terminal.recordUserInput()
-        if ctrlModifierState.isActive {
-            ctrlModifierState.consumeIfLatched()
-            sendBytes([0x08])
-            return
-        }
-        if altModifierState.isActive {
-            altModifierState.consumeIfLatched()
-            sendBytes([0x1B, 0x7F])
-            return
-        }
-        sendBytes(EscapeSequences.cmdDel)
+
+        clearSelectionIfNeeded()
+        let modifiers = consumeStickyCtrlAltModifiers()
+        emitKey(TerminalKeyEvent(key: .functional(.backspace), modifiers: modifiers))
     }
 
-    public func sendBytes(_ bytes: [UInt8]) {
-        guard !bytes.isEmpty else { return }
-        mobileDelegate?.mobileTerminalSend(source: self, data: Data(bytes))
-    }
-
-    public enum SpecialKey {
+    public enum SpecialKey: Equatable, Sendable {
         case esc, tab, ctrlC, ctrlD, ctrlZ, ctrlL, ctrlR
         case up, down, left, right, home, end, pageUp, pageDown
         case shiftEnter
@@ -343,74 +315,149 @@ extension MobileTerminalView: UITextInput {
     }
 
     public func sendSpecialKey(_ key: SpecialKey) {
-        clearSelection()
-        terminal.recordUserInput()
-        let appCursor = terminal.applicationCursor
-        let hasCtrl = ctrlModifierState.isActive
-        let hasAlt = altModifierState.isActive
-        if hasCtrl { ctrlModifierState.consumeIfLatched() }
-        if hasAlt { altModifierState.consumeIfLatched() }
-
-        // Modified arrow keys (CSI 1;<mod>A/B/C/D where mod = 1 + alt*2 + ctrl*4)
-        if hasCtrl || hasAlt {
-            let mod = 1 + (hasAlt ? 2 : 0) + (hasCtrl ? 4 : 0)
-            switch key {
-            case .up: sendBytes(Array("\u{001B}[1;\(mod)A".utf8)); return
-            case .down: sendBytes(Array("\u{001B}[1;\(mod)B".utf8)); return
-            case .right: sendBytes(Array("\u{001B}[1;\(mod)C".utf8)); return
-            case .left: sendBytes(Array("\u{001B}[1;\(mod)D".utf8)); return
-            default: break
-            }
-        }
+        guard !interactionContext.isHistoryOnly else { return }
+        clearSelectionIfNeeded()
+        let modifiers = consumeStickyCtrlAltModifiers()
 
         switch key {
         case .esc:
-            sendBytes(EscapeSequences.cmdEsc)
+            emitKey(TerminalKeyEvent(key: .functional(.escape), modifiers: modifiers))
         case .tab:
-            sendBytes(EscapeSequences.cmdTab)
+            emitKey(TerminalKeyEvent(key: .functional(.tab), modifiers: modifiers))
         case .ctrlC:
             ctrlModifierState = .inactive
-            sendBytes([0x03])
+            emitKey(TerminalKeyEvent(key: .unicode(UInt32(UInt8(ascii: "c"))), modifiers: modifiers.union(.ctrl)))
         case .ctrlD:
             ctrlModifierState = .inactive
-            sendBytes([0x04])
+            emitKey(TerminalKeyEvent(key: .unicode(UInt32(UInt8(ascii: "d"))), modifiers: modifiers.union(.ctrl)))
         case .ctrlZ:
             ctrlModifierState = .inactive
-            sendBytes([0x1A])
+            emitKey(TerminalKeyEvent(key: .unicode(UInt32(UInt8(ascii: "z"))), modifiers: modifiers.union(.ctrl)))
         case .ctrlL:
             ctrlModifierState = .inactive
-            sendBytes([0x0C])
+            emitKey(TerminalKeyEvent(key: .unicode(UInt32(UInt8(ascii: "l"))), modifiers: modifiers.union(.ctrl)))
         case .ctrlR:
             ctrlModifierState = .inactive
-            sendBytes([0x12])
+            emitKey(TerminalKeyEvent(key: .unicode(UInt32(UInt8(ascii: "r"))), modifiers: modifiers.union(.ctrl)))
         case .up:
-            sendBytes(appCursor ? EscapeSequences.moveUpApp : EscapeSequences.moveUpNormal)
+            emitKey(TerminalKeyEvent(key: .functional(.up), modifiers: modifiers))
         case .down:
-            sendBytes(appCursor ? EscapeSequences.moveDownApp : EscapeSequences.moveDownNormal)
+            emitKey(TerminalKeyEvent(key: .functional(.down), modifiers: modifiers))
         case .left:
-            sendBytes(appCursor ? EscapeSequences.moveLeftApp : EscapeSequences.moveLeftNormal)
+            emitKey(TerminalKeyEvent(key: .functional(.left), modifiers: modifiers))
         case .right:
-            sendBytes(appCursor ? EscapeSequences.moveRightApp : EscapeSequences.moveRightNormal)
+            emitKey(TerminalKeyEvent(key: .functional(.right), modifiers: modifiers))
         case .home:
-            sendBytes(appCursor ? EscapeSequences.moveHomeApp : EscapeSequences.moveHomeNormal)
+            emitKey(TerminalKeyEvent(key: .functional(.home), modifiers: modifiers))
         case .end:
-            sendBytes(appCursor ? EscapeSequences.moveEndApp : EscapeSequences.moveEndNormal)
+            emitKey(TerminalKeyEvent(key: .functional(.end), modifiers: modifiers))
         case .pageUp:
-            sendBytes(EscapeSequences.cmdPageUp)
+            emitKey(TerminalKeyEvent(key: .functional(.pageUp), modifiers: modifiers))
         case .pageDown:
-            sendBytes(EscapeSequences.cmdPageDown)
+            emitKey(TerminalKeyEvent(key: .functional(.pageDown), modifiers: modifiers))
         case .shiftEnter:
-            // Kitty Keyboard Protocol `CSI 13;2u` (`\u{1b}[13;2u`) understood by Claude Code, Codex, Gemini CLI, fish, and Kitty-aware TUIs!
-            sendBytes(Array("\u{001B}[13;2u".utf8))
-        case .literal(let s):
-            if hasAlt {
-                var out: [UInt8] = [0x1B]
-                out.append(contentsOf: s.utf8)
-                sendBytes(out)
+            emitKey(TerminalKeyEvent(key: .functional(.enter), modifiers: modifiers.union(.shift)))
+        case .literal(let literalText):
+            guard !literalText.isEmpty else { return }
+            if !modifiers.isEmpty, literalText.unicodeScalars.count == 1, let scalar = literalText.unicodeScalars.first {
+                emitModifiedUnicodeKey(scalar: scalar, modifiers: modifiers)
             } else {
-                sendBytes([UInt8](s.utf8))
+                eventReceiver?.hostView(self, didReceiveText: literalText)
             }
         }
+    }
+
+    // MARK: - Internal IME & Key Helpers
+
+    func emitKey(_ event: TerminalKeyEvent) {
+        eventReceiver?.hostView(self, didReceiveKey: event)
+    }
+
+    func emitModifiedUnicodeKey(scalar: UnicodeScalar, modifiers: TerminalKeyModifiers) {
+        var resolvedModifiers = modifiers
+        let baseCodepoint: UInt32
+        let shiftedKey: UnicodeScalar?
+        if scalar.value >= 0x41 && scalar.value <= 0x5A {
+            resolvedModifiers.insert(.shift)
+            baseCodepoint = scalar.value + 0x20
+            shiftedKey = scalar
+        } else {
+            baseCodepoint = scalar.value
+            shiftedKey = nil
+        }
+        emitKey(
+            TerminalKeyEvent(
+                key: .unicode(baseCodepoint),
+                modifiers: resolvedModifiers,
+                eventType: .press,
+                text: nil,
+                shiftedKey: shiftedKey
+            )
+        )
+    }
+
+    func publishIMECompositionIfNeeded(_ composition: TerminalIMEComposition?) {
+        guard composition != lastPublishedIMEComposition else { return }
+        lastPublishedIMEComposition = composition
+        eventReceiver?.hostView(self, didUpdateIMEComposition: composition)
+    }
+
+    private func publishCurrentIMEComposition() {
+        guard let marked = markedTextBuffer, !marked.isEmpty else {
+            publishIMECompositionIfNeeded(nil)
+            return
+        }
+        let utf16Count = marked.utf16.count
+        let lo = min(utf16Count, max(0, markedSelectedNSRange.location))
+        let hi = min(utf16Count, max(lo, lo + max(0, markedSelectedNSRange.length)))
+        let composition = TerminalIMEComposition(
+            text: marked,
+            selectedUTF16Range: lo..<hi,
+            insertionUTF16Offset: hi
+        )
+        publishIMECompositionIfNeeded(composition)
+    }
+
+    private func consumeStickyCtrlAltModifiers() -> TerminalKeyModifiers {
+        var mods: TerminalKeyModifiers = []
+        if ctrlModifierState.isActive {
+            mods.insert(.ctrl)
+            var next = ctrlModifierState
+            next.consumeIfLatched()
+            ctrlModifierState = next
+        }
+        if altModifierState.isActive {
+            mods.insert(.alt)
+            var next = altModifierState
+            next.consumeIfLatched()
+            altModifierState = next
+        }
+        return mods
+    }
+
+    private func clearSelectionIfNeeded() {
+        if presentedSnapshot?.selection != nil || activeDragAnchorHit != nil {
+            activeDragAnchorHit = nil
+            draggingHandleFixedHit = nil
+            draggingHandleIsStart = nil
+            dismissEditMenu()
+            eventReceiver?.hostView(self, didRequestSelection: .clear)
+        }
+    }
+
+    private func cgRect(from rect: TerminalRect) -> CGRect {
+        CGRect(
+            x: CGFloat(rect.x),
+            y: CGFloat(rect.y),
+            width: max(2.0, CGFloat(rect.width)),
+            height: max(1.0, CGFloat(rect.height))
+        )
+    }
+
+    private func fallbackInsertionRect() -> CGRect {
+        let cellW = max(2.0, CGFloat(lastComputedCellMetrics.widthPoints))
+        let cellH = max(10.0, CGFloat(lastComputedCellMetrics.heightPoints))
+        return CGRect(x: CGFloat(horizontalInset), y: CGFloat(verticalInset), width: cellW, height: cellH)
     }
 }
 #endif
