@@ -58,6 +58,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     var lastAttachedInfo: AirTTYTerminalAttachedInfo?
     var currentSessionID: String?
     var currentPTYSessionID: String?
+    var hostedPTYSessionID: String?
     var ptyOutputIdentity = PTYOutputIdentity()
     var pendingRestoredBaseline: TerminalSessionRestoredBaseline?
     var hasEverAttached = false
@@ -86,6 +87,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         checkpointing: TerminalCheckpointContext?,
         scope: TerminalSessionScope? = nil,
         hostingResolver: any TerminalHostingResolver,
+        initialHostedPTYSessionID: String? = nil,
         restorationMode: TerminalRestorationMode,
         hasPendingRestoreCheckpoint: Bool = false,
         dateProvider: @escaping @Sendable () -> Date,
@@ -99,6 +101,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         self.platformCallbacks = platformCallbacks
         self.currentParsedSize = initialSize
         self.currentOSC52Policy = initialOSC52Policy
+        self.hostedPTYSessionID = initialHostedPTYSessionID
 
         let scope = scope ?? TerminalSessionScope(id: id, store: checkpoints, context: checkpointing,
                                                   guardState: stateGuard)
@@ -448,6 +451,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
                 parsedOffset: parsedOffset, totalParsedBytes: totalParsedBytes,
                 writableShellGeneration: writableShellGeneration, parsedShellGeneration: parsedShellGeneration
             ),
+            hostedPTYSessionID: hostedPTYSessionID,
             inputNoticeGen: inputNoticeGen,
             restoreGapGen: restoreGapGen,
             shellReplacedNoticeGen: shellReplacedNoticeGen,

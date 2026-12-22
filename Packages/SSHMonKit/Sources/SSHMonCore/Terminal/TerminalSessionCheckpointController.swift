@@ -143,13 +143,14 @@ final class TerminalSessionCheckpointController: @unchecked Sendable {
         state.checkpoint = currentStatus
     }
 
+    @discardableResult
     func handleAttached(
         _ info: AirTTYTerminalAttachedInfo,
         isReplaced: Bool,
         snapshotChanged: Bool,
         isEnded: Bool,
         into state: inout TerminalSessionState
-    ) {
+    ) -> TerminalHosting {
         let hosting = hostingResolver.hosting(for: info)
         let previous = checkpoints.controllerSnapshot(id: controllerID)
         let binding = attach(info, hosting: hosting, replaced: isReplaced)
@@ -164,6 +165,7 @@ final class TerminalSessionCheckpointController: @unchecked Sendable {
         if snapshotChanged || isReplaced || (previous.hasAttachedOnce && binding?.serial != previous.bindingSerial) {
             markDirty(isEnded: isEnded)
         }
+        return hosting
     }
 
     // The coordinator's registration holds the one live F0 binding. A parser-inferred

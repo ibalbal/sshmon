@@ -110,8 +110,43 @@ extension TerminalSessionCore {
         return false
     }
 
-    private var isAwaitingDeferredAttach: Bool {
+    /// True while a started `.deferredAttach` session has a preparing or staged start permit
+    /// awaiting foreground `attachIfDeferred()` (including corrupt-checkpoint fallback and
+    /// no-checkpoint deferred starts where `state.link` is not `.restored`).
+    public var isAwaitingDeferredAttach: Bool {
+        _ = state
+        guard restorationMode == .deferredAttach,
+              scope.isLive,
+              hasStarted,
+              !hasLaunchedTransport,
+              !isEnded,
+              !isDetaching,
+              !isForgotten,
+              !restoreRejected else {
+            return false
+        }
+        return isRestoring || deferredStart.pending != nil
+    }
+
+    private var isUnattachedDeferredSession: Bool {
         restorationMode == .deferredAttach && !hasLaunchedTransport && !isEnded && !isDetaching
+    }
+
+    static func initialHostedPTYSessionID(
+        checkpoint: TerminalCheckpoint?,
+        intent: AirTTYTerminalOpenIntent,
+        isAuthorized: Bool
+    ) -> String? {
+        guard isAuthorized else { return nil }
+        if let checkpoint {
+            guard case .explicit(let id) = CheckpointTarget(checkpoint.ptySessionID) else { return nil }
+            return id
+        }
+        guard case .restore(let resume) = intent,
+              case .explicit(let id) = CheckpointTarget(resume.ptySessionID) else {
+            return nil
+        }
+        return id
     }
 
     private func beginForget(_ outcome: TerminalCloseOutcome?) -> AirTTYCheckpointRemovalPermit? {
@@ -210,7 +245,7 @@ extension TerminalSessionCore {
         }
         // 3. Sessions without a live host attachment (history-only or awaiting deferred attach)
         // never send host close frames or end locally when termination is unconfirmed (§13.8.2, §13.9.2).
-        if state.isHistoryOnly || restorationMode == .historyOnly || isAwaitingDeferredAttach {
+        if state.isHistoryOnly || restorationMode == .historyOnly || isUnattachedDeferredSession {
             return .attachmentEndedWithoutConfirmedExit(error: nil)
         }
         // 4. Cancel in-flight restore preparation before transport opens.
