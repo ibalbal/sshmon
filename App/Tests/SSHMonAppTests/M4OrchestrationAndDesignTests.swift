@@ -278,13 +278,21 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
 
     @MainActor
     func testAIOpsFixCommandAlwaysRequiresEd25519AndNeverAutoExecutes() async throws {
+        let (core, _, _, _, tempDir) = try await makeRealCoreForInputTests()
+        defer {
+            Task { await core.detach() }
+            removeTemporaryDirectory(tempDir)
+        }
+        let target = try XCTUnwrap(core.writeTarget)
         var backend = OrchestrationBackend.demo(nowProvider: { Self.fixedNowMs })
         backend.isMASBuild = false
         let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs })
         var pastedCommands: [String] = []
-        store.onPasteFixToTerminal = { cmd in
+        store.captureActiveWriteTarget = { target }
+        store.onPasteFixToBoundTarget = { cmd, boundTarget in
+            XCTAssertEqual(boundTarget, target)
             pastedCommands.append(cmd)
-            return true
+            return .written(bytes: cmd.utf8.count)
         }
 
         let card = try XCTUnwrap(store.diagnosticCards.first)

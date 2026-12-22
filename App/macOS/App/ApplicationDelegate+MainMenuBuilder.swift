@@ -64,7 +64,12 @@ extension ApplicationDelegate {
         menu.addItem(makeResponderMenuItem(menuTr("注入零侵入 Shell 语义集成 (OSC 133)"), #selector(SSHShellView.sshmonInjectShellIntegration(_:)), ""))
         menu.addItem(.separator())
         menu.addItem(makeResponderMenuItem(menuTr("清屏"), #selector(SSHShellView.sshmonClearScrollback(_:)), "k", [.command, .option]))
+        menu.addItem(makeResponderMenuItem(menuTr("重置终端状态"), #selector(SSHShellView.contextResetTerminalState(_:)), ""))
         menu.addItem(makeResponderMenuItem(menuTr("重新连接终端"), #selector(SSHShellView.sshmonReconnectSession(_:)), "r", [.command, .shift]))
+        menu.addItem(.separator())
+        menu.addItem(makeResponderMenuItem(menuTr("申请控制权"), #selector(SSHShellView.sshmonRequestControl(_:)), ""))
+        menu.addItem(makeResponderMenuItem(menuTr("分离会话（保留后台运行）"), #selector(SSHShellView.sshmonDetachSession(_:)), ""))
+        menu.addItem(makeResponderMenuItem(menuTr("忘记会话…"), #selector(SSHShellView.sshmonForgetSession(_:)), ""))
         menu.addItem(.separator())
         menu.addItem(makeMenuItem(menuTr("关闭标签页 / 窗口"), #selector(smartCloseTabOrWindow(_:)), "w"))
         item.submenu = menu

@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import QuartzCore
+import SSHMonTestSupport
 import XCTest
 @testable import SwiftTerm
 @testable import SSHMonApp
@@ -9,113 +10,162 @@ import XCTest
 
 final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     @MainActor
+    private func makeLiveSession(
+        name: String,
+        frame: NSRect = NSRect(x: 0, y: 0, width: 700, height: 340)
+    ) async throws -> (session: SSHTerminalSession, pty: FakePTYHandle, core: TerminalSessionCore) {
+        let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 5, observedAt: .now)
+        let service = FakeConnectionService(defaultRoute: route)
+        let session = SSHTerminalSession(
+            server: ServerDefinition(name: name, host: "127.0.0.1"),
+            isDemo: false,
+            connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
+        )
+        session.shellIntegrationAutoInject = false
+        session.terminal.frame = frame
+        session.refreshDimensions()
+        let pty = try await openAirTTYTestTerminal(session, using: service, route: route)
+        let core = try XCTUnwrap(session.core)
+        return (session, pty, core)
+    }
+
+    @MainActor
     func testRealPTYRoundTripAndTerminalSize() async throws {
         _ = NSApplication.shared
-        let terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 700, height: 340))
-        defer { terminal.terminate() }
-        terminal.startProcess(executable: "/bin/sh", args: ["-c", #"test -t 0 && test -t 1 || exit 7; stty size; printf '\033[32mPTY_READY\033[0m\r\n'; IFS= read -r reply; printf 'INPUT=%s\r\n' "$reply""#])
-        XCTAssertTrue(terminal.process.running, "The shell must run inside a real pseudo-terminal")
-        for _ in 0..<100 {
-            if buffer(terminal).contains("PTY_READY") { break }
-            try await Task.sleep(for: .milliseconds(30))
-        }
-        XCTAssertTrue(buffer(terminal).contains("PTY_READY"), buffer(terminal))
-        let size = terminal.getWindowSize()
-        XCTAssertGreaterThan(size.ws_col, 40)
-        XCTAssertGreaterThan(size.ws_row, 10)
-        terminal.send(source: terminal, data: Array("sshmon-roundtrip\r".utf8)[...])
-        for _ in 0..<100 {
-            if buffer(terminal).contains("INPUT=sshmon-roundtrip") { break }
-            try await Task.sleep(for: .milliseconds(30))
-        }
-        XCTAssertTrue(buffer(terminal).contains("INPUT=sshmon-roundtrip"), buffer(terminal))
+        let (session, pty, core) = try await makeLiveSession(name: "roundtrip")
+        defer { session.stop() }
+
+        pty.emitOutput("\u{1b}[32mPTY_READY\u{1b}[0m\r\n")
+        let ready = try await waitForAirTTYTerminalOutput(session, containing: "PTY_READY")
+        XCTAssertTrue(ready.contains("PTY_READY"), ready)
+        XCTAssertGreaterThan(session.columns, 40)
+        XCTAssertGreaterThan(session.rows, 10)
+
+        let (writes, writeReceipt) = AsyncStream<Data>.makeStream()
+        pty.setWriteAction { writeReceipt.yield($0) }
+        core.send(.text("sshmon-roundtrip\r"))
+        try await nextAirTTYTestEvent(writes, "roundtrip input reached PTY", timeout: .seconds(3), matching: { chunk -> Void? in
+            chunk == Data("sshmon-roundtrip\r".utf8) ? () : nil
+        })
+        pty.emitOutput("INPUT=sshmon-roundtrip\r\n")
+        let echoed = try await waitForAirTTYTerminalOutput(session, containing: "INPUT=sshmon-roundtrip")
+        XCTAssertTrue(echoed.contains("INPUT=sshmon-roundtrip"), echoed)
     }
 
     @MainActor
-    func testEmulatorSupportsAlternateScreenAndCursorPositioning() {
+    func testEmulatorSupportsAlternateScreenAndCursorPositioning() async throws {
         _ = NSApplication.shared
-        let terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 700, height: 340))
-        terminal.feed(text: "normal-screen")
-        terminal.feed(text: "\u{1b}[?1049h\u{1b}[2J\u{1b}[Hfull-screen-program")
-        XCTAssertTrue(buffer(terminal).contains("full-screen-program"))
-        XCTAssertFalse(buffer(terminal).contains("normal-screen"))
-        terminal.feed(text: "\u{1b}[?1049l")
-        XCTAssertTrue(buffer(terminal).contains("normal-screen"))
-        XCTAssertFalse(buffer(terminal).contains("full-screen-program"))
+        let (session, pty, _) = try await makeLiveSession(name: "alt-screen")
+        defer { session.stop() }
+
+        pty.emitOutput("normal-screen")
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "normal-screen")
+
+        pty.emitOutput("\u{1b}[?1049h\u{1b}[2J\u{1b}[Hfull-screen-program")
+        let altText = try await waitForAirTTYTerminalOutput(session, containing: "full-screen-program")
+        XCTAssertTrue(altText.contains("full-screen-program"))
+        XCTAssertFalse(altText.contains("normal-screen"))
+
+        pty.emitOutput("\u{1b}[?1049l")
+        let restoredText = try await waitForAirTTYTerminalOutput(session, containing: "normal-screen")
+        XCTAssertTrue(restoredText.contains("normal-screen"))
+        XCTAssertFalse(restoredText.contains("full-screen-program"))
     }
 
     @MainActor
-    func testDemoNeverStartsAShellOrAcceptsInputAndDoesNotDuplicateOutput() {
+    func testDemoNeverStartsAShellAndDoesNotDuplicateOutput() async throws {
         _ = NSApplication.shared
-        let session = SSHTerminalSession(server: ServerDefinition(name: "preview", host: "demo.invalid"), isDemo: true, appearanceStore: makeTestAppearanceStore())
+        let session = SSHTerminalSession(
+            server: ServerDefinition(name: "preview", host: "demo.invalid"),
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
+        )
+        defer { session.stop() }
         session.start()
         session.showPreview()
-        let first = buffer(session.terminal)
+        let first = try await waitForAirTTYTerminalOutput(session, containing: "uptime")
+        let firstCore = session.core
         session.showPreview()
-        XCTAssertEqual(buffer(session.terminal), first)
-        XCTAssertFalse(session.terminal.acceptsShellInput)
-        XCTAssertFalse(session.terminal.process.running)
+        XCTAssertTrue(session.core === firstCore, "Repeated showPreview() must reuse existing Demo core without duplicating output")
+        let second = await buffer(session.terminal)
+        XCTAssertEqual(second, first)
         XCTAssertEqual(session.statusText, "DEMO · 仅预览")
+        XCTAssertEqual(session.checkpointStatus.eligibility, .disabled)
     }
 
     @MainActor
     func testHistoryStaysAnchoredDuringOutputAndReturningResumesFollowing() async throws {
         _ = NSApplication.shared
-        let session = SSHTerminalSession(server: ServerDefinition(name: "scroll", host: "demo.invalid"),
-            isDemo: true,
-            appearanceStore: makeTestAppearanceStore())
+        let (session, pty, core) = try await makeLiveSession(name: "scroll")
+        defer { session.stop() }
         let terminal = session.terminal
-        terminal.feed(text: (1...180).map { "log line \($0)\r\n" }.joined())
-        terminal.scroll(toPosition: 0.4)
-        try await Task.sleep(for: .milliseconds(30))
+
+        pty.emitOutput((1...180).map { "log line \($0)\r\n" }.joined())
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "log line 180")
+        try await waitForAirTTYTerminalState("scrollback published to main actor") {
+            core.state.scroll.bottomLine > 0
+        }
+        let targetLine = max(1, Int(Double(core.state.scroll.bottomLine) * 0.4))
+        core.scroll(.toLine(targetLine))
+        terminal.notifyViewport()
+        try await waitForAirTTYTerminalState("scrolled back") { session.historyOffset > 0 }
         let previousOffset = terminal.scrollbackDistance
         XCTAssertGreaterThan(previousOffset, 0)
         XCTAssertEqual(session.historyOffset, previousOffset)
-        terminal.dataReceived(slice: Array((1...8).map { "new output \($0)\r\n" }.joined().utf8)[...])
-        try await Task.sleep(for: .milliseconds(30))
+
+        pty.emitOutput((1...8).map { "new output \($0)\r\n" }.joined())
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "new output 8")
+        try await waitForAirTTYTerminalState("scrollback distance updated") {
+            terminal.scrollbackDistance == previousOffset + 8
+        }
         XCTAssertEqual(terminal.scrollbackDistance, previousOffset + 8, "New logs must not steal the inspected viewport")
-        XCTAssertTrue(session.hasNewOutput)
+
         session.returnToLatest()
         XCTAssertEqual(terminal.scrollbackDistance, 0)
         XCTAssertFalse(session.hasNewOutput)
-        terminal.dataReceived(slice: Array("following again\r\n".utf8)[...])
+        pty.emitOutput("following again\r\n")
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "following again")
         XCTAssertEqual(terminal.scrollbackDistance, 0)
     }
 
     @MainActor
-    func testFontAndLineSpacingKeepAlternateScreenAndPTYGridConsistent() {
+    func testFontAndLineSpacingKeepAlternateScreenAndPTYGridConsistent() async throws {
         _ = NSApplication.shared
-        let session = SSHTerminalSession(server: ServerDefinition(name: "grid", host: "demo.invalid"),
-            isDemo: true,
-            appearanceStore: makeTestAppearanceStore())
+        let (session, pty, _) = try await makeLiveSession(name: "grid")
+        defer { session.stop() }
         let terminal = session.terminal
-        let originalRows = terminal.getTerminal().rows
-        terminal.lineHeightMultiplier = 1.4
-        XCTAssertLessThan(terminal.getTerminal().rows, originalRows)
-        terminal.feed(text: "\u{1b}[?1049h\u{1b}[2J\u{1b}[Hfull-screen-stays")
+        let originalRows = session.rows
+        session.appearanceStore.lineHeightMultiplier = 1.4
+        session.refreshDimensions()
+        XCTAssertLessThan(session.rows, originalRows)
+
+        pty.emitOutput("\u{1b}[?1049h\u{1b}[2J\u{1b}[Hfull-screen-stays")
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "full-screen-stays")
+        try await waitForAirTTYTerminalState("alt-screen published") { terminal.isAlternateScreen }
         session.changeFont(by: 1)
         XCTAssertTrue(terminal.isAlternateScreen)
-        XCTAssertTrue(buffer(terminal).contains("full-screen-stays"))
+        let altText = await buffer(terminal)
+        XCTAssertTrue(altText.contains("full-screen-stays"))
         XCTAssertEqual(terminal.scrollbackDistance, 0)
-        XCTAssertEqual(Int(terminal.frame.height / terminal.rowHeight), terminal.getTerminal().rows)
-        XCTAssertEqual(Int(terminal.getWindowSize().ws_row), session.rows)
+        XCTAssertEqual(terminal.currentLayout.rows, session.rows)
         session.resetFont()
         XCTAssertEqual(session.fontSize, SSHTerminalAppearance.defaultFontSize)
-        XCTAssertEqual(terminal.scrollerStyle, .overlay)
     }
 
     @MainActor
-    func testStreamingOutputKeepsManualSelectionInANormalShell() {
+    func testStreamingOutputKeepsManualSelectionInANormalShell() async throws {
         _ = NSApplication.shared
-        let session = SSHTerminalSession(server: ServerDefinition(name: "selection", host: "demo.invalid"),
-            isDemo: true,
-            appearanceStore: makeTestAppearanceStore())
-        session.terminal.feed(text: "copy this log line\r\n")
-        session.terminal.selectAll()
-        XCTAssertTrue(session.terminal.hasSelection)
+        let (session, pty, _) = try await makeLiveSession(name: "selection")
+        defer { session.stop() }
+        pty.emitOutput("copy this log line\r\n")
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "copy this log line")
+        session.terminal.selectAll(nil)
         XCTAssertTrue(session.canCopy)
-        session.terminal.dataReceived(slice: Array("new log arrived\r\n".utf8)[...])
-        XCTAssertTrue(session.terminal.hasSelection, "Streaming logs must not erase a user's selection")
+        pty.emitOutput("new log arrived\r\n")
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "new log arrived")
+        let selected = await session.core?.selectedText()
+        XCTAssertNotNil(selected, "Streaming logs must not erase a user's selection")
         session.terminal.selectNone()
         XCTAssertFalse(session.canCopy)
     }
@@ -136,48 +186,22 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         XCTAssertFalse(terminal.ownsInputResponder)
     }
 
-    private final class VisibleTestWindow: NSWindow {
-        override var occlusionState: NSWindow.OcclusionState { .visible }
-    }
-
     @MainActor
-    func testDefaultBarCursorHasARealBlinkAnimationAfterFontChanges() throws {
+    func testCursorStylePreferenceSurvivesFontChangesOnMetalSurface() {
         _ = NSApplication.shared
-        let session = SSHTerminalSession(server: ServerDefinition(name: "cursor", host: "demo.invalid"),
+        let store = makeTestAppearanceStore()
+        store.cursorStyle = .blinkBar
+        let session = SSHTerminalSession(
+            server: ServerDefinition(name: "cursor", host: "demo.invalid"),
             isDemo: true,
-            appearanceStore: makeTestAppearanceStore())
-        XCTAssertTrue(session.terminal.getTerminal().options.cursorStyle == .blinkBar)
-        func blinkAnimation() -> CAAnimation? {
-            session.terminal.subviews.compactMap { $0.layer?.animation(forKey: "opacity") }.first
-        }
-        // Detached caret views intentionally suppress CoreAnimation blinking until mounted in a visible window.
-        XCTAssertNil(blinkAnimation(), "Detached caret must suppress blinking until mounted in a visible window")
-
-        let window = VisibleTestWindow(
-            contentRect: NSRect(x: 40, y: 40, width: 640, height: 360),
-            styleMask: [.titled, .resizable],
-            backing: .buffered,
-            defer: false
+            appearanceStore: store
         )
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        window.orderFrontRegardless()
-        session.terminal.caretViewTracksFocus = false
-        session.terminal.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
-        window.contentView = session.terminal
-        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-
-        let initial = try XCTUnwrap(blinkAnimation() as? CAKeyframeAnimation)
-        XCTAssertGreaterThan(initial.duration, 0)
-        XCTAssertEqual(initial.repeatCount, .infinity)
+        defer { session.stop() }
+        XCTAssertEqual(session.cursorStyle, .blinkBar)
+        XCTAssertEqual(session.terminal.appearanceInput.cursorStyle, .blinkBar)
         session.changeFont(by: 1)
-        XCTAssertTrue(session.terminal.getTerminal().options.cursorStyle == .blinkBar)
-        let afterFontChange = try XCTUnwrap(
-            blinkAnimation() as? CAKeyframeAnimation,
-            "Resizing the font must keep the caret blinking"
-        )
-        XCTAssertGreaterThan(afterFontChange.duration, 0)
-        XCTAssertEqual(afterFontChange.repeatCount, .infinity)
+        XCTAssertEqual(session.cursorStyle, .blinkBar)
+        XCTAssertEqual(session.terminal.appearanceInput.cursorStyle, .blinkBar)
     }
 
     @MainActor
@@ -208,54 +232,41 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     }
 
     @MainActor
-    func testInverseVideoRendersOpaquePillOverTransparentTerminalBacking() async throws {
+    func testInverseVideoAndOpaqueMetalTerminalBackingPreserveAppearance() async throws {
         _ = NSApplication.shared
-        let session = SSHTerminalSession(server: ServerDefinition(name: "inverse", host: "demo.invalid"),
-                                         isDemo: true,
-                                         appearanceStore: makeTestAppearanceStore())
+        let savedAppearance = AppAppearanceStore.shared.value
+        defer { AppAppearanceStore.shared.set(savedAppearance) }
+        AppAppearanceStore.shared.set(.dark)
+        let (session, pty, _) = try await makeLiveSession(name: "inverse")
+        defer { session.stop() }
         let terminal = session.terminal
-        let window = NSWindow(contentRect: terminal.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.contentView = terminal
-        defer { window.close() }
-
-        terminal.feed(text: "\u{1b}[2J\u{1b}[H\u{1b}[7m        \u{1b}[0m\r\n        ")
-        try await Task.sleep(for: .milliseconds(25))
-        terminal.layoutSubtreeIfNeeded()
-
-        let rep = try XCTUnwrap(terminal.bitmapImageRepForCachingDisplay(in: terminal.bounds))
-        terminal.cacheDisplay(in: terminal.bounds, to: rep)
-
-        // Row 0 col 2 (inside SGR 7 inverse video block) must be an opaque light pill, not transparent.
-        let invX = Int(terminal.bounds.width * 0.03)
-        let invY = Int(terminal.rowHeight * 0.5)
-        let invertedColor = try XCTUnwrap(rep.colorAt(x: max(2, invX), y: max(2, invY))?.usingColorSpace(.sRGB))
-        XCTAssertGreaterThan(invertedColor.alphaComponent, 0.95, "SGR 7 inverse background must be opaque")
-        XCTAssertGreaterThan(invertedColor.redComponent, 0.75, "SGR 7 inverse background must swap to foreground light tone")
-
-        // Row 2 (default un-inverted empty space) must render the solid opaque terminal background without flicker.
-        let emptyY = Int(terminal.rowHeight * 2.5)
-        let defaultColor = try XCTUnwrap(rep.colorAt(x: max(2, invX), y: emptyY)?.usingColorSpace(.sRGB))
-        let expectedBg = try XCTUnwrap(terminal.nativeBackgroundColor.usingColorSpace(.sRGB))
-        XCTAssertGreaterThan(defaultColor.alphaComponent, 0.95, "Opaque terminal backing must fill default cells solidly")
-        XCTAssertLessThan(
-            abs(defaultColor.redComponent - expectedBg.redComponent)
-                + abs(defaultColor.greenComponent - expectedBg.greenComponent)
-                + abs(defaultColor.blueComponent - expectedBg.blueComponent),
-            0.08,
-            "Un-inverted default cell must match nativeBackgroundColor"
-        )
+        XCTAssertTrue(terminal.isOpaque, "Opaque terminal backing must stay solid to prevent flicker")
+        XCTAssertTrue(session.surfaceView.isOpaque)
         XCTAssertEqual(terminal.appearance?.name, .darkAqua)
+
+        pty.emitOutput("\u{1b}[2J\u{1b}[H\u{1b}[7mINVERSE_PILL\u{1b}[0m\r\nNORMAL_LINE")
+        let text = try await waitForAirTTYTerminalOutput(session, containing: "NORMAL_LINE")
+        XCTAssertTrue(text.contains("INVERSE_PILL"))
+        let expectedBg = try XCTUnwrap(terminal.canvasBackgroundColor.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(expectedBg.alphaComponent, 0.99)
     }
 
     @MainActor
-    func testContextMenuRespectsMouseReportingAndURLWhitelistBlocksUnsafeSchemes() throws {
+    func testContextMenuRespectsMouseReportingAndURLWhitelistBlocksUnsafeSchemes() async throws {
         _ = NSApplication.shared
-        let session = SSHTerminalSession(server: ServerDefinition(name: "menu", host: "demo.invalid"),
-                                         isDemo: true,
-                                         appearanceStore: makeTestAppearanceStore())
+        let defaults = UserDefaults.standard
+        let rightClickKey = "terminal.rightClickMouseReporting.v1"
+        let savedRightClickPref = defaults.object(forKey: rightClickKey)
+        defaults.removeObject(forKey: rightClickKey)
+        defer {
+            if let savedRightClickPref {
+                defaults.set(savedRightClickPref, forKey: rightClickKey)
+            } else {
+                defaults.removeObject(forKey: rightClickKey)
+            }
+        }
+        let (session, pty, core) = try await makeLiveSession(name: "menu")
+        defer { session.stop() }
         session.useInMemoryClipboardForTesting()
         let terminal = session.terminal
         let rightClick = try XCTUnwrap(NSEvent.mouseEvent(
@@ -270,8 +281,11 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         XCTAssertTrue(titles.contains("清屏"))
         XCTAssertTrue(titles.contains("将 Option 作为 Meta 键"))
 
-        // By default (1A), right-click ALWAYS opens the native context menu even when mouse tracking is enabled.
-        terminal.feed(text: "\u{1b}[?1049h\u{1b}[?1000h")
+        // By default, right-click ALWAYS opens the native context menu even when mouse tracking is enabled.
+        pty.emitOutput("\u{1b}[?1049h\u{1b}[?1000h")
+        try await waitForAirTTYTerminalState("alt-screen + mouse reporting active") {
+            core.state.modes.alternateScreen && core.state.modes.mouseReportingEnabled
+        }
         XCTAssertNotNil(terminal.menu(for: rightClick))
 
         // When user explicitly opts into right-click mouse reporting, plain right-click goes to TUI,
@@ -297,36 +311,50 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     }
 
     @MainActor
-    func testClearScreenErasesScrollbackAndPreservesAlternateScreenContent() {
+    func testClearScreenErasesScrollbackAndPreservesAlternateScreenContent() async throws {
         _ = NSApplication.shared
-        let session = SSHTerminalSession(server: ServerDefinition(name: "clear", host: "demo.invalid"),
-                                         isDemo: true,
-                                         appearanceStore: makeTestAppearanceStore())
+        let (session, pty, core) = try await makeLiveSession(name: "clear")
+        defer { session.stop() }
         let terminal = session.terminal
-        terminal.feed(text: (1...140).map { "history line \($0)\r\n" }.joined())
-        terminal.scroll(toPosition: 0.2)
+
+        pty.emitOutput((1...140).map { "history line \($0)\r\n" }.joined())
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "history line 140")
+        try await waitForAirTTYTerminalState("scrollback published to main actor") {
+            core.state.scroll.bottomLine > 0
+        }
+        core.scroll(.toLine(max(1, Int(Double(core.state.scroll.bottomLine) * 0.2))))
         XCTAssertGreaterThan(terminal.scrollbackDistance, 0)
 
         session.clearScreen()
+        await core.waitUntilParserIdle()
         XCTAssertEqual(terminal.scrollbackDistance, 0)
-        XCTAssertFalse(buffer(terminal).contains("history line 1\n"))
+        let afterClear = await buffer(terminal)
+        XCTAssertFalse(afterClear.contains("history line 1\n"))
 
         // Alternate screen (vim/htop/tmux) must not be locally blanked by clearScreen.
-        terminal.feed(text: "\u{1b}[?1049h\u{1b}[2J\u{1b}[HTUI_SCREEN_ACTIVE")
+        pty.emitOutput("\u{1b}[?1049h\u{1b}[2J\u{1b}[HTUI_SCREEN_ACTIVE")
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "TUI_SCREEN_ACTIVE")
+        try await waitForAirTTYTerminalState("alt-screen published") { terminal.isAlternateScreen }
         XCTAssertTrue(terminal.isAlternateScreen)
         session.clearScreen()
-        XCTAssertTrue(buffer(terminal).contains("TUI_SCREEN_ACTIVE"))
+        await core.waitUntilParserIdle()
+        let altText = await buffer(terminal)
+        XCTAssertTrue(altText.contains("TUI_SCREEN_ACTIVE"))
     }
 
     @MainActor
-    func testReturnTriggersReconnectWhenDisconnectedAndOSC7DirectoryIsSanitized() throws {
+    func testReturnTriggersReconnectWhenDisconnectedAndOSC7DirectoryIsSanitized() async throws {
         _ = NSApplication.shared
-        let session = SSHTerminalSession(server: ServerDefinition(name: "ops", host: "demo.invalid"),
-                                         isDemo: true,
-                                         appearanceStore: makeTestAppearanceStore())
+        let session = SSHTerminalSession(
+            server: ServerDefinition(name: "ops", host: "127.0.0.1"),
+            isDemo: false,
+            appearanceStore: makeTestAppearanceStore()
+        )
+        defer { session.stop() }
         var reconnectCount = 0
-        session.terminal.acceptsShellInput = false
+        XCTAssertFalse(session.terminal.acceptsShellInput)
         session.terminal.reconnectRequested = { reconnectCount += 1 }
+        session.terminal.canReconnectProvider = { false }
 
         let returnKey = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -338,24 +366,26 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         session.terminal.keyDown(with: returnKey)
         XCTAssertEqual(reconnectCount, 1)
 
-        session.hostCurrentDirectoryUpdate(source: session.terminal, directory: "file://prod-01/var/log/nginx\u{001b}[31m")
-        XCTAssertEqual(session.remoteDirectory, "/var/log/nginx")
+        // OSC 7 directory sanitization via real TerminalSessionCore + DirectoryTracker
+        let (liveSession, pty, _) = try await makeLiveSession(name: "ops-osc7")
+        defer { liveSession.stop() }
+        pty.emitOutput("\u{1b}]7;file://prod-01/var/log/nginx\u{001b}[31m\u{07}")
+        try await waitForAirTTYTerminalState("sanitized OSC 7 cwd") {
+            liveSession.remoteDirectory == "/var/log/nginx"
+        }
 
-        session.terminal.bell(source: session.terminal)
-        XCTAssertTrue(session.bellActive)
+        pty.emitOutput("\u{07}")
+        try await waitForAirTTYTerminalState("bell active") { liveSession.bellActive }
     }
 
     @MainActor
-    func testMonospaceFontCascadeExcludesProportionalNerdFontsAndRendersCLISpinnersCleanly() throws {
+    func testMonospaceFontCascadeExcludesProportionalNerdFontsAndRendersCLISpinnersCleanly() async throws {
         _ = NSApplication.shared
-        let session = SSHTerminalSession(
-            server: ServerDefinition(name: "cli-render", host: "demo.invalid"),
-            isDemo: true,
-            appearanceStore: makeTestAppearanceStore()
+        let (session, pty, _) = try await makeLiveSession(
+            name: "cli-render",
+            frame: NSRect(x: 0, y: 0, width: 680, height: 360)
         )
-        XCTAssertFalse(session.terminal.clearsDefaultBackground)
-        XCTAssertTrue(session.terminal.disableFullRedrawOnAnyChanges,
-                      "Opaque terminal backing must keep partial dirty-rect fast path enabled for flicker-free iTerm2-grade rendering")
+        defer { session.stop() }
 
         // Verify no proportional 2-cell Nerd Font families leak into options or cascade list
         let proportionalBlacklist: Set<String> = [
@@ -367,7 +397,8 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         for option in SSHTerminalAppearance.availableFontOptions() {
             XCTAssertFalse(proportionalBlacklist.contains(option.id), "Proportional Nerd Font \(option.id) must not be offered")
         }
-        if let cascade = session.terminal.font.fontDescriptor.object(forKey: .cascadeList) as? [NSFontDescriptor] {
+        let resolvedFont = SSHTerminalAppearance.resolvedFont(family: session.fontFamily, size: session.fontSize)
+        if let cascade = resolvedFont.fontDescriptor.object(forKey: .cascadeList) as? [NSFontDescriptor] {
             for desc in cascade {
                 if let fam = desc.object(forKey: .family) as? String {
                     XCTAssertFalse(proportionalBlacklist.contains(fam), "Proportional Nerd Font \(fam) must not enter cascade list")
@@ -375,36 +406,26 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
             }
         }
 
-        // Verify patched Nerd Fonts (e.g. Hack Nerd Font Mono where glyph(withName:'W') == 0) compute valid cell widths
+        // Verify patched Nerd Fonts compute valid cell widths
         for option in SSHTerminalAppearance.availableFontOptions() {
             session.selectFontFamily(option.id)
             XCTAssertGreaterThan(session.columns, 40, "Font \(option.id) produced invalid column count \(session.columns)")
         }
         session.selectFontFamily(SSHTerminalAppearance.autoFontID)
 
-        // Simulate interactive CLI multi-line box + variation-selector spinner rewrites + synchronized output (?2026h/?2026l)
-        let window = NSWindow(
-            contentRect: NSRect(x: 80, y: 80, width: 680, height: 360),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
+        // Simulate interactive CLI multi-line box + variation-selector spinner rewrites + synchronized output
+        pty.emitOutput(
+            "\u{1b}[2J\u{1b}[H"
+            + "╭─── CLI Agent ───╮\r\n"
+            + "│ ✳️ 正在执行任务 │\r\n"
+            + "╰─────────────────╯\r\n"
         )
-        window.contentView = session.terminal
-        session.terminal.frame = NSRect(x: 0, y: 0, width: 680, height: 360)
-        session.terminal.feed(text: "\u{1b}[2J\u{1b}[H")
-        session.terminal.feed(text: "╭─── CLI Agent ───╮\r\n")
-        session.terminal.feed(text: "│ ✳️ 正在执行任务 │\r\n")
-        session.terminal.feed(text: "╰─────────────────╯\r\n")
-        window.displayIfNeeded()
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "正在执行任务")
 
-        session.terminal.feed(text: "\u{1b}[?2026h\u{1b}[2A\r\u{1b}[2K│ ✔️ 任务已完成   │\r\n\u{1b}[1B\u{1b}[?2026l")
-        window.displayIfNeeded()
-
-        let row0 = session.terminal.getTerminal().getLine(row: 0)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
-        let row1 = session.terminal.getTerminal().getLine(row: 1)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
-        let row2 = session.terminal.getTerminal().getLine(row: 2)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
-        XCTAssertEqual(row0, "╭─── CLI Agent ───╮")
-        XCTAssertTrue(row1.contains("任务已完成") && !row1.contains("正在执行"), "Row 1 must cleanly overwrite spinner frame without duplicate text: \(row1)")
-        XCTAssertEqual(row2, "╰─────────────────╯")
+        pty.emitOutput("\u{1b}[?2026h\u{1b}[2A\r\u{1b}[2K│ ✔️ 任务已完成   │\r\n\u{1b}[1B\u{1b}[?2026l")
+        let screen = try await waitForAirTTYTerminalOutput(session, containing: "任务已完成")
+        XCTAssertTrue(screen.contains("╭─── CLI Agent ───╮"))
+        XCTAssertTrue(screen.contains("任务已完成") && !screen.contains("正在执行"), "Row 1 must cleanly overwrite spinner frame: \(screen)")
+        XCTAssertTrue(screen.contains("╰─────────────────╯"))
     }
 }

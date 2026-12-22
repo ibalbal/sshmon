@@ -6,9 +6,7 @@ import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore
 
-// Compile-time proof that `MacTerminalSessionDriver` is strictly a subset of `TerminalSessionCore`'s
-// existing public API, so `05C-D` needs zero forwarding wrapper class.
-extension TerminalSessionCore: @retroactive MacTerminalSessionDriver {}
+// `TerminalSessionCore: MacTerminalSessionDriver` is declared in production (`MacTerminalHostContracts.swift`).
 
 @MainActor
 final class MacTerminalHostContractsTests: XCTestCase {
@@ -117,18 +115,12 @@ final class MacTerminalHostContractsTests: XCTestCase {
             truncated: false,
             status: .ready
         )
-        let viewSearch = MacTerminalSearchSummary(coreSearch)
-        XCTAssertEqual(viewSearch, MacTerminalSearchSummary(generation: 5, matchCount: 9, currentIndex: 1, truncated: false, status: .ready))
-        presentationSink.updateSearchSummary(viewSearch)
+        presentationSink.updateSearchSummary(coreSearch)
         XCTAssertEqual(
             sink.recordedEvents,
             ["ime", "ime", "interaction", "subrow", "layout", "appearance", "policy", "searchSummary"]
         )
 
-        XCTAssertEqual(
-            TerminalSearchQuery(MacTerminalSearchQuery(text: "err", caseSensitive: true, isRegex: true)),
-            TerminalSearchQuery(text: "err", caseSensitive: true, isRegex: true)
-        )
         XCTAssertEqual(TerminalSearchDirection(TerminalSearchStep.previous), .previous)
         XCTAssertEqual(TerminalSearchDirection(TerminalSearchStep.next), .next)
 
@@ -291,7 +283,7 @@ private final class StubMacTerminalPresentationSink: MacTerminalPresentationSink
         _ = (appearance, accessibility); recordedEvents.append("appearance")
     }
     func updateSurfacePolicy(_ policy: TerminalSurfacePolicyState) { _ = policy; recordedEvents.append("policy") }
-    func updateSearchSummary(_ summary: MacTerminalSearchSummary) { _ = summary; recordedEvents.append("searchSummary") }
+    func updateSearchSummary(_ summary: TerminalSearchSummary) { _ = summary; recordedEvents.append("searchSummary") }
 }
 
 @MainActor

@@ -3,7 +3,7 @@ import Foundation
 import SSHMonCore
 
 extension SSHTerminalSession {
-    // MARK: - Keyboard Shortcuts, Input, Paste & Commands
+    // MARK: - Keyboard Shortcuts, Input, Target-Bound Paste & Commands
 
     static func installTabShortcutHandler(
         for session: SSHTerminalSession,
@@ -128,7 +128,7 @@ extension SSHTerminalSession {
     }
 
     func resetTerminalState() {
-        terminal.resetLocalTerminalState()
+        terminal.resetTerminalModesPreservingHistory()
         terminal.window?.makeFirstResponder(terminal)
     }
 
@@ -147,20 +147,8 @@ extension SSHTerminalSession {
         }
     }
 
-    func stageMultilinePaste(_ text: String) {
-        guard !text.isEmpty else { return }
-        let lines = text
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-            .components(separatedBy: "\n")
-        let nonEmpty = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let count = max(1, nonEmpty.count)
-        let preview = nonEmpty.prefix(2).joined(separator: "  ↵  ")
-        pendingMultilinePaste = PendingMultilinePaste(
-            text: text,
-            lineCount: count,
-            preview: String(cleanLabel(preview).prefix(120))
-        )
+    func stageMultilinePaste(_ pending: PendingTerminalPaste) {
+        pendingMultilinePaste = pending
     }
 
     func confirmPendingMultilinePaste(disableFuturePrompts: Bool = false) {
@@ -181,12 +169,29 @@ extension SSHTerminalSession {
                 NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
             }
         }
-        terminal.sendPasteTextDirectly(staged.text)
+        Task { @MainActor [weak self] in
+            _ = await self?.terminal.confirmPendingMultilinePaste(staged)
+        }
     }
 
     func cancelPendingMultilinePaste() {
         pendingMultilinePaste = nil
         terminal.window?.makeFirstResponder(terminal)
+    }
+
+    func queueInitialDirectory(_ directory: String) {
+        let trimmed = directory.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "~" else { return }
+        queuedInitialDirectory = trimmed
+        if let activeCore = core, status == .connected, activeCore.state.canWrite,
+           let target = activeCore.writeTarget,
+           startupSettledAttachmentIdentity == activeCore.currentAttachmentIdentity,
+           let cdCmd = TerminalSessionPresentation.buildInitialDirectoryCommand(trimmed) {
+            queuedInitialDirectory = nil
+            Task { @MainActor in
+                _ = await activeCore.deliver(.text("\(cdCmd)\r"), to: target)
+            }
+        }
     }
 
     func sendShellCommand(_ rawCommand: String, execute: Bool = true) {
@@ -207,47 +212,39 @@ extension SSHTerminalSession {
         guard !sanitized.isEmpty else { return }
         if isDemo {
             showPreview()
-            recordSubmittedCommandLine("deploy@\(cleanLabel(server.displayName)):~$ \(sanitized)")
-            terminal.feed(text: "\(sanitized)\r\n")
+            if let summary = TerminalSessionPresentation.summarizeSubmittedCommand(sanitized) {
+                activeCommand = summary
+            }
+            if let activeCore = core,
+               activeCore.state.canWrite,
+               let target = activeCore.writeTarget,
+               startupSettledAttachmentIdentity == activeCore.currentAttachmentIdentity {
+                let payload = execute ? "\(sanitized)\r" : sanitized
+                Task { @MainActor in
+                    _ = await activeCore.deliver(.text(payload), to: target)
+                }
+            } else {
+                queuedCommandAfterConnect = (sanitized, execute)
+            }
             return
         }
-        if canSubmitShellCommand {
-            submitShellCommand((sanitized, execute), scope: .interactive)
+        if canSubmitShellCommand, let activeCore = core, let target = activeCore.writeTarget {
+            let payload = execute ? "\(sanitized)\r" : sanitized
+            Task { @MainActor in
+                _ = await activeCore.deliver(.text(payload), to: target)
+            }
+            terminal.window?.makeFirstResponder(terminal)
         } else {
-            queueShellCommand((sanitized, execute))
+            queuedCommandAfterConnect = (sanitized, execute)
             if status != .connecting { start(focusOnConnect: true) }
         }
     }
 
     var canSubmitShellCommand: Bool {
-        status == .connected && terminal.acceptsShellInput && pendingShellStartup == nil
-    }
-
-    func queueShellCommand(_ command: QueuedShellCommand) {
-        if pendingShellStartup != nil {
-            pendingShellStartup?.command = command
-        } else {
-            queuedCommandAfterConnect = command
-        }
-    }
-
-    func submitShellCommand(_ command: QueuedShellCommand, scope: SSHShellView.InputScope) {
-        let payload = command.execute ? "\(command.command)\r" : command.command
-        if command.execute { recordSubmittedCommandLine("$ \(command.command)") }
-        terminal.sendBroadcastBytes(Array(payload.utf8)[...], scope: scope)
-        terminal.window?.makeFirstResponder(terminal)
-    }
-
-    func completeShellStartupIfReady() {
-        guard let startup = pendingShellStartup, let readiness = startup.readiness,
-              startup.generation == connectionDriver.generation, status == .connected,
-              terminal.acceptsShellInput else { return }
-        pendingShellStartup = nil
-        if readiness == .firstOutput, startup.automaticallyInject, shellIntegrationAutoInject,
-           persistentSessionMode == .off, !hasReceivedNativeOSC133, !hasInjectedShellIntegration {
-            injectShellIntegrationHook(silentToast: true)
-        }
-        if let command = startup.command { submitShellCommand(command, scope: .currentAttachment) }
+        status == .connected
+            && terminal.acceptsShellInput
+            && writeTarget != nil
+            && startupSettledAttachmentIdentity == currentAttachmentIdentity
     }
 
     func insertEscapedPath(_ path: String) {
@@ -259,9 +256,9 @@ extension SSHTerminalSession {
                 return
             }
         }
-        guard status == .connected && terminal.acceptsShellInput else { return }
-        let escaped = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "' "
-        terminal.sendSessionBytes(Array(escaped.utf8))
+        guard status == .connected, terminal.acceptsShellInput, let activeCore = core else { return }
+        let escaped = SSHShellView.shellEscapePath(path) + " "
+        activeCore.send(.text(escaped))
         terminal.window?.makeFirstResponder(terminal)
     }
 }

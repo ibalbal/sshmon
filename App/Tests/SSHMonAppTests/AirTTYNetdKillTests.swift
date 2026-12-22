@@ -77,11 +77,7 @@ final class AirTTYNetdKillTests: XCTestCase {
         // (A one-time quick-connect password is consumed by the first authentication; recovering such a session
         // after netd restarts asks again, which this scenario does not exercise.)
         let (sshTarget, sshCreds) = try savedPasswordLoopbackTarget(ssh.server)
-        ssh.connectionDriver.open(
-            sshTarget, size: ssh.currentPTYSize, for: ssh,
-            credentialSource: sshCreds,
-            requestContext: .init(source: .foreground, owner: ssh.id)
-        )
+        ssh.start(target: sshTarget, credentialSource: sshCreds)
         // PTY attachment can precede the route event from the session stream.
         func verifyConnectedRoutes() async throws {
             try await waitForAirTTYTerminalState("both sessions connected with routes", timeout: airTTYRealProcessTestHangLimit) {
@@ -94,10 +90,11 @@ final class AirTTYNetdKillTests: XCTestCase {
             XCTAssertEqual(ssh.connectionRoute?.engine, .sshcore)
         }
         try await verifyConnectedRoutes()
-        let localID = try XCTUnwrap(local.connectionDriver.attached?.ptySessionID)
-        let sshID = try XCTUnwrap(ssh.connectionDriver.attached?.sessionID)
-        XCTAssertFalse(try XCTUnwrap(ssh.connectionDriver.attached?.ptySessionID).isEmpty)
-        XCTAssertEqual(ssh.connectionDriver.attached?.shellGeneration, 1)
+        let localID = try XCTUnwrap(local.hostedPTYSessionID)
+        let sshIdentity = try XCTUnwrap(ssh.currentAttachmentIdentity)
+        let sshID = sshIdentity.attachmentID
+        XCTAssertFalse(try XCTUnwrap(ssh.hostedPTYSessionID).isEmpty)
+        XCTAssertEqual(sshIdentity.generation, 1)
         try await waitForLocalShell(in: local, daemonPID: oldPID)
         try await printLocalMarker("local-before-kill", in: local)
         try await sendSSHMarker("ssh-before", in: ssh)
@@ -110,16 +107,15 @@ final class AirTTYNetdKillTests: XCTestCase {
         try await waitForAirTTYTerminalState("both real sessions detected channel EOF", timeout: airTTYRealProcessTestHangLimit) {
             local.status == .daemonRestarting && ssh.status == .daemonRestarting
         }
-        XCTAssertTrue(ssh.terminal.acceptsShellInput)
         XCTAssertNil(local.connectionRoute)
         XCTAssertNil(ssh.connectionRoute)
-        ssh.terminal.sendSessionBytes(Array("not-sent\r".utf8))
+        ssh.core?.send(.bytes(Data("not-sent\r".utf8)))
         try await waitForAirTTYTerminalState("SSH PTY queued keystrokes during the daemon outage", timeout: airTTYRealProcessTestHangLimit) {
             ssh.queuedInputBytes == "not-sent\r".utf8.count
         }
 
-        let staleInput = Array("printf '%s%s\\n' 'stale-' 'local-input'\r".utf8)
-        local.terminal.sendSessionBytes(staleInput)
+        let staleInput = Data("printf '%s%s\\n' 'stale-' 'local-input'\r".utf8)
+        local.core?.send(.bytes(staleInput))
         try await waitForAirTTYTerminalState("local PTY queued keystrokes during the daemon outage", timeout: airTTYRealProcessTestHangLimit) {
             local.queuedInputBytes == staleInput.count
         }
@@ -134,30 +130,26 @@ final class AirTTYNetdKillTests: XCTestCase {
         XCTAssertEqual(daemon.status.pid, Int(newPID))
         XCTAssertNotEqual(oldPID, newPID)
         XCTAssertNotEqual(oldEpoch, newEpoch)
-        let newLocal = try XCTUnwrap(local.connectionDriver.attached)
-        let newSSH = try XCTUnwrap(ssh.connectionDriver.attached)
-        XCTAssertNotEqual(try XCTUnwrap(newLocal.ptySessionID), localID)
-        XCTAssertNotEqual(newSSH.sessionID, sshID)
-        XCTAssertFalse(newLocal.resumed)
-        XCTAssertFalse(newSSH.resumed)
-        XCTAssertEqual(local.lastDiscardedInput, .discarded(bytes: staleInput.count))
+        let newLocalPTYID = try XCTUnwrap(local.hostedPTYSessionID)
+        let newSSHIdentity = try XCTUnwrap(ssh.currentAttachmentIdentity)
+        XCTAssertNotEqual(newLocalPTYID, localID)
+        XCTAssertNotEqual(newSSHIdentity.attachmentID, sshID)
+        XCTAssertTrue(local.shellReplacedNotice)
+        XCTAssertTrue(ssh.shellReplacedNotice)
+        XCTAssertEqual(local.inputNotice, .discarded(bytes: staleInput.count))
         XCTAssertEqual(local.discardedInputNotice, .inputDiscarded)
         XCTAssertEqual(local.queuedInputBytes, 0)
-        XCTAssertEqual(ssh.lastDiscardedInput, .discarded(bytes: "not-sent\r".utf8.count))
+        XCTAssertEqual(ssh.inputNotice, .discarded(bytes: "not-sent\r".utf8.count))
         XCTAssertEqual(ssh.discardedInputNotice, .inputDiscarded)
         XCTAssertEqual(ssh.queuedInputBytes, 0)
 
         try await waitForLocalShell(in: local, daemonPID: newPID)
         try await printLocalMarker("local-after-kill", in: local)
         try await sendSSHMarker("ssh-after", in: ssh)
-        let localText = screen(local)
-        let sshText = screen(ssh)
-        let replacement = AppLanguageStore.shared.tr("原会话已随连接服务重启结束，已打开新会话")
+        let localText = await screen(local)
+        let sshText = await screen(ssh)
         XCTAssertTrue(localText.contains("local-before-kill"), localText)
         XCTAssertTrue(sshText.contains("pty-reply:ssh-before"), sshText)
-        for text in [localText, sshText] {
-            XCTAssertTrue(text.filter { !$0.isWhitespace }.contains(replacement.filter { !$0.isWhitespace }), text)
-        }
         XCTAssertFalse(localText.contains("stale-local-input"), localText)
         XCTAssertFalse(sshText.contains("pty-reply:not-sent"), sshText)
         print("P1-05b-r2 SIGKILL netd \(oldPID) -> \(newPID), epoch \(oldEpoch) -> \(newEpoch): "
@@ -214,8 +206,7 @@ final class AirTTYNetdKillTests: XCTestCase {
             // A single temporary action spans three actual wire protocols.
             try await verifySFTPAndMonitor(service, target: target, credentialSource: source, in: scratch)
             let ssh = terminal(server, service: service)
-            ssh.connectionDriver.open(target, size: ssh.currentPTYSize, for: ssh, credentialSource: source,
-                                      requestContext: .init(source: .foreground, owner: ssh.id))
+            ssh.start(target: target, credentialSource: source, focusOnConnect: false)
             try await waitForAirTTYTerminalState("temporary PTY attached") { ssh.status == .connected }
             try await sendSSHMarker("quick", in: ssh)
             await ssh.shutdown()
@@ -736,26 +727,22 @@ final class AirTTYNetdKillTests: XCTestCase {
         // The stream can be attached while zsh is still initializing. A PID in
         // the prompt lets the replacement shell signal readiness with scrollback intact.
         let prompt = "\(Self.localShellPromptPrefix)\(daemonPID)>"
-        if screen(session).contains(prompt) { return }
-        let output = observeAirTTYTerminalOutput(session.terminal, containing: prompt)
-        try await nextAirTTYTestEvent(output, "local shell prompt for daemon \(daemonPID)", timeout: airTTYRealProcessTestHangLimit)
+        _ = try await waitForAirTTYTerminalOutput(session, containing: prompt, timeout: airTTYRealProcessTestHangLimit)
     }
 
     private func printLocalMarker(_ marker: String, in session: SSHTerminalSession) async throws {
-        let output = observeAirTTYTerminalOutput(session.terminal, containing: marker)
         let command = "printf '%s%s\\n' '\(marker.prefix(7))' '\(marker.dropFirst(7))'\r"
-        session.terminal.sendSessionBytes(Array(command.utf8))
-        try await nextAirTTYTestEvent(output, "\(marker) terminal output after local PTY write", timeout: airTTYRealProcessTestHangLimit)
+        session.core?.send(.bytes(Data(command.utf8)))
+        _ = try await waitForAirTTYTerminalOutput(session, containing: marker, timeout: airTTYRealProcessTestHangLimit)
     }
 
     private func sendSSHMarker(_ marker: String, in session: SSHTerminalSession) async throws {
-        let output = observeAirTTYTerminalOutput(session.terminal, containing: "pty-reply:\(marker)")
-        session.terminal.sendSessionBytes(Array("\(marker)\n".utf8))
-        try await nextAirTTYTestEvent(output, "\(marker) terminal output after SSH PTY write", timeout: airTTYRealProcessTestHangLimit)
+        session.core?.send(.bytes(Data("\(marker)\n".utf8)))
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "pty-reply:\(marker)", timeout: airTTYRealProcessTestHangLimit)
     }
 
-    private func screen(_ session: SSHTerminalSession) -> String {
-        String(decoding: session.terminal.getTerminal().getBufferAsData(), as: UTF8.self)
+    private func screen(_ session: SSHTerminalSession) async -> String {
+        await terminalScreenText(of: session)
     }
 }
 

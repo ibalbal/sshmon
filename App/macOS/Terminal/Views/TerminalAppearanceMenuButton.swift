@@ -54,15 +54,28 @@ struct TerminalAppearanceMenuButton: View {
             let statusPrefix = AppLanguageStore.shared.tr(activeTabState.status == .connecting ? activeSession.statusText : "已连接")
             let route = activeSession.routeSource.summary(languageCode: AppLanguageStore.shared.resolvedLanguageCode)
             Text(verbatim: [statusPrefix, route].compactMap { $0 }.joined(separator: " · "))
+            if activeSession.isObserverReadOnly {
+                Button {
+                    Task { _ = await activeSession.requestControl() }
+                } label: {
+                    Label("申请控制权", systemImage: "hand.raised")
+                }
+                .disabled(activeSession.isRequestingControl)
+            }
             Button {
                 openTabInCurrentDirectory(session.id)
             } label: {
                 Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
             }
-            Button(role: .destructive) {
-                activeSession.stopSinglePane()
+            Button {
+                session.onDetachRequested?()
             } label: {
-                Label("断开当前连接", systemImage: "bolt.slash")
+                Label("分离会话（保留后台运行）", systemImage: "rectangle.portrait.and.arrow.right")
+            }
+            Button(role: .destructive) {
+                session.onForgetRequested?()
+            } label: {
+                Label("忘记会话…", systemImage: "trash")
             }
             Divider()
         } else if activeTabState.status == .preview {
@@ -78,6 +91,13 @@ struct TerminalAppearanceMenuButton: View {
                 activeSession.reconnect()
             } label: {
                 Label("重新连接终端", systemImage: "bolt.fill")
+            }
+            if activeSession.isHistoryOnly {
+                Button(role: .destructive) {
+                    session.onForgetRequested?()
+                } label: {
+                    Label("忘记会话…", systemImage: "trash")
+                }
             }
             Divider()
         }
@@ -137,12 +157,6 @@ struct TerminalAppearanceMenuButton: View {
             }
         }
 
-        Toggle("GPU 硬件加速渲染 (Metal)", isOn: Binding(
-            get: { session.canvasState.metalRendererEnabled },
-            set: { session.setMetalRendererEnabled($0) }
-        ))
-        .disabled(!SSHTerminalSession.isMetalHardwareSupported)
-
         Toggle("视觉响铃闪烁 (Visual Bell)", isOn: Binding(
             get: { session.visualBellEnabled },
             set: { session.setVisualBellEnabled($0) }
@@ -160,10 +174,10 @@ struct TerminalAppearanceMenuButton: View {
             }
             Divider()
             Button("复制上一条命令输出  ⌥⇧⌘C") {
-                _ = activeSession.terminal.copyLastCommandOutput(includeCommand: false)
+                Task { _ = await activeSession.terminal.copyLastCommandOutput(includeCommand: false) }
             }
             Button("复制上一条命令及输出") {
-                _ = activeSession.terminal.copyLastCommandOutput(includeCommand: true)
+                Task { _ = await activeSession.terminal.copyLastCommandOutput(includeCommand: true) }
             }
             Divider()
             Button("立即注入零侵入 Shell 集成钩子") {

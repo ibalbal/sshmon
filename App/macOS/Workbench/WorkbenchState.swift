@@ -143,6 +143,9 @@ final class WorkbenchState {
     var sidebarWidth: CGFloat = WorkbenchLayoutMetrics.sidebarDefaultWidth
     var inspectorWidth: CGFloat = WorkbenchLayoutMetrics.inspectorDefaultWidth
     var inspectorDiffWidth: CGFloat = WorkbenchLayoutMetrics.inspectorDiffDefaultWidth
+    /// Measured width of the main stage column, written exclusively by the stage view's GeometryReader.
+    /// Zero until initial layout completes; `WorkbenchStageResolution` reads only this value.
+    var stageWidth: CGFloat = 0
     var sessionSortMode: WorkbenchSessionSortMode = .byStatus
     var isFullScreen = false
     var inboxExpanded = true
@@ -220,6 +223,13 @@ final class WorkbenchState {
 
     func resetSidebarWidth() {
         sidebarWidth = WorkbenchLayoutMetrics.sidebarDefaultWidth
+    }
+
+    func updateStageWidth(_ width: CGFloat) {
+        let normalized: CGFloat = (width.isFinite && width > 0) ? width : 0
+        if stageWidth != normalized {
+            stageWidth = normalized
+        }
     }
 
     /// Toggles sidebar while enforcing narrow-window (`< 960pt`) mutual exclusion with the inspector.

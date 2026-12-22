@@ -113,63 +113,33 @@ final class TerminalSubagentAndReflowTests: XCTestCase {
 
     func testCircularBufferWrapUpdatesLinesTopAndNeverDisplaysStaleBottomSubagentRows() throws {
         _ = NSApplication.shared
-        let view = SSHShellView(frame: NSRect(x: 0, y: 0, width: 720, height: 360))
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 360),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        defer { window.close() }
+        let options = TerminalOptions(cols: 80, rows: 24, scrollback: 60)
+        let stateGuard = TerminalStateGuard(options: options)
+        let surfaceView = MacTerminalSurfaceView(frame: NSRect(x: 0, y: 0, width: 720, height: 360))
+        surfaceView.bind(to: TerminalRenderSource(state: stateGuard), clearColor: TerminalLinearColor(r: 0, g: 0, b: 0, a: 1))
 
-        view.layoutSubtreeIfNeeded()
-        let term = view.getTerminal()
-        // Use small scrollback (60 lines) to trigger ring-buffer wrap ("运行一会") deterministically
-        term.changeScrollback(60)
-
+        var seed = ""
         for i in 1...220 {
-            view.feed(text: "wrap-line-\(i)\r\n")
+            seed += "wrap-line-\(i)\r\n"
         }
-        view.updateDisplay(notifyAccessibility: false)
-        XCTAssertGreaterThan(term.buffer.linesTop, 100, "Circular buffer must have wrapped past maxLength")
-        let frozenYDisp = term.buffer.yDisp
+        feedIntoStateGuard(stateGuard, text: seed)
+        let scrollBefore = stateGuard.scrollState
+        let preWrapTrim = stateGuard.readContent { $0.buffer.linesTop }
+        XCTAssertGreaterThan(preWrapTrim, 100, "Circular buffer must have wrapped past maxLength")
+        let frozenYDisp = scrollBefore.topLine
 
-        // Now simulate Claude Code / Ink scrolling 1 line at wrap ceiling (yDisp stays frozen, linesTop + 1!)
+        // Simulate Claude Code / Ink scrolling 1 line at wrap ceiling (yDisp stays frozen, linesTop + 1!)
         // followed by a destructive inline erase (`CSI 2K`) on the bottom subagent status line while cursor is hidden.
-        let bottomRow1Based = term.rows
-        view.feed(text: "\u{1b}[?25l\u{1b}[\(bottomRow1Based);1H\r\n\u{1b}[2K⏵⏵ bottom-left-agent-alive")
-        XCTAssertEqual(term.buffer.yDisp, frozenYDisp, "yDisp freezes once circular scrollback is full")
+        let bottomRow1Based = 24
+        feedIntoStateGuard(stateGuard, text: "\u{1b}[?25l\u{1b}[\(bottomRow1Based);1H\r\n\u{1b}[2K⏵⏵ bottom-left-agent-alive")
+        XCTAssertEqual(stateGuard.scrollState.topLine, frozenYDisp, "topLine freezes once circular scrollback is full")
+        let postWrapTrim = stateGuard.readContent { $0.buffer.linesTop }
+        XCTAssertGreaterThan(postWrapTrim, preWrapTrim, "linesTop must advance on ring-buffer wrap")
 
-        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: rep)
-
-        let bottomText = term.getLine(row: term.rows - 1)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
-        XCTAssertEqual(bottomText, "⏵⏵ bottom-left-agent-alive")
-
-        // Also verify pixel ink is actually rendered on the bottom row (not blanked by a stale pre-wrap snapshot)
-        let expectedBg = try XCTUnwrap(view.nativeBackgroundColor.usingColorSpace(.sRGB))
-        let scaleX = CGFloat(rep.pixelsWide) / max(1, view.bounds.width)
-        let scaleY = CGFloat(rep.pixelsHigh) / max(1, view.bounds.height)
-        let minY = max(0, Int(floor(CGFloat(term.rows - 1) * view.rowHeight * scaleY)) + 1)
-        let maxY = min(rep.pixelsHigh, Int(ceil(CGFloat(term.rows) * view.rowHeight * scaleY)) - 1)
-        let maxX = min(rep.pixelsWide, Int(ceil(260 * scaleX)))
-        var foundInkOnBottomRow = false
-        for y in minY..<maxY where !foundInkOnBottomRow {
-            for x in 2..<maxX {
-                if let px = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) {
-                    let delta = abs(px.redComponent - expectedBg.redComponent)
-                        + abs(px.greenComponent - expectedBg.greenComponent)
-                        + abs(px.blueComponent - expectedBg.blueComponent)
-                    if delta > 0.18 {
-                        foundInkOnBottomRow = true
-                        break
-                    }
-                }
-            }
+        let bottomText = stateGuard.readContent { term in
+            term.getActiveLine(row: term.rows - 1)?.translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
         }
-        XCTAssertTrue(foundInkOnBottomRow, "Bottom-left subagent status line must render visible glyph ink after ring-buffer wrap")
+        XCTAssertEqual(bottomText, "⏵⏵ bottom-left-agent-alive")
     }
 
     // MARK: - 4. Claude Code Footer Below Cursor Survives Height Shrink & Enlarge

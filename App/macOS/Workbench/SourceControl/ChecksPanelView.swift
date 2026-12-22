@@ -67,7 +67,7 @@ struct ChecksPanelView: View {
                 cadenceIndicator
                 Spacer()
                 if !store.failingChecks.isEmpty {
-                    Button { Task { @MainActor in await store.sendFailingChecksToTerminal() } } label: {
+                    Button(action: sendFailingChecksFromButton) {
                         HStack(spacing: 4) {
                             Image(systemName: "wrench.and.screwdriver.fill")
                             Text(verbatim: "发回终端修复 (\(store.failingChecks.count))")
@@ -79,7 +79,7 @@ struct ChecksPanelView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(MonitorColor.coral)
                     .controlSize(.small)
-                    .disabled(store.isSendingChecksPrompt || store.sendToTerminal == nil)
+                    .disabled(!canSendFailingChecks)
                 }
             }
             if let error = store.lastError, !error.isEmpty {
@@ -91,6 +91,21 @@ struct ChecksPanelView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(SettingsPalette.toolbar)
+    }
+
+    var canSendFailingChecks: Bool {
+        !store.failingChecks.isEmpty && !store.isSendingChecksPrompt && store.hasTerminalDeliveryWiring
+    }
+
+    func sendFailingChecksFromButton() {
+        guard canSendFailingChecks else { return }
+        guard let boundTarget = store.captureActiveWriteTarget?() else {
+            store.lastError = "没有可投递的终端。"
+            return
+        }
+        Task { @MainActor in
+            await store.sendFailingChecksToTerminal(boundTarget: boundTarget)
+        }
     }
 
     private var cadenceIndicator: some View {

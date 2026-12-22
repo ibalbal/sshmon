@@ -182,6 +182,7 @@ extension TerminalSessionParserDriver {
             }
             stateGuard.resetParserState()
             _ = stateGuard.drainEvents()
+            _ = stateGuard.applySemanticSummary(to: &state)
             syncDec2026Timer()
             hasUncommittedSyntheticOutput = false
             parsedOffset = resumeAt
@@ -376,6 +377,7 @@ extension TerminalSessionParserDriver {
             stateGuard.suspendRenderAccess()
             stateGuard.resetParserState()
             _ = stateGuard.drainEvents()
+            _ = stateGuard.applySemanticSummary(to: &state)
             syncDec2026Timer()
             hasUncommittedSyntheticOutput = false
             parsedOffset = info.replayFrom

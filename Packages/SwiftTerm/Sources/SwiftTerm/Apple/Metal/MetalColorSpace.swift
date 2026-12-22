@@ -175,7 +175,7 @@ extension MetalColorSpace {
     }
 
     /// Converts an AppKit `NSColor` to straight linear-space RGBA (`SIMD4<Float>`) for `.bgra8Unorm_srgb` rendering.
-    /// Preserved for legacy macOS `MetalTerminalRenderer` and existing unit tests.
+    /// Preserved for existing linear color-space unit tests.
     static func linearSIMD(from color: TTColor) -> SIMD4<Float> {
         let isCacheable = color.type == .componentBased
         if isCacheable {

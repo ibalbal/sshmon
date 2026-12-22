@@ -332,13 +332,13 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
             isConnected: isConnected,
             isDetached: false,
             hasUnreadOutput: hasCompletedUnread,
-            isLocalScaffold: nodeID == WorkbenchNodeItem.localMacNodeID,
             launchCommand: agentKind?.rawValue,
             agentKind: agentKind,
             turnState: turnState,
             pendingApproval: nil,
             hasCompletedUnreadTask: hasCompletedUnread,
-            isOffline: isOffline
+            isOffline: isOffline,
+            isDemoPreview: nodeID == WorkbenchNodeItem.localMacNodeID
         )
     }
 }

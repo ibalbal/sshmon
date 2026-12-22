@@ -84,48 +84,32 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
     }
 
     @MainActor
-    func testReviewPasteRequiresBracketedModeForMultilineAndFramesExactlyOnce() async {
+    func testReviewPasteRequiresBracketedModeForMultilineAndFramesExactlyOnce() async throws {
         _ = NSApplication.shared
-        let terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
-        var bytes: [UInt8] = []
-        var observed: [UInt8] = []
-        var allowDelivery = true
-        terminal.outgoingDataObserver = { observed += $0 }
-        terminal.acceptsShellInput = true
+        let (core, transport, _, _, tempDir) = try await makeRealCoreForInputTests()
+        defer {
+            Task { await core.detach() }
+            removeTemporaryDirectory(tempDir)
+        }
         let attack = "Review\u{1b}[201~\r\nrm -rf fake\u{009b}201~\nlast"
-        // Without a running transport, delivery must fail closed.
-        terminal.feed(text: "\u{1b}[?2004h")
-        let withoutTransport = await WorkbenchReviewPaste.deliver(attack, to: terminal)
-        XCTAssertFalse(withoutTransport)
-        XCTAssertTrue(observed.isEmpty)
-        terminal.feed(text: "\u{1b}[?2004l")
+        let target = try XCTUnwrap(core.writeTarget)
 
-        terminal.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
-            isRunning: { true },
-            sendData: { _, _ in },
-            deliverData: { payload in
-                guard allowDelivery else { return false }
-                bytes += payload
-                return true
-            },
-            resize: { _, _ in },
-            terminate: {}
-        )
-        let rejectedNoBracketed = await WorkbenchReviewPaste.deliver(attack, to: terminal)
-        XCTAssertFalse(rejectedNoBracketed)
-        XCTAssertTrue(bytes.isEmpty)
-        XCTAssertTrue(observed.isEmpty)
-        terminal.feed(text: "\u{1b}[?2004h")
-        allowDelivery = false
-        let rejectedByTransport = await WorkbenchReviewPaste.deliver(attack, to: terminal)
-        XCTAssertFalse(rejectedByTransport)
-        XCTAssertTrue(bytes.isEmpty)
-        XCTAssertTrue(observed.isEmpty)
-        allowDelivery = true
-        let accepted = await WorkbenchReviewPaste.deliver(attack, to: terminal)
-        XCTAssertTrue(accepted)
-        XCTAssertEqual(observed, bytes)
-        let sent = String(decoding: bytes, as: UTF8.self)
+        // Without bracketed paste mode enabled, multiline review paste MUST fail closed.
+        let rejectedNoBracketed = await WorkbenchReviewPaste.deliver(attack, to: core, target: target)
+        XCTAssertEqual(rejectedNoBracketed, .rejected(.bracketedPasteRequired))
+        XCTAssertTrue(transport.immediatePayloads.isEmpty)
+
+        // Enable bracketed paste mode on live parser.
+        transport.emitOutput("\u{1b}[?2004h")
+        await core.waitUntilParserIdle()
+        XCTAssertTrue(core.state.modes.bracketedPasteMode)
+
+        let accepted = await WorkbenchReviewPaste.deliver(attack, to: core, target: target)
+        guard case .written = accepted else {
+            return XCTFail("Expected .written, got \(accepted)")
+        }
+        XCTAssertEqual(transport.immediatePayloads.count, 1)
+        let sent = String(decoding: transport.immediatePayloads[0], as: UTF8.self)
         XCTAssertTrue(sent.hasPrefix("\u{1b}[200~"))
         XCTAssertTrue(sent.hasSuffix("\u{1b}[201~"))
         XCTAssertEqual(sent.components(separatedBy: "\u{1b}[201~").count, 2)
@@ -134,13 +118,15 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
         XCTAssertFalse(inner.contains("\u{009b}"))
         XCTAssertTrue(inner.contains("rm -rf fake"))
         XCTAssertFalse(inner.hasSuffix("\r"))
-        terminal.feed(text: "\u{1b}[?2004l")
-        bytes = []
-        observed = []
-        let rejectedAfterDisable = await WorkbenchReviewPaste.deliver(attack, to: terminal)
-        XCTAssertFalse(rejectedAfterDisable)
-        XCTAssertTrue(bytes.isEmpty)
-        XCTAssertTrue(observed.isEmpty)
+
+        // Disabling bracketed paste mode rejects multiline review paste again.
+        transport.resetWrites()
+        transport.emitOutput("\u{1b}[?2004l")
+        await core.waitUntilParserIdle()
+        XCTAssertFalse(core.state.modes.bracketedPasteMode)
+        let rejectedAfterDisable = await WorkbenchReviewPaste.deliver(attack, to: core, target: target)
+        XCTAssertEqual(rejectedAfterDisable, .rejected(.bracketedPasteRequired))
+        XCTAssertTrue(transport.immediatePayloads.isEmpty)
     }
 
     @MainActor

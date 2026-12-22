@@ -1,12 +1,11 @@
 import AppKit
-import Darwin
 import Foundation
 import Observation
 import SSHMonCore
 import SwiftTerm
 
-/// Real local `This Mac` interactive PTY session hosted inside the shared 120Hz Metal
-/// `SSHShellView`. Preserves user proxy env vars (N10) and NEVER runs a shell in `--demo` mode.
+/// Thin macOS platform shell for a local `This Mac` terminal session managed by `sshmon-netd`
+/// over `TerminalSessionCore`, `SSHShellView`, and `MacTerminalSurfaceView` (P2-05C §2.2, §3.2; P2-00 §13.5).
 @MainActor
 @Observable
 final class LocalPTYSession: Identifiable {
@@ -15,49 +14,44 @@ final class LocalPTYSession: Identifiable {
     let launchCommand: String?
     let agentKind: WorkbenchAgentKind?
     let isDemo: Bool
+    let controller: AirTTYLocalPTYSessionController
 
-    var title: String
-    var statusText: String
-    var isRunning = false
-    var isConnected = false
-    var exitCode: Int32?
+    var temporaryFontSizeDelta: CGFloat = 0
+    var isDarkAppearance: Bool
+    private var brokerTurnState: WorkbenchTurnState?
     var hasUnreadOutput = false
-    var turnState: WorkbenchTurnState = .idle
-    var columns: Int = 80
-    var rows: Int = 24
-    var fontSize: CGFloat
-    private(set) var temporaryFontSizeDelta: CGFloat = 0
-    var colorTheme: TerminalColorTheme
-    var fontFamily: String
-    var fontLigaturesEnabled: Bool
-    var scrollbackLimit: Int
-    var visualBellEnabled: Bool
-    var osc52Policy: TerminalOSC52Policy
-    var lineHeightMultiplier: CGFloat
-    var cursorStyle: TerminalCursorStyle
+
+    /// Authoritative terminal dimensions projected from `surfaceView.currentLayoutSnapshot`
+    /// (single owner — stays current across window/pane resizes even while detached or exited).
+    var currentTerminalSize: TerminalSize {
+        let layout = surfaceView.currentLayoutSnapshot
+        return TerminalSize(cols: max(2, layout.columns), rows: max(1, layout.rows))
+    }
+    var columns: Int { currentTerminalSize.cols }
+    var rows: Int { currentTerminalSize.rows }
 
     @ObservationIgnored let terminal: SSHShellView
+    @ObservationIgnored let surfaceView: MacTerminalSurfaceView
     @ObservationIgnored let appearanceStore: TerminalAppearanceStore
+    @ObservationIgnored let launchRequest: WorkbenchLaunchRequest
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private var isDarkAppearance: Bool
-    @ObservationIgnored private var lastAppliedStoreLineHeight: CGFloat
-    @ObservationIgnored private var lastAppliedStoreCursorStyle: TerminalCursorStyle
-    @ObservationIgnored private var isApplyingAppearanceStore = false
-    @ObservationIgnored private let childSlot = LocalPTYChildSlot()
-    @ObservationIgnored private var hasRenderedDemoBanner = false
-    @ObservationIgnored private var isStopped = false
-    @ObservationIgnored private let ioQueue = DispatchQueue(label: "com.airtty.local-pty.io", qos: .userInteractive)
+    @ObservationIgnored private let fallbackTitle: String
+    @ObservationIgnored private weak var boundCore: TerminalSessionCore?
+    @ObservationIgnored private var lastObservedBellCount: UInt64 = 0
+    @ObservationIgnored private var accessibilityObservation: NotificationObserverToken?
 
     @ObservationIgnored var onStateChanged: (@MainActor () -> Void)?
     @ObservationIgnored var onNewTabRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onNewTabInCurrentDirectoryRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onCloseRequested: (@MainActor () -> Void)?
+    @ObservationIgnored var onDetachRequested: (@MainActor () -> Void)?
+    @ObservationIgnored var onForgetRequested: (@MainActor () -> Void)?
+    @ObservationIgnored var onRetryForgetRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onSwitchTabByDeltaRequested: (@MainActor (Int) -> Void)?
     @ObservationIgnored var onSelectTabIndexRequested: (@MainActor (Int) -> Void)?
     @ObservationIgnored var onOpenCommandPaletteRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onOutputChunk: (@MainActor (String) -> Void)?
-
-    var childPID: pid_t? { childSlot.activePID }
+    @ObservationIgnored var onCommandFinished: (@MainActor (TerminalCommandCompletion) -> Void)?
 
     init(
         id: UUID = UUID(),
@@ -65,223 +59,402 @@ final class LocalPTYSession: Identifiable {
         isDemo: Bool,
         isDark: Bool,
         defaults: UserDefaults = .standard,
-        appearanceStore: TerminalAppearanceStore
+        appearanceStore: TerminalAppearanceStore,
+        connectionService: (any ConnectionService)?,
+        localPTYLauncher: (any AirTTYLocalPTYLaunching)?,
+        checkpoints: TerminalCheckpointStore,
+        checkpointing: TerminalCheckpointContext? = nil,
+        isDirectDaemon: Bool = true,
+        initialSize: TerminalSize = TerminalSize(cols: 80, rows: 24)
     ) {
         self.id = id
+        self.launchRequest = request
         let trimmedDir = request.normalizedDirectory
         self.directory = trimmedDir.isEmpty ? "~" : trimmedDir
         self.launchCommand = request.resolvedCommand
         self.agentKind = request.preset.agentKind
             ?? request.resolvedCommand.flatMap { AppModel.inferAgentKind(from: $0) }
         self.isDemo = isDemo
-        self.defaults = defaults
         self.isDarkAppearance = isDark
+        self.defaults = defaults
         self.appearanceStore = appearanceStore
-        let shellName = URL(fileURLWithPath: Self.resolveLoginShell(environment: ProcessInfo.processInfo.environment)).lastPathComponent
-        self.title = request.resolvedCommand ?? shellName
-        self.statusText = isDemo ? "演示模式（已禁用本机 Shell 执行）" : "正在启动本机终端…"
-        self.fontSize = SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize)
-        self.fontFamily = SSHTerminalAppearance.normalizedFontFamily(appearanceStore.fontFamily)
-        self.colorTheme = SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: isDark)
-        self.fontLigaturesEnabled = appearanceStore.ligaturesEnabled
-        self.scrollbackLimit = appearanceStore.scrollbackLines
-        self.visualBellEnabled = appearanceStore.visualBell
-        self.osc52Policy = appearanceStore.osc52Policy
-        let initialLineHeight = CGFloat(appearanceStore.lineHeightMultiplier)
-        let initialCursorStyle = appearanceStore.cursorStyle
-        self.lineHeightMultiplier = initialLineHeight
-        self.cursorStyle = initialCursorStyle
-        self.lastAppliedStoreLineHeight = initialLineHeight
-        self.lastAppliedStoreCursorStyle = initialCursorStyle
-        self.terminal = SSHShellView(frame: CGRect(x: 0, y: 0, width: 760, height: 460))
+        let resolvedCols = max(2, initialSize.cols)
+        let resolvedRows = max(1, initialSize.rows)
+
+        let shellPath = LocalPTYLaunchSpec.resolveLoginShell(environment: ProcessInfo.processInfo.environment)
+        let shellName = URL(fileURLWithPath: shellPath).lastPathComponent
+        self.fallbackTitle = request.resolvedCommand ?? shellName
+
+        #if SSHMON_MAS
+        let effectiveDirectDaemon = false
+        let effectiveLauncher: (any AirTTYLocalPTYLaunching)? = AirTTYUnsupportedLocalPTYLauncher()
+        let effectiveService: (any ConnectionService)? = nil
+        #else
+        let effectiveDirectDaemon = isDirectDaemon && !isDemo
+        let effectiveLauncher = isDemo ? nil : localPTYLauncher
+        let effectiveService = isDemo ? nil : connectionService
+        #endif
+
+        self.controller = AirTTYLocalPTYSessionController(
+            id: id,
+            displayName: fallbackTitle,
+            appearanceStore: appearanceStore,
+            checkpoints: checkpoints,
+            checkpointing: isDemo ? nil : checkpointing,
+            hostingResolver: AirTTYLocalPTYHostingResolver(isDirectDaemon: effectiveDirectDaemon),
+            connectionService: effectiveService,
+            launcher: effectiveLauncher,
+            initialSize: TerminalSize(cols: resolvedCols, rows: resolvedRows)
+        )
+        let initialInput = MacTerminalAppearanceInput(
+            store: appearanceStore,
+            temporaryFontSizeDelta: 0,
+            isDarkAppearance: isDark
+        )
+        let initialFont = SSHTerminalAppearance.presentationBuilder.fontDescription(for: initialInput)
+        let initialMetrics = SSHTerminalAppearance.layoutMetrics.cellMetrics(for: initialFont, backingScale: 2.0)
+        let initialFrame = CGRect(
+            x: 0,
+            y: 0,
+            width: max(160, ceil(CGFloat(resolvedCols) * CGFloat(initialMetrics.widthPoints))),
+            height: max(80, ceil(CGFloat(resolvedRows) * CGFloat(initialMetrics.heightPoints)))
+        )
+        self.surfaceView = MacTerminalSurfaceView(frame: initialFrame)
+        self.terminal = SSHShellView(frame: initialFrame)
+        self.terminal.attachSurfaceHost(surfaceView)
+        configureControllerCallbacks()
         configureTerminalView()
         observeAppearanceStore()
-    }
-
-    deinit {
-        childSlot.terminateAndReap()
-    }
-
-    var isScaffoldOnly: Bool {
-        #if SSHMON_MAS
-        return true
-        #else
-        return isDemo
-        #endif
-    }
-
-    @discardableResult
-    func start(additionalEnv: [String: String] = [:]) -> Bool {
-        guard !isRunning else { return true }
-        isStopped = false
-        exitCode = nil
-
-        if isDemo {
-            isRunning = false; isConnected = false
-            statusText = "演示模式（已禁用本机 Shell 执行）"
-            if !hasRenderedDemoBanner {
-                hasRenderedDemoBanner = true
-                terminal.feed(text: "\u{1b}[2m[AirTTY Demo] This Mac 本地终端预览（\(directory) · \(launchCommand ?? "zsh -l")）— 演示模式不执行真实 Shell。\u{1b}[0m\r\n")
-            }
-            onStateChanged?(); return false
+        self.accessibilityObservation = NotificationObserverToken(
+            center: NSWorkspace.shared.notificationCenter,
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.applyAppearanceToSurface() }
         }
+    }
+
+    // MARK: - Single-Source Read-Only State Projections
+
+    var core: TerminalSessionCore? { controller.core }
+    var sessionState: TerminalSessionState? { controller.state }
+    var hostedPTYSessionID: String? { controller.hostedPTYSessionID }
+    var currentAttachmentIdentity: TerminalAttachmentIdentity? { controller.currentAttachmentIdentity }
+    var writeTarget: TerminalWriteTarget? { controller.core?.writeTarget }
+    var isAwaitingDeferredAttach: Bool { controller.core?.isAwaitingDeferredAttach == true }
+    var isRunning: Bool { !isDemo && controller.isRunning }
+    var isConnected: Bool { !isDemo && controller.isAttached }
+    var isConnecting: Bool { !isDemo && controller.isConnecting }
+    var isHistoryOnly: Bool { controller.isHistoryOnly }
+    var isObserverReadOnly: Bool { !isDemo && controller.isObserverReadOnly }
+    var isRequestingControl: Bool { controller.isRequestingControl }
+    var isCreationAbandoned: Bool { controller.isCreationAbandoned }
+    var createFailure: AirTTYLocalPTYLaunchError? { controller.createFailure }
+    var reconciledExit: AirTTYLocalPTYReconciledExit? { controller.reconciledExit }
+    var canRetryAttachOnly: Bool { controller.canRetryAttachOnly }
+    var isReconciling: Bool { controller.isReconciling }
+    var lastControlClaimError: String? { controller.lastControlClaimError }
+    var lastLifecycleNotice: AirTTYLocalPTYLifecycleNotice? { controller.lastLifecycleNotice }
+    var exitCode: Int32? { controller.exitCode }
+    var linkError: AirTTYConnError? { controller.linkError }
+
+    var requiresFreshSessionForNewLaunch: Bool {
+        if createFailure?.isIndeterminate == true || canRetryAttachOnly { return true }
+        if case .conflict = createFailure { return true }
+        return false
+    }
+
+    var checkpointStatus: TerminalCheckpointStatus {
+        controller.state?.checkpoint ?? TerminalCheckpointStatus(eligibility: .disabled)
+    }
+
+    var title: String {
+        let liveTitle = controller.state?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return liveTitle.isEmpty ? fallbackTitle : liveTitle
+    }
+
+    var workingDirectory: String {
+        let liveDir = controller.state?.workingDirectory?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return liveDir.isEmpty ? directory : liveDir
+    }
+
+    var statusText: String {
+        if isDemo { return "演示模式（本地终端预览）" }
+        if controller.isReconciling { return "正在核对后台会话…" }
+        if let reconciled = controller.reconciledExit {
+            if let code = reconciled.exitCode { return "已退出（退出码 \(code)）" }
+            return "已退出（退出码未知）"
+        }
+        if let failure = controller.createFailure { return failure.userFacingSummary }
+        if controller.isCreationAbandoned { return "已放弃本次创建" }
+        if controller.isCreating { return "正在创建本机终端…" }
+        guard let state = controller.state else { return "未启动" }
+        if state.isHistoryOnly { return "上次画面 · 只读" }
+        switch state.link {
+        case .restored: return "正在恢复本地存档…"
+        case .connecting: return "正在连接本机终端…"
+        case .reconnecting(let attempt, _): return "正在重连本机终端（第 \(attempt) 次）…"
+        case .daemonRestarting: return "本地后台服务正在重启…"
+        case .attached:
+            if isObserverReadOnly {
+                if let holder = state.controllerDeviceName, !holder.isEmpty {
+                    return "正在旁观 · 只读（\(holder) 控制中）"
+                }
+                return "正在旁观 · 只读"
+            }
+            return "本地后台运行中"
+        case .ended(let code, let error):
+            if let error { return error.message.isEmpty ? "本机终端连接失败" : error.message }
+            if let code { return "已退出（状态码 \(code)）" }
+            return "已断开"
+        }
+    }
+
+    var turnState: WorkbenchTurnState {
+        get {
+            if isDemo { return .idle }
+            if createFailure != nil || linkError != nil { return .failed }
+            if let code = exitCode { return code == 0 ? .idle : .failed }
+            if reconciledExit != nil { return .failed }
+            if let brokerTurnState { return brokerTurnState }
+            switch controller.state?.activity {
+            case .runningCommand: return .working
+            case .waitingApproval: return .waitingApproval
+            case .abnormal: return .failed
+            default: return .idle
+            }
+        }
+        set { brokerTurnState = newValue }
+    }
+
+    // MARK: - Launch, Retry, Control & Lifecycle Actions
+
+    func start(additionalEnv: [String: String] = [:], injectHookEnv: Bool = false) {
+        brokerTurnState = nil
+        if isDemo {
+            startDemoTransport()
+            return
+        }
+        controller.start(request: buildLaunchRequest(additionalEnv: additionalEnv, injectHookEnv: injectHookEnv))
+        syncTerminalDriverBinding()
+    }
+
+    /// Restarts the hosted PTY while keeping `self.id` as the single owner of pane & Hook UUID.
+    func restart(additionalEnv: [String: String] = [:], injectHookEnv: Bool = false) {
+        brokerTurnState = nil
+        if isDemo {
+            startDemoTransport()
+            return
+        }
+        controller.restart(request: buildLaunchRequest(additionalEnv: additionalEnv, injectHookEnv: injectHookEnv))
+        syncTerminalDriverBinding()
+    }
+
+    private func startDemoTransport() {
+        let demoTransport = DemoTerminalPTYTransport(
+            scenario: .localPreview(directory: directory, launchCommand: launchCommand)
+        )
+        controller.startCustomTransport(
+            demoTransport,
+            hostingResolver: DemoTerminalHostingResolver(),
+            size: currentTerminalSize
+        )
+        syncTerminalDriverBinding()
+    }
+
+    private func buildLaunchRequest(
+        additionalEnv: [String: String],
+        injectHookEnv: Bool
+    ) -> AirTTYLocalPTYLaunchRequest {
+        let liveSize = currentTerminalSize
         #if SSHMON_MAS
         _ = additionalEnv
-        isRunning = false; isConnected = false
-        statusText = "App Store 沙盒版不支持直接启动本机 PTY，请使用官网直装版。"
-        terminal.feed(text: "\u{1b}[33mApp Store 沙盒模式无法直接启动本机 Shell，请改用官网直装版或连接远程 SSH/Mesh 节点。\u{1b}[0m\r\n")
-        onStateChanged?(); return false
+        _ = injectHookEnv
+        return AirTTYLocalPTYLaunchRequest(
+            sessionID: id,
+            cwd: LocalPTYLaunchSpec.resolveWorkingDirectory(directory),
+            size: liveSize
+        )
         #else
-        let term = terminal.getTerminal()
-        let cols = UInt16(clamping: max(20, term.cols)), rows = UInt16(clamping: max(5, term.rows))
-        columns = Int(cols); self.rows = Int(rows)
-        do {
-            let handle = try LocalPTYProcessTransport.openAndSpawn(
-                cols: cols, rows: rows,
-                directory: directory, command: launchCommand,
-                additionalEnv: additionalEnv, ioQueue: ioQueue
-            )
-            attachRunningProcess(handle)
-            return true
-        } catch {
-            statusText = "启动失败：\(error.localizedDescription)"
-            terminal.feed(text: "\u{1b}[31m启动本机终端失败：\(error.localizedDescription)\u{1b}[0m\r\n")
-            onStateChanged?(); return false
-        }
+        return LocalPTYLaunchSpec.buildRequest(
+            sessionID: id,
+            launchRequest: launchRequest,
+            environment: ProcessInfo.processInfo.environment,
+            additionalEnv: additionalEnv,
+            injectHookEnv: injectHookEnv,
+            size: liveSize
+        )
         #endif
     }
 
-    func restart(additionalEnv: [String: String] = [:]) {
-        stop()
-        terminal.feed(text: "\r\n\u{1b}[2m── 正在重新启动 ──\u{1b}[0m\r\n")
-        _ = start(additionalEnv: additionalEnv)
+    func attachExisting(
+        ptySessionID: String,
+        resumeOffset: UInt64 = 0,
+        labels: [String: String] = [:],
+        checkpointRead: AirTTYCheckpointRead? = nil,
+        restorationMode: TerminalRestorationMode = .automatic
+    ) {
+        guard !isDemo else { return }
+        controller.attachExisting(
+            ptySessionID: ptySessionID,
+            resumeOffset: resumeOffset,
+            labels: labels,
+            size: currentTerminalSize,
+            checkpointRead: checkpointRead,
+            restorationMode: restorationMode
+        )
+        syncTerminalDriverBinding()
+    }
+
+    func attachIfDeferred() {
+        guard let active = controller.core, active.isAwaitingDeferredAttach else { return }
+        Task { @MainActor [weak active] in _ = await active?.attachIfDeferred() }
+    }
+
+    func retryAttach() { controller.retryAttach(); syncTerminalDriverBinding() }
+    @discardableResult func reconcileIndeterminateCreation() async -> Bool {
+        let found = await controller.reconcileIndeterminateCreation()
+        syncTerminalDriverBinding()
+        return found
+    }
+    func abandonIndeterminateCreation() { controller.abandonIndeterminateCreation() }
+    func waitForLaunchSettlement() async { await controller.waitForLaunchSettlement(); syncTerminalDriverBinding() }
+    @discardableResult func requestControl() async -> TerminalControlRequestResult { await controller.requestControl() }
+    func reconnectNow() { controller.reconnectNow() }
+    func saveCheckpoint() async { await controller.saveCheckpoint() }
+    func detach() async { await controller.detach() }
+    @discardableResult func forgetHistoryOnly() async -> TerminalForgetOutcome {
+        await controller.forget(.historyOnly)
+    }
+    @discardableResult func terminateAndForget(confirmed: MacConfirmedTermination) async -> TerminalForgetOutcome {
+        guard let expected = confirmed.expectedIdentity(for: id) else {
+            return .targetChanged
+        }
+        return await controller.forget(.terminating(expecting: expected))
+    }
+    @discardableResult func closeUnattachedTab() async -> TerminalForgetOutcome {
+        await controller.closeUnattachedTab()
+    }
+    func clearLifecycleNotice() { controller.clearLifecycleNotice() }
+
+    func revokeRenderAccessAndUnbind() {
+        terminal.unbind()
+        boundCore = nil
+        Task { @MainActor [weak self] in await self?.controller.detach() }
+    }
+
+    func unbindPresentedSurface() {
+        terminal.unbindSurface()
+    }
+
+    func rebindPresentedSurfaceIfNeeded() {
+        terminal.rebindSurfaceIfNeeded()
     }
 
     func clearScreen() {
-        terminal.returnToLatest()
-        if isRunning && terminal.acceptsShellInput {
-            if !terminal.isAlternateScreen { terminal.feed(text: "\u{1b}[3J") }
-            terminal.send(source: terminal, data: [0x0C][...])
-        } else {
-            terminal.feed(text: "\u{1b}[3J\u{1b}[2J\u{1b}[H")
+        guard let core = controller.core else { return }
+        core.scroll(.toBottom)
+        core.clearScrollback()
+        if isRunning && sessionState?.canWrite == true {
+            core.send(.bytes(Data([0x0C])))
         }
     }
 
-    func refreshAppearance(isDark: Bool) {
-        isDarkAppearance = isDark
-        let resolvedTheme = SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: isDark)
-        if colorTheme != resolvedTheme { colorTheme = resolvedTheme }
-        SSHTerminalAppearance.applyColors(to: terminal, theme: resolvedTheme, isDark: isDark)
-    }
-
-    func selectTheme(_ next: TerminalColorTheme) {
-        appearanceStore.themeIDLight = next.rawValue
-        appearanceStore.themeIDDark = next.rawValue
-        syncAppearanceFromStore()
-    }
-
-    func selectFontFamily(_ family: String) {
-        appearanceStore.fontFamily = SSHTerminalAppearance.normalizedFontFamily(family)
-        syncAppearanceFromStore()
-    }
-
-    func changeFont(by delta: CGFloat) {
-        let base = CGFloat(appearanceStore.fontSize)
-        let current = SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize, delta: temporaryFontSizeDelta)
-        let next = min(SSHTerminalAppearance.maxFontSize, max(SSHTerminalAppearance.minFontSize, current + delta))
-        let nextDelta = next - base
-        guard abs(next - fontSize) > 0.001 || abs(nextDelta - temporaryFontSizeDelta) > 0.001 else { return }
-        temporaryFontSizeDelta = nextDelta
-        fontSize = next
-        terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: next)
-        terminal.syncPtyWindowSizeIfNeeded(force: true)
-    }
-
-    func resetFont() {
-        let target = SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize)
-        guard abs(temporaryFontSizeDelta) > 0.001 || abs(fontSize - target) > 0.001 else { return }
-        temporaryFontSizeDelta = 0
-        fontSize = target
-        terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: target)
-        terminal.syncPtyWindowSizeIfNeeded(force: true)
-    }
-
-    func setFontLigaturesEnabled(_ enabled: Bool) { appearanceStore.ligaturesEnabled = enabled; syncAppearanceFromStore() }
-    func toggleFontLigatures() { setFontLigaturesEnabled(!appearanceStore.ligaturesEnabled) }
-    func setVisualBellEnabled(_ enabled: Bool) { appearanceStore.visualBell = enabled; syncAppearanceFromStore() }
-    func toggleVisualBell() { setVisualBellEnabled(!appearanceStore.visualBell) }
-    func setOSC52Policy(_ policy: TerminalOSC52Policy) { appearanceStore.osc52Policy = policy; syncAppearanceFromStore() }
-    func toggleAllowOSC52Clipboard() { setOSC52Policy(appearanceStore.osc52Policy == .block ? .allow : .block) }
-
     func focus(in window: NSWindow?) {
         hasUnreadOutput = false
+        rebindPresentedSurfaceIfNeeded()
+        attachIfDeferred()
         if let window, window.isVisible, terminal.window === window {
             _ = window.makeFirstResponder(terminal)
-            terminal.resetCursorBlink()
         } else {
             terminal.requestFocusWhenAttached()
         }
     }
 
-    func stop() {
-        isStopped = true
-        terminal.inProcessCallbacks = nil
-        childSlot.terminateAndReap()
-        if isRunning || isConnected {
-            isRunning = false
-            isConnected = false
-            if exitCode == nil { statusText = "已停止" }
-            turnState = .idle
-            onStateChanged?()
-        }
-    }
-
     func toSessionItem(pendingApproval: WorkbenchPendingApproval? = nil) -> WorkbenchSessionItem {
         WorkbenchSessionItem(
-            id: id, nodeID: WorkbenchNodeItem.localMacNodeID,
-            title: title, directory: directory, statusText: statusText,
-            isConnected: isConnected, isDetached: false, hasUnreadOutput: hasUnreadOutput,
-            isLocalScaffold: isScaffoldOnly, launchCommand: launchCommand, agentKind: agentKind,
+            id: id,
+            nodeID: WorkbenchNodeItem.localMacNodeID,
+            title: title,
+            directory: workingDirectory,
+            statusText: statusText,
+            isConnected: isConnected,
+            isDetached: false,
+            hasUnreadOutput: hasUnreadOutput,
+            launchCommand: launchCommand,
+            agentKind: agentKind,
             turnState: pendingApproval != nil ? .waitingApproval : turnState,
             pendingApproval: pendingApproval,
-            isOffline: !isScaffoldOnly && exitCode != nil && !isRunning
+            isOffline: !isDemo && !isRunning && !isConnecting
+                && (exitCode != nil || reconciledExit != nil || createFailure != nil || linkError != nil),
+            isDemoPreview: isDemo
         )
     }
 
-    static func buildEnvironment(base: [String: String], additionalEnv: [String: String] = [:]) -> [String: String] {
-        LocalPTYProcessTransport.buildEnvironment(base: base, additionalEnv: additionalEnv)
-    }
-    static func resolveLoginShell(environment: [String: String]) -> String {
-        LocalPTYProcessTransport.resolveLoginShell(environment: environment)
-    }
-    static func resolveArgv(shellPath: String, command: String?) -> [String] {
-        LocalPTYProcessTransport.resolveArgv(shellPath: shellPath, command: command)
-    }
     static func resolveWorkingDirectory(_ raw: String) -> String {
-        LocalPTYProcessTransport.resolveWorkingDirectory(raw)
+        LocalPTYLaunchSpec.resolveWorkingDirectory(raw)
     }
 
     // MARK: - Private Setup
 
+    private func syncTerminalDriverBinding() {
+        guard let nextCore = controller.core else { return }
+        if boundCore !== nextCore {
+            boundCore = nextCore
+            lastObservedBellCount = 0
+            terminal.bind(driver: nextCore, surfaceHost: surfaceView)
+        }
+        if let bellCount = nextCore.state.bellCount as UInt64?, bellCount > lastObservedBellCount {
+            lastObservedBellCount = bellCount
+            if visualBellEnabled {
+                terminal.triggerVisualBellFlash(duration: SSHShellView.visualBellDurationSeconds)
+            }
+        }
+    }
+
+    private func configureControllerCallbacks() {
+        controller.onStateChanged = { [weak self] in
+            guard let self else { return }
+            self.syncTerminalDriverBinding()
+            self.onStateChanged?()
+        }
+        controller.onOutputChunk = { [weak self] text in self?.onOutputChunk?(text) }
+        controller.platformCallbacksProvider = { [weak self] in
+            TerminalSessionPlatformCallbacks(
+                clipboardCopy: { [weak self] request in
+                    Task { @MainActor [weak self] in self?.terminal.handleOSC52ClipboardCopy(request) }
+                },
+                sizeChanged: { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.onStateChanged?()
+                    }
+                },
+                inputFollowRequested: { [weak self] in
+                    self?.terminal.returnToLatest()
+                },
+                commandFinished: { [weak self] completion in
+                    Task { @MainActor [weak self] in self?.onCommandFinished?(completion) }
+                }
+            )
+        }
+    }
+
     private func configureTerminalView() {
         let prefs: UserDefaults? = isDemo ? nil : defaults
-        SSHTerminalAppearance.apply(
-            to: terminal, fontSize: fontSize, fontFamily: fontFamily,
-            lineHeightMultiplier: lineHeightMultiplier, fontLigatures: fontLigaturesEnabled,
-            scrollbackLimit: scrollbackLimit, cursorStyle: cursorStyle,
-            theme: colorTheme, isDark: isDarkAppearance
-        )
+        applyAppearanceToSurface(forceLayout: true)
         terminal.optionAsMetaKey = SSHTerminalAppearance.preferredOptionAsMeta(defaults: prefs)
         terminal.copyOnSelectEnabled = SSHTerminalAppearance.preferredCopyOnSelect(defaults: prefs)
         terminal.confirmMultilinePasteEnabled = SSHTerminalAppearance.preferredConfirmMultilinePaste(defaults: prefs)
         terminal.allowMouseReporting = SSHTerminalAppearance.preferredAllowMouseReporting(defaults: prefs)
         terminal.allowRightClickMouseReporting = SSHTerminalAppearance.preferredRightClickMouseReporting(defaults: prefs)
-        terminal.osc52Policy = osc52Policy
-        terminal.visualBellEnabled = visualBellEnabled
         terminal.clearRequested = { [weak self] in self?.clearScreen() }
         terminal.newTabRequested = { [weak self] in self?.onNewTabRequested?() }
         terminal.newTabInCurrentDirectoryRequested = { [weak self] in self?.onNewTabInCurrentDirectoryRequested?() }
         terminal.closeTabRequested = { [weak self] in self?.onCloseRequested?() }
+        terminal.detachSessionRequested = { [weak self] in self?.onDetachRequested?() }
+        terminal.forgetSessionRequested = { [weak self] in self?.onForgetRequested?() }
+        terminal.requestControlRequested = { [weak self] in
+            Task { @MainActor [weak self] in _ = await self?.requestControl() }
+        }
         terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onSwitchTabByDeltaRequested?(delta) }
         terminal.selectTabIndexRequested = { [weak self] digit in self?.onSelectTabIndexRequested?(digit) }
         terminal.openCommandPaletteRequested = { [weak self] in self?.onOpenCommandPaletteRequested?() }
@@ -291,160 +464,12 @@ final class LocalPTYSession: Identifiable {
         terminal.toggleVisualBellRequested = { [weak self] in self?.toggleVisualBell() }
         terminal.toggleAllowOSC52Requested = { [weak self] in self?.toggleAllowOSC52Clipboard() }
         terminal.selectOSC52PolicyRequested = { [weak self] policy in self?.setOSC52Policy(policy) }
-        terminal.bellTriggered = { [weak self] in
-            guard let self, self.visualBellEnabled else { return }
-            self.terminal.triggerVisualBellFlash(duration: SSHShellView.visualBellDurationSeconds)
-        }
         terminal.appearanceChanged = { [weak self] in
             guard let self else { return }
             let resolvedDark = self.terminal.window.map { AppAppearanceStore.shared.resolvedIsDark(for: $0.contentView) }
                 ?? self.isDarkAppearance
             self.refreshAppearance(isDark: resolvedDark)
         }
-        terminal.windowAttachmentChanged = { [weak self] attached in
-            guard let self, attached else { return }
-            self.enableMetalIfSupported(); self.terminal.syncPtyWindowSizeIfNeeded(force: true)
-        }
     }
 
-    private func observeAppearanceStore() {
-        withObservationTracking {
-            _ = appearanceStore.version
-        } onChange: { [weak self] in
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { self?.handleAppearanceStoreDidChange() }
-            } else {
-                Task { @MainActor [weak self] in self?.handleAppearanceStoreDidChange() }
-            }
-        }
-    }
-
-    private func handleAppearanceStoreDidChange() {
-        observeAppearanceStore()
-        syncAppearanceFromStore()
-    }
-
-    private func syncAppearanceFromStore() {
-        guard !isApplyingAppearanceStore else { return }
-        isApplyingAppearanceStore = true
-        defer { isApplyingAppearanceStore = false }
-
-        let targetFamily = SSHTerminalAppearance.normalizedFontFamily(appearanceStore.fontFamily)
-        let targetFontSize = SSHTerminalAppearance.effectiveFontSize(
-            baseSize: appearanceStore.fontSize,
-            delta: temporaryFontSizeDelta
-        )
-        let targetLineHeight = CGFloat(appearanceStore.lineHeightMultiplier)
-        let targetTheme = SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: isDarkAppearance)
-        let targetLigatures = appearanceStore.ligaturesEnabled
-        let targetCursorStyle = appearanceStore.cursorStyle
-        let targetVisualBell = appearanceStore.visualBell
-        let targetOSC52Policy = appearanceStore.osc52Policy
-        let targetScrollback = appearanceStore.scrollbackLines
-
-        var needsPtySizeSync = false
-        let familyChanged = fontFamily != targetFamily
-        let sizeChanged = abs(fontSize - targetFontSize) > 0.001
-        if familyChanged { fontFamily = targetFamily }
-        if sizeChanged { fontSize = targetFontSize }
-        if familyChanged || sizeChanged {
-            terminal.font = SSHTerminalAppearance.resolvedFont(family: targetFamily, size: targetFontSize)
-            needsPtySizeSync = true
-        }
-        if abs(lastAppliedStoreLineHeight - targetLineHeight) > 0.0001 {
-            lastAppliedStoreLineHeight = targetLineHeight
-            if abs(lineHeightMultiplier - targetLineHeight) > 0.0001 { lineHeightMultiplier = targetLineHeight }
-            if abs(terminal.lineHeightMultiplier - targetLineHeight) > 0.0001 { terminal.lineHeightMultiplier = targetLineHeight }
-            needsPtySizeSync = true
-        }
-        if fontLigaturesEnabled != targetLigatures { fontLigaturesEnabled = targetLigatures }
-        if terminal.fontLigaturesEnabled != targetLigatures { terminal.fontLigaturesEnabled = targetLigatures }
-        if scrollbackLimit != targetScrollback { scrollbackLimit = targetScrollback }
-        if terminal.getTerminal().options.scrollback != targetScrollback { terminal.changeScrollback(targetScrollback) }
-        if lastAppliedStoreCursorStyle != targetCursorStyle {
-            lastAppliedStoreCursorStyle = targetCursorStyle
-            if cursorStyle != targetCursorStyle { cursorStyle = targetCursorStyle }
-            terminal.getTerminal().setCursorStyle(SSHTerminalAppearance.swiftTermCursorStyle(for: targetCursorStyle))
-        }
-        if visualBellEnabled != targetVisualBell { visualBellEnabled = targetVisualBell }
-        if terminal.visualBellEnabled != targetVisualBell { terminal.visualBellEnabled = targetVisualBell }
-        if osc52Policy != targetOSC52Policy { osc52Policy = targetOSC52Policy }
-        if terminal.osc52Policy != targetOSC52Policy { terminal.osc52Policy = targetOSC52Policy }
-        if colorTheme != targetTheme { colorTheme = targetTheme }
-        SSHTerminalAppearance.applyColors(to: terminal, theme: targetTheme, isDark: isDarkAppearance)
-        if needsPtySizeSync { terminal.syncPtyWindowSizeIfNeeded(force: true) }
-    }
-
-    private func enableMetalIfSupported() {
-        #if canImport(MetalKit)
-        guard !isDemo, terminal.window != nil,
-              SSHTerminalSession.isMetalHardwareSupported,
-              terminal.metalRendererEnabled,
-              !terminal.isUsingMetalRenderer else { return }
-        try? terminal.setUseMetal(true)
-        terminal.performSurfaceActivationRefresh(forceFullRedraw: true)
-        #endif
-    }
-
-    #if !SSHMON_MAS
-    private func attachRunningProcess(_ handle: LocalPTYChildHandle) {
-        childSlot.replace(with: handle)?.terminateAndReap()
-        let box = handle.box
-        isRunning = true; isConnected = true
-        statusText = "本地运行中 · PID \(handle.initialPID)"
-
-        terminal.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
-            isRunning: { [weak self] in self?.isRunning == true },
-            sendData: { [ioQueue, box] bytes, _ in ioQueue.async { box.enqueueWrite(bytes) } },
-            deliverData: { [weak self, ioQueue, box] bytes in
-                guard self?.isRunning == true, !bytes.isEmpty else { return false }
-                return await withCheckedContinuation { continuation in
-                    ioQueue.async { continuation.resume(returning: box.enqueueWrite(bytes)) }
-                }
-            },
-            resize: { [weak self, box] cols, rows in
-                let c = UInt16(clamping: max(1, cols)), r = UInt16(clamping: max(1, rows))
-                self?.columns = Int(c); self?.rows = Int(r)
-                box.resize(cols: c, rows: r)
-            },
-            terminate: { [weak self] in self?.stop() }
-        )
-
-        handle.start(
-            onData: { [weak self] bytes in
-                Task { @MainActor [weak self] in
-                    guard let self, !self.isStopped else { return }
-                    self.terminal.receiveInProcessOutput(bytes)
-                    if let onOutputChunk = self.onOutputChunk, bytes.count >= 6 {
-                        let text = String(decoding: bytes, as: UTF8.self)
-                        if WorkbenchQuotaCoordinator.containsQuotaHint(text) {
-                            onOutputChunk(text)
-                        }
-                    }
-                }
-            },
-            onExit: { [weak self, weak handle] tailBytes, code in
-                Task { @MainActor [weak self, weak handle] in
-                    guard let handle else { return }
-                    self?.handleChildExit(handle: handle, tailBytes: tailBytes, code: code)
-                }
-            }
-        )
-        enableMetalIfSupported()
-        terminal.syncPtyWindowSizeIfNeeded(force: true)
-        onStateChanged?()
-    }
-
-    private func handleChildExit(handle: LocalPTYChildHandle, tailBytes: [UInt8], code: Int32) {
-        guard childSlot.clearIfMatching(handle), !isStopped else { return }
-        if !tailBytes.isEmpty { terminal.receiveInProcessOutput(tailBytes) }
-        exitCode = code
-        isRunning = false; isConnected = false
-        turnState = code == 0 ? .idle : .failed
-        statusText = "已退出（状态码 \(code)）"
-        terminal.inProcessCallbacks = nil
-        terminal.feed(text: "\r\n\u{1b}[2m[进程已退出，状态码 \(code)]\u{1b}[0m\r\n")
-        onStateChanged?()
-    }
-    #endif
 }

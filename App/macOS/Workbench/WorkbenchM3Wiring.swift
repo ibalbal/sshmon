@@ -1,7 +1,11 @@
+import AppKit
 import Foundation
+import OSLog
 import SSHMonCore
 import SSHMonPersistence
 import SSHMonSSHMac
+
+private let workbenchWiringLogger = Logger(subsystem: "com.airtty.sshmon", category: "WorkbenchWiring")
 
 /// Lazily opens `WorkspaceStore` (SQLite schema v2 `diff_comments`) on first diff comment
 /// operation. Only explicit demo mode uses volatile persistence; failed opens can be retried.
@@ -62,10 +66,9 @@ extension AppModel {
             .appendingPathComponent("workspace.sqlite")
     }
 
-    /// Lazy `DiffReviewStore` scoped to the Workbench window (created only when the Diff tab is used).
-    var workbenchDiffReviewStore: DiffReviewStore {
-        let wb = workbenchState
-        if let existing = wb.diffReviewStore { return existing }
+    /// Lazy `DiffReviewStore` scoped to the initiating Workbench window's `WorkbenchState`.
+    func diffReviewStore(for state: WorkbenchState) -> DiffReviewStore {
+        if let existing = state.diffReviewStore { return existing }
         let loader: DiffDocumentLoader
         if SourceControlRunnerFactory.isSubprocessAvailable {
             loader = DiffReviewLoaders.localGit(runner: SourceControlRunnerFactory.makeGitRunner())
@@ -78,49 +81,64 @@ extension AppModel {
             diffLoader: loader,
             persistence: LazyWorkspaceDiffCommentPersistence(databaseURL: defaultWorkspaceDatabaseURL, isDemo: isDemo)
         )
-        store.sendToTerminal = { [weak self] text in
-            guard let self else { return false }
-            return await self.sendTextToActiveWorkbenchTerminal(text)
+        store.captureActiveWriteTarget = { [weak self, weak state] in
+            guard let self, let state else { return nil }
+            return self.captureActiveWorkbenchWriteTarget(
+                in: state,
+                window: self.workbenchWindow(for: state)?.window
+            )
         }
-        wb.diffReviewStore = store
+        store.sendToBoundTarget = { [weak self] text, boundTarget in
+            guard let self else { return .rejected(.closed) }
+            return await self.deliverTextToBoundWorkbenchTerminal(text, target: boundTarget)
+        }
+        state.diffReviewStore = store
         return store
     }
 
-    /// Lazy `SourceControlStore` shared between the `Git / PR` and `CI 检查` companion tabs.
-    var workbenchSourceControlStore: SourceControlStore {
-        let wb = workbenchState
-        if let existing = wb.sourceControlStore { return existing }
+    /// Lazy `SourceControlStore` scoped to the initiating Workbench window's `WorkbenchState`.
+    func sourceControlStore(for state: WorkbenchState) -> SourceControlStore {
+        if let existing = state.sourceControlStore { return existing }
         let store = SourceControlStore()
-        store.sendToTerminal = { [weak self] text in
-            guard let self else { return false }
-            return await self.sendTextToActiveWorkbenchTerminal(text)
+        store.captureActiveWriteTarget = { [weak self, weak state] in
+            guard let self, let state else { return nil }
+            return self.captureActiveWorkbenchWriteTarget(
+                in: state,
+                window: self.workbenchWindow(for: state)?.window
+            )
         }
-        wb.sourceControlStore = store
+        store.sendToBoundTarget = { [weak self] text, boundTarget in
+            guard let self else { return .rejected(.closed) }
+            return await self.deliverTextToBoundWorkbenchTerminal(text, target: boundTarget)
+        }
+        state.sourceControlStore = store
         return store
     }
 
-    /// Lazy `AutopilotWorkbenchStore` wired to open the Diff drawer tab & PR sheet.
-    var workbenchAutopilotStore: AutopilotWorkbenchStore {
-        let wb = workbenchState
-        if let existing = wb.autopilotStore { return existing }
+    /// Lazy `AutopilotWorkbenchStore` scoped to the initiating Workbench window's `WorkbenchState`.
+    func autopilotStore(for state: WorkbenchState) -> AutopilotWorkbenchStore {
+        if let existing = state.autopilotStore { return existing }
         let store = AutopilotWorkbenchStore(initialNodes: workbenchNodes)
-        store.openDiffHandler = { [weak self] _ in
-            guard let self else { return }
-            self.openWorkbenchCompanionTab(.diff)
+        store.openDiffHandler = { [weak self, weak state] _ in
+            guard let self, let state else { return }
+            let controller = self.workbenchState.windowControllers.first(where: { $0.state === state })
+            self.openWorkbenchCompanionTab(.diff, in: controller)
         }
-        store.drillTerminalHandler = { [weak self] sessionID, _ in
-            guard let self else { return }
+        store.drillTerminalHandler = { [weak self, weak state] sessionID, _ in
+            guard let self, let state else { return }
+            let controller = self.workbenchState.windowControllers.first(where: { $0.state === state })
             if let sessionID {
-                self.selectWorkbenchSession(nodeID: self.workbenchState.selectedNodeID, sessionID: sessionID)
+                self.selectWorkbenchSession(nodeID: state.selectedNodeID, sessionID: sessionID, in: controller)
             }
-            self.workbenchState.autopilotVisible = false
+            state.autopilotVisible = false
         }
-        store.mergeOrPRHandler = { [weak self] _ in
-            guard let self else { return }
-            self.openWorkbenchCompanionTab(.sourceControl)
-            self.workbenchSourceControlStore.presentPRSheet()
+        store.mergeOrPRHandler = { [weak self, weak state] _ in
+            guard let self, let state else { return }
+            let controller = self.workbenchState.windowControllers.first(where: { $0.state === state })
+            self.openWorkbenchCompanionTab(.sourceControl, in: controller)
+            self.sourceControlStore(for: state).presentPRSheet()
         }
-        wb.autopilotStore = store
+        state.autopilotStore = store
         return store
     }
 
@@ -136,9 +154,12 @@ extension AppModel {
             let sha = draft.configSHA256
             let preset = draft.autoApprovalPreset
             Task.detached(priority: .utility) {
-                if let ws = try? await WorkspaceStore.open(url: dbURL) {
-                    _ = try? await ws.trustConfigHash(repoKey: repoKey, configSHA256: sha, summary: preset)
-                    try? await ws.close()
+                do {
+                    let ws = try await WorkspaceStore.open(url: dbURL)
+                    _ = try await ws.trustConfigHash(repoKey: repoKey, configSHA256: sha, summary: preset)
+                    try await ws.close()
+                } catch {
+                    workbenchWiringLogger.error("Failed to persist trusted config hash: \(error.localizedDescription, privacy: .public)")
                 }
             }
         }
@@ -146,11 +167,9 @@ extension AppModel {
         return store
     }
 
-    /// Lazy M4 `OrchestrationWorkbenchStore` wired to `MeshIPCClient` (Direct), offline demo fixtures,
-    /// or safe sandbox mode (`#if SSHMON_MAS`), with `WorkbenchReviewPaste` bracketed-paste delivery.
-    var workbenchOrchestrationStore: OrchestrationWorkbenchStore {
-        let wb = workbenchState
-        if let existing = wb.orchestrationStore {
+    /// Lazy M4 `OrchestrationWorkbenchStore` scoped to the initiating Workbench window's `WorkbenchState`.
+    func orchestrationStore(for state: WorkbenchState) -> OrchestrationWorkbenchStore {
+        if let existing = state.orchestrationStore {
             return existing
         }
         let backend: OrchestrationBackend
@@ -175,46 +194,60 @@ extension AppModel {
                 self?.meshController.status.selfPolicy.allowReadOnlyTriageAgent ?? false
             }
         }
-        store.onPasteFixToTerminal = { [weak self] command in
-            guard let self else { return false }
-            // Never inject a trailing newline — pastes safely for explicit manual Return confirmation.
-            let singleLine = DiffAgentNoteFormatter.sanitizeForTerminal(command, allowNewlines: false)
-            return await self.sendTextToActiveWorkbenchTerminal(singleLine)
+        store.captureActiveWriteTarget = { [weak self, weak state] in
+            guard let self, let state else { return nil }
+            return self.captureActiveWorkbenchWriteTarget(
+                in: state,
+                window: self.workbenchWindow(for: state)?.window
+            )
         }
-        store.onDrillNodeTerminal = { [weak self] nodeLabel, _ in
-            guard let self else { return }
+        store.onPasteFixToBoundTarget = { [weak self] command, boundTarget in
+            guard let self else { return .rejected(.closed) }
+            let singleLine = DiffAgentNoteFormatter.sanitizeForTerminal(command, allowNewlines: false)
+            return await self.deliverTextToBoundWorkbenchTerminal(singleLine, target: boundTarget)
+        }
+        store.onDrillNodeTerminal = { [weak self, weak state] nodeLabel, _ in
+            guard let self, let state else { return }
+            let controller = self.workbenchState.windowControllers.first(where: { $0.state === state })
             if let match = self.workbenchNodes.first(where: {
                 $0.name.caseInsensitiveCompare(nodeLabel) == .orderedSame
                     || (nodeLabel == "local-mac" && $0.isLocal)
             }) {
-                self.selectWorkbenchNode(match.id)
+                self.selectWorkbenchNode(match.id, in: controller)
             }
         }
-        store.onSleepOldestIdleWorktree = { [weak self] in
-            guard let self else { return }
+        store.onSleepOldestIdleWorktree = { [weak self, weak state] in
+            guard let self, let state else { return }
             let wtStore = self.workbenchWorktreeStore
             if let oldest = wtStore.activeEntries.last {
                 Task { @MainActor in await wtStore.sleepWorktree(oldest) }
             } else {
-                self.workbenchState.worktreeSheetPresented = true
+                state.worktreeSheetPresented = true
             }
         }
-        store.onPauseNextDAGWave = { [weak self] runID in
-            self?.workbenchOrchestrationStore.statusNotice = "已标记暂停 \(runID) 的下一 DAG 波次调度。"
+        store.onPauseNextDAGWave = { [weak store] runID in
+            store?.statusNotice = "已标记暂停 \(runID) 的下一 DAG 波次调度。"
         }
-        store.onOpenMeshPolicySettings = { [weak self] in
+        store.onOpenMeshPolicySettings = { [weak self, weak store] in
             guard let self else { return }
-            self.workbenchOrchestrationStore.workspaceSheetPresented = false
+            store?.workspaceSheetPresented = false
             self.settingsRoute = .mesh
             self.openSettings?()
         }
-        wb.orchestrationStore = store
+        state.orchestrationStore = store
         return store
     }
 
-    func openWorkbenchOrchestration(_ destination: OrchestrationDestination = .dagCanvas) {
-        _ = openPrimaryWorkbenchWindow(focus: true)
-        workbenchOrchestrationStore.openWorkspace(destination)
+    func openWorkbenchOrchestration(
+        _ destination: OrchestrationDestination = .dagCanvas,
+        in controller: WorkbenchWindowController? = nil
+    ) {
+        let target = controller
+            ?? workbenchWindow(for: NSApp.keyWindow)
+            ?? workbenchWindowController
+            ?? openPrimaryWorkbenchWindow(focus: true)
+        target.present(focus: true)
+        orchestrationStore(for: target.state).openWorkspace(destination)
     }
 
     /// Lazy M5 `EcosystemWorkbenchStore` wired to Direct `MeshIPCClient` + ephemeral governance HTTP client,
@@ -248,10 +281,10 @@ extension AppModel {
     }
 
     func openWorkbenchSandboxPlanner() {
-        _ = openPrimaryWorkbenchWindow(focus: true)
-        let activeNode = workbenchNodes.first { $0.id == workbenchState.selectedNodeID }
+        let controller = openPrimaryWorkbenchWindow(focus: true)
+        let activeNode = workbenchNodes.first { $0.id == controller.state.selectedNodeID }
         let isRemote = activeNode.map { !$0.isLocal } ?? false
-        let defaultPath = activeNode.flatMap { activeWorkbenchLocalRepoPath(for: $0) }
+        let defaultPath = activeNode.flatMap { activeWorkbenchLocalRepoPath(for: $0, in: controller.state) }
             ?? (isDemo ? EcosystemDemoFixtures.defaultDemoWorkspacePath : FileManager.default.currentDirectoryPath)
         workbenchEcosystemStore.openSandboxPlanner(defaultWorkspacePath: defaultPath, isRemoteNode: isRemote)
     }
@@ -269,13 +302,12 @@ extension AppModel {
         state.setCompanionVisible(true, windowWidth: target?.window.frame.width)
     }
 
-    /// Resolves a local repository path for the active `This Mac` session, or `nil` for remote nodes.
-    func activeWorkbenchLocalRepoPath(for node: WorkbenchNodeItem, in targetState: WorkbenchState? = nil) -> String? {
+    /// Resolves a local repository path for the displayed local session in `state`, or `nil` for remote nodes.
+    func activeWorkbenchLocalRepoPath(for node: WorkbenchNodeItem, in state: WorkbenchState) -> String? {
         guard node.isLocal else { return nil }
-        let wb = targetState ?? workbenchState
-        let shared = workbenchState
-        let session = wb.selectedSessionID.flatMap { id in shared.localSessions.first(where: { $0.id == id }) }
-            ?? shared.localSessions.first
+        let session = resolveWorkbenchStage(in: state).localSessionID.flatMap { id in
+            workbenchState.localSessions.first(where: { $0.id == id })
+        }
         let rawDir = session?.directory ?? FileManager.default.currentDirectoryPath
         let expanded = LocalPTYSession.resolveWorkingDirectory(rawDir)
         var isDir: ObjCBool = false
@@ -285,35 +317,86 @@ extension AppModel {
         return expanded
     }
 
-    /// Injects pre-sanitized multiline text into the currently active Workbench terminal pane.
-    /// Returns `true` strictly when a live, input-ready terminal received the payload.
-    @discardableResult
-    func sendTextToActiveWorkbenchTerminal(_ rawText: String) async -> Bool {
+    /// Captures the `TerminalWriteTarget` strictly for the terminal resolved by
+    /// `WorkbenchStageResolution` in `state`, additionally verifying that its `SSHShellView`
+    /// is actually mounted and visible inside `initiatingWindow` (`AGY-CODE-RULES` Confirm-Target Binding).
+    func captureActiveWorkbenchWriteTarget(
+        in state: WorkbenchState,
+        window initiatingWindow: NSWindow?
+    ) -> TerminalWriteTarget? {
+        guard let initiatingWindow,
+              initiatingWindow.isVisible,
+              !initiatingWindow.isMiniaturized else {
+            return nil
+        }
+        guard let terminalTarget = resolveWorkbenchStage(in: state).terminal else {
+            return nil
+        }
+        return liveWriteTarget(for: terminalTarget, mountedIn: initiatingWindow)
+    }
+
+    private func isTerminalViewMountedAndVisible(
+        _ terminal: SSHShellView,
+        in initiatingWindow: NSWindow
+    ) -> Bool {
+        terminal.window === initiatingWindow
+            && terminal.superview != nil
+            && !terminal.isHiddenOrHasHiddenAncestor
+            && terminal.bounds.width > 0
+            && terminal.bounds.height > 0
+            && !terminal.visibleRect.isEmpty
+    }
+
+    private func liveWriteTarget(
+        for terminalTarget: WorkbenchStageTerminal,
+        mountedIn initiatingWindow: NSWindow
+    ) -> TerminalWriteTarget? {
+        switch terminalTarget {
+        case .local(let sessionID):
+            guard let pty = localPTYSession(for: sessionID),
+                  pty.isRunning,
+                  pty.isConnected,
+                  !pty.isDemo,
+                  pty.terminal.acceptsShellInput,
+                  isTerminalViewMountedAndVisible(pty.terminal, in: initiatingWindow) else {
+                return nil
+            }
+            return pty.core?.writeTarget
+
+        case .remote(let tabID, let paneID):
+            guard let remote = session(byTabID: tabID),
+                  let pane = remote.splitContainer.session(for: paneID),
+                  pane.status == .connected,
+                  !pane.isDemo,
+                  pane.terminal.acceptsShellInput,
+                  isTerminalViewMountedAndVisible(pane.terminal, in: initiatingWindow) else {
+                return nil
+            }
+            return pane.core?.writeTarget
+        }
+    }
+
+    /// Delivers sanitized text strictly to a previously captured `TerminalWriteTarget`, rejecting
+    /// if the session closed, changed, or rotated shell generation since confirmation opened.
+    func deliverTextToBoundWorkbenchTerminal(
+        _ rawText: String,
+        target writeTarget: TerminalWriteTarget
+    ) async -> TerminalDeliveryResult {
         let safe = DiffAgentNoteFormatter.sanitizeForTerminal(rawText, allowNewlines: true)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !safe.isEmpty else { return false }
+        guard !safe.isEmpty else { return .rejected(.empty) }
 
-        let wb = workbenchState
-        if wb.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
-            let localItem = wb.selectedSessionID.flatMap { id in wb.localSessions.first(where: { $0.id == id }) }
-                ?? wb.localSessions.first
-            guard let localItem,
-                  let pty = localPTYSession(for: localItem.id),
-                  pty.isRunning, pty.isConnected, !pty.isDemo,
-                  pty.terminal.acceptsShellInput else {
-                return false
+        if let pty = localPTYSession(for: writeTarget.sessionID),
+           pty.isRunning, pty.isConnected, !pty.isDemo,
+           let driver = pty.core {
+            return await WorkbenchReviewPaste.deliver(safe, to: driver, target: writeTarget)
+        }
+        for remote in terminalSessions where !remote.isDemo {
+            if let pane = remote.splitContainer.session(for: writeTarget.sessionID),
+               let driver = pane.core {
+                return await WorkbenchReviewPaste.deliver(safe, to: driver, target: writeTarget)
             }
-            return await WorkbenchReviewPaste.deliver(safe, to: pty.terminal)
         }
-
-        guard let remoteID = activeWorkbenchRemoteSessionID,
-              let remote = session(byTabID: remoteID) else {
-            return false
-        }
-        let target = remote.splitContainer.displaySession
-        guard target.status == .connected, !target.isDemo, target.terminal.acceptsShellInput else {
-            return false
-        }
-        return await WorkbenchReviewPaste.deliver(safe, to: target.terminal)
+        return .rejected(.wrongSession)
     }
 }

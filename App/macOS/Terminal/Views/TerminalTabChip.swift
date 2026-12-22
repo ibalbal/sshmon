@@ -200,19 +200,41 @@ struct TerminalTabChip: View {
                 Label("清屏并清空回滚", systemImage: "eraser")
             }
             .disabled(!pane.canvasState.hasStarted)
+            if pane.isObserverReadOnly {
+                Button {
+                    Task { _ = await pane.requestControl() }
+                } label: {
+                    Label("申请控制权", systemImage: "hand.raised")
+                }
+                .disabled(pane.isRequestingControl)
+            }
             if pane.reconnectAction == .start {
                 Button(action: reconnectTab) {
                     Label("重新连接", systemImage: "arrow.clockwise")
                 }
             }
             Divider()
+            if !pane.isDemo && !pane.isHistoryOnly && (pane.status == .connected || pane.status == .connecting || pane.status == .daemonRestarting) {
+                Button {
+                    tab.onDetachRequested?()
+                } label: {
+                    Label("分离会话（保留后台运行）", systemImage: "rectangle.portrait.and.arrow.right")
+                }
+            }
+            if !pane.isDemo {
+                Button(role: .destructive) {
+                    tab.onForgetRequested?()
+                } label: {
+                    Label("忘记会话…", systemImage: "trash")
+                }
+            }
             if totalTabCount > 1 {
                 Button(role: .destructive, action: closeOtherTabs) {
                     Label("关闭其他标签页", systemImage: "xmark.square")
                 }
             }
             Button(role: .destructive, action: close) {
-                Label("关闭标签页", systemImage: "xmark.circle")
+                Label("结束并关闭标签页", systemImage: "xmark.circle")
             }
         }
     }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SSHMonTestSupport
 import SwiftUI
 import SwiftTerm
 import XCTest
@@ -16,17 +17,27 @@ extension TerminalArchitectureUpgradeTests {
         TerminalApprovalRegistry.shared.removeAllForTesting()
         defer { TerminalApprovalRegistry.shared.removeAllForTesting() }
 
-        let model = AppModel(isDemo: true)
+        let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 5, observedAt: .now)
+        let service = FakeConnectionService(defaultRoute: route)
+        let serverA = ServerDefinition(name: "app-a", host: "10.0.10.1", username: "deploy")
+        let serverB = ServerDefinition(name: "app-b", host: "10.0.10.2", username: "deploy")
+        let model = AppModel(
+            isDemo: false,
+            autoLaunchMeshDaemon: false,
+            initialServers: [serverA, serverB],
+            connectionService: service
+        )
         var deliveredPayloads: [TerminalNotificationPayload] = []
+        let (notifStream, notifReceipt) = AsyncStream<TerminalNotificationPayload>.makeStream()
+        defer { notifReceipt.finish() }
         model.services.options.terminalNotificationSinkForTesting = { payload in
             deliveredPayloads.append(payload)
+            notifReceipt.yield(payload)
         }
         defer {
             model.services.options.terminalNotificationSinkForTesting = nil
         }
 
-        let serverA = try XCTUnwrap(model.servers.first)
-        let serverB = model.servers.dropFirst().first ?? serverA
         let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: serverA.id))
 
         // Open a second tab on serverA and split it horizontally onto serverB!
@@ -38,36 +49,44 @@ extension TerminalArchitectureUpgradeTests {
         let companionPane = try XCTUnwrap(
             tab2.splitContainer.split(axis: .horizontal, from: tab2.id, server: serverB)
         )
+        companionPane.shellIntegrationAutoInject = false
         companionPane.terminal.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
         companionPane.refreshDimensions()
-        companionPane.showPreview()
-        companionPane.isAppActiveOverrideForTesting = false
+
+        let companionPTY = try await nextAirTTYTestEvent(service.openedPTYHandles, "companion PTY open")
+        await service.emitRouteUpdate(route, forSession: companionPTY.sessionID)
+        await service.emitStateUpdate(.connected, forSession: companionPTY.sessionID)
+        try await waitForAirTTYTerminalState("companion connected") { companionPane.status == .connected }
+        let companionCore = try XCTUnwrap(companionPane.core)
 
         // Switch user back to tab1 so tab2 + companionPane are in the background!
         workspace.selectTab(tab1.id)
         XCTAssertEqual(workspace.terminalSession?.id, tab1.id)
 
         // Start AI CLI turn on background `companionPane`, then emit approval prompt!
-        companionPane.recordSubmittedCommandLine("deploy@host:~$ claude")
-        companionPane.recordSubmittedCommandLine("❯ 部署生产灰度发布")
-        XCTAssertEqual(companionPane.tabActivityState, .runningCommand)
+        companionPTY.emitOutput("\u{1b}[2J\u{1b}[Hdeploy@host:~$ claude")
+        _ = try await waitForAirTTYTerminalOutput(companionPane, containing: "claude")
+        companionCore.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+        try await waitForAirTTYTerminalState("claude idle") { companionPane.tabActivityState == .interactiveIdle }
 
-        companionPane.terminal.receiveInProcessOutput(
-            Array(
-                (
-                    "\u{1b}[?2026h\u{1b}[2J\u{1b}[H"
-                    + "Would you like to run the following command?\r\n"
-                    + "$ kubectl rollout restart deploy/web\r\n"
-                    + "› 1. Yes, proceed (y)\r\n"
-                    + "  2. No (esc)\r\n"
-                    + "Press enter to confirm or esc to cancel\u{1b}[?2026l"
-                ).utf8
-            )
+        companionPTY.emitOutput("\u{1b}[2J\u{1b}[H❯ 部署生产灰度发布")
+        _ = try await waitForAirTTYTerminalOutput(companionPane, containing: "部署生产灰度发布")
+        companionCore.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+        try await waitForAirTTYTerminalState("claude running") { companionPane.tabActivityState == .runningCommand }
+
+        companionPTY.emitOutput(
+            "\u{1b}[?2026h\u{1b}[2J\u{1b}[H"
+            + "Would you like to run the following command?\r\n"
+            + "$ kubectl rollout restart deploy/web\r\n"
+            + "› 1. Yes, proceed (y)\r\n"
+            + "  2. No (esc)\r\n"
+            + "Press enter to confirm or esc to cancel\u{1b}[?2026l"
         )
-        try await Task.sleep(for: .milliseconds(360))
+        try await waitForAirTTYTerminalState("companion waitingApproval", timeout: .seconds(2)) {
+            companionPane.tabActivityState == .waitingApproval
+        }
 
         // Verify first-class `.waitingApproval` state + `TerminalSplitContainer` & `TerminalApprovalRegistry` propagation
-        XCTAssertEqual(companionPane.tabActivityState, .waitingApproval)
         XCTAssertTrue(tab2.splitContainer.anyWaitingApproval)
         XCTAssertEqual(tab2.splitContainer.firstWaitingApprovalPane?.id, companionPane.id)
         let regEntry = try XCTUnwrap(TerminalApprovalRegistry.shared.firstEntry(for: serverB.id))
@@ -91,9 +110,10 @@ extension TerminalArchitectureUpgradeTests {
 
         // Test OSC 777 notification (`\e]777;notify;Title;Body\a`)
         companionPane.isPresented = false
-        companionPane.terminal.feed(text: "\u{1b}]777;notify;CI Pipeline;All 128 integration checks passed\u{07}")
-        try await Task.sleep(for: .milliseconds(60))
-        let osc777Notif = try XCTUnwrap(deliveredPayloads.first(where: { $0.kind == .osc777 }))
+        companionPTY.emitOutput("\u{1b}]777;notify;CI Pipeline;All 128 integration checks passed\u{07}")
+        let osc777Notif = try await nextAirTTYTestEvent(notifStream, "OSC 777 delivered", timeout: .seconds(3), matching: { payload in
+            payload.kind == .osc777 ? payload : nil
+        })
         XCTAssertEqual(osc777Notif.title, "CI Pipeline")
         XCTAssertEqual(osc777Notif.body, "All 128 integration checks passed")
 
@@ -200,7 +220,7 @@ extension TerminalArchitectureUpgradeTests {
         }
         primarySession.showPreview()
         secondTab.showPreview()
-        secondTab.setOSCPromptDirectory("/var/lib/postgresql/data")
+        secondTab.publishVerifiedDirectory("/var/lib/postgresql/data")
         secondTab.activeCommand = "优化慢查询索引"
 
         var selectedTabID: UUID?
@@ -259,12 +279,15 @@ extension TerminalArchitectureUpgradeTests {
 
         primarySession.splitContainer.toggleBroadcastInput()
         XCTAssertTrue(primarySession.splitContainer.isBroadcastInputEnabled)
-        primarySession.sendShellCommand("uptime", execute: true)
-        XCTAssertEqual(primarySession.activeCommand, "uptime")
-        XCTAssertEqual(crossCompanion.activeCommand, "uptime")
+        try await waitForAirTTYTerminalState("broadcast demo panes ready") {
+            primarySession.writeTarget != nil && crossCompanion.writeTarget != nil
+        }
+        primarySession.sendShellCommand("echo broadcast-check", execute: true)
+        _ = try await waitForAirTTYTerminalOutput(primarySession, containing: "echo broadcast-check")
+        _ = try await waitForAirTTYTerminalOutput(crossCompanion, containing: "echo broadcast-check")
 
         // Closing companion pane back down to 1 pane automatically disables Broadcast Input for safety!
-        XCTAssertTrue(primarySession.splitContainer.closePane(crossCompanion.id))
+        primarySession.requestCloseSplitPane(crossCompanion.id)
         XCTAssertEqual(primarySession.splitContainer.paneCount, 1)
         XCTAssertFalse(primarySession.splitContainer.isBroadcastInputEnabled)
 

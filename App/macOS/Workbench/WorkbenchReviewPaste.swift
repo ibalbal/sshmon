@@ -1,19 +1,35 @@
 import Foundation
 import SSHMonCore
 
-/// Review prose must remain one paste. A terminal without bracketed paste would execute
-/// embedded newlines, so leave delivery pending until the receiving application enables it.
+/// Targeted review prose delivery routed through `MacTerminalPastePipeline` (`driver.deliver(_:to:)`,
+/// P2-00 §13.6.2). Review prose never broadcasts to sibling split panes, strips ANSI/breakout escapes,
+/// stays bound to the caller-captured `TerminalWriteTarget`, and requires bracketed paste for multiline text.
 @MainActor
 enum WorkbenchReviewPaste {
-    @discardableResult
-    static func deliver(_ raw: String, to terminal: SSHShellView) async -> Bool {
-        let safe = DiffAgentNoteFormatter.sanitizeForTerminal(raw, allowNewlines: true)
+    nonisolated static func sanitize(_ raw: String) -> String {
+        let formatted = DiffAgentNoteFormatter.sanitizeForTerminal(raw, allowNewlines: true)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard terminal.acceptsShellInput, !safe.isEmpty else { return false }
-        guard !safe.contains(where: { $0.isNewline }) || terminal.getTerminal().bracketedPasteMode else { return false }
-        guard let bytes = terminal.encodedPasteBytes(for: safe) else { return false }
-        guard await terminal.deliverCurrentAttachmentBytes(bytes[...]) else { return false }
-        terminal.requestFocusWhenAttached()
-        return true
+        return MacTerminalPastePipeline.sanitize(formatted)
+    }
+
+    @discardableResult
+    static func deliver(
+        _ raw: String,
+        to driver: any MacTerminalSessionDriver,
+        target: TerminalWriteTarget
+    ) async -> TerminalDeliveryResult {
+        let prepared = sanitize(raw)
+        let outcome = await MacTerminalPastePipeline.submit(
+            prepared,
+            to: driver,
+            target: target,
+            confirmation: .confirmed(requireBracketedForMultiline: true)
+        )
+        switch outcome {
+        case .delivered(let result):
+            return result
+        case .confirmationRequired:
+            return .rejected(.bracketedPasteRequired)
+        }
     }
 }

@@ -1,6 +1,8 @@
 import AppKit
+import CoreGraphics
 import Foundation
 import SSHMonCore
+import SwiftTerm
 
 extension AppModel {
     // MARK: - Selected Host Facade & Panel / Appearance Controls
@@ -317,17 +319,96 @@ extension AppModel {
         }
     }
 
-    func writeSelectedSnapshot(to url: URL) throws {
-        // Per-host floating monitor windows were retired in N3; render active workbench window if visible.
+    /// Shuts down UI clients and local streams. By default (`stopBackgroundDaemon == false`,
+    /// standard `⌘Q`), `airtty-netd` remains running in the background so managed PTYs stay
+    /// alive across GUI restarts. Pass `true` (or trigger `⌥⌘Q`) to stop `airtty-netd`.
+    func shutdown(stopBackgroundDaemon: Bool = false) async {
+        let shouldStopDaemon = stopBackgroundDaemon || stopBackgroundDaemonOnNextShutdown
+        stopBackgroundDaemonOnNextShutdown = false
+        persistWorkspaceLayoutManifest()
+        coldRestoreTask?.cancel()
+        coldRestoreTask = nil
+        isShuttingDown = true
+        idleSleepController.releaseForTermination()
+        GlobalHotKeyCenter.shared.unregister()
+        strip?.shutdown()
+        let openWorkbenches = workbenchWindows
+        for wb in openWorkbenches { wb.detachAndClose() }
+        await shutdownWorkbenchResourcesAsync()
+        let openWorkspaces = workspaceWindows
+        workspaceWindows.removeAll()
+        workspaceRevision &+= 1
+        for workspace in openWorkspaces { workspace.detachAndCloseWindow() }
+        await withTaskGroup(of: Void.self) { group in
+            for terminal in terminalSessions {
+                group.addTask {
+                    await terminal.saveCheckpoint()
+                    await terminal.detach()
+                }
+            }
+        }
+        terminalSessions.removeAll()
+        for sftp in sftpSessions.values { sftp.stop() }
+        sftpSessions.removeAll()
+        activeTerminalByHost.removeAll()
+        nextTerminalInstanceByHost.removeAll()
+        pendingPasswords.discardAll()
+        pendingPasswordsRevision &+= 1
+        for state in states.values { state.isShuttingDown = true }
+        for connection in connections.values { await connection.shutdown(evict: shouldStopDaemon) }
+        await meshController.shutdown(stopBackgroundDaemon: shouldStopDaemon)
+        await services.shutdown()
+        SSHTerminalAppearance.discardEphemeralDemoStore(suiteName: ephemeralAppearanceSuiteName)
+    }
+
+    func writeSelectedSnapshotAsync(to url: URL) async throws {
         guard let contentView = workbenchWindowController?.window.contentView ?? primaryWorkspaceWindow?.window.contentView else {
             return
         }
         contentView.layoutSubtreeIfNeeded()
-        guard let rep = contentView.bitmapImageRepForCachingDisplay(in: contentView.bounds) else { return }
-        contentView.cacheDisplay(in: contentView.bounds, to: rep)
-        if let png = rep.representation(using: .png, properties: [:]) {
-            try png.write(to: url, options: .atomic)
+        if let surfaceView = Self.firstVisibleTerminalSurfaceView(in: contentView) {
+            let captured: TerminalOffscreenCaptureResult? = try await withCheckedThrowingContinuation { continuation in
+                surfaceView.captureOffscreen { result in
+                    continuation.resume(with: result)
+                }
+            }
+            if let captured, let png = Self.encodeOffscreenCapturePNG(captured) {
+                try png.write(to: url, options: .atomic)
+            }
+            return
         }
+    }
+
+    private static func firstVisibleTerminalSurfaceView(in root: NSView) -> MacTerminalSurfaceView? {
+        if let surface = root as? MacTerminalSurfaceView, !surface.isHiddenOrHasHiddenAncestor, surface.bounds.width > 1, surface.bounds.height > 1 {
+            return surface
+        }
+        for child in root.subviews {
+            if let match = firstVisibleTerminalSurfaceView(in: child) {
+                return match
+            }
+        }
+        return nil
+    }
+
+    private static func encodeOffscreenCapturePNG(_ capture: TerminalOffscreenCaptureResult) -> Data? {
+        guard capture.width > 0, capture.height > 0, capture.bytesPerRow >= capture.width * 4 else { return nil }
+        guard let provider = CGDataProvider(data: capture.bgraPixels as CFData) else { return nil }
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        guard let cgImage = CGImage(
+            width: capture.width,
+            height: capture.height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: capture.bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: bitmapInfo,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ) else { return nil }
+        return NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:])
     }
 
     func showStrip() {

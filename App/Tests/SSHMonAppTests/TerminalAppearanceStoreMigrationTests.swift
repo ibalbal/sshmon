@@ -26,6 +26,31 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         )
     }
 
+    @MainActor
+    private func makeLocalSession(
+        request: WorkbenchLaunchRequest? = nil,
+        isDemo: Bool,
+        isDark: Bool = true,
+        defaults: UserDefaults = .standard,
+        appearanceStore: TerminalAppearanceStore
+    ) -> LocalPTYSession {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("airtty-appearance-cp-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return LocalPTYSession(
+            request: request ?? makeLocalRequest(),
+            isDemo: isDemo,
+            isDark: isDark,
+            defaults: defaults,
+            appearanceStore: appearanceStore,
+            connectionService: nil,
+            localPTYLauncher: nil,
+            checkpoints: TerminalCheckpointStore(directory: dir)
+        )
+    }
+
     // MARK: - B1: Single TerminalAppearanceStore assembly & injection across all entry points
 
     @MainActor
@@ -88,7 +113,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         let remote1 = SSHTerminalSession(server: serverA, isDemo: true, appearanceStore: store)
         let remote2 = SSHTerminalSession(server: serverB, isDemo: true, appearanceStore: store)
         let companion = try XCTUnwrap(remote1.splitRight())
-        let local = LocalPTYSession(
+        let local = makeLocalSession(
             request: makeLocalRequest(),
             isDemo: true,
             isDark: true,
@@ -98,7 +123,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         defer {
             remote1.stop()
             remote2.stop()
-            local.stop()
+            Task { @MainActor in await local.detach() }
         }
 
         XCTAssertTrue(remote1.appearanceStore === store)
@@ -118,10 +143,10 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertEqual(remote2.fontFamily, "Menlo")
         XCTAssertEqual(companion.fontFamily, "Menlo")
         XCTAssertEqual(local.fontFamily, "Menlo")
-        XCTAssertEqual(remote1.terminal.font.familyName, "Menlo")
-        XCTAssertEqual(remote2.terminal.font.familyName, "Menlo")
-        XCTAssertEqual(companion.terminal.font.familyName, "Menlo")
-        XCTAssertEqual(local.terminal.font.familyName, "Menlo")
+        XCTAssertEqual(remote1.terminal.appearanceInput.fontFamily, "Menlo")
+        XCTAssertEqual(remote2.terminal.appearanceInput.fontFamily, "Menlo")
+        XCTAssertEqual(companion.terminal.appearanceInput.fontFamily, "Menlo")
+        XCTAssertEqual(local.terminal.appearanceInput.fontFamily, "Menlo")
 
         // 2. fontSize (global Store value)
         store.fontSize = 16
@@ -129,17 +154,17 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertEqual(remote2.fontSize, 16)
         XCTAssertEqual(companion.fontSize, 16)
         XCTAssertEqual(local.fontSize, 16)
-        XCTAssertEqual(remote1.terminal.font.pointSize, 16, accuracy: 0.01)
-        XCTAssertEqual(remote2.terminal.font.pointSize, 16, accuracy: 0.01)
-        XCTAssertEqual(companion.terminal.font.pointSize, 16, accuracy: 0.01)
-        XCTAssertEqual(local.terminal.font.pointSize, 16, accuracy: 0.01)
+        XCTAssertEqual(remote1.terminal.appearanceInput.effectiveFontSize, 16, accuracy: 0.01)
+        XCTAssertEqual(remote2.terminal.appearanceInput.effectiveFontSize, 16, accuracy: 0.01)
+        XCTAssertEqual(companion.terminal.appearanceInput.effectiveFontSize, 16, accuracy: 0.01)
+        XCTAssertEqual(local.terminal.appearanceInput.effectiveFontSize, 16, accuracy: 0.01)
 
         // 3. lineHeightMultiplier
         store.lineHeightMultiplier = 1.32
-        XCTAssertEqual(remote1.terminal.lineHeightMultiplier, 1.32, accuracy: 0.001)
-        XCTAssertEqual(remote2.terminal.lineHeightMultiplier, 1.32, accuracy: 0.001)
-        XCTAssertEqual(companion.terminal.lineHeightMultiplier, 1.32, accuracy: 0.001)
-        XCTAssertEqual(local.terminal.lineHeightMultiplier, 1.32, accuracy: 0.001)
+        XCTAssertEqual(remote1.terminal.appearanceInput.lineHeightMultiplier, 1.32, accuracy: 0.001)
+        XCTAssertEqual(remote2.terminal.appearanceInput.lineHeightMultiplier, 1.32, accuracy: 0.001)
+        XCTAssertEqual(companion.terminal.appearanceInput.lineHeightMultiplier, 1.32, accuracy: 0.001)
+        XCTAssertEqual(local.terminal.appearanceInput.lineHeightMultiplier, 1.32, accuracy: 0.001)
 
         // 4. Separate themeIDDark & themeIDLight, plus single-theme menu mapping
         store.themeIDDark = TerminalColorTheme.dracula.rawValue
@@ -149,8 +174,8 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertEqual(remote2.colorTheme, .dracula)
         XCTAssertEqual(companion.colorTheme, .dracula)
         XCTAssertEqual(local.colorTheme, .dracula)
-        XCTAssertEqual(remote1.terminal.appliedColorKey?.theme, .dracula)
-        XCTAssertEqual(local.terminal.appliedColorKey?.theme, .dracula)
+        XCTAssertEqual(remote1.terminal.appearanceInput.themeIDDark, TerminalColorTheme.dracula.rawValue)
+        XCTAssertEqual(local.terminal.appearanceInput.themeIDDark, TerminalColorTheme.dracula.rawValue)
 
         // Flip to light appearance -> resolves themeIDLight
         remote1.refreshAppearance(isDark: false)
@@ -160,7 +185,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertEqual(remote2.colorTheme, .catppuccinLatte)
         XCTAssertEqual(companion.colorTheme, .catppuccinLatte)
         XCTAssertEqual(local.colorTheme, .catppuccinLatte)
-        XCTAssertEqual(local.terminal.appliedColorKey?.theme, .catppuccinLatte)
+        XCTAssertEqual(local.terminal.appearanceInput.themeIDLight, TerminalColorTheme.catppuccinLatte.rawValue)
 
         // Single-theme selection from local updates BOTH themeIDLight and themeIDDark and syncs all sessions
         local.selectTheme(.tokyoNight)
@@ -184,10 +209,10 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
 
         // 6. cursorStyle
         store.cursorStyle = .steadyUnderline
-        XCTAssertEqual(remote1.terminal.getTerminal().options.cursorStyle, .steadyUnderline)
-        XCTAssertEqual(remote2.terminal.getTerminal().options.cursorStyle, .steadyUnderline)
-        XCTAssertEqual(companion.terminal.getTerminal().options.cursorStyle, .steadyUnderline)
-        XCTAssertEqual(local.terminal.getTerminal().options.cursorStyle, .steadyUnderline)
+        XCTAssertEqual(remote1.terminal.appearanceInput.cursorStyle, .steadyUnderline)
+        XCTAssertEqual(remote2.terminal.appearanceInput.cursorStyle, .steadyUnderline)
+        XCTAssertEqual(companion.terminal.appearanceInput.cursorStyle, .steadyUnderline)
+        XCTAssertEqual(local.terminal.appearanceInput.cursorStyle, .steadyUnderline)
 
         // 7. visualBell (mutated via remote1)
         remote1.setVisualBellEnabled(false)
@@ -221,14 +246,14 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertEqual(remote1.scrollbackLimit, 25_000)
         XCTAssertEqual(remote2.scrollbackLimit, 25_000)
         XCTAssertEqual(companion.scrollbackLimit, 25_000)
-        XCTAssertEqual(remote1.terminal.getTerminal().options.scrollback, 25_000)
-        XCTAssertEqual(remote2.terminal.getTerminal().options.scrollback, 25_000)
-        XCTAssertEqual(companion.terminal.getTerminal().options.scrollback, 25_000)
-        XCTAssertEqual(local.terminal.getTerminal().options.scrollback, 25_000)
+        XCTAssertEqual(remote1.terminal.appearanceInput.scrollbackLines, 25_000)
+        XCTAssertEqual(remote2.terminal.appearanceInput.scrollbackLines, 25_000)
+        XCTAssertEqual(companion.terminal.appearanceInput.scrollbackLines, 25_000)
+        XCTAssertEqual(local.terminal.appearanceInput.scrollbackLines, 25_000)
 
         // 10. Newly opened remote & local sessions inherit every mutated Store field immediately
         let freshRemote = SSHTerminalSession(server: serverA, isDemo: true, appearanceStore: store)
-        let freshLocal = LocalPTYSession(
+        let freshLocal = makeLocalSession(
             request: makeLocalRequest(directory: "~/fresh"),
             isDemo: true,
             isDark: true,
@@ -237,29 +262,29 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         )
         defer {
             freshRemote.stop()
-            freshLocal.stop()
+            Task { @MainActor in await freshLocal.detach() }
         }
 
         XCTAssertEqual(freshRemote.fontFamily, "Menlo")
         XCTAssertEqual(freshRemote.fontSize, 16)
-        XCTAssertEqual(freshRemote.terminal.lineHeightMultiplier, 1.32, accuracy: 0.001)
+        XCTAssertEqual(freshRemote.terminal.appearanceInput.lineHeightMultiplier, 1.32, accuracy: 0.001)
         XCTAssertEqual(freshRemote.colorTheme, .tokyoNight)
         XCTAssertFalse(freshRemote.fontLigaturesEnabled)
-        XCTAssertEqual(freshRemote.terminal.getTerminal().options.cursorStyle, .steadyUnderline)
+        XCTAssertEqual(freshRemote.terminal.appearanceInput.cursorStyle, .steadyUnderline)
         XCTAssertFalse(freshRemote.visualBellEnabled)
         XCTAssertEqual(freshRemote.osc52Policy, .block)
         XCTAssertEqual(freshRemote.scrollbackLimit, 25_000)
-        XCTAssertEqual(freshRemote.terminal.getTerminal().options.scrollback, 25_000)
+        XCTAssertEqual(freshRemote.terminal.appearanceInput.scrollbackLines, 25_000)
 
         XCTAssertEqual(freshLocal.fontFamily, "Menlo")
         XCTAssertEqual(freshLocal.fontSize, 16)
-        XCTAssertEqual(freshLocal.terminal.lineHeightMultiplier, 1.32, accuracy: 0.001)
+        XCTAssertEqual(freshLocal.terminal.appearanceInput.lineHeightMultiplier, 1.32, accuracy: 0.001)
         XCTAssertEqual(freshLocal.colorTheme, .tokyoNight)
         XCTAssertFalse(freshLocal.fontLigaturesEnabled)
-        XCTAssertEqual(freshLocal.terminal.getTerminal().options.cursorStyle, .steadyUnderline)
+        XCTAssertEqual(freshLocal.terminal.appearanceInput.cursorStyle, .steadyUnderline)
         XCTAssertFalse(freshLocal.terminal.visualBellEnabled)
         XCTAssertEqual(freshLocal.terminal.osc52Policy, .block)
-        XCTAssertEqual(freshLocal.terminal.getTerminal().options.scrollback, 25_000)
+        XCTAssertEqual(freshLocal.terminal.appearanceInput.scrollbackLines, 25_000)
     }
 
     // MARK: - B3: Per-session temporary zoom delta, relative tracking on Store change & resetFont()
@@ -278,7 +303,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         let remote1 = SSHTerminalSession(server: server, isDemo: true, appearanceStore: store)
         let remote2 = SSHTerminalSession(server: server, isDemo: true, appearanceStore: store)
         let companion = try XCTUnwrap(remote1.splitRight())
-        let local = LocalPTYSession(
+        let local = makeLocalSession(
             request: makeLocalRequest(),
             isDemo: true,
             isDark: true,
@@ -288,14 +313,14 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         defer {
             remote1.stop()
             remote2.stop()
-            local.stop()
+            Task { @MainActor in await local.detach() }
         }
 
         // Temporary zoom on remote1 affects ONLY remote1, never Store or companion/peers
         remote1.changeFont(by: 2)
         XCTAssertEqual(remote1.fontSize, 15)
         XCTAssertEqual(remote1.temporaryFontSizeDelta, 2)
-        XCTAssertEqual(remote1.terminal.font.pointSize, 15, accuracy: 0.01)
+        XCTAssertEqual(remote1.terminal.appearanceInput.effectiveFontSize, 15, accuracy: 0.01)
         XCTAssertEqual(store.fontSize, 13, "Per-session zoom must NEVER mutate TerminalAppearanceStore.fontSize")
         XCTAssertEqual(store.version, initialVersion)
         XCTAssertEqual(companion.fontSize, 13, "Per-session zoom must NOT propagate to split companion")
@@ -313,7 +338,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         local.changeFont(by: 3)
         XCTAssertEqual(local.fontSize, 16)
         XCTAssertEqual(local.temporaryFontSizeDelta, 3)
-        XCTAssertEqual(local.terminal.font.pointSize, 16, accuracy: 0.01)
+        XCTAssertEqual(local.terminal.appearanceInput.effectiveFontSize, 16, accuracy: 0.01)
         XCTAssertEqual(store.fontSize, 13)
         XCTAssertEqual(remote2.fontSize, 13)
 
@@ -323,9 +348,9 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertEqual(remote1.fontSize, 17, "Zoomed remote (+2) must keep relative delta when Store changes")
         XCTAssertEqual(companion.fontSize, 14, "Zoomed companion (-1) must keep relative delta when Store changes")
         XCTAssertEqual(local.fontSize, 18, "Zoomed local (+3) must keep relative delta when Store changes")
-        XCTAssertEqual(remote1.terminal.font.pointSize, 17, accuracy: 0.01)
-        XCTAssertEqual(companion.terminal.font.pointSize, 14, accuracy: 0.01)
-        XCTAssertEqual(local.terminal.font.pointSize, 18, accuracy: 0.01)
+        XCTAssertEqual(remote1.terminal.appearanceInput.effectiveFontSize, 17, accuracy: 0.01)
+        XCTAssertEqual(companion.terminal.appearanceInput.effectiveFontSize, 14, accuracy: 0.01)
+        XCTAssertEqual(local.terminal.appearanceInput.effectiveFontSize, 18, accuracy: 0.01)
 
         // Clamping when Store fontSize + delta exceeds [10, 22]
         store.fontSize = 21
@@ -343,7 +368,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         remote1.resetFont()
         XCTAssertEqual(remote1.temporaryFontSizeDelta, 0)
         XCTAssertEqual(remote1.fontSize, 16)
-        XCTAssertEqual(remote1.terminal.font.pointSize, 16, accuracy: 0.01)
+        XCTAssertEqual(remote1.terminal.appearanceInput.effectiveFontSize, 16, accuracy: 0.01)
         XCTAssertEqual(companion.fontSize, 15, "Resetting remote1 must not reset companion")
         XCTAssertEqual(local.fontSize, 19, "Resetting remote1 must not reset local")
 
@@ -354,7 +379,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         local.resetFont()
         XCTAssertEqual(local.temporaryFontSizeDelta, 0)
         XCTAssertEqual(local.fontSize, 16)
-        XCTAssertEqual(local.terminal.font.pointSize, 16, accuracy: 0.01)
+        XCTAssertEqual(local.terminal.appearanceInput.effectiveFontSize, 16, accuracy: 0.01)
     }
 
     // MARK: - B4: Platform-owned 5 preferences preserved independently of TerminalAppearanceStore
@@ -381,14 +406,14 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertFalse(SSHTerminalAppearance.preferredConfirmMultilinePaste(defaults: defaults))
 
         // LocalPTYSession still reads platform 5 preferences from its UserDefaults without mutating Store
-        let local = LocalPTYSession(
+        let local = makeLocalSession(
             request: makeLocalRequest(),
             isDemo: false,
             isDark: true,
             defaults: defaults,
             appearanceStore: store
         )
-        defer { local.stop() }
+        defer { Task { @MainActor in await local.detach() } }
         XCTAssertTrue(local.terminal.optionAsMetaKey)
         XCTAssertFalse(local.terminal.copyOnSelectEnabled)
         XCTAssertFalse(local.terminal.confirmMultilinePasteEnabled)
@@ -463,7 +488,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         let demoModel = AppModel(isDemo: true, autoLaunchMeshDaemon: false)
         let server = try XCTUnwrap(demoModel.servers.first)
         let demoRemote = try XCTUnwrap(demoModel.terminalSession(for: server.id))
-        let demoLocal = LocalPTYSession(
+        let demoLocal = makeLocalSession(
             request: makeLocalRequest(),
             isDemo: true,
             isDark: true,
@@ -475,7 +500,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
             isDemo: true,
             appearanceStore: standaloneDemoStore
         )
-        let standaloneDemoLocal = LocalPTYSession(
+        let standaloneDemoLocal = makeLocalSession(
             request: makeLocalRequest(),
             isDemo: true,
             isDark: true,
@@ -483,9 +508,11 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         )
         defer {
             demoRemote.stop()
-            demoLocal.stop()
             standaloneDemoRemote.stop()
-            standaloneDemoLocal.stop()
+            Task { @MainActor in
+                await demoLocal.detach()
+                await standaloneDemoLocal.detach()
+            }
         }
 
         demoModel.terminalAppearanceStore.fontSize = 19
@@ -523,8 +550,12 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
             "Demo mode must never add or remove terminal appearance keys in UserDefaults.standard"
         )
         for (key, beforeVal) in beforeSnapshot {
+            guard let afterVal = afterSnapshot[key] else {
+                XCTFail("Demo mode unexpectedly removed UserDefaults.standard key \(key)")
+                continue
+            }
             XCTAssertEqual(
-                String(describing: afterSnapshot[key]),
+                String(describing: afterVal),
                 String(describing: beforeVal),
                 "Demo mode must never modify UserDefaults.standard key \(key)"
             )
@@ -554,7 +585,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         let store = TerminalAppearanceStore(defaults: defaults)
         let server = ServerDefinition(name: "b8-clamp", host: "203.0.113.80", username: "deploy")
         let remote = SSHTerminalSession(server: server, isDemo: true, appearanceStore: store)
-        let local = LocalPTYSession(
+        let local = makeLocalSession(
             request: makeLocalRequest(),
             isDemo: true,
             isDark: true,
@@ -563,7 +594,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         )
         defer {
             remote.stop()
-            local.stop()
+            Task { @MainActor in await local.detach() }
         }
 
         // fontSize: 10...22
@@ -571,45 +602,45 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertEqual(store.fontSize, 10)
         XCTAssertEqual(remote.fontSize, 10)
         XCTAssertEqual(local.fontSize, 10)
-        XCTAssertEqual(remote.terminal.font.pointSize, 10, accuracy: 0.01)
-        XCTAssertEqual(local.terminal.font.pointSize, 10, accuracy: 0.01)
+        XCTAssertEqual(remote.terminal.appearanceInput.effectiveFontSize, 10, accuracy: 0.01)
+        XCTAssertEqual(local.terminal.appearanceInput.effectiveFontSize, 10, accuracy: 0.01)
 
         store.fontSize = 42
         XCTAssertEqual(store.fontSize, 22)
         XCTAssertEqual(remote.fontSize, 22)
         XCTAssertEqual(local.fontSize, 22)
-        XCTAssertEqual(remote.terminal.font.pointSize, 22, accuracy: 0.01)
-        XCTAssertEqual(local.terminal.font.pointSize, 22, accuracy: 0.01)
+        XCTAssertEqual(remote.terminal.appearanceInput.effectiveFontSize, 22, accuracy: 0.01)
+        XCTAssertEqual(local.terminal.appearanceInput.effectiveFontSize, 22, accuracy: 0.01)
 
         // scrollbackLines: 1,000...100,000 (floor is 1,000, NOT legacy 5,000!)
         store.scrollbackLines = 100
         XCTAssertEqual(store.scrollbackLines, 1_000)
         XCTAssertEqual(remote.scrollbackLimit, 1_000)
-        XCTAssertEqual(remote.terminal.getTerminal().options.scrollback, 1_000)
-        XCTAssertEqual(local.terminal.getTerminal().options.scrollback, 1_000)
+        XCTAssertEqual(remote.terminal.appearanceInput.scrollbackLines, 1_000)
+        XCTAssertEqual(local.terminal.appearanceInput.scrollbackLines, 1_000)
 
         remote.selectScrollbackLimit(500)
         XCTAssertEqual(store.scrollbackLines, 1_000)
         XCTAssertEqual(remote.scrollbackLimit, 1_000)
-        XCTAssertEqual(remote.terminal.getTerminal().options.scrollback, 1_000)
-        XCTAssertEqual(local.terminal.getTerminal().options.scrollback, 1_000)
+        XCTAssertEqual(remote.terminal.appearanceInput.scrollbackLines, 1_000)
+        XCTAssertEqual(local.terminal.appearanceInput.scrollbackLines, 1_000)
 
         remote.selectScrollbackLimit(250_000)
         XCTAssertEqual(store.scrollbackLines, 100_000)
         XCTAssertEqual(remote.scrollbackLimit, 100_000)
-        XCTAssertEqual(remote.terminal.getTerminal().options.scrollback, 100_000)
-        XCTAssertEqual(local.terminal.getTerminal().options.scrollback, 100_000)
+        XCTAssertEqual(remote.terminal.appearanceInput.scrollbackLines, 100_000)
+        XCTAssertEqual(local.terminal.appearanceInput.scrollbackLines, 100_000)
 
         // lineHeightMultiplier: 1.0...1.5
         store.lineHeightMultiplier = 0.5
         XCTAssertEqual(store.lineHeightMultiplier, 1.0)
-        XCTAssertEqual(remote.terminal.lineHeightMultiplier, 1.0, accuracy: 0.001)
-        XCTAssertEqual(local.terminal.lineHeightMultiplier, 1.0, accuracy: 0.001)
+        XCTAssertEqual(remote.terminal.appearanceInput.lineHeightMultiplier, 1.0, accuracy: 0.001)
+        XCTAssertEqual(local.terminal.appearanceInput.lineHeightMultiplier, 1.0, accuracy: 0.001)
 
         store.lineHeightMultiplier = 2.5
         XCTAssertEqual(store.lineHeightMultiplier, 1.5)
-        XCTAssertEqual(remote.terminal.lineHeightMultiplier, 1.5, accuracy: 0.001)
-        XCTAssertEqual(local.terminal.lineHeightMultiplier, 1.5, accuracy: 0.001)
+        XCTAssertEqual(remote.terminal.appearanceInput.lineHeightMultiplier, 1.5, accuracy: 0.001)
+        XCTAssertEqual(local.terminal.appearanceInput.lineHeightMultiplier, 1.5, accuracy: 0.001)
     }
 
     // MARK: - B9: Legacy keys ignored (zero migration) and never written by Store-backed mutations
@@ -633,7 +664,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         let store = TerminalAppearanceStore(defaults: defaults)
         let server = ServerDefinition(name: "b9-legacy", host: "203.0.113.90", username: "deploy")
         let remote = SSHTerminalSession(server: server, isDemo: false, appearanceStore: store)
-        let local = LocalPTYSession(
+        let local = makeLocalSession(
             request: makeLocalRequest(),
             isDemo: false,
             isDark: true,
@@ -642,7 +673,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         )
         defer {
             remote.stop()
-            local.stop()
+            Task { @MainActor in await local.detach() }
         }
 
         // All sessions start with Store defaults, completely ignoring legacy terminal.*.v1 keys
@@ -658,7 +689,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertEqual(local.fontFamily, "auto")
         XCTAssertEqual(local.colorTheme, .adaptive)
         XCTAssertTrue(local.fontLigaturesEnabled)
-        XCTAssertEqual(local.terminal.getTerminal().options.scrollback, 10_000)
+        XCTAssertEqual(local.terminal.appearanceInput.scrollbackLines, 10_000)
         XCTAssertTrue(local.terminal.visualBellEnabled)
         XCTAssertEqual(local.terminal.osc52Policy, .allow)
 
@@ -725,38 +756,25 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
                 isDemo: true,
                 appearanceStore: makeTestAppearanceStore()
             )
-            s.metalDeviceAvailableOverrideForTesting = false
-            s.setMetalRendererEnabled(false)
             s.showPreview()
-            s.hostCurrentDirectoryUpdate(source: s.terminal, directory: "file://prod-api-01/srv/airtty-api")
-            s.terminal.feed(text: "\r\n\u{1b}[36m# P2-05B appearance check: 13pt auto · adaptive · ligatures => !== ->\u{1b}[0m\r\n")
+            s.publishVerifiedDirectory("/srv/airtty-api")
             return s
         }
 
-        func makeLocalSession(isDark: Bool) -> LocalPTYSession {
+        func makeLocalSessionForCapture(isDark: Bool) -> LocalPTYSession {
             let request = WorkbenchLaunchRequest(
                 nodeID: WorkbenchNodeItem.localMacNodeID,
                 directory: "~/workspace/airtty",
                 preset: .loginShell,
                 customCommand: ""
             )
-            let local = LocalPTYSession(
+            let local = makeLocalSession(
                 request: request,
                 isDemo: true,
                 isDark: isDark,
                 appearanceStore: makeTestAppearanceStore()
             )
-            local.terminal.metalRendererEnabled = false
-            _ = local.start()
-            local.terminal.feed(text: """
-            \r\n\u{1b}[32mairtty@this-mac\u{1b}[0m:\u{1b}[34m~/workspace/airtty\u{1b}[0m$ swift --version\r
-            Apple Swift version 6.2 (airtty-p2-05b appearance baseline)\r
-            \u{1b}[32mairtty@this-mac\u{1b}[0m:\u{1b}[34m~/workspace/airtty\u{1b}[0m$ rg "=>|!==|->" Sources/ | head -n 2\r
-            TerminalAppearanceStore.swift:  version += 1  // fontSize: 13pt · lineHeight: 1.12\r
-            TerminalColorTheme.swift:       adaptive -> dark/light palette\r
-            \u{1b}[33mstatus:\u{1b}[0m ready (中文排版与等宽对齐检查 0123456789)\r
-            \u{1b}[32mairtty@this-mac\u{1b}[0m:\u{1b}[34m~/workspace/airtty\u{1b}[0m$ 
-            """)
+            local.start()
             return local
         }
 
@@ -778,8 +796,8 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         // 3 & 4. local-dark.png & local-light.png
         for (isDark, fileName) in [(true, "local-dark.png"), (false, "local-light.png")] {
             AppAppearanceStore.shared.set(isDark ? .dark : .light)
-            let local = makeLocalSession(isDark: isDark)
-            defer { local.stop() }
+            let local = makeLocalSessionForCapture(isDark: isDark)
+            defer { Task { @MainActor in await local.detach() } }
             try await captureLocalPane(
                 session: local,
                 isDark: isDark,
@@ -793,16 +811,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
             AppAppearanceStore.shared.set(isDark ? .dark : .light)
             let s = makeRemoteSession()
             defer { s.stop() }
-            let right = try XCTUnwrap(s.splitRight())
-            right.metalDeviceAvailableOverrideForTesting = false
-            right.setMetalRendererEnabled(false)
-            right.terminal.feed(text: """
-            \r\n\u{1b}[36m# Right split companion pane (horizontal)\u{1b}[0m\r
-            \u{1b}[32mdeploy@prod-api-01\u{1b}[0m:\u{1b}[34m/srv/airtty-api\u{1b}[0m$ ls -la\r
-            drwxr-xr-x  deploy  staff  4096  src/\r
-            -rw-r--r--  deploy  staff  1024  config.yaml  // => !== ->\r
-            \u{1b}[32mdeploy@prod-api-01\u{1b}[0m:\u{1b}[34m/srv/airtty-api\u{1b}[0m$ 
-            """)
+            _ = try XCTUnwrap(s.splitRight())
             try await captureRemotePane(
                 session: s,
                 hostState: hostState,
@@ -934,12 +943,12 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         hosting.frame = container.bounds
         container.layoutSubtreeIfNeeded()
         session.refreshAppearance(isDark: isDark)
-        session.terminal.syncPtyWindowSizeIfNeeded(force: true)
+        session.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
         try await Task.sleep(for: .milliseconds(220))
         window.setFrame(targetFrame, display: true)
         container.layoutSubtreeIfNeeded()
         session.refreshAppearance(isDark: isDark)
-        session.terminal.syncPtyWindowSizeIfNeeded(force: true)
+        session.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
         try await Task.sleep(for: .milliseconds(100))
 
         let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))

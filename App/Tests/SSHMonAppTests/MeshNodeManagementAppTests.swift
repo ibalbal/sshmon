@@ -280,7 +280,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
         XCTAssertEqual(request.target.peerService, .peer)
         XCTAssertEqual(session.connectionRoute?.kind, .local)
         XCTAssertEqual(session.status, .connected)
-        XCTAssertFalse(session.terminal.process.running)
+        XCTAssertNotNil(session.core)
     }
 
     @MainActor
@@ -303,7 +303,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
         XCTAssertNil(request.target.peerNodeID)
         XCTAssertNil(request.target.peerService)
         XCTAssertEqual(session.connectionRoute?.kind, .local)
-        XCTAssertFalse(session.terminal.process.running)
+        XCTAssertNotNil(session.core)
     }
 
     // MARK: - Bilingual Catalog Coverage (macOS + iOS)

@@ -36,7 +36,8 @@ final class SourceControlStore {
     private(set) var isChecksPanelVisible = false
     private(set) var isSendingChecksPrompt = false
 
-    @ObservationIgnored var sendToTerminal: (@MainActor (String) async -> Bool)?
+    @ObservationIgnored var captureActiveWriteTarget: (@MainActor () -> TerminalWriteTarget?)?
+    @ObservationIgnored var sendToBoundTarget: (@MainActor (String, TerminalWriteTarget) async -> TerminalDeliveryResult)?
     @ObservationIgnored private let git: any GitSourceControlRunning
     @ObservationIgnored private let github: any GitHubCLIRunning
     @ObservationIgnored private let sleeper: @Sendable (TimeInterval) async throws -> Void
@@ -63,6 +64,9 @@ final class SourceControlStore {
     var trimmedCommitMessage: String { commitMessage.trimmingCharacters(in: .whitespacesAndNewlines) }
     var canCommit: Bool { !trimmedCommitMessage.isEmpty && !(status?.staged.isEmpty ?? true) && !isCommitting }
     var failingChecks: [PRCheckItem] { checks.filter { $0.bucket == .fail } }
+    var hasTerminalDeliveryWiring: Bool {
+        captureActiveWriteTarget != nil && sendToBoundTarget != nil
+    }
     var isPollingChecks: Bool { pollBox.isActive }
     var currentPollInterval: TimeInterval? { checksBackoff.currentInterval }
 
@@ -345,25 +349,35 @@ final class SourceControlStore {
         }
     }
 
-    /// 1-click `[发回终端修复]`: formats failing checks (ANSI / bracketed-paste safe) into the terminal.
+    /// 1-click `[发回终端修复]`: formats failing checks (ANSI / bracketed-paste safe) and delivers
+    /// strictly to the caller-captured `boundTarget`.
     @discardableResult
-    func sendFailingChecksToTerminal() async -> Bool {
+    func sendFailingChecksToTerminal(boundTarget: TerminalWriteTarget) async -> Bool {
         guard !isSendingChecksPrompt else { return false }
         let prompt = GitHubCLIRunner.formatFailedChecksPrompt(checks, prNumber: prSummary?.number)
         guard !prompt.isEmpty else { return false }
-        guard let sendToTerminal else {
-            lastError = "没有可用的活动终端。"
+        guard let sendToBoundTarget else {
+            lastError = "没有可投递的终端。"
             return false
         }
         isSendingChecksPrompt = true
         defer { isSendingChecksPrompt = false }
-        let delivered = await sendToTerminal(prompt)
-        if delivered {
+        lastError = nil
+        let outcome = await sendToBoundTarget(prompt, boundTarget)
+        switch outcome {
+        case .written:
             statusNotice = "已将 \(failingChecks.count) 项失败检查发回终端。"
-        } else {
+            return true
+        case .rejected(.bracketedPasteRequired):
+            lastError = "目标终端未开启括号粘贴模式，已阻止多行发送。"
+            return false
+        case .rejected(.wrongSession), .rejected(.staleGeneration), .rejected(.notAttached), .rejected(.closed):
+            lastError = "会话已变化，未执行。"
+            return false
+        default:
             lastError = "终端未就绪，未能发送失败检查。"
+            return false
         }
-        return delivered
     }
 }
 

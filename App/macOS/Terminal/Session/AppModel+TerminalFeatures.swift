@@ -32,8 +32,15 @@ extension AppModel {
         session.onCleanupEphemeralPortForwards = { [weak self] in
             _ = self?.cleanupEphemeralLocalPortForwards(for: hostID, ownerSessionID: ownerSessionID)
         }
-        session.crossServerSessionFactory = { [weak self] targetServer, _ in
-            self?.makeDetachedSplitCompanionSession(for: targetServer.id)
+        session.crossServerSessionFactory = { [weak self] targetServer, _, explicitID in
+            self?.makeDetachedSplitCompanionSession(for: targetServer.id, explicitID: explicitID)
+        }
+        session.onRetryForgetRequested = { [weak self, weak session] in
+            guard let self, let session else { return }
+            Task { @MainActor [weak self, weak session] in
+                guard let self, let session else { return }
+                await self.retryForgetFailedPane(session)
+            }
         }
         session.onTerminalNotification = { [weak self] payload in
             guard let self else { return }
@@ -58,21 +65,33 @@ extension AppModel {
         }
     }
 
-    func makeDetachedSplitCompanionSession(for hostID: UUID) -> SSHTerminalSession? {
+    func makeDetachedSplitCompanionSession(for hostID: UUID, explicitID: UUID? = nil) -> SSHTerminalSession? {
         guard !isShuttingDown, let state = states[hostID] else { return nil }
         let instance = (nextTerminalInstanceByHost[hostID] ?? 0) + 1
         nextTerminalInstanceByHost[hostID] = instance
+        let serverDef = state.server
         let companion = SSHTerminalSession(
+            id: explicitID ?? UUID(),
             instanceNumber: instance,
-            server: state.server,
+            server: serverDef,
             isDemo: isDemo,
-            jumpHost: jumpChannel(for: state.server),
+            jumpHost: jumpChannel(for: serverDef),
             useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
             connectionService: connectionService,
             ensureMeshDaemonReady: { [weak self] in
                 await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
             },
-            appearanceStore: terminalAppearanceStore
+            appearanceStore: terminalAppearanceStore,
+            checkpoints: terminalCheckpointStore,
+            checkpointingProvider: { [weak self] in
+                self?.trustedIdentityProvider.checkpointContext(for: serverDef)
+            },
+            hostingResolverProvider: { [weak self] in
+                let isDirect = !(self?.meshController.usesInProcessEngine ?? true)
+                return self?.trustedIdentityProvider.hostingResolver(for: serverDef, isDirectDaemon: isDirect)
+                    ?? MacTerminalHostingResolver(isDirectDaemon: false, expectedPeerNodeID: serverDef.isPeerSelfHost ? serverDef.peerNodeID : nil)
+            },
+            closeConfirmation: terminalCloseConfirmation
         )
         companion.didConnect = { [weak self] in
             self?.start(hostID, automatic: true, reveal: false)
@@ -150,7 +169,7 @@ extension AppModel {
         } else if let opened = workbenchRouter.openTerminal(for: resolvedHostID, focus: true) {
             wb = opened
             if let paneID,
-               let activeID = activeWorkbenchRemoteSessionID(in: wb.state),
+               let activeID = resolveWorkbenchStage(in: wb.state).remoteTabID,
                let activeTab = session(byTabID: activeID),
                activeTab.splitContainer.contains(paneID) {
                 activeTab.splitContainer.focus(paneID, makeFirstResponder: true)

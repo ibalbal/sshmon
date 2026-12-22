@@ -241,6 +241,7 @@ extension OrchestrationWorkbenchStore {
             lastError = "签名载荷校验失败：系统时间戳无效。"
             return
         }
+        let boundTarget = captureActiveWriteTarget?()
         let payload = "airtty-aiops-fix-v1:\n\(card.id)\n\(card.nodeId)\n\(sanitizedCmd)\n\(now)"
         pendingFixApproval = PendingAIOpsFixApproval(
             id: "\(card.id):\(now)",
@@ -249,7 +250,8 @@ extension OrchestrationWorkbenchStore {
             suggestion: suggestion,
             sanitizedCommand: sanitizedCmd,
             canonicalPayload: payload,
-            createdAtUnixMs: now
+            createdAtUnixMs: now,
+            boundWriteTarget: boundTarget
         )
     }
 
@@ -275,14 +277,24 @@ extension OrchestrationWorkbenchStore {
         do {
             let (_, signature) = try await backend.signPayload(Data(draft.canonicalPayload.utf8))
             draft.signature = signature
-            let delivered = await onPasteFixToTerminal?(safeCommand) ?? false
-            if delivered {
-                pastedFixCommandsCount += 1
-                statusNotice = "已通过 Ed25519 审批并安全粘贴至当前终端（请按 Return 手动确认执行）。"
-            } else {
-                statusNotice = "已记录 Ed25519 审批签名，但当前无就绪终端接收粘贴；请先聚焦目标终端。"
+            guard let boundTarget = draft.boundWriteTarget,
+                  let pasteToBound = onPasteFixToBoundTarget else {
+                statusNotice = "没有可投递的终端。"
+                return false
             }
-            return delivered
+            let result = await pasteToBound(safeCommand, boundTarget)
+            switch result {
+            case .written:
+                pastedFixCommandsCount += 1
+                statusNotice = "已通过 Ed25519 审批并安全粘贴至目标终端（请按 Return 手动确认执行）。"
+                return true
+            case .rejected(.staleGeneration), .rejected(.wrongSession), .rejected(.notAttached), .rejected(.closed):
+                statusNotice = "会话已变化，未执行。"
+                return false
+            case .rejected, .indeterminate:
+                statusNotice = "已记录 Ed25519 审批签名，但目标终端当前不可写入，未执行。"
+                return false
+            }
         } catch {
             lastError = "Ed25519 签名失败：\(error.localizedDescription)"
             return false

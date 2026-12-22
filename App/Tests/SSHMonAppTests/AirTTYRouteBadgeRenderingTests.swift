@@ -30,7 +30,7 @@ final class AirTTYRouteBadgeRenderingTests: XCTestCase {
         await service.emitStateUpdate(.connected, forSession: "shell")
         var events = await service.events.session("shell").makeAsyncIterator()
         let snapshot = await events.next()
-        session.applyConnectionSnapshot(try XCTUnwrap(snapshot ?? nil))
+        session.sessionSnapshot = try XCTUnwrap(snapshot ?? nil)
         model.selectWorkbenchSession(nodeID: servers[0].id, sessionID: session.id)
         let state = model.workbenchState
         state.companionVisible = false

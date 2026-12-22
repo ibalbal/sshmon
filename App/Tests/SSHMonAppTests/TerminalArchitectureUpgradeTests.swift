@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SSHMonTestSupport
 @testable import SwiftTerm
 import XCTest
 @testable import SSHMonApp
@@ -16,7 +17,7 @@ private final class UpgradeTestClipboard: TerminalClipboard {
 
 final class TerminalArchitectureUpgradeTests: XCTestCase {
 
-    // MARK: - 1. Default Metal + Fallback, Ligatures, Scrollback, OSC 52 Policy & Visual Bell
+    // MARK: - 1. Shared Metal Surface, Ligatures, Scrollback, OSC 52 Policy & Visual Bell
 
     @MainActor
     func testMetalDefaultFallbackLigaturesScrollbackOSC52PolicyAndVisualBell() async throws {
@@ -25,34 +26,9 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         let isolatedDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
 
-        // 1A. Default Metal preference is true when Metal device is available, and false when unavailable
-        XCTAssertTrue(SSHTerminalSession.preferredMetalRendererEnabled(defaults: isolatedDefaults, hardwareSupported: true))
-        XCTAssertFalse(SSHTerminalSession.preferredMetalRendererEnabled(defaults: isolatedDefaults, hardwareSupported: false))
-
-        // Automatic runtime fallback when Metal device is unavailable (`MTLCreateSystemDefaultDevice() == nil`)
         let server = ServerDefinition(name: "gpu-edge", host: "10.0.0.42", username: "deploy")
-        let fallbackSession = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
-        fallbackSession.metalDeviceAvailableOverrideForTesting = false
-        fallbackSession.metalRendererEnabled = true
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 360),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = fallbackSession.terminal
-        fallbackSession.applyMetalRendererPreference()
-        XCTAssertFalse(fallbackSession.metalRendererEnabled, "Must fall back automatically when Metal device is nil")
-        XCTAssertFalse(fallbackSession.canvasState.metalRendererEnabled)
-        #if canImport(MetalKit)
-        XCTAssertFalse(fallbackSession.terminal.isUsingMetalRenderer)
-        #endif
-        window.contentView = nil
-        window.close()
-        fallbackSession.stop()
 
-        // 1B. Programming Font Ligatures & Configurable Scrollback Limit (1,000–100,000 via TerminalAppearanceStore)
+        // 1A. macOS unconditionally hosts the shared Metal MacTerminalSurfaceView (zero legacy toggle)
         let appearanceStore = TerminalAppearanceStore(defaults: isolatedDefaults)
         XCTAssertTrue(appearanceStore.ligaturesEnabled)
         XCTAssertEqual(SSHTerminalAppearance.clampScrollbackLimit(500), 1_000)
@@ -67,6 +43,10 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
 
         let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         defer { session.stop() }
+        XCTAssertTrue(session.terminal.surfaceHost as AnyObject === session.surfaceView)
+        XCTAssertTrue(session.surfaceView.superview === session.terminal)
+
+        // 1B. Programming Font Ligatures & Configurable Scrollback Limit (1,000–100,000 via TerminalAppearanceStore)
         XCTAssertTrue(session.fontLigaturesEnabled)
         XCTAssertTrue(session.terminal.fontLigaturesEnabled)
         session.toggleFontLigatures()
@@ -75,7 +55,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
 
         session.selectScrollbackLimit(50_000)
         XCTAssertEqual(session.scrollbackLimit, 50_000)
-        XCTAssertEqual(session.terminal.getTerminal().options.scrollback, 50_000)
+        XCTAssertEqual(session.terminal.appearanceInput.scrollbackLines, 50_000)
 
         // 1C. OSC 52 Clipboard Policy (`Allow` / `Toast Confirm` / `Block` via TerminalAppearanceStore)
         XCTAssertEqual(appearanceStore.osc52Policy, .allow)
@@ -104,51 +84,35 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         XCTAssertNil(session.overlayState.pendingOSC52Clipboard)
         XCTAssertEqual(testBoard.string(forType: .string), "approved-token-99")
 
-        // 1D. Visual Bell (120ms CALayer flash without subview mutation + unfocused user attention request)
+        // 1D. Visual Bell (120ms CALayer flash without subview mutation)
         let initialSubviews = session.terminal.subviews.count
-        var attentionRequests: [NSApplication.RequestUserAttentionType] = []
-        session.onRequestUserAttentionForTesting = { attentionRequests.append($0) }
-        session.isAppActiveOverrideForTesting = false
         session.isPresented = false
         session.setVisualBellEnabled(true)
 
         session.triggerBell()
         XCTAssertEqual(session.terminal.subviews.count, initialSubviews, "Visual bell must never mutate SSHShellView.subviews")
-        XCTAssertEqual(session.terminal.visualBellFlashCountForTesting, 1)
         XCTAssertTrue(session.terminal.isVisualBellFlashing)
-        XCTAssertEqual(attentionRequests, [.informationalRequest])
+        XCTAssertTrue(session.bellActive)
 
         try await Task.sleep(for: .milliseconds(160))
         XCTAssertFalse(session.terminal.isVisualBellFlashing, "Visual bell flash must auto-clear after ~120ms")
-
-        // Focused terminal suppresses Dock bounce / user attention
-        let keyWin = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        keyWin.isReleasedWhenClosed = false
-        keyWin.contentView = session.terminal
-        keyWin.makeKeyAndOrderFront(nil)
-        session.isPresented = true
-        session.isAppActiveOverrideForTesting = true
-        let priorCount = attentionRequests.count
-        if keyWin.isKeyWindow {
-            session.triggerBell()
-            XCTAssertEqual(attentionRequests.count, priorCount)
-        }
-        keyWin.contentView = nil
-        keyWin.close()
     }
 
     // MARK: - 2. OSC 133 Prompt Jump, Copy Output, Gutter, Sticky Banner & Zero-Invasion Hook
 
     @MainActor
-    func testOSC133PromptJumpCopyOutputGutterStickyBannerAndZeroInvasionShellHooks() throws {
+    func testOSC133PromptJumpCopyOutputGutterStickyBannerAndZeroInvasionShellHooks() async throws {
         _ = NSApplication.shared
+        let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 5, observedAt: .now)
+        let service = FakeConnectionService(defaultRoute: route)
         let server = ServerDefinition(name: "osc133-host", host: "10.0.1.9", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
+        let session = SSHTerminalSession(
+            server: server,
+            isDemo: false,
+            connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
+        )
+        session.shellIntegrationAutoInject = false
         defer { session.stop() }
 
         let testBoard = UpgradeTestClipboard()
@@ -160,6 +124,9 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         container.frame = NSRect(x: 0, y: 0, width: 720, height: 220)
         container.layoutSubtreeIfNeeded()
         session.refreshDimensions()
+
+        let pty = try await openAirTTYTestTerminal(session, using: service, route: route)
+        let core = try XCTUnwrap(session.core)
 
         // Feed 2 finished commands + 1 long command so prompt #1 & #2 scroll above viewport
         var feedPayload = ""
@@ -173,28 +140,35 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         }
         feedPayload += "\u{1b}]133;D;0\u{07}"
         feedPayload += "\u{1b}]133;A\u{07}deploy@host:~$ \u{1b}]133;B\u{07}"
-        session.terminal.feed(text: feedPayload)
+        pty.emitOutput(feedPayload)
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "row-40")
+        await session.terminal.refreshSemanticSnapshot(force: true)
 
-        let blocks = session.terminal.getTerminal().semanticCommandBlocks
-        XCTAssertGreaterThanOrEqual(blocks.count, 3)
+        let snapshot = await core.semanticSnapshot()
+        XCTAssertGreaterThanOrEqual(snapshot.blocks.count, 3)
 
         // Copy Last Command Output vs Copy Command + Output
-        XCTAssertTrue(session.terminal.copyLastCommandOutput(includeCommand: false))
+        let copiedOutput = await session.terminal.copyLastCommandOutput(includeCommand: false)
+        XCTAssertTrue(copiedOutput)
         let outputOnly = try XCTUnwrap(testBoard.string(forType: .string))
         XCTAssertTrue(outputOnly.contains("row-1"))
         XCTAssertTrue(outputOnly.contains("row-40"))
         XCTAssertFalse(outputOnly.contains("seq 1 40"))
 
-        XCTAssertTrue(session.terminal.copyLastCommandOutput(includeCommand: true))
+        let copiedCmdAndOutput = await session.terminal.copyLastCommandOutput(includeCommand: true)
+        XCTAssertTrue(copiedCmdAndOutput)
         let cmdAndOutput = try XCTUnwrap(testBoard.string(forType: .string))
         XCTAssertTrue(cmdAndOutput.contains("seq 1 40"))
         XCTAssertTrue(cmdAndOutput.contains("row-40"))
 
         // Jump to previous prompt (`⇧⌘↑`) lands inside the 40-line command; scrolling down 3 lines triggers Sticky Command Banner!
-        let yBaseBefore = session.terminal.getTerminal().displayBuffer.yBase
+        try await waitForAirTTYTerminalState("scrollback published to main actor") {
+            core.state.scroll.bottomLine > 0
+        }
+        let yBaseBefore = core.state.scroll.bottomLine
         XCTAssertGreaterThan(yBaseBefore, 0)
         XCTAssertTrue(session.terminal.jumpToPreviousCommandPrompt())
-        let thirdPromptRow = session.terminal.getTerminal().displayBuffer.yDisp
+        let thirdPromptRow = core.state.scroll.topLine
         XCTAssertLessThan(thirdPromptRow, yBaseBefore)
 
         // Scroll slightly below `seq 1 40`'s prompt row so its output fills the top of the viewport -> Sticky Banner appears!
@@ -205,10 +179,10 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
 
         // Jump further up to `false` (exit 127) and `echo first-pass` (exit 0), then `⇧⌘↓` back down
         XCTAssertTrue(session.terminal.jumpToPreviousCommandPrompt())
-        let secondPromptRow = session.terminal.getTerminal().displayBuffer.yDisp
+        let secondPromptRow = core.state.scroll.topLine
         XCTAssertLessThan(secondPromptRow, thirdPromptRow)
         XCTAssertTrue(session.terminal.jumpToNextCommandPrompt())
-        XCTAssertEqual(session.terminal.getTerminal().displayBuffer.yDisp, thirdPromptRow)
+        XCTAssertEqual(core.state.scroll.topLine, thirdPromptRow)
 
         // Return to bottom clears sticky banner
         session.terminal.returnToLatest()
@@ -275,8 +249,8 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         session.showPreview()
         sftp.activate()
 
-        // Track live CWD in terminal via OSC 7 so relative `./deploy.sh:18:4` resolves against `/home/deploy`
-        session.setOSCPromptDirectory("/home/deploy")
+        // Track live CWD in terminal so relative `./deploy.sh:18:4` resolves against `/home/deploy`
+        session.publishVerifiedDirectory("/home/deploy")
         XCTAssertEqual(
             SSHSFTPSession.resolveRemotePath("./src/main.rs", baseDirectory: session.ownWorkingDirectoryForNewTab, homeDirectory: "/home/deploy"),
             "/home/deploy/src/main.rs"

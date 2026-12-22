@@ -2,6 +2,7 @@ import AppKit
 import QuartzCore
 import SSHMonCore
 import SSHMonShared
+import SwiftTerm
 import SwiftUI
 
 /// Primary (and multi-window `⌘N`) `.regular` macOS `WorkbenchWindow` hosting the unified
@@ -10,15 +11,17 @@ import SwiftUI
 /// Closing the window detaches the UI without calling `tab.stop()` so background terminal
 /// and agent sessions stay alive and reattach immediately when reopened from Dock / menu bar.
 @MainActor
-final class WorkbenchWindowController: NSObject, NSWindowDelegate {
+final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRenderThreadProviding {
     static let windowFrameDefaultsKey = "workbench.window.frame.v1"
 
     let id = UUID()
     let window: WorkspaceWindow
+    let renderHost: MacWindowRenderHost
     let state: WorkbenchState
     let isPrimaryWindow: Bool
     weak var model: AppModel?
     var onDidClose: ((WorkbenchWindowController) -> Void)?
+    private(set) var closeCheckpointTask: Task<Void, Never>?
     private var contentInstalled = false
 
     init(
@@ -56,6 +59,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        renderHost = MacWindowRenderHost(window: window, label: "workbench-\(id.uuidString.prefix(8))")
         super.init()
         resolvedState.lastWindowWidth = initialRect.width
         resolvedState.isFullScreen = window.styleMask.contains(.fullScreen)
@@ -78,6 +82,18 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
             self?.syncActiveTerminalInputFocus()
         }
         updateWindowTitle()
+    }
+
+    // MARK: - MacWindowRenderThreadProviding
+
+    var windowRenderThread: TerminalWindowRenderThread? { renderHost.windowRenderThread }
+    var displayMaxRefreshRateHz: Int { renderHost.displayMaxRefreshRateHz }
+    func refreshDisplayCadence(for view: NSView) { renderHost.refreshDisplayCadence(for: view) }
+    func captureOffscreen(
+        surface: TerminalRenderSurface,
+        completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void
+    ) {
+        renderHost.captureOffscreen(surface: surface, completion: completion)
     }
 
     var isOpenInDock: Bool {
@@ -103,7 +119,10 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
             window.orderFront(nil)
         }
         window.contentView?.layoutSubtreeIfNeeded()
-        if let remoteID = model.activeWorkbenchRemoteSessionID(in: state) {
+        switch model.resolveWorkbenchStage(in: state).terminal {
+        case .remote(let remoteID, _):
+            model.session(byTabID: remoteID)?.rebindPresentedSurfaceIfNeeded()
+            model.session(byTabID: remoteID)?.attachIfDeferred()
             model.syncWorkbenchPresentedRemoteSession(
                 to: remoteID,
                 in: state,
@@ -111,9 +130,14 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
                 focus: focus
             )
             window.contentView?.layoutSubtreeIfNeeded()
-        } else if focus, state.selectedNodeID == WorkbenchNodeItem.localMacNodeID,
-                  let localID = model.activeWorkbenchLocalSessionID(in: state) {
-            model.localPTYSession(for: localID)?.focus(in: window)
+            model.session(byTabID: remoteID)?.refreshDimensions()
+        case .local(let localID):
+            let local = model.localPTYSession(for: localID)
+            local?.rebindPresentedSurfaceIfNeeded()
+            local?.attachIfDeferred()
+            if focus { local?.focus(in: window) }
+        case nil:
+            break
         }
         if state.companionVisible, state.companionTab == .files, model.states[state.selectedNodeID] != nil {
             model.ensureWorkbenchSFTPSessionPresented(for: state.selectedNodeID, in: state)
@@ -136,9 +160,9 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
             window.title = BrandConstants.displayName
             return
         }
-        if let botID = state.selectedBotID,
-           let bot = model.workbenchBotStore.bot(id: botID),
-           !bot.status.isArchived {
+        let stage = model.resolveWorkbenchStage(in: state)
+        if let botID = stage.botID,
+           let bot = model.workbenchBotStore.bot(id: botID) {
             window.title = "\(bot.name) — \(BrandConstants.displayName)"
         } else if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
             window.title = "This Mac — \(BrandConstants.displayName)"
@@ -152,7 +176,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     func syncActiveTerminalInputFocus() {
         guard let model else { return }
         let isKey = window.isKeyWindow
-        if let remoteID = state.presentedRemoteSessionID ?? model.activeWorkbenchRemoteSessionID(in: state),
+        if let remoteID = state.presentedRemoteSessionID ?? model.resolveWorkbenchStage(in: state).remoteTabID,
            let session = model.session(byTabID: remoteID),
            session.terminal.window === window || !isKey {
             session.splitContainer.syncInputFocus(windowIsKey: isKey)
@@ -196,13 +220,54 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
 
     private func detachPresentedSessions() {
         guard let model else { return }
+        var remoteByID: [UUID: SSHTerminalSession] = [:]
+        var localByID: [UUID: LocalPTYSession] = [:]
+
+        func recordSession(id: UUID?) {
+            guard let id else { return }
+            if let remote = model.session(byTabID: id) {
+                remoteByID[remote.id] = remote
+            } else if let local = model.localPTYSession(for: id) {
+                localByID[local.id] = local
+            }
+        }
+        // Window-close checkpoint saving and Surface unbinding inspect session registries
+        // directly (independent of stage resolution or stage visibility).
+        recordSession(id: state.presentedRemoteSessionID)
+        recordSession(id: state.selectedSessionID)
+        if let botID = state.selectedBotID, let bot = model.workbenchState.botStore?.bot(id: botID) {
+            recordSession(id: state.botStageMode.terminalSessionID)
+            recordSession(id: bot.activeSessionID)
+        }
+        for session in model.terminalSessions where session.splitContainer.panes.contains(where: { $0.terminal.window === window }) {
+            remoteByID[session.id] = session
+        }
+        for local in model.workbenchState.localPTYSessions.values where local.terminal.window === window {
+            localByID[local.id] = local
+        }
+
+        let displayedRemotes = Array(remoteByID.values)
+        let displayedLocals = Array(localByID.values)
+
         model.syncWorkbenchPresentedRemoteSession(to: nil, in: state)
         model.syncWorkbenchPresentedSFTP(for: nil, in: state)
-        for session in model.terminalSessions where session.terminal.window === window {
-            if !model.isSessionPresentedOutsideWorkbench(session.id, excluding: self) {
-                session.isPresented = false
-                session.inputFocused = false
-                session.splitContainer.syncInputFocus(windowIsKey: false)
+        for session in displayedRemotes where !model.isSessionPresentedElsewhere(session.id, excludingWorkbench: self) {
+            session.isPresented = false
+            session.inputFocused = false
+            session.splitContainer.syncInputFocus(windowIsKey: false)
+            session.unbindPresentedSurface()
+        }
+        for local in displayedLocals where !model.isSessionPresentedElsewhere(local.id, excludingWorkbench: self) {
+            local.unbindPresentedSurface()
+        }
+        if !model.isShuttingDown && (!displayedRemotes.isEmpty || !displayedLocals.isEmpty) {
+            closeCheckpointTask = Task { @MainActor in
+                for session in displayedRemotes {
+                    await session.saveCheckpoint()
+                }
+                for local in displayedLocals {
+                    await local.saveCheckpoint()
+                }
             }
         }
         model.notifyWorkspaceSessionsChanged()
@@ -217,6 +282,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
             model?.workbenchState.brokerCoordinator?.stop()
         }
         detachPresentedSessions()
+        renderHost.invalidate()
         // Break strong cycle: NSMapTable(model -> state) -> windowController -> window -> hosting -> rootView(model).
         let previousContentView = window.contentViewController?.view
         window.contentViewController = nil
@@ -227,6 +293,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
         contentInstalled = false
         if let model {
             model.unregisterWorkbenchWindow(self)
+            model.persistWorkspaceLayoutManifest()
             for other in model.workbenchState.windowControllers where other.window.isVisible {
                 TerminalContainer.requestReclaimIfNeeded(in: other.window.contentView)
             }
@@ -290,22 +357,28 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     func windowDidEndLiveResize(_ notification: Notification) {
         state.lastWindowWidth = window.frame.width
         if let model {
-            if let remoteID = model.activeWorkbenchRemoteSessionID(in: state),
-               let remote = model.session(byTabID: remoteID) {
-                for pane in remote.splitContainer.panes {
-                    pane.terminal.flushPendingWindowSizeIfNeeded()
+            switch model.resolveWorkbenchStage(in: state).terminal {
+            case .remote(let remoteID, _):
+                if let remote = model.session(byTabID: remoteID) {
+                    for pane in remote.splitContainer.panes {
+                        pane.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
+                    }
+                    remote.splitContainer.refreshAllPaneDimensions()
                 }
-                remote.splitContainer.refreshAllPaneDimensions()
-            } else if let localID = model.activeWorkbenchLocalSessionID(in: state),
-                      let local = model.localPTYSession(for: localID) {
-                local.terminal.flushPendingWindowSizeIfNeeded()
+            case .local(let localID):
+                model.localPTYSession(for: localID)?.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
+            case nil:
+                break
             }
         }
         persistFrame()
     }
 
     private func persistFrame() {
-        guard isPrimaryWindow, let model, !model.isDemo, !state.isFullScreen else { return }
-        model.defaults.set(NSStringFromRect(window.frame), forKey: Self.windowFrameDefaultsKey)
+        guard let model, !model.isDemo, !state.isFullScreen else { return }
+        if isPrimaryWindow {
+            model.defaults.set(NSStringFromRect(window.frame), forKey: Self.windowFrameDefaultsKey)
+        }
+        model.persistWorkspaceLayoutManifest()
     }
 }

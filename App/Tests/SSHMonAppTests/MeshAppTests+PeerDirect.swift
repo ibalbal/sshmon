@@ -32,9 +32,8 @@ extension MeshAppTests {
 
         XCTAssertTrue(session.isPeerDirect)
         XCTAssertEqual(session.userLabel, "组网节点")
-        let ready = observeAirTTYTerminalOutput(session.terminal, containing: "MESH_DIRECT_PTY_READY:node-studio-99")
         let handle = try await openAirTTYTestTerminal(session, using: service, route: route)
-        try await nextAirTTYTestEvent(ready, "peer PTY startup output")
+        let startupText = try await waitForAirTTYTerminalOutput(session, containing: "MESH_DIRECT_PTY_READY:node-studio-99")
 
         let opened = try XCTUnwrap(service.openedPTYRequests.first)
         XCTAssertEqual(service.openedPTYRequests.count, 1)
@@ -42,18 +41,16 @@ extension MeshAppTests {
         XCTAssertEqual(opened.target.peerService, .peer)
         XCTAssertEqual(session.status, .connected)
         XCTAssertEqual(session.statusText, "已连接")
-        XCTAssertFalse(session.terminal.process.running, "Managed PTY must avoid spawning a local process")
-        XCTAssertTrue(terminalText(session.terminal).contains("MESH_DIRECT_PTY_READY:node-studio-99"))
+        XCTAssertTrue(startupText.contains("MESH_DIRECT_PTY_READY:node-studio-99"))
 
-        let echoed = observeAirTTYTerminalOutput(session.terminal, containing: "PEER_ECHO:hello-mesh")
         handle.setWriteAction { [weak handle] bytes in
             let line = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .newlines)
             handle?.emitOutput("PEER_ECHO:\(line)\r\n")
         }
-        session.terminal.send(source: session.terminal, data: Array("hello-mesh\r".utf8)[...])
-        try await nextAirTTYTestEvent(echoed, "keyboard input echoed by the peer PTY")
+        session.core?.send(.bytes(Data("hello-mesh\r".utf8)))
+        let echoedText = try await waitForAirTTYTerminalOutput(session, containing: "PEER_ECHO:hello-mesh")
         XCTAssertEqual(handle.writtenData, [Data("hello-mesh\r".utf8)])
-        XCTAssertTrue(terminalText(session.terminal).contains("PEER_ECHO:hello-mesh"))
+        XCTAssertTrue(echoedText.contains("PEER_ECHO:hello-mesh"))
     }
 
     @MainActor

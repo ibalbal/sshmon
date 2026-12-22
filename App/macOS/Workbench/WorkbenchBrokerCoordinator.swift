@@ -197,10 +197,13 @@ final class WorkbenchBrokerCoordinator {
                 state.localSessions[idx] = WorkbenchSessionItem(
                     id: cur.id, nodeID: cur.nodeID, title: cur.title, directory: cur.directory,
                     statusText: cur.statusText, isConnected: cur.isConnected, isDetached: cur.isDetached,
-                    hasUnreadOutput: cur.hasUnreadOutput, isLocalScaffold: cur.isLocalScaffold,
+                    hasUnreadOutput: cur.hasUnreadOutput,
                     launchCommand: cur.launchCommand,
                     agentKind: cur.agentKind ?? Self.mapAgentKind(event.agentKind),
-                    turnState: mappedTurn, pendingApproval: cur.pendingApproval
+                    turnState: mappedTurn, pendingApproval: cur.pendingApproval,
+                    hasCompletedUnreadTask: cur.hasCompletedUnreadTask,
+                    isOffline: cur.isOffline,
+                    isDemoPreview: cur.isDemoPreview
                 )
                 touched = true
             }

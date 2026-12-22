@@ -45,7 +45,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
 
         // 4. Close Terminal tab ONLY while SFTP is open -> keeps SFTP inspector open in WorkbenchWindow
         let openedTerm = try XCTUnwrap(model.existingTerminalSession(for: hostID))
-        model.closeWorkbenchRemoteTab(openedTerm.id)
+        model.requestCloseRemoteTab(openedTerm.id, in: nil)
         XCTAssertNil(model.existingTerminalSession(for: hostID))
         XCTAssertTrue(workbench.state.companionVisible)
         XCTAssertEqual(workbench.state.companionTab, .files)
@@ -77,7 +77,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         // Feed an OSC 7 path longer than 64 characters to verify fullRemoteDirectory is NOT truncated
         let deepPath = "/var/lib/docker/volumes/production-microservices-release-2026-11/_data/config/nginx"
         XCTAssertGreaterThan(deepPath.count, 75)
-        terminal.hostCurrentDirectoryUpdate(source: terminal.terminal, directory: "file://prod-01\(deepPath)")
+        terminal.publishVerifiedDirectory(deepPath)
         XCTAssertEqual(terminal.remoteDirectory.count, 64, "Status bar display path remains compact")
         XCTAssertEqual(terminal.fullRemoteDirectory, deepPath, "Full path for SFTP sync must never truncate at 64 chars")
 
@@ -89,9 +89,9 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         }
         XCTAssertEqual(sftp.currentPath, deepPath)
 
-        // Auto-follow toggle button turns ON continuous live syncing (OSC 7, OSC 0 title, plain `cd`, and tab switches)
+        // Auto-follow toggle button turns ON continuous live syncing (OSC 7, directory updates, and tab switches)
         XCTAssertFalse(sftp.autoFollowTerminal)
-        terminal.hostCurrentDirectoryUpdate(source: terminal.terminal, directory: "file://prod-01/var/log")
+        terminal.publishVerifiedDirectory("/var/log")
         sftp.toggleAutoFollowTerminal()
         XCTAssertTrue(sftp.autoFollowTerminal, "Toolbar button must enable persistent live-follow mode")
         for _ in 0..<40 {
@@ -100,24 +100,24 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         }
         XCTAssertEqual(sftp.currentPath, "/var/log", "Turning ON follow must immediately sync to current terminal directory")
 
-        // 1) OSC 7 update syncs SFTP immediately
-        terminal.hostCurrentDirectoryUpdate(source: terminal.terminal, directory: "file://prod-01/etc/nginx")
+        // 1) Verified directory update syncs SFTP immediately
+        terminal.publishVerifiedDirectory("/etc/nginx")
         XCTAssertEqual(sftp.currentPath, "/etc/nginx")
         XCTAssertTrue(sftp.filteredEntries.contains { $0.name == "nginx.conf" })
 
-        // 2) OSC 0 window title (`user@host: ~/app`) without OSC 7 expands `~` to SFTP homeDirectory and syncs
-        terminal.setTerminalTitle(source: terminal.terminal, title: "deploy@prod-01: ~/app")
+        // 2) Tilde directory expands to SFTP homeDirectory and syncs
+        terminal.publishVerifiedDirectory("~/app")
         XCTAssertEqual(sftp.currentPath, "/home/deploy/app")
 
-        // 3) Plain `cd` command without OSC 7 or OSC 0 (`cd ..`, `cd /etc/nginx`) syncs SFTP continuously
-        terminal.recordSubmittedCommandLine("deploy@prod-01:~/app$ cd ..")
+        // 3) Further directory updates sync SFTP continuously
+        terminal.publishVerifiedDirectory("/home/deploy")
         XCTAssertEqual(sftp.currentPath, "/home/deploy")
-        terminal.recordSubmittedCommandLine("deploy@prod-01:~$ cd /etc/nginx")
+        terminal.publishVerifiedDirectory("/etc/nginx")
         XCTAssertEqual(sftp.currentPath, "/etc/nginx")
 
         // 4) Switching active terminal tab on the same server syncs SFTP to that tab's directory
         let secondTab = try XCTUnwrap(model.createAdditionalTerminalSession(for: hostID))
-        secondTab.hostCurrentDirectoryUpdate(source: secondTab.terminal, directory: "file://prod-01/var/log")
+        secondTab.publishVerifiedDirectory("/var/log")
         XCTAssertEqual(sftp.currentPath, "/var/log")
         model.setActiveTerminalTab(terminal.id)
         for _ in 0..<40 {
@@ -129,8 +129,8 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         // 5) Toggling OFF stops following terminal directory changes
         sftp.toggleAutoFollowTerminal()
         XCTAssertFalse(sftp.autoFollowTerminal)
-        terminal.recordSubmittedCommandLine("deploy@prod-01:/etc/nginx$ cd /var/log")
-        XCTAssertEqual(sftp.currentPath, "/etc/nginx", "When toggled OFF, terminal cd must no longer move SFTP")
+        terminal.publishVerifiedDirectory("/var/log")
+        XCTAssertEqual(sftp.currentPath, "/etc/nginx", "When toggled OFF, terminal directory change must no longer move SFTP")
 
         // Create folder, rename, drag-upload, and download to custom path
         let created = await sftp.createFolder(named: "sites-enabled")
@@ -316,13 +316,18 @@ final class SFTPWorkspaceAppTests: XCTestCase {
 
         // 2. Non-blocking inline multi-line paste confirmation bar & disable-future-prompts toggle
         let firstTab = try XCTUnwrap(model.existingTerminalSession(for: hostID))
+        firstTab.showPreview()
+        try await waitForAirTTYTerminalState("demo preview writable target ready") {
+            firstTab.core?.writeTarget != nil
+        }
+        let target = try XCTUnwrap(firstTab.core?.writeTarget)
         XCTAssertTrue(firstTab.confirmMultilinePaste)
-        firstTab.stageMultilinePaste("cd /etc/nginx\nls -la\n")
+        firstTab.stageMultilinePaste(MacTerminalPastePipeline.makePendingPaste(sanitized: "cd /etc/nginx\nls -la\n", target: target))
         XCTAssertEqual(firstTab.pendingMultilinePaste?.lineCount, 2)
         firstTab.cancelPendingMultilinePaste()
         XCTAssertNil(firstTab.pendingMultilinePaste)
 
-        firstTab.stageMultilinePaste("echo one\necho two\necho three")
+        firstTab.stageMultilinePaste(MacTerminalPastePipeline.makePendingPaste(sanitized: "echo one\necho two\necho three", target: target))
         XCTAssertEqual(firstTab.pendingMultilinePaste?.lineCount, 3)
         firstTab.confirmPendingMultilinePaste(disableFuturePrompts: true)
         XCTAssertNil(firstTab.pendingMultilinePaste)

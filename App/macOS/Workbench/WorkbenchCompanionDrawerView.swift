@@ -10,6 +10,7 @@ import SSHMonCore
 /// Every tab is lazily loaded so hidden tabs never open SFTP, parse diffs, or poll CI.
 struct WorkbenchCompanionDrawerView: View {
     var model: AppModel
+    var state: WorkbenchState
     @Binding var selectedTab: WorkbenchCompanionTab
     let activeNode: WorkbenchNodeItem
     let activeHostState: HostState?
@@ -34,7 +35,7 @@ struct WorkbenchCompanionDrawerView: View {
     }
 
     private var activeLocalRepoPath: String? {
-        model.activeWorkbenchLocalRepoPath(for: activeNode)
+        model.activeWorkbenchLocalRepoPath(for: activeNode, in: state)
     }
 
     private var activeDiffTaskKey: String? {
@@ -87,14 +88,14 @@ struct WorkbenchCompanionDrawerView: View {
         }
         .task(id: activeSFTPTaskHostID) {
             if let hostID = activeSFTPTaskHostID {
-                model.ensureWorkbenchSFTPSessionPresented(for: hostID)
+                model.ensureWorkbenchSFTPSessionPresented(for: hostID, in: state)
             } else {
-                model.syncWorkbenchPresentedSFTP(for: nil)
+                model.syncWorkbenchPresentedSFTP(for: nil, in: state)
             }
         }
         .task(id: activeDiffTaskKey) {
             guard activeDiffTaskKey != nil else { return }
-            let store = model.workbenchDiffReviewStore
+            let store = model.diffReviewStore(for: state)
             let repo = activeLocalRepoPath
             store.configure(repoPath: repo, workspaceID: repo.map { "\(activeNode.id.uuidString):\($0)" })
             if repo != nil, !store.hasLoaded {
@@ -103,7 +104,7 @@ struct WorkbenchCompanionDrawerView: View {
         }
         .task(id: activeSourceControlTaskKey) {
             guard activeSourceControlTaskKey != nil else { return }
-            model.workbenchSourceControlStore.configure(repoPath: activeLocalRepoPath)
+            model.sourceControlStore(for: state).configure(repoPath: activeLocalRepoPath)
         }
         .task(id: activeTimelineTaskKey) {
             guard activeTimelineTaskKey != nil else { return }
@@ -114,12 +115,12 @@ struct WorkbenchCompanionDrawerView: View {
         }
         .onChange(of: selectedTab) { _, next in
             if next != .checks {
-                model.workbenchState.sourceControlStore?.setChecksPanelVisible(false)
+                state.sourceControlStore?.setChecksPanelVisible(false)
             }
         }
         .onDisappear {
-            model.syncWorkbenchPresentedSFTP(for: nil)
-            model.workbenchState.sourceControlStore?.setChecksPanelVisible(false)
+            model.syncWorkbenchPresentedSFTP(for: nil, in: state)
+            state.sourceControlStore?.setChecksPanelVisible(false)
         }
     }
 
@@ -198,7 +199,7 @@ struct WorkbenchCompanionDrawerView: View {
 
     private var diffContent: some View {
         DiffReviewView(
-            store: model.workbenchDiffReviewStore,
+            store: model.diffReviewStore(for: state),
             emptyHint: "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -206,7 +207,7 @@ struct WorkbenchCompanionDrawerView: View {
 
     private var sourceControlContent: some View {
         SourceControlPanelView(
-            store: model.workbenchSourceControlStore,
+            store: model.sourceControlStore(for: state),
             emptyHint: "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -214,7 +215,7 @@ struct WorkbenchCompanionDrawerView: View {
 
     private var checksContent: some View {
         ChecksPanelView(
-            store: model.workbenchSourceControlStore,
+            store: model.sourceControlStore(for: state),
             emptyHint: "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)

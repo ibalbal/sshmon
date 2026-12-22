@@ -226,7 +226,7 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
     }
 
     func testStateMachineZeroOscillationAcrossThinkingPausesApprovalsAndHighRTTEchoes() {
-        var machine = TerminalActivityStateMachine()
+        var machine = ActivityDetector()
         let t0 = ContinuousClock.now
 
         // Enter interactive CLI (e.g. Claude / Codex)
@@ -249,7 +249,7 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
         // 2. Submitting a real prompt enters .runningCommand immediately
         let submitAt = t0 + .seconds(3)
         machine.recordInteractivePromptSubmitted(startsTurn: true, now: submitAt)
-        _ = machine.reconcileTransition(status: .connected, hasStarted: true, isPresented: false, now: submitAt)
+        _ = machine.reconcileTransition(status: .connected, hasStarted: true, now: submitAt)
         XCTAssertEqual(machine.resolveActivityState(status: .connected, hasStarted: true), .runningCommand)
 
         // 3. Even before screen busy cue arrives, a 2.8s silent API thinking pause must NOT drop to .interactiveIdle
@@ -274,7 +274,6 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
         let unreadOnApproval = machine.reconcileTransition(
             status: .connected,
             hasStarted: true,
-            isPresented: false,
             now: submitAt + .seconds(30),
             explicitIdleAfterBusy: approvalUpdate.explicitIdleAfterBusy
         )
@@ -285,7 +284,7 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
         let resumeAt = submitAt + .seconds(35)
         machine.recordInteractivePromptSubmitted(startsTurn: true, now: resumeAt)
         _ = machine.applyScreenSignal(.aiBusy, now: resumeAt + .milliseconds(100))
-        _ = machine.reconcileTransition(status: .connected, hasStarted: true, isPresented: false, now: resumeAt + .milliseconds(100))
+        _ = machine.reconcileTransition(status: .connected, hasStarted: true, now: resumeAt + .milliseconds(100))
         XCTAssertEqual(machine.resolveActivityState(status: .connected, hasStarted: true), .runningCommand)
 
         let finishPaintAt = resumeAt + .seconds(4)
@@ -308,7 +307,6 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
             machine.reconcileTransition(
                 status: .connected,
                 hasStarted: true,
-                isPresented: false,
                 now: finishPaintAt + .milliseconds(1_250)
             )
         )
@@ -340,7 +338,7 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
         let t0 = ContinuousClock.now
 
         // 1. Plain `vim` entering alt-screen must NEVER leave `.interactiveTUI`, even if buffer text mentions busy strings
-        var vimMachine = TerminalActivityStateMachine()
+        var vimMachine = ActivityDetector()
         vimMachine.foregroundMode = .batchCommand
         _ = vimMachine.handleAlternateScreenChanged(true, hasKittyFlags: false, isMultiplexerCommand: false, now: t0)
         XCTAssertEqual(vimMachine.resolveActivityState(status: .connected, hasStarted: true), .interactiveTUI)
@@ -352,7 +350,7 @@ final class TerminalAIActivityStateTests: SSHTerminalTestCase {
         )
 
         // 2. `opencode` / `tmux` entering alt-screen starts `.interactiveTUI`, then tracks true AI running vs waiting
-        var tmuxMachine = TerminalActivityStateMachine()
+        var tmuxMachine = ActivityDetector()
         tmuxMachine.foregroundMode = .batchCommand
         _ = tmuxMachine.handleAlternateScreenChanged(true, hasKittyFlags: false, isMultiplexerCommand: true, now: t0)
         XCTAssertEqual(tmuxMachine.resolveActivityState(status: .connected, hasStarted: true), .interactiveTUI)

@@ -111,18 +111,36 @@ extension WorkbenchBotStore {
         excerpt: String? = nil,
         force: Bool = true,
         now: Date = Date()
+    ) async -> WorkbenchBotMessage? {
+        guard bots.contains(where: { $0.id == botID }) else { return nil }
+        let captured = (excerpt == nil) ? await onCaptureTerminalExcerpt?(sessionID) : nil
+        return recordTerminalOutput(
+            botID: botID,
+            sessionID: sessionID,
+            command: command ?? captured?.command,
+            exitCode: exitCode ?? captured?.exitCode,
+            excerpt: excerpt ?? captured?.excerpt,
+            force: force,
+            now: now
+        )
+    }
+
+    @discardableResult
+    func recordTerminalOutput(
+        botID: UUID,
+        sessionID: UUID,
+        command: String?,
+        exitCode: Int?,
+        excerpt: String?,
+        force: Bool = true,
+        now: Date = Date()
     ) -> WorkbenchBotMessage? {
         guard let idx = bots.firstIndex(where: { $0.id == botID }) else { return nil }
-        let captured = (excerpt == nil) ? onCaptureTerminalExcerpt?(sessionID) : nil
-        let rawExcerpt = excerpt ?? captured?.excerpt
-        let rawCommand = command ?? captured?.command
-        let resolvedExit = exitCode ?? captured?.exitCode
-
-        let cleanExcerpt = BotSecretRedactor.redactExcerpt(rawExcerpt)
-        let cleanCommand = rawCommand.flatMap { BotSecretRedactor.redactExcerpt($0, maxCharacters: 400) }
+        let cleanExcerpt = BotSecretRedactor.redactExcerpt(excerpt)
+        let cleanCommand = command.flatMap { BotSecretRedactor.redactExcerpt($0, maxCharacters: 400) }
         guard cleanExcerpt != nil || cleanCommand != nil else { return nil }
 
-        let sig = "\(cleanCommand ?? "")|\(resolvedExit.map(String.init) ?? "")|\(cleanExcerpt ?? "")"
+        let sig = "\(cleanCommand ?? "")|\(exitCode.map(String.init) ?? "")|\(cleanExcerpt ?? "")"
         if !force, lastSyncedSignatures[sessionID] == sig { return nil }
         lastSyncedSignatures[sessionID] = sig
 
@@ -130,7 +148,7 @@ extension WorkbenchBotStore {
         let link = bots[idx].terminalLinks.first(where: { $0.sessionID == sessionID })
         let nodeID = link?.nodeID ?? bots[idx].primaryNodeID
         let engine = link?.isInteractiveCLI == true ? link?.engine : nil
-        let status: WorkbenchBotStepStatus = (resolvedExit ?? 0) == 0 ? .completed : .failed
+        let status: WorkbenchBotStepStatus = (exitCode ?? 0) == 0 ? .completed : .failed
         let title = cleanCommand.map { WorkbenchBot.deriveName(fromGoal: $0, maxCharacters: 48) }
             ?? "终端输出摘要"
 
@@ -145,7 +163,7 @@ extension WorkbenchBotStore {
                 ? WorkbenchBot.engineDisplayName(link?.engine ?? "auto")
                 : "Shell",
             command: cleanCommand,
-            exitCode: resolvedExit,
+            exitCode: exitCode,
             outputExcerpt: cleanExcerpt,
             cliSessionRef: link?.cliSessionRef,
             isManualTerminalSync: true,
@@ -176,7 +194,7 @@ extension WorkbenchBotStore {
         now: Date = Date()
     ) {
         guard let bot = bot(owningSession: sessionID) else { return }
-        _ = syncManualTerminalOutput(
+        _ = recordTerminalOutput(
             botID: bot.id,
             sessionID: sessionID,
             command: command,
@@ -208,7 +226,7 @@ extension WorkbenchBotStore {
         let summary = event.summaryRedacted?.trimmingCharacters(in: .whitespacesAndNewlines)
         let toolLabel = event.approval?.toolName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (summary?.isEmpty == false) || (toolLabel?.isEmpty == false) else { return }
-        _ = syncManualTerminalOutput(
+        _ = recordTerminalOutput(
             botID: bots[idx].id,
             sessionID: sessionID,
             command: toolLabel ?? event.kind.rawValue,

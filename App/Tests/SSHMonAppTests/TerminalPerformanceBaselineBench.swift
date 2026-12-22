@@ -2,11 +2,12 @@ import AppKit
 import CryptoKit
 import Darwin
 import Foundation
-import MetalKit
+import Metal
 import QuartzCore
 import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore
+import SSHMonShared
 @testable import SSHMonSSHMac
 @testable import SwiftTerm
 
@@ -45,7 +46,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
 
         if runLocal {
             #if SSHMON_MAS
-            notes.append("local mode skipped: MAS sandbox build does not allow forkpty LocalPTYSession")
+            notes.append("local mode skipped: MAS sandbox build does not allow local daemon PTY")
             #else
             let (localRes, localFallback, localFPS) = try await runSuite(
                 kind: .local,
@@ -105,11 +106,8 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
         let hasLiveDisplay = !usedTimerFallback
         let screenScale = Double(NSScreen.main?.backingScaleFactor ?? 2.0)
         let displayMode = hasLiveDisplay
-            ? "live display CADisplayLink (\(effectiveTargetFPS) Hz)"
-            : "non-ticking/headless display -> \(effectiveTargetFPS) Hz main-thread DispatchSourceTimer + MetalTerminalRenderer.drawNowOnActiveVSync"
-        if usedTimerFallback {
-            notes.append("当前会话的 CADisplayLink 在 200ms 探测期内未触发（无活跃物理显示输出 / 锁屏或虚拟屏，CVDisplayLink -6661），脚本自动切换至 \(effectiveTargetFPS) Hz 严格主线程 DispatchSourceTimer，并在脏帧/滚动 tick 上同步调用 MetalTerminalRenderer.drawNowOnActiveVSync() 驱动真实 Metal GPU 渲染。")
-        }
+            ? "live display TerminalWindowRenderThread (\(effectiveTargetFPS) Hz)"
+            : "non-ticking/headless display -> \(effectiveTargetFPS) Hz DispatchSourceTimer + MacTerminalSurfaceView"
         let report = BenchReport(
             timestampISO8601: ISO8601DateFormatter().string(from: Date()),
             pid: ProcessInfo.processInfo.processIdentifier,
@@ -117,7 +115,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
             displayMode: displayMode,
             screenMaxFPS: effectiveTargetFPS,
             screenBackingScale: screenScale,
-            metalHardwareSupported: SSHTerminalSession.isMetalHardwareSupported,
+            metalHardwareSupported: MTLCreateSystemDefaultDevice() != nil,
             payloadBytes: payloadBytes,
             scrollLinesTarget: scrollLines,
             scrollSecondsTarget: scrollSeconds,
@@ -154,76 +152,67 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
     @MainActor
     final class ManagedBenchSession {
         let terminal: SSHShellView
+        let surfaceView: MacTerminalSurfaceView
+        let appearanceStore: TerminalAppearanceStore
         let localSession: LocalPTYSession?
         let sshSession: SSHTerminalSession?
-        private var metalProxy: MetalDrawCounterProxy?
-        private weak var originalDelegate: MTKViewDelegate?
 
         init(local: LocalPTYSession) {
             self.localSession = local
             self.sshSession = nil
             self.terminal = local.terminal
+            self.surfaceView = local.surfaceView
+            self.appearanceStore = local.appearanceStore
         }
 
         init(ssh: SSHTerminalSession) {
             self.localSession = nil
             self.sshSession = ssh
             self.terminal = ssh.terminal
+            self.surfaceView = ssh.surfaceView
+            self.appearanceStore = ssh.appearanceStore
         }
 
-        func installMetalCounter() -> MetalDrawCounterProxy? {
-            guard let mtkView = terminal.metalView else { return nil }
-            if let existing = metalProxy {
-                existing.reset()
-                return existing
-            }
-            originalDelegate = mtkView.delegate
-            let proxy = MetalDrawCounterProxy(target: originalDelegate)
-            mtkView.delegate = proxy
-            metalProxy = proxy
-            return proxy
+        var core: TerminalSessionCore? {
+            localSession?.core ?? sshSession?.core
+        }
+
+        func presentedFrameCount() -> Int {
+            Int(surfaceView.renderDiagnostics.presentedFrames)
         }
 
         func sendCommand(_ command: String) {
-            let bytes = Array((command + "\n").utf8)
-            if let cb = terminal.inProcessCallbacks, cb.isRunning() {
-                cb.sendData(bytes, .interactive)
-                return
-            }
-            terminal.acceptsShellInput = true
-            terminal.send(source: terminal, data: bytes[...])
+            core?.send(.text(command + "\n"))
         }
 
-        func tailText(maxLines: Int = 24) -> String {
-            let term = terminal.getTerminal()
-            let buf = term.buffer
-            let activeEnd = min(buf.lines.count, buf.yBase + buf.y + 1)
-            let start = max(0, activeEnd - maxLines)
-            var out = ""
-            out.reserveCapacity(2048)
-            if start < activeEnd {
-                for idx in start..<activeEnd {
-                    out.append(buf.lines[idx].translateToString(trimRight: true))
-                    out.append("\n")
-                }
-            }
-            return out
+        func sendInterrupt() {
+            core?.send(.bytes(Data([0x03])))
+        }
+
+        func tailText(maxLines: Int = 24) async -> String {
+            guard let core else { return "" }
+            await core.waitUntilParserIdle()
+            let bottom = core.state.scroll.bottomLine + max(1, terminal.currentLayout.rows)
+            let start = max(0, bottom - maxLines)
+            return await core.screenText(
+                range: TerminalTextRange(startRow: start, startCol: 0, endRow: bottom, endCol: Int.max)
+            )
         }
 
         func stop() {
-            if let mtkView = terminal.metalView, let orig = originalDelegate {
-                mtkView.delegate = orig
+            if let localSession {
+                Task { @MainActor in await localSession.detach() }
             }
-            metalProxy = nil
-            localSession?.stop()
             sshSession?.stop()
-            terminal.changeScrollback(100)
+            appearanceStore.scrollbackLines = 1_000
             terminal.removeFromSuperview()
         }
     }
 
     @MainActor
     func openSession(kind: SessionKind, frame: NSRect, scrollback: Int) async throws -> ManagedBenchSession {
+        let store = makeTestAppearanceStore()
+        store.scrollbackLines = scrollback
         switch kind {
         case .local:
             let req = WorkbenchLaunchRequest(
@@ -232,11 +221,29 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
                 preset: .custom,
                 customCommand: "env PS1='' /bin/sh"
             )
-            let session = LocalPTYSession(request: req, isDemo: false, isDark: true, appearanceStore: makeTestAppearanceStore())
+            let cpDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("airtty-bench-cp-\(UUID().uuidString)", isDirectory: true)
+            #if SSHMON_MAS
+            let launcher: any AirTTYLocalPTYLaunching = AirTTYUnsupportedLocalPTYLauncher()
+            #else
+            let stateDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("airtty-bench-state", isDirectory: true)
+            let launcher: any AirTTYLocalPTYLaunching = AirTTYLocalPTYClient(
+                socketPath: DaemonSocketPathResolver.resolvePath(),
+                stateDirectory: stateDir.path
+            )
+            #endif
+            let session = LocalPTYSession(
+                request: req,
+                isDemo: false,
+                isDark: true,
+                appearanceStore: store,
+                connectionService: connectionService,
+                localPTYLauncher: launcher,
+                checkpoints: TerminalCheckpointStore(directory: cpDir)
+            )
             session.terminal.frame = frame
-            session.terminal.changeScrollback(scrollback)
-            let started = session.start()
-            XCTAssertTrue(started, "LocalPTYSession failed to start")
+            session.start()
             return ManagedBenchSession(local: session)
 
         case .ssh(let server, _):
@@ -245,13 +252,10 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
                 isDemo: false,
                 useSavedCredentials: { false },
                 connectionService: connectionService,
-                appearanceStore: makeTestAppearanceStore()
+                appearanceStore: store
             )
             session.shellIntegrationAutoInject = false
-            session.scrollbackLimit = scrollback
-            session.metalRendererEnabled = SSHTerminalSession.isMetalHardwareSupported
             session.terminal.frame = frame
-            session.terminal.changeScrollback(scrollback)
             return ManagedBenchSession(ssh: session)
         }
     }
@@ -279,10 +283,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
     func attachAndWaitReady(_ managed: ManagedBenchSession, in window: NSWindow, scrollback: Int, timeoutSeconds: Double = 20) async throws {
         window.contentView = managed.terminal
         window.contentView?.layoutSubtreeIfNeeded()
-        if SSHTerminalSession.isMetalHardwareSupported && !managed.terminal.isUsingMetalRenderer {
-            try? managed.terminal.setUseMetal(true)
-        }
-        managed.terminal.changeScrollback(scrollback)
+        managed.appearanceStore.scrollbackLines = scrollback
 
         if let ssh = managed.sshSession {
             ssh.isPresented = true
@@ -299,14 +300,19 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
                 }
                 try await Task.sleep(for: .milliseconds(25))
             }
-            managed.terminal.changeScrollback(scrollback)
-            if SSHTerminalSession.isMetalHardwareSupported && !managed.terminal.isUsingMetalRenderer {
-                try? managed.terminal.setUseMetal(true)
+        } else if let local = managed.localSession {
+            let connectDeadline = CACurrentMediaTime() + timeoutSeconds
+            while !local.isConnected {
+                if let failure = local.createFailure {
+                    throw NSError(domain: "AirTTYBench", code: 6, userInfo: [NSLocalizedDescriptionKey: failure.userFacingSummary])
+                }
+                if CACurrentMediaTime() > connectDeadline {
+                    throw NSError(domain: "AirTTYBench", code: 7)
+                }
+                try await Task.sleep(for: .milliseconds(25))
             }
         }
 
-        // Wait briefly for shell initialization then verify round-trip echo sentinel
-        // (split literal so TTY input echo cannot match before command execution).
         try await Task.sleep(for: .milliseconds(250))
         let suffix = String(UUID().uuidString.prefix(8))
         let readyToken = "__AIRTTY_READY_\(suffix)__"
@@ -318,12 +324,13 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
     func waitForSentinel(_ token: String, in managed: ManagedBenchSession, timeoutSeconds: Double) async throws {
         let deadline = CACurrentMediaTime() + timeoutSeconds
         while CACurrentMediaTime() < deadline {
-            if managed.tailText(maxLines: 20).contains(token) {
+            let tail = await managed.tailText(maxLines: 20)
+            if tail.contains(token) {
                 return
             }
             try await Task.sleep(for: .milliseconds(16))
         }
-        let tail = managed.tailText(maxLines: 10)
+        let tail = await managed.tailText(maxLines: 10)
         throw NSError(
             domain: "AirTTYBench",
             code: 3,

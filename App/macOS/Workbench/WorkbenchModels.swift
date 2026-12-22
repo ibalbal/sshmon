@@ -147,13 +147,13 @@ struct WorkbenchSessionItem: Identifiable, Equatable, Sendable {
     let isConnected: Bool
     let isDetached: Bool
     let hasUnreadOutput: Bool
-    let isLocalScaffold: Bool
     let launchCommand: String?
     let agentKind: WorkbenchAgentKind?
     let turnState: WorkbenchTurnState
     let pendingApproval: WorkbenchPendingApproval?
     var hasCompletedUnreadTask: Bool = false
     var isOffline: Bool = false
+    var isDemoPreview: Bool = false
 
     var isWaitingApproval: Bool {
         pendingApproval != nil || turnState == .waitingApproval
@@ -164,11 +164,12 @@ struct WorkbenchSessionItem: Identifiable, Equatable, Sendable {
     }
 
     var localizedStatusLabel: String {
+        if isDemoPreview { return "预览" }
         if isWaitingApproval { return "等待审批" }
         if turnState == .working { return "运行中" }
         if isCompletedUnread { return "已完成" }
         if isOffline || turnState == .failed { return "已断开" }
-        return isConnected ? "空闲" : "就绪"
+        return isConnected ? "空闲" : "未连接"
     }
 
     /// Deterministic rank for default `按状态` sidebar sorting:

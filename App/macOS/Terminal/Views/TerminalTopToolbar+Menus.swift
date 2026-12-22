@@ -131,7 +131,7 @@ struct TerminalSplitMenuButton: View {
                 }
                 Divider()
                 Button(role: .destructive) {
-                    _ = splitContainer.closePane(activeSession.id)
+                    splitContainer.requestClosePane(activeSession.id)
                 } label: {
                     Label("关闭当前分屏  ⌘W", systemImage: "xmark.rectangle")
                 }

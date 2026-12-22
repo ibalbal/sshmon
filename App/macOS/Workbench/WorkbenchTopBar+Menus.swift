@@ -135,7 +135,7 @@ extension WorkbenchTopBar {
                         Label("聚焦下一分屏  ⌥⌘→", systemImage: "arrow.right.square")
                     }
                     Divider()
-                    Button(role: .destructive) { _ = splitContainer.closePane(focusedPane.id) } label: {
+                    Button(role: .destructive) { remote.requestCloseSplitPane(focusedPane.id) } label: {
                         Label("关闭当前分屏", systemImage: "xmark.rectangle")
                     }
                 }

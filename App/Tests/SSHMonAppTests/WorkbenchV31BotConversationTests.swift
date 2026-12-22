@@ -53,7 +53,7 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
         XCTAssertEqual(updated.messages[2].outputExcerpt, "## main\n M App.swift")
     }
 
-    func testManualAndAutoChildTerminalSyncRedactsSecretsAndDeduplicates() throws {
+    func testManualAndAutoChildTerminalSyncRedactsSecretsAndDeduplicates() async throws {
         let store = WorkbenchBotStore()
         var viewingChat = false
         store.onIsViewingConversation = { _ in viewingChat }
@@ -91,13 +91,14 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
 
         // Manual sync with secret tokens MUST redact before persisting in `messages`.
         let rawSecret = "Authorization: Bearer super_secret_token_999\nOPENAI_API_KEY=sk-proj1234567890abcdef\nstatus=ok"
-        let synced = try XCTUnwrap(store.syncManualTerminalOutput(
+        let syncedResult = await store.syncManualTerminalOutput(
             botID: bot.id,
             sessionID: childSID,
             command: "curl -H 'Authorization: Bearer topsecret12345' https://api.example.com",
             exitCode: 0,
             excerpt: rawSecret
-        ))
+        )
+        let synced = try XCTUnwrap(syncedResult)
         XCTAssertTrue(synced.isManualTerminalSync)
         XCTAssertEqual(synced.role, .subtask)
         XCTAssertEqual(synced.sessionID, childSID)

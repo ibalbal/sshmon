@@ -62,12 +62,15 @@ extension AppModel {
             )
         }
         store.onCaptureTerminalExcerpt = { [weak self] sessionID in
-            self?.captureSanitizedTerminalExcerpt(for: sessionID)
+            await self?.captureSanitizedTerminalExcerpt(for: sessionID)
         }
         store.onIsViewingConversation = { [weak self] botID in
             guard let self else { return false }
             let states = self.workbenchState.windowControllers.map(\.state) + [self.workbenchState]
-            return states.contains { $0.selectedBotID == botID && $0.botStageMode.isConversation }
+            return states.contains {
+                let stage = self.resolveWorkbenchStage(in: $0)
+                return stage.botID == botID && stage.isShowingBotConversation
+            }
         }
         store.onHealthyEngines = { [weak self] excluded in
             self?.workbenchQuotaCoordinator.healthyEngines(excluding: excluded) ?? []
@@ -165,32 +168,28 @@ extension AppModel {
         }
 
         let visibleWin = (resolvedController?.window.isVisible == true) ? resolvedController?.window : nil
-        let activePTYSessionID: UUID? = switch stageMode {
-        case .terminal(let sid): sid
-        case .conversation: wb.botSplitTerminalVisible ? (bot.activeSessionID ?? bot.sessionIDs.first) : nil
-        }
-
-        if let sid = activePTYSessionID, let hostNodeID = nodeID(forSessionID: sid) {
+        let stage = resolveWorkbenchStage(in: wb)
+        if let terminal = stage.terminal, let hostNodeID = nodeID(forSessionID: terminal.tabID) {
             wb.selectedNodeID = hostNodeID
-            wb.selectedSessionID = sid
-            let isLocal = (hostNodeID == WorkbenchNodeItem.localMacNodeID)
+            wb.selectedSessionID = terminal.tabID
+            let isLocal = terminal.isLocal
             wb.reconcileCompanionTab(isLocal: isLocal)
             if isLocal {
                 syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
                 syncWorkbenchPresentedSFTP(for: nil, in: wb)
-                if !stageMode.isConversation { localPTYSession(for: sid)?.focus(in: visibleWin) }
+                if !stage.isShowingBotConversation { localPTYSession(for: terminal.tabID)?.focus(in: visibleWin) }
             } else {
                 selectedID = hostNodeID
-                setActiveTerminalTab(sid)
+                setActiveTerminalTab(terminal.tabID)
                 syncWorkbenchPresentedRemoteSession(
-                    to: visibleWin != nil ? sid : nil, in: wb,
-                    activateIn: visibleWin, focus: !stageMode.isConversation
+                    to: visibleWin != nil ? terminal.tabID : nil, in: wb,
+                    activateIn: visibleWin, focus: !stage.isShowingBotConversation
                 )
             }
         } else {
             let primary = bot.primaryNodeID
             wb.selectedNodeID = primary
-            wb.selectedSessionID = bot.activeSessionID ?? bot.sessionIDs.first
+            wb.selectedSessionID = bot.activeSessionID
             wb.reconcileCompanionTab(isLocal: primary == WorkbenchNodeItem.localMacNodeID)
             syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
         }
@@ -321,19 +320,27 @@ extension AppModel {
     }
 
     func latestStandaloneSessionID(for nodeID: UUID) -> UUID? {
-        let owned = workbenchBotStore.ownedSessionIDs
+        let owned = workbenchState.botStore?.ownedSessionIDs ?? []
         if nodeID == WorkbenchNodeItem.localMacNodeID {
-            return workbenchState.localSessions.last(where: { !owned.contains($0.id) })?.id
+            return WorkbenchStageResolution.fallbackStandaloneSessionID(
+                from: workbenchState.localSessions.map(\.id),
+                botOwnedSessionIDs: owned
+            )
         }
-        return sessions(for: nodeID).last(where: { !owned.contains($0.id) })?.id
+        return WorkbenchStageResolution.fallbackStandaloneSessionID(
+            from: sessions(for: nodeID).map(\.id),
+            botOwnedSessionIDs: owned
+        )
     }
 
     func standaloneSessionCount(for nodeID: UUID) -> Int {
-        let owned = workbenchBotStore.ownedSessionIDs
         if nodeID == WorkbenchNodeItem.localMacNodeID {
-            return workbenchState.localSessions.filter { !owned.contains($0.id) }.count
+            let owned = workbenchState.botStore?.ownedSessionIDs ?? []
+            return workbenchState.localSessions.filter {
+                WorkbenchStageResolution.isStandaloneSession($0.id, botOwnedSessionIDs: owned)
+            }.count
         }
-        return sessions(for: nodeID).filter { !owned.contains($0.id) }.count
+        return standaloneSessions(for: nodeID).count
     }
 
     func enableBotAutonomousAndApprove(_ approval: WorkbenchPendingApproval) {

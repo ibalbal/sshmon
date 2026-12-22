@@ -9,6 +9,16 @@ extension AppModel {
         terminalSessions.filter { $0.server.id == id }
     }
 
+    /// Standalone remote terminal sessions for `id` (excluding Bot-owned sessions via the
+    /// single shared `WorkbenchStageResolution.isStandaloneSession` predicate).
+    func standaloneSessions(for id: UUID) -> [SSHTerminalSession] {
+        let owned = workbenchState.botStore?.ownedSessionIDs ?? []
+        return terminalSessions.filter {
+            $0.server.id == id
+                && WorkbenchStageResolution.isStandaloneSession($0.id, botOwnedSessionIDs: owned)
+        }
+    }
+
     func session(byTabID tabID: UUID) -> SSHTerminalSession? {
         terminalSessions.first { $0.id == tabID }
     }
@@ -30,7 +40,7 @@ extension AppModel {
         terminalSessions.remove(at: idx)
         discardSFTPSessions(forSessionID: tabID)
         if activeTerminalByHost[target.server.id] == tabID {
-            activeTerminalByHost[target.server.id] = sessions(for: target.server.id).last?.id
+            activeTerminalByHost[target.server.id] = standaloneSessions(for: target.server.id).last?.id
         }
     }
 
@@ -90,10 +100,11 @@ extension AppModel {
         return createAdditionalTerminalSession(for: hostID)
     }
 
-    private func registerWorkspaceWindow(_ controller: WorkspaceWindowController) {
+    func registerWorkspaceWindow(_ controller: WorkspaceWindowController) {
         controller.onDidClose = { [weak self] closed in
             guard let self else { return }
             self.workspaceWindows.removeAll { $0 === closed }
+            self.persistWorkspaceLayoutManifest()
             self.workspaceRevision &+= 1
             self.notifyLowFrequencyStateChanged()
             self.standardWindowsDidChange?(false)
@@ -150,25 +161,59 @@ extension AppModel {
         return controller
     }
 
-    private func makeTerminalSession(for id: UUID) -> SSHTerminalSession? {
+    func makeTerminalSession(
+        for id: UUID,
+        explicitID: UUID? = nil,
+        instanceNumber explicitInstance: Int? = nil
+    ) -> SSHTerminalSession? {
         guard !isShuttingDown, let state = states[id] else { return nil }
-        let instance = (nextTerminalInstanceByHost[id] ?? 0) + 1
-        nextTerminalInstanceByHost[id] = instance
+        let instance: Int
+        if let explicitInstance {
+            instance = max(1, explicitInstance)
+            nextTerminalInstanceByHost[id] = max(nextTerminalInstanceByHost[id] ?? 0, instance)
+        } else {
+            instance = (nextTerminalInstanceByHost[id] ?? 0) + 1
+            nextTerminalInstanceByHost[id] = instance
+        }
+        let serverDef = state.server
         let session = SSHTerminalSession(
+            id: explicitID ?? UUID(),
             instanceNumber: instance,
-            server: state.server,
+            server: serverDef,
             isDemo: isDemo,
-            jumpHost: jumpChannel(for: state.server),
+            jumpHost: jumpChannel(for: serverDef),
             useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
             connectionService: connectionService,
             ensureMeshDaemonReady: { [weak self] in
                 await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
             },
-            appearanceStore: terminalAppearanceStore
+            appearanceStore: terminalAppearanceStore,
+            checkpoints: terminalCheckpointStore,
+            checkpointingProvider: { [weak self] in
+                self?.trustedIdentityProvider.checkpointContext(for: serverDef)
+            },
+            hostingResolverProvider: { [weak self] in
+                let isDirect = !(self?.meshController.usesInProcessEngine ?? true)
+                return self?.trustedIdentityProvider.hostingResolver(for: serverDef, isDirectDaemon: isDirect)
+                    ?? MacTerminalHostingResolver(isDirectDaemon: false, expectedPeerNodeID: serverDef.isPeerSelfHost ? serverDef.peerNodeID : nil)
+            },
+            closeConfirmation: terminalCloseConfirmation
         )
         session.onOpenTabInCurrentDirectory = { [weak self, weak session] in
             guard let self, let session else { return }
             self.openTabInCurrentDirectory(from: session.id)
+        }
+        session.onDetachRequested = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.detachRemoteTab(session.id)
+        }
+        session.onForgetRequested = { [weak self, weak session] in
+            guard let self, let session else { return }
+            let win = session.terminal.window ?? self.workbenchWindowController?.window ?? self.primaryWorkspaceWindow?.window
+            self.requestForgetRemoteTab(session.id, in: win)
+        }
+        session.onLayoutChanged = { [weak self] in
+            self?.persistWorkspaceLayoutManifest()
         }
         session.didConnect = { [weak self, weak session] in
             guard let self else { return }
@@ -218,6 +263,8 @@ extension AppModel {
         return session
     }
 
+    /// Returns an existing standalone remote session for `id`, or creates a fresh standalone
+    /// session when none exist (never reuses Bot-owned sessions).
     func terminalSession(for id: UUID) -> SSHTerminalSession? {
         if let existing = existingTerminalSession(for: id) { return existing }
         return makeTerminalSession(for: id)
@@ -228,12 +275,15 @@ extension AppModel {
         makeTerminalSession(for: id)
     }
 
+    /// Returns an existing standalone remote session for `id` using the same
+    /// `WorkbenchStageResolution.isStandaloneSession` predicate as stage resolution.
     func existingTerminalSession(for id: UUID) -> SSHTerminalSession? {
+        let standalone = standaloneSessions(for: id)
         if let activeID = activeTerminalByHost[id],
-           let match = terminalSessions.first(where: { $0.id == activeID && $0.server.id == id }) {
+           let match = standalone.first(where: { $0.id == activeID }) {
             return match
         }
-        return terminalSessions.first { $0.server.id == id }
+        return standalone.first
     }
 
     func prepareSharedTerminal(for id: UUID) -> SSHTerminalSession? {

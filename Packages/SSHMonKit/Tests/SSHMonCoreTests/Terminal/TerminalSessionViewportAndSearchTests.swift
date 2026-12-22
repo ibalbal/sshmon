@@ -264,7 +264,15 @@ final class TerminalSessionViewportAndSearchTests: XCTestCase {
         let insensitive = await session.search(TerminalSearchQuery(text: "alpha", caseSensitive: false))
         XCTAssertEqual(
             insensitive,
-            TerminalSearchSummary(generation: 1, matchCount: 25, currentIndex: 0, truncated: false, status: .ready)
+            TerminalSearchSummary(
+                generation: 1,
+                matchCount: 25,
+                currentIndex: 0,
+                truncated: false,
+                status: .ready,
+                matchRows: Array(0..<25),
+                totalRows: 26
+            )
         )
 
         let sensitiveMiss = await session.search(TerminalSearchQuery(text: "alpha", caseSensitive: true))
@@ -276,7 +284,15 @@ final class TerminalSessionViewportAndSearchTests: XCTestCase {
         let regexHit = await session.search(TerminalSearchQuery(text: "beta1[0-9]", caseSensitive: true, isRegex: true))
         XCTAssertEqual(
             regexHit,
-            TerminalSearchSummary(generation: 3, matchCount: 10, currentIndex: 0, truncated: false, status: .ready)
+            TerminalSearchSummary(
+                generation: 3,
+                matchCount: 10,
+                currentIndex: 0,
+                truncated: false,
+                status: .ready,
+                matchRows: Array(10..<20),
+                totalRows: 26
+            )
         )
 
         let cleared = await session.search(nil)

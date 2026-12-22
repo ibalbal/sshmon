@@ -2,7 +2,74 @@ import SSHMonCore
 import SwiftUI
 
 extension WorkbenchRootView {
-    func botChildTerminalPane(bot: WorkbenchBot, sessionID: UUID, isSplitPane: Bool) -> some View {
+    func botHeader(for bot: WorkbenchBot, stage: WorkbenchStageContent, canSplit: Bool) -> some View {
+        let headerStageMode: WorkbenchBotStageMode = {
+            if case .botTerminal(_, let terminal) = stage {
+                return .terminal(terminal.tabID)
+            }
+            return .conversation
+        }()
+        let isSplitVisible: Bool = {
+            if case .botSplit = stage { return true }
+            return false
+        }()
+        return WorkbenchBotHeaderBar(
+            bot: bot,
+            stageMode: headerStageMode,
+            unreadConversationCount: botStore.unreadConversationCount(for: bot.id),
+            isSplitVisible: isSplitVisible,
+            canSplit: canSplit,
+            machineTabs: buildMachineTabs(for: bot, stage: stage),
+            availableNodes: nodes,
+            detectedCLIsForNode: { botStore.detectedCLIs(for: $0) },
+            onProbeNode: { nid in
+                Task { @MainActor in await botStore.refreshDiscovery(for: nid) }
+            },
+            onSelectConversation: {
+                model.switchBotToConversation(botID: bot.id, in: ownerWindow)
+            },
+            onSelectSession: { sid in
+                model.switchBotActiveSession(botID: bot.id, sessionID: sid, in: ownerWindow)
+            },
+            onOpenChildCLI: { draft in
+                let targetName = model.nodeName(for: draft.nodeID)
+                if let sid = botStore.openChildCLITerminal(
+                    for: bot.id,
+                    nodeID: draft.nodeID,
+                    engine: draft.engine,
+                    workingDirectory: draft.workingDirectory,
+                    initialPrompt: draft.initialPrompt,
+                    resumePrimaryRef: draft.resumePrimaryRef,
+                    nodeName: targetName
+                ) {
+                    model.switchBotActiveSession(botID: bot.id, sessionID: sid, in: ownerWindow)
+                }
+            },
+            onToggleSplit: {
+                model.toggleBotSplitTerminal(for: bot.id, in: ownerWindow)
+            },
+            onOpenStepsGraph: { model.openWorkbenchOrchestration(.dagCanvas, in: ownerWindow) },
+            onOpenDiff: {
+                model.openWorkbenchCompanionTab(activeNode.isLocal ? .diff : .timeline, in: ownerWindow)
+            },
+            onRequestEditDirectory: { state.botDirectoryEditTargetID = bot.id },
+            onRequestRename: { state.botRenameTargetID = bot.id },
+            onArchiveBot: {
+                botStore.archiveBot(bot.id)
+                if state.selectedBotID == bot.id { state.selectedBotID = nil }
+            },
+            onRetryNow: { botStore.retryBotNow(bot.id) },
+            onSwitchEngine: { botStore.switchBotEngineNow(bot.id, to: $0) },
+            onCancelResume: { botStore.cancelResumeTask(bot.id) }
+        )
+    }
+
+    func botChildTerminalPane(
+        bot: WorkbenchBot,
+        terminal: WorkbenchStageTerminal,
+        isSplitPane: Bool
+    ) -> some View {
+        let sessionID = terminal.tabID
         let link = bot.terminalLinks.first(where: { $0.sessionID == sessionID })
         let hostID = link?.nodeID ?? model.nodeID(forSessionID: sessionID) ?? bot.primaryNodeID
         let hostName = model.nodeName(for: hostID)
@@ -21,7 +88,7 @@ extension WorkbenchRootView {
                     model.switchBotToConversation(botID: bot.id, in: ownerWindow)
                 },
                 onSyncOutputToConversation: {
-                    botStore.syncManualTerminalOutput(botID: bot.id, sessionID: sessionID) != nil
+                    await botStore.syncManualTerminalOutput(botID: bot.id, sessionID: sessionID) != nil
                 },
                 onPromoteToStandalone: {
                     state.botStageMode = .conversation
@@ -29,29 +96,13 @@ extension WorkbenchRootView {
                     _ = botStore.detachSessionToStandalone(sessionID, from: bot.id)
                 }
             )
-            if let localScaffold = sharedState.localSessions.first(where: { $0.id == sessionID && $0.isLocalScaffold }),
-               model.localPTYSession(for: sessionID) == nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(verbatim: "[Preview] \(hostName) · \(localScaffold.title) · \(localScaffold.directory)")
-                        .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(MonitorColor.mint)
-                    Text(verbatim: localScaffold.statusText)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(MonitorColor.secondary)
-                    Spacer()
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(AirTTYPalette.Surface.canvas)
-            } else {
-                terminalCanvasSlot(sessionID: sessionID)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            terminalCanvasSlot(for: terminal)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    func buildMachineTabs(for bot: WorkbenchBot) -> [WorkbenchBotMachineTab] {
-        let selectedID = state.botStageMode.terminalSessionID ?? bot.activeSessionID ?? bot.sessionIDs.first
+    func buildMachineTabs(for bot: WorkbenchBot, stage: WorkbenchStageContent) -> [WorkbenchBotMachineTab] {
+        let selectedID = stage.displayedTabID ?? bot.activeSessionID
         let linksBySession = Dictionary(uniqueKeysWithValues: bot.terminalLinks.map { ($0.sessionID, $0) })
         var orderedIDs = bot.terminalLinks.map(\.sessionID)
         for sid in bot.sessionIDs where linksBySession[sid] == nil { orderedIDs.append(sid) }

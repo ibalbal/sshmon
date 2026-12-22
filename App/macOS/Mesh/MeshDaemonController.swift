@@ -144,6 +144,7 @@ final class MeshDaemonController {
 
     @ObservationIgnored var onPeersUpdatedForSync: (@MainActor () -> Void)?
     @ObservationIgnored var onPeerDeleted: (@MainActor (String) -> Void)?
+    @ObservationIgnored var onWillLogoutAccount: (@MainActor () async -> Void)?
     @ObservationIgnored var syncFeedbackClearTask: Task<Void, Never>?
 
     let isDemo: Bool

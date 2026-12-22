@@ -10,7 +10,7 @@ struct WorkbenchBotSubTerminalBar: View {
     let workingDirectory: String
     let isSplitPane: Bool
     let onReturnToConversation: () -> Void
-    let onSyncOutputToConversation: () -> Bool
+    let onSyncOutputToConversation: () async -> Bool
     let onPromoteToStandalone: () -> Void
 
     @State private var syncedRecently = false
@@ -58,10 +58,14 @@ struct WorkbenchBotSubTerminalBar: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-                if onSyncOutputToConversation() {
-                    syncedRecently = true
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(1.6))
+                Task { @MainActor in
+                    if await onSyncOutputToConversation() {
+                        syncedRecently = true
+                        do {
+                            try await Task.sleep(for: .seconds(1.6))
+                        } catch {
+                            return
+                        }
                         syncedRecently = false
                     }
                 }

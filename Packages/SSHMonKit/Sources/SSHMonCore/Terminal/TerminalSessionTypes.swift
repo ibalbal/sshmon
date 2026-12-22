@@ -40,58 +40,6 @@ public enum TerminalSelectionRequest: Sendable, Equatable {
     case all
 }
 
-/// Search query executed off-lock between parse slices (§3.1).
-public struct TerminalSearchQuery: Sendable, Equatable {
-    public var text: String
-    public var caseSensitive: Bool
-    public var isRegex: Bool
-
-    public init(text: String, caseSensitive: Bool = false, isRegex: Bool = false) {
-        self.text = text
-        self.caseSensitive = caseSensitive
-        self.isRegex = isRegex
-    }
-}
-
-/// Search navigation direction (§13.3).
-public enum TerminalSearchDirection: Sendable, Equatable {
-    case previous
-    case next
-}
-
-/// Terminal search / navigation result status (§13.3).
-public enum TerminalSearchStatus: Sendable, Equatable {
-    case ready
-    case noMatches
-    case cleared
-    case invalidRegex
-    case superseded
-    case stale
-}
-
-/// Search result summary with monotonic generation, current index, hard hit ceiling (10,000), and status (§13.3).
-public struct TerminalSearchSummary: Sendable, Equatable {
-    public let generation: UInt64
-    public let matchCount: Int
-    public let currentIndex: Int?
-    public let truncated: Bool
-    public let status: TerminalSearchStatus
-
-    public init(
-        generation: UInt64,
-        matchCount: Int,
-        currentIndex: Int?,
-        truncated: Bool,
-        status: TerminalSearchStatus
-    ) {
-        self.generation = generation
-        self.matchCount = matchCount
-        self.currentIndex = currentIndex
-        self.truncated = truncated
-        self.status = status
-    }
-}
-
 public typealias TerminalTextRange = TerminalSelectionRange
 
 /// Live OSC 52 clipboard write request delivered to platform UI according to `TerminalOSC52Policy`.

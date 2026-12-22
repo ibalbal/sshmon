@@ -4,7 +4,7 @@ import SwiftUI
 extension WorkbenchRootView {
     func sidebarView(
         allApprovals: [WorkbenchPendingApproval],
-        currentSession: WorkbenchSessionItem?
+        stage: WorkbenchStageContent
     ) -> some View {
         WorkbenchSidebarView(
             bots: botStore.activeBots,
@@ -12,9 +12,9 @@ extension WorkbenchRootView {
             globalAutonomyDefaults: botStore.globalDefaults,
             nodes: nodes,
             pendingApprovals: allApprovals,
-            selectedBotID: activeBot?.id,
+            selectedBotID: stage.botID,
             selectedNodeID: activeNode.id,
-            selectedSessionID: currentSession?.id ?? state.selectedSessionID,
+            selectedSessionID: stage.displayedTabID,
             meshController: model.meshController,
             sessionSortMode: $state.sessionSortMode,
             inboxExpanded: $state.inboxExpanded,

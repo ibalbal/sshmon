@@ -44,7 +44,7 @@ final class WorkbenchBotStore {
     /// Fetches optional `airtty-hook-bridge` environment variables from the loopback Approval Broker.
     @ObservationIgnored var onFetchBrokerEnv: ((_ sessionID: UUID, _ workspaceRoot: String?) async -> [String: String])?
     /// Captures recent sanitized viewport/OSC-133 excerpt from an active local or remote terminal.
-    @ObservationIgnored var onCaptureTerminalExcerpt: ((_ sessionID: UUID) -> TerminalExcerptCapture?)?
+    @ObservationIgnored var onCaptureTerminalExcerpt: (@MainActor (_ sessionID: UUID) async -> TerminalExcerptCapture?)?
     /// Optional test/injection seam returning a custom `AsyncStream<BotCLIStreamEvent>` for a turn.
     @ObservationIgnored var onCustomTurnStream: ((_ bot: WorkbenchBot, _ concreteEngine: String, _ prompt: String, _ runID: UUID) -> AsyncStream<BotCLIStreamEvent>?)?
     /// Returns true if the user is actively viewing `botID`'s main `对话` thread.

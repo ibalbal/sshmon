@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import SSHMonTestSupport
 import XCTest
 @testable import SwiftTerm
 @testable import SSHMonApp
@@ -196,7 +197,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
     // MARK: - 3. Split Container sendShellCommand Routing
 
     @MainActor
-    func testSendShellCommandRoutesToActiveCompanionDisplaySessionAfterSplitSwitchOrPrimaryClose() throws {
+    func testSendShellCommandRoutesToActiveCompanionDisplaySessionAfterSplitSwitchOrPrimaryClose() async throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "split-route", host: "demo.invalid", username: "deploy")
         let primary = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
@@ -204,48 +205,55 @@ final class AppleStandardsRemediationTests: XCTestCase {
         primary.showPreview()
 
         let companion = try XCTUnwrap(primary.splitRight())
+        companion.showPreview()
         XCTAssertTrue(primary.splitContainer.displaySession === companion)
 
         // 1. While companion is focused, sendShellCommand on primary forwards to companion.
         primary.sendShellCommand("echo switched_to_companion")
-        let companionBuffer1 = String(decoding: companion.terminal.getTerminal().getBufferAsData(), as: UTF8.self)
-        let primaryBuffer1 = String(decoding: primary.terminal.getTerminal().getBufferAsData(), as: UTF8.self)
+        let companionBuffer1 = try await waitForAirTTYTerminalOutput(companion, containing: "echo switched_to_companion")
+        let primaryBuffer1 = await terminalScreenText(of: primary)
         XCTAssertTrue(companionBuffer1.contains("echo switched_to_companion"))
         XCTAssertFalse(primaryBuffer1.contains("echo switched_to_companion"))
 
         // 2. After closing the primary pane, sendShellCommand on primary still routes to surviving companion.
-        XCTAssertTrue(primary.splitContainer.closePane(primary.id))
+        primary.requestCloseSplitPane(primary.id)
         XCTAssertEqual(primary.splitContainer.paneCount, 1)
         XCTAssertTrue(primary.splitContainer.displaySession === companion)
 
         primary.sendShellCommand("echo after_primary_closed")
-        let companionBuffer2 = String(decoding: companion.terminal.getTerminal().getBufferAsData(), as: UTF8.self)
-        let primaryBuffer2 = String(decoding: primary.terminal.getTerminal().getBufferAsData(), as: UTF8.self)
+        let companionBuffer2 = try await waitForAirTTYTerminalOutput(companion, containing: "echo after_primary_closed")
+        let primaryBuffer2 = await terminalScreenText(of: primary)
         XCTAssertTrue(companionBuffer2.contains("echo after_primary_closed"))
         XCTAssertFalse(primaryBuffer2.contains("echo after_primary_closed"))
 
         // 3. Non-demo verification: closed primary never spawns a ghost SSH connection when companion is active.
+        let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 6, observedAt: Date())
+        let service = FakeConnectionService(defaultRoute: route)
         let liveServer = ServerDefinition(name: "live-split", host: "10.0.0.77", username: "root")
-        let livePrimary = SSHTerminalSession(server: liveServer, isDemo: false, appearanceStore: makeTestAppearanceStore())
+        let livePrimary = SSHTerminalSession(
+            server: liveServer, isDemo: false, connectionService: service, appearanceStore: makeTestAppearanceStore()
+        )
+        livePrimary.shellIntegrationAutoInject = false
         livePrimary.useInMemoryClipboardForTesting()
         let liveCompanion = try XCTUnwrap(livePrimary.splitRight())
+        liveCompanion.shellIntegrationAutoInject = false
         defer {
             livePrimary.stop()
             liveCompanion.stop()
         }
-        XCTAssertTrue(livePrimary.splitContainer.closePane(livePrimary.id))
+        livePrimary.requestCloseSplitPane(livePrimary.id)
 
-        liveCompanion.status = .connected
-        liveCompanion.terminal.acceptsShellInput = true
-        var primaryBytes: [UInt8] = []
-        var companionBytes: [UInt8] = []
-        livePrimary.terminal.outgoingDataObserver = { primaryBytes.append(contentsOf: $0) }
-        liveCompanion.terminal.outgoingDataObserver = { companionBytes.append(contentsOf: $0) }
+        let companionHandle = try await openAirTTYTestTerminal(liveCompanion, using: service, route: route)
+        companionHandle.emitOutput("ready$ ")
+        _ = try await waitForAirTTYTerminalOutput(liveCompanion, containing: "ready$")
+        let (writes, receipt) = AsyncStream<Data>.makeStream()
+        companionHandle.setWriteAction { receipt.yield($0) }
 
         livePrimary.sendShellCommand("uname -a")
-        XCTAssertEqual(String(decoding: companionBytes, as: UTF8.self), "uname -a\r")
-        XCTAssertTrue(primaryBytes.isEmpty)
+        let written = try await nextAirTTYTestEvent(writes, "companion shell command write")
+        XCTAssertEqual(String(decoding: written, as: UTF8.self), "uname -a\r")
         XCTAssertFalse(livePrimary.hasStarted, "Closed primary pane must never start a background ghost SSH session")
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
     }
 
     // MARK: - 4. ApplicationDelegate Nil-Model Guard & Custom Defaults Isolation

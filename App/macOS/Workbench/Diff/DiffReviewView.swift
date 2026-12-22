@@ -128,14 +128,24 @@ struct DiffReviewView: View {
         .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.75) }
     }
 
+    var canSendOpenNotes: Bool {
+        store.pendingSendCount > 0 && !store.isSendingNotes && store.hasTerminalDeliveryWiring
+    }
+
+    func sendOpenNotesFromButton() {
+        guard canSendOpenNotes else { return }
+        guard let boundTarget = store.captureActiveWriteTarget?() else {
+            store.lastError = "没有可投递的终端。"
+            return
+        }
+        Task { @MainActor in await store.sendOpenNotesToAgent(boundTarget: boundTarget) }
+    }
+
     private var sendButton: some View {
-        Button {
-            Task { @MainActor in await store.sendOpenNotesToAgent() }
-        } label: {
+        Button(action: sendOpenNotesFromButton) {
             HStack(spacing: 4) {
                 if store.isSendingNotes { ProgressView().controlSize(.mini) } else { Image(systemName: "paperplane.fill") }
-                Text(verbatim: "发送 \(store.pendingSendCount) 条批注给 Agent")
-                    .monospacedDigit()
+                Text(verbatim: "发送 \(store.pendingSendCount) 条批注给 Agent").monospacedDigit()
             }
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(SettingsPalette.onBlue)
@@ -143,7 +153,7 @@ struct DiffReviewView: View {
         .buttonStyle(.borderedProminent)
         .tint(MonitorColor.blue)
         .controlSize(.small)
-        .disabled(store.pendingSendCount == 0 || store.isSendingNotes || store.sendToTerminal == nil)
+        .disabled(!canSendOpenNotes)
     }
 
     // MARK: - Content

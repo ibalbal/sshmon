@@ -3,13 +3,12 @@ import Foundation
 import QuartzCore
 
 extension SSHShellView {
-    // MARK: - Subtle 120ms Visual Bell Layer Flash (Zero Subview Churn, Metal + CoreGraphics Safe)
+    // MARK: - Subtle 120ms Visual Bell Overlay (Respects Reduce Motion & `visualBellEnabled`)
 
     static let visualBellDurationSeconds: TimeInterval = 0.12
 
     func triggerVisualBellFlash(duration: TimeInterval = visualBellDurationSeconds) {
         guard visualBellEnabled else { return }
-        visualBellFlashCountForTesting += 1
         isVisualBellFlashing = true
 
         wantsLayer = true
@@ -35,15 +34,16 @@ extension SSHShellView {
                 flashLayer = created
             }
 
-            let isDark = appliedColorKey?.paletteIsDark ?? true
-            let tint = isDark
+            let tint = appliedPaletteIsDark
                 ? NSColor(calibratedWhite: 1.0, alpha: 0.13)
                 : NSColor(calibratedRed: 0.98, green: 0.62, blue: 0.22, alpha: 0.16)
             flashLayer.frame = bounds
             flashLayer.backgroundColor = tint.cgColor
             flashLayer.removeAllAnimations()
 
-            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let reduceMotion = appearanceInput.accessibility.reduceMotion
+                || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if reduceMotion {
                 flashLayer.opacity = 0.55
             } else {
                 flashLayer.opacity = 0

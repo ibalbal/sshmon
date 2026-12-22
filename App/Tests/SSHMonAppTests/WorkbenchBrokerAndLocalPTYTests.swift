@@ -129,7 +129,7 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
             WorkbenchSessionItem(
                 id: sessionUUID, nodeID: WorkbenchNodeItem.localMacNodeID, title: "claude",
                 directory: "~", statusText: "running", isConnected: true, isDetached: false,
-                hasUnreadOutput: false, isLocalScaffold: false, launchCommand: "claude",
+                hasUnreadOutput: false, launchCommand: "claude",
                 agentKind: .claude, turnState: .idle, pendingApproval: nil
             )
         ]
@@ -245,122 +245,69 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
     }
 
     @MainActor
-    func testLocalPTYSessionDemoModeGuardAndProxyEnvPreservation() async {
+    func testLocalPTYSessionDemoModeGuardAndMinimalLaunchEnvSpec() async throws {
         _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("airtty-broker-localpty-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            do {
+                if FileManager.default.fileExists(atPath: tempDir.path) {
+                    try FileManager.default.removeItem(at: tempDir)
+                }
+            } catch {
+                XCTFail("Failed to remove temp checkpoint dir: \(error)")
+            }
+        }
+
         let request = WorkbenchLaunchRequest(
             nodeID: WorkbenchNodeItem.localMacNodeID,
             directory: "~",
             preset: .claudeCode,
             customCommand: ""
         )
-        let demoSession = LocalPTYSession(request: request, isDemo: true, isDark: true, appearanceStore: makeTestAppearanceStore())
-        XCTAssertTrue(demoSession.isScaffoldOnly)
-        XCTAssertFalse(demoSession.start())
+        let demoSession = LocalPTYSession(
+            request: request,
+            isDemo: true,
+            isDark: true,
+            appearanceStore: makeTestAppearanceStore(),
+            connectionService: nil,
+            localPTYLauncher: nil,
+            checkpoints: TerminalCheckpointStore(directory: tempDir)
+        )
+        demoSession.start()
+        await demoSession.waitForLaunchSettlement()
         XCTAssertFalse(demoSession.isRunning)
         XCTAssertFalse(demoSession.isConnected)
-        XCTAssertNil(demoSession.childPID)
         demoSession.clearScreen()
-        demoSession.stop()
+        await demoSession.detach()
 
         let demoModel = AppModel(isDemo: true)
         XCTAssertNil(demoModel.spawnLocalPTYSession(request))
         XCTAssertTrue(demoModel.workbenchState.localPTYSessions.isEmpty)
         await demoModel.shutdown()
 
-        // N10 invariant: native user proxy env vars MUST stay strictly untouched.
-        let baseEnv = [
-            "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
-            "LC_ALL": "C",
-            "LANG": "C",
-            "HTTP_PROXY": "http://127.0.0.1:7890",
-            "HTTPS_PROXY": "http://127.0.0.1:7890",
-            "NO_PROXY": "localhost,127.0.0.1,.corp.local",
-            "http_proxy": "http://127.0.0.1:7890"
-        ]
-        let merged = LocalPTYSession.buildEnvironment(
-            base: baseEnv,
-            additionalEnv: [
-                "AIRTTY_HOOK_TOKEN": "tok-abc",
-                "AIRTTY_HOOK_ENDPOINT": "http://127.0.0.1:41900",
-                "HTTP_PROXY": "http://malicious.invalid:9999",
-                "NO_PROXY": ""
-            ]
-        )
-        XCTAssertEqual(merged["HTTP_PROXY"], "http://127.0.0.1:7890")
-        XCTAssertEqual(merged["HTTPS_PROXY"], "http://127.0.0.1:7890")
-        XCTAssertEqual(merged["NO_PROXY"], "localhost,127.0.0.1,.corp.local")
-        XCTAssertEqual(merged["http_proxy"], "http://127.0.0.1:7890")
-        XCTAssertNil(merged["LC_ALL"])
-        XCTAssertEqual(merged["LANG"], "en_US.UTF-8")
-        XCTAssertEqual(merged["TERM"], "xterm-256color")
-        XCTAssertEqual(merged["COLORTERM"], "truecolor")
-        XCTAssertEqual(merged["AIRTTY_HOOK_TOKEN"], "tok-abc")
-        XCTAssertEqual(LocalPTYSession.resolveArgv(shellPath: "/bin/zsh", command: nil), ["/bin/zsh", "-l"])
-        XCTAssertEqual(LocalPTYSession.resolveArgv(shellPath: "/bin/zsh", command: "claude"), ["/bin/zsh", "-l", "-i", "-c", "claude"])
+        // N10 & §13.5 invariants: never override native proxy env vars, never leak hook tokens into env overrides,
+        // and preserve exact shell login/interactive/command argv boundaries.
+        let sanitized = LocalPTYLaunchSpec.sanitizeEnvOverrides([
+            "AIRTTY_WORKSPACE": "/tmp/ws",
+            "AIRTTY_HOOK_TOKEN": "tok-abc",
+            "AIRTTY_HOOK_ENDPOINT": "http://127.0.0.1:41900",
+            "HTTP_PROXY": "http://malicious.invalid:9999",
+            "HTTPS_PROXY": "http://malicious.invalid:9999",
+            "NO_PROXY": "",
+            "http_proxy": "http://malicious.invalid:9999",
+            "PATH": "/tmp/hijack",
+            "DYLD_INSERT_LIBRARIES": "/tmp/evil.dylib"
+        ])
+        XCTAssertEqual(sanitized, ["AIRTTY_WORKSPACE": "/tmp/ws"])
+        let emptySpec = LocalPTYLaunchSpec.resolveCommandSpec(shellPath: "/bin/zsh", command: nil)
+        XCTAssertNil(emptySpec.command)
+        XCTAssertEqual(emptySpec.args, [])
+        let claudeSpec = LocalPTYLaunchSpec.resolveCommandSpec(shellPath: "/bin/zsh", command: "claude")
+        XCTAssertEqual(claudeSpec.command, "/bin/zsh")
+        XCTAssertEqual(claudeSpec.args, ["-l", "-i", "-c", "claude"])
     }
-
-    #if !SSHMON_MAS
-    func testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie() async throws {
-        // 单独运行时通过（0.069s），在完整 SSHMonAppTests 宿主进程中失败（3.223s）：
-        // line 337 exitCode == nil（期望 130），line 339 kill(pid, 0) == 0（子进程未退出）。
-        // 完整失败输出见 docs/refactor/cards/P0-02.result.md。阶段 2 将把本机 PTY 整体迁入 netd 并替换为 Go 测试。
-        throw XCTSkip("P2: local PTY moves to netd")
-        let ioQueue = DispatchQueue(label: "com.airtty.tests.localpty.io")
-        let handle = try LocalPTYProcessTransport.forkAndExec(
-            executablePath: "/bin/sh",
-            argv: ["/bin/sh", "-c", "exec 9<>/dev/tty && echo DEV_TTY_OK; echo READY; exec /bin/sleep 30"],
-            environment: ["PATH": "/usr/bin:/bin", "TERM": "xterm-256color"],
-            workingDirectory: "/tmp",
-            cols: 100,
-            rows: 30,
-            ioQueue: ioQueue
-        )
-        let pid = handle.initialPID
-        let box = LockedPTYTestCapture()
-        handle.start(
-            onData: { bytes in
-                let text = box.appendAndSnapshot(bytes)
-                if text.contains("READY"), box.markSentCtrlC() {
-                    box.recordPgrp(handle.box.foregroundProcessGroup())
-                    ioQueue.asyncAfter(deadline: .now() + .milliseconds(40)) {
-                        handle.box.enqueueWrite([0x03])
-                    }
-                }
-            },
-            onExit: { tail, code in
-                _ = box.appendAndSnapshot(tail)
-                box.recordExit(code)
-            }
-        )
-        for _ in 0..<150 {
-            if box.exitCode != nil { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertTrue(box.output.contains("DEV_TTY_OK"), "forkpty child must own /dev/tty, got: \(box.output)")
-        XCTAssertEqual(box.pgrp, pid, "foreground pgrp must match child pid")
-        XCTAssertEqual(box.exitCode, 130, "Ctrl-C (0x03) must deliver SIGINT (128+2=130)")
-        // Verify child was already reaped (no zombie): kill(pid, 0) fails with ESRCH.
-        XCTAssertNotEqual(Darwin.kill(pid, 0), 0)
-    }
-    #endif
-}
-
-private final class LockedPTYTestCapture: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-    private var sentCtrlC = false
-    private var _pgrp: pid_t?
-    private var _exitCode: Int32?
-
-    var output: String { lock.withLock { String(decoding: data, as: UTF8.self) } }
-    var pgrp: pid_t? { lock.withLock { _pgrp } }
-    var exitCode: Int32? { lock.withLock { _exitCode } }
-    func appendAndSnapshot(_ bytes: [UInt8]) -> String {
-        lock.withLock { data.append(contentsOf: bytes); return String(decoding: data, as: UTF8.self) }
-    }
-    func markSentCtrlC() -> Bool { lock.withLock { guard !sentCtrlC else { return false }; sentCtrlC = true; return true } }
-    func recordPgrp(_ val: pid_t?) { lock.withLock { _pgrp = val } }
-    func recordExit(_ code: Int32) { lock.withLock { _exitCode = code } }
 }
 
 private final class MockAgentBrokerIPCClient: AgentBrokerIPCClientProtocol, @unchecked Sendable {

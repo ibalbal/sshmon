@@ -44,9 +44,9 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
         standaloneRemote.tabState.remoteDirectory = "/srv/airtty-api"
         standaloneRemote.tabState.activeCommand = "tail -f access.log"
         standaloneRemote.tabState.activityState = .runningCommand
-        standaloneRemote.terminal.feed(text: "\r\n\u{1b}[32m2026-12-08 13:42:08\u{1b}[0m GET /v1/health 200 1.8ms\r\n")
-        standaloneRemote.terminal.feed(text: "\u{1b}[32m2026-12-08 13:42:09\u{1b}[0m POST /v1/agent/quotas/report 200 0.9ms\r\n")
-        standaloneRemote.terminal.feed(text: "\u{1b}[36mops@prod-api-01\u{1b}[0m:\u{1b}[34m/srv/airtty-api\u{1b}[0m$ ")
+        standaloneRemote.core?.send(.text("\r\n\u{1b}[32m2026-12-08 13:42:08\u{1b}[0m GET /v1/health 200 1.8ms\r\n"))
+        standaloneRemote.core?.send(.text("\u{1b}[32m2026-12-08 13:42:09\u{1b}[0m POST /v1/agent/quotas/report 200 0.9ms\r\n"))
+        standaloneRemote.core?.send(.text("\u{1b}[36mops@prod-api-01\u{1b}[0m:\u{1b}[34m/srv/airtty-api\u{1b}[0m$ "))
 
         let localStandaloneID = UUID()
         model.workbenchState.localSessions = [
@@ -59,11 +59,11 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
                 isConnected: true,
                 isDetached: false,
                 hasUnreadOutput: false,
-                isLocalScaffold: true,
                 launchCommand: "zsh",
                 agentKind: nil,
                 turnState: .idle,
-                pendingApproval: nil
+                pendingApproval: nil,
+                isDemoPreview: true
             ),
         ]
 
@@ -73,10 +73,10 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
 
         // Enrich the working Bot's active terminal preview output for crisp inspection.
         if let activeSID = workingBot.activeSessionID, let term = model.session(byTabID: activeSID) {
-            term.terminal.feed(text: "\r\n\u{1b}[1;36m▶ [claude]\u{1b}[0m Running regression suite on prod-api-01...\r\n")
-            term.terminal.feed(text: "\u{1b}[32mPASS\u{1b}[0m  mesh/agent  TestAutonomousPolicyBlocksTierC (0.04s)\r\n")
-            term.terminal.feed(text: "\u{1b}[32mPASS\u{1b}[0m  mesh/agent  TestResumeSchedulerPersistsAcrossWake (0.11s)\r\n")
-            term.terminal.feed(text: "\u{1b}[33mRUN \u{1b}[0m  mesh/netd   TestQuotaDualWindowRemainingPercent...\r\n")
+            term.core?.send(.text("\r\n\u{1b}[1;36m▶ [claude]\u{1b}[0m Running regression suite on prod-api-01...\r\n"))
+            term.core?.send(.text("\u{1b}[32mPASS\u{1b}[0m  mesh/agent  TestAutonomousPolicyBlocksTierC (0.04s)\r\n"))
+            term.core?.send(.text("\u{1b}[32mPASS\u{1b}[0m  mesh/agent  TestResumeSchedulerPersistsAcrossWake (0.11s)\r\n"))
+            term.core?.send(.text("\u{1b}[33mRUN \u{1b}[0m  mesh/netd   TestQuotaDualWindowRemainingPercent...\r\n"))
         }
 
         let state = model.workbenchState
@@ -204,7 +204,7 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
         model.meshController.status.user = nil
         let pausedSID = pausedBot.activeSessionID ?? pausedBot.id
         if let term = model.session(byTabID: pausedSID) {
-            term.terminal.feed(text: "\r\n\u{1b}[33m⏳ Rate limit reached (5h window 0% left). Scheduled auto-resume queued.\u{1b}[0m\r\n")
+            term.core?.send(.text("\r\n\u{1b}[33m⏳ Rate limit reached (5h window 0% left). Scheduled auto-resume queued.\u{1b}[0m\r\n"))
         }
         let tierBApproval = WorkbenchPendingApproval(
             id: "demo-bot-tierb",

@@ -329,7 +329,7 @@ extension TerminalCommandPaletteController {
                 searchKeywords: "copy last command output 复制 命令 输出 osc133",
                 perform: { [weak self, weak session] _ in
                     self?.dismiss()
-                    _ = session?.terminal.copyLastCommandOutput(includeCommand: false)
+                    Task { _ = await session?.terminal.copyLastCommandOutput(includeCommand: false) }
                 }
             )
         )
@@ -344,7 +344,7 @@ extension TerminalCommandPaletteController {
                 searchKeywords: "copy last command with output 复制 命令行 输出 osc133",
                 perform: { [weak self, weak session] _ in
                     self?.dismiss()
-                    _ = session?.terminal.copyLastCommandOutput(includeCommand: true)
+                    Task { _ = await session?.terminal.copyLastCommandOutput(includeCommand: true) }
                 }
             )
         )
@@ -364,20 +364,56 @@ extension TerminalCommandPaletteController {
             )
         )
 
-        items.append(
-            TerminalPaletteItem(
-                id: "action.toggle.metal",
-                category: .action,
-                title: session.metalRendererEnabled ? "切换为 CoreGraphics 终端渲染" : "启用 Metal GPU 加速渲染",
-                subtitle: "120Hz ProMotion 低延迟字形图集渲染",
-                icon: "gpu",
-                searchKeywords: "metal gpu renderer 渲染 加速",
-                perform: { [weak self, weak session] _ in
-                    self?.dismiss()
-                    session?.toggleMetalRenderer()
-                }
+        if session.isObserverReadOnly {
+            items.append(
+                TerminalPaletteItem(
+                    id: "action.session.claim_control",
+                    category: .action,
+                    title: "申请控制权",
+                    subtitle: "从旁观只读模式接管当前终端输入控制",
+                    icon: "hand.raised",
+                    searchKeywords: "claim control observer 申请 控制 旁观 只读",
+                    perform: { [weak self, weak session] _ in
+                        self?.dismiss()
+                        Task { _ = await session?.requestControl() }
+                    }
+                )
             )
-        )
+        }
+
+        if !session.isDemo && !session.isHistoryOnly {
+            items.append(
+                TerminalPaletteItem(
+                    id: "action.session.detach",
+                    category: .action,
+                    title: "分离会话（保留后台运行）",
+                    subtitle: "关闭当前界面标签并保存存档，保持后台进程继续运行",
+                    icon: "rectangle.portrait.and.arrow.right",
+                    searchKeywords: "detach background 分离 后台 运行",
+                    perform: { [weak self, weak session] _ in
+                        self?.dismiss()
+                        session?.onDetachRequested?()
+                    }
+                )
+            )
+        }
+
+        if !session.isDemo {
+            items.append(
+                TerminalPaletteItem(
+                    id: "action.session.forget",
+                    category: .action,
+                    title: "忘记会话…",
+                    subtitle: "清除该会话的本地历史存档（可选仅删历史或结束进程）",
+                    icon: "trash",
+                    searchKeywords: "forget delete history 忘记 删除 历史 存档",
+                    perform: { [weak self, weak session] _ in
+                        self?.dismiss()
+                        session?.onForgetRequested?()
+                    }
+                )
+            )
+        }
 
         items.append(
             TerminalPaletteItem(

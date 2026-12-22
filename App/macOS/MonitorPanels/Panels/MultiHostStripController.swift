@@ -2,11 +2,13 @@ import AppKit
 import Observation
 import SwiftUI
 import SSHMonCore
+import SwiftTerm
 
 @MainActor
-final class MultiHostStripController: NSObject, NSWindowDelegate {
+final class MultiHostStripController: NSObject, NSWindowDelegate, MacWindowRenderThreadProviding {
     let panel: DockPanel
     let preview = DockPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
+    let renderHost: MacWindowRenderHost
     unowned let model: AppModel
     let session: MonitorDockSession
     lazy var edge = MonitorDockEdgeController(dock: self)
@@ -73,6 +75,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 875)
         let initial = MonitorDockEdgeLayout(edge: model.dockPreferences.edge, screen: screen).handle
         panel = DockPanel(contentRect: initial, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        renderHost = MacWindowRenderHost(window: preview, label: "strip-preview")
         super.init()
         for window in [panel, preview] {
             window.hidesOnDeactivate = false; window.isReleasedWhenClosed = false
@@ -290,8 +293,19 @@ final class MultiHostStripController: NSObject, NSWindowDelegate {
         preview.alphaValue = state.preferences.opacity
         positionPreview()
     }
+    var windowRenderThread: TerminalWindowRenderThread? { renderHost.windowRenderThread }
+    var displayMaxRefreshRateHz: Int { renderHost.displayMaxRefreshRateHz }
+    func refreshDisplayCadence(for view: NSView) { renderHost.refreshDisplayCadence(for: view) }
+    func captureOffscreen(
+        surface: TerminalRenderSurface,
+        completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void
+    ) {
+        renderHost.captureOffscreen(surface: surface, completion: completion)
+    }
+
     func shutdown() {
         stopped = true; hide()
+        renderHost.invalidate()
         cleanup.tearDownAll()
         preview.contentView = nil; panel.contentView = nil
     }

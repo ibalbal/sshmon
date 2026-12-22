@@ -1,16 +1,15 @@
 import AppKit
 import Foundation
-import ObjectiveC
+import SSHMonCore
 import SwiftTerm
 
-private nonisolated(unsafe) var scrollIndicatorFadeControllerKey: UInt8 = 0
-
-/// Deadline-coalesced scroller fade timer that avoids allocating a `Task` + `UUID` + `Task.sleep`
-/// on every 120Hz `scrollWheel` event.
+/// View-owned deadline-coalesced scroller fade controller (plain stored property on `SSHShellView`,
+/// zero associated-object storage). Respects `accessibilityDisplayShouldReduceMotion` and motion spec `fade.quick` (0.15s).
 @MainActor
-private final class ScrollIndicatorFadeController {
+final class ScrollIndicatorFadeController {
     private static let fadeDelayNs: UInt64 = 850_000_000
     private static let visibleAlpha: CGFloat = 0.65
+    private static let fadeQuickDuration: TimeInterval = 0.15
 
     private weak var owner: SSHShellView?
     private nonisolated(unsafe) var pendingWorkItem: DispatchWorkItem?
@@ -70,7 +69,7 @@ private final class ScrollIndicatorFadeController {
         }
         isShown = false
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : Self.fadeQuickDuration
             for case let indicator as NSScroller in owner.subviews {
                 indicator.animator().alphaValue = 0
             }
@@ -79,52 +78,168 @@ private final class ScrollIndicatorFadeController {
 }
 
 extension SSHShellView {
-    // MARK: - Viewport, Find & Scroller Core
+    // MARK: - Viewport Smooth Scroll, Momentum Invalidation & Core Search Binding
 
-    private var scrollIndicatorFadeController: ScrollIndicatorFadeController {
-        if let existing = objc_getAssociatedObject(self, &scrollIndicatorFadeControllerKey) as? ScrollIndicatorFadeController {
-            return existing
-        }
-        let created = ScrollIndicatorFadeController(owner: self)
-        objc_setAssociatedObject(self, &scrollIndicatorFadeControllerKey, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        return created
+    func cancelMomentumScrolling() {
+        momentumSuppressedUntilNextTrackpadBegin = true
+        activeScrollGestureTargetsRemoteMouse = nil
     }
 
-    func returnToLatest() {
-        scrollAccumulator.reset()
-        pendingSyncNewOutput = false
-        scrollToBottom()
+    /// 1:1 trackpad smooth scrolling maintaining zero-reshape `subrowOffset` in points and crossing
+    /// whole rows via `driver.scroll(.lines(...))` with strict top/bottom clamping (Motion spec §5).
+    func applySmoothScroll(
+        pixelDeltaY: Double,
+        began: Bool,
+        ended: Bool,
+        isMomentum: Bool = false
+    ) {
+        guard !isAlternateScreen, let driver, pixelDeltaY.isFinite else { return }
+        let rowH = max(1.0, Double(rowHeight))
+        if !isMomentum && began {
+            momentumSuppressedUntilNextTrackpadBegin = false
+        }
+        if isMomentum && momentumSuppressedUntilNextTrackpadBegin {
+            return
+        }
+
+        // Positive `scrollingDeltaY` on macOS scrolls upward into older history (decreases `topLine`).
+        // In `TerminalLayoutSnapshot`, `rowTop = insets.top + row * cellH - subrowOffset`:
+        // decreasing `subrowOffset` shifts rows downward to reveal older lines above.
+        var combined = subrowOffset - pixelDeltaY
+        var wholeRowsDelta = 0
+        while combined <= -rowH {
+            combined += rowH
+            wholeRowsDelta -= 1
+        }
+        while combined >= rowH {
+            combined -= rowH
+            wholeRowsDelta += 1
+        }
+
+        if wholeRowsDelta != 0 {
+            driver.scroll(.lines(wholeRowsDelta))
+        }
+
+        let scroll = driver.state.scroll
+        let atTop = scroll.topLine <= 0
+        let atBottom = scroll.topLine >= scroll.bottomLine
+        if (atTop && combined < 0) || (atBottom && combined > 0) {
+            combined = 0
+        }
+        if abs(combined) < 1e-4 {
+            combined = 0
+        }
+
+        subrowOffset = combined
+        surfaceHost?.updateSubrowOffset(subrowOffset)
+        surfaceHost?.updateInteraction(.interactiveGesture(!ended))
+        showScrollIndicator()
+        fadeScrollIndicator()
+        (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
         notifyViewport()
     }
 
+    func returnToLatest() {
+        cancelMomentumScrolling()
+        scrollAccumulator.reset()
+        subrowOffset = 0
+        surfaceHost?.updateSubrowOffset(0)
+        driver?.scroll(.toBottom)
+        (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
+        notifyViewport()
+    }
+
+    func scrollToHistoryTop() {
+        guard !isAlternateScreen else { return }
+        cancelMomentumScrolling()
+        scrollAccumulator.reset()
+        subrowOffset = 0
+        surfaceHost?.updateSubrowOffset(0)
+        driver?.scroll(.toLine(0))
+        showScrollIndicator()
+        fadeScrollIndicator()
+        (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
+        notifyViewport()
+    }
+
+    func scrollByPages(_ pages: Int) {
+        guard !isAlternateScreen, pages != 0 else { return }
+        cancelMomentumScrolling()
+        scrollAccumulator.reset()
+        subrowOffset = 0
+        surfaceHost?.updateSubrowOffset(0)
+        driver?.scroll(.pages(pages))
+        showScrollIndicator()
+        fadeScrollIndicator()
+        (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
+        notifyViewport()
+    }
+
+    // MARK: - Search Navigation (`driver.search` / `driver.moveSearch` + `MacFindBarView`)
+
     func findInOutput() {
-        window?.makeFirstResponder(self)
-        let item = NSMenuItem()
-        item.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
-        performTextFinderAction(item)
+        surfaceHost?.setFindBarVisible(true)
     }
 
-    func findMatch(next: Bool) {
-        let item = NSMenuItem()
-        item.tag = Int((next ? NSTextFinder.Action.nextMatch : NSTextFinder.Action.previousMatch).rawValue)
-        performTextFinderAction(item)
-    }
-
-    func configureScrollIndicator() {
-        scrollerStyle = .overlay
-        for case let indicator as NSScroller in subviews {
-            indicator.knobStyle = .light
-            indicator.alphaValue = 0
-            indicator.setAccessibilityLabel("终端输出历史")
+    func dismissFindBar() {
+        surfaceHost?.setFindBarVisible(false)
+        Task { @MainActor [weak self] in
+            _ = await self?.performSearch(nil)
         }
     }
 
+    func findMatch(next: Bool) {
+        let direction: TerminalSearchDirection = next ? .next : .previous
+        Task { @MainActor [weak self] in
+            _ = await self?.navigateSearch(direction)
+        }
+    }
+
+    @discardableResult
+    func performSearch(_ query: TerminalSearchQuery?) async -> TerminalSearchSummary? {
+        guard let driver else { return nil }
+        currentSearchQuery = query
+        let summary = await driver.search(query)
+        applySearchSummaryIfFresh(summary)
+        return summary
+    }
+
+    @discardableResult
+    func navigateSearch(
+        _ direction: TerminalSearchDirection,
+        explicitGeneration: UInt64? = nil
+    ) async -> TerminalSearchSummary? {
+        guard let driver else { return nil }
+        guard let generation = explicitGeneration ?? currentSearchSummary?.generation else {
+            return nil
+        }
+        cancelMomentumScrolling()
+        let summary = await driver.moveSearch(direction, generation: generation)
+        applySearchSummaryIfFresh(summary)
+        return summary
+    }
+
+    private func applySearchSummaryIfFresh(_ summary: TerminalSearchSummary) {
+        guard summary.status != .superseded, summary.generation >= searchGenerationCeiling else {
+            return
+        }
+        searchGenerationCeiling = summary.generation
+        currentSearchSummary = summary
+        if summary.status == .cleared {
+            currentSearchQuery = nil
+        }
+        surfaceHost?.updateSearchSummary(summary)
+        notifyViewport()
+    }
+
+    // MARK: - Scroll Indicator & Viewport Change Coalescing
+
     func showScrollIndicator() {
-        scrollIndicatorFadeController.show()
+        scrollIndicatorController.show()
     }
 
     func fadeScrollIndicator() {
-        scrollIndicatorFadeController.scheduleFade()
+        scrollIndicatorController.scheduleFade()
     }
 
     func notifyViewport(newOutput: Bool = false) {
@@ -134,7 +249,8 @@ extension SSHShellView {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.viewportPending = false
-            let pending = self.pendingNewOutput; self.pendingNewOutput = false
+            let pending = self.pendingNewOutput
+            self.pendingNewOutput = false
             let currentDist = self.scrollbackDistance
             self.lastNotifiedScrollback = currentDist
             self.viewportChanged?(currentDist, currentDist > 0 && pending)

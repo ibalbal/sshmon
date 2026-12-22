@@ -221,6 +221,7 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
         XCTAssertEqual(session.meshRouteKind, .meshRelay)
         XCTAssertEqual(companion.meshRouteKind, .meshRelay)
 
+        first.emitEvent(.routeChanged(direct))
         await service.emitRouteUpdate(direct, forSession: first.sessionID)
         try await waitForAirTTYTerminalState("first PTY switched to direct") {
             session.meshRouteKind == .meshDirect
@@ -229,6 +230,7 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
         XCTAssertEqual(companion.meshRouteKind, .meshRelay)
         XCTAssertEqual(companion.latencyMilliseconds, 31)
 
+        second.emitEvent(.routeChanged(direct))
         await service.emitRouteUpdate(direct, forSession: second.sessionID)
         try await waitForAirTTYTerminalState("second PTY switched to direct") {
             companion.meshRouteKind == .meshDirect

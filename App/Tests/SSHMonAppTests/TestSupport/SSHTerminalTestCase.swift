@@ -1,4 +1,5 @@
 import AppKit
+import SSHMonCore
 import XCTest
 @testable import SwiftTerm
 @testable import SSHMonApp
@@ -7,7 +8,7 @@ import XCTest
 /// Contains no test methods itself, so XCTest runs zero cases for this base class.
 class SSHTerminalTestCase: XCTestCase {
     @MainActor
-    func topVisibleDisplayBufferLine(_ terminal: SSHShellView, in window: NSWindow) throws -> String {
+    func topVisibleDisplayBufferLine(_ terminal: SSHShellView, in window: NSWindow) async throws -> String {
         let topPoint = NSPoint(x: 16, y: terminal.frame.height - max(2, terminal.rowHeight * 0.5))
         let tripleClick = try XCTUnwrap(NSEvent.mouseEvent(
             with: .leftMouseDown,
@@ -27,7 +28,8 @@ class SSHTerminalTestCase: XCTestCase {
             terminal.selectNone()
         }
         terminal.mouseDown(with: tripleClick)
-        return (terminal.getSelection() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = await terminal.driver?.selectedText() ?? ""
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     @MainActor func settle(_ presentation: ServerDetailPresentation) async throws {
@@ -38,7 +40,8 @@ class SSHTerminalTestCase: XCTestCase {
         XCTFail("Window/column transition did not settle")
     }
 
-    @MainActor func buffer(_ terminal: TerminalView) -> String {
-        String(decoding: terminal.getTerminal().getBufferAsData(), as: UTF8.self)
+    @MainActor func buffer(_ terminal: SSHShellView) async -> String {
+        guard let driver = terminal.driver else { return "" }
+        return await driver.screenText(range: TerminalTextRange(startRow: 0, startCol: 0, endRow: Int.max, endCol: Int.max))
     }
 }

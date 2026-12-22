@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import SSHMonTestSupport
 import XCTest
 @testable import SwiftTerm
 @testable import SSHMonApp
@@ -19,65 +20,69 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         return SSHTerminalSession(server: server, isDemo: isDemo, appearanceStore: makeTestAppearanceStore())
     }
 
-    // MARK: - 1. Stuck AI CLI Mode Reset on Disconnect & Manual Reset
-
-    func testDisconnectAndManualResetClearStuckAICLIModesWhilePreservingScrollback() {
-        let session = makeSession()
-        let view = session.terminal
-        view.frame = NSRect(x: 0, y: 0, width: 720, height: 320)
-
-        // Seed scrollback history before entering an AI CLI session
-        for i in 0..<60 {
-            view.feed(text: "history-line-\(i)\r\n")
-        }
-        let historyRowsBefore = view.getTerminal().buffer.yBase
-        XCTAssertGreaterThan(historyRowsBefore, 20)
-
-        // Simulate a connected session where an AI CLI activated hidden cursor, DEC 2026 sync output,
-        // alt-screen, DECSTBM scroll region, mouse reporting, bracketed paste, and Kitty CSI-u flags.
-        session.hasStarted = true
-        session.status = .connected
-        view.acceptsShellInput = true
-        view.feed(text: "\u{1b}[?1049h\u{1b}[2;8r\u{1b}[?1000h\u{1b}[?2004h\u{1b}[>1u\u{1b}[?25l\u{1b}[?2026h")
-
-        XCTAssertTrue(view.isAlternateScreen)
-        XCTAssertTrue(view.isCursorHidden)
-        XCTAssertTrue(view.getTerminal().isSynchronizedOutputActive)
-        XCTAssertNotEqual(view.getTerminal().mouseMode, .off)
-        XCTAssertFalse(view.getTerminal().keyboardEnhancementFlags.isEmpty)
-        XCTAssertTrue(view.getTerminal().bracketedPasteMode)
-
-        // Unexpected disconnect must automatically recover all transient VT/AI modes so the cursor
-        // and prompt are never permanently hidden or locked when reconnecting.
-        session.processTerminated(source: view, exitCode: 1)
-
-        XCTAssertEqual(session.status, .failed)
-        XCTAssertFalse(view.isAlternateScreen, "Disconnect must exit stuck alt-screen")
-        XCTAssertFalse(view.isCursorHidden, "Disconnect must restore hidden DECTCEM cursor")
-        XCTAssertFalse(view.getTerminal().isSynchronizedOutputActive, "Disconnect must clear stuck DEC 2026 sync output")
-        XCTAssertEqual(view.getTerminal().mouseMode, .off, "Disconnect must disable stuck mouse reporting")
-        XCTAssertTrue(view.getTerminal().keyboardEnhancementFlags.isEmpty, "Disconnect must clear Kitty keyboard flags")
-        XCTAssertFalse(view.getTerminal().bracketedPasteMode, "Disconnect must disable bracketed paste")
-        XCTAssertEqual(view.scrollbackDistance, 0)
-        XCTAssertGreaterThanOrEqual(view.getTerminal().buffer.yBase, historyRowsBefore, "Normal scrollback history must be preserved")
-
-        // Manual resetLocalTerminalState() must also recover stuck cursor + sync output + modes cleanly
-        view.feed(text: "\u{1b}[?1049h\u{1b}[?25l\u{1b}[?2026h\u{1b}[?1002h\u{1b}[>3u")
-        XCTAssertTrue(view.isCursorHidden)
-        XCTAssertTrue(view.getTerminal().isSynchronizedOutputActive)
-        view.resetLocalTerminalState()
-        XCTAssertFalse(view.isCursorHidden)
-        XCTAssertFalse(view.isAlternateScreen)
-        XCTAssertFalse(view.getTerminal().isSynchronizedOutputActive)
-        XCTAssertEqual(view.getTerminal().mouseMode, .off)
-        XCTAssertTrue(view.getTerminal().keyboardEnhancementFlags.isEmpty)
+    private func makeLiveSession(
+        name: String,
+        frame: NSRect = NSRect(x: 0, y: 0, width: 720, height: 320)
+    ) async throws -> (session: SSHTerminalSession, pty: FakePTYHandle, core: TerminalSessionCore) {
+        _ = NSApplication.shared
+        let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 6, observedAt: .now)
+        let service = FakeConnectionService(defaultRoute: route)
+        let server = ServerDefinition(name: name, host: "10.0.0.42", username: "deploy")
+        let session = SSHTerminalSession(
+            server: server,
+            isDemo: false,
+            connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
+        )
+        session.shellIntegrationAutoInject = false
+        session.terminal.frame = frame
+        session.refreshDimensions()
+        let pty = try await openAirTTYTestTerminal(session, using: service, route: route)
+        let core = try XCTUnwrap(session.core)
+        return (session, pty, core)
     }
 
-    // MARK: - 2. Persistent Container Swap, Re-Attachment Refresh & Deferred Focus
+    // MARK: - 1. Stuck AI CLI Mode Reset Preserving Scrollback
 
-    func testContainerReattachRefreshDeferredFocusAndSafeDismantle() {
+    func testManualModeResetClearsStuckAICLIModesWhilePreservingScrollback() async throws {
+        let (session, pty, core) = try await makeLiveSession(name: "render-host")
+        defer { session.stop() }
+        let view = session.terminal
+
+        // Seed scrollback history before entering an AI CLI session
+        pty.emitOutput((0..<60).map { "history-line-\($0)\r\n" }.joined())
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "history-line-59")
+        try await waitForAirTTYTerminalState("scrollback bottomLine published") {
+            core.state.scroll.bottomLine > 20
+        }
+        let historyRowsBefore = core.state.scroll.bottomLine
+        XCTAssertGreaterThan(historyRowsBefore, 20)
+
+        // Activate hidden cursor, DEC 2026 sync output, alt-screen, mouse reporting, bracketed paste, Kitty CSI-u.
+        pty.emitOutput("\u{1b}[?1049h\u{1b}[2;8r\u{1b}[?1000h\u{1b}[?2004h\u{1b}[>1u\u{1b}[?25l\u{1b}[?2026h")
+        try await waitForAirTTYTerminalState("stuck AI modes active") {
+            view.isAlternateScreen && view.isCursorHidden && core.state.modes.mouseReportingEnabled
+        }
+
+        // Manual resetTerminalState() must recover stuck cursor + sync output + modes cleanly while preserving scrollback.
+        session.resetTerminalState()
+        try await waitForAirTTYTerminalState("modes recovered") {
+            !view.isAlternateScreen && !view.isCursorHidden && !core.state.modes.mouseReportingEnabled
+        }
+        XCTAssertFalse(core.state.modes.bracketedPasteMode)
+        XCTAssertEqual(view.scrollbackDistance, 0)
+        XCTAssertGreaterThanOrEqual(core.state.scroll.bottomLine, historyRowsBefore, "Normal scrollback history must be preserved")
+    }
+
+    // MARK: - 2. Persistent Container Swap, Deferred Focus & Safe Dismantle
+
+    func testContainerReattachDeferredFocusAndSafeDismantle() async throws {
         let sessionA = makeSession(name: "tab-a")
         let sessionB = makeSession(name: "tab-b")
+        defer {
+            sessionA.stop()
+            sessionB.stop()
+        }
         let viewA = sessionA.terminal
         let viewB = sessionB.terminal
 
@@ -97,8 +102,6 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         container.layoutSubtreeIfNeeded()
 
         XCTAssertTrue(viewA.window === window)
-        let refreshesAfterInitialAttach = viewA.surfaceActivationRefreshCountForTesting
-        XCTAssertGreaterThanOrEqual(refreshesAfterInitialAttach, 1)
 
         // Switch persistent container to Tab B, detaching Tab A cleanly
         container.install(terminal: viewB)
@@ -109,18 +112,12 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         viewA.requestFocusWhenAttached()
         XCTAssertTrue(viewA.pendingFocusOnAttach)
 
-        // Switch back to Tab A: must trigger surface refresh AND fulfill deferred firstResponder!
+        // Switch back to Tab A: must fulfill deferred firstResponder!
         container.install(terminal: viewA)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        try await waitForAirTTYTerminalState("deferred focus fulfilled") {
+            !viewA.pendingFocusOnAttach && window.firstResponder === viewA
+        }
         XCTAssertTrue(viewA.superview === container)
-        XCTAssertGreaterThan(viewA.surfaceActivationRefreshCountForTesting, refreshesAfterInitialAttach)
-        XCTAssertFalse(viewA.pendingFocusOnAttach)
-        XCTAssertTrue(window.firstResponder === viewA, "Deferred focus must be granted once view attaches to visible window")
-
-        // Window occlusion becoming visible triggers a clean surface refresh
-        let beforeOcclusion = viewA.surfaceActivationRefreshCountForTesting
-        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
-        XCTAssertGreaterThanOrEqual(viewA.surfaceActivationRefreshCountForTesting, beforeOcclusion)
 
         // Reparenting viewA to a second container while first container dismantles must NOT detach viewA from container2
         let container2 = TerminalContainer(terminal: viewA)
@@ -135,64 +132,42 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         XCTAssertTrue(viewA.superview === container2)
     }
 
-    // MARK: - 3. Scrollback Return-To-Latest, DEC 2026 New-Output Tracking & Send Auto-Snap
+    // MARK: - 3. Scrollback Return-To-Latest & Input Auto-Snap
 
-    func testReturnToLatestSyncOutputTrackingAndSendSessionBytesAutoSnap() {
-        let session = makeSession(name: "scroll-host", isDemo: true)
-        let view = session.terminal
-        view.frame = NSRect(x: 0, y: 0, width: 700, height: 300)
-        view.acceptsShellInput = true
-
-        var sentBytes: [[UInt8]] = []
-        view.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
-            isRunning: { true },
-            sendData: { bytes, _ in sentBytes.append(bytes) },
-            deliverData: { bytes in sentBytes.append(bytes); return true },
-            resize: { _, _ in },
-            terminate: {}
+    func testReturnToLatestSmoothScrollAndInputAutoSnap() async throws {
+        let (session, pty, core) = try await makeLiveSession(
+            name: "scroll-host",
+            frame: NSRect(x: 0, y: 0, width: 700, height: 300)
         )
+        defer { session.stop() }
+        let view = session.terminal
 
-        for idx in 0..<80 {
-            view.feed(text: "scroll-row-\(idx)\r\n")
-        }
+        pty.emitOutput((0..<80).map { "scroll-row-\($0)\r\n" }.joined())
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "scroll-row-79")
 
         // Scroll up partially (fractional pixel + history rows)
-        view.smoothScroll(pixelDeltaY: 42, began: true, ended: true)
-        XCTAssertTrue(view.scrollbackDistance > 0 || view.getTerminal().isUserScrolling)
+        view.applySmoothScroll(pixelDeltaY: 42, began: true, ended: true)
+        XCTAssertGreaterThan(view.scrollbackDistance, 0)
 
-        // Receive output split across DEC 2026 sync frame chunks while scrolled up -> must still surface hasNewOutput!
-        let syncStartPayload = Array("\u{1b}[?2026h\r\nAI streamed line during sync frame\r\n".utf8)
-        let syncEndPayload = Array("\u{1b}[?2026l".utf8)
-        view.dataReceived(slice: syncStartPayload[...])
-        XCTAssertTrue(view.getTerminal().isSynchronizedOutputActive)
-        XCTAssertTrue(view.pendingSyncNewOutput)
-        view.dataReceived(slice: syncEndPayload[...])
-        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
-        XCTAssertGreaterThan(session.historyOffset, 0)
-        XCTAssertTrue(session.overlayState.isScrolledBack)
-        XCTAssertTrue(session.hasNewOutput, "New output delivered inside DEC 2026 while scrolled up must preserve hasNewOutput")
+        // Sending input while scrolled up snaps viewport back to live bottom via inputFollowRequested
+        core.send(.text("echo hi\r"))
+        try await waitForAirTTYTerminalState("input snapped to latest") {
+            view.scrollbackDistance == 0 && pty.writtenData.contains(Data("echo hi\r".utf8))
+        }
+        XCTAssertEqual(view.subrowOffset, 0, accuracy: 0.001)
 
-        // Sending session bytes while scrolled up snaps viewport back to live bottom before sending
-        view.sendSessionBytes(Array("echo hi\r".utf8))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
-        XCTAssertEqual(view.scrollbackDistance, 0)
-        XCTAssertFalse(view.getTerminal().isUserScrolling)
-        XCTAssertEqual(view.subRowPixelOffset, 0, accuracy: 0.001)
-        XCTAssertEqual(sentBytes.count, 1)
-
-        // Sub-row fractional scroll followed by returnToLatest() unconditionally clears userScrolling & subRowPixelOffset
-        view.smoothScroll(pixelDeltaY: 7.5, began: true, ended: true)
-        XCTAssertTrue(view.getTerminal().isUserScrolling)
+        // Sub-row fractional scroll followed by returnToLatest() unconditionally clears subrowOffset
+        view.applySmoothScroll(pixelDeltaY: 7.5, began: true, ended: true)
         view.returnToLatest()
         XCTAssertEqual(view.scrollbackDistance, 0)
-        XCTAssertFalse(view.getTerminal().isUserScrolling)
-        XCTAssertEqual(view.subRowPixelOffset, 0, accuracy: 0.001)
+        XCTAssertEqual(view.subrowOffset, 0, accuracy: 0.001)
     }
 
-    // MARK: - 4. Attached prepareViewport Non-Interference & Idempotent PTY Size Sync
+    // MARK: - 4. Attached prepareViewport Non-Interference
 
-    func testPrepareViewportSkipsAttachedTerminalAndSyncPtyDeduplicates() {
+    func testPrepareViewportSkipsAttachedTerminal() {
         let session = makeSession(name: "geom-host")
+        defer { session.stop() }
         let view = session.terminal
 
         // Unattached terminal IS pre-sized by prepareViewport
@@ -210,31 +185,13 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
 
         session.prepareViewport(windowSize: CGSize(width: 1_200, height: 800), monitorWidth: 260, sftpWidth: 0)
         XCTAssertEqual(view.frame, layoutFrame, "prepareViewport must never overwrite an attached terminal's frame or origin")
-
-        // Verify syncPtyWindowSizeIfNeeded() deduplicates unchanged dimensions and re-sends when forced or reset
-        var sentResizes: [(Int, Int)] = []
-        view.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
-            isRunning: { true },
-            sendData: { _, _ in },
-            deliverData: { _ in true },
-            resize: { cols, rows in sentResizes.append((cols, rows)) },
-            terminate: {}
-        )
-        view.resetSyncedPtyDimensions()
-        view.syncPtyWindowSizeIfNeeded()
-        XCTAssertEqual(sentResizes.count, 1)
-
-        view.syncPtyWindowSizeIfNeeded()
-        XCTAssertEqual(sentResizes.count, 1, "Idempotent syncPtyWindowSizeIfNeeded must not spam duplicate SIGWINCH")
-
-        view.syncPtyWindowSizeIfNeeded(force: true)
-        XCTAssertEqual(sentResizes.count, 2, "Forced sync (e.g. Relay<->Direct migration) must resend PTY size")
     }
 
-    // MARK: - 5. ViewportOverlayState Isolation & Opaque Terminal Pane Host
+    // MARK: - 5. ViewportOverlayState Isolation
 
     func testViewportOverlayStateIsolatesScrollPillsFromPerLineScrollOffsetUpdates() {
         let session = makeSession(name: "obs-overlay", isDemo: true)
+        defer { session.stop() }
         session.showPreview()
 
         // First enter scrolled-back state

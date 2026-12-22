@@ -79,12 +79,15 @@ final class TerminalCommandPaletteController {
         let workspace: WorkspaceWindowController? = activeWorkspace
             ?? (model.workbenchWindow(for: keyWin) == nil ? model.workspaceWindow(for: keyWin) : nil)
         let wbSession: SSHTerminalSession? = activeWorkbench.flatMap { wb in
-            model.activeWorkbenchRemoteSessionID(in: wb.state).flatMap { model.session(byTabID: $0) }
+            guard case .remote(let tabID, let paneID) = model.resolveWorkbenchStage(in: wb.state).terminal,
+                  let remote = model.session(byTabID: tabID) else {
+                return nil
+            }
+            return remote.splitContainer.session(for: paneID) ?? remote
         }
         let resolvedSession = preferredSession
             ?? workspace?.terminalSession?.splitContainer.displaySession
             ?? workspace?.terminalSession
-            ?? wbSession?.splitContainer.displaySession
             ?? wbSession
             ?? model.selectedID.flatMap { model.existingTerminalSession(for: $0) }
         let openTabs = workspace?.openTabs ?? model.terminalSessions

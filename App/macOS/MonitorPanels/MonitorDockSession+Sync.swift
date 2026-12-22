@@ -18,7 +18,7 @@ extension MonitorDockSession {
 
     func ensureHostTabsVisible(_ id: UUID, preferredTabID: UUID? = nil) {
         guard ids.contains(id) else { return }
-        var hostSessions = model.sessions(for: id)
+        var hostSessions = model.standaloneSessions(for: id)
         if hostSessions.isEmpty, let created = model.prepareSharedTerminal(for: id) {
             hostSessions = [created]
         }

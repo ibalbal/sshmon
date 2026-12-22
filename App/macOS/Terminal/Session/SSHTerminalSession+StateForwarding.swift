@@ -2,7 +2,7 @@ import Foundation
 import SSHMonCore
 
 extension SSHTerminalSession {
-    // MARK: - Sub-State Forwarding Accessors
+    // MARK: - Single-Source Read-Only Projections & Sub-State Accessors
 
     var status: Status {
         get { tabState.status }
@@ -10,8 +10,10 @@ extension SSHTerminalSession {
             let oldValue = tabState.status
             tabState.status = newValue
             if newValue != oldValue {
-                TerminalActivityAssertion.shared.setActive(id, active: !isDemo && (newValue == .connecting || newValue == .daemonRestarting || newValue == .connected))
-                reconcileActivityTransition()
+                TerminalActivityAssertion.shared.setActive(
+                    id,
+                    active: !isDemo && (newValue == .connecting || newValue == .daemonRestarting || newValue == .connected)
+                )
             }
         }
     }
@@ -48,9 +50,7 @@ extension SSHTerminalSession {
 
     var allowOSC52Clipboard: Bool {
         get { osc52Policy != .block }
-        set {
-            setOSC52Policy(newValue ? .allow : .block)
-        }
+        set { setOSC52Policy(newValue ? .allow : .block) }
     }
 
     var copiedBannerVisible: Bool {
@@ -60,7 +60,7 @@ extension SSHTerminalSession {
 
     var isAutoReconnecting: Bool { overlayState.isAutoReconnecting }
 
-    var pendingMultilinePaste: PendingMultilinePaste? {
+    var pendingMultilinePaste: PendingTerminalPaste? {
         get { overlayState.pendingMultilinePaste }
         set { if overlayState.pendingMultilinePaste != newValue { overlayState.pendingMultilinePaste = newValue } }
     }
@@ -75,6 +75,14 @@ extension SSHTerminalSession {
         set { if tabState.fullRemoteDirectory != newValue { tabState.fullRemoteDirectory = newValue } }
     }
 
+    var compactDirectoryLabel: String {
+        if !remoteDirectory.isEmpty { return remoteDirectory }
+        if !fullRemoteDirectory.isEmpty {
+            return TerminalSessionPresentation.shortenDirectory(fullRemoteDirectory, username: server.username)
+        }
+        return ""
+    }
+
     var bellActive: Bool {
         get { tabState.bellActive }
         set { if tabState.bellActive != newValue { tabState.bellActive = newValue } }
@@ -85,22 +93,9 @@ extension SSHTerminalSession {
         set { if tabState.activeCommand != newValue { tabState.activeCommand = newValue } }
     }
 
-    var isStreamingOutput: Bool {
-        get { tabState.isStreamingOutput }
-        set {
-            activityMachine.isStreamingOutput = newValue
-            if tabState.isStreamingOutput != newValue { tabState.isStreamingOutput = newValue }
-            publishResolvedActivityState()
-        }
-    }
-
     var inAlternateScreen: Bool {
         get { tabState.inAlternateScreen }
-        set {
-            activityMachine.inAlternateScreen = newValue
-            if tabState.inAlternateScreen != newValue { tabState.inAlternateScreen = newValue }
-            publishResolvedActivityState()
-        }
+        set { if tabState.inAlternateScreen != newValue { tabState.inAlternateScreen = newValue } }
     }
 
     var hasUnreadOutput: Bool {
@@ -113,32 +108,39 @@ extension SSHTerminalSession {
         set { if tabState.hasCompletedUnreadTask != newValue { tabState.hasCompletedUnreadTask = newValue } }
     }
 
-    var foregroundMode: ForegroundContextMode {
-        get { tabState.foregroundMode }
-        set {
-            activityMachine.foregroundMode = newValue
-            if tabState.foregroundMode != newValue { tabState.foregroundMode = newValue }
-            publishResolvedActivityState()
+    // MARK: - Core State Projections (Single Owner: TerminalSessionCore)
+
+    var sessionState: TerminalSessionState? { core?.state }
+    var hostedPTYSessionID: String? { core?.hostedPTYSessionID }
+    var currentAttachmentIdentity: TerminalAttachmentIdentity? { core?.currentAttachmentIdentity }
+    var writeTarget: TerminalWriteTarget? { core?.writeTarget }
+    var isRequestingControl: Bool { core?.isRequestingControl == true }
+    var isAwaitingDeferredAttach: Bool { core?.isAwaitingDeferredAttach == true }
+    var isHistoryOnly: Bool { core?.state.isHistoryOnly == true }
+    var controllerDeviceName: String? { core?.state.controllerDeviceName }
+    var checkpointStatus: TerminalCheckpointStatus {
+        core?.state.checkpoint ?? TerminalCheckpointStatus(eligibility: .disabled)
+    }
+    var queuedInputBytes: Int { core?.state.pendingInputBytes ?? 0 }
+    var inputNotice: TerminalInputNotice? { core?.state.inputNotice }
+    var restoreGap: Bool { core?.state.restoreGap == true }
+    var shellReplacedNotice: Bool { core?.state.shellReplacedNotice == true }
+    var detectedLocalhostPort: Int? { core?.state.detectedLocalhostPort }
+
+    var isObserverReadOnly: Bool {
+        guard !isDemo, let state = core?.state, !state.isHistoryOnly, case .attached = state.link else {
+            return false
         }
+        return state.controlState?.role == .observer && !state.canWrite
     }
 
-    var oscTitleHint: OSCTitleActivityHint {
-        get { tabState.oscTitleHint }
-        set {
-            activityMachine.oscTitleHint = newValue
-            if tabState.oscTitleHint != newValue { tabState.oscTitleHint = newValue }
-            publishResolvedActivityState()
-        }
+    var connectionRoute: AirTTYRoute? {
+        if let route = sessionSnapshot?.route { return route }
+        if case .attached(let info) = core?.state.link { return info.route }
+        return nil
     }
 
-    var oscProgressBusy: Bool {
-        get { tabState.oscProgressBusy }
-        set {
-            activityMachine.oscProgressBusy = newValue
-            if tabState.oscProgressBusy != newValue { tabState.oscProgressBusy = newValue }
-            publishResolvedActivityState()
-        }
-    }
+    var connectionLifecycle: AirTTYSessionState? { sessionSnapshot?.state }
 
     var latencyMilliseconds: Int? {
         guard let route = connectionRoute, route.hasKnownRTT else { return nil }
@@ -152,18 +154,38 @@ extension SSHTerminalSession {
         }
     }
 
-    // MARK: - Derived Labels & Connection Queries
+    var reconnectStartedAt: ContinuousClock.Instant? { overlayState.reconnectStartedAt }
+    var reconnectWaitDuration: Duration? { reconnectStartedAt.map { $0.duration(to: .now) } }
+
+    var recoveryNotice: AirTTYConnectionStatus? {
+        let queueFull: Bool
+        if case .queueFull = inputNotice { queueFull = true } else { queueFull = false }
+        if status == .daemonRestarting {
+            return .serviceRestarting(queuedBytes: queuedInputBytes, queueFull: queueFull)
+        }
+        if let reconnectWaitDuration {
+            return .reconnecting(
+                queuedBytes: queuedInputBytes,
+                queueFull: queueFull,
+                elapsedSeconds: Int(reconnectWaitDuration.components.seconds)
+            )
+        }
+        return nil
+    }
+
+    var discardedInputNotice: AirTTYConnectionStatus? {
+        if case .discarded = inputNotice { return .inputDiscarded }
+        return nil
+    }
+
+    // MARK: - Derived Labels & Split Container
 
     var splitContainer: TerminalSplitContainer {
-        if let existing = _splitContainer {
-            return existing
-        }
+        if let existing = _splitContainer { return existing }
         let created = TerminalSplitContainer(primarySession: self)
         _splitContainer = created
         return created
     }
-
-    var hasActiveBusyTitleLeaseForTesting: Bool { busyTitleLeaseTask != nil }
 
     var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
 
@@ -181,12 +203,13 @@ extension SSHTerminalSession {
     var isRelayFallback: Bool { connectionRoute?.kind == .meshRelay }
 
     var statusText: String {
+        if isHistoryOnly { return "上次画面 · 只读" }
         switch status {
         case .idle: return "尚未连接"
         case .preview: return "DEMO · 仅预览"
         case .connecting: return isAutoReconnecting ? "正在重新连接" : "正在连接"
         case .daemonRestarting: return "连接服务重启中…"
-        case .connected: return "已连接"
+        case .connected: return isObserverReadOnly ? "旁观 · 只读" : "已连接"
         case .ended: return "会话已结束"
         case .failed: return "连接失败"
         }

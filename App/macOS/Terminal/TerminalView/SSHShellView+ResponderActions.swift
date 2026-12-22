@@ -1,100 +1,43 @@
 import AppKit
 import Foundation
+import SSHMonCore
 import SwiftTerm
 
 extension SSHShellView {
-    // MARK: - Active Screen Prompt Inspection
+    // MARK: - Selection Copy & Responder Actions
 
-    private func activeScreenLine(_ term: Terminal, screenRow: Int) -> BufferLine? {
-        term.getActiveLine(row: screenRow)
+    @discardableResult
+    func copySelectionToClipboard(ifGenerationMatches expectedGeneration: UInt64? = nil) async -> Bool {
+        guard let driver, let selected = await driver.selectedText(), !selected.isEmpty else {
+            return false
+        }
+        if let expectedGeneration, selectionCopyGeneration != expectedGeneration {
+            return false
+        }
+        clipboard.clearContents()
+        clipboard.setString(selected, forType: .string)
+        clipboardCopiedFeedback?()
+        return true
     }
 
-    private func renderLineExcludingDimPlaceholders(_ line: BufferLine, term: Terminal) -> String {
-        var sawPromptGlyph = false
-        let translated = line.translateToString(trimRight: true, skipNullCellsFollowingWide: true) { cell in
-            let ch = term.getCharacter(for: cell)
-            if !sawPromptGlyph {
-                if ch == "❯" || ch == "›" || ch == "➜" || ch == ">" || ch == "λ" {
-                    sawPromptGlyph = true
-                }
-                return ch
-            }
-            return cell.attribute.style.contains(.dim) ? " " : ch
-        }
-        return translated.trimmingCharacters(in: CharacterSet(charactersIn: " "))
+    func selectNone() {
+        clearLocalSelectionAnchors()
+        driver?.select(.clear)
+        selectionDidChange?(false)
     }
 
-    func currentInteractivePromptLine() -> String? {
-        let term = getTerminal()
-        let rows = term.rows
-        guard rows > 0 else { return nil }
-
-        let boxAndSpaceChars = CharacterSet(charactersIn: "│┃▏╭╮╰╯─━═╌╍┄┅┈┉").union(.whitespacesAndNewlines)
-        let promptGlyphs: Set<Character> = ["❯", "›", "➜", ">", "λ"]
-
-        var lastContentRow = min(rows - 1, max(0, term.buffer.y))
-        for r in stride(from: rows - 1, through: 0, by: -1) {
-            if let line = activeScreenLine(term, screenRow: r), line.getTrimmedLength() > 0 {
-                lastContentRow = r
-                break
-            }
+    var canRequestControl: Bool {
+        guard let driver else { return false }
+        let state = driver.state
+        guard !state.isHistoryOnly, !state.canWrite, state.controlRole == .observer, !driver.isRequestingControl else {
+            return false
         }
-
-        let scanFloor = max(0, lastContentRow - 16)
-        for r in stride(from: lastContentRow, through: scanFloor, by: -1) {
-            guard let line = activeScreenLine(term, screenRow: r) else { continue }
-            let raw = renderLineExcludingDimPlaceholders(line, term: term)
-            let trimmed = raw.trimmingCharacters(in: boxAndSpaceChars)
-            guard !trimmed.isEmpty else { continue }
-            if TerminalTitleResolver.looksLikeTUIStatusOrChrome(trimmed) {
-                continue
-            }
-            guard let first = trimmed.first, promptGlyphs.contains(first) else {
-                continue
-            }
-
-            var combined = trimmed
-            if r + 1 <= lastContentRow {
-                for contRow in (r + 1)...min(lastContentRow, r + 2) {
-                    guard let nextLine = activeScreenLine(term, screenRow: contRow) else { break }
-                    let nextRaw = renderLineExcludingDimPlaceholders(nextLine, term: term)
-                    let nextTrimmed = nextRaw.trimmingCharacters(in: boxAndSpaceChars)
-                    if nextTrimmed.isEmpty { break }
-                    if TerminalTitleResolver.looksLikeTUIStatusOrChrome(nextTrimmed) { break }
-                    if let nextFirst = nextTrimmed.first, promptGlyphs.contains(nextFirst) { break }
-                    combined += " " + nextTrimmed
-                }
-            }
-
-            let parsed = TerminalTitleResolver.extractInteractiveCLIPromptTopic(
-                fromEchoedRow: combined,
-                requirePromptMarker: true
-            )
-            if parsed.isSessionReset || parsed.topic != nil {
-                return combined
-            }
-            return nil
-        }
-
-        let typed = typedPromptBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-        if typed.count >= 2 {
-            return "❯ \(typed)"
-        }
-        return nil
+        if case .attached = state.link { return true }
+        return false
     }
 
-    func currentEchoedCursorRow() -> String {
-        let term = getTerminal()
-        let raw = activeScreenLine(term, screenRow: term.buffer.y)?
-            .translateToString(trimRight: true, skipNullCellsFollowingWide: true) ?? ""
-        if let rpromptGap = raw.range(of: "    ") {
-            return String(raw[..<rpromptGap.lowerBound])
-        }
-        return raw
-    }
-
-    func resetLocalTerminalState() {
-        resetTerminalModesPreservingHistory()
+    private var canRequestReconnect: Bool {
+        reconnectRequested != nil && (canReconnectProvider?() == true)
     }
 
     // MARK: - Context Menu & Main Menu Responder Actions
@@ -132,29 +75,44 @@ extension SSHShellView {
 
     @objc func contextCopySpecificBlockOutput(_ sender: Any?) {
         guard let item = sender as? NSMenuItem, let block = item.representedObject as? SemanticCommandBlock else { return }
-        _ = copyCommandBlockOutput(block, includeCommand: false)
+        Task { @MainActor [weak self] in
+            _ = await self?.copyCommandBlockOutput(block, includeCommand: false)
+        }
     }
 
     @objc func contextCopySpecificBlockCommandAndOutput(_ sender: Any?) {
         guard let item = sender as? NSMenuItem, let block = item.representedObject as? SemanticCommandBlock else { return }
-        _ = copyCommandBlockOutput(block, includeCommand: true)
+        Task { @MainActor [weak self] in
+            _ = await self?.copyCommandBlockOutput(block, includeCommand: true)
+        }
     }
 
     @objc func contextPasteDirectly(_ sender: Any?) {
         guard acceptsShellInput, let text = clipboard.string(forType: .string), !text.isEmpty else { return }
-        sendPasteTextDirectly(text)
+        enqueuePaste(text, mode: .directBypass)
     }
 
     @objc func contextClearSelection(_ sender: Any?) { selectNone() }
     @objc func contextFindInOutput(_ sender: Any?) { findInOutput() }
-    @objc func contextClearScreen(_ sender: Any?) { clearRequested?() }
+    @objc func contextClearScreen(_ sender: Any?) {
+        if let clearRequested {
+            clearRequested()
+        } else {
+            driver?.clearScrollback()
+            if acceptsShellInput {
+                driver?.send(.bytes(Data([0x0C])))
+            }
+        }
+    }
+
     @objc func contextResetTerminalState(_ sender: Any?) {
         if let resetTerminalStateRequested {
             resetTerminalStateRequested()
         } else {
-            resetLocalTerminalState()
+            resetTerminalModesPreservingHistory()
         }
     }
+
     @objc func contextOpenNewTab(_ sender: Any?) { newTabRequested?() }
     @objc func contextOpenNewTabInCurrentDirectory(_ sender: Any?) { newTabInCurrentDirectoryRequested?() }
     @objc func contextOpenSFTP(_ sender: Any?) { openSFTPRequested?() }
@@ -196,31 +154,50 @@ extension SSHShellView {
 
     @objc func contextCloseSplitPane(_ sender: Any?) { closeSplitPaneRequested?() }
 
-    @objc func contextToggleMetalRenderer(_ sender: Any?) {
-        if let toggleMetalRendererRequested { toggleMetalRendererRequested() }
-        else { metalRendererEnabled.toggle() }
-    }
-
     @objc func sshmonSplitRight(_ sender: Any?) { splitRightRequested?() }
     @objc func sshmonSplitDown(_ sender: Any?) { splitDownRequested?() }
     @objc func sshmonCloseSplitOrTab(_ sender: Any?) { closeTabRequested?() }
+    @objc func sshmonDetachSession(_ sender: Any?) { detachSessionRequested?() }
+    @objc func sshmonForgetSession(_ sender: Any?) { forgetSessionRequested?() }
+    @objc func sshmonRequestControl(_ sender: Any?) {
+        if let requestControlRequested {
+            requestControlRequested()
+        } else if let driver, canRequestControl {
+            Task { @MainActor in
+                _ = await driver.requestControl()
+            }
+        }
+    }
     @objc func sshmonFocusNextPane(_ sender: Any?) { focusNextPaneRequested?() }
     @objc func sshmonFocusPreviousPane(_ sender: Any?) { focusPreviousPaneRequested?() }
-    @objc func sshmonClearScrollback(_ sender: Any?) { clearRequested?() }
+    @objc func sshmonClearScrollback(_ sender: Any?) { contextClearScreen(sender) }
     @objc func sshmonZoomIn(_ sender: Any?) { fontAdjustment?(1) }
     @objc func sshmonZoomOut(_ sender: Any?) { fontAdjustment?(-1) }
     @objc func sshmonZoomReset(_ sender: Any?) { resetFontRequested?() }
-    private var canRequestReconnect: Bool {
-        reconnectRequested != nil && canReconnectProvider?() == true
-    }
+    @objc func sshmonFindNext(_ sender: Any?) { findMatch(next: true) }
+    @objc func sshmonFindPrevious(_ sender: Any?) { findMatch(next: false) }
 
     @objc func sshmonReconnectSession(_ sender: Any?) {
-        if canRequestReconnect { reconnectRequested?() }
+        if canRequestReconnect {
+            reconnectRequested?()
+        }
     }
+
     @objc func sshmonJumpPreviousPrompt(_ sender: Any?) { _ = jumpToPreviousCommandPrompt() }
     @objc func sshmonJumpNextPrompt(_ sender: Any?) { _ = jumpToNextCommandPrompt() }
-    @objc func sshmonCopyLastCommandOutput(_ sender: Any?) { _ = copyLastCommandOutput(includeCommand: false) }
-    @objc func sshmonCopyLastCommandAndOutput(_ sender: Any?) { _ = copyLastCommandOutput(includeCommand: true) }
+
+    @objc func sshmonCopyLastCommandOutput(_ sender: Any?) {
+        Task { @MainActor [weak self] in
+            _ = await self?.copyLastCommandOutput(includeCommand: false)
+        }
+    }
+
+    @objc func sshmonCopyLastCommandAndOutput(_ sender: Any?) {
+        Task { @MainActor [weak self] in
+            _ = await self?.copyLastCommandOutput(includeCommand: true)
+        }
+    }
+
     @objc func sshmonOpenCommandPalette(_ sender: Any?) { openCommandPaletteRequested?() }
     @objc func sshmonToggleBroadcastInput(_ sender: Any?) { toggleBroadcastInputRequested?() }
     @objc func sshmonInjectShellIntegration(_ sender: Any?) { injectShellIntegrationRequested?() }
@@ -233,13 +210,15 @@ extension SSHShellView {
         }
     }
 
-    func validateTerminalUserInterfaceItem(
-        _ item: NSValidatedUserInterfaceItem,
-        superValidate: (NSValidatedUserInterfaceItem) -> Bool
-    ) -> Bool {
+    // MARK: - Menu Bar Validation (HIG: Menu Bar Disables Rather Than Hides Unavailable Commands)
+
+    func validateTerminalUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        let blocks = cachedSemanticSnapshot?.blocks ?? []
+        let hasSemanticBlocks = !blocks.isEmpty
+        let hasCopyableLastCommand = Self.preferredLastCommandBlock(in: blocks) != nil
         switch item.action {
         case #selector(copy(_:)):
-            return hasSelection && !(getSelection()?.isEmpty ?? true)
+            return hasSelection
         case #selector(paste(_:)), #selector(contextPasteDirectly(_:)):
             return acceptsShellInput
         case #selector(selectAll(_:)),
@@ -261,16 +240,16 @@ extension SSHShellView {
              #selector(contextToggleRightClickMouseReporting(_:)),
              #selector(contextToggleFontLigatures(_:)),
              #selector(contextToggleVisualBell(_:)),
-             #selector(contextToggleMetalRenderer(_:)),
              #selector(contextPerformConnectionAction(_:)):
             return true
+        case #selector(sshmonFindNext(_:)), #selector(sshmonFindPrevious(_:)):
+            return currentSearchSummary?.status == .ready && (currentSearchSummary?.matchCount ?? 0) > 0
         case #selector(sshmonJumpPreviousPrompt(_:)):
-            return !isAlternateScreen && !getTerminal().semanticCommandBlocks.isEmpty
+            return !isAlternateScreen && hasSemanticBlocks
         case #selector(sshmonJumpNextPrompt(_:)):
-            return !isAlternateScreen && (!getTerminal().semanticCommandBlocks.isEmpty || scrollbackDistance > 0)
-        case #selector(sshmonCopyLastCommandOutput(_:)),
-             #selector(sshmonCopyLastCommandAndOutput(_:)):
-            return !getTerminal().semanticCommandBlocks.isEmpty
+            return !isAlternateScreen && (hasSemanticBlocks || scrollbackDistance > 0)
+        case #selector(sshmonCopyLastCommandOutput(_:)), #selector(sshmonCopyLastCommandAndOutput(_:)):
+            return hasCopyableLastCommand
         case #selector(sshmonInjectShellIntegration(_:)):
             return injectShellIntegrationRequested != nil && acceptsShellInput
         case #selector(sshmonOpenCommandPalette(_:)):
@@ -288,10 +267,16 @@ extension SSHShellView {
             return closeSplitPaneRequested != nil && (hasSplitsProvider?() ?? false)
         case #selector(sshmonCloseSplitOrTab(_:)):
             return closeTabRequested != nil
+        case #selector(sshmonDetachSession(_:)):
+            return detachSessionRequested != nil
+        case #selector(sshmonForgetSession(_:)):
+            return forgetSessionRequested != nil
+        case #selector(sshmonRequestControl(_:)):
+            return canRequestControl
         case #selector(sshmonFocusNextPane(_:)), #selector(sshmonFocusPreviousPane(_:)):
             return focusNextPaneRequested != nil && (hasSplitsProvider?() ?? false)
         case #selector(sshmonClearScrollback(_:)):
-            return clearRequested != nil
+            return clearRequested != nil || driver != nil
         case #selector(sshmonZoomIn(_:)), #selector(sshmonZoomOut(_:)):
             return fontAdjustment != nil
         case #selector(sshmonZoomReset(_:)):
@@ -305,7 +290,7 @@ extension SSHShellView {
         case #selector(contextOpenSFTP(_:)):
             return openSFTPRequested != nil
         default:
-            return superValidate(item)
+            return false
         }
     }
 }

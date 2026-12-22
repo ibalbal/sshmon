@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
 import SSHMonCore
+import SSHMonSSHMac
 
 extension AppModel {
-    // MARK: - Hooks, Local PTY Lifecycle & Approval Resolution
+    // MARK: - Hooks, Netd-Hosted Local PTY Lifecycle & Approval Resolution
 
     func installDefaultWorkbenchHooksIfNeeded() {
         let wb = workbenchState
@@ -33,8 +34,27 @@ extension AppModel {
             isDemo: false,
             isDark: resolvedWorkbenchIsDark,
             defaults: defaults,
-            appearanceStore: terminalAppearanceStore
+            appearanceStore: terminalAppearanceStore,
+            connectionService: connectionService,
+            localPTYLauncher: resolveLocalPTYLauncher(),
+            checkpoints: terminalCheckpointStore,
+            checkpointing: trustedIdentityProvider.localCheckpointContext(),
+            isDirectDaemon: !meshController.usesInProcessEngine
         )
+        let sessionID = session.id
+        wireLocalPTYSessionCallbacks(session)
+        wb.localPTYSessions[sessionID] = session
+        wb.localSessions.append(session.toSessionItem())
+        wb.selectedSessionID = sessionID
+        wb.localPTYRevision &+= 1
+        persistWorkspaceLayoutManifest()
+
+        launchOrRestartLocalPTY(session, restart: false)
+        session.focus(in: workbenchWindowController?.window)
+        return sessionID
+    }
+
+    func wireLocalPTYSessionCallbacks(_ session: LocalPTYSession) {
         let sessionID = session.id
         session.onStateChanged = { [weak self, weak session] in
             guard let self, let session else { return }
@@ -52,11 +72,23 @@ extension AppModel {
             guard let self else { return }
             self.workbenchRouter.openInstantShell(
                 on: WorkbenchNodeItem.localMacNodeID,
-                directory: session?.directory ?? "~"
+                directory: session?.workingDirectory ?? "~"
             )
         }
         session.onCloseRequested = { [weak self] in
             self?.requestCloseLocalPTYSession(sessionID)
+        }
+        session.onDetachRequested = { [weak self] in
+            self?.detachLocalPTYSession(sessionID)
+        }
+        session.onForgetRequested = { [weak self] in
+            self?.requestForgetLocalPTYSession(sessionID)
+        }
+        session.onRetryForgetRequested = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                _ = await self?.forgetLocalPTYSessionHistory(sessionID)
+            }
         }
         session.onSwitchTabByDeltaRequested = { [weak self] delta in
             self?.workbenchRouter.stepActiveSession(by: delta)
@@ -78,84 +110,175 @@ extension AppModel {
                 sessionID: sessionID
             )
         }
-        wb.localPTYSessions[sessionID] = session
-        wb.localSessions.append(session.toSessionItem())
-        wb.selectedSessionID = sessionID
-        wb.localPTYRevision &+= 1
-
-        launchOrRestartLocalPTY(session, restart: false)
-        session.focus(in: workbenchWindowController?.window)
-        return sessionID
     }
 
     func restartLocalPTYSession(_ sessionID: UUID) {
         guard !isDemo, let session = workbenchState.localPTYSessions[sessionID] else { return }
+        if session.requiresFreshSessionForNewLaunch {
+            _ = spawnLocalPTYSession(session.launchRequest)
+            return
+        }
         launchOrRestartLocalPTY(session, restart: true)
     }
 
     private func launchOrRestartLocalPTY(_ session: LocalPTYSession, restart: Bool) {
-        let sessionID = session.id
-        let coordinator = workbenchBrokerCoordinator
-        guard !meshController.usesInProcessEngine, coordinator.brokerStatus?.enabled != false else {
-            if restart { session.restart() } else { _ = session.start() }
-            return
-        }
-        let root = LocalPTYSession.resolveWorkingDirectory(session.directory)
-        let timeout: TimeInterval = coordinator.brokerStatus?.enabled == true ? 0.35 : 0.2
-        Task { @MainActor [weak self, weak session] in
-            guard let self, let session, self.workbenchState.localPTYSessions[sessionID] === session else { return }
-            let hookEnv = await coordinator.fetchSessionEnv(sessionID: sessionID, workspaceRoot: root, timeout: timeout)
-            guard self.workbenchState.localPTYSessions[sessionID] === session else { return }
-            if restart { session.restart(additionalEnv: hookEnv) } else { _ = session.start(additionalEnv: hookEnv) }
+        // Delegate secret hook token/endpoint/sessionId to netd (`injectHookEnv`) so broker tokens
+        // never cross App memory, while passing non-secret `AIRTTY_WORKSPACE_ROOT` so Tier C
+        // out-of-workspace write escalation (`mesh/agent/policy.go:385`) remains enforced.
+        let shouldInjectHookEnv = !meshController.usesInProcessEngine
+            && workbenchBrokerCoordinator.brokerStatus?.enabled != false
+        let workspaceEnv: [String: String] = shouldInjectHookEnv
+            ? ["AIRTTY_WORKSPACE_ROOT": LocalPTYSession.resolveWorkingDirectory(session.directory)]
+            : [:]
+        if restart {
+            session.restart(additionalEnv: workspaceEnv, injectHookEnv: shouldInjectHookEnv)
+        } else {
+            session.start(additionalEnv: workspaceEnv, injectHookEnv: shouldInjectHookEnv)
         }
     }
 
+    /// `⌘W` / close-tab on a local session: requires explicit user confirmation through
+    /// `MacTerminalCloseConfirmation` whenever a live attachment exists (`P2-0506-confirm-target`).
     func requestCloseLocalPTYSession(_ sessionID: UUID, in controller: WorkbenchWindowController? = nil) {
-        guard let session = workbenchState.localPTYSessions[sessionID],
-              session.isRunning,
-              let window = (controller ?? workbenchWindowController)?.window,
-              window.isVisible else {
-            closeLocalPTYSession(sessionID)
+        guard let session = workbenchState.localPTYSessions[sessionID] else {
+            removeLocalPTYTabMetadata(sessionID)
             return
         }
-        let lang = AppLanguageStore.shared
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = lang.trFormat("停止并关闭本地会话「%@」？", session.title)
-        alert.informativeText = lang.tr("关闭此标签会终止当前本地终端进程；直接关闭窗口则仅分离界面并保持后台运行。")
-        let stopBtn = alert.addButton(withTitle: lang.tr("停止并关闭"))
-        stopBtn.hasDestructiveAction = true
-        alert.addButton(withTitle: lang.tr("取消"))
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .alertFirstButtonReturn else { return }
-            self.closeLocalPTYSession(sessionID)
+        if session.isDemo {
+            Task { @MainActor [weak self] in
+                await session.detach()
+                self?.workbenchState.localPTYSessions.removeValue(forKey: sessionID)
+                self?.removeLocalPTYTabMetadata(sessionID)
+            }
+            return
+        }
+        if let identity = session.currentAttachmentIdentity {
+            let preferredWindow = controller?.window ?? session.terminal.window ?? workbenchWindowController?.window
+            terminalCloseConfirmation.confirmCloseLocalSession(
+                title: session.title,
+                sessionID: sessionID,
+                identity: identity,
+                in: preferredWindow
+            ) { [weak self] confirmation in
+                Task { @MainActor [weak self] in
+                    await self?.closeLocalPTYSession(sessionID, confirmation: confirmation)
+                }
+            }
+            return
+        }
+        Task { @MainActor [weak self] in
+            await self?.closeUnattachedLocalPTYSession(sessionID)
         }
     }
 
-    func closeLocalPTYSession(_ sessionID: UUID) {
-        let wb = workbenchState
-        wb.localPTYSessions.removeValue(forKey: sessionID)?.stop()
-        wb.localSessions.removeAll { $0.id == sessionID }
-        wb.botStore?.removeClosedSession(sessionID)
-        let fallback = wb.localSessions.last?.id
-        if wb.selectedSessionID == sessionID {
-            wb.selectedSessionID = fallback
+    @discardableResult
+    func closeLocalPTYSession(
+        _ sessionID: UUID,
+        confirmation: MacConfirmedTermination
+    ) async -> TerminalForgetOutcome {
+        guard let session = workbenchState.localPTYSessions[sessionID] else {
+            removeLocalPTYTabMetadata(sessionID)
+            return .forgotten
         }
-        for controller in wb.windowControllers where controller.state.selectedSessionID == sessionID {
-            controller.state.selectedSessionID = fallback
-        }
-        wb.localPTYRevision &+= 1
+        let outcome = await session.terminateAndForget(confirmed: confirmation)
+        settleLocalPTYForgetOutcome(outcome, sessionID: sessionID)
+        return outcome
     }
 
-    func shutdownWorkbenchResources() {
+    @discardableResult
+    func closeUnattachedLocalPTYSession(_ sessionID: UUID) async -> TerminalForgetOutcome {
+        guard let session = workbenchState.localPTYSessions[sessionID] else {
+            removeLocalPTYTabMetadata(sessionID)
+            return .forgotten
+        }
+        let outcome = await session.closeUnattachedTab()
+        settleLocalPTYForgetOutcome(outcome, sessionID: sessionID)
+        return outcome
+    }
+
+    /// Detaches the UI tab while keeping the netd-hosted background process alive (non-destructive).
+    func detachLocalPTYSession(_ sessionID: UUID) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let session = self.workbenchState.localPTYSessions.removeValue(forKey: sessionID) {
+                await session.detach()
+            }
+            self.removeLocalPTYTabMetadata(sessionID)
+            self.persistWorkspaceLayoutManifest()
+        }
+    }
+
+    /// Explicit "忘记会话" action routed through `MacTerminalCloseConfirmation`.
+    func requestForgetLocalPTYSession(_ sessionID: UUID, in controller: WorkbenchWindowController? = nil) {
+        guard let session = workbenchState.localPTYSessions[sessionID] else { return }
+        let preferredWindow = controller?.window ?? session.terminal.window ?? workbenchWindowController?.window
+        terminalCloseConfirmation.confirmForgetLocalSession(
+            title: session.title,
+            sessionID: sessionID,
+            liveIdentity: session.currentAttachmentIdentity,
+            in: preferredWindow
+        ) { [weak self] decision in
+            Task { @MainActor [weak self] in
+                switch decision {
+                case .historyOnly:
+                    _ = await self?.forgetLocalPTYSessionHistory(sessionID)
+                case .terminateAndForget(let confirmation):
+                    _ = await self?.forgetLocalPTYSessionTerminating(sessionID, confirmation: confirmation)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func forgetLocalPTYSessionHistory(_ sessionID: UUID) async -> TerminalForgetOutcome {
+        guard let session = workbenchState.localPTYSessions[sessionID] else {
+            removeLocalPTYTabMetadata(sessionID)
+            return .forgotten
+        }
+        let outcome = await session.forgetHistoryOnly()
+        settleLocalPTYForgetOutcome(outcome, sessionID: sessionID)
+        return outcome
+    }
+
+    @discardableResult
+    func forgetLocalPTYSessionTerminating(
+        _ sessionID: UUID,
+        confirmation: MacConfirmedTermination
+    ) async -> TerminalForgetOutcome {
+        await closeLocalPTYSession(sessionID, confirmation: confirmation)
+    }
+
+    private func settleLocalPTYForgetOutcome(_ outcome: TerminalForgetOutcome, sessionID: UUID) {
+        if outcome == .forgotten {
+            workbenchState.localPTYSessions.removeValue(forKey: sessionID)
+            removeLocalPTYTabMetadata(sessionID)
+            persistWorkspaceLayoutManifest()
+        } else {
+            workbenchState.localPTYRevision &+= 1
+        }
+    }
+
+    /// App/window teardown MUST save final checkpoints and detach without killing netd-hosted local PTYs.
+    func shutdownWorkbenchResourcesAsync() async {
         let wb = workbenchState
         wb.brokerCoordinator?.stop()
         wb.quotaCoordinator?.stop()
         wb.botStore?.shutdownAllTurns()
         let sessions = Array(wb.localPTYSessions.values)
         wb.localPTYSessions.removeAll()
-        for session in sessions { session.stop() }
+        await withTaskGroup(of: Void.self) { group in
+            for session in sessions {
+                group.addTask {
+                    await session.saveCheckpoint()
+                    await session.detach()
+                }
+            }
+        }
         wb.localPTYRevision &+= 1
+    }
+
+    func shutdownWorkbenchResources() {
+        Task { @MainActor [weak self] in await self?.shutdownWorkbenchResourcesAsync() }
     }
 
     /// Unified launch entry point for both **`This Mac`** and remote SSH / Direct nodes.
@@ -182,27 +305,32 @@ extension AppModel {
                 resolvedController?.updateWindowTitle()
                 return
             }
-            let dir = request.normalizedDirectory.isEmpty ? "~" : request.normalizedDirectory
-            let cmd = request.resolvedCommand
-            let item = WorkbenchSessionItem(
-                id: UUID(),
-                nodeID: WorkbenchNodeItem.localMacNodeID,
-                title: cmd ?? "zsh",
-                directory: dir,
-                statusText: isDemo ? "演示模式（本地终端预览）" : "本地终端已就绪",
-                isConnected: isDemo,
-                isDetached: false,
-                hasUnreadOutput: false,
-                isLocalScaffold: true,
-                launchCommand: cmd,
-                agentKind: request.preset.agentKind,
-                turnState: .idle,
-                pendingApproval: nil
-            )
-            shared.localSessions.append(item)
-            targetState.selectedSessionID = item.id
-            shared.selectedSessionID = (targetState === shared) ? item.id : shared.selectedSessionID
-            targetState.lastLaunchNotice = "已在 This Mac 创建「\(item.title)」会话（\(dir)）。"
+            if isDemo {
+                let demoSession = LocalPTYSession(
+                    request: request,
+                    isDemo: true,
+                    isDark: resolvedWorkbenchIsDark,
+                    defaults: defaults,
+                    appearanceStore: terminalAppearanceStore,
+                    connectionService: nil,
+                    localPTYLauncher: nil,
+                    checkpoints: makeLocalPTYCheckpointStore(),
+                    checkpointing: nil,
+                    isDirectDaemon: false
+                )
+                demoSession.start()
+                shared.localPTYSessions[demoSession.id] = demoSession
+                shared.localSessions.append(demoSession.toSessionItem())
+                targetState.selectedSessionID = demoSession.id
+                shared.selectedSessionID = (targetState === shared) ? demoSession.id : shared.selectedSessionID
+                targetState.lastLaunchNotice = nil
+                shared.localPTYRevision &+= 1
+                resolvedController?.updateWindowTitle()
+                return
+            }
+            let failureNotice = "无法启动本地终端：本地后台服务未就绪或当前策略不允许。"
+            targetState.lastLaunchNotice = failureNotice
+            shared.lastLaunchNotice = failureNotice
             shared.localPTYRevision &+= 1
             resolvedController?.updateWindowTitle()
             return
@@ -287,13 +415,13 @@ extension AppModel {
                     isConnected: local.isConnected,
                     isDetached: local.isDetached,
                     hasUnreadOutput: local.hasUnreadOutput,
-                    isLocalScaffold: local.isLocalScaffold,
                     launchCommand: local.launchCommand,
                     agentKind: local.agentKind,
                     turnState: local.turnState == .waitingApproval ? .idle : local.turnState,
                     pendingApproval: nil,
                     hasCompletedUnreadTask: local.hasCompletedUnreadTask,
-                    isOffline: local.isOffline
+                    isOffline: local.isOffline,
+                    isDemoPreview: local.isDemoPreview
                 )
             }
         }
@@ -301,5 +429,46 @@ extension AppModel {
             TerminalApprovalRegistry.shared.remove(paneID: approval.sessionID)
         }
         wb.onResolveApproval?(approval, effectiveDecision)
+    }
+
+    // MARK: - Private Helpers
+
+    private func removeLocalPTYTabMetadata(_ sessionID: UUID) {
+        let wb = workbenchState
+        wb.localSessions.removeAll { $0.id == sessionID }
+        wb.botStore?.removeClosedSession(sessionID)
+        let owned = wb.botStore?.ownedSessionIDs ?? []
+        let fallback = WorkbenchStageResolution.fallbackStandaloneSessionID(
+            from: wb.localSessions.map(\.id),
+            botOwnedSessionIDs: owned
+        )
+        if wb.selectedSessionID == sessionID {
+            wb.selectedSessionID = fallback
+        }
+        for controller in wb.windowControllers where controller.state.selectedSessionID == sessionID {
+            controller.state.selectedSessionID = fallback
+        }
+        wb.localPTYRevision &+= 1
+    }
+
+    func resolveLocalPTYLauncher() -> any AirTTYLocalPTYLaunching {
+        #if SSHMON_MAS
+        return AirTTYUnsupportedLocalPTYLauncher()
+        #else
+        if meshController.usesInProcessEngine {
+            return AirTTYUnsupportedLocalPTYLauncher(message: "当前未连接独立本地后台服务，无法托管本机终端。")
+        }
+        if meshController.usesInjectedIPCClient, let injected = meshController.client as? any AirTTYLocalPTYLaunching {
+            return injected
+        }
+        return AirTTYLocalPTYClient(
+            socketPath: meshController.controlSocketPath,
+            stateDirectory: meshController.stateDirectory.path
+        )
+        #endif
+    }
+
+    private func makeLocalPTYCheckpointStore() -> TerminalCheckpointStore {
+        terminalCheckpointStore
     }
 }

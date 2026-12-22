@@ -13,12 +13,21 @@ final class TerminalSplitContainer {
     private var ownedCompanions: [UUID: SSHTerminalSession] = [:]
     private var tree: TerminalSplitTree
     private(set) var isBroadcastInputEnabled = false
-    @ObservationIgnored private var isDispatchingBroadcast = false
 
     init(primarySession: SSHTerminalSession) {
         self.primarySession = primarySession
         self.primarySessionID = primarySession.id
         self.tree = TerminalSplitTree(leaf: primarySession.id)
+    }
+
+    func restoreSplitLayout(tree restoredTree: TerminalSplitTree, companions: [SSHTerminalSession]) {
+        ownedCompanions.removeAll()
+        for companion in companions where companion.id != primarySessionID {
+            ownedCompanions[companion.id] = companion
+            primarySession?.wireCompanionSplitSession(companion)
+        }
+        tree = restoredTree
+        syncFocusFlags()
     }
 
     var splitTree: TerminalSplitTree { tree }
@@ -38,8 +47,7 @@ final class TerminalSplitContainer {
     }
 
     var hasCrossServerPanes: Bool {
-        let serverIDs = Set(panes.map(\.server.id))
-        return serverIDs.count > 1
+        Set(panes.map(\.server.id)).count > 1
     }
 
     var allServerIDs: Set<UUID> {
@@ -59,9 +67,7 @@ final class TerminalSplitContainer {
     }
 
     func session(for id: UUID) -> SSHTerminalSession? {
-        if id == primarySessionID {
-            return primarySession
-        }
+        if id == primarySessionID { return primarySession }
         return ownedCompanions[id]
     }
 
@@ -86,7 +92,7 @@ final class TerminalSplitContainer {
     }
 
     var activeConnectionCount: Int {
-        panes.filter { !$0.isDemo && ($0.status == .connected || $0.status == .connecting) }.count
+        panes.filter { !$0.isDemo && ($0.status == .connected || $0.status == .connecting || $0.status == .daemonRestarting) }.count
     }
 
     var hasActiveConnections: Bool { activeConnectionCount > 0 }
@@ -110,26 +116,17 @@ final class TerminalSplitContainer {
         isBroadcastInputEnabled.toggle()
     }
 
-    func forwardBroadcastInput(from sourceSessionID: UUID, data: ArraySlice<UInt8>) {
-        guard isBroadcastInputEnabled, hasSplits, !data.isEmpty, !isDispatchingBroadcast else { return }
-        isDispatchingBroadcast = true
-        defer { isDispatchingBroadcast = false }
-        for pane in panes where pane.id != sourceSessionID {
-            if pane.isDemo {
-                if let text = String(bytes: data, encoding: .utf8) {
-                    pane.terminal.feed(text: text)
-                }
-            } else if pane.status == .connected, pane.terminal.acceptsShellInput {
-                pane.terminal.sendBroadcastBytes(data, scope: .interactive)
-            }
+    /// Pure deterministic sibling lookup for `SSHShellView.broadcastTargetsProvider`.
+    func broadcastSiblingShells(excluding sourceSessionID: UUID) -> [SSHShellView] {
+        guard isBroadcastInputEnabled, hasSplits else { return [] }
+        return panes.compactMap { pane in
+            pane.id == sourceSessionID ? nil : pane.terminal
         }
     }
 
     func broadcastShellCommand(_ rawCommand: String, execute: Bool = true) {
         let sanitized = String(rawCommand.unicodeScalars.filter { $0 != "\r" && $0 != "\n" && $0 != "\0" })
         guard !sanitized.isEmpty else { return }
-        isDispatchingBroadcast = true
-        defer { isDispatchingBroadcast = false }
         for pane in panes {
             pane.sendSinglePaneShellCommand(sanitized, execute: execute)
         }
@@ -225,6 +222,7 @@ final class TerminalSplitContainer {
         ownedCompanions[companion.id] = companion
         primary.wireCompanionSplitSession(companion)
         syncFocusFlags()
+        primary.onLayoutChanged?()
 
         let shouldAutoStart = focused.hasStarted || primary.hasStarted || !isSameServer
         if shouldAutoStart {
@@ -234,7 +232,6 @@ final class TerminalSplitContainer {
                     DispatchQueue.main.async { [weak companion, weak window] in
                         guard let companion, let window else { return }
                         window.contentView?.layoutSubtreeIfNeeded()
-                        companion.applyMetalRendererPreference()
                         companion.refreshDimensions()
                         window.makeFirstResponder(companion.terminal)
                     }
@@ -255,6 +252,9 @@ final class TerminalSplitContainer {
         }
         if let target = session(for: sessionID) {
             target.markRead()
+            if target.isAwaitingDeferredAttach {
+                target.attachIfDeferred()
+            }
             syncFocusFlags()
             if makeFirstResponder {
                 target.terminal.requestFocusWhenAttached()
@@ -266,16 +266,14 @@ final class TerminalSplitContainer {
         let ordered = panes
         guard ordered.count > 1 else { return }
         let currentIdx = ordered.firstIndex(where: { $0.id == focusedSessionID }) ?? 0
-        let next = ordered[(currentIdx + 1) % ordered.count]
-        focus(next.id, makeFirstResponder: true)
+        focus(ordered[(currentIdx + 1) % ordered.count].id, makeFirstResponder: true)
     }
 
     func focusPreviousPane() {
         let ordered = panes
         guard ordered.count > 1 else { return }
         let currentIdx = ordered.firstIndex(where: { $0.id == focusedSessionID }) ?? 0
-        let prev = ordered[(currentIdx - 1 + ordered.count) % ordered.count]
-        focus(prev.id, makeFirstResponder: true)
+        focus(ordered[(currentIdx - 1 + ordered.count) % ordered.count].id, makeFirstResponder: true)
     }
 
     func neighbor(
@@ -292,35 +290,93 @@ final class TerminalSplitContainer {
         guard updatedTree.root != tree.root else { return }
         tree = updatedTree
         for pane in panes { pane.refreshDimensions() }
+        primarySession?.onLayoutChanged?()
     }
 
     func resetRatio(splitID: UUID) {
         updateRatio(splitID: splitID, ratio: 0.5)
     }
 
-    @discardableResult
-    func closePane(_ sessionID: UUID? = nil) -> Bool {
+    /// Unified entry point for menu / toolbar / router split-pane close requests.
+    func requestClosePane(_ sessionID: UUID? = nil, in preferredWindow: NSWindow? = nil) {
         let targetID = sessionID ?? focusedSessionID
-        guard hasSplits, tree.leaves.contains(targetID) else { return false }
+        primarySession?.requestCloseSplitPane(targetID, in: preferredWindow)
+    }
 
+    /// Confirms and closes a live split pane strictly using a `MacConfirmedTermination` token
+    /// produced by `MacTerminalCloseConfirmation` (`P2-0506-confirm-target`, §13.8.2):
+    /// removes the pane from the split tree ONLY when `terminateAndForget` settles `.forgotten`.
+    @discardableResult
+    func closePaneConfirmed(
+        _ sessionID: UUID? = nil,
+        confirmation: MacConfirmedTermination
+    ) async -> TerminalForgetOutcome {
+        let targetID = sessionID ?? focusedSessionID
+        guard hasSplits, tree.leaves.contains(targetID), let target = session(for: targetID) else {
+            return .forgotten
+        }
+        let outcome = await target.terminateAndForget(confirmed: confirmation)
+        guard outcome == .forgotten else {
+            return outcome
+        }
+        removeSettledPane(targetID)
+        return .forgotten
+    }
+
+    /// Closes an already-ended or history-only split pane without ever terminating a host process.
+    @discardableResult
+    func closeUnattachedPane(_ sessionID: UUID? = nil) async -> TerminalForgetOutcome {
+        let targetID = sessionID ?? focusedSessionID
+        guard hasSplits, tree.leaves.contains(targetID), let target = session(for: targetID) else {
+            return .forgotten
+        }
+        let outcome = await target.closeUnattachedPane()
+        guard outcome == .forgotten else {
+            return outcome
+        }
+        removeSettledPane(targetID)
+        return .forgotten
+    }
+
+    /// Synchronously removes a Demo or never-started (`core == nil`) split pane using `detach` only.
+    /// Live panes with a `TerminalSessionCore` are rejected here.
+    @discardableResult
+    func removeUnstartedOrDemoPane(_ sessionID: UUID) -> Bool {
+        guard hasSplits, tree.leaves.contains(sessionID), let target = session(for: sessionID) else {
+            return false
+        }
+        guard target.isDemo || target.core == nil else {
+            return false
+        }
+        target.stopSinglePane()
+        removeSettledPane(sessionID)
+        return true
+    }
+
+    /// Removes a split pane whose checkpoint forget has already settled `.forgotten` (e.g. after retry).
+    func removeForgottenPane(_ sessionID: UUID) {
+        guard hasSplits, tree.leaves.contains(sessionID), let target = session(for: sessionID) else {
+            return
+        }
+        guard target.currentAttachmentIdentity == nil else { return }
+        removeSettledPane(sessionID)
+    }
+
+    private func removeSettledPane(_ targetID: UUID) {
         let hostWindow = session(for: targetID)?.terminal.window ?? primarySession?.terminal.window
         tree.remove(targetID)
         if !hasSplits && isBroadcastInputEnabled {
             isBroadcastInputEnabled = false
         }
-
         if let removedCompanion = ownedCompanions.removeValue(forKey: targetID) {
             removedCompanion.isPresented = false
             removedCompanion.inputFocused = false
-            removedCompanion.stopSinglePane()
             removedCompanion.owningSplitContainer = nil
         } else if targetID == primarySessionID, let primary = primarySession {
             primary.inputFocused = false
-            primary.stopSinglePane()
         }
-
         syncFocusFlags()
-
+        primarySession?.onLayoutChanged?()
         if let nextSession = focusedSession {
             nextSession.markRead()
             if let window = nextSession.terminal.window ?? hostWindow {
@@ -333,7 +389,6 @@ final class TerminalSplitContainer {
             }
         }
         for pane in panes { pane.refreshDimensions() }
-        return true
     }
 
     func stopAllCompanionsAndReset() {

@@ -75,13 +75,13 @@ extension WorkbenchRootView {
         if let remote = activeRemoteTerminal {
             for pane in remote.splitContainer.panes {
                 pane.terminal.isInteractiveDividerResizing = resizing
-                if !resizing { pane.terminal.flushPendingWindowSizeIfNeeded() }
+                if !resizing { pane.terminal.recomputeLayoutAndCommitIfNeeded(force: true) }
             }
             if !resizing { remote.splitContainer.refreshAllPaneDimensions() }
         }
         if let local = activeLocalPTYSession {
             local.terminal.isInteractiveDividerResizing = resizing
-            if !resizing { local.terminal.flushPendingWindowSizeIfNeeded() }
+            if !resizing { local.terminal.recomputeLayoutAndCommitIfNeeded(force: true) }
         }
     }
 
