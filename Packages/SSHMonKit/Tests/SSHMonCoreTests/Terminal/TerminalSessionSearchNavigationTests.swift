@@ -427,7 +427,7 @@ final class TerminalSessionSearchNavigationTests: XCTestCase {
         XCTAssertEqual(before.matchCount, 2)
 
         let access = try XCTUnwrap(session.checkpointAccess)
-        try await store.removeAll(accountID: access.context.accountID, using: access)
+        try await store.removeAll(for: access.login)
 
         let afterMove = await session.moveSearch(.next, generation: before.generation)
         XCTAssertEqual(afterMove, TerminalSearchSummary(generation: before.generation, matchCount: 0, currentIndex: nil, truncated: false, status: .cleared))

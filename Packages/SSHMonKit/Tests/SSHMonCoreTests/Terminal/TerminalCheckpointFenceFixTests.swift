@@ -18,7 +18,7 @@ final class TerminalCheckpointFenceFixTests: XCTestCase {
     func testOldContextAfterReloginCannotForget() async throws {
         let (store, _) = makeIsolatedCheckpointStore()
         let old = try store.fixtureAccess("a", "n")
-        try await store.removeAll(accountID: "a", using: old)
+        try await store.removeAll(for: old.login)
         let cp = value()
         try await store.save(cp)
         let core = TerminalSessionCore(id: cp.sessionID, transport: FakeTerminalPTYTransport(),

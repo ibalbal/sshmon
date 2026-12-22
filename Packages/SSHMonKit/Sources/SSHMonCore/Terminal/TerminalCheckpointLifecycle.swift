@@ -204,9 +204,8 @@ extension TerminalCheckpointAuthority {
     }
 
     /// Logout has one synchronous cut even when no session has reached the Store.
-    func revoke(_ access: AirTTYCheckpointAccess) -> CheckpointCleanup? {
+    func revoke(_ login: CheckpointLogin) -> CheckpointCleanup? {
         lock.withLock {
-            let login = access.login
             guard liveLocked(login), let order = nextLocked() else { return nil }
             accounts[login.account] = nil
             let cleanup = CheckpointCleanup(login: login, order: order)

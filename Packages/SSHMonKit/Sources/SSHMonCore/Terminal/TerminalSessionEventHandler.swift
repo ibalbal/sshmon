@@ -6,6 +6,7 @@ struct TerminalSessionSnapshot: Sendable {
     let state: TerminalSessionState; let metrics: TerminalSessionMetrics
     let inputNoticeGen: UInt64; let restoreGapGen: UInt64; let shellReplacedNoticeGen: UInt64
     let restoreToken: CheckpointGrant?
+    let restoreStartIntent: AirTTYTerminalOpenIntent?
 }
 
 enum TerminalSessionNoticeKind: Sendable { case inputNotice, restoreGap, shellReplacedNotice }

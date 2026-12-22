@@ -95,6 +95,7 @@ public protocol TerminalHostingResolver: Sendable {
 
 public enum TerminalRestorationMode: Sendable, Equatable {
     case automatic
+    case deferredAttach
     case historyOnly
 }
 

@@ -9,17 +9,27 @@ extension TerminalSessionTransportWriter {
         coalescer: TerminalOutputCoalescer,
         driver: TerminalSessionParserDriver,
         permit: AirTTYTerminalStartPermit,
+        onStartResult: (@Sendable (AirTTYTerminalStartResult) async -> Void)? = nil,
         onStartRevoked: (@Sendable () async -> Void)? = nil
     ) async {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else {
+            await onStartResult?(.revoked)
+            return
+        }
         #if DEBUG
         await driver.invokeBeforeTransportStartHookIfSet()
         #endif
-        guard !Task.isCancelled else { return }
-        guard await transport.start(openingIntent, permit: permit) == .started else {
-            await onStartRevoked?()
+        guard !Task.isCancelled else {
+            await onStartResult?(.revoked)
             return
         }
+        let startResult = await transport.start(openingIntent, permit: permit)
+        guard startResult == .started else {
+            await onStartRevoked?()
+            await onStartResult?(startResult)
+            return
+        }
+        await onStartResult?(.started)
         guard !Task.isCancelled else { return }
         var iterator = transport.events.makeAsyncIterator()
         do {

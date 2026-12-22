@@ -70,6 +70,8 @@ extension TerminalModeSnapshot {
             alternateScreen: guardModes.alternateScreen,
             bracketedPasteMode: guardModes.bracketedPasteMode,
             mouseReportingEnabled: guardModes.mouseReportingEnabled,
+            mouseButtonMotionEnabled: guardModes.mouseButtonMotionEnabled,
+            mouseAnyMotionEnabled: guardModes.mouseAnyMotionEnabled,
             cursorHidden: guardModes.cursorHidden,
             synchronizedOutput: guardModes.synchronizedOutput
         )

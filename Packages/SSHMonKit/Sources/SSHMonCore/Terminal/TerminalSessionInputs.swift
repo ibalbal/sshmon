@@ -7,12 +7,21 @@ enum TerminalSessionPendingInput: Sendable {
     case write(Data, TerminalInputKind)
     case paste(String)
     case key(TerminalKeyEvent)
+    case mouse(TerminalMouseEvent)
 
     var byteCount: Int {
         switch self {
         case .write(let data, _): data.count
         case .paste(let text): text.utf8.count
         case .key(let key): max(1, key.text?.utf8.count ?? 0)
+        case .mouse: 1
+        }
+    }
+
+    var encodesOnParserQueue: Bool {
+        switch self {
+        case .key, .mouse: return true
+        case .write, .paste: return false
         }
     }
 }
@@ -65,6 +74,9 @@ extension TerminalSessionCore {
         case .key(let event):
             driver.enqueueInput(.key(event), source: inputSource, follow: event.requestsFollow ? inputFollow() : nil)
             return
+        case .mouse(let event):
+            driver.enqueueInput(.mouse(event), source: inputSource, follow: nil)
+            return
         case .text(let text): data = Data(text.utf8)
         case .bytes(let raw):
             guard !raw.isEmpty else { return }
@@ -80,6 +92,18 @@ extension TerminalSessionCore {
         guard !text.isEmpty, !isDetaching, !isEnded, !isRestoring, canQueueInput,
               !state.isHistoryOnly, restorationMode != .historyOnly else { return }
         driver.enqueueInput(.paste(text), source: inputSource, follow: inputFollow())
+    }
+
+    public func clearScrollback() {
+        guard scope.isLive, !isDetaching, !isEnded, !isForgotten, !restoreRejected,
+              !isRestoring, !state.isHistoryOnly, restorationMode != .historyOnly else { return }
+        driver.clearScrollback()
+    }
+
+    public func resetTerminalModes() {
+        guard scope.isLive, !isDetaching, !isEnded, !isForgotten, !restoreRejected,
+              !isRestoring, !state.isHistoryOnly, restorationMode != .historyOnly else { return }
+        driver.resetTerminalModes()
     }
 }
 
@@ -106,9 +130,45 @@ extension TerminalSessionParserDriver {
             let data = stateGuard.readContent { Data($0.encode(key)) }
             guard !data.isEmpty else { return nil }
             return (data, TerminalSessionTextAndSearch.classifyUserInput(data))
+        case .mouse(let mouse):
+            let data = stateGuard.readContent { Data($0.encode(mouse)) }
+            guard !data.isEmpty else { return nil }
+            return (data, .typing)
         case .paste(let text):
             let bracketed = stateGuard.readContent { $0.bracketedPasteMode }
             return TerminalSessionTextAndSearch.encodePastePayload(text, bracketedPasteMode: bracketed)
+        }
+    }
+
+    func clearScrollback() {
+        parserQueue.async { [weak self] in
+            guard let self, !self.isDetaching, !self.isEnded,
+                  !self.inputGate.isTerminated, !self.inputGate.isHistoryOnly,
+                  self.checkpointController.scope.isLive else { return }
+            self.stateGuard.clearScrollback()
+            _ = self.stateGuard.drainEvents()
+            self.state.scroll = self.stateGuard.scrollState
+            self.checkpointController.markDirty(isEnded: self.isEnded)
+            self.flushImmediately()
+        }
+    }
+
+    func resetTerminalModes() {
+        parserQueue.async { [weak self] in
+            guard let self, !self.isDetaching, !self.isEnded,
+                  !self.inputGate.isTerminated, !self.inputGate.isHistoryOnly,
+                  self.checkpointController.scope.isLive else { return }
+            self.stateGuard.resetModesPreservingHistory()
+            self.hasUncommittedSyntheticOutput = false
+            let events = self.stateGuard.drainEvents()
+            if !events.isEmpty {
+                self.processParseEvents(events, origin: .localResize, segmentShellGeneration: nil, consumedBytes: 0)
+            }
+            _ = self.stateGuard.applySemanticSummary(to: &self.state)
+            self.syncDec2026Timer()
+            self.state.scroll = self.stateGuard.scrollState
+            self.checkpointController.markDirty(isEnded: self.isEnded)
+            self.flushImmediately()
         }
     }
 

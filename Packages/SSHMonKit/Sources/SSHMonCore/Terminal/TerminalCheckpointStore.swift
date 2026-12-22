@@ -44,6 +44,10 @@ public actor TerminalCheckpointStore {
         authority.signIn(account: account)
     }
 
+    public nonisolated func access(for context: TerminalCheckpointContext) -> AirTTYCheckpointAccess? {
+        authority.access(context)
+    }
+
     public init(directory: URL, capacity: Int = 256 << 20) {
         self.init(
             directory: directory,
@@ -128,8 +132,8 @@ public actor TerminalCheckpointStore {
         return try coordinator.remove(permit, io: io)
     }
 
-    public func removeAll(accountID: String, using access: AirTTYCheckpointAccess) async throws {
-        try coordinator.removeAll(account: accountID, access: access, io: io)
+    public func removeAll(for login: CheckpointLogin) async throws {
+        try coordinator.removeAll(for: login, io: io)
     }
 
     public func load(sessionID: UUID, using access: AirTTYCheckpointAccess) async throws -> AirTTYCheckpointRead? {
@@ -140,16 +144,33 @@ public actor TerminalCheckpointStore {
         try reads(nil, using: access)
     }
 
+    public func all(for login: CheckpointLogin) async throws -> [AirTTYCheckpointRead] {
+        try reads(nil, login: login, hostNodeID: nil)
+    }
+
     private func reads(_ id: UUID?, using access: AirTTYCheckpointAccess) throws -> [AirTTYCheckpointRead] {
         guard authority.isCurrent(access) else { throw TerminalCheckpointStoreError.staleWrite }
+        return try reads(id, login: access.login, hostNodeID: access.context.hostNodeID)
+    }
+
+    private func reads(_ id: UUID?, login: CheckpointLogin, hostNodeID: String?) throws -> [AirTTYCheckpointRead] {
+        guard authority.isCurrent(login) else { throw TerminalCheckpointStoreError.staleWrite }
         return try coordinator.view(io: io) { _ in
-            try coordinator.catalog.values.sorted(by: TerminalCheckpointCoordinator.Entry.older).reversed().compactMap { entry in
-                let key = entry.file.identity
-                guard (id == nil || id == entry.id), key.account == access.context.accountID,
-                      key.node == access.context.hostNodeID, let value = try coordinator.read(entry) else { return nil }
-                guard let grant = authority.readGrant(access, file: entry.file) else { return nil }
-                return AirTTYCheckpointRead(value: value, file: entry.file, grant: grant, authority: authority)
+            let entries = coordinator.catalog.values.sorted(by: TerminalCheckpointCoordinator.Entry.older).reversed()
+            var results: [AirTTYCheckpointRead] = []
+            for entry in entries {
+                guard id == nil || id == entry.id else { continue }
+                guard let grant = authority.readGrant(login: login, hostNodeID: hostNodeID, file: entry.file) else {
+                    continue
+                }
+                guard let value = try coordinator.read(entry), authority.isValidRead(grant) else {
+                    authority.consumeGrant(grant)
+                    continue
+                }
+                results.append(AirTTYCheckpointRead(value: value, file: entry.file, grant: grant, authority: authority))
             }
+            guard authority.isCurrent(login) else { throw TerminalCheckpointStoreError.staleWrite }
+            return results
         }
     }
 

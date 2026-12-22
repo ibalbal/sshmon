@@ -43,7 +43,7 @@ final class TerminalCheckpointStartRevocationTests: XCTestCase {
     private func revoke(_ core: TerminalSessionCore, store: TerminalCheckpointStore) async throws {
         let access = try XCTUnwrap(core.checkpointAccess)
         let source = core.renderSource
-        try await store.removeAll(accountID: access.context.accountID, using: access)
+        try await store.removeAll(for: access.login)
         core.reconnectNow()
         core.start()
         var frame = TerminalRenderFrame()

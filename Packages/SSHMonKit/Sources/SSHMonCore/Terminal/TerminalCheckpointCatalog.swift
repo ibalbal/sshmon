@@ -236,16 +236,32 @@ extension TerminalCheckpointCoordinator {
 
 extension TerminalCheckpointAuthority {
     /// A directory read is not a Core binding. It can never authorize a write or start.
-    func readGrant(_ access: AirTTYCheckpointAccess, file: CheckpointFile) -> CheckpointGrant? {
+    /// Issues a read grant bound to the committed full identity `(account, hostNodeID, session, host)`
+    /// under fence, slot, version, quarantine, and pending-removal validation.
+    func readGrant(login: CheckpointLogin, hostNodeID: String?, file: CheckpointFile) -> CheckpointGrant? {
         lock.withLock {
             let key = file.identity
-            guard liveLocked(access.login), key.account == access.login.account, key.node == access.context.hostNodeID,
-                  pending[key] == nil, let slot = slots[key.session], slot.file == file,
+            guard liveLocked(login),
+                  quarantine[key.account] == nil,
+                  key.account == login.account,
+                  !key.node.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  hostNodeID == nil || key.node == hostNodeID,
+                  pending[key] == nil,
+                  let slot = slots[key.session],
+                  slot.file == file,
                   let order = nextLocked() else { return nil }
-            return CheckpointGrant(.init(login: access.login, identity: key, serial: order),
+            return CheckpointGrant(.init(login: login, identity: key, serial: order),
                                    fence: fences[key] ?? 0, slot: slot.version,
                                    expected: file, operation: .publish, order: order)
         }
+    }
+
+    func isValidRead(_ grant: CheckpointGrant) -> Bool {
+        lock.withLock { validReadLocked(grant) }
+    }
+
+    func consumeGrant(_ grant: CheckpointGrant) {
+        lock.withLock { grant.consumed = true }
     }
 
     func validReadLocked(_ grant: CheckpointGrant) -> Bool {
