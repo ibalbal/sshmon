@@ -42,3 +42,17 @@ Wave 1 六路里，有四路出现了同一类 P0：用户在确认框里点「�
 - **P1 降为 P2，进 BACKLOG**：不同 mode 的并发重试会争用同一个 `failedRemoval`，可能误报 `.removalFailed`。触发需要同时对同一会话发起两种 forget 并重试，窗口极窄，用户只会看到一次多余的重试提示。
 
 本轮只做第一条（`close(expecting:)`），补测试，然后跑 SSHMonKit 全量。在报告末尾追加一段，然后停止。
+
+## 契约跟进（Claude 2026-12-22，合入主线之前必须完成）
+主线上的两份平台契约仍然引用旧签名。旧签名删掉后，主线 App 测试（Mac 的 `extension TerminalSessionCore: MacTerminalSessionDriver {}`，以及 iOS 契约测试替身）会编译失败，所以契约要跟着一起改。契约由 Claude 改，本卡代为执行：
+- `App/macOS/Terminal/Host/MacTerminalHostContracts.swift`：
+  - `close()` 改为 `close(expecting:) -> TerminalCloseOutcome`；
+  - `forget(terminating:)` 改为 `forget(_ mode: TerminalForgetMode)`；
+  - 新增 `var currentAttachmentIdentity: TerminalAttachmentIdentity? { get }`；
+  - 文档注释同步更新。
+- `App/iOS/Terminal/MobileTerminalSessionContracts.swift`：同样的三处改动，同时更新文档注释。
+- 对应的测试替身与测试一起更新：`App/Tests/SSHMonAppTests/MacTerminalHostContractsTests.swift`，以及 `App/iOS/Testing/` 下实现 `MobileTerminalSessionDriving` 的替身。
+- 验证：
+  1. macOS App 测试目标中 `MacTerminalHostContractsTests` 通过（空 extension 的一致性声明仍能编译）；
+  2. iOS 构建（`scripts/build-ios.sh`）通过；
+  3. `scripts/check-unwired-hooks.sh` 通过。
