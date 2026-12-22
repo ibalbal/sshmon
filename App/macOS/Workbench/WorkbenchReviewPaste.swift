@@ -6,12 +6,14 @@ import SSHMonCore
 @MainActor
 enum WorkbenchReviewPaste {
     @discardableResult
-    static func deliver(_ raw: String, to terminal: SSHShellView) -> Bool {
+    static func deliver(_ raw: String, to terminal: SSHShellView) async -> Bool {
         let safe = DiffAgentNoteFormatter.sanitizeForTerminal(raw, allowNewlines: true)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard terminal.acceptsShellInput, !safe.isEmpty else { return false }
         guard !safe.contains(where: { $0.isNewline }) || terminal.getTerminal().bracketedPasteMode else { return false }
-        terminal.sendPasteTextDirectly(safe)
+        guard let bytes = terminal.encodedPasteBytes(for: safe) else { return false }
+        guard await terminal.deliverCurrentAttachmentBytes(bytes[...]) else { return false }
+        terminal.requestFocusWhenAttached()
         return true
     }
 }

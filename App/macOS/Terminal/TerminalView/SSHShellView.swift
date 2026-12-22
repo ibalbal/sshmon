@@ -15,6 +15,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     struct InProcessTerminalCallbacks {
         var isRunning: () -> Bool
         var sendData: ([UInt8], InputScope) -> Void
+        var deliverData: @MainActor ([UInt8]) async -> Bool
         var resize: (Int, Int) -> Void
         var terminate: () -> Void
     }
@@ -71,6 +72,23 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
             getTerminal().recordUserInput()
             process.send(data: data)
         }
+    }
+
+    /// Delivers bytes strictly to this pane's active transport without broadcasting to split panes,
+    /// returning `true` only when the transport confirms delivery.
+    func deliverCurrentAttachmentBytes(_ data: ArraySlice<UInt8>) async -> Bool {
+        guard acceptsShellInput, !data.isEmpty else { return false }
+        if let cb = inProcessCallbacks {
+            guard cb.isRunning(), await cb.deliverData(Array(data)) else { return false }
+        } else if process.running {
+            process.send(data: data)
+        } else {
+            return false
+        }
+        if scrollbackDistance > 0 || getTerminal().isUserScrolling || subRowPixelOffset > 0.01 { returnToLatest() }
+        outgoingDataObserver?(data)
+        getTerminal().recordUserInput()
+        return true
     }
 
     /// Sends shell integration input without recording it as typing or broadcasting it to other panes.

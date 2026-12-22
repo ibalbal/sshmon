@@ -80,7 +80,7 @@ extension AppModel {
         )
         store.sendToTerminal = { [weak self] text in
             guard let self else { return false }
-            return self.sendTextToActiveWorkbenchTerminal(text)
+            return await self.sendTextToActiveWorkbenchTerminal(text)
         }
         wb.diffReviewStore = store
         return store
@@ -93,7 +93,7 @@ extension AppModel {
         let store = SourceControlStore()
         store.sendToTerminal = { [weak self] text in
             guard let self else { return false }
-            return self.sendTextToActiveWorkbenchTerminal(text)
+            return await self.sendTextToActiveWorkbenchTerminal(text)
         }
         wb.sourceControlStore = store
         return store
@@ -179,7 +179,7 @@ extension AppModel {
             guard let self else { return false }
             // Never inject a trailing newline — pastes safely for explicit manual Return confirmation.
             let singleLine = DiffAgentNoteFormatter.sanitizeForTerminal(command, allowNewlines: false)
-            return self.sendTextToActiveWorkbenchTerminal(singleLine)
+            return await self.sendTextToActiveWorkbenchTerminal(singleLine)
         }
         store.onDrillNodeTerminal = { [weak self] nodeLabel, _ in
             guard let self else { return }
@@ -288,7 +288,7 @@ extension AppModel {
     /// Injects pre-sanitized multiline text into the currently active Workbench terminal pane.
     /// Returns `true` strictly when a live, input-ready terminal received the payload.
     @discardableResult
-    func sendTextToActiveWorkbenchTerminal(_ rawText: String) -> Bool {
+    func sendTextToActiveWorkbenchTerminal(_ rawText: String) async -> Bool {
         let safe = DiffAgentNoteFormatter.sanitizeForTerminal(rawText, allowNewlines: true)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safe.isEmpty else { return false }
@@ -303,7 +303,7 @@ extension AppModel {
                   pty.terminal.acceptsShellInput else {
                 return false
             }
-            return WorkbenchReviewPaste.deliver(safe, to: pty.terminal)
+            return await WorkbenchReviewPaste.deliver(safe, to: pty.terminal)
         }
 
         guard let remoteID = activeWorkbenchRemoteSessionID,
@@ -314,6 +314,6 @@ extension AppModel {
         guard target.status == .connected, !target.isDemo, target.terminal.acceptsShellInput else {
             return false
         }
-        return WorkbenchReviewPaste.deliver(safe, to: target.terminal)
+        return await WorkbenchReviewPaste.deliver(safe, to: target.terminal)
     }
 }

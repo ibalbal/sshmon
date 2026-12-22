@@ -396,6 +396,12 @@ final class LocalPTYSession: Identifiable {
         terminal.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
             isRunning: { [weak self] in self?.isRunning == true },
             sendData: { [ioQueue, box] bytes, _ in ioQueue.async { box.enqueueWrite(bytes) } },
+            deliverData: { [weak self, ioQueue, box] bytes in
+                guard self?.isRunning == true, !bytes.isEmpty else { return false }
+                return await withCheckedContinuation { continuation in
+                    ioQueue.async { continuation.resume(returning: box.enqueueWrite(bytes)) }
+                }
+            },
             resize: { [weak self, box] cols, rows in
                 let c = UInt16(clamping: max(1, cols)), r = UInt16(clamping: max(1, rows))
                 self?.columns = Int(c); self?.rows = Int(r)

@@ -44,7 +44,7 @@ extension AppModel {
             self?.spawnOwnedBotSession(on: nodeID, directory: directory, engine: engine, command: command)
         }
         store.onDeliverInstruction = { [weak self] sessionID, instruction in
-            self?.deliverInstruction(instruction, toSessionID: sessionID) ?? false
+            await self?.deliverInstruction(instruction, toSessionID: sessionID) ?? false
         }
         store.onRunRemoteShell = { [weak self] nodeID, shellCommand in
             guard let self else { throw SSHError.localPreparationFailed("应用上下文已释放。") }

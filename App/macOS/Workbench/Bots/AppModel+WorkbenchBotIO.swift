@@ -159,18 +159,18 @@ extension AppModel {
     }
 
     @discardableResult
-    func deliverInstruction(_ rawText: String, toSessionID sessionID: UUID) -> Bool {
+    func deliverInstruction(_ rawText: String, toSessionID sessionID: UUID) async -> Bool {
         let safe = DiffAgentNoteFormatter.sanitizeForTerminal(rawText, allowNewlines: false)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safe.isEmpty else { return false }
         if let pty = localPTYSession(for: sessionID), pty.isRunning, pty.isConnected, !pty.isDemo,
            pty.terminal.acceptsShellInput {
-            return WorkbenchReviewPaste.deliver(safe, to: pty.terminal)
+            return await WorkbenchReviewPaste.deliver(safe, to: pty.terminal)
         }
         if let remote = session(byTabID: sessionID) {
             let target = remote.splitContainer.displaySession
             guard target.status == .connected, !target.isDemo, target.terminal.acceptsShellInput else { return false }
-            return WorkbenchReviewPaste.deliver(safe, to: target.terminal)
+            return await WorkbenchReviewPaste.deliver(safe, to: target.terminal)
         }
         return false
     }

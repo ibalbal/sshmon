@@ -275,7 +275,7 @@ extension OrchestrationWorkbenchStore {
         do {
             let (_, signature) = try await backend.signPayload(Data(draft.canonicalPayload.utf8))
             draft.signature = signature
-            let delivered = onPasteFixToTerminal?(safeCommand) ?? false
+            let delivered = await onPasteFixToTerminal?(safeCommand) ?? false
             if delivered {
                 pastedFixCommandsCount += 1
                 statusNotice = "已通过 Ed25519 审批并安全粘贴至当前终端（请按 Return 手动确认执行）。"

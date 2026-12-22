@@ -335,20 +335,21 @@ extension SSHShellView {
         sendPasteTextDirectly(sanitized)
     }
 
-    func sendPasteTextDirectly(_ text: String) {
-        guard acceptsShellInput, !text.isEmpty else { return }
+    func encodedPasteBytes(for text: String) -> [UInt8]? {
+        guard acceptsShellInput, !text.isEmpty else { return nil }
         let bracketed = getTerminal().bracketedPasteMode
         let sanitized = Self.sanitizePastedText(text, bracketedMode: bracketed)
-        guard !sanitized.isEmpty else { return }
+        guard !sanitized.isEmpty else { return nil }
         let normalized = sanitized
             .replacingOccurrences(of: "\r\n", with: "\r")
             .replacingOccurrences(of: "\n", with: "\r")
-        if bracketed {
-            let payload = "\u{1b}[200~\(normalized)\u{1b}[201~"
-            sendSessionBytes(Array(payload.utf8))
-        } else {
-            sendSessionBytes(Array(normalized.utf8))
-        }
+        let payload = bracketed ? "\u{1b}[200~\(normalized)\u{1b}[201~" : normalized
+        return Array(payload.utf8)
+    }
+
+    func sendPasteTextDirectly(_ text: String) {
+        guard let bytes = encodedPasteBytes(for: text) else { return }
+        sendSessionBytes(bytes)
         requestFocusWhenAttached()
     }
 

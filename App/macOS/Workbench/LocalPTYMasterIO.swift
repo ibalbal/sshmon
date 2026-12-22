@@ -94,25 +94,31 @@ final class PTYMasterDescriptorBox: @unchecked Sendable {
         return (collected, false)
     }
 
-    func enqueueWrite(_ bytes: [UInt8]) {
-        guard !bytes.isEmpty else { return }
+    @discardableResult
+    func enqueueWrite(_ bytes: [UInt8]) -> Bool {
+        guard !bytes.isEmpty else { return false }
         lock.lock()
         defer { lock.unlock() }
-        guard !closed, fd >= 0 else { return }
+        guard !closed, fd >= 0 else { return false }
         var offset = 0
         if pendingWrite.isEmpty {
             offset = writeNonBlockingLocked(bytes)
         }
-        if offset >= 0 && offset < bytes.count {
+        guard offset >= 0 else { return false }
+        if offset < bytes.count {
+            let remaining = bytes.count - offset
             let room = max(0, Self.maxPendingWriteBytes - pendingWrite.count)
-            if room > 0 {
-                pendingWrite.append(contentsOf: bytes[offset..<min(bytes.count, offset + room)])
+            let toQueue = min(remaining, room)
+            if toQueue > 0 {
+                pendingWrite.append(contentsOf: bytes[offset..<(offset + toQueue)])
             }
             if !pendingWrite.isEmpty && writeSuspended && !writeCancelled, let w = writeSource {
                 writeSuspended = false
                 w.resume()
             }
+            return toQueue == remaining
         }
+        return true
     }
 
     func flushPendingWrites() {
