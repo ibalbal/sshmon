@@ -423,6 +423,7 @@ public enum MobileIOSFeatureVerificationSuite {
         await runEcosystemChecks(check: check, checkAsync: checkAsync)
         await runTerminalSplitAsyncChecks(checkAsync: checkAsync)
         await runTerminalAppearanceChecks(check: check, checkAsync: checkAsync)
+        await runSessionContractChecks(checkAsync: checkAsync)
         return Report(passed: passed, failed: failures)
     }
 
