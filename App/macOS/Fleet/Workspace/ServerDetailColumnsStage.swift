@@ -94,7 +94,7 @@ struct ServerDetailColumnsStage: View {
                                 if let panes = presentation.terminal?.splitContainer.panes {
                                     for pane in panes {
                                         pane.terminal.isInteractiveDividerResizing = false
-                                        pane.terminal.flushPendingWindowSizeIfNeeded()
+                                        pane.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
                                     }
                                 }
                                 presentation.terminal?.refreshDimensions()
@@ -117,7 +117,7 @@ struct ServerDetailColumnsStage: View {
                                     sftpWidth: hasSFTP ? defaultSFTP : nil
                                 )
                                 if let panes = presentation.terminal?.splitContainer.panes {
-                                    for pane in panes { pane.terminal.flushPendingWindowSizeIfNeeded() }
+                                    for pane in panes { pane.terminal.recomputeLayoutAndCommitIfNeeded(force: true) }
                                 }
                                 presentation.terminal?.refreshDimensions()
                                 onColumnWidthsAdjusted?(

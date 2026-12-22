@@ -228,7 +228,7 @@ extension SSHShellView {
         if summary.status == .cleared {
             currentSearchQuery = nil
         }
-        surfaceHost?.updateSearchSummary(MacTerminalSearchSummary(summary))
+        surfaceHost?.updateSearchSummary(summary)
         notifyViewport()
     }
 

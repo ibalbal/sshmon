@@ -35,7 +35,7 @@ extension AppModel {
             wb.reconcileCompanionTab(isLocal: false)
             selectedID = hostID
             if switchedNode {
-                wb.selectedSessionID = activeWorkbenchRemoteSessionID(in: wb)
+                wb.selectedSessionID = latestStandaloneSessionID(for: hostID)
             }
         } else if hostID == WorkbenchNodeItem.localMacNodeID {
             let switchedNode = (wb.selectedNodeID != WorkbenchNodeItem.localMacNodeID)
@@ -43,7 +43,7 @@ extension AppModel {
             wb.expandedNodeIDs.insert(WorkbenchNodeItem.localMacNodeID)
             wb.reconcileCompanionTab(isLocal: true)
             if switchedNode {
-                wb.selectedSessionID = wb.localSessions.last?.id
+                wb.selectedSessionID = latestStandaloneSessionID(for: WorkbenchNodeItem.localMacNodeID)
             }
         }
         let controller: WorkbenchWindowController
@@ -71,11 +71,11 @@ extension AppModel {
         let resolvedNode = hostID ?? wb.selectedNodeID
         if resolvedNode != WorkbenchNodeItem.localMacNodeID, states[resolvedNode] != nil {
             windowState.selectedNodeID = resolvedNode
-            windowState.selectedSessionID = existingTerminalSession(for: resolvedNode)?.id
+            windowState.selectedSessionID = latestStandaloneSessionID(for: resolvedNode)
             windowState.reconcileCompanionTab(isLocal: false)
         } else {
             windowState.selectedNodeID = WorkbenchNodeItem.localMacNodeID
-            windowState.selectedSessionID = wb.localSessions.last?.id
+            windowState.selectedSessionID = latestStandaloneSessionID(for: WorkbenchNodeItem.localMacNodeID)
             windowState.reconcileCompanionTab(isLocal: true)
         }
         let offset = CGFloat((wb.windowControllers.count) % 6) * 26
@@ -91,12 +91,35 @@ extension AppModel {
         _ sessionID: UUID,
         excluding excludedController: WorkbenchWindowController? = nil
     ) -> Bool {
-        if workbenchState.windowControllers.contains(where: {
-            $0 !== excludedController && $0.isOpenInDock && $0.state.presentedRemoteSessionID == sessionID
+        isSessionPresentedElsewhere(sessionID, excludingWorkbench: excludedController)
+    }
+
+    func isSessionPresentedElsewhere(
+        _ sessionID: UUID,
+        excludingWorkbench excludedWorkbench: WorkbenchWindowController? = nil,
+        excludingWorkspace excludedWorkspace: WorkspaceWindowController? = nil
+    ) -> Bool {
+        if workbenchState.windowControllers.contains(where: { controller in
+            guard controller !== excludedWorkbench && controller.isOpenInDock else { return false }
+            if controller.state.presentedRemoteSessionID == sessionID
+                || resolveWorkbenchStage(in: controller.state).displayedTabID == sessionID {
+                return true
+            }
+            if let remote = session(byTabID: sessionID),
+               remote.splitContainer.panes.contains(where: { $0.terminal.window === controller.window }) {
+                return true
+            }
+            if let local = localPTYSession(for: sessionID),
+               local.terminal.window === controller.window {
+                return true
+            }
+            return false
         }) {
             return true
         }
-        if workspaceWindows.contains(where: { $0.isOpenInDock && $0.terminalSession?.id == sessionID }) {
+        if workspaceWindows.contains(where: {
+            $0 !== excludedWorkspace && $0.isOpenInDock && $0.terminalSession?.id == sessionID
+        }) {
             return true
         }
         if let strip, strip.session.terminalExpanded, strip.session.activeTerminalTabID == sessionID {
@@ -127,13 +150,12 @@ extension AppModel {
     /// without clearing `isPresented` on sessions simultaneously hosted in another window or strip.
     func syncWorkbenchPresentedRemoteSession(
         to nextSessionID: UUID?,
-        in targetState: WorkbenchState? = nil,
+        in state: WorkbenchState,
         activateIn window: NSWindow? = nil,
         focus: Bool = false
     ) {
-        let wb = targetState ?? workbenchState
-        let owner = workbenchState.windowControllers.first(where: { $0.state === wb })
-        let previousID = wb.presentedRemoteSessionID
+        let owner = workbenchState.windowControllers.first(where: { $0.state === state })
+        let previousID = state.presentedRemoteSessionID
         var changed = (previousID != nextSessionID)
         if let previousID, previousID != nextSessionID,
            let previous = session(byTabID: previousID),
@@ -142,7 +164,7 @@ extension AppModel {
             previous.inputFocused = false
             previous.splitContainer.syncInputFocus(windowIsKey: false)
         }
-        wb.presentedRemoteSessionID = nextSessionID
+        state.presentedRemoteSessionID = nextSessionID
         if let nextSessionID, let next = session(byTabID: nextSessionID) {
             if !next.isPresented {
                 next.isPresented = true
@@ -157,28 +179,27 @@ extension AppModel {
         }
     }
 
-    func syncWorkbenchPresentedSFTP(for nextHostID: UUID?, in targetState: WorkbenchState? = nil) {
-        let wb = targetState ?? workbenchState
-        let owner = workbenchState.windowControllers.first(where: { $0.state === wb })
-        let previousHostID = wb.presentedSFTPHostID
+    func syncWorkbenchPresentedSFTP(for nextHostID: UUID?, in state: WorkbenchState) {
+        let owner = workbenchState.windowControllers.first(where: { $0.state === state })
+        let previousHostID = state.presentedSFTPHostID
         if let previousHostID, previousHostID != nextHostID,
            let previous = existingSFTPSession(for: previousHostID),
            !isSFTPPresentedOutsideWorkbench(hostID: previousHostID, excluding: owner) {
             previous.isPresented = false
         }
-        wb.presentedSFTPHostID = nextHostID
+        state.presentedSFTPHostID = nextHostID
         if let nextHostID, let next = existingSFTPSession(for: nextHostID) {
             next.isPresented = true
         }
     }
 
     /// Safe post-render entry point (invoked from `.task`) to lazily create & activate SFTP in the inspector.
-    func ensureWorkbenchSFTPSessionPresented(for hostID: UUID, in targetState: WorkbenchState? = nil) {
+    func ensureWorkbenchSFTPSessionPresented(for hostID: UUID, in state: WorkbenchState) {
         guard states[hostID] != nil, let sftp = sftpSession(for: hostID) else {
-            syncWorkbenchPresentedSFTP(for: nil, in: targetState)
+            syncWorkbenchPresentedSFTP(for: nil, in: state)
             return
         }
-        syncWorkbenchPresentedSFTP(for: hostID, in: targetState)
+        syncWorkbenchPresentedSFTP(for: hostID, in: state)
         sftp.activate()
     }
 
@@ -310,61 +331,8 @@ extension AppModel {
     // MARK: - Closing Sessions
 
     func requestCloseWorkbenchRemoteTab(_ tabID: UUID, in controller: WorkbenchWindowController? = nil) {
-        guard let target = session(byTabID: tabID) else { return }
-        let activeCount = target.splitContainer.activeConnectionCount
-        guard activeCount > 0,
-              let window = (controller ?? workbenchWindowController)?.window,
-              window.isVisible else {
-            closeWorkbenchRemoteTab(tabID)
-            return
-        }
-        let lang = AppLanguageStore.shared
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = lang.trFormat("停止并关闭「%@」？", target.tabServerTitle)
-        alert.informativeText = activeCount > 1
-            ? lang.trFormat("该标签包含 %lld 个活跃终端分屏。关闭标签会终止这些会话；直接关闭窗口则仅分离界面并保持后台运行。", activeCount)
-            : lang.tr("关闭此标签会终止当前终端会话；直接关闭窗口则仅分离界面并保持后台运行。")
-        let stopButton = alert.addButton(withTitle: lang.tr("停止并关闭"))
-        stopButton.hasDestructiveAction = true
-        alert.addButton(withTitle: lang.tr("取消"))
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .alertFirstButtonReturn else { return }
-            self.closeWorkbenchRemoteTab(tabID)
-        }
-    }
-
-    func closeWorkbenchRemoteTab(_ tabID: UUID) {
-        let hostID = session(byTabID: tabID)?.server.id
-        let allStates = ([workbenchState] + workbenchState.windowControllers.map(\.state))
-        var visited = Set<ObjectIdentifier>()
-        for state in allStates where visited.insert(ObjectIdentifier(state)).inserted {
-            if state.presentedRemoteSessionID == tabID {
-                syncWorkbenchPresentedRemoteSession(to: nil, in: state)
-            }
-        }
-        if let ownerWorkspace = workspaceWindows.first(where: { $0.hasOpenTab(tabID) }) {
-            ownerWorkspace.closeTab(tabID)
-        } else {
-            removeIdleDuplicateSessionIfUnused(tabID)
-        }
-        workbenchState.botStore?.removeClosedSession(tabID)
-        visited.removeAll()
-        for state in allStates where visited.insert(ObjectIdentifier(state)).inserted {
-            if state.selectedSessionID == tabID {
-                let fallbackID = hostID.flatMap { sessions(for: $0).last?.id }
-                state.selectedSessionID = fallbackID
-                let owner = workbenchState.windowControllers.first(where: { $0.state === state })
-                let visibleWin = (owner?.window.isVisible == true) ? owner?.window : nil
-                syncWorkbenchPresentedRemoteSession(
-                    to: visibleWin != nil ? fallbackID : nil,
-                    in: state,
-                    activateIn: visibleWin,
-                    focus: fallbackID != nil
-                )
-            }
-        }
-        notifyWorkspaceSessionsChanged()
+        let window = controller?.window ?? session(byTabID: tabID)?.terminal.window ?? workbenchWindowController?.window
+        requestCloseRemoteTab(tabID, in: window)
     }
 
     func presentWorkbenchQuickLauncher(for nodeID: UUID? = nil, in controller: WorkbenchWindowController? = nil) {

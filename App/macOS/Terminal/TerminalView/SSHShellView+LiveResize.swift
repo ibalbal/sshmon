@@ -77,7 +77,6 @@ extension SSHShellView {
     }
 
     func cancelPendingResizeWork() {
-        let wasHUDVisible = isLiveResizeHUDVisible
         resizeWorkItems.cancelAll()
         if let pill = liveResizeHUDView {
             CATransaction.begin()
@@ -85,9 +84,6 @@ extension SSHShellView {
             pill.isHidden = true
             pill.alphaValue = 0
             CATransaction.commit()
-        }
-        if wasHUDVisible {
-            onLiveResizeDimensionsChanged?(nil)
         }
     }
 
@@ -113,7 +109,6 @@ extension SSHShellView {
         container.alphaValue = 1
         CATransaction.commit()
         layoutLiveResizeHUDIfNeeded()
-        onLiveResizeDimensionsChanged?((cols: cols, rows: rows))
         scheduleLiveResizeHUDAutoHide()
     }
 
@@ -131,7 +126,6 @@ extension SSHShellView {
                 pill.isHidden = true
                 pill.alphaValue = 0
                 CATransaction.commit()
-                self.onLiveResizeDimensionsChanged?(nil)
             }
         }
         resizeWorkItems.hudAutoHide = item

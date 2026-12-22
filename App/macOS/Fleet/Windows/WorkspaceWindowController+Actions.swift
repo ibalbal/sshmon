@@ -5,6 +5,31 @@ import SSHMonCore
 extension WorkspaceWindowController {
     // MARK: - Open / Merge Terminal & SFTP
 
+    /// Installs cold-restored tabs in their saved order and presents ONLY `selectedTab`, leaving
+    /// background tabs untouched so `.deferredAttach` panes do not launch transport until selected.
+    func restoreRestoredTabs(_ tabs: [SSHTerminalSession], selectedTab: SSHTerminalSession) {
+        guard !tabs.isEmpty else { return }
+        hasCleanedUp = false
+        isForceClosing = false
+        openTabs = tabs
+        currentHostID = selectedTab.server.id
+        terminalSession = selectedTab
+        for tab in tabs {
+            tab.isPresented = (tab.id == selectedTab.id)
+        }
+        model.setActiveTerminalTab(selectedTab.id)
+        renderContentIfNeeded()
+        syncWorkspaceUI(animated: false)
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        onWindowStateChanged?(false)
+        window.orderFront(nil)
+        selectedTab.attachIfDeferred()
+        selectedTab.activate(in: window, focus: false)
+        window.contentView?.layoutSubtreeIfNeeded()
+    }
+
     func openTerminal(for hostID: UUID, session explicitSession: SSHTerminalSession? = nil, focus: Bool = true) {
         guard model.states[hostID] != nil else { return }
         hasCleanedUp = false
@@ -44,6 +69,7 @@ extension WorkspaceWindowController {
         }
 
         presentWindow(focusTerminal: false)
+        target.attachIfDeferred()
         target.activate(in: window, focus: focus)
         window.contentView?.layoutSubtreeIfNeeded()
         if focus {
@@ -94,6 +120,7 @@ extension WorkspaceWindowController {
         }
 
         syncWorkspaceUI(animated: false)
+        target.attachIfDeferred()
         target.activate(in: window, focus: true)
     }
 
@@ -196,38 +223,23 @@ extension WorkspaceWindowController {
         model.defaults.set(monitorCollapsed, forKey: Self.monitorCollapsedDefaultsKey)
     }
 
-    /// Prompts for confirmation when closing an individual tab with active connections,
-    /// since window-close detaches while tab-close explicitly stops that session.
+    /// Prompts for confirmation bound to the session's live attachment identity when closing an
+    /// individual tab (`⌘W`), delegating confirm-target termination & tab removal to `AppModel`.
     func requestCloseTab(_ tabID: UUID) {
-        guard let target = openTabs.first(where: { $0.id == tabID }) else { return }
-        let activeCount = target.splitContainer.activeConnectionCount
-        guard activeCount > 0, window.isVisible else {
-            closeTab(tabID)
-            return
-        }
-        let lang = AppLanguageStore.shared
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = lang.trFormat("停止并关闭「%@」？", target.tabServerTitle)
-        alert.informativeText = activeCount > 1
-            ? lang.trFormat("该标签包含 %lld 个活跃终端分屏。关闭标签会终止这些会话；直接关闭窗口则仅分离界面并保持后台运行。", activeCount)
-            : lang.tr("关闭此标签会终止当前终端会话；直接关闭窗口则仅分离界面并保持后台运行。")
-        let stopButton = alert.addButton(withTitle: lang.tr("停止并关闭"))
-        stopButton.hasDestructiveAction = true
-        alert.addButton(withTitle: lang.tr("取消"))
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .alertFirstButtonReturn else { return }
-            self.closeTab(tabID)
-        }
+        guard openTabs.contains(where: { $0.id == tabID }) else { return }
+        model.requestCloseRemoteTab(tabID, in: window)
     }
 
     func closeTab(_ tabID: UUID) {
+        requestCloseTab(tabID)
+    }
+
+    /// Removes a tab whose termination/forget has already settled (`.forgotten`) in `AppModel`.
+    func removeClosedTabFromWindow(_ tabID: UUID) {
         guard let idx = openTabs.firstIndex(where: { $0.id == tabID }) else { return }
         let removed = openTabs.remove(at: idx)
         removed.isPresented = false
         removed.inputFocused = false
-        removed.stop()
-        model.removeIdleDuplicateSessionIfUnused(tabID)
 
         if openTabs.isEmpty {
             terminalSession = nil
@@ -323,19 +335,36 @@ extension WorkspaceWindowController {
         }
     }
 
-    /// Detaches all hosted terminal & SFTP views from this window WITHOUT calling `tab.stop()`.
+    /// Unbinds Surfaces and saves checkpoints for all hosted tabs WITHOUT detaching or calling `tab.stop()`.
     /// Sessions remain alive inside `model.terminalSessions` / `airtty-netd` for instant reattach.
     func detachOwnedSessions() {
         guard !hasCleanedUp else { return }
         hasCleanedUp = true
         presentation.finish()
-        let detachedTabs = openTabs
+        var detachedByID: [UUID: SSHTerminalSession] = [:]
+        var detachedTabs: [SSHTerminalSession] = []
+        for tab in openTabs where detachedByID[tab.id] == nil {
+            detachedByID[tab.id] = tab
+            detachedTabs.append(tab)
+        }
+        if let active = terminalSession, detachedByID[active.id] == nil {
+            detachedByID[active.id] = active
+            detachedTabs.append(active)
+        }
         openTabs.removeAll()
         terminalSession = nil
-        for tab in detachedTabs {
+        for tab in detachedTabs where !model.isSessionPresentedElsewhere(tab.id, excludingWorkspace: self) {
             tab.isPresented = false
             tab.inputFocused = false
             tab.splitContainer.syncInputFocus(windowIsKey: false)
+            tab.unbindPresentedSurface()
+        }
+        if !model.isShuttingDown && !detachedTabs.isEmpty {
+            closeCheckpointTask = Task { @MainActor in
+                for tab in detachedTabs {
+                    await tab.saveCheckpoint()
+                }
+            }
         }
         if let sftp = sftpSession {
             sftp.isPresented = false

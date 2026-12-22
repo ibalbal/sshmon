@@ -132,6 +132,15 @@ struct TerminalStageView: View {
                 )
 
                 if !splitContainer.hasSplits {
+                    TerminalSessionStatusBanner(
+                        session: focusedPane,
+                        isDark: isDark,
+                        primaryText: primaryText,
+                        secondary: secondary,
+                        mint: mint,
+                        lineSeparator: lineSeparator
+                    )
+
                     TerminalInlineActionPromptsSlot(
                         session: focusedPane,
                         isDark: isDark,

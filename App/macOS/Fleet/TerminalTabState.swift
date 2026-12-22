@@ -11,16 +11,10 @@ final class TerminalTabState {
     var message = ""
     var remoteDirectory = ""
     var fullRemoteDirectory = ""
-    var oscPromptDirectory = ""
     var bellActive = false
     var activeCommand = ""
-    var isStreamingOutput = false
     var inAlternateScreen = false
     var hasUnreadOutput = false
     var hasCompletedUnreadTask = false
-    var enteredInteractiveCLISession = false
-    var foregroundMode: SSHTerminalSession.ForegroundContextMode = .shellPrompt
-    var oscTitleHint: SSHTerminalSession.OSCTitleActivityHint = .none
-    var oscProgressBusy = false
     var activityState: SSHTerminalSession.TabActivityState = .unstarted
 }

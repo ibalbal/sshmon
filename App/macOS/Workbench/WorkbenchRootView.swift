@@ -34,20 +34,24 @@ struct WorkbenchRootView: View {
     var botStore: WorkbenchBotStore { model.workbenchBotStore }
     var quotaCoordinator: WorkbenchQuotaCoordinator { model.workbenchQuotaCoordinator }
 
+    var stageContent: WorkbenchStageContent {
+        model.resolveWorkbenchStage(in: state)
+    }
+
     var activeBot: WorkbenchBot? {
-        guard let bot = botStore.bot(id: state.selectedBotID), !bot.status.isArchived else { return nil }
-        return bot
+        stageContent.botID.flatMap { botStore.bot(id: $0) }
     }
 
     var activeNode: WorkbenchNodeItem {
-        if let bot = activeBot {
-            let sid = state.botStageMode.terminalSessionID
-                ?? (state.botSplitTerminalVisible ? (bot.activeSessionID ?? bot.sessionIDs.first) : nil)
-            let targetNodeID = sid.flatMap { model.nodeID(forSessionID: $0) }
-                ?? bot.primaryNodeID
-            if let match = nodes.first(where: { $0.id == targetNodeID }) {
-                return match
-            }
+        let stage = stageContent
+        if let tabID = stage.displayedTabID,
+           let targetNodeID = model.nodeID(forSessionID: tabID),
+           let match = nodes.first(where: { $0.id == targetNodeID }) {
+            return match
+        }
+        if let bot = activeBot,
+           let match = nodes.first(where: { $0.id == bot.primaryNodeID }) {
+            return match
         }
         return nodes.first { $0.id == state.selectedNodeID }
             ?? nodes.first
@@ -68,40 +72,17 @@ struct WorkbenchRootView: View {
     }
 
     var activeRemoteTerminal: SSHTerminalSession? {
-        if let bot = activeBot {
-            guard let sid = bot.activeSessionID ?? bot.sessionIDs.first else { return nil }
-            return model.session(byTabID: sid)
-        }
-        guard let serverID = activeNode.serverID else { return nil }
-        let owned = botStore.ownedSessionIDs
-        if let selectedID = state.selectedSessionID,
-           !owned.contains(selectedID),
-           let match = model.session(byTabID: selectedID),
-           match.server.id == serverID {
-            return match
-        }
-        return model.sessions(for: serverID).last(where: { !owned.contains($0.id) })
+        stageContent.remoteTabID.flatMap { model.session(byTabID: $0) }
     }
 
     var activeLocalSession: WorkbenchSessionItem? {
         _ = sharedState.localPTYRevision
-        if let bot = activeBot {
-            guard let sid = bot.activeSessionID ?? bot.sessionIDs.first else { return nil }
-            return sharedState.localSessions.first(where: { $0.id == sid })
-        }
-        guard activeNode.isLocal else { return nil }
-        let owned = botStore.ownedSessionIDs
-        if let selectedID = state.selectedSessionID,
-           !owned.contains(selectedID),
-           let match = sharedState.localSessions.first(where: { $0.id == selectedID }) {
-            return match
-        }
-        return sharedState.localSessions.last(where: { !owned.contains($0.id) })
+        guard let id = stageContent.localSessionID else { return nil }
+        return sharedState.localSessions.first(where: { $0.id == id })
     }
 
     var activeLocalPTYSession: LocalPTYSession? {
-        guard let item = activeLocalSession else { return nil }
-        return model.localPTYSession(for: item.id)
+        stageContent.localSessionID.flatMap { model.localPTYSession(for: $0) }
     }
 
     var activePendingApproval: WorkbenchPendingApproval? {
@@ -193,9 +174,10 @@ struct WorkbenchRootView: View {
     var body: some View {
         let allApprovals = model.allWorkbenchPendingApprovals
         let hasTierC = allApprovals.contains { $0.riskTier == .tierC }
-        let orchStore = model.workbenchOrchestrationStore
-        let currentBot = activeBot
-        let currentSession = activeSessionItem
+        let orchStore = model.orchestrationStore(for: state)
+        let stage = stageContent
+        let currentBot = stage.botID.flatMap { botStore.bot(id: $0) }
+        let displayedTabID = stage.displayedTabID
 
         GeometryReader { geometry in
             let totalWidth = geometry.size.width
@@ -215,7 +197,7 @@ struct WorkbenchRootView: View {
                     activeSessionContext: activeSessionContext,
                     activeNodeSessions: activeNodeStandaloneSessions,
                     allSessions: allStandaloneSessions,
-                    selectedSessionID: currentSession?.id ?? state.selectedSessionID,
+                    selectedSessionID: displayedTabID,
                     activeRemoteTerminal: activeRemoteTerminal,
                     activeLocalPTY: activeLocalPTYSession,
                     availableServers: model.orderedDockServers,
@@ -255,7 +237,7 @@ struct WorkbenchRootView: View {
                     },
                     onToggleCommandBar: { model.toggleWorkbenchCommandBar(in: ownerWindow) },
                     onOpenWorktrees: { state.worktreeSheetPresented = true },
-                    onOpenOrchestration: { model.openWorkbenchOrchestration(.dagCanvas) },
+                    onOpenOrchestration: { model.openWorkbenchOrchestration(.dagCanvas, in: ownerWindow) },
                     onOpenSandboxPlanner: { model.openWorkbenchSandboxPlanner() },
                     onOpenTeamGovernance: { model.openWorkbenchTeamGovernance(.members) },
                     onOpenAuditSheet: { model.presentWorkbenchAuditSheet(in: ownerWindow) }
@@ -263,7 +245,7 @@ struct WorkbenchRootView: View {
 
                 HStack(spacing: 0) {
                     if cols.showSidebar {
-                        sidebarView(allApprovals: allApprovals, currentSession: currentSession)
+                        sidebarView(allApprovals: allApprovals, stage: stage)
                             .frame(width: cols.sidebarWidth, height: bodyHeight)
                             .clipped()
 
@@ -271,10 +253,10 @@ struct WorkbenchRootView: View {
                     }
 
                     mainStage(
+                        stage: stage,
                         bot: currentBot,
                         orchStore: orchStore,
                         sidebarShown: cols.showSidebar,
-                        stageWidth: cols.terminalWidth,
                         stageHeight: bodyHeight
                     )
                     .frame(width: cols.terminalWidth, height: bodyHeight)
@@ -285,6 +267,7 @@ struct WorkbenchRootView: View {
 
                         WorkbenchCompanionDrawerView(
                             model: model,
+                            state: state,
                             selectedTab: $state.companionTab,
                             activeNode: activeNode,
                             activeHostState: activeHostState,

@@ -45,7 +45,16 @@ extension SSHShellView {
             return false
         }
         let topRow = currentViewportTopRow()
-        guard let target = blocks.last(where: { $0.promptStartRow < topRow }) else {
+        let anchorRow: Int
+        if scrollbackDistance > 0,
+           let covering = blocks.last(where: {
+               $0.promptStartRow <= topRow && ($0.phase == .running || $0.fullRowRange.upperBound >= topRow)
+           }) {
+            anchorRow = covering.promptStartRow
+        } else {
+            anchorRow = topRow
+        }
+        guard let target = blocks.last(where: { $0.promptStartRow < anchorRow }) else {
             return false
         }
         jumpToBufferRow(target.promptStartRow)

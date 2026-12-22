@@ -3,12 +3,13 @@ import QuartzCore
 import SwiftUI
 import SSHMonCore
 import SSHMonShared
+import SwiftTerm
 
 /// Owns one standard macOS Workspace window containing Monitor + SSH Terminal tabs + SFTP.
 /// Closing the window via the red traffic light detaches the UI while keeping background terminal
 /// and agent sessions alive (use explicit tab close / stop to terminate a single session).
 @MainActor
-final class WorkspaceWindowController: NSObject, NSWindowDelegate {
+final class WorkspaceWindowController: NSObject, NSWindowDelegate, MacWindowRenderThreadProviding {
     static let sftpWidthDefaultsKey = "workspace.sftpWidth.v1"
     static let monitorWidthDefaultsKey = "workspace.monitorWidth.v1"
     static let monitorCollapsedDefaultsKey = "workspace.monitorCollapsed.v1"
@@ -16,6 +17,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
 
     let id = UUID()
     let window: WorkspaceWindow
+    let renderHost: MacWindowRenderHost
     unowned let model: AppModel
 
     var currentHostID: UUID
@@ -39,6 +41,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
 
     var onDidClose: ((WorkspaceWindowController) -> Void)?
     var onWindowStateChanged: ((_ activate: Bool) -> Void)?
+    var closeCheckpointTask: Task<Void, Never>?
 
     var isOpenInDock: Bool { window.isVisible || window.isMiniaturized }
     var openTerminalHostIDs: Set<UUID> {
@@ -92,6 +95,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        renderHost = MacWindowRenderHost(window: window, label: "workspace-\(id.uuidString.prefix(8))")
         super.init()
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
@@ -109,6 +113,18 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
             terminalSession.splitContainer.syncInputFocus(windowIsKey: self.window.isKeyWindow)
         }
         updateWindowTitle()
+    }
+
+    // MARK: - MacWindowRenderThreadProviding
+
+    var windowRenderThread: TerminalWindowRenderThread? { renderHost.windowRenderThread }
+    var displayMaxRefreshRateHz: Int { renderHost.displayMaxRefreshRateHz }
+    func refreshDisplayCadence(for view: NSView) { renderHost.refreshDisplayCadence(for: view) }
+    func captureOffscreen(
+        surface: TerminalRenderSurface,
+        completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void
+    ) {
+        renderHost.captureOffscreen(surface: surface, completion: completion)
     }
 
     func hasOpenTab(_ tabID: UUID) -> Bool {
@@ -200,7 +216,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
                 tabsProvider: { [weak self] in self?.openTabs ?? [] },
                 addSameServerTab: { [weak self] in self?.addSameServerTab() },
                 openTabInCurrentDirectory: { [weak self] tabID in self?.openTabInCurrentDirectory(from: tabID) },
-                closeTab: { [weak self] tabID in self?.closeTab(tabID) },
+                closeTab: { [weak self] tabID in self?.requestCloseTab(tabID) },
                 selectTab: { [weak self] tabID in self?.selectTab(tabID) }
             )
         }
@@ -311,6 +327,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         } else {
             detachOwnedSessions()
         }
+        renderHost.invalidate()
         onDidClose?(self)
         onWindowStateChanged?(false)
         model.refreshDetailVisibility()
@@ -350,7 +367,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         let baseMonitorWidth = customMonitorWidth ?? activeState.preferences.width
         if let terminalSession {
             for pane in terminalSession.splitContainer.panes {
-                pane.terminal.flushPendingWindowSizeIfNeeded()
+                pane.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
             }
             terminalWidth = ServerDetailLayout.terminalWidthBudget(
                 windowWidth: window.frame.width,
@@ -375,5 +392,6 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     func persistFrame() {
         guard !applyingFrame, !model.isDemo else { return }
         model.defaults.set(NSStringFromRect(window.frame), forKey: Self.windowFrameDefaultsKey)
+        model.persistWorkspaceLayoutManifest()
     }
 }

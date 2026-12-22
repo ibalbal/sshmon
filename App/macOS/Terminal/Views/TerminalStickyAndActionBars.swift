@@ -64,7 +64,7 @@ struct TerminalStickyCommandBannerSlot: View {
     }
 
     @ViewBuilder
-    private func statusBadge(for banner: SSHTerminalSession.StickyCommandBanner) -> some View {
+    private func statusBadge(for banner: TerminalStickyCommandBanner) -> some View {
         if banner.isRunning {
             Circle()
                 .fill(TerminalActivityPalette.warmAmber)

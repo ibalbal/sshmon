@@ -57,6 +57,16 @@ extension AppModel {
         return nil
     }
 
+    func workbenchWindow(for state: WorkbenchState) -> WorkbenchWindowController? {
+        if let match = workbenchState.windowControllers.first(where: { $0.state === state }) {
+            return match
+        }
+        if let primary = workbenchState.windowController, primary.state === state {
+            return primary
+        }
+        return nil
+    }
+
     var workbenchBrokerCoordinator: WorkbenchBrokerCoordinator {
         let wb = workbenchState
         if let existing = wb.brokerCoordinator {
@@ -126,34 +136,30 @@ extension AppModel {
         return states[selected] != nil ? selected : nil
     }
 
-    /// Resolves the remote root-tab `SSHTerminalSession.id` targeted inside the given Workbench window state.
-    func activeWorkbenchRemoteSessionID(in targetState: WorkbenchState? = nil) -> UUID? {
-        let wb = targetState ?? workbenchState
-        guard wb.selectedNodeID != WorkbenchNodeItem.localMacNodeID,
-              states[wb.selectedNodeID] != nil else {
-            return nil
-        }
-        if let selected = wb.selectedSessionID,
-           let match = terminalSessions.first(where: { $0.id == selected || $0.splitContainer.contains(selected) }),
-           match.server.id == wb.selectedNodeID || match.splitContainer.allServerIDs.contains(wb.selectedNodeID) {
-            return match.id
-        }
-        return existingTerminalSession(for: wb.selectedNodeID)?.id
+    /// Single source of truth for what the Workbench main stage currently displays in `state`.
+    func resolveWorkbenchStage(in state: WorkbenchState) -> WorkbenchStageContent {
+        _ = workspaceRevision
+        _ = workbenchState.localPTYRevision
+        return WorkbenchStageResolution.resolve(
+            state: state,
+            bots: workbenchBotStore,
+            localSessions: workbenchState.localSessions,
+            localPTYSessions: workbenchState.localPTYSessions,
+            remoteTabs: terminalSessions,
+            validRemoteHostIDs: Set(states.keys)
+        )
     }
 
-    var activeWorkbenchRemoteSessionID: UUID? {
-        activeWorkbenchRemoteSessionID(in: workbenchState)
+    /// Resolves the remote root-tab `SSHTerminalSession.id` currently displayed on stage in `state`
+    /// via `WorkbenchStageResolution`.
+    func activeWorkbenchRemoteSessionID(in state: WorkbenchState) -> UUID? {
+        resolveWorkbenchStage(in: state).remoteTabID
     }
 
-    func activeWorkbenchLocalSessionID(in targetState: WorkbenchState? = nil) -> UUID? {
-        let wb = targetState ?? workbenchState
-        guard wb.selectedNodeID == WorkbenchNodeItem.localMacNodeID else { return nil }
-        let shared = workbenchState
-        if let selected = wb.selectedSessionID,
-           shared.localSessions.contains(where: { $0.id == selected }) {
-            return selected
-        }
-        return shared.localSessions.first?.id
+    /// Resolves the local `This Mac` session ID currently displayed on stage in `state`
+    /// via `WorkbenchStageResolution`.
+    func activeWorkbenchLocalSessionID(in state: WorkbenchState) -> UUID? {
+        resolveWorkbenchStage(in: state).localSessionID
     }
 
     /// Unified execution-node directory with **`This Mac`** always pinned first (`.local`),
@@ -176,13 +182,13 @@ extension AppModel {
                 isConnected: session.isConnected,
                 isDetached: session.isDetached,
                 hasUnreadOutput: session.hasUnreadOutput,
-                isLocalScaffold: session.isLocalScaffold,
                 launchCommand: session.launchCommand,
                 agentKind: session.agentKind,
                 turnState: pending != nil ? .waitingApproval : session.turnState,
                 pendingApproval: pending,
                 hasCompletedUnreadTask: session.hasCompletedUnreadTask,
-                isOffline: session.isOffline
+                isOffline: session.isOffline,
+                isDemoPreview: session.isDemoPreview
             )
         }
 
@@ -235,13 +241,13 @@ extension AppModel {
                     isConnected: term.status == .connected || term.status == .preview,
                     isDetached: isAlive && !ownedInVisibleWindow,
                     hasUnreadOutput: term.splitContainer.anyUnreadOutput || completedUnread,
-                    isLocalScaffold: false,
                     launchCommand: term.activeCommand.isEmpty ? nil : term.activeCommand,
                     agentKind: inferredAgent,
                     turnState: turnState,
                     pendingApproval: pending,
                     hasCompletedUnreadTask: completedUnread,
-                    isOffline: isOffline
+                    isOffline: isOffline,
+                    isDemoPreview: term.isDemo
                 )
             }
 

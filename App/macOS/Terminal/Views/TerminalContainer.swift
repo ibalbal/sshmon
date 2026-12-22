@@ -76,9 +76,17 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
     }
 
     func syncWindowRenderThreadBinding() {
+        if terminal.surfaceHost?.managesOwnRenderThreadHandoff == true {
+            if let prevThread = attachedRenderThread, let prevID = attachedSurfaceID {
+                prevThread.detachPaneAsync(surfaceID: prevID)
+                attachedRenderThread = nil
+                attachedSurfaceID = nil
+            }
+            return
+        }
         let nextProvider = window?.macWindowRenderThreadProvider
         let nextThread = nextProvider?.windowRenderThread
-        let surface = terminal.surfaceHost?.renderSurface
+        let surface = terminal.surfaceHost?.hostedRenderSurface
         let metalLayer = terminal.surfaceHost?.hostedSurfaceView?.layer as? CAMetalLayer
 
         if let surface, let metalLayer, let nextThread {

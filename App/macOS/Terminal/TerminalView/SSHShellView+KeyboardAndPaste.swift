@@ -393,25 +393,34 @@ extension SSHShellView {
     /// enqueues `input` onto each pane's FIFO input lane in that same order.
     func dispatchInteractiveInput(_ input: TerminalInput, recordActivity: Bool) {
         guard acceptsShellInput, let driver else { return }
+        broadcastBarrierOwner?.broadcastPasteBarrier = nil
         let primaryTarget = driver.writeTarget
-        let capturedSiblings: [(shell: SSHShellView, driver: any MacTerminalSessionDriver, target: TerminalWriteTarget?)] =
-            captureBroadcastSiblingShells().compactMap { sibling in
-                guard sibling.acceptsShellInput, let siblingDriver = sibling.driver else { return nil }
-                return (sibling, siblingDriver, siblingDriver.writeTarget)
-            }
+        let capturedSiblings = captureBroadcastSiblingShells().map { sibling in
+            (shell: sibling, driver: sibling.driver, target: sibling.driver?.writeTarget)
+        }
 
         enqueueOrderedInteractiveInput(
             input,
             expectedTarget: primaryTarget,
             on: driver,
-            recordActivity: recordActivity
+            recordActivity: recordActivity,
+            isBroadcastSibling: false
         )
         for sibling in capturedSiblings {
+            guard let siblingDriver = sibling.driver else { continue }
+            if sibling.shell.broadcastBarrierOwner?.broadcastPasteBarrier != nil,
+               sibling.shell.pendingOrderedInputTail == nil {
+                if sibling.shell.consumeBroadcastPasteBarrierIfActive(for: input) {
+                    continue
+                }
+            }
+            guard sibling.shell.acceptsShellInput else { continue }
             sibling.shell.enqueueOrderedInteractiveInput(
                 input,
                 expectedTarget: sibling.target,
-                on: sibling.driver,
-                recordActivity: recordActivity
+                on: siblingDriver,
+                recordActivity: recordActivity,
+                isBroadcastSibling: true
             )
         }
     }
@@ -420,9 +429,13 @@ extension SSHShellView {
         _ input: TerminalInput,
         expectedTarget: TerminalWriteTarget?,
         on targetDriver: any MacTerminalSessionDriver,
-        recordActivity: Bool
+        recordActivity: Bool,
+        isBroadcastSibling: Bool = false
     ) {
         guard pendingOrderedInputTail != nil else {
+            if isBroadcastSibling && consumeBroadcastPasteBarrierIfActive(for: input) {
+                return
+            }
             if recordActivity {
                 recordInputActivity()
             }
@@ -435,9 +448,13 @@ extension SSHShellView {
         pendingOrderedInputTail = Task { @MainActor [weak self, weak targetDriver] in
             await previous?.value
             defer { self?.finishOrderedInputIfTail(token) }
-            guard let self, let targetDriver, self.driver === targetDriver, self.acceptsShellInput else {
+            guard let self, let targetDriver, self.driver === targetDriver else {
                 return
             }
+            if isBroadcastSibling && self.consumeBroadcastPasteBarrierIfActive(for: input) {
+                return
+            }
+            guard self.acceptsShellInput else { return }
             if let expectedTarget, targetDriver.writeTarget != expectedTarget {
                 return
             }

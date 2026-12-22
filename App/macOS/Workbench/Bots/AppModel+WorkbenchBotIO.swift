@@ -28,18 +28,20 @@ extension AppModel {
         if nodeID == WorkbenchNodeItem.localMacNodeID {
             if let spawnedID = shared.onSpawnLocalPTYSession?(request) {
                 if let pty = shared.localPTYSessions[spawnedID] {
-                    attachBotCommandSyncHook(to: pty.terminal, sessionID: spawnedID)
+                    attachBotCommandSyncHook(toLocal: pty)
                 }
                 return spawnedID
             }
+            guard isDemo else { return nil }
             let agentKind = engine.flatMap { WorkbenchAgentKind(rawValue: $0.lowercased()) }
             let item = WorkbenchSessionItem(
                 id: UUID(), nodeID: WorkbenchNodeItem.localMacNodeID,
                 title: agentKind?.shortName ?? "zsh", directory: resolvedDir,
-                statusText: isDemo ? "演示模式（本地子终端预览）" : "本地终端已就绪",
+                statusText: "演示模式（本地子终端预览）",
                 isConnected: true, isDetached: false, hasUnreadOutput: false,
-                isLocalScaffold: true, launchCommand: trimmedCmd, agentKind: agentKind,
-                turnState: .idle, pendingApproval: nil
+                launchCommand: trimmedCmd, agentKind: agentKind,
+                turnState: .idle, pendingApproval: nil,
+                isDemoPreview: true
             )
             shared.localSessions.append(item)
             shared.localPTYRevision &+= 1
@@ -52,44 +54,82 @@ extension AppModel {
         if let cmd = trimmedCmd, !cmd.isEmpty, !isDemo {
             created.sendShellCommand(cmd, execute: true)
         }
-        attachBotCommandSyncHook(to: created.splitContainer.displaySession.terminal, sessionID: created.id)
+        attachBotCommandSyncHook(toRemote: created)
         if isDemo { created.showPreview() }
         notifyWorkspaceSessionsChanged()
         return created.id
     }
 
-    func attachBotCommandSyncHook(to terminal: SSHShellView, sessionID: UUID) {
-        let existing = terminal.semanticCommandStateChangedHandler
+    func attachBotCommandSyncHook(toLocal session: LocalPTYSession) {
+        let existing = session.onCommandFinished
+        let sessionID = session.id
         var lastSyncedBlockID: UInt64 = 0
-        terminal.semanticCommandStateChangedHandler = { [weak self, weak terminal] in
-            existing?()
-            guard let self, let terminal, !terminal.isAlternateScreen else { return }
-            let term = terminal.getTerminal()
-            guard let block = term.semanticCommandBlocks.last(where: { $0.phase == .finished }),
-                  block.id != lastSyncedBlockID else { return }
-            lastSyncedBlockID = block.id
-            let cmd = (block.commandText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let out = term.extractCommandOutput(for: block, includeCommand: false)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !cmd.isEmpty || !out.isEmpty else { return }
-            self.workbenchBotStore.syncTerminalCommandCompletion(
-                sessionID: sessionID,
-                command: cmd.isEmpty ? "终端命令" : cmd,
-                exitCode: block.exitCode,
-                excerpt: out.isEmpty ? nil : out
-            )
+        session.onCommandFinished = { [weak self, weak session] completion in
+            existing?(completion)
+            guard let self, let session, let core = session.core,
+                  !core.state.modes.alternateScreen,
+                  completion.blockID != lastSyncedBlockID else { return }
+            lastSyncedBlockID = completion.blockID
+            Task { @MainActor [weak self, weak core] in
+                guard let self, let core else { return }
+                await self.syncCompletedBlockFromCore(core, completion: completion, sessionID: sessionID)
+            }
         }
     }
 
-    func captureSanitizedTerminalExcerpt(for sessionID: UUID) -> WorkbenchBotStore.TerminalExcerptCapture? {
-        let shellView: SSHShellView?
+    func attachBotCommandSyncHook(toRemote session: SSHTerminalSession) {
+        let pane = session.splitContainer.displaySession
+        let existing = pane.onCommandFinished
+        let sessionID = session.id
+        var lastSyncedBlockID: UInt64 = 0
+        pane.onCommandFinished = { [weak self, weak pane] completion in
+            existing?(completion)
+            guard let self, let pane, let core = pane.core,
+                  !core.state.modes.alternateScreen,
+                  completion.blockID != lastSyncedBlockID else { return }
+            lastSyncedBlockID = completion.blockID
+            Task { @MainActor [weak self, weak core] in
+                guard let self, let core else { return }
+                await self.syncCompletedBlockFromCore(core, completion: completion, sessionID: sessionID)
+            }
+        }
+    }
+
+    private func syncCompletedBlockFromCore(
+        _ core: TerminalSessionCore,
+        completion: TerminalCommandCompletion,
+        sessionID: UUID
+    ) async {
+        let rawOutput: String
+        do {
+            rawOutput = try await core.commandOutput(
+                blockID: completion.blockID,
+                revision: completion.revision,
+                includeCommand: false
+            )
+        } catch {
+            return
+        }
+        let cmd = (completion.command ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let out = rawOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cmd.isEmpty || !out.isEmpty else { return }
+        workbenchBotStore.syncTerminalCommandCompletion(
+            sessionID: sessionID,
+            command: cmd.isEmpty ? "终端命令" : cmd,
+            exitCode: completion.exitCode,
+            excerpt: out.isEmpty ? nil : out
+        )
+    }
+
+    func captureSanitizedTerminalExcerpt(for sessionID: UUID) async -> WorkbenchBotStore.TerminalExcerptCapture? {
+        let resolvedCore: TerminalSessionCore?
         let activeCmd: String?
         if let pty = localPTYSession(for: sessionID) {
-            shellView = pty.terminal
+            resolvedCore = pty.core
             activeCmd = pty.launchCommand
         } else if let remote = session(byTabID: sessionID) {
             let pane = remote.splitContainer.displaySession
-            shellView = pane.terminal
+            resolvedCore = pane.core
             let cmd = pane.activeCommand.trimmingCharacters(in: .whitespacesAndNewlines)
             activeCmd = cmd.isEmpty ? nil : cmd
         } else {
@@ -98,26 +138,34 @@ extension AppModel {
             }
             return nil
         }
-        guard let shellView else { return nil }
-        let term = shellView.getTerminal()
-        if !shellView.isAlternateScreen,
-           let lastBlock = term.semanticCommandBlocks.last(where: { $0.phase == .finished }) {
-            let extracted = term.extractCommandOutput(for: lastBlock, includeCommand: false)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let redacted = BotSecretRedactor.redactExcerpt(extracted), !redacted.isEmpty {
-                let cmd = lastBlock.commandText?.trimmingCharacters(in: .whitespacesAndNewlines)
-                return ((cmd?.isEmpty == false) ? cmd : activeCmd, lastBlock.exitCode, redacted)
+        guard let core = resolvedCore else { return nil }
+        if !core.state.modes.alternateScreen {
+            let semantic = await core.semanticSnapshot()
+            if let lastBlock = semantic.blocks.last(where: { $0.phase == .finished }) {
+                do {
+                    let extracted = try await core.commandOutput(
+                        blockID: lastBlock.id,
+                        revision: semantic.revision,
+                        includeCommand: false
+                    ).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let redacted = BotSecretRedactor.redactExcerpt(extracted), !redacted.isEmpty {
+                        let cmd = lastBlock.commandText?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return ((cmd?.isEmpty == false) ? cmd : activeCmd, lastBlock.exitCode, redacted)
+                    }
+                } catch {
+                    // Fall through to viewport text snapshot if semantic revision advanced mid-read.
+                }
             }
         }
-        let rows = max(0, term.rows)
-        var lines: [String] = []
-        lines.reserveCapacity(min(rows, 36))
-        for row in 0..<rows {
-            if let line = term.getLine(row: row) {
-                let text = line.translateToString(trimRight: true)
-                if !text.trimmingCharacters(in: .whitespaces).isEmpty { lines.append(text) }
-            }
-        }
+        let bottom = max(0, core.state.scroll.bottomLine)
+        let startRow = max(0, bottom - 36)
+        let screen = await core.screenText(
+            range: TerminalTextRange(startRow: startRow, startCol: 0, endRow: Int.max, endCol: Int.max)
+        )
+        let lines = screen
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { String($0) }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         let tail = lines.suffix(36).joined(separator: "\n")
         guard let redacted = BotSecretRedactor.redactExcerpt(tail), !redacted.isEmpty else {
             return activeCmd.map { ($0, nil, "（终端当前无新增文本输出）") }
@@ -164,13 +212,23 @@ extension AppModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safe.isEmpty else { return false }
         if let pty = localPTYSession(for: sessionID), pty.isRunning, pty.isConnected, !pty.isDemo,
-           pty.terminal.acceptsShellInput {
-            return await WorkbenchReviewPaste.deliver(safe, to: pty.terminal)
+           pty.terminal.acceptsShellInput,
+           let driver = pty.core,
+           let writeTarget = driver.writeTarget {
+            let result = await WorkbenchReviewPaste.deliver(safe, to: driver, target: writeTarget)
+            if case .written = result { return true }
+            return false
         }
         if let remote = session(byTabID: sessionID) {
             let target = remote.splitContainer.displaySession
-            guard target.status == .connected, !target.isDemo, target.terminal.acceptsShellInput else { return false }
-            return await WorkbenchReviewPaste.deliver(safe, to: target.terminal)
+            guard target.status == .connected,
+                  !target.isDemo,
+                  target.terminal.acceptsShellInput,
+                  let driver = target.core,
+                  let writeTarget = driver.writeTarget else { return false }
+            let result = await WorkbenchReviewPaste.deliver(safe, to: driver, target: writeTarget)
+            if case .written = result { return true }
+            return false
         }
         return false
     }

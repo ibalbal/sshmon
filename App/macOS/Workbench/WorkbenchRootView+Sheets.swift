@@ -20,7 +20,7 @@ struct WorkbenchRootSheetsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let shared = model.workbenchState
-        let orchStore = model.workbenchOrchestrationStore
+        let orchStore = model.orchestrationStore(for: state)
         let ecoStore = model.workbenchEcosystemStore
 
         content

@@ -17,40 +17,35 @@ extension NSWindow {
     }
 }
 
-// MARK: - Search Value Bridges (SwiftTerm View Contracts <-> SSHMonCore Search Types)
-
-extension MacTerminalSearchSummary {
-    init(_ summary: TerminalSearchSummary) {
-        let mappedStatus: TerminalSearchCommitStatus
-        switch summary.status {
-        case .ready: mappedStatus = .ready
-        case .noMatches: mappedStatus = .noMatches
-        case .cleared: mappedStatus = .cleared
-        case .invalidRegex: mappedStatus = .invalidRegex
-        case .superseded: mappedStatus = .superseded
-        case .stale: mappedStatus = .stale
-        }
-        self.init(
-            generation: summary.generation,
-            matchCount: summary.matchCount,
-            currentIndex: summary.currentIndex,
-            truncated: summary.truncated,
-            status: mappedStatus
-        )
-    }
-}
-
-extension TerminalSearchQuery {
-    init(_ query: MacTerminalSearchQuery) {
-        self.init(text: query.text, caseSensitive: query.caseSensitive, isRegex: query.isRegex)
-    }
-}
+// MARK: - Search Direction Mapping & Production Protocol Conformances
 
 extension TerminalSearchDirection {
     init(_ step: TerminalSearchStep) {
         switch step {
         case .previous: self = .previous
         case .next: self = .next
+        }
+    }
+}
+
+/// Direct conformance of `SSHMonCore.TerminalSessionCore` to `MacTerminalSessionDriver` with zero wrapper class.
+extension TerminalSessionCore: MacTerminalSessionDriver {}
+
+/// Direct conformance of `SwiftTerm.MacTerminalSurfaceView` to `MacTerminalSurfaceHosting`.
+extension MacTerminalSurfaceView: MacTerminalSurfaceHosting {
+    var hostedSurfaceView: NSView? { self }
+    var hostedRenderSurface: TerminalRenderSurface? { renderSurface }
+    var managesOwnRenderThreadHandoff: Bool { true }
+
+    func bind(source: TerminalRenderSource, clearColor: TerminalLinearColor) {
+        bind(to: source, clearColor: clearColor)
+    }
+
+    func setFindBarVisible(_ visible: Bool) {
+        if visible {
+            showFindBar(focusField: true)
+        } else {
+            hideFindBar()
         }
     }
 }

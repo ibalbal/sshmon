@@ -1,13 +1,15 @@
 import AppKit
 import Foundation
-import SwiftTerm
 import SSHMonCore
+import SwiftTerm
 
 extension SSHTerminalSession {
     var ownWorkingDirectoryForNewTab: String? {
-        !fullRemoteDirectory.isEmpty
-            ? fullRemoteDirectory
-            : (!directoryTracker.oscPromptDirectory.isEmpty ? directoryTracker.oscPromptDirectory : nil)
+        if !fullRemoteDirectory.isEmpty { return fullRemoteDirectory }
+        let live = core?.state.workingDirectory?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !live.isEmpty { return live }
+        let queued = queuedInitialDirectory?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return queued.isEmpty ? nil : queued
     }
 
     var currentWorkingDirectoryForNewTab: String? {
@@ -42,18 +44,10 @@ extension SSHTerminalSession {
         terminal.toggleFontLigaturesRequested = { [weak self] in self?.toggleFontLigatures() }
         terminal.toggleVisualBellRequested = { [weak self] in self?.toggleVisualBell() }
         terminal.injectShellIntegrationRequested = { [weak self] in self?.injectShellIntegrationHook() }
-        terminal.toggleMetalRendererRequested = { [weak self] in self?.toggleMetalRenderer() }
         terminal.resetTerminalStateRequested = { [weak self] in self?.resetTerminalState() }
         terminal.clipboardCopiedFeedback = { [weak self] in self?.flashCopiedBanner() }
-        terminal.osc777NotificationReceived = { [weak self] title, body in
-            self?.handleOSC777Notification(title: title, body: body)
-        }
-        terminal.semanticCommandStateChangedHandler = { [weak self] in
-            self?.handleSemanticCommandStateChanged()
-        }
-        terminal.currentDirectoryProvider = { [weak self] in
-            self?.ownWorkingDirectoryForNewTab
-        }
+        terminal.semanticCommandStateChangedHandler = { [weak self] in self?.refreshStickyCommandBanner() }
+        terminal.currentDirectoryProvider = { [weak self] in self?.ownWorkingDirectoryForNewTab }
         terminal.semanticLinkOpened = { [weak self] hit, rawLink, params in
             self?.handleSemanticLinkHit(hit, rawLink: rawLink, params: params) ?? false
         }
@@ -72,9 +66,9 @@ extension SSHTerminalSession {
             guard let self else { return false }
             return (self.owningSplitContainer ?? self.splitContainer).isBroadcastInputEnabled
         }
-        terminal.broadcastInputHandler = { [weak self] data in
-            guard let self else { return }
-            (self.owningSplitContainer ?? self._splitContainer)?.forwardBroadcastInput(from: self.id, data: data)
+        terminal.broadcastTargetsProvider = { [weak self] in
+            guard let self else { return [] }
+            return (self.owningSplitContainer ?? self._splitContainer)?.broadcastSiblingShells(excluding: self.id) ?? []
         }
         terminal.splitRightRequested = { [weak self] in
             guard let self else { return }
@@ -86,7 +80,7 @@ extension SSHTerminalSession {
         }
         terminal.closeSplitPaneRequested = { [weak self] in
             guard let self else { return }
-            _ = self.splitContainer.closePane(self.id)
+            self.requestCloseSplitPane(self.id)
         }
         terminal.focusNextPaneRequested = { [weak self] in self?.splitContainer.focusNextPane() }
         terminal.focusPreviousPaneRequested = { [weak self] in self?.splitContainer.focusPreviousPane() }
@@ -98,42 +92,20 @@ extension SSHTerminalSession {
             guard let self else { return }
             self.closeSplitOrTab(targetSessionID: self.id)
         }
+        terminal.detachSessionRequested = { [weak self] in self?.onDetachRequested?() }
+        terminal.forgetSessionRequested = { [weak self] in self?.onForgetRequested?() }
+        terminal.requestControlRequested = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor [weak self] in _ = await self?.requestControl() }
+        }
         terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onTabShortcut?(.stepTab(delta)) }
         terminal.selectTabIndexRequested = { [weak self] idx in self?.onTabShortcut?(.selectIndex(idx)) }
-        terminal.multilinePasteRequested = { [weak self] text in self?.stageMultilinePaste(text) }
+        terminal.multilinePasteRequested = { [weak self] pending in self?.stageMultilinePaste(pending) }
+        terminal.pasteDeliveryFeedback = { [weak self] _, message in
+            self?.showStatusToast(message, durationMilliseconds: 3_000)
+        }
         terminal.reconnectRequested = { [weak self] in self?.reconnect() }
-        terminal.bellTriggered = { [weak self] in self?.triggerBell() }
-        terminal.outputActivityReceived = { [weak self] byteCount, altScreen in
-            self?.handleOutputActivity(byteCount: byteCount, alternateScreen: altScreen)
-        }
-        terminal.commandLineSubmitted = { [weak self] echoedRow in
-            self?.recordSubmittedCommandLine(echoedRow)
-        }
-        terminal.isInteractiveCLISessionProvider = { [weak self] in
-            guard let self else { return false }
-            return self.foregroundMode == .interactiveCLI
-                || self.activityMachine.enteredInteractiveCLISession
-                || !self.terminal.getTerminal().keyboardEnhancementFlags.isEmpty
-                || self.oscTitleHint != .none
-        }
-        terminal.interruptSent = { [weak self] in self?.handleInterruptSent() }
-        terminal.synchronizedOutputActiveChanged = { [weak self] active in
-            self?.handleSynchronizedOutputChanged(active: active)
-        }
-        terminal.progressReportReceived = { [weak self] report in
-            self?.handleProgressReport(report)
-        }
-        terminal.alternateScreenChanged = { [weak self] isAlt in
-            self?.handleAlternateScreenChanged(isAlt)
-        }
-        terminal.getTerminal().registerOscHandler(code: 1) { [weak self] data in
-            let rawTitle = String(decoding: data, as: UTF8.self)
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { self?.handleIconTitleOSC1(rawTitle) }
-            } else {
-                Task { @MainActor [weak self] in self?.handleIconTitleOSC1(rawTitle) }
-            }
-        }
+
         if !isDemo {
             terminal.linkStatusSummaryProvider = { [weak self] in
                 guard let self, self.status == .connected || self.status == .connecting else { return nil }
@@ -144,9 +116,7 @@ extension SSHTerminalSession {
             terminal.connectionMenuAction = { [weak self] in
                 guard let self else { return nil }
                 let lang = AppLanguageStore.shared
-                if self.status == .connected || self.status == .connecting {
-                    return (lang.tr(self.isPeerDirect ? "断开当前连接" : "断开 SSH"), { [weak self] in self?.stopSinglePane() })
-                } else if self.reconnectAction != nil {
+                if self.status != .connected && self.status != .connecting, self.reconnectAction != nil {
                     return (lang.tr("重新连接"), { [weak self] in self?.reconnect() })
                 }
                 return nil
@@ -158,58 +128,49 @@ extension SSHTerminalSession {
 
     func makeCompanionSplitSession(
         for targetServer: ServerDefinition? = nil,
-        paneSlot: Int = 1
+        paneSlot: Int = 1,
+        explicitID: UUID? = nil
     ) -> SSHTerminalSession {
         let resolvedServer = targetServer ?? server
         let companion: SSHTerminalSession
-        if let customBuilt = crossServerSessionFactory?(resolvedServer, paneSlot) {
+        if let customBuilt = crossServerSessionFactory?(resolvedServer, paneSlot, explicitID) {
             companion = customBuilt
         } else {
             let effectiveJump = (resolvedServer.id == server.id) ? storedJumpHost : nil
             companion = SSHTerminalSession(
+                id: explicitID ?? UUID(),
                 instanceNumber: instanceNumber,
                 server: resolvedServer,
                 isDemo: isDemo,
                 jumpHost: effectiveJump,
                 useSavedCredentials: useSavedCredentialsProvider,
-                connectionService: connectionDriver.service,
+                connectionService: connectionService,
                 ensureMeshDaemonReady: ensureMeshDaemonReadyProvider,
-                appearanceStore: appearanceStore
+                appearanceStore: appearanceStore,
+                checkpoints: checkpoints,
+                checkpointingProvider: checkpointingProvider,
+                hostingResolverProvider: hostingResolverProvider,
+                closeConfirmation: closeConfirmation
             )
         }
-        if crossServerSessionFactory == nil && resolvedServer.id == server.id { companion.originalBinding = originalBinding }
+        if crossServerSessionFactory == nil && resolvedServer.id == server.id {
+            companion.originalBinding = originalBinding
+        }
         companion.splitPaneSlot = max(1, paneSlot)
-        companion.metalDeviceAvailableOverrideForTesting = metalDeviceAvailableOverrideForTesting
         if let explicitDark = lastExplicitIsDarkAppearance {
             companion.refreshAppearance(isDark: explicitDark)
         }
-        if companion.optionAsMeta != optionAsMeta {
-            companion.optionAsMeta = optionAsMeta
-            companion.terminal.optionAsMetaKey = optionAsMeta
-        }
-        if companion.confirmMultilinePaste != confirmMultilinePaste {
-            companion.confirmMultilinePaste = confirmMultilinePaste
-            companion.terminal.confirmMultilinePasteEnabled = confirmMultilinePaste
-        }
-        if companion.copyOnSelect != copyOnSelect {
-            companion.copyOnSelect = copyOnSelect
-            companion.terminal.copyOnSelectEnabled = copyOnSelect
-        }
-        if companion.shellIntegrationAutoInject != shellIntegrationAutoInject {
-            companion.shellIntegrationAutoInject = shellIntegrationAutoInject
-        }
-        if companion.allowMouseReporting != allowMouseReporting {
-            companion.allowMouseReporting = allowMouseReporting
-            companion.terminal.allowMouseReporting = allowMouseReporting
-        }
-        if companion.allowRightClickMouseReporting != allowRightClickMouseReporting {
-            companion.allowRightClickMouseReporting = allowRightClickMouseReporting
-            companion.terminal.allowRightClickMouseReporting = allowRightClickMouseReporting
-        }
-        if companion.metalRendererEnabled != metalRendererEnabled {
-            companion.metalRendererEnabled = metalRendererEnabled
-            companion.terminal.metalRendererEnabled = metalRendererEnabled
-        }
+        companion.optionAsMeta = optionAsMeta
+        companion.terminal.optionAsMetaKey = optionAsMeta
+        companion.confirmMultilinePaste = confirmMultilinePaste
+        companion.terminal.confirmMultilinePasteEnabled = confirmMultilinePaste
+        companion.copyOnSelect = copyOnSelect
+        companion.terminal.copyOnSelectEnabled = copyOnSelect
+        companion.shellIntegrationAutoInject = shellIntegrationAutoInject
+        companion.allowMouseReporting = allowMouseReporting
+        companion.terminal.allowMouseReporting = allowMouseReporting
+        companion.allowRightClickMouseReporting = allowRightClickMouseReporting
+        companion.terminal.allowRightClickMouseReporting = allowRightClickMouseReporting
         companion.refreshDimensions()
         return companion
     }
@@ -219,6 +180,9 @@ extension SSHTerminalSession {
         companion.owningSplitContainer = container
         companion.isPresented = isPresented
         companion.onOpenCommandPalette = onOpenCommandPalette
+        companion.onDetachRequested = onDetachRequested
+        companion.onForgetRequested = onForgetRequested
+        companion.onLayoutChanged = onLayoutChanged
         companion.onActivityStateChanged = { [weak self] in self?.onActivityStateChanged?() }
         if companion.onTerminalNotification == nil {
             companion.onTerminalNotification = { [weak self] payload in
@@ -254,7 +218,7 @@ extension SSHTerminalSession {
         }
         companion.terminal.closeSplitPaneRequested = { [weak self, weak companion] in
             guard let self, let companion else { return }
-            _ = self.splitContainer.closePane(companion.id)
+            self.requestCloseSplitPane(companion.id)
         }
         companion.terminal.closeTabRequested = { [weak self, weak companion] in
             guard let self, let companion else { return }
@@ -266,9 +230,9 @@ extension SSHTerminalSession {
         companion.terminal.hasSplitsProvider = { [weak self] in self?.splitContainer.hasSplits ?? false }
         companion.terminal.toggleBroadcastInputRequested = { [weak self] in self?.splitContainer.toggleBroadcastInput() }
         companion.terminal.isBroadcastInputActiveProvider = { [weak self] in self?.splitContainer.isBroadcastInputEnabled ?? false }
-        companion.terminal.broadcastInputHandler = { [weak self, weak companion] data in
-            guard let self, let companion else { return }
-            self.splitContainer.forwardBroadcastInput(from: companion.id, data: data)
+        companion.terminal.broadcastTargetsProvider = { [weak self, weak companion] in
+            guard let self, let companion else { return [] }
+            return self.splitContainer.broadcastSiblingShells(excluding: companion.id)
         }
         companion.terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
         companion.terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onTabShortcut?(.stepTab(delta)) }
@@ -297,18 +261,14 @@ extension SSHTerminalSession {
             guard let self else { companion?.toggleAllowRightClickMouseReporting(); return }
             self.toggleAllowRightClickMouseReporting()
         }
-        companion.terminal.toggleMetalRendererRequested = { [weak self, weak companion] in
-            guard let self else { companion?.toggleMetalRenderer(); return }
-            self.toggleMetalRenderer()
-        }
         companion.didConnect = { [weak self] in self?.didConnect?() }
-        companion.onHeuristicDirectoryChanged = { [weak self, weak companion] dir in
-            guard let self, let companion, companion.server.id == self.server.id else { return }
-            self.onHeuristicDirectoryChanged?(dir)
-        }
         companion.shouldLiveSyncDirectory = { [weak self, weak companion] in
             guard let self, let companion, companion.server.id == self.server.id else { return false }
-            return self.splitContainer.focusedSessionID == companion.id && (self.shouldLiveSyncDirectory?() ?? false)
+            let isActivePane = !self.splitContainer.hasSplits
+                || self.splitContainer.focusedSessionID == companion.id
+                || self.splitContainer.displaySession.id == companion.id
+            guard isActivePane else { return false }
+            return self.shouldLiveSyncDirectory?() ?? false
         }
         companion.onRemoteDirectoryChanged = { [weak self, weak companion] path in
             guard let self, let companion, companion.server.id == self.server.id else { return }
@@ -317,6 +277,15 @@ extension SSHTerminalSession {
                 || self.splitContainer.displaySession.id == companion.id
             if isActivePane {
                 self.onRemoteDirectoryChanged?(path)
+            }
+        }
+        companion.onHeuristicDirectoryChanged = { [weak self, weak companion] path in
+            guard let self, let companion, companion.server.id == self.server.id else { return }
+            let isActivePane = !self.splitContainer.hasSplits
+                || self.splitContainer.focusedSessionID == companion.id
+                || self.splitContainer.displaySession.id == companion.id
+            if isActivePane {
+                self.onHeuristicDirectoryChanged?(path)
             }
         }
     }
@@ -331,9 +300,37 @@ extension SSHTerminalSession {
         splitContainer.split(axis: .vertical, server: targetServer)
     }
 
+    func requestCloseSplitPane(_ paneID: UUID, in preferredWindow: NSWindow? = nil) {
+        guard splitContainer.hasSplits, let pane = splitContainer.session(for: paneID) else {
+            onTabShortcut?(.closeCurrentTab)
+            return
+        }
+        if pane.isDemo || pane.core == nil {
+            _ = splitContainer.removeUnstartedOrDemoPane(paneID)
+            return
+        }
+        if let identity = pane.currentAttachmentIdentity {
+            closeConfirmation.confirmCloseSplitPane(
+                title: pane.tabServerTitle,
+                paneID: paneID,
+                identity: identity,
+                in: preferredWindow ?? pane.terminal.window ?? terminal.window
+            ) { [weak self] confirmation in
+                Task { @MainActor [weak self] in
+                    _ = await self?.splitContainer.closePaneConfirmed(paneID, confirmation: confirmation)
+                }
+            }
+            return
+        }
+        Task { @MainActor [weak self] in
+            _ = await self?.splitContainer.closeUnattachedPane(paneID)
+        }
+    }
+
     func closeSplitOrTab(targetSessionID: UUID? = nil) {
         let paneID = targetSessionID ?? splitContainer.focusedSessionID
-        if splitContainer.closePane(paneID) {
+        if splitContainer.hasSplits && splitContainer.contains(paneID) {
+            requestCloseSplitPane(paneID)
             return
         }
         onTabShortcut?(.closeCurrentTab)

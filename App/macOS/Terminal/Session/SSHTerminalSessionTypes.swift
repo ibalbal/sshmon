@@ -1,23 +1,85 @@
 import Foundation
-import Metal
 import Observation
 import SSHMonCore
+import SwiftTerm
+
+/// Session-owned barrier protecting a split pane whose broadcast paste failed or was skipped:
+/// suppresses follow-up broadcast input (including Enter) for that command even across window
+/// close (`unbindSurface()`) and reopen, until the command terminator is consumed or direct
+/// non-broadcast input / teardown clears it.
+enum TerminalBroadcastPasteBarrier: Equatable, Sendable {
+    case awaitingCommandEnd
+    case awaitingTerminatorRelease(TerminalFunctionalKey?)
+
+    static func consume(
+        _ barrier: TerminalBroadcastPasteBarrier?,
+        for input: TerminalInput
+    ) -> (blocked: Bool, next: TerminalBroadcastPasteBarrier?) {
+        guard let barrier else { return (false, nil) }
+        switch barrier {
+        case .awaitingCommandEnd:
+            if let terminator = commandTerminator(for: input) {
+                return (true, .awaitingTerminatorRelease(terminator))
+            }
+            return (true, .awaitingCommandEnd)
+        case .awaitingTerminatorRelease(let expectedKey):
+            if case .key(let event) = input, event.eventType == .release {
+                if expectedKey == nil || event.key == expectedKey.map({ .functional($0) }) {
+                    return (true, nil)
+                }
+            }
+            return (false, nil)
+        }
+    }
+
+    private static func commandTerminator(for input: TerminalInput) -> TerminalFunctionalKey?? {
+        switch input {
+        case .key(let event):
+            guard event.eventType != .release else { return nil }
+            if event.key == .functional(.enter) {
+                return .some(.enter)
+            }
+            if event.modifiers.contains(.ctrl),
+               case .unicode(let scalar) = event.key,
+               scalar == 0x63 || scalar == 0x43 || scalar == 0x75 || scalar == 0x55 || scalar == 0x64 || scalar == 0x44 {
+                return .some(nil)
+            }
+            return nil
+        case .text(let text):
+            return (text.contains("\r") || text.contains("\n")) ? .some(nil) : nil
+        case .bytes(let data):
+            return (data.contains(0x0D) || data.contains(0x0A) || data.contains(0x03)) ? .some(nil) : nil
+        case .mouse, .focus:
+            return nil
+        }
+    }
+}
+
+/// Single-owner contract for per-pane broadcast paste barrier storage (`SSHTerminalSession`).
+/// `SSHShellView` holds only a weak reference and never owns or wipes this state on surface unbind.
+@MainActor
+protocol MacTerminalBroadcastBarrierOwning: AnyObject {
+    var broadcastPasteBarrier: TerminalBroadcastPasteBarrier? { get set }
+}
 
 extension SSHTerminalSession {
-    enum Status { case idle, preview, connecting, daemonRestarting, connected, ended, failed }
+    enum Status: Equatable, Sendable {
+        case idle
+        case preview
+        case connecting
+        case daemonRestarting
+        case connected
+        case ended
+        case failed
+    }
 
     typealias QueuedShellCommand = (command: String, execute: Bool)
 
-    enum ShellReadiness {
-        case nativePrompt
-        case firstOutput
-    }
-
-    struct PendingShellStartup {
-        let generation: UUID
-        let automaticallyInject: Bool
-        var command: QueuedShellCommand?
-        var readiness: ShellReadiness?
+    enum LifecycleNotice: Equatable, Sendable {
+        case closeDenied(reason: String)
+        case terminationUnconfirmed(message: String)
+        case removalFailed(hostExitConfirmed: Bool)
+        case targetChanged
     }
 
     enum TabActivityState: Equatable, Sendable {
@@ -29,19 +91,6 @@ extension SSHTerminalSession {
         case interactiveIdle
         case interactiveTUI
         case abnormal
-    }
-
-    enum ForegroundContextMode: Equatable, Sendable {
-        case shellPrompt
-        case batchCommand
-        case interactiveCLI
-        case alternateScreen
-    }
-
-    enum OSCTitleActivityHint: Equatable, Sendable {
-        case none
-        case idle
-        case busy
     }
 
     typealias TerminalOSC52Policy = SSHMonCore.TerminalOSC52Policy
@@ -66,30 +115,15 @@ extension SSHTerminalSession {
         let localURL: URL
     }
 
-    struct StickyCommandBanner: Equatable, Sendable {
-        let blockID: UInt64
-        let commandText: String
-        let isRunning: Bool
-        let exitCode: Int?
-        let durationText: String?
-        let promptBufferRow: Int
-    }
-
     @MainActor
     @Observable
     final class CanvasViewState {
         var hasStarted: Bool
         var colorTheme: TerminalColorTheme
-        var metalRendererEnabled: Bool
 
-        init(
-            hasStarted: Bool = false,
-            colorTheme: TerminalColorTheme,
-            metalRendererEnabled: Bool = SSHTerminalSession.isMetalHardwareSupported
-        ) {
+        init(hasStarted: Bool = false, colorTheme: TerminalColorTheme) {
             self.hasStarted = hasStarted
             self.colorTheme = colorTheme
-            self.metalRendererEnabled = metalRendererEnabled
         }
     }
 
@@ -101,53 +135,26 @@ extension SSHTerminalSession {
     }
 
     /// Isolates transient scroll/overlay/reconnect/paste/toast UI state from tab strip & canvas structure.
-    /// Exposes coarse `isScrolledBack` separately from `historyOffset` so overlay pills do not
-    /// re-evaluate on every scrolled line while scrolling deep history.
     @MainActor
     @Observable
     final class ViewportOverlayState {
-        var historyOffset = 0 {
-            didSet {
-                let scrolled = historyOffset > 0
-                if isScrolledBack != scrolled {
-                    isScrolledBack = scrolled
-                }
-            }
-        }
-        private(set) var isScrolledBack = false
+        var historyOffset = 0
+        var isScrolledBack = false
         var hasNewOutput = false
         var canCopy = false
         var copiedBannerVisible = false
         var statusToastMessage: String?
         var reconnectStartedAt: ContinuousClock.Instant?
         var isAutoReconnecting: Bool { reconnectStartedAt != nil }
-        var pendingMultilinePaste: PendingMultilinePaste?
+        var pendingMultilinePaste: PendingTerminalPaste?
         var pendingOSC52Clipboard: PendingOSC52ClipboardRequest?
         var pendingLocalhostForward: PendingLocalhostForwardRequest?
         var activeEphemeralForwards: [EphemeralPortForward] = []
-        var stickyCommandBanner: StickyCommandBanner?
+        var stickyCommandBanner: TerminalStickyCommandBanner?
     }
 
-    static let busyTitleLeaseDurationMilliseconds = 15_000
-    static let maxActiveCommandLength = TerminalTitleResolver.maxActiveCommandLength
+    static let maxActiveCommandLength = TerminalSessionPresentation.maxActiveCommandLength
     static let preferencesDidChangeNotification = Notification.Name("SSHTerminalPreferencesDidChange")
-    nonisolated static let metalRendererDefaultsKey = "terminal.metalRenderer.v1"
-
-    nonisolated static var isMetalHardwareSupported: Bool {
-        MTLCreateSystemDefaultDevice() != nil
-    }
-
-    nonisolated static func preferredMetalRendererEnabled(
-        defaults: UserDefaults? = .standard,
-        hardwareSupported: Bool = isMetalHardwareSupported
-    ) -> Bool {
-        guard hardwareSupported else { return false }
-        return defaults?.object(forKey: metalRendererDefaultsKey) as? Bool ?? true
-    }
-
-    nonisolated static func savePreferredMetalRendererEnabled(_ enabled: Bool, defaults: UserDefaults? = .standard) {
-        defaults?.set(enabled, forKey: metalRendererDefaultsKey)
-    }
 
     enum TabShortcutAction: Equatable {
         case newSameServerTab
@@ -156,46 +163,12 @@ extension SSHTerminalSession {
         case selectIndex(Int)
     }
 
-    struct PendingMultilinePaste: Equatable {
-        let text: String
-        let lineCount: Int
-        let preview: String
-    }
-
-    // MARK: - Static Forwarding (Source Compatibility for Callers & Tests)
-
     static func buildInitialDirectoryCommand(_ directory: String) -> String? {
-        TerminalDirectoryTracker.buildInitialDirectoryCommand(directory)
+        TerminalSessionPresentation.buildInitialDirectoryCommand(directory)
     }
+
     static func shortenDirectory(_ raw: String, username: String = "") -> String {
-        TerminalDirectoryTracker.shortenDirectory(raw, username: username)
-    }
-    static func extractDirectoryFromPromptPrefix(_ rawPrefix: String) -> String? {
-        TerminalDirectoryTracker.extractDirectoryFromPromptPrefix(rawPrefix)
-    }
-    static func extractCDTarget(fromEchoedRow rawRow: String) -> String? {
-        TerminalDirectoryTracker.extractCDTarget(fromEchoedRow: rawRow)
-    }
-    static func isGenericInteractiveCLITitle(_ raw: String) -> Bool {
-        TerminalTitleResolver.isGenericInteractiveCLITitle(raw)
-    }
-    static func extractInteractiveCLIPromptTopic(fromEchoedRow rawRow: String) -> (topic: String?, isSessionReset: Bool) {
-        TerminalTitleResolver.extractInteractiveCLIPromptTopic(fromEchoedRow: rawRow)
-    }
-    static func isInteractiveCLICommand(_ rawCommandLine: String) -> Bool {
-        TerminalTitleResolver.isInteractiveCLICommand(rawCommandLine)
-    }
-    static func extractCommandAfterPrompt(fromEchoedRow rawRow: String) -> String? {
-        TerminalTitleResolver.extractCommandAfterPrompt(fromEchoedRow: rawRow)
-    }
-    static func extractCommandSummary(fromEchoedRow rawRow: String) -> String? {
-        TerminalTitleResolver.extractCommandSummary(fromEchoedRow: rawRow)
-    }
-    static func classifyAIOSCTitle(_ rawBody: String) -> OSCTitleActivityHint {
-        TerminalTitleResolver.classifyAIOSCTitle(rawBody)
-    }
-    static func stripLeadingCLISpinnerPrefix(_ raw: String) -> String {
-        TerminalTitleResolver.stripLeadingCLISpinnerPrefix(raw)
+        TerminalSessionPresentation.shortenDirectory(raw, username: username)
     }
 }
 

@@ -21,7 +21,4 @@ App/macOS/Workbench/Quota/QuotaPopoverView.swift:onOpenAutonomySettings  # P3/P5
 App/macOS/Workbench/Quota/QuotaPopoverView.swift:onCopyClaudeSetupCommand  # P3: wire to Go Adapter setup command or delete when quota popover is refactored
 
 # --- Terminal layer & legacy test seams (converged in Phase 2 / Phase 5) ---
-App/macOS/Terminal/TerminalView/SSHShellView.swift:onLiveResizeDimensionsChanged  # P2: never assigned in prod (test-only in ITermResizeAndSmoothScrollTests); wire HUD overlay or remove during Metal renderer refactor
-App/macOS/Terminal/TerminalView/SSHShellView.swift:onPtyWindowSizeAppliedForTesting  # P2: test-only seam on SSHShellView; replace with protocol spy in TerminalSessionCore
-App/macOS/Terminal/Session/SSHTerminalSession.swift:onRequestUserAttentionForTesting  # P2: test-only seam on SSHTerminalSession; replace with protocol spy in TerminalSessionCore
 App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController.swift:onExecutedCommandForTesting  # P5: test-only seam on command palette; replace with init-injected dependency

@@ -162,8 +162,13 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         pathMonitor.start(queue: DispatchQueue(label: "sshmon.network-path"))
         if let index = CommandLine.arguments.firstIndex(of: "--snapshot"), index + 1 < CommandLine.arguments.count {
             let output = URL(fileURLWithPath: CommandLine.arguments[index + 1])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                try? self?.model?.writeSelectedSnapshot(to: output)
+            Task { @MainActor [weak self] in
+                do {
+                    try await Task.sleep(for: .milliseconds(800))
+                    try await self?.model?.writeSelectedSnapshotAsync(to: output)
+                } catch {
+                    NSLog("AirTTY snapshot export failed: \(error.localizedDescription)")
+                }
                 NSApp.terminate(nil)
             }
         }

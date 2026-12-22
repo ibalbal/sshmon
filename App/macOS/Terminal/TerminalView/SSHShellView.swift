@@ -154,6 +154,8 @@ final class SSHShellView: NSView, FloatingDragExcluding {
     var didEmitFromInterpretKeyEvents = false
     var pendingOrderedInputTail: Task<Void, Never>?
     var orderedInputTailToken: UInt64 = 0
+    /// Session-owned broadcast paste barrier storage (`SSHTerminalSession`); never wiped by `unbindSurface()`.
+    weak var broadcastBarrierOwner: (any MacTerminalBroadcastBarrierOwning)?
 
     var dragAnchorHit: TerminalHitTestResult?
     var dragAnchorBindingGeneration: UInt64 = 0
@@ -232,7 +234,6 @@ final class SSHShellView: NSView, FloatingDragExcluding {
     /// Returns sibling split panes participating in Broadcast Input (`⌥⌘I`) in deterministic order
     /// (empty when broadcast is off or there are no splits). Owned by `TerminalSplitContainer` (`05C-D`).
     var broadcastTargetsProvider: (() -> [SSHShellView])?
-    var onLiveResizeDimensionsChanged: (((cols: Int, rows: Int)?) -> Void)?
 
     // MARK: - Subviews, Visual Bell, Live Resize HUD & Lifecycle State
 

@@ -71,7 +71,8 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
 
     enum PrimaryBanner: Equatable, Identifiable {
         case loading(String), reconnecting(Int), reconciledExited(Int32?)
-        case createFailed(AirTTYLocalPTYLaunchError), attachFailed(String), linkFailed(AirTTYConnError), disconnected
+        case createFailed(AirTTYLocalPTYLaunchError), creationAbandoned
+        case attachFailed(String), linkFailed(AirTTYConnError), disconnected
         case observer(holder: String?, requesting: Bool, error: String?), historyOnly
         case lifecycle(AirTTYLocalPTYLifecycleNotice), exited(Int32)
 
@@ -81,6 +82,7 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
             case .reconnecting(let n): "reconnecting:\(n)"
             case .reconciledExited(let c): "reconciledExited:\(c.map(String.init) ?? "nil")"
             case .createFailed(let e): "createFailed:\(e.isIndeterminate)"
+            case .creationAbandoned: "creationAbandoned"
             case .attachFailed: "attachFailed"
             case .linkFailed(let e): "linkFailed:\(e.code.rawValue)"
             case .disconnected: "disconnected"
@@ -98,6 +100,7 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
         if activeSession.isReconciling { return .loading("正在核对后台会话…") }
         if let reconciled = activeSession.reconciledExit { return .reconciledExited(reconciled.exitCode) }
         if let failure = activeSession.createFailure { return .createFailed(failure) }
+        if activeSession.isCreationAbandoned { return .creationAbandoned }
         if activeSession.canRetryAttachOnly {
             return .attachFailed(activeSession.linkError?.message ?? "后台终端已创建，但未能建立附着连接。")
         }
@@ -123,16 +126,13 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
         switch banner {
         case .loading(let title):
             loadingStrip(title) { EmptyView() }.accessibilityElement(children: .combine)
-
         case .reconnecting(let attempt):
             loadingStrip("正在重连本机终端（第 \(attempt) 次）…") {
                 actionButton("重新连接", systemImage: "arrow.clockwise") { activeSession.reconnectNow() }
             }
-
         case .reconciledExited(let code):
             let text = code.map { "已退出（退出码 \($0)）" } ?? "已退出（退出码未知）"
             statusStrip(symbol: "terminal", tint: code == 0 ? MonitorColor.secondary : MonitorColor.coral, text: text) { EmptyView() }
-
         case .createFailed(let error):
             let symbol = switch error {
             case .policyDenied: "lock.shield"
@@ -144,18 +144,23 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
                     actionButton("检查后台会话", systemImage: "magnifyingglass") {
                         Task { _ = await activeSession.reconcileIndeterminateCreation() }
                     }
-                    actionButton("新建会话", systemImage: "plus.circle", action: onRestartSession)
+                    actionButton("放弃创建", systemImage: "xmark.circle") {
+                        activeSession.abandonIndeterminateCreation()
+                    }
                 } else if case .policyDenied = error { EmptyView() }
                 else if case .upgradeRequired = error { EmptyView() }
                 else { actionButton("新建会话重试", systemImage: "arrow.clockwise", action: onRestartSession) }
             }
 
+        case .creationAbandoned:
+            statusStrip(symbol: "terminal", tint: MonitorColor.secondary, text: "已放弃本次创建") {
+                actionButton("新建会话", systemImage: "plus.circle", action: onRestartSession)
+            }
         case .attachFailed(let message):
             statusStrip(symbol: "exclamationmark.triangle", tint: MonitorColor.coral, text: "后台终端已创建，但附着失败：\(message)") {
                 actionButton("重新附着", systemImage: "arrow.triangle.2.circlepath") { activeSession.retryAttach() }
                 actionButton("新建会话", systemImage: "plus.circle", action: onRestartSession)
             }
-
         case .linkFailed(let error):
             let symbol = error.code == .policyDenied ? "lock.shield"
                 : (error.code == .upgradeRequired ? "arrow.up.circle" : "exclamationmark.triangle")
@@ -165,12 +170,10 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
                     actionButton("重新连接", systemImage: "arrow.clockwise", action: onRestartSession)
                 }
             }
-
         case .disconnected:
             statusStrip(symbol: "exclamationmark.triangle", tint: MonitorColor.secondary, text: "本机终端连接已断开") {
                 actionButton("重新连接", systemImage: "arrow.clockwise", action: onRestartSession)
             }
-
         case .observer(let holder, let requesting, let error):
             let text = if let error, !error.isEmpty { "未能获得控制权：\(error)" }
                 else if let holder, !holder.isEmpty { "正在旁观 · 只读（\(holder) 控制中）" }
@@ -214,8 +217,12 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
                 statusStrip(symbol: "archivebox", tint: MonitorColor.coral, text: msg) {
                     actionButton("重试删除存档", systemImage: "trash") {
                         if let retry = activeSession.onRetryForgetRequested { retry() }
-                        else { Task { _ = await activeSession.forget(terminating: false) } }
+                        else { Task { _ = await activeSession.forgetHistoryOnly() } }
                     }
+                }
+            case .targetChanged:
+                statusStrip(symbol: "exclamationmark.circle", tint: MonitorColor.secondary, text: "会话已变化，未结束") {
+                    actionButton("知道了", systemImage: "xmark") { activeSession.clearLifecycleNotice() }
                 }
             }
 

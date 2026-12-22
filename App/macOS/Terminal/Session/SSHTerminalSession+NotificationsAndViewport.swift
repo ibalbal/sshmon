@@ -1,14 +1,18 @@
 import AppKit
 import Foundation
+import SSHMonCore
 import SwiftTerm
 
 extension SSHTerminalSession {
     // MARK: - Tab Display Labels
 
     var tabActivitySubtitle: String {
-        TerminalTitleResolver.tabActivitySubtitle(
+        TerminalSessionPresentation.tabActivitySubtitle(
             status: tabState.status,
             hasStarted: canvasState.hasStarted,
+            isHistoryOnly: isHistoryOnly,
+            isObserverReadOnly: isObserverReadOnly,
+            controllerDeviceName: controllerDeviceName,
             activityState: tabActivityState,
             activeCommand: tabState.activeCommand,
             compactDirectoryLabel: compactDirectoryLabel
@@ -16,6 +20,11 @@ extension SSHTerminalSession {
     }
 
     var tabInlineContext: String? {
+        if isHistoryOnly {
+            if !activeCommand.isEmpty { return activeCommand }
+            let dir = compactDirectoryLabel
+            return (!dir.isEmpty && dir != "~") ? dir : "上次画面"
+        }
         switch status {
         case .idle, .connecting, .daemonRestarting, .failed, .ended:
             return nil
@@ -32,19 +41,15 @@ extension SSHTerminalSession {
         isWorkspaceServer: Bool = true,
         hasMultipleServersInBar: Bool = false
     ) -> (badge: String?, primary: String, serverPrefix: String?, isMonospaced: Bool) {
-        let isConfirmedInteractiveCLI = tabState.enteredInteractiveCLISession
-            || activityMachine.enteredInteractiveCLISession
-            || !terminal.getTerminal().keyboardEnhancementFlags.isEmpty
-            || oscTitleHint != .none
-        return TerminalTitleResolver.tabDisplayLabel(
+        TerminalSessionPresentation.tabDisplayLabel(
             status: tabState.status,
             hasStarted: canvasState.hasStarted,
+            isHistoryOnly: isHistoryOnly,
             instanceNumber: instanceNumber,
             tabServerTitle: tabServerTitle,
             activeCommand: tabState.activeCommand,
-            foregroundMode: tabState.foregroundMode,
             inAlternateScreen: tabState.inAlternateScreen,
-            isConfirmedInteractiveCLI: isConfirmedInteractiveCLI,
+            activityState: tabState.activityState,
             compactDirectoryLabel: compactDirectoryLabel,
             ordinal: ordinal,
             sameServerCount: sameServerCount,
@@ -56,18 +61,13 @@ extension SSHTerminalSession {
     // MARK: - Attention, Notifications & Bell
 
     var isCurrentlyFocusedByUser: Bool {
-        let appActive = isAppActiveOverrideForTesting ?? NSApp.isActive
         let keyWin = terminal.window?.isKeyWindow ?? false
-        return appActive && isPresented && keyWin
+        return NSApp.isActive && isPresented && keyWin
     }
 
     func requestUserAttentionIfUnfocused() {
         guard !isCurrentlyFocusedByUser else { return }
-        if let onRequestUserAttentionForTesting {
-            onRequestUserAttentionForTesting(.informationalRequest)
-        } else {
-            _ = NSApp.requestUserAttention(.informationalRequest)
-        }
+        _ = NSApp.requestUserAttention(.informationalRequest)
     }
 
     func emitTerminalNotification(kind: TerminalNotificationPayload.Kind, title: String, body: String) {
@@ -124,7 +124,7 @@ extension SSHTerminalSession {
         if hasCompletedUnreadTask { hasCompletedUnreadTask = false }
     }
 
-    // MARK: - Viewport, Scrollback & Delegate Geometry
+    // MARK: - Viewport, Scrollback & Dimensions
 
     func copyOutput() { terminal.copy(NSNull()) }
     func findInOutput() { terminal.findInOutput() }
@@ -137,47 +137,35 @@ extension SSHTerminalSession {
 
     func updateViewport(offset: Int, newOutput: Bool) {
         if historyOffset != offset { historyOffset = offset }
-        let pending = offset > 0 && (hasNewOutput || newOutput)
+        let scrolled = offset > 0
+        if overlayState.isScrolledBack != scrolled { overlayState.isScrolledBack = scrolled }
+        let pending = scrolled && (hasNewOutput || newOutput)
         if hasNewOutput != pending { hasNewOutput = pending }
         refreshStickyCommandBanner()
     }
 
     func clearScreen() {
         returnToLatest()
-        if terminal.isAlternateScreen {
-            if status == .connected && terminal.acceptsShellInput {
-                terminal.send(source: terminal, data: [0x0C][...])
-            }
-            return
+        guard let activeCore = core else { return }
+        if !terminal.isAlternateScreen {
+            activeCore.clearScrollback()
         }
-        if status == .connected && terminal.acceptsShellInput {
-            terminal.feed(text: "\u{1b}[3J")
-            terminal.send(source: terminal, data: [0x0C][...])
-        } else {
-            terminal.feed(text: "\u{1b}[3J\u{1b}[2J\u{1b}[H")
+        if (status == .connected || status == .preview), activeCore.state.canWrite {
+            activeCore.send(.bytes(Data([0x0C])))
         }
         refreshStickyCommandBanner()
     }
 
     func refreshDimensions() {
-        columns = terminal.getTerminal().cols
-        rows = terminal.getTerminal().rows
-        if !terminal.geometrySuspended {
-            terminal.syncPtyWindowSizeIfNeeded()
-        }
+        let layout = terminal.currentLayout
+        if columns != layout.columns { columns = layout.columns }
+        if rows != layout.rows { rows = layout.rows }
         if let companions = _splitContainer?.companions {
             for companion in companions {
-                companion.columns = companion.terminal.getTerminal().cols
-                companion.rows = companion.terminal.getTerminal().rows
-                if !companion.terminal.geometrySuspended {
-                    companion.terminal.syncPtyWindowSizeIfNeeded()
-                }
+                let compLayout = companion.terminal.currentLayout
+                if companion.columns != compLayout.columns { companion.columns = compLayout.columns }
+                if companion.rows != compLayout.rows { companion.rows = compLayout.rows }
             }
         }
-    }
-
-    func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {
-        columns = newCols
-        rows = newRows
     }
 }

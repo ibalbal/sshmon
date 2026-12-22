@@ -92,7 +92,8 @@ final class OrchestrationWorkbenchStore {
     @ObservationIgnored var onDrillNodeTerminal: ((_ nodeLabel: String, _ branch: String?) -> Void)?
     @ObservationIgnored var onSleepOldestIdleWorktree: (() -> Void)?
     @ObservationIgnored var onPauseNextDAGWave: ((_ runID: String) -> Void)?
-    @ObservationIgnored var onPasteFixToTerminal: (@MainActor (_ command: String) async -> Bool)?
+    @ObservationIgnored var captureActiveWriteTarget: (@MainActor () -> TerminalWriteTarget?)?
+    @ObservationIgnored var onPasteFixToBoundTarget: (@MainActor (_ command: String, _ target: TerminalWriteTarget) async -> TerminalDeliveryResult)?
     @ObservationIgnored var onOpenMeshPolicySettings: (() -> Void)?
     @ObservationIgnored var readAllowReadOnlyTriagePolicy: (() -> Bool)?
 

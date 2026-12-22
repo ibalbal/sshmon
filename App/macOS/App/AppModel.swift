@@ -77,7 +77,13 @@ final class AppModel {
     let sshMaterialStorage: SSHMaterialStorage
     let isDemo: Bool
     let terminalAppearanceStore: TerminalAppearanceStore
-    @ObservationIgnored private let ephemeralAppearanceSuiteName: String?
+    let terminalCheckpointStore: TerminalCheckpointStore
+    let trustedIdentityProvider: MacTrustedIdentityProvider
+    let workspaceLayoutStore: MacWorkspaceLayoutStore
+    let coldRestoreCoordinator: MacTerminalColdRestoreCoordinator
+    let terminalCloseConfirmation: MacTerminalCloseConfirmation
+    @ObservationIgnored var coldRestoreTask: Task<Void, Never>?
+    @ObservationIgnored let ephemeralAppearanceSuiteName: String?
     let airTTYBypassPreferences = AirTTYBypassPreferences()
     let connectionService: (any ConnectionService)?
     let services: MonitoringServices
@@ -144,6 +150,8 @@ final class AppModel {
          initialServers: [ServerDefinition]? = nil,
          connectionService: (any ConnectionService)? = nil,
          terminalAppearanceStore: TerminalAppearanceStore? = nil,
+         terminalCloseConfirmation: MacTerminalCloseConfirmation = MacTerminalCloseConfirmation(),
+         terminalCheckpointStore: TerminalCheckpointStore? = nil,
          sshMaterialStorage: SSHMaterialStorage = .init()) {
         self.sshMaterialStorage = sshMaterialStorage
         self.isDemo = isDemo
@@ -167,6 +175,25 @@ final class AppModel {
             isDemo: isDemo,
             autoLaunchDaemon: autoLaunchMeshDaemon,
             defaults: customDefaults
+        )
+        let checkpointDir = isDemo
+            ? FileManager.default.temporaryDirectory.appendingPathComponent("airtty-demo-checkpoints-\(UUID().uuidString)", isDirectory: true)
+            : meshController.stateDirectory.appendingPathComponent("checkpoints", isDirectory: true)
+        let sharedCheckpointStore = terminalCheckpointStore ?? TerminalCheckpointStore(directory: checkpointDir)
+        let identityProvider = MacTrustedIdentityProvider(checkpointStore: sharedCheckpointStore, isDemo: isDemo)
+        let layoutStore = MacWorkspaceLayoutStore(
+            directory: isDemo
+                ? FileManager.default.temporaryDirectory.appendingPathComponent("airtty-demo-layouts-\(UUID().uuidString)", isDirectory: true)
+                : meshController.stateDirectory
+        )
+        self.terminalCheckpointStore = sharedCheckpointStore
+        self.trustedIdentityProvider = identityProvider
+        self.workspaceLayoutStore = layoutStore
+        self.terminalCloseConfirmation = terminalCloseConfirmation
+        self.coldRestoreCoordinator = MacTerminalColdRestoreCoordinator(
+            identityProvider: identityProvider,
+            layoutStore: layoutStore,
+            connectionService: self.connectionService
         )
         idleSleepController = customIdleSleepController ?? IdleSleepAssertionController(
             isEnabled: isDemo ? false : nil,
@@ -259,6 +286,12 @@ final class AppModel {
         meshController.snapshotCollector = { [weak self] in
             self?.collectScalarHostSnapshots() ?? []
         }
+        meshController.onWillLogoutAccount = { [weak self] in
+            guard let self else { return }
+            if let revoked = self.trustedIdentityProvider.revokeActiveAccount() {
+                await self.revokeAccountCheckpointsAndSessions(login: revoked.login, accountID: revoked.accountID)
+            }
+        }
         observeMeshStatus()
         installMeshServerSyncHooksIfNeeded()
     }
@@ -272,8 +305,19 @@ final class AppModel {
     private func observeMeshStatus() {
         guard !isShuttingDown else { return }
         let status = meshController.status
+        let transition = trustedIdentityProvider.sync(status: status)
+        if let revokedLogin = transition.revokedLogin, let revokedAccountID = transition.revokedAccountID {
+            // Synchronously revoke render access & clear UI state BEFORE any async hop (`P2-05C.plan.md` §2.2(4)).
+            sealAndClearRevokedAccountSessionsSynchronously()
+            Task { @MainActor [weak self] in
+                await self?.purgeRevokedAccountStorage(login: revokedLogin, accountID: revokedAccountID)
+            }
+        }
+        if let activatedLogin = transition.activatedLogin, let activatedAccountID = transition.activatedAccountID {
+            activateVerifiedAccount(accountID: activatedAccountID, login: activatedLogin)
+        }
         idleSleepController.updateActiveSessionCount(status.activePTYCount)
-        let signature = "\(status.loggedIn):\(status.peers.filter { $0.node.online }.count):\(status.peers.count):\(status.activePTYCount)"
+        let signature = "\(status.loggedIn):\(transition.currentAccountID ?? ""):\(status.peers.filter { $0.node.online }.count):\(status.peers.count):\(status.activePTYCount)"
         if let previous = lastMeshStatusSignature, previous != signature {
             notifyLowFrequencyStateChanged()
         }
@@ -432,46 +476,6 @@ final class AppModel {
         state.connectionState.onLowFrequencyChange = { [weak self] in
             self?.notifyLowFrequencyStateChanged()
         }
-    }
-
-    /// Shuts down UI clients and local streams. By default (`stopBackgroundDaemon == false`,
-    /// standard `⌘Q`), `airtty-netd` remains running in the background so managed PTYs stay
-    /// alive across GUI restarts. Pass `true` (or trigger `⌥⌘Q`) to stop `airtty-netd`.
-    func shutdown(stopBackgroundDaemon: Bool = false) async {
-        let shouldStopDaemon = stopBackgroundDaemon || stopBackgroundDaemonOnNextShutdown
-        stopBackgroundDaemonOnNextShutdown = false
-        isShuttingDown = true
-        idleSleepController.releaseForTermination()
-        GlobalHotKeyCenter.shared.unregister()
-        strip?.shutdown()
-        workbenchWindowController?.detachAndClose()
-        shutdownWorkbenchResources()
-        let openWorkspaces = workspaceWindows
-        workspaceWindows.removeAll()
-        workspaceRevision &+= 1
-        if shouldStopDaemon {
-            for workspace in openWorkspaces { workspace.forceCloseAndDisconnect() }
-            for terminal in terminalSessions { terminal.stop() }
-        } else {
-            for workspace in openWorkspaces { workspace.detachAndCloseWindow() }
-            await withTaskGroup(of: Void.self) { group in
-                for terminal in terminalSessions {
-                    group.addTask { await terminal.shutdown() }
-                }
-            }
-        }
-        terminalSessions.removeAll()
-        for sftp in sftpSessions.values { sftp.stop() }
-        sftpSessions.removeAll()
-        activeTerminalByHost.removeAll()
-        nextTerminalInstanceByHost.removeAll()
-        pendingPasswords.discardAll()
-        pendingPasswordsRevision &+= 1
-        for state in states.values { state.isShuttingDown = true }
-        for connection in connections.values { await connection.shutdown(evict: shouldStopDaemon) }
-        await meshController.shutdown(stopBackgroundDaemon: shouldStopDaemon)
-        await services.shutdown()
-        SSHTerminalAppearance.discardEphemeralDemoStore(suiteName: ephemeralAppearanceSuiteName)
     }
 
     deinit {

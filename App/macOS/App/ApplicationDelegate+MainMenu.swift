@@ -162,7 +162,7 @@ extension ApplicationDelegate {
     }
 
     @objc func openWorkbenchOrchestration(_ sender: Any?) {
-        model?.openWorkbenchOrchestration(.dagCanvas)
+        model?.openWorkbenchOrchestration(.dagCanvas, in: keyWorkbenchController())
     }
 
     @objc func openWorkbenchTranscriptTimeline(_ sender: Any?) {
@@ -215,9 +215,15 @@ extension ApplicationDelegate {
             return
         }
         let wb = keyWorkbenchController() ?? model.workbenchWindowController
-        let remote = wb.flatMap { model.activeWorkbenchRemoteSessionID(in: $0.state) }.flatMap { model.session(byTabID: $0) }
+        let preferredPane: SSHTerminalSession? = wb.flatMap { controller in
+            guard case .remote(let tabID, let paneID) = model.resolveWorkbenchStage(in: controller.state).terminal,
+                  let remote = model.session(byTabID: tabID) else {
+                return nil
+            }
+            return remote.splitContainer.session(for: paneID) ?? remote
+        }
         model.presentCommandPalette(
-            preferredSession: remote?.splitContainer.displaySession ?? remote,
+            preferredSession: preferredPane,
             activeWorkspace: nil
         )
     }
@@ -281,7 +287,7 @@ extension ApplicationDelegate {
             return false
         case #selector(focusPreviousSplitPane(_:)), #selector(focusNextSplitPane(_:)):
             guard let model, let wb = keyWorkbenchController() ?? model.workbenchWindowController,
-                  let remoteID = model.activeWorkbenchRemoteSessionID(in: wb.state),
+                  let remoteID = model.resolveWorkbenchStage(in: wb.state).remoteTabID,
                   let remote = model.session(byTabID: remoteID) else { return false }
             return remote.splitContainer.hasSplits
         case #selector(selectPreviousWorkspaceTab(_:)), #selector(selectNextWorkspaceTab(_:)):
@@ -301,11 +307,12 @@ extension ApplicationDelegate {
 
     private func validateSmartCloseMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if let workbench = keyWorkbenchController(), let model {
-            if let remoteID = model.activeWorkbenchRemoteSessionID(in: workbench.state),
+            let stage = model.resolveWorkbenchStage(in: workbench.state)
+            if let remoteID = stage.remoteTabID,
                let remote = model.session(byTabID: remoteID),
                remote.splitContainer.hasSplits {
                 menuItem.title = tr("关闭当前分屏")
-            } else if model.workbenchRouter.hasActiveSessionToClose(in: workbench.state) {
+            } else if stage.terminal != nil {
                 menuItem.title = tr("关闭标签页")
             } else {
                 menuItem.title = tr("关闭窗口")

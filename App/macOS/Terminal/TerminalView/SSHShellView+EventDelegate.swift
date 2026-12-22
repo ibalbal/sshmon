@@ -9,13 +9,26 @@ import SwiftTerm
 @MainActor
 protocol MacTerminalSurfaceHosting: MacTerminalPresentationSink {
     var hostedSurfaceView: NSView? { get }
-    var renderSurface: TerminalRenderSurface? { get }
+    var hostedRenderSurface: TerminalRenderSurface? { get }
     var latestPresentedSnapshot: TerminalPresentedSnapshot? { get }
     var eventDelegate: (any MacTerminalViewEventDelegate)? { get set }
+    var managesOwnRenderThreadHandoff: Bool { get }
 
     func bind(source: TerminalRenderSource, clearColor: TerminalLinearColor)
     func unbind()
     func setFindBarVisible(_ visible: Bool)
+    func captureOffscreen(
+        completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void
+    )
+}
+
+extension MacTerminalSurfaceHosting {
+    var managesOwnRenderThreadHandoff: Bool { false }
+    func captureOffscreen(
+        completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void
+    ) {
+        completion(.success(nil))
+    }
 }
 
 extension SSHShellView {
@@ -55,6 +68,27 @@ extension SSHShellView {
         surfaceHost?.unbind()
         driver = nil
         lastReportedFocusState = nil
+    }
+
+    /// Unbinds ONLY the rendering `TerminalRenderSurface` while preserving the live `driver`
+    /// when a hosting window closes and the session remains running in background (`P2-05C.plan.md` §2.2(4)).
+    func unbindSurface() {
+        clearTransientInteractionStateForRebind()
+        surfaceHost?.unbind()
+        lastReportedFocusState = nil
+    }
+
+    /// Re-binds the rendering `TerminalRenderSurface` to the live `driver` when re-presented in a window.
+    func rebindSurfaceIfNeeded() {
+        guard let driver, let surfaceHost else { return }
+        if let surface = surfaceHost.hostedRenderSurface,
+           surface.currentBindingIdentity != .unbound {
+            return
+        }
+        let resolvedClear = SSHTerminalAppearance.presentationBuilder.clearColor(for: appearanceInput)
+        surfaceHost.bind(source: driver.renderSource, clearColor: resolvedClear)
+        surfaceHost.updateSurfacePolicy(currentSurfacePolicy())
+        recomputeLayoutAndCommitIfNeeded(force: true)
     }
 
     private func installSurfaceHost(_ nextHost: any MacTerminalSurfaceHosting) {
@@ -214,10 +248,9 @@ extension SSHShellView: MacTerminalViewEventDelegate {
         notifyViewport()
     }
 
-    func terminalView(_ view: NSView, didRequestSearch query: MacTerminalSearchQuery?) {
-        let coreQuery = query.map(TerminalSearchQuery.init)
+    func terminalView(_ view: NSView, didRequestSearch query: TerminalSearchQuery?) {
         Task { @MainActor [weak self] in
-            _ = await self?.performSearch(coreQuery)
+            _ = await self?.performSearch(query)
         }
     }
 

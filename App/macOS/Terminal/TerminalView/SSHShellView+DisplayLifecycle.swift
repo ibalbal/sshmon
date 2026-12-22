@@ -71,6 +71,7 @@ extension SSHShellView {
         }
         registerForDraggedTypes([.fileURL, .string])
         lastAppliedBackingScaleFactor = window.backingScaleFactor
+        rebindSurfaceIfNeeded()
         windowAttachmentChanged?(true)
         publishSurfacePolicy()
         recomputeLayoutAndCommitIfNeeded(force: true)

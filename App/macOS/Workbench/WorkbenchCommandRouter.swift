@@ -78,9 +78,18 @@ struct WorkbenchCommandRouter {
         guard !model.isUpdatingServers, !model.isShuttingDown else { return nil }
         if hostID == WorkbenchNodeItem.localMacNodeID {
             let controller = ensureWindow(selecting: hostID, preferred: preferred, inNewWindow: inNewWindow, focus: focus)
-            if createNewTab || model.workbenchState.localSessions.isEmpty {
+            let owned = model.workbenchState.botStore?.ownedSessionIDs ?? []
+            let selectedStandaloneLocal: UUID? = {
+                guard let selected = controller.state.selectedSessionID,
+                      WorkbenchStageResolution.isStandaloneSession(selected, botOwnedSessionIDs: owned),
+                      model.workbenchState.localSessions.contains(where: { $0.id == selected }) else {
+                    return nil
+                }
+                return selected
+            }()
+            if createNewTab || model.latestStandaloneSessionID(for: hostID) == nil {
                 openInstantShell(on: hostID, in: controller, directory: initialDirectory ?? "~")
-            } else if let localID = model.activeWorkbenchLocalSessionID(in: controller.state) {
+            } else if let localID = selectedStandaloneLocal ?? model.latestStandaloneSessionID(for: hostID) {
                 model.selectWorkbenchSession(nodeID: hostID, sessionID: localID, in: controller)
             }
             return controller
@@ -149,11 +158,12 @@ struct WorkbenchCommandRouter {
 
     func runTerminalCommand(for hostID: UUID, command: String, execute: Bool = true) {
         guard let controller = openTerminal(for: hostID, focus: true),
-              let sessionID = model.activeWorkbenchRemoteSessionID(in: controller.state),
-              let session = model.session(byTabID: sessionID) else {
+              case .remote(let tabID, let paneID) = model.resolveWorkbenchStage(in: controller.state).terminal,
+              let session = model.session(byTabID: tabID) else {
             return
         }
-        session.splitContainer.displaySession.sendShellCommand(command, execute: execute)
+        let targetPane = session.splitContainer.session(for: paneID) ?? session.splitContainer.displaySession
+        targetPane.sendShellCommand(command, execute: execute)
     }
 
     // MARK: - Instant Shell (`⌘T`), Quick Launcher (`⌥⌘T`), Same-CWD Tab (`⇧⌘T`)
@@ -214,28 +224,28 @@ struct WorkbenchCommandRouter {
             return
         }
 
-        if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
-            let localDir = model.activeWorkbenchLocalSessionID(in: state)
-                .flatMap { id in
-                    model.localPTYSession(for: id)?.directory
-                        ?? model.workbenchState.localSessions.first(where: { $0.id == id })?.directory
-                }
+        switch model.resolveWorkbenchStage(in: state).terminal {
+        case .local(let localID):
+            let localDir = model.localPTYSession(for: localID)?.directory
+                ?? model.workbenchState.localSessions.first(where: { $0.id == localID })?.directory
                 ?? "~"
             openInstantShell(on: WorkbenchNodeItem.localMacNodeID, in: controller, directory: localDir)
-            return
-        }
 
-        if let activeRemoteID = model.activeWorkbenchRemoteSessionID(in: state),
-           let sourceRemote = model.session(byTabID: activeRemoteID) {
-            let dir = sourceRemote.currentWorkingDirectoryForNewTab ?? "~"
-            _ = openTerminal(
-                for: sourceRemote.server.id,
-                in: controller,
-                createNewTab: true,
-                initialDirectory: dir,
-                focus: true
-            )
-        } else {
+        case .remote(let activeRemoteID, _):
+            if let sourceRemote = model.session(byTabID: activeRemoteID) {
+                let dir = sourceRemote.currentWorkingDirectoryForNewTab ?? "~"
+                _ = openTerminal(
+                    for: sourceRemote.server.id,
+                    in: controller,
+                    createNewTab: true,
+                    initialDirectory: dir,
+                    focus: true
+                )
+            } else {
+                openInstantShell(on: state.selectedNodeID, in: controller)
+            }
+
+        case nil:
             openInstantShell(on: state.selectedNodeID, in: controller)
         }
     }
@@ -342,14 +352,11 @@ struct WorkbenchCommandRouter {
     }
 
     func currentActiveSessionID(in state: WorkbenchState) -> UUID? {
-        if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
-            return model.activeWorkbenchLocalSessionID(in: state)
-        }
-        return model.activeWorkbenchRemoteSessionID(in: state)
+        model.resolveWorkbenchStage(in: state).displayedTabID
     }
 
     func hasActiveSessionToClose(in state: WorkbenchState) -> Bool {
-        currentActiveSessionID(in: state) != nil
+        model.resolveWorkbenchStage(in: state).terminal != nil
     }
 
     /// Closes the focused split pane (if split), else the active terminal tab **first** — even when
@@ -359,25 +366,27 @@ struct WorkbenchCommandRouter {
         in controller: WorkbenchWindowController,
         sender: Any? = nil
     ) -> WorkbenchCloseOutcome {
-        let state = controller.state
-        if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID,
-           let localID = model.activeWorkbenchLocalSessionID(in: state) {
+        switch model.resolveWorkbenchStage(in: controller.state).terminal {
+        case .local(let localID):
             model.requestCloseLocalPTYSession(localID, in: controller)
             return .closedSessionTab(localID)
-        }
-        if let remoteID = model.activeWorkbenchRemoteSessionID(in: state),
-           let remote = model.session(byTabID: remoteID) {
-            if remote.splitContainer.hasSplits {
-                let focused = remote.splitContainer.activeSession(fallback: remote)
-                if remote.splitContainer.closePane(focused.id) {
+
+        case .remote(let remoteID, let paneID):
+            if let remote = model.session(byTabID: remoteID) {
+                if remote.splitContainer.hasSplits {
+                    remote.requestCloseSplitPane(paneID, in: controller.window)
                     return .closedSplitPane
                 }
+                model.requestCloseWorkbenchRemoteTab(remoteID, in: controller)
+                return .closedSessionTab(remoteID)
             }
-            model.requestCloseWorkbenchRemoteTab(remoteID, in: controller)
-            return .closedSessionTab(remoteID)
+            controller.window.performClose(sender)
+            return .closedWindow
+
+        case nil:
+            controller.window.performClose(sender)
+            return .closedWindow
         }
-        controller.window.performClose(sender)
-        return .closedWindow
     }
 
     // MARK: - Split & Focus Helpers (`⌘D`, `⇧⌘D`, `⌥⌘I`, `⌥⌘←`, `⌥⌘→`)
@@ -385,17 +394,16 @@ struct WorkbenchCommandRouter {
     func splitActiveRemotePane(axis: TerminalSplitTree.Axis, in preferred: WorkbenchWindowController? = nil) {
         let controller = resolveTargetWindow(preferred: preferred)
         let state = controller?.state ?? model.workbenchState
-        guard let remoteID = model.activeWorkbenchRemoteSessionID(in: state),
+        guard case .remote(let remoteID, let paneID) = model.resolveWorkbenchStage(in: state).terminal,
               let remote = model.session(byTabID: remoteID),
               remote.splitContainer.canSplit else { return }
-        let focused = remote.splitContainer.activeSession(fallback: remote)
-        _ = remote.splitContainer.split(axis: axis, from: focused.id)
+        _ = remote.splitContainer.split(axis: axis, from: paneID)
     }
 
     func toggleBroadcastInput(in preferred: WorkbenchWindowController? = nil) {
         let controller = resolveTargetWindow(preferred: preferred)
         let state = controller?.state ?? model.workbenchState
-        guard let remoteID = model.activeWorkbenchRemoteSessionID(in: state),
+        guard let remoteID = model.resolveWorkbenchStage(in: state).remoteTabID,
               let remote = model.session(byTabID: remoteID),
               remote.splitContainer.hasSplits else { return }
         remote.splitContainer.toggleBroadcastInput()
@@ -404,7 +412,7 @@ struct WorkbenchCommandRouter {
     func focusAdjacentPane(delta: Int, in preferred: WorkbenchWindowController? = nil) {
         let controller = resolveTargetWindow(preferred: preferred)
         let state = controller?.state ?? model.workbenchState
-        guard let remoteID = model.activeWorkbenchRemoteSessionID(in: state),
+        guard let remoteID = model.resolveWorkbenchStage(in: state).remoteTabID,
               let remote = model.session(byTabID: remoteID),
               remote.splitContainer.hasSplits else { return }
         if delta < 0 {
@@ -422,7 +430,7 @@ struct WorkbenchCommandRouter {
             state.selectedNodeID = nodeID
             state.reconcileCompanionTab(isLocal: true)
             if switched {
-                state.selectedSessionID = model.workbenchState.localSessions.last?.id
+                state.selectedSessionID = model.latestStandaloneSessionID(for: nodeID)
             }
         } else if model.states[nodeID] != nil {
             let switched = (state.selectedNodeID != nodeID)
@@ -430,7 +438,7 @@ struct WorkbenchCommandRouter {
             state.reconcileCompanionTab(isLocal: false)
             model.selectedID = nodeID
             if switched {
-                state.selectedSessionID = model.existingTerminalSession(for: nodeID)?.id
+                state.selectedSessionID = model.latestStandaloneSessionID(for: nodeID)
             }
         }
     }

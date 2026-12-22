@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
-import SwiftTerm
 import SSHMonCore
 import SSHMonSSHMac
+import SwiftTerm
 
 extension SSHTerminalSession {
     // MARK: - OSC 52 Toast Confirmation, Status Toast & Sticky Command Banner
@@ -65,20 +65,6 @@ extension SSHTerminalSession {
         }
     }
 
-    func handleSemanticCommandStateChanged() {
-        guard let latest = terminal.getTerminal().semanticCommandBlocks.last else {
-            refreshStickyCommandBanner()
-            return
-        }
-        let code: String = switch latest.phase {
-        case .prompt: "A"
-        case .commandInput: "B"
-        case .running: "C"
-        case .finished: "D"
-        }
-        handleSemanticPromptOSC133(code)
-    }
-
     func jumpToStickyBannerPrompt() {
         guard let banner = overlayState.stickyCommandBanner else { return }
         terminal.jumpToBufferRow(banner.promptBufferRow)
@@ -86,11 +72,74 @@ extension SSHTerminalSession {
     }
 
     func copyStickyBannerCommandOutput() {
-        guard let banner = overlayState.stickyCommandBanner,
-              let block = terminal.getTerminal().semanticCommandBlocks.first(where: { $0.id == banner.blockID }) else {
-            return
+        guard let banner = overlayState.stickyCommandBanner else { return }
+        Task { @MainActor [weak self] in
+            guard let self, let activeCore = self.core else { return }
+            let snapshot = await activeCore.semanticSnapshot()
+            guard let block = snapshot.blocks.first(where: { $0.id == banner.blockID }) else { return }
+            _ = await self.terminal.copyCommandBlockOutput(block, revision: snapshot.revision, includeCommand: false)
         }
-        _ = terminal.copyCommandBlockOutput(block, includeCommand: false)
+    }
+
+    func resolveCurrentRemoteDirectory() async -> String? {
+        if let container = _splitContainer {
+            let active = container.displaySession
+            if active !== self {
+                return await active.resolveCurrentRemoteDirectory()
+            }
+        }
+        if isDemo {
+            return ownWorkingDirectoryForNewTab ?? "/srv/app"
+        }
+        if status == .connected,
+           let identity = currentAttachmentIdentity,
+           let maintenance = connectionService?.maintenance {
+            do {
+                let probed = try await maintenance.cwd(sessionID: identity.attachmentID)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if status == .connected,
+                   currentAttachmentIdentity == identity,
+                   !probed.isEmpty {
+                    publishVerifiedDirectory(probed)
+                    return probed
+                }
+            } catch {
+                // Maintenance CWD lookup is best-effort; fall back to last verified directory.
+            }
+        }
+        return ownWorkingDirectoryForNewTab
+    }
+
+    func publishVerifiedDirectory(_ rawPath: String) {
+        let cleaned = String(
+            SSHOutputSanitizer.clean(rawPath)
+                .unicodeScalars
+                .filter { !CharacterSet.controlCharacters.contains($0) }
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        let fullNext = String(cleaned.prefix(4_096))
+        let displayNext = String(cleanLabel(cleaned).prefix(64))
+        if remoteDirectory != displayNext { remoteDirectory = displayNext }
+        if fullRemoteDirectory != fullNext {
+            fullRemoteDirectory = fullNext
+            let hostContainer = owningSplitContainer ?? _splitContainer
+            let canDriveDirectorySync: Bool
+            if let container = hostContainer, container.hasSplits {
+                canDriveDirectorySync = container.focusedSessionID == id || container.displaySession.id == id
+            } else if let container = hostContainer {
+                canDriveDirectorySync = container.displaySession.id == id
+            } else {
+                canDriveDirectorySync = true
+            }
+            if canDriveDirectorySync { onRemoteDirectoryChanged?(fullNext) }
+        }
+    }
+
+    func recordSyncedDirectoryFromSFTP(_ canonicalPath: String) {
+        let trimmed = canonicalPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        fullRemoteDirectory = trimmed
+        remoteDirectory = TerminalSessionPresentation.shortenDirectory(trimmed, username: server.username)
     }
 
     // MARK: - Opt-In Zero-Invasion Shell Integration Hook (`zsh` / `bash` / `fish`)
@@ -100,17 +149,20 @@ extension SSHTerminalSession {
         if isDemo {
             showPreview()
             hasInjectedShellIntegration = true
-            hasReceivedNativeOSC133 = true
-            terminal.feed(text: "\u{1b}]133;A\u{07}\u{1b}]133;B\u{07}")
             if !silentToast {
                 showStatusToast("已注入零侵入 Shell 语义集成 (OSC 133 + OSC 7)")
             }
             return
         }
-        guard status == .connected, terminal.acceptsShellInput else { return }
+        guard status == .connected,
+              let activeCore = core,
+              activeCore.state.canWrite,
+              let target = activeCore.writeTarget else { return }
         hasInjectedShellIntegration = true
         let payload = "\(bootstrap)\r"
-        terminal.sendShellIntegrationBytes(Array(payload.utf8))
+        Task { @MainActor in
+            _ = await activeCore.deliver(.bytes(Data(payload.utf8)), to: target)
+        }
         if !silentToast {
             showStatusToast("已注入零侵入 Shell 语义集成 (OSC 133 + OSC 7)")
         }
@@ -129,11 +181,9 @@ extension SSHTerminalSession {
         case .web(let url):
             terminal.browserOpener(url)
             return true
-
         case .file(let path, let line, let column):
             openRemoteFileFromTerminal(path: path, line: line, column: column, preferQuickLook: false)
             return true
-
         case .localhost(let url, let port):
             handleLocalhostLinkClick(url: url, remotePort: port)
             return true
@@ -152,10 +202,7 @@ extension SSHTerminalSession {
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            var baseDir = self.ownWorkingDirectoryForNewTab
-            if (baseDir?.isEmpty ?? true) && !path.hasPrefix("/") && !path.hasPrefix("~/") {
-                baseDir = await self.resolveCurrentRemoteDirectory()
-            }
+            let baseDir = self.ownWorkingDirectoryForNewTab
             do { try self.originalBinding?.validate(in: AirTTYConnectionPresentation.shared.bindingRegistry) } catch {
                 self.showStatusToast(error.localizedDescription)
                 return
@@ -167,9 +214,7 @@ extension SSHTerminalSession {
                 line: line,
                 column: column,
                 preferQuickLook: preferQuickLook,
-                onDirectoryOpenSFTPPane: { [weak self] in
-                    self?.onOpenSFTP?()
-                }
+                onDirectoryOpenSFTPPane: { [weak self] in self?.onOpenSFTP?() }
             )
             switch outcome {
             case .openedInEditor(let item):
@@ -185,16 +230,12 @@ extension SSHTerminalSession {
     }
 
     private func resolveOrCreateSFTPSession() -> SSHSFTPSession {
-        if let provided = sftpSessionProvider?() {
-            return provided
-        }
-        if let fallback = fallbackOwnedSFTPSession {
-            return fallback
-        }
+        if let provided = sftpSessionProvider?() { return provided }
+        if let fallback = fallbackOwnedSFTPSession { return fallback }
         let created = SSHSFTPSession(
             server: server,
             isDemo: isDemo,
-            connectionService: connectionDriver.service,
+            connectionService: connectionService,
             jumpHost: storedJumpHost,
             useSavedCredentials: useSavedCredentialsProvider
         )
@@ -245,7 +286,7 @@ extension SSHTerminalSession {
 
     func startEphemeralLocalhostForwardAndOpen(url: URL, remotePort: Int) {
         showStatusToast("正在建立本地端口转发 :\(remotePort)…")
-        let generation = connectionDriver.generation
+        let generation = coreGeneration
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -254,7 +295,7 @@ extension SSHTerminalSession {
                     throw SSHError.invalidConfiguration("此会话尚未接入端口转发服务。")
                 }
                 let boundLocalPort = try await forwarder(remotePort, url)
-                guard self.connectionDriver.generation == generation else { return }
+                guard self.coreGeneration == generation else { return }
 
                 let rewritten = Self.rewriteLocalhostURL(url, localPort: boundLocalPort)
                 let entry = EphemeralPortForward(
@@ -268,7 +309,7 @@ extension SSHTerminalSession {
                 self.terminal.browserOpener(rewritten)
                 self.showStatusToast("已转发 127.0.0.1:\(boundLocalPort) → 远端 :\(remotePort) 并打开浏览器")
             } catch {
-                guard self.connectionDriver.generation == generation else { return }
+                guard self.coreGeneration == generation else { return }
                 let cleaned = SSHOutputSanitizer.clean(error.localizedDescription)
                 self.showStatusToast("端口转发失败：\(cleaned)", durationMilliseconds: 3_600)
             }
@@ -286,6 +327,4 @@ extension SSHTerminalSession {
         components.port = localPort
         return components.url ?? original
     }
-
-
 }

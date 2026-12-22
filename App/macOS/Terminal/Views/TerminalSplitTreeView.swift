@@ -27,7 +27,7 @@ struct TerminalSplitTreeView: View {
         dragStartRatio = nil
         for pane in splitContainer.panes {
             pane.terminal.isInteractiveDividerResizing = false
-            pane.terminal.flushPendingWindowSizeIfNeeded()
+            pane.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
             pane.refreshDimensions()
         }
     }
@@ -39,7 +39,7 @@ struct TerminalSplitTreeView: View {
         }
         splitContainer.resetRatio(splitID: splitID)
         for pane in splitContainer.panes {
-            pane.terminal.flushPendingWindowSizeIfNeeded()
+            pane.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
             pane.refreshDimensions()
         }
     }
@@ -193,6 +193,15 @@ struct TerminalSplitTreeView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { splitContainer.focus(paneSession.id) }
             }
+
+            TerminalSessionStatusBanner(
+                session: paneSession,
+                isDark: isDark,
+                primaryText: primaryText,
+                secondary: secondary,
+                mint: mint,
+                lineSeparator: lineSeparator
+            )
 
             TerminalInlineActionPromptsSlot(
                 session: paneSession,

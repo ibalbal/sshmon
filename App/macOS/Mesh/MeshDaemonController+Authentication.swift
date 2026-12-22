@@ -187,6 +187,7 @@ extension MeshDaemonController {
     func logout() async {
         cancelTOTPChallenge()
         resetServerSyncState()
+        await onWillLogoutAccount?()
         if isDemo {
             status.loggedIn = false
             status.signalConnected = false

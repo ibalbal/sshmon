@@ -35,8 +35,11 @@ final class DiffReviewStore {
     var lastError: String?
     var statusNotice: String?
 
-    /// Delivers text into the active terminal; must return `true` only on confirmed delivery.
-    @ObservationIgnored var sendToTerminal: (@MainActor (String) async -> Bool)?
+    /// Captures the active terminal's `TerminalWriteTarget` so callers can bind a target synchronously
+    /// at click time before any async `Task` or focus change (`P2-0506-confirm-target`).
+    @ObservationIgnored var captureActiveWriteTarget: (@MainActor () -> TerminalWriteTarget?)?
+    /// Delivers text strictly to a previously captured `TerminalWriteTarget`.
+    @ObservationIgnored var sendToBoundTarget: (@MainActor (String, TerminalWriteTarget) async -> TerminalDeliveryResult)?
     @ObservationIgnored let authorName: String
     @ObservationIgnored private let diffLoader: DiffDocumentLoader
     @ObservationIgnored private let persistence: any DiffCommentPersisting
@@ -66,6 +69,10 @@ final class DiffReviewStore {
     }
 
     var pendingSendCount: Int { min(selectedOpenComments.count, Self.maxNotesPerSend) }
+
+    var hasTerminalDeliveryWiring: Bool {
+        captureActiveWriteTarget != nil && sendToBoundTarget != nil
+    }
 
     var isCleanTree: Bool { hasLoaded && document.isEmpty && lastError == nil }
 
@@ -306,12 +313,13 @@ final class DiffReviewStore {
     }
 
     /// Packs selected open comments via `DiffAgentNoteFormatter` (ANSI / bracketed-paste safe) and
-    /// injects them into the active terminal. Comments flip to `.sentToAgent` strictly on delivery.
+    /// injects them strictly into the caller-captured `boundTarget`. Comments flip to `.sentToAgent`
+    /// strictly on confirmed delivery.
     @discardableResult
-    func sendOpenNotesToAgent() async -> Bool {
+    func sendOpenNotesToAgent(boundTarget: TerminalWriteTarget) async -> Bool {
         guard !isSendingNotes else { return false }
-        guard let sendToTerminal else {
-            lastError = "没有可用的活动终端，无法发送批注。"
+        guard let sendToBoundTarget else {
+            lastError = "没有可投递的终端。"
             return false
         }
         let batch = Array(Self.sortedForAgent(selectedOpenComments).prefix(Self.maxNotesPerSend))
@@ -322,8 +330,17 @@ final class DiffReviewStore {
         isSendingNotes = true
         defer { isSendingNotes = false }
         lastError = nil
-        let delivered = await sendToTerminal(text)
-        guard delivered else {
+        let outcome = await sendToBoundTarget(text, boundTarget)
+        switch outcome {
+        case .written:
+            break
+        case .rejected(.bracketedPasteRequired):
+            lastError = "目标终端未开启括号粘贴模式，已阻止多行发送。"
+            return false
+        case .rejected(.wrongSession), .rejected(.staleGeneration), .rejected(.notAttached), .rejected(.closed):
+            lastError = "会话已变化，未执行。"
+            return false
+        default:
             lastError = "终端未就绪，批注保持「待发送」状态。"
             return false
         }

@@ -24,6 +24,7 @@ extension SSHShellView {
             primaryTarget: target,
             primaryDriver: prepared.driver,
             siblingTargets: prepared.siblingTargets,
+            skippedSiblings: prepared.skippedSiblings,
             requireBracketedForMultiline: requireBracketed
         )
     }
@@ -44,6 +45,7 @@ extension SSHShellView {
                 primaryTarget: target,
                 primaryDriver: prepared.driver,
                 siblingTargets: prepared.siblingTargets,
+                skippedSiblings: prepared.skippedSiblings,
                 requireBracketedForMultiline: requireBracketed
             )
             let result = await dispatched.primary.value
@@ -80,39 +82,54 @@ extension SSHShellView {
         return siblings
     }
 
-    private func captureBroadcastPasteTargets() -> [CapturedBroadcastPasteTarget] {
-        captureBroadcastSiblingShells().compactMap { sibling in
-            guard sibling.acceptsShellInput,
-                  let siblingDriver = sibling.driver,
-                  let siblingTarget = siblingDriver.writeTarget else {
-                return nil
+    private func captureBroadcastPasteParticipants() -> (
+        deliverable: [CapturedBroadcastPasteTarget],
+        skipped: [SSHShellView]
+    ) {
+        var deliverable: [CapturedBroadcastPasteTarget] = []
+        var skipped: [SSHShellView] = []
+        for sibling in captureBroadcastSiblingShells() {
+            if sibling.acceptsShellInput,
+               let siblingDriver = sibling.driver,
+               let siblingTarget = siblingDriver.writeTarget {
+                deliverable.append(CapturedBroadcastPasteTarget(
+                    shell: sibling,
+                    driver: siblingDriver,
+                    target: siblingTarget
+                ))
+            } else {
+                skipped.append(sibling)
             }
-            return CapturedBroadcastPasteTarget(
-                shell: sibling,
-                driver: siblingDriver,
-                target: siblingTarget
-            )
         }
+        return (deliverable, skipped)
     }
 
-    private func resolveConfirmedBroadcastPasteTargets(
+    private func resolveConfirmedBroadcastPasteParticipants(
         _ boundTargets: [TerminalWriteTarget]
-    ) -> [CapturedBroadcastPasteTarget] {
-        guard !boundTargets.isEmpty else { return [] }
+    ) -> (
+        deliverable: [CapturedBroadcastPasteTarget],
+        skipped: [SSHShellView]
+    ) {
         let activeSiblings = captureBroadcastSiblingShells()
+        guard !activeSiblings.isEmpty else { return ([], []) }
         var bySessionID: [UUID: (shell: SSHShellView, driver: any MacTerminalSessionDriver)] = [:]
         for sibling in activeSiblings {
             guard let siblingDriver = sibling.driver else { continue }
             bySessionID[siblingDriver.id] = (sibling, siblingDriver)
         }
-        return boundTargets.compactMap { boundTarget in
-            guard let match = bySessionID[boundTarget.sessionID] else { return nil }
-            return CapturedBroadcastPasteTarget(
+        var deliverable: [CapturedBroadcastPasteTarget] = []
+        var matchedShellIDs: Set<ObjectIdentifier> = []
+        for boundTarget in boundTargets {
+            guard let match = bySessionID[boundTarget.sessionID] else { continue }
+            matchedShellIDs.insert(ObjectIdentifier(match.shell))
+            deliverable.append(CapturedBroadcastPasteTarget(
                 shell: match.shell,
                 driver: match.driver,
                 target: boundTarget
-            )
+            ))
         }
+        let skipped = activeSiblings.filter { !matchedShellIDs.contains(ObjectIdentifier($0)) }
+        return (deliverable, skipped)
     }
 
     private func preparePaste(
@@ -121,7 +138,8 @@ extension SSHShellView {
     ) -> (
         resolution: MacTerminalPasteResolution,
         driver: any MacTerminalSessionDriver,
-        siblingTargets: [CapturedBroadcastPasteTarget]
+        siblingTargets: [CapturedBroadcastPasteTarget],
+        skippedSiblings: [SSHShellView]
     )? {
         guard let driver else {
             reportPasteFailure(.rejected(.closed))
@@ -131,14 +149,17 @@ extension SSHShellView {
         let explicitTarget: TerminalWriteTarget?
         let confirmation: MacTerminalPasteConfirmation
         let siblingTargets: [CapturedBroadcastPasteTarget]
+        let skippedSiblings: [SSHShellView]
         switch mode {
         case .interactive:
             guard acceptsShellInput else {
                 reportPasteFailure(.rejected(.notWritable))
-                return (.rejected(.notWritable), driver, [])
+                return (.rejected(.notWritable), driver, [], [])
             }
             explicitTarget = nil
-            siblingTargets = captureBroadcastPasteTargets()
+            let participants = captureBroadcastPasteParticipants()
+            siblingTargets = participants.deliverable
+            skippedSiblings = participants.skipped
             confirmation = .interactive(
                 confirmMultiline: confirmMultilinePasteEnabled,
                 stage: multilinePasteRequested
@@ -146,14 +167,18 @@ extension SSHShellView {
         case .directBypass:
             guard acceptsShellInput else {
                 reportPasteFailure(.rejected(.notWritable))
-                return (.rejected(.notWritable), driver, [])
+                return (.rejected(.notWritable), driver, [], [])
             }
             explicitTarget = nil
-            siblingTargets = captureBroadcastPasteTargets()
+            let participants = captureBroadcastPasteParticipants()
+            siblingTargets = participants.deliverable
+            skippedSiblings = participants.skipped
             confirmation = .confirmed(requireBracketedForMultiline: false)
         case .confirmPending(let pending):
             explicitTarget = pending.target
-            siblingTargets = resolveConfirmedBroadcastPasteTargets(pending.broadcastTargets)
+            let participants = resolveConfirmedBroadcastPasteParticipants(pending.broadcastTargets)
+            siblingTargets = participants.deliverable
+            skippedSiblings = participants.skipped
             confirmation = .confirmed(requireBracketedForMultiline: false)
         }
 
@@ -177,7 +202,7 @@ extension SSHShellView {
         case .rejected, .ready:
             break
         }
-        return (resolution, driver, siblingTargets)
+        return (resolution, driver, siblingTargets, skippedSiblings)
     }
 
     private func dispatchPreparedPaste(
@@ -185,19 +210,28 @@ extension SSHShellView {
         primaryTarget: TerminalWriteTarget,
         primaryDriver: any MacTerminalSessionDriver,
         siblingTargets: [CapturedBroadcastPasteTarget],
+        skippedSiblings: [SSHShellView],
         requireBracketedForMultiline: Bool
     ) -> (primary: Task<TerminalDeliveryResult, Never>, siblings: [Task<TerminalDeliveryResult, Never>]) {
+        broadcastBarrierOwner?.broadcastPasteBarrier = nil
         let primaryTask = enqueueOrderedPaste(
             sanitized: sanitized,
             target: primaryTarget,
             requireBracketedForMultiline: requireBracketedForMultiline,
             on: primaryDriver,
-            focusOnSuccess: true
+            focusOnSuccess: true,
+            isBroadcastSibling: false
         )
         var siblingTasks: [Task<TerminalDeliveryResult, Never>] = []
         // If primary's bound target is already stale before dispatch (e.g. shell replaced while
         // confirmation modal was open), let primary reject honestly without broadcasting to siblings.
         if primaryDriver.writeTarget == primaryTarget {
+            for skipped in skippedSiblings {
+                let reason: TerminalDeliveryRejection = skipped.driver == nil
+                    ? .closed
+                    : (skipped.acceptsShellInput ? .notAttached : .notWritable)
+                skipped.recordUndeliveredBroadcastPaste(result: .rejected(reason))
+            }
             siblingTasks.reserveCapacity(siblingTargets.count)
             for sibling in siblingTargets {
                 let task = sibling.shell.enqueueOrderedPaste(
@@ -205,12 +239,25 @@ extension SSHShellView {
                     target: sibling.target,
                     requireBracketedForMultiline: requireBracketedForMultiline,
                     on: sibling.driver,
-                    focusOnSuccess: false
+                    focusOnSuccess: false,
+                    isBroadcastSibling: true
                 )
                 siblingTasks.append(task)
             }
         }
         return (primaryTask, siblingTasks)
+    }
+
+    func recordUndeliveredBroadcastPaste(result: TerminalDeliveryResult) {
+        broadcastBarrierOwner?.broadcastPasteBarrier = .awaitingCommandEnd
+        reportPasteFailure(result, customMessage: AppLanguageStore.shared.tr("广播未送达"))
+    }
+
+    func consumeBroadcastPasteBarrierIfActive(for input: TerminalInput) -> Bool {
+        guard let owner = broadcastBarrierOwner else { return false }
+        let outcome = TerminalBroadcastPasteBarrier.consume(owner.broadcastPasteBarrier, for: input)
+        owner.broadcastPasteBarrier = outcome.next
+        return outcome.blocked
     }
 
     @discardableResult
@@ -219,7 +266,8 @@ extension SSHShellView {
         target: TerminalWriteTarget,
         requireBracketedForMultiline: Bool,
         on targetDriver: any MacTerminalSessionDriver,
-        focusOnSuccess: Bool
+        focusOnSuccess: Bool,
+        isBroadcastSibling: Bool = false
     ) -> Task<TerminalDeliveryResult, Never> {
         let previous = pendingOrderedInputTail
         orderedInputTailToken &+= 1
@@ -230,7 +278,11 @@ extension SSHShellView {
             guard let self else { return .rejected(.closed) }
             guard let targetDriver, self.driver === targetDriver else {
                 let reason: TerminalDeliveryRejection = self.driver == nil ? .closed : .wrongSession
-                self.reportPasteFailure(.rejected(reason))
+                if isBroadcastSibling {
+                    self.recordUndeliveredBroadcastPaste(result: .rejected(reason))
+                } else {
+                    self.reportPasteFailure(.rejected(reason))
+                }
                 return .rejected(reason)
             }
             let result = await MacTerminalPastePipeline.execute(
@@ -239,7 +291,11 @@ extension SSHShellView {
                 requireBracketedForMultiline: requireBracketedForMultiline,
                 on: targetDriver
             )
-            self.completeInteractivePasteDelivery(result, focusOnSuccess: focusOnSuccess)
+            self.completeInteractivePasteDelivery(
+                result,
+                focusOnSuccess: focusOnSuccess,
+                isBroadcastSibling: isBroadcastSibling
+            )
             return result
         }
         pendingOrderedInputTail = Task { @MainActor in
@@ -254,15 +310,24 @@ extension SSHShellView {
         }
     }
 
-    private func completeInteractivePasteDelivery(_ result: TerminalDeliveryResult, focusOnSuccess: Bool) {
+    private func completeInteractivePasteDelivery(
+        _ result: TerminalDeliveryResult,
+        focusOnSuccess: Bool,
+        isBroadcastSibling: Bool
+    ) {
         switch result {
         case .written:
+            broadcastBarrierOwner?.broadcastPasteBarrier = nil
             recordInputActivity()
             if focusOnSuccess {
                 requestFocusWhenAttached()
             }
         case .rejected, .indeterminate:
-            reportPasteFailure(result)
+            if isBroadcastSibling {
+                recordUndeliveredBroadcastPaste(result: result)
+            } else {
+                reportPasteFailure(result)
+            }
         }
     }
 

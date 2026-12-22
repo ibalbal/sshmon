@@ -43,6 +43,7 @@ struct PendingAIOpsFixApproval: Identifiable, Equatable, Sendable {
     let canonicalPayload: String
     let createdAtUnixMs: Int64
     var signature: String?
+    var boundWriteTarget: TerminalWriteTarget? = nil
 }
 
 /// Injectable async transport adapter backing `OrchestrationWorkbenchStore`.
