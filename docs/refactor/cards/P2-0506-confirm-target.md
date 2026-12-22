@@ -27,3 +27,8 @@ Wave 1 六路里，有四路出现了同一类 P0：用户在确认框里点「�
   - 确认期间换了 shell → 返回 `.targetChanged`，旧进程和新进程都没有被终止；
   - 附着身份一致 → 正常结束；
   - 旁观者能取得 identity。
+
+## 追加（06C-B 复审 P1，2026-12-22）
+`TerminalSessionLifecycle.swift:179–186、244–253`：一个已登录的新建会话，如果首次附着之前连接就失败了（`access != nil && !attached`，而且还没有任何存档），用户明确选择「忘记」时会永久返回 `.removalFailed`。
+
+修法：「有没有可删的存档」以 Core 的存档绑定事实为准，也就是 authority 中这个 session 有没有已提交的槽位；不要用 `attached` 推断。没有已提交的存档时，「忘记」直接成功。补一个测试。
