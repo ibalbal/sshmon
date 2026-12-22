@@ -18,7 +18,7 @@ struct FleetSearchTabView: View {
         guard !trimmed.isEmpty else { return terminalStore.sessions }
         return terminalStore.sessions.filter {
             $0.title.lowercased().contains(trimmed)
-                || $0.dynamicTitle.lowercased().contains(trimmed)
+                || $0.state.title.lowercased().contains(trimmed)
                 || $0.subtitle.lowercased().contains(trimmed)
         }
     }

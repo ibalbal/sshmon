@@ -102,24 +102,11 @@ struct CockpitTerminalsView: View {
                         }
                     }
                 }
-                if let errorText = actions.errorMessage ?? recovery.lastErrorMessage, !errorText.isEmpty {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.circle")
-                                .foregroundStyle(MobilePalette.amber)
-                                .accessibilityHidden(true)
-                            Text(verbatim: errorText)
-                                .font(MobileType.footnote)
-                                .foregroundStyle(MobilePalette.text)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 4)
-                            if actions.errorMessage != nil {
-                                Button("关闭") { actions.errorMessage = nil }
-                                    .font(MobileType.captionStrong)
-                                    .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
-                            }
-                        }
-                    }
+                TerminalRecoveryFeedbackSection(
+                    actions: actions,
+                    recoveryErrorMessage: recovery.lastErrorMessage
+                ) {
+                    Task { await actions.retryPendingRemoval(using: terminalStore) }
                 }
                 if filter == .all, !orchestrationStore.dagRuns.isEmpty {
                     Section("跨机 DAG 编排 · \(orchestrationStore.dagRuns.count)") {
@@ -145,6 +132,7 @@ struct CockpitTerminalsView: View {
                             .terminalRecoveryActiveActions(
                                 entry: entry,
                                 coordinator: actions,
+                                recovery: terminalStore,
                                 onAttach: openEntry,
                                 onDetach: { sid in Task { _ = await terminalStore.detachSession(id: sid) } }
                             )
@@ -238,8 +226,8 @@ struct CockpitTerminalsView: View {
                 await model.refreshSnapshotsOnce()
             }
             .sensoryFeedback(.selection, trigger: filter)
-            .terminalLifecycleConfirmation(Bindable(actions).confirmationSpec) { action in
-                Task { await actions.execute(action, using: terminalStore) }
+            .terminalLifecycleConfirmation(Bindable(actions).pendingConfirmation) { action, pending in
+                Task { await actions.execute(action, pending: pending, using: terminalStore) }
             }
             .sheet(isPresented: $showingNewConnectionSheet, onDismiss: {
                 if pendingPresentAfterSheet {

@@ -89,10 +89,36 @@ struct MobileFullScreenTerminalView: View {
     @State private var showingNewConnectionSheet = false
     @State private var showingCompactSplitPopover = false
     @State private var responderCoordinator = TerminalFirstResponderCoordinator()
-    @State private var presentationState = TerminalWorkspacePresentationState()
-    @State private var confirmationSpec: TerminalLifecycleConfirmationSpec?
-    @State private var pendingConfirmationSessionID: UUID?
+    @State private var presentationState: TerminalWorkspacePresentationState
+    @State private var confirmationCoordinator: TerminalSessionConfirmationCoordinator
     var previewShowFontHUD: Bool = false
+
+    init(
+        previewShowFontHUD: Bool = false,
+        presentationState: TerminalWorkspacePresentationState = TerminalWorkspacePresentationState(),
+        confirmationCoordinator: TerminalSessionConfirmationCoordinator = TerminalSessionConfirmationCoordinator()
+    ) {
+        self.previewShowFontHUD = previewShowFontHUD
+        _presentationState = State(initialValue: presentationState)
+        _confirmationCoordinator = State(initialValue: confirmationCoordinator)
+    }
+
+    static func makeConfirmationModifier(
+        coordinator: TerminalSessionConfirmationCoordinator,
+        presentationState: TerminalWorkspacePresentationState,
+        terminalStore: TerminalStore
+    ) -> TerminalLifecycleConfirmationModifier<BoundTerminalLifecycleConfirmation> {
+        TerminalLifecycleConfirmationModifier(
+            item: Bindable(coordinator).pendingConfirmation
+        ) { action, bound in
+            coordinator.performConfirmation(
+                action,
+                bound: bound,
+                presentationState: presentationState,
+                onForget: { id, mode in await terminalStore.forgetSession(id: id, mode: mode) }
+            )
+        }
+    }
 
     private var activeSession: MobileTerminalSessionController? {
         terminalStore.activeSession
@@ -140,7 +166,14 @@ struct MobileFullScreenTerminalView: View {
                             target.title = newTitle
                         },
                         onNewSession: { showingNewConnectionSheet = true },
-                        onReconnectAsNewSession: { id in Task { _ = await terminalStore.reconnectAsNewSession(from: id) } },
+                        onReconnectAsNewSession: { id in
+                            Task {
+                                if case .failure(let error) = await terminalStore.reconnectAsNewSession(from: id) {
+                                    let msg = error.message.isEmpty ? "无法开启新会话，请检查网络连接。" : error.message
+                                    presentationState.showTransientFeedback(msg, for: id)
+                                }
+                            }
+                        },
                         onDetachSession: { id in Task { _ = await terminalStore.detachSession(id: id) } },
                         onRequestCloseSession: { id in requestClose(sessionID: id) },
                         onRequestForgetSession: { id in requestForget(sessionID: id) }
@@ -174,11 +207,11 @@ struct MobileFullScreenTerminalView: View {
                                     presentationState: presentationState,
                                     onFocusRequested: { responderCoordinator.activate(item) },
                                     onRequestDetach: { _ = await terminalStore.detachSession(id: item.id) },
-                                    onRequestForget: { terminating in
-                                        await terminalStore.forgetSession(id: item.id, terminating: terminating)
+                                    onRequestForget: { mode in
+                                        await terminalStore.forgetSession(id: item.id, mode: mode)
                                     },
                                     onRequestReconnectAsNew: {
-                                        _ = await terminalStore.reconnectAsNewSession(from: item.id)
+                                        await terminalStore.reconnectAsNewSession(from: item.id)
                                     }
                                 ) {
                                     MobileTerminalRepresentable(
@@ -211,6 +244,7 @@ struct MobileFullScreenTerminalView: View {
             terminalStore.setCompactWidth(horizontalSizeClass != .regular)
             responderCoordinator.store = terminalStore
             terminalStore.onRequestNewSessionSheet = { showingNewConnectionSheet = true }
+            terminalStore.onRequestCloseSession = { id in requestClose(sessionID: id) }
             terminalStore.onActiveSessionHandoff = { hadResponder, next in
                 responderCoordinator.handleHandoff(previousHadFirstResponder: hadResponder, nextSession: next)
             }
@@ -222,11 +256,16 @@ struct MobileFullScreenTerminalView: View {
         .onDisappear {
             responderCoordinator.cancel()
             terminalStore.onRequestNewSessionSheet = nil
+            terminalStore.onRequestCloseSession = nil
             terminalStore.onActiveSessionHandoff = nil
         }
-        .terminalLifecycleConfirmation($confirmationSpec) { action in
-            handleConfirmationAction(action)
-        }
+        .modifier(
+            Self.makeConfirmationModifier(
+                coordinator: confirmationCoordinator,
+                presentationState: presentationState,
+                terminalStore: terminalStore
+            )
+        )
         .sheet(isPresented: $showingNewConnectionSheet) {
             NewTerminalSessionSheet()
         }
@@ -351,44 +390,18 @@ struct MobileFullScreenTerminalView: View {
     private func requestClose(sessionID: UUID) {
         guard let session = terminalStore.session(for: sessionID) else { return }
         let presentation = TerminalSessionHeaderPresentation.make(from: session)
-        Task {
-            if let spec = await TerminalSessionLifecycleRouter.performClose(
-                for: session,
-                presentation: presentation,
-                presentationState: presentationState,
-                onDetach: { _ = await terminalStore.detachSession(id: sessionID) },
-                onForget: { terminating in await terminalStore.forgetSession(id: sessionID, terminating: terminating) }
-            ) {
-                pendingConfirmationSessionID = sessionID
-                confirmationSpec = spec
-            }
-        }
+        confirmationCoordinator.requestClose(
+            for: session,
+            presentation: presentation,
+            onDetach: { _ = await terminalStore.detachSession(id: sessionID) },
+            onForget: { mode in await terminalStore.forgetSession(id: sessionID, mode: mode) }
+        )
     }
 
     private func requestForget(sessionID: UUID) {
         guard let session = terminalStore.session(for: sessionID) else { return }
         let presentation = TerminalSessionHeaderPresentation.make(from: session)
-        pendingConfirmationSessionID = sessionID
-        confirmationSpec = TerminalSessionLifecycleRouter.forgetConfirmationSpec(for: session, presentation: presentation)
-    }
-
-    private func handleConfirmationAction(_ action: TerminalLifecycleConfirmationSpec.ActionKind) {
-        guard let sid = pendingConfirmationSessionID else { return }
-        pendingConfirmationSessionID = nil
-        switch action {
-        case .confirmCloseAndTerminate, .forgetAndTerminate:
-            Task {
-                let outcome = await terminalStore.forgetSession(id: sid, terminating: true)
-                presentationState.recordCloseFeedback(outcome, for: sid)
-            }
-        case .forgetHistoryOnly, .forgetEndedHistory:
-            Task {
-                let outcome = await terminalStore.forgetSession(id: sid, terminating: false)
-                presentationState.recordCloseFeedback(outcome, for: sid)
-            }
-        case .confirmTerminateRemote, .confirmRevokeShare, .cancel:
-            break
-        }
+        confirmationCoordinator.requestForget(for: session, presentation: presentation)
     }
 
     private func sessionPageIndicators(activeID: UUID) -> some View {

@@ -343,6 +343,10 @@ struct TerminalTopStrip<Session: MobileTerminalSessionDriving>: View {
                     Button { activeSession.reconnectNow() } label: {
                         Label("立即重连", systemImage: "arrow.clockwise")
                     }
+                } else if !activeSession.state.isHistoryOnly, case .attached = activeSession.state.link {
+                    Button { activeSession.reconnectNow() } label: {
+                        Label("重新连接当前会话", systemImage: "arrow.clockwise")
+                    }
                 } else if activePresentation.primaryAction == .reconnectAsNew {
                     Button { onReconnectAsNewSession(activeSession.id) } label: {
                         Label("重新连接（新开会话）", systemImage: "arrow.clockwise")

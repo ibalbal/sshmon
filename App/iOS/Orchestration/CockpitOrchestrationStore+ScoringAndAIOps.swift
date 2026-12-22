@@ -149,13 +149,42 @@ public extension CockpitOrchestrationStore {
         )
     }
 
+    /// Exact node-endpoint predicate shared by session discovery and `signAndPasteAIOpsFix`:
+    /// matches `peerNodeID` strictly and excludes `.subnet` gateways and jump chains whose endpoint is another host.
+    internal static func sessionMatchesAIOpsNode(
+        _ session: any MobileTerminalSessionDriving,
+        nodeID rawNodeID: String
+    ) -> Bool {
+        let targetNodeID = rawNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targetNodeID.isEmpty else { return false }
+        return session.peerNodeID == targetNodeID
+            && session.target.peerService != .subnet
+            && session.target.jumpChain?.isEmpty != false
+    }
+
+    /// Resolves a connected, writable terminal session for an AIOps card strictly by exact `peerNodeID`.
+    /// Never matches by mutable tab title and excludes `.subnet` gateways / jump chains whose endpoint is another host.
+    internal static func matchingConnectedSession<S: MobileTerminalSessionDriving>(
+        forNodeID rawNodeID: String,
+        in sessions: [S]
+    ) -> S? {
+        sessions.first { sess in
+            sess.isConnectedAndControlConfirmed
+                && sess.writeTarget != nil
+                && !sess.isPTYInputLocked
+                && sessionMatchesAIOpsNode(sess, nodeID: rawNodeID)
+        }
+    }
+
     /// Requires explicit Ed25519 signature verification before pasting a suggested fix into a
     /// connected terminal via `TerminalSessionCore.deliver` (never sends Enter / zero silent execution).
+    /// Callers MUST pass the `writeTarget` captured when confirmation opened.
     @discardableResult
     internal func signAndPasteAIOpsFix(
         card: AIOpsDiagnosticCard,
         suggestion: AIOpsFixSuggestion,
         to session: (any MobileTerminalSessionDriving)?,
+        writeTarget: TerminalWriteTarget,
         authBundle: MobileAuthBundle?,
         deviceNodeID: String,
         privateKey: Curve25519.Signing.PrivateKey? = nil,
@@ -167,6 +196,11 @@ public extension CockpitOrchestrationStore {
         }
         guard let command = Self.sanitizeAIOpsFixCommand(suggestion.command) else {
             lastError = String(localized: "安全策略拒绝：建议命令包含多行换行或非法控制字符。")
+            return false
+        }
+
+        guard let session, Self.sessionMatchesAIOpsNode(session, nodeID: card.nodeId) else {
+            lastError = String(localized: "该节点没有已连接的终端")
             return false
         }
 
@@ -194,17 +228,28 @@ public extension CockpitOrchestrationStore {
             return false
         }
 
-        if session?.isPTYInputLocked == true {
+        if session.isPTYInputLocked {
             lastError = String(localized: "当前共享会话或旁观态已锁定终端输入，无法粘贴命令。")
             return false
         }
-        switch await MobileDiffTerminalBridge.deliverResult(command, to: session) {
+        let deliveryResult = await MobileDiffTerminalBridge.deliverResult(command, to: session, target: writeTarget)
+        switch deliveryResult {
         case .written(let bytes) where bytes > 0:
             lastError = ""
             showTransientFeedback(String(localized: "已签名并发送到终端通道（未自动回车，请核对后执行）。"))
             return true
         case .written:
             lastError = String(localized: "命令为空，未发送到终端。")
+            return false
+        case .rejected(.staleGeneration), .rejected(.wrongSession):
+            lastError = String(localized: "会话已变化，未执行")
+            return false
+        case .rejected(.notAttached):
+            if case .attached = session.state.link {
+                lastError = String(localized: "会话已变化，未执行")
+            } else {
+                lastError = String(localized: "该节点没有已连接的终端")
+            }
             return false
         case .rejected(.bracketedPasteRequired):
             lastError = String(localized: "目标终端未开启括号粘贴模式，已取消粘贴。")
@@ -216,7 +261,7 @@ public extension CockpitOrchestrationStore {
             lastError = String(localized: "终端输入缓冲已满，请稍后重试。")
             return false
         case .rejected:
-            lastError = String(localized: "未检测到可用的已连接终端，请先打开或重连目标节点终端。")
+            lastError = String(localized: "该节点没有已连接的终端")
             return false
         case .indeterminate(let error):
             lastError = String(localized: "发送结果未确认（\(error.localizedDescription)），请先检查终端状态。")

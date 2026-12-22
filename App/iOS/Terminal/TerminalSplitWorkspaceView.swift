@@ -119,47 +119,51 @@ struct TerminalSplitWorkspaceView: View {
                 broadcastSafetyBanner
             }
 
-            ZStack(alignment: .topLeading) {
-                if let companion = terminalStore.companionPane,
-                   let activeSession = terminalStore.activeSession,
-                   let compRect = resolved.companionRect {
-                    companionPaneView(companion: companion, session: activeSession)
-                        .frame(width: compRect.width, height: compRect.height).clipped()
-                        .offset(x: compRect.minX, y: compRect.minY)
-                    if let divRect = resolved.companionDividerRect {
-                        SplitDividerHandle(
-                            axis: .horizontal, currentRatio: terminalStore.companionFraction,
-                            availableSpan: resolved.companionAvailableSpan,
-                            onDragActiveChanged: { isDraggingDivider = $0 },
-                            onRatioChanged: { terminalStore.setCompanionFraction($0) },
-                            onDoubleTapReset: { terminalStore.resetCompanionFraction() }
-                        )
-                        .frame(width: divRect.width, height: divRect.height)
-                        .offset(x: divRect.minX, y: divRect.minY)
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topLeading) {
+                    ZStack(alignment: .topLeading) {
+                        if let companion = terminalStore.companionPane,
+                           let activeSession = terminalStore.activeSession,
+                           let compRect = resolved.companionRect {
+                            companionPaneView(companion: companion, session: activeSession)
+                                .frame(width: compRect.width, height: compRect.height).clipped()
+                                .offset(x: compRect.minX, y: compRect.minY)
+                            if let divRect = resolved.companionDividerRect {
+                                SplitDividerHandle(
+                                    axis: .horizontal, currentRatio: terminalStore.companionFraction,
+                                    availableSpan: resolved.companionAvailableSpan,
+                                    onDragActiveChanged: { isDraggingDivider = $0 },
+                                    onRatioChanged: { terminalStore.setCompanionFraction($0) },
+                                    onDoubleTapReset: { terminalStore.resetCompanionFraction() }
+                                )
+                                .frame(width: divRect.width, height: divRect.height)
+                                .offset(x: divRect.minX, y: divRect.minY)
+                            }
+                        }
+                        terminalTreeCanvas(layout: resolved)
+                            .frame(width: resolved.terminalAreaRect.width, height: resolved.terminalAreaRect.height, alignment: .topLeading)
+                            .offset(x: resolved.terminalAreaRect.minX, y: resolved.terminalAreaRect.minY)
                     }
                 }
-                terminalTreeCanvas(layout: resolved)
-                    .frame(width: resolved.terminalAreaRect.width, height: resolved.terminalAreaRect.height, alignment: .topLeading)
-                    .offset(x: resolved.terminalAreaRect.minX, y: resolved.terminalAreaRect.minY)
-            }
-            .overlay(alignment: .top) {
-                if isDraggingDivider, let focused = terminalStore.activeSession {
-                    Text(verbatim: "\(focused.currentCols) × \(focused.currentRows)")
-                        .font(MobileType.monoCaptionStrong)
-                        .monospacedDigit()
-                        .foregroundStyle(MobilePalette.text)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(MobilePalette.surface.opacity(0.95), in: Capsule())
-                        .overlay(Capsule().strokeBorder(MobilePalette.strongLine, lineWidth: 0.75))
-                        .padding(.top, 10)
-                        .allowsHitTesting(false)
+                .clipped()
+                .overlay(alignment: .top) {
+                    if isDraggingDivider, let focused = terminalStore.activeSession {
+                        Text(verbatim: "\(focused.currentCols) × \(focused.currentRows)")
+                            .font(MobileType.monoCaptionStrong)
+                            .monospacedDigit()
+                            .foregroundStyle(MobilePalette.text)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(MobilePalette.surface.opacity(0.95), in: Capsule())
+                            .overlay(Capsule().strokeBorder(MobilePalette.strongLine, lineWidth: 0.75))
+                            .padding(.top, 10)
+                            .allowsHitTesting(false)
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
-                terminalStore.updateWorkspaceViewport(size: newSize, isCompactWidth: false)
-            }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+                    terminalStore.updateWorkspaceViewport(size: newSize, isCompactWidth: false)
+                }
         }
     }
 
@@ -196,11 +200,11 @@ struct TerminalSplitWorkspaceView: View {
                             responderCoordinator.activate(session)
                         },
                         onRequestDetach: { _ = await terminalStore.detachSession(id: session.id) },
-                        onRequestForget: { terminating in
-                            await terminalStore.forgetSession(id: session.id, terminating: terminating)
+                        onRequestForget: { mode in
+                            await terminalStore.forgetSession(id: session.id, mode: mode)
                         },
                         onRequestReconnectAsNew: {
-                            _ = await terminalStore.reconnectAsNewSession(from: session.id)
+                            await terminalStore.reconnectAsNewSession(from: session.id)
                         }
                     ) {
                         MobileTerminalRepresentable(

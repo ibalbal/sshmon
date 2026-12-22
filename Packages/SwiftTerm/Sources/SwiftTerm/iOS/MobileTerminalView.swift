@@ -237,7 +237,14 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
             if isFirstResponder { reloadInputViews() }
         }
         let bgLinear = MetalColorSpace.linearColor(from: presentation.appearance.defaultBackground)
-        backgroundColor = UIColor(cgColor: TerminalMetalLayerSwapDriver.cgColor(from: bgLinear))
+        let bgCG = TerminalMetalLayerSwapDriver.cgColor(from: bgLinear)
+        backgroundColor = UIColor(cgColor: bgCG)
+        if let metalLayer = metalLayerSwapDriver.currentMetalLayer {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            metalLayer.backgroundColor = bgCG
+            CATransaction.commit()
+        }
         let accent = presentation.appearance.accentColor
         let handleColor = UIColor(red: CGFloat(accent.redUnit), green: CGFloat(accent.greenUnit), blue: CGFloat(accent.blueUnit), alpha: 1.0)
         startSelectionHandle.setHandleTint(handleColor)

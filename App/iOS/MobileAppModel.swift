@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import SSHMonPersistence
 import SSHMonShared
+import SwiftTerm
 import SwiftUI
 import UIKit
 
@@ -45,6 +46,10 @@ public final class MobileAppModel {
     }
 
     public let apiClient = MobileServerAPIClient()
+    /// Single app-owned render registry injected into every `MobileTerminalView` (P2-06C-D).
+    public let windowRenderRegistry = MobileTerminalWindowRenderRegistry()
+    public let terminalCheckpointStore: TerminalCheckpointStore
+    public let terminalLayoutStore: TerminalWorkspaceLayoutStore
     public let authStore: AuthStore
     public let fleetStore: FleetStore
     public let terminalStore: TerminalStore
@@ -64,13 +69,42 @@ public final class MobileAppModel {
         self.init(autoBootstrap: true, terminalAppearanceStore: TerminalAppearanceStore(defaults: .standard))
     }
 
-    public init(autoBootstrap: Bool = false, terminalAppearanceStore: TerminalAppearanceStore) {
-        let auth = AuthStore()
+    public init(
+        autoBootstrap: Bool = false,
+        terminalAppearanceStore: TerminalAppearanceStore,
+        terminalCheckpointStore: TerminalCheckpointStore = TerminalCheckpointStore(
+            directory: MobileTerminalTrustContext.defaultCheckpointDirectoryURL()
+        ),
+        terminalLayoutStore: TerminalWorkspaceLayoutStore = TerminalWorkspaceLayoutStore(),
+        authKeychainStore: MobileKeychainStore = .shared,
+        authBundleAccount: String = MobileKeychainStore.defaultAuthSessionAccount
+    ) {
+        let auth = AuthStore(keychainStore: authKeychainStore, authBundleAccount: authBundleAccount)
         let fleet = FleetStore()
-        let terminal = TerminalStore(appearanceStore: terminalAppearanceStore)
+        let renderRegistry = self.windowRenderRegistry
+        let terminal = TerminalStore(
+            appearanceStore: terminalAppearanceStore,
+            windowRenderProvider: renderRegistry,
+            checkpoints: terminalCheckpointStore,
+            layoutStore: terminalLayoutStore,
+            targetResolver: { [weak fleet, weak auth] serverID, peerNodeID in
+                guard let fleet, let auth else { return nil }
+                if let serverID, let resolved = fleet.resolveConnectionTarget(for: serverID, daemonStatus: auth.daemonStatus) {
+                    return resolved
+                }
+                if let peerNodeID, !peerNodeID.isEmpty {
+                    let hostID = DeterministicNodeUUID.uuid(forNodeID: peerNodeID)
+                    return fleet.resolveConnectionTarget(for: hostID, daemonStatus: auth.daemonStatus)
+                }
+                return nil
+            },
+            peerListProvider: { [weak auth] in auth?.remoteMeshPeers ?? [] }
+        )
         let alerts = AlertStore()
         let cockpit = CockpitInboxStore()
         let orchestration = CockpitOrchestrationStore()
+        self.terminalCheckpointStore = terminalCheckpointStore
+        self.terminalLayoutStore = terminalLayoutStore
         self.authStore = auth
         self.fleetStore = fleet
         self.terminalStore = terminal
@@ -156,9 +190,12 @@ public final class MobileAppModel {
 
         if authStore.authBundle != nil {
             do {
-                // Refresh/validate the persisted token BEFORE the first poll so launch never races
-                // an expired or not-yet-restored credential against the server.
+                // Refresh/validate the persisted token BEFORE activating terminal trust or polling so
+                // launch never grants checkpoint access to an unverified cached bundle (06C-B P0).
                 _ = try await authStore.restoreSessionOnLaunch()
+                await terminalStore.activateVerifiedAccount(
+                    authStore.makeTerminalTrustContext(store: terminalCheckpointStore)
+                )
                 await refreshSnapshotsOnce()
                 await refreshAlertsData()
                 await refreshCockpitInbox()
@@ -241,6 +278,9 @@ public final class MobileAppModel {
         }
         if fleetStore.isDemoMode { fleetStore.isDemoMode = false }
         cockpitStore.clearForLogout(); orchestrationStore.clearForLogout(); ecosystemStore.clearForLogout()
+        await terminalStore.activateVerifiedAccount(
+            authStore.makeTerminalTrustContext(store: terminalCheckpointStore)
+        )
         await refreshSnapshotsOnce()
         await refreshAlertsData()
         await prepareCockpitAfterLogin()

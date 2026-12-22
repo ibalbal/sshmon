@@ -124,8 +124,6 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
     @MainActor
     static func make<Session: MobileTerminalSessionDriving>(
         from session: Session,
-        closeFeedbackFallback: TerminalForgetOutcome? = nil,
-        dismissedCloseNotice: Bool = false,
         dismissedInputDeniedNotice: Bool = false
     ) -> TerminalSessionHeaderPresentation {
         let state = session.state
@@ -191,12 +189,11 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
             state: state,
             isRequestingControl: session.isRequestingControl,
             isAwaitingDeferredAttach: session.isAwaitingDeferredAttach,
+            canReconnectAsNew: session.canReconnectAsNew,
             recentFeedbackEvents: session.recentFeedbackEvents
         )
         let notice = makeNotice(
             session: session,
-            closeFeedbackFallback: closeFeedbackFallback,
-            dismissedCloseNotice: dismissedCloseNotice,
             dismissedInputDeniedNotice: dismissedInputDeniedNotice
         )
 
@@ -220,6 +217,7 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
         state: TerminalSessionState,
         isRequestingControl: Bool,
         isAwaitingDeferredAttach: Bool,
+        canReconnectAsNew: Bool,
         recentFeedbackEvents: [TerminalSessionFeedbackEvent]
     ) -> (TerminalSessionStatusBadge?, TerminalSessionPrimaryAction?) {
         if state.isHistoryOnly {
@@ -227,7 +225,7 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
             return (
                 .init(label: label, symbol: "clock.arrow.circlepath",
                       showsProgress: false, isWarning: false, accessibilityText: label),
-                .reconnectAsNew
+                canReconnectAsNew ? .reconnectAsNew : nil
             )
         }
         if isAwaitingDeferredAttach {
@@ -273,7 +271,7 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
             } else {
                 "连接已断开（未确认退出）"
             }
-            let action: TerminalSessionPrimaryAction? = error?.code == .policyDenied ? nil : .reconnectAsNew
+            let action: TerminalSessionPrimaryAction? = (error?.code == .policyDenied || !canReconnectAsNew) ? nil : .reconnectAsNew
             return (.init(label: text, symbol: isConfirmedExit ? "checkmark.circle" : "wifi.slash",
                           showsProgress: false, isWarning: !isConfirmedExit, accessibilityText: text), action)
         case .attached:
@@ -354,8 +352,6 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
     @MainActor
     private static func makeNotice<Session: MobileTerminalSessionDriving>(
         session: Session,
-        closeFeedbackFallback: TerminalForgetOutcome?,
-        dismissedCloseNotice: Bool,
         dismissedInputDeniedNotice: Bool
     ) -> TerminalSessionNotice? {
         if let retry = session.pendingRemovalRetry {
@@ -368,23 +364,15 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
                          isWarning: true, usesNeedsYouAccent: false,
                          primaryActionTitle: "重试删除", dismissible: false)
         }
-        if !dismissedCloseNotice {
-            if let outcome = session.lastCloseOutcome {
-                switch outcome {
-                case .denied(let reason):
-                    return makeCloseDeniedNotice(reason: reason)
-                case .attachmentEndedWithoutConfirmedExit:
-                    return makeUnconfirmedExitNotice()
-                case .confirmedHostExit: break
-                }
-            } else if let fallback = closeFeedbackFallback {
-                switch fallback {
-                case .denied(let reason):
-                    return makeCloseDeniedNotice(reason: reason)
-                case .terminationUnconfirmed:
-                    return makeUnconfirmedExitNotice()
-                case .forgotten, .removalFailed: break
-                }
+        // Single owner (06C-C #2): close notices project strictly from Core's `lastCloseOutcome`.
+        if let outcome = session.lastCloseOutcome {
+            switch outcome {
+            case .denied(let reason):
+                return makeCloseDeniedNotice(reason: reason)
+            case .attachmentEndedWithoutConfirmedExit:
+                return makeUnconfirmedExitNotice()
+            case .confirmedHostExit, .targetChanged:
+                break
             }
         }
         if let err = session.lastReconnectFailure {

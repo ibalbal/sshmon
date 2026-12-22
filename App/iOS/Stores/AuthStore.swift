@@ -9,6 +9,10 @@ import UIKit
 public final class AuthStore {
     public private(set) var authBundle: MobileAuthBundle?
     public private(set) var daemonStatus: MeshDaemonStatus = MeshDaemonStatus()
+    /// True strictly after a live daemon verification (`restoreSessionOnLaunch`, `loginOrRegister`,
+    /// `refreshAccessToken`, or live `status()` confirming `running && loggedIn`).
+    /// Keychain-cached bundles loaded via `restoreCachedBundle()` MUST keep this `false` (06C-B P0).
+    public private(set) var isSessionLiveVerified: Bool = false
     public private(set) var isAuthenticating: Bool = false
     public var authErrorMessage: String = ""
     public var isTOTPChallengePresented: Bool = false
@@ -20,7 +24,40 @@ public final class AuthStore {
     public var nodeManagementFeedback: String = ""
     public var nodeManagementFeedbackIsError: Bool = false
 
-    public init() {}
+    public struct IsolatedAuthStore {
+        public let store: AuthStore
+        public let service: String
+        public let account: String
+
+        @MainActor
+        public func cleanup() {
+            store.keychainStore.delete(account: account)
+        }
+    }
+
+    @ObservationIgnored public let keychainStore: MobileKeychainStore
+    @ObservationIgnored public let authBundleAccount: String
+
+    public init(
+        keychainStore: MobileKeychainStore = .shared,
+        authBundleAccount: String = MobileKeychainStore.defaultAuthSessionAccount
+    ) {
+        self.keychainStore = keychainStore
+        self.authBundleAccount = authBundleAccount
+    }
+
+    /// Creates an isolated `AuthStore` backed by a dedicated Keychain `(service, account)` namespace
+    /// so tests and previews never overwrite or depend on the shared simulator/device login item.
+    public static func makeIsolated(
+        service: String = "com.airtty.ios.ephemeral.auth.\(UUID().uuidString)",
+        account: String = "mesh.auth.bundle.isolated.\(UUID().uuidString)",
+        backend: (any MobileKeychainBackend)? = nil
+    ) -> IsolatedAuthStore {
+        let keychain = MobileKeychainStore(service: service, backend: backend)
+        keychain.delete(account: account)
+        let store = AuthStore(keychainStore: keychain, authBundleAccount: account)
+        return IsolatedAuthStore(store: store, service: service, account: account)
+    }
 
     public var remoteMeshPeers: [MeshPeerRuntimeStatus] {
         let selfID = daemonStatus.selfNodeId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -49,7 +86,7 @@ public final class AuthStore {
     }
 
     #if DEBUG
-    public func configureForPreview(serverURL: String?, username: String = "y") {
+    public func configureForPreview(serverURL: String?, username: String = "y", liveVerified: Bool = false) {
         if let serverURL {
             authBundle = MobileAuthBundle(
                 serverUrl: serverURL,
@@ -58,22 +95,39 @@ public final class AuthStore {
                 expiresAt: Int64(Date().addingTimeInterval(3600).timeIntervalSince1970),
                 serverPublicKey: "",
                 user: MeshUserInfo(id: "u1", username: username, role: "admin", maxNodes: 20, relayKbpsCap: 4096),
-                status: MeshDaemonStatus(running: true, signalConnected: true, peers: [])
+                status: MeshDaemonStatus(
+                    running: true,
+                    loggedIn: liveVerified,
+                    serverUrl: serverURL,
+                    signalConnected: true,
+                    selfNodeId: liveVerified ? "ios-preview-self" : "",
+                    user: liveVerified ? MeshUserInfo(id: "u1", username: username, role: "admin", maxNodes: 20, relayKbpsCap: 4096) : nil,
+                    peers: []
+                )
             )
             daemonStatus = authBundle?.status ?? MeshDaemonStatus()
+            isSessionLiveVerified = liveVerified
         } else {
             authBundle = nil
             daemonStatus = MeshDaemonStatus()
+            isSessionLiveVerified = false
         }
     }
     #endif
 
     public func restoreCachedBundle() {
         guard authBundle == nil,
-              let data = MobileKeychainStore.shared.readAuthBundleData(),
-              let savedBundle = try? MeshJSON.makeDecoder().decode(MobileAuthBundle.self, from: data) else {
+              let data = keychainStore.readData(account: authBundleAccount) else {
             return
         }
+        let savedBundle: MobileAuthBundle
+        do {
+            savedBundle = try MeshJSON.makeDecoder().decode(MobileAuthBundle.self, from: data)
+        } catch {
+            NSLog("AirTTY cached auth bundle decode failed, code %ld", (error as NSError).code)
+            return
+        }
+        isSessionLiveVerified = false
         authBundle = savedBundle
         if let st = savedBundle.status {
             daemonStatus = st
@@ -81,9 +135,22 @@ public final class AuthStore {
         }
     }
 
+    public func makeTerminalTrustContext(store: TerminalCheckpointStore) -> MobileTerminalTrustContext? {
+        MobileTerminalTrustContext.make(
+            authBundle: authBundle,
+            daemonStatus: daemonStatus,
+            isLiveVerified: isSessionLiveVerified,
+            isAuthenticating: isAuthenticating,
+            store: store
+        )
+    }
+
     public func persistAuthBundle(_ bundle: MobileAuthBundle) {
-        if let encoded = try? MeshJSON.makeEncoder().encode(bundle) {
-            try? MobileKeychainStore.shared.saveAuthBundleData(encoded)
+        do {
+            let encoded = try MeshJSON.makeEncoder().encode(bundle)
+            try keychainStore.saveData(encoded, account: authBundleAccount)
+        } catch {
+            NSLog("AirTTY auth bundle persist failed, code %ld", (error as NSError).code)
         }
     }
 
@@ -116,6 +183,9 @@ public final class AuthStore {
     public func applyDaemonStatus(_ next: MeshDaemonStatus) {
         let cleaned = Self.sanitizeStatus(next)
         daemonStatus = cleaned
+        if !cleaned.running || !cleaned.loggedIn {
+            isSessionLiveVerified = false
+        }
         if var bundle = authBundle {
             bundle.status = cleaned
             authBundle = bundle
@@ -127,6 +197,7 @@ public final class AuthStore {
         guard let saved = authBundle else { return nil }
         let restored = try await MobileBridgeClient.shared.restoreSession(saved)
         updateBundle(restored)
+        isSessionLiveVerified = daemonStatus.running && daemonStatus.loggedIn
         return restored
     }
 
@@ -135,6 +206,7 @@ public final class AuthStore {
             return nil
         }
         updateBundle(refreshed)
+        isSessionLiveVerified = daemonStatus.running && daemonStatus.loggedIn
         return refreshed.accessToken
     }
 
@@ -186,6 +258,7 @@ public final class AuthStore {
             totpErrorMessage = ""
             authErrorMessage = ""
             updateBundle(bundle)
+            isSessionLiveVerified = daemonStatus.running && daemonStatus.loggedIn
             return bundle
         } catch MobileBridgeError.totpRequired where !isStepTwo && !isRegister {
             isTOTPChallengePresented = true
@@ -212,7 +285,8 @@ public final class AuthStore {
             )
         }
         _ = try? await MobileBridgeClient.shared.logout()
-        MobileKeychainStore.shared.clearAuthBundle()
+        keychainStore.delete(account: authBundleAccount)
+        isSessionLiveVerified = false
         authBundle = nil
         daemonStatus = MeshDaemonStatus()
         isTOTPChallengePresented = false
@@ -239,7 +313,11 @@ public final class AuthStore {
             do {
                 let status = try await MobileBridgeClient.shared.status()
                 guard !Task.isCancelled, authBundle?.user.id == account else { continue }
-                daemonStatus = Self.sanitizeStatus(status)
+                let cleaned = Self.sanitizeStatus(status)
+                daemonStatus = cleaned
+                if !cleaned.running || !cleaned.loggedIn {
+                    isSessionLiveVerified = false
+                }
             } catch {
                 guard !Task.isCancelled, authBundle?.user.id == account else { continue }
                 clearPeerRoutes()

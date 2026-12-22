@@ -141,6 +141,10 @@ protocol MobileTerminalSessionDriving: AnyObject, Identifiable where ID == UUID 
     /// Stable managed host PTY ID preserved across disconnect, reconnect, daemon restart, and end (`nil` for `.inProcess`).
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.hostedPTYSessionID` (direct projection, never derived from `state.link`).
     var ptySessionID: String? { get }
+    /// Whether this session supports creating a brand-new connection via explicit "重新连接".
+    /// `false` for offline managed-peer history views opened from an unreachable peer (06C-C #3).
+    /// - Unique implementer: `06C-B`. Core API: none (session capability metadata).
+    var canReconnectAsNew: Bool { get }
 
     // MARK: Core State & Lifecycle Projections (Zero Second State)
 
@@ -356,6 +360,9 @@ protocol MobileTerminalSessionDriving: AnyObject, Identifiable where ID == UUID 
     /// Dismisses the one-shot `state.shellReplacedNotice` banner.
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.clearShellReplacedNotice()`.
     func clearShellReplacedNotice()
+    /// Clears `lastCloseOutcome` after user acknowledgment (single owner in Core, 06C-C #2).
+    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.clearCloseOutcome()`.
+    func clearCloseOutcome()
     /// Clears `lastReconnectFailure` after user acknowledgment.
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.clearReconnectFailure()`.
     func clearReconnectFailure()
@@ -432,14 +439,18 @@ protocol MobileTerminalRecoveryControlling: AnyObject {
     /// - Unique implementer: `06C-D`. Core API: `TerminalCheckpointStore.all(for:)` + `TerminalSessionCore(restoring: read, restorationMode: .historyOnly)`.
     func openHistoryEntry(_ entry: MobileTerminalHistoryEntry, presentWorkspace: Bool) async -> UUID?
     /// Explicitly creates a brand-new `.new` session from a `.historyOnly` or `.ended` session without reusing old input or leases (§13.9.2).
+    /// Returns a structured error on refusal or failure so the UI presents feedback to the user (06C-C #3).
     /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore(opening: .new, ...)`.
-    func reconnectAsNewSession(from sessionID: UUID) async -> UUID?
+    func reconnectAsNewSession(from sessionID: UUID) async -> Result<UUID, AirTTYConnError>
+    /// Captures the live attachment identity of an open session when opening a destructive confirmation dialog (P2-0506-confirm-target).
+    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.currentAttachmentIdentity`.
+    func currentAttachmentIdentity(for sessionID: UUID) -> TerminalAttachmentIdentity?
     /// Detaches an open session, commits its final checkpoint, and removes the local tab while keeping the host process running.
     /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.detach()`.
     @discardableResult func detachSession(id: UUID) async -> Bool
-    /// Closes/forgets an open session via Core and removes the tab strictly when `.forgotten` is returned (§13.8.2, Ruling D).
+    /// Closes/forgets an open session via Core and removes the tab strictly when `.forgotten` is returned (§13.8.2, Ruling D, P2-0506-confirm-target).
     /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.forget(_:)`.
-    @discardableResult func forgetSession(id: UUID, terminating: Bool) async -> TerminalForgetOutcome
+    @discardableResult func forgetSession(id: UUID, mode: TerminalForgetMode) async -> TerminalForgetOutcome
     /// Deletes an unopened 「上次画面」 checkpoint via an unstarted `.historyOnly` Core (I-1 #4; zero Store bypass).
     /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore(restoring: read, restorationMode: .historyOnly)` + `TerminalSessionCore.forget(.historyOnly)`.
     @discardableResult func forgetUnopenedHistoryEntry(_ entry: MobileTerminalHistoryEntry) async -> TerminalForgetOutcome

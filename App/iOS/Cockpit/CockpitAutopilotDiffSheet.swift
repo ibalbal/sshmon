@@ -44,6 +44,23 @@ enum MobileDiffTerminalBridge {
         return false
     }
 
+    static func agentDeliveryResult(
+        for result: TerminalDeliveryResult,
+        currentLink: TerminalSessionState.Link
+    ) -> MobileDiffReviewStore.AgentDeliveryResult {
+        switch result {
+        case .written(let bytes) where bytes > 0:
+            return .written
+        case .rejected(.staleGeneration), .rejected(.wrongSession):
+            return .targetChanged
+        case .rejected(.notAttached):
+            if case .attached = currentLink { return .targetChanged }
+            return .failed
+        case .written, .rejected, .indeterminate:
+            return .failed
+        }
+    }
+
     static func matches(_ summary: CockpitAutopilotSummary, sessionID: UUID, ptySessionID: String?) -> Bool {
         guard let sid = summary.sessionID, !sid.isEmpty else { return false }
         if sid.caseInsensitiveCompare(sessionID.uuidString) == .orderedSame { return true }
@@ -88,7 +105,11 @@ struct CockpitAutopilotDiffSheet: View {
             VStack(spacing: 0) {
                 overview
                 if let reviewStore {
-                    MobileDiffReviewView(store: reviewStore, showsSendButton: boundSession?.isPTYInputLocked == false)
+                    MobileDiffReviewView(
+                        store: reviewStore,
+                        showsSendButton: boundSession?.isPTYInputLocked == false,
+                        onSendOpenNotes: { sendOpenNotesLockedToBoundSession() }
+                    )
                 } else {
                     redactedFallback
                 }
@@ -189,6 +210,21 @@ struct CockpitAutopilotDiffSheet: View {
         }
     }
 
+    private func sendOpenNotesLockedToBoundSession() {
+        guard let reviewStore else { return }
+        // Capture bound session and writeTarget synchronously on tap before launching Task (06C-C #1).
+        guard let session = boundSession, !session.isPTYInputLocked, let capturedTarget = session.writeTarget else {
+            reviewStore.recordDeliveryOutcome(.noTerminal)
+            return
+        }
+        Task {
+            await reviewStore.sendOpenNotesToAgent { text in
+                let result = await MobileDiffTerminalBridge.deliverResult(text, to: session, target: capturedTarget)
+                return MobileDiffTerminalBridge.agentDeliveryResult(for: result, currentLink: session.state.link)
+            }
+        }
+    }
+
     private func prepareStore() async {
         let isDemo = model.fleetStore.isDemoMode
         guard let patch = MobileDiffTerminalBridge.patch(for: summary, isDemoMode: isDemo) else {
@@ -200,13 +236,7 @@ struct CockpitAutopilotDiffSheet: View {
             workspaceID: workspaceID,
             backend: isDemo ? .memory : .defaultJSONFile(workspaceID: workspaceID)
         )
-        store.deliverToAgent = { [weak model] text in
-            guard let model, let sid = summary.sessionID, !sid.isEmpty else { return false }
-            let session = model.terminalStore.sessions.first {
-                $0.id.uuidString == sid || ($0.ptySessionID.map { !$0.isEmpty && $0 == sid } ?? false)
-            }
-            return await MobileDiffTerminalBridge.deliver(text, to: session)
-        }
+        store.deliverToAgent = nil
         await store.load(patch: patch)
         reviewStore = store
         await store.loadPersistedComments()

@@ -79,12 +79,11 @@ struct MobileTerminalWorkspaceView: View {
                                 }
                             }
                         }
-                        if let errorText = actions.errorMessage ?? recovery.lastErrorMessage, !errorText.isEmpty {
-                            Section {
-                                Text(verbatim: errorText)
-                                    .font(MobileType.footnote)
-                                    .foregroundStyle(MobilePalette.amber)
-                            }
+                        TerminalRecoveryFeedbackSection(
+                            actions: actions,
+                            recoveryErrorMessage: recovery.lastErrorMessage
+                        ) {
+                            Task { await actions.retryPendingRemoval(using: terminalStore) }
                         }
                         if !recovery.activeEntries.isEmpty {
                             Section("正在进行") {
@@ -110,6 +109,7 @@ struct MobileTerminalWorkspaceView: View {
                                         .terminalRecoveryActiveActions(
                                             entry: entry,
                                             coordinator: actions,
+                                            recovery: terminalStore,
                                             onAttach: openEntry,
                                             onDetach: { sid in Task { _ = await terminalStore.detachSession(id: sid) } }
                                         )
@@ -176,8 +176,8 @@ struct MobileTerminalWorkspaceView: View {
             }
             .task { await terminalStore.refreshRecoveryEntries() }
             .refreshable { await terminalStore.refreshRecoveryEntries() }
-            .terminalLifecycleConfirmation(Bindable(actions).confirmationSpec) { action in
-                Task { await actions.execute(action, using: terminalStore) }
+            .terminalLifecycleConfirmation(Bindable(actions).pendingConfirmation) { action, pending in
+                Task { await actions.execute(action, pending: pending, using: terminalStore) }
             }
             .sheet(isPresented: $showingNewConnectionSheet, onDismiss: {
                 if pendingPresentAfterSheet {

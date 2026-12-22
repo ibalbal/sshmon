@@ -59,7 +59,7 @@ public final class LiveMobileTerminalPlatformAdapter: MobileTerminalPlatformAdap
     }
 
     public func isLowPowerModeEnabled() -> Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
-    public func isAppActive() -> Bool { UIApplication.shared.applicationState == .active }
+    public func isAppActive() -> Bool { UIApplication.shared.applicationState != .background }
 
     public func scheduleMainOneShot(
         after delay: Duration,
@@ -229,17 +229,20 @@ public struct MobileTerminalTrustContext: Sendable {
     }
 
     /// Derives checkpoint trust strictly fail-closed from the App's single verified login state:
-    /// requires not authenticating/switching accounts, a non-nil `authBundle` with non-empty access token,
-    /// a live `daemonStatus` with `running == true && loggedIn == true` (never falling back to cached
-    /// `authBundle.status` or disk `identity.json`), matching canonical `(serverOrigin, userID)` between
-    /// `authBundle` and `daemonStatus`, and a verified non-empty `daemonStatus.selfNodeId`.
+    /// requires `isLiveVerified == true` (rejecting Keychain-cached bundles loaded before live daemon
+    /// verification), not authenticating/switching accounts, a non-nil `authBundle` with non-empty
+    /// access token, a live `daemonStatus` with `running == true && loggedIn == true` (never falling
+    /// back to cached `authBundle.status` or disk `identity.json`), matching canonical `(serverOrigin, userID)`
+    /// between `authBundle` and `daemonStatus`, and a verified non-empty `daemonStatus.selfNodeId`.
     public static func make(
         authBundle: MobileAuthBundle?,
         daemonStatus: MeshDaemonStatus?,
+        isLiveVerified: Bool,
         isAuthenticating: Bool = false,
         store: TerminalCheckpointStore
     ) -> MobileTerminalTrustContext? {
-        guard !isAuthenticating,
+        guard isLiveVerified,
+              !isAuthenticating,
               let authBundle,
               let daemonStatus,
               daemonStatus.running,

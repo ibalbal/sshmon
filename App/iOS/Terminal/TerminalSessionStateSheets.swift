@@ -4,6 +4,7 @@ import SwiftUI
 // MARK: - History Read-Only Bottom Action Bar (§13.9.2)
 
 struct TerminalHistoryReadOnlyBar: View {
+    let canReconnectAsNew: Bool
     let onToggleSearch: () -> Void
     let onCopySelection: () -> Void
     let onReconnectAsNew: () -> Void
@@ -13,7 +14,9 @@ struct TerminalHistoryReadOnlyBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("只读历史画面 · 支持滚动、搜索与复制；重新连接将开启新会话")
+            Text(canReconnectAsNew
+                 ? "只读历史画面 · 支持滚动、搜索与复制；重新连接将开启新会话"
+                 : "只读历史画面 · 节点当前离线，支持滚动、搜索与复制")
                 .font(MobileType.caption)
                 .foregroundStyle(MobilePalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -22,7 +25,7 @@ struct TerminalHistoryReadOnlyBar: View {
                 VStack(alignment: .leading, spacing: 8) {
                     searchButton(fullWidth: true)
                     copySelectionButton(fullWidth: true)
-                    reconnectButton(fullWidth: true)
+                    if canReconnectAsNew { reconnectButton(fullWidth: true) }
                 }
             } else if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 8) {
@@ -30,7 +33,7 @@ struct TerminalHistoryReadOnlyBar: View {
                         searchButton(fullWidth: true)
                         copySelectionButton(fullWidth: true)
                     }
-                    reconnectButton(fullWidth: true)
+                    if canReconnectAsNew { reconnectButton(fullWidth: true) }
                 }
             } else {
                 ViewThatFits(in: .horizontal) {
@@ -38,14 +41,16 @@ struct TerminalHistoryReadOnlyBar: View {
                         searchButton(fullWidth: false).fixedSize(horizontal: true, vertical: false)
                         copySelectionButton(fullWidth: false).fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: 4)
-                        reconnectButton(fullWidth: false).fixedSize(horizontal: true, vertical: false)
+                        if canReconnectAsNew {
+                            reconnectButton(fullWidth: false).fixedSize(horizontal: true, vertical: false)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 8) {
                             searchButton(fullWidth: true)
                             copySelectionButton(fullWidth: true)
                         }
-                        reconnectButton(fullWidth: true)
+                        if canReconnectAsNew { reconnectButton(fullWidth: true) }
                     }
                 }
             }
@@ -251,5 +256,82 @@ struct TerminalRestoreGapDetailSheet: View {
         }
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
+    }
+}
+
+struct TerminalLocalhostPortBanner: View {
+    let port: Int
+    let onPreview: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "globe")
+                .font(MobileType.footnoteStrong)
+                .foregroundStyle(MobilePalette.accentText)
+                .accessibilityHidden(true)
+            Text("检测到本地服务 :\(port)")
+                .font(MobileType.captionStrong)
+                .monospacedDigit()
+                .foregroundStyle(MobilePalette.text)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button(action: onPreview) {
+                Text("转发预览")
+                    .font(MobileType.captionStrong)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: MobileMetrics.minTapSize)
+                    .background(MobilePalette.ctaFill, in: Capsule())
+                    .foregroundStyle(MobilePalette.ctaForeground)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableButtonStyle())
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(MobileType.captionStrong)
+                    .foregroundStyle(MobilePalette.muted)
+                    .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭端口转发提示")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .background(MobilePalette.surface)
+        .overlay(alignment: .bottom) { Rectangle().fill(MobilePalette.line).frame(height: 0.5) }
+    }
+}
+
+struct TerminalFontSizeHUD: View {
+    let effectiveFontSize: CGFloat
+    let temporaryFontSizeOffset: CGFloat
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Text(verbatim: "\(Self.formattedFontSize(effectiveFontSize)) pt")
+                .font(MobileType.tileMetric)
+                .monospacedDigit()
+                .foregroundStyle(MobilePalette.text)
+            if abs(temporaryFontSizeOffset) >= 0.25 {
+                let sign = temporaryFontSizeOffset > 0 ? "+" : "-"
+                Text(verbatim: "临时缩放 \(sign)\(Self.formattedFontSize(abs(temporaryFontSizeOffset))) pt")
+                    .font(MobileType.captionStrong)
+                    .monospacedDigit()
+                    .foregroundStyle(MobilePalette.secondary)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(MobilePalette.surface.opacity(0.94), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(MobilePalette.strongLine, lineWidth: 0.75))
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func formattedFontSize(_ size: CGFloat) -> String {
+        let rounded = (size * 2).rounded() / 2
+        if abs(rounded.rounded() - rounded) < 0.05 { return String(Int(rounded.rounded())) }
+        return String(format: "%.1f", rounded)
     }
 }

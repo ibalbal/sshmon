@@ -101,11 +101,7 @@ public extension MobileAppModel {
             }
         }
         await MobileLifecycleCoordinator.shared.endAndClearLiveActivitiesForLogout()
-        do {
-            try PersistentPTYSessionStore.shared.clearAll()
-        } catch {
-            fleetStore.setPollError(error.localizedDescription)
-        }
+        await terminalStore.revokeAllSessionsForLogout(deleteCheckpoints: true)
         MobileSnippetSyncService.shared.clearForLogout()
         cockpitStore.clearForLogout()
         orchestrationStore.clearForLogout()
@@ -338,9 +334,8 @@ public extension MobileAppModel {
             let parsed = Self.extractSafeDeepLinkSegment(from: url, maxBytes: 128)
             guard parsed.valid else { return false }
             selectedTab = .terminal
-            if let wsID = parsed.segment,
-               let persisted = PersistentPTYSessionStore.shared.activeRecords().first(where: { $0.workspaceID == wsID }) {
-                _ = reattachPersistedPTYSession(persisted)
+            if let wsID = parsed.segment {
+                openTerminalFromIdentifier(sessionID: wsID, nodeID: nil)
             }
             return true
         case "node":
@@ -386,9 +381,40 @@ public extension MobileAppModel {
                 isPresentingTerminal = true
                 return
             }
-            if let persisted = PersistentPTYSessionStore.shared.activeRecords().first(where: {
-                $0.sessionID.uuidString.caseInsensitiveCompare(sid) == .orderedSame || $0.ptySessionID == sid
-            }), reattachPersistedPTYSession(persisted) {
+            let snapshot = terminalStore.recoverySnapshot
+            if let activeEntry = snapshot.activeEntries.first(where: {
+                $0.openSessionID?.uuidString.caseInsensitiveCompare(sid) == .orderedSame
+                    || $0.checkpointSessionID?.uuidString.caseInsensitiveCompare(sid) == .orderedSame
+                    || $0.ptySessionID == sid
+                    || $0.id == sid
+            }) {
+                let action = TerminalRecoveryGrouping.openAction(for: activeEntry, in: snapshot)
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    switch action {
+                    case .attachActive(let entry):
+                        if await self.terminalStore.attachActiveEntry(entry, presentWorkspace: true) != nil {
+                            self.isPresentingTerminal = true
+                        }
+                    case .openHistory(let history):
+                        if await self.terminalStore.openHistoryEntry(history, presentWorkspace: true) != nil {
+                            self.isPresentingTerminal = true
+                        }
+                    case .none:
+                        break
+                    }
+                }
+                return
+            }
+            if let historyEntry = snapshot.historyEntries.first(where: {
+                $0.id.uuidString.caseInsensitiveCompare(sid) == .orderedSame || $0.ptySessionID == sid
+            }) {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if await self.terminalStore.openHistoryEntry(historyEntry, presentWorkspace: true) != nil {
+                        self.isPresentingTerminal = true
+                    }
+                }
                 return
             }
         }
@@ -401,22 +427,6 @@ public extension MobileAppModel {
         } else {
             selectedTab = .terminal
         }
-    }
-
-    @discardableResult
-    func reattachPersistedPTYSession(
-        _ record: PersistentPTYSessionRecord,
-        presentImmediately: Bool = true
-    ) -> Bool {
-        let targetHostID: UUID? = record.hostID ?? record.nodeID.map(DeterministicNodeUUID.uuid(forNodeID:))
-        let resolved = targetHostID.flatMap { resolveConnectionTarget(for: $0) }
-        let opened = terminalStore.reattachPersistedPTY(
-            record,
-            resolvedTarget: resolved,
-            presentImmediately: presentImmediately
-        )
-        if opened { updateFleetVisibility() }
-        return opened
     }
 
     private func uploadLiveActivityPushTokenIfLoggedIn(activityID: String, tokenHex: String) async -> Bool {

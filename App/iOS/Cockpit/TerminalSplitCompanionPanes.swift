@@ -93,12 +93,29 @@ struct TerminalSplitDiffCompanionPane<Session: MobileTerminalSessionDriving>: Vi
             AgentQuotaPill(snapshot: matchingSummary?.quota)
             if let reviewStore, reviewStore.workspaceID == bindingIdentity.workspaceID {
                 Button {
+                    // Capture `writeTarget` synchronously at tap time before any async hop (06C-C #1, P2-0506-confirm-target).
+                    guard !session.isPTYInputLocked, let capturedTarget = session.writeTarget else {
+                        reviewStore.recordDeliveryOutcome(.noTerminal)
+                        sendErrorHaptic += 1
+                        return
+                    }
+                    let targetSession = session
                     Task {
-                        await reviewStore.sendOpenNotesToAgent()
-                        if case .sent = reviewStore.lastDeliveryOutcome {
-                            sendSuccessHaptic += 1
-                        } else if case .failed = reviewStore.lastDeliveryOutcome {
-                            sendErrorHaptic += 1
+                        await reviewStore.sendOpenNotesToAgent { text in
+                            let result = await MobileDiffTerminalBridge.deliverResult(
+                                text,
+                                to: targetSession,
+                                target: capturedTarget
+                            )
+                            return MobileDiffTerminalBridge.agentDeliveryResult(
+                                for: result,
+                                currentLink: targetSession.state.link
+                            )
+                        }
+                        switch reviewStore.lastDeliveryOutcome {
+                        case .sent: sendSuccessHaptic += 1
+                        case .failed, .noTerminal, .targetChanged: sendErrorHaptic += 1
+                        case .idle, .noOpenNotes: break
                         }
                     }
                 } label: {
@@ -178,21 +195,8 @@ struct TerminalSplitDiffCompanionPane<Session: MobileTerminalSessionDriving>: Vi
             }
             return
         }
-        // Strictly target-locked Core delivery (P2-00 §13.6.2, preserving B1 f4a0c00 real-result semantics).
-        store.deliverToAgent = { [weak session] text in
-            guard let session,
-                  !text.isEmpty,
-                  !session.isPTYInputLocked,
-                  let target = session.writeTarget else {
-                return false
-            }
-            let result = await session.deliver(
-                .paste(text, requireBracketedForMultiline: true),
-                to: target
-            )
-            if case .written = result { return true }
-            return false
-        }
+        // Delivery uses synchronously captured `session.writeTarget` on tap; never read target lazily inside an async closure.
+        store.deliverToAgent = nil
         reviewStore = store
     }
 }

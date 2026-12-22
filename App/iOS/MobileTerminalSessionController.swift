@@ -28,6 +28,7 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
     @ObservationIgnored public let credentialSource: (any AirTTYCredentialSource)?
     public let hosting: TerminalHosting
     public let checkpointPolicy: TerminalCheckpointContext.Policy?
+    public let canReconnectAsNew: Bool
 
     @ObservationIgnored public weak var workspaceDelegate: (any MobileTerminalSessionWorkspaceDelegate)?
 
@@ -42,6 +43,7 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
     public var recentFeedbackEvents: [TerminalSessionFeedbackEvent] { core.recentFeedbackEvents }
     public var feedbackSequence: UInt64 { core.feedbackSequence }
     public var writeTarget: TerminalWriteTarget? { core.writeTarget }
+    public var currentAttachmentIdentity: TerminalAttachmentIdentity? { core.currentAttachmentIdentity }
 
     // MARK: - Single-Owner Platform Shell State
 
@@ -114,6 +116,7 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
     @ObservationIgnored let requestSource: AirTTYPromptPresenter.Source
     @ObservationIgnored var nextPresentationEventID: UInt64 = 0
     @ObservationIgnored var sessionObserverTask: Task<Void, Never>?
+    @ObservationIgnored var lifecycleObserverTasks: [Task<Void, Never>] = []
     @ObservationIgnored var pendingConfigTask: Task<Void, Never>?
     @ObservationIgnored var pendingDeliveryTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var pendingClipboardCopy: PendingClipboardCopy?
@@ -145,6 +148,7 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
         restoring read: AirTTYCheckpointRead? = nil,
         restorationMode: TerminalRestorationMode = .automatic,
         opening intent: AirTTYTerminalOpenIntent = .new,
+        canReconnectAsNew: Bool = true,
         initialSize: TerminalSize = TerminalSize(cols: 80, rows: 24),
         platformAdapter: any MobileTerminalPlatformAdapting = LiveMobileTerminalPlatformAdapter()
     ) {
@@ -170,6 +174,7 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
         self.credentialSource = credentialSource
         self.hosting = resolvedHosting
         self.checkpointPolicy = validatedCheckpointing?.policy
+        self.canReconnectAsNew = canReconnectAsNew
         self.hostView = hostView
         self.appearanceStore = appearanceStore
         self.connectionEvents = connectionEvents
@@ -217,6 +222,7 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
         self.syncPresentationAndEngineConfiguration(emitHUDIfFontChanged: false)
         self.observeAppearanceStore()
         self.observeCoreState()
+        self.observeAppLifecycleAndPowerState()
     }
 
     /// Production convenience initializer constructing the single `AirTTYTerminalAttachment`
@@ -238,6 +244,7 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
         restoring read: AirTTYCheckpointRead? = nil,
         restorationMode: TerminalRestorationMode = .automatic,
         opening intent: AirTTYTerminalOpenIntent = .new,
+        canReconnectAsNew: Bool = true,
         initialSize: TerminalSize = TerminalSize(cols: 80, rows: 24),
         platformAdapter: any MobileTerminalPlatformAdapting = LiveMobileTerminalPlatformAdapter()
     ) {
@@ -257,15 +264,34 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
             hostView: hostView, appearanceStore: appearanceStore, checkpoints: checkpoints,
             checkpointing: checkpointing, hostingResolver: MobileHostingResolver(target: target),
             restoring: read, restorationMode: restorationMode, opening: intent,
+            canReconnectAsNew: canReconnectAsNew,
             initialSize: clampedSize, platformAdapter: platformAdapter
         )
     }
 
     deinit {
         sessionObserverTask?.cancel()
+        for task in lifecycleObserverTasks { task.cancel() }
         pendingConfigTask?.cancel()
         pendingClipboardCopy?.cancelTimer?()
         for task in pendingDeliveryTasks.values { task.cancel() }
+    }
+
+    private func observeAppLifecycleAndPowerState() {
+        let names: [Notification.Name] = [
+            UIApplication.didBecomeActiveNotification,
+            UIApplication.willEnterForegroundNotification,
+            UIApplication.didEnterBackgroundNotification,
+            Notification.Name.NSProcessInfoPowerStateDidChange,
+        ]
+        lifecycleObserverTasks = names.map { name in
+            Task { @MainActor [weak self] in
+                for await _ in NotificationCenter.default.notifications(named: name) {
+                    guard let self, !Task.isCancelled else { return }
+                    self.syncPresentationAndEngineConfiguration(emitHUDIfFontChanged: false)
+                }
+            }
+        }
     }
 
     // MARK: - Lifecycle, Control, Checkpoint & Reconnect Actions
@@ -287,12 +313,14 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
         hostView.unbindRenderSource()
     }
 
-    public func close() async { await core.close() }
+    @discardableResult
+    public func close(expecting expected: TerminalAttachmentIdentity) async -> TerminalCloseOutcome {
+        await core.close(expecting: expected)
+    }
 
     @discardableResult
-    public func forget(terminating: Bool) async -> TerminalForgetOutcome {
-        let effectiveTerminating = pendingRemovalRetry == nil ? terminating : false
-        let outcome = await core.forget(terminating: effectiveTerminating)
+    public func forget(_ mode: TerminalForgetMode) async -> TerminalForgetOutcome {
+        let outcome = await core.forget(mode)
         switch outcome {
         case .forgotten:
             pendingRemovalRetry = nil
@@ -303,7 +331,7 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
             hostView.unbindRenderSource()
         case .removalFailed(let hostExitConfirmed):
             pendingRemovalRetry = MobileTerminalRemovalRetryState(hostExitConfirmed: hostExitConfirmed)
-        case .denied, .terminationUnconfirmed:
+        case .denied, .terminationUnconfirmed, .targetChanged:
             break
         }
         return outcome

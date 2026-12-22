@@ -53,8 +53,6 @@ extension MobileTerminalSessionController {
             guard !Task.isCancelled else { return }
             if let reason = Self.deliveryFailureReason(for: result, currentLink: self.core.state.link) {
                 self.emitPresentationEvent(.deliveryFailed(reason: reason))
-            } else if self.appearanceStore.scrollToBottomOnInput && !self.core.state.modes.alternateScreen {
-                self.scrollToBottom()
             }
         }
         pendingDeliveryTasks[taskID] = task
@@ -291,6 +289,7 @@ extension MobileTerminalSessionController {
     public func clearInputNotice() { core.clearInputNotice() }
     public func clearRestoreGap() { core.clearRestoreGap() }
     public func clearShellReplacedNotice() { core.clearShellReplacedNotice() }
+    public func clearCloseOutcome() { core.clearCloseOutcome() }
     public func clearReconnectFailure() { core.clearReconnectFailure() }
     public func consumeFeedbackEvents(through sequence: UInt64) { core.consumeFeedbackEvents(through: sequence) }
 
@@ -427,48 +426,48 @@ extension MobileTerminalSessionController {
 
 #if DEBUG
 extension MobileTerminalSessionController {
-    /// Builds a Core-backed preview session over `FakeTerminalPTYTransport` (zero live `Terminal`
-    /// mutation, zero direct text injection on platform view).
+    public enum PreviewLinkKind: Sendable, Equatable {
+        case connected, connecting, observer(controllerName: String), failed(String)
+    }
+
     public static func makePreviewSession(
-        title: String,
-        subtitle: String = "deploy@prod-01:22",
-        target: AirTTYConnectionTarget? = nil,
-        route: AirTTYRoute? = nil,
-        cols: Int = 120,
-        rows: Int = 40,
-        sampleOutput: String? = nil,
-        hostView: any MobileTerminalHostView,
-        appearanceStore: TerminalAppearanceStore,
-        checkpoints: TerminalCheckpointStore,
+        title: String, subtitle: String = "deploy@prod-01:22", target: AirTTYConnectionTarget? = nil,
+        route: AirTTYRoute? = nil, linkKind: PreviewLinkKind = .connected, cols: Int = 120, rows: Int = 40,
+        sampleOutput: String? = nil, hostView: any MobileTerminalHostView,
+        appearanceStore: TerminalAppearanceStore, checkpoints: TerminalCheckpointStore,
         platformAdapter: any MobileTerminalPlatformAdapting = LiveMobileTerminalPlatformAdapter()
     ) -> MobileTerminalSessionController {
-        let resolvedTarget = target ?? AirTTYConnectionTarget(
-            serverID: UUID().uuidString, host: title, port: 22, username: "deploy"
-        )
+        let resolvedTarget = target ?? AirTTYConnectionTarget(serverID: UUID().uuidString, host: title, port: 22, username: "deploy")
         let resolvedRoute = route ?? AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 12, observedAt: Date())
-        var script: [AirTTYTerminalEvent] = [
-            .attached(AirTTYTerminalAttachedInfo(
-                sessionID: "preview-\(UUID().uuidString)", ptySessionID: nil, route: resolvedRoute,
-                resumed: false, replayFrom: 0, replayUntil: 0, shellGeneration: 1,
-                replacedSession: false, accessScope: .owner
-            )),
-            .controlChanged(.init(role: .controller, writeMode: "exclusive")),
-        ]
-        if let sampleOutput, !sampleOutput.isEmpty {
+        let ptyID = resolvedTarget.peerService == .peer ? "preview-pty-\(UUID().uuidString.prefix(6))" : nil
+        var script: [AirTTYTerminalEvent] = []
+        let attached = AirTTYTerminalAttachedInfo(
+            sessionID: "preview-\(UUID().uuidString)", ptySessionID: ptyID, route: resolvedRoute,
+            resumed: false, replayFrom: 0, replayUntil: 0, shellGeneration: 1, replacedSession: false, accessScope: .owner
+        )
+        switch linkKind {
+        case .connected:
+            script = [.attached(attached), .controlChanged(.init(role: .controller, writeMode: "exclusive"))]
+        case .observer(let name):
+            script = [.attached(attached), .controlChanged(.init(role: .observer, writeMode: "exclusive", controllerDeviceName: name))]
+        case .connecting:
+            script = []
+        case .failed(let message):
+            script = [.ended(exitCode: nil, error: AirTTYConnError(code: .unreachable, message: message))]
+        }
+        if let sampleOutput, !sampleOutput.isEmpty, case .connected = linkKind {
             let data = Data(sampleOutput.utf8)
-            script.append(.output(.init(
-                bytes: data, kind: .live, offsets: 0..<UInt64(data.count), shellGeneration: 1
-            )))
+            script.append(.output(.init(bytes: data, kind: .live, offsets: 0..<UInt64(data.count), shellGeneration: 1)))
+        } else if let sampleOutput, !sampleOutput.isEmpty, case .observer = linkKind {
+            let data = Data(sampleOutput.utf8)
+            script.append(.output(.init(bytes: data, kind: .live, offsets: 0..<UInt64(data.count), shellGeneration: 1)))
         }
         let controller = MobileTerminalSessionController(
             title: title, subtitle: subtitle, serverID: UUID(uuidString: resolvedTarget.serverID),
-            target: resolvedTarget, credentialSource: nil,
-            transport: FakeTerminalPTYTransport(script: script), connectionEvents: nil,
-            hostView: hostView, appearanceStore: appearanceStore,
-            checkpoints: checkpoints, checkpointing: nil,
-            hostingResolver: MobileHostingResolver(target: resolvedTarget),
-            initialSize: TerminalSize(cols: cols, rows: rows),
-            platformAdapter: platformAdapter
+            target: resolvedTarget, credentialSource: nil, transport: FakeTerminalPTYTransport(script: script),
+            connectionEvents: nil, hostView: hostView, appearanceStore: appearanceStore,
+            checkpoints: checkpoints, checkpointing: nil, hostingResolver: MobileHostingResolver(target: resolvedTarget),
+            initialSize: TerminalSize(cols: cols, rows: rows), platformAdapter: platformAdapter
         )
         controller.start()
         return controller

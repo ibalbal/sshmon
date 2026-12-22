@@ -1,78 +1,150 @@
 import SSHMonCore
 import SwiftUI
 
-/// Single owner for list-row swipe actions, context menus, and confirmation execution shared by
-/// `CockpitTerminalsView` and `MobileTerminalWorkspaceView`, eliminating duplicate menu/dialog logic.
+/// Single owner for list-row swipe actions, context menus, confirmation execution, and inline
+/// removal-retry feedback shared by `CockpitTerminalsView` and `MobileTerminalWorkspaceView`.
 @Observable
 @MainActor
 final class TerminalRecoveryActionCoordinator {
-    var confirmationSpec: TerminalLifecycleConfirmationSpec?
-    var errorMessage: String?
-
-    @ObservationIgnored private var pendingActiveEntry: MobileTerminalActiveEntry?
-    @ObservationIgnored private var pendingHistoryEntry: MobileTerminalHistoryEntry?
-
-    func requestTerminate(_ entry: MobileTerminalActiveEntry) {
-        pendingHistoryEntry = nil
-        let caps = TerminalRecoveryRowCapabilities.resolve(for: entry)
-        guard caps.canTerminate else {
-            pendingActiveEntry = nil
-            confirmationSpec = nil
-            return
+    struct PendingConfirmation: Equatable, Sendable, TerminalLifecycleConfirmationPresenting {
+        enum Target: Equatable, Sendable {
+            case active(entry: MobileTerminalActiveEntry, expectedAttachment: TerminalAttachmentIdentity?)
+            case history(MobileTerminalHistoryEntry)
         }
-        pendingActiveEntry = entry
-        confirmationSpec = entry.openSessionID != nil
-            ? .closeActive(title: entry.title, canDetach: caps.canDetach)
-            : .terminateRemote(title: entry.title)
+
+        let spec: TerminalLifecycleConfirmationSpec
+        let target: Target
+
+        var confirmationSpec: TerminalLifecycleConfirmationSpec { spec }
     }
 
-    func requestForget(_ entry: MobileTerminalActiveEntry) {
+    struct RemovalRetry: Equatable, Sendable {
+        enum Target: Equatable, Sendable {
+            case openSession(id: UUID)
+            case unopenedActive(MobileTerminalActiveEntry)
+            case unopenedHistory(MobileTerminalHistoryEntry)
+        }
+
+        let target: Target
+        let hostExitConfirmed: Bool
+
+        var statusMessage: String {
+            hostExitConfirmed ? "进程已结束，本地存档删除失败" : "删除失败"
+        }
+
+        var summaryLabel: String {
+            hostExitConfirmed ? "进程已结束，本地存档删除失败 · 重试" : "删除失败 · 重试"
+        }
+    }
+
+    var pendingConfirmation: PendingConfirmation?
+    var pendingRemovalRetry: RemovalRetry?
+    var errorMessage: String?
+
+    var confirmationSpec: TerminalLifecycleConfirmationSpec? {
+        pendingConfirmation?.spec
+    }
+
+    func requestTerminate(
+        _ entry: MobileTerminalActiveEntry,
+        recovery: (any MobileTerminalRecoveryControlling)? = nil
+    ) {
         let caps = TerminalRecoveryRowCapabilities.resolve(for: entry)
-        pendingHistoryEntry = nil
+        guard caps.canTerminate else {
+            pendingConfirmation = nil
+            return
+        }
+        var capturedIdentity: TerminalAttachmentIdentity?
+        if let openID = entry.openSessionID {
+            guard let captured = recovery?.currentAttachmentIdentity(for: openID) else {
+                pendingConfirmation = nil
+                errorMessage = TerminalSessionLifecycleRouter.targetChangedMessage
+                return
+            }
+            capturedIdentity = captured
+        }
+        let spec: TerminalLifecycleConfirmationSpec = entry.openSessionID != nil
+            ? .closeActive(title: entry.title, canDetach: caps.canDetach)
+            : .terminateRemote(title: entry.title)
+        pendingConfirmation = PendingConfirmation(
+            spec: spec,
+            target: .active(entry: entry, expectedAttachment: capturedIdentity)
+        )
+    }
+
+    func requestForget(
+        _ entry: MobileTerminalActiveEntry,
+        recovery: (any MobileTerminalRecoveryControlling)? = nil
+    ) {
+        let caps = TerminalRecoveryRowCapabilities.resolve(for: entry)
         if caps.canForgetRunning {
-            pendingActiveEntry = entry
-            confirmationSpec = .forgetRunning(title: entry.title)
+            if let openID = entry.openSessionID {
+                let captured = recovery?.currentAttachmentIdentity(for: openID)
+                pendingConfirmation = PendingConfirmation(
+                    spec: captured != nil ? .forgetRunning(title: entry.title) : .forgetHistoryOnly(title: entry.title),
+                    target: .active(entry: entry, expectedAttachment: captured)
+                )
+            } else {
+                pendingConfirmation = PendingConfirmation(
+                    spec: .forgetRunning(title: entry.title),
+                    target: .active(entry: entry, expectedAttachment: nil)
+                )
+            }
         } else if caps.canForgetHistoryOnly {
-            pendingActiveEntry = entry
-            confirmationSpec = .forgetHistoryOnly(title: entry.title)
+            pendingConfirmation = PendingConfirmation(
+                spec: .forgetHistoryOnly(title: entry.title),
+                target: .active(entry: entry, expectedAttachment: nil)
+            )
         } else {
-            pendingActiveEntry = nil
-            confirmationSpec = nil
+            pendingConfirmation = nil
         }
     }
 
     func requestRevokeShare(_ entry: MobileTerminalActiveEntry) {
-        pendingHistoryEntry = nil
-        pendingActiveEntry = entry
-        confirmationSpec = .revokeShare(title: entry.title)
+        pendingConfirmation = PendingConfirmation(
+            spec: .revokeShare(title: entry.title),
+            target: .active(entry: entry, expectedAttachment: nil)
+        )
     }
 
     func requestForgetHistory(_ entry: MobileTerminalHistoryEntry) {
-        pendingActiveEntry = nil
-        pendingHistoryEntry = entry
-        confirmationSpec = .forgetHistory(title: entry.title)
+        pendingConfirmation = PendingConfirmation(
+            spec: .forgetHistory(title: entry.title),
+            target: .history(entry)
+        )
     }
 
+    /// Executes the confirmed dialog action strictly against the `pending` payload captured when
+    /// the dialog opened (never re-reads `pendingConfirmation`).
     func execute(
         _ action: TerminalLifecycleConfirmationSpec.ActionKind,
+        pending: PendingConfirmation,
         using recovery: any MobileTerminalRecoveryControlling
     ) async {
-        let active = pendingActiveEntry
-        let history = pendingHistoryEntry
-        pendingActiveEntry = nil
-        pendingHistoryEntry = nil
-
         switch action {
         case .confirmCloseAndTerminate, .forgetAndTerminate:
-            guard let active, !active.isPeerOffline else { return }
+            guard case .active(let active, let capturedIdentity) = pending.target, !active.isPeerOffline else { return }
             if let sid = active.openSessionID {
-                reportOutcome(await recovery.forgetSession(id: sid, terminating: true))
+                guard let expected = capturedIdentity else {
+                    errorMessage = TerminalSessionLifecycleRouter.targetChangedMessage
+                    return
+                }
+                reportOutcome(
+                    await recovery.forgetSession(id: sid, mode: .terminating(expecting: expected)),
+                    retryTarget: .openSession(id: sid)
+                )
             } else {
                 switch await recovery.terminateRemoteActiveEntry(active) {
                 case .success:
                     if active.hasLocalCheckpoint {
-                        reportOutcome(await recovery.forgetHistoryOnlyForUnopenedActiveEntry(active))
+                        let outcome = await recovery.forgetHistoryOnlyForUnopenedActiveEntry(active)
+                        if case .removalFailed = outcome {
+                            reportOutcome(.removalFailed(hostExitConfirmed: true), retryTarget: .unopenedActive(active))
+                        } else {
+                            reportOutcome(outcome, retryTarget: .unopenedActive(active))
+                        }
                     } else {
+                        pendingRemovalRetry = nil
                         errorMessage = nil
                     }
                 case .failure(let err):
@@ -80,17 +152,26 @@ final class TerminalRecoveryActionCoordinator {
                 }
             }
         case .forgetHistoryOnly:
-            guard let active else { return }
+            guard case .active(let active, _) = pending.target else { return }
             if let sid = active.openSessionID {
-                reportOutcome(await recovery.forgetSession(id: sid, terminating: false))
+                reportOutcome(
+                    await recovery.forgetSession(id: sid, mode: .historyOnly),
+                    retryTarget: .openSession(id: sid)
+                )
             } else if active.hasLocalCheckpoint {
-                reportOutcome(await recovery.forgetHistoryOnlyForUnopenedActiveEntry(active))
+                reportOutcome(
+                    await recovery.forgetHistoryOnlyForUnopenedActiveEntry(active),
+                    retryTarget: .unopenedActive(active)
+                )
             }
         case .forgetEndedHistory:
-            guard let history else { return }
-            reportOutcome(await recovery.forgetUnopenedHistoryEntry(history))
+            guard case .history(let history) = pending.target else { return }
+            reportOutcome(
+                await recovery.forgetUnopenedHistoryEntry(history),
+                retryTarget: .unopenedHistory(history)
+            )
         case .confirmTerminateRemote, .confirmRevokeShare:
-            guard let active, !active.isPeerOffline else { return }
+            guard case .active(let active, _) = pending.target, !active.isPeerOffline else { return }
             if case .failure(let err) = await recovery.terminateRemoteActiveEntry(active) {
                 errorMessage = err.message
             } else {
@@ -101,18 +182,93 @@ final class TerminalRecoveryActionCoordinator {
         }
     }
 
-    private func reportOutcome(_ outcome: TerminalForgetOutcome) {
+    /// Retries ONLY local checkpoint deletion for a previous `.removalFailed` outcome without
+    /// re-sending a remote process termination request (§13.8.2).
+    func retryPendingRemoval(using recovery: any MobileTerminalRecoveryControlling) async {
+        guard let retry = pendingRemovalRetry else { return }
+        let outcome: TerminalForgetOutcome
+        switch retry.target {
+        case .openSession(let id):
+            outcome = await recovery.forgetSession(id: id, mode: .historyOnly)
+        case .unopenedActive(let entry):
+            outcome = await recovery.forgetHistoryOnlyForUnopenedActiveEntry(entry)
+        case .unopenedHistory(let entry):
+            outcome = await recovery.forgetUnopenedHistoryEntry(entry)
+        }
+        if case .removalFailed(let confirmed) = outcome {
+            pendingRemovalRetry = RemovalRetry(
+                target: retry.target,
+                hostExitConfirmed: retry.hostExitConfirmed || confirmed
+            )
+            errorMessage = nil
+        } else {
+            reportOutcome(outcome, retryTarget: retry.target)
+        }
+    }
+
+    private func reportOutcome(_ outcome: TerminalForgetOutcome, retryTarget: RemovalRetry.Target) {
         switch outcome {
         case .forgotten:
+            pendingRemovalRetry = nil
             errorMessage = nil
         case .denied(let reason):
             errorMessage = reason.isEmpty ? "宿主拒绝结束该会话，已保留原会话与存档。" : reason
         case .terminationUnconfirmed:
             errorMessage = "尚未确认进程已结束，已保留会话与本地存档。"
+        case .targetChanged:
+            errorMessage = TerminalSessionLifecycleRouter.targetChangedMessage
         case .removalFailed(let hostExitConfirmed):
-            errorMessage = hostExitConfirmed
-                ? "进程已结束，但本地存档删除失败，请重试。"
-                : "本地存档删除失败，请重试。"
+            pendingRemovalRetry = RemovalRetry(target: retryTarget, hostExitConfirmed: hostExitConfirmed)
+            errorMessage = nil
+        }
+    }
+}
+
+/// Shared inline feedback section displaying either a real 「删除失败 · 重试」 retry control
+/// or a transient recovery error message for `CockpitTerminalsView` and `MobileTerminalWorkspaceView`.
+struct TerminalRecoveryFeedbackSection: View {
+    let actions: TerminalRecoveryActionCoordinator
+    let recoveryErrorMessage: String?
+    let onRetryRemoval: () -> Void
+
+    var body: some View {
+        if let retry = actions.pendingRemovalRetry {
+            Section {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(MobilePalette.amber)
+                        .accessibilityHidden(true)
+                    Text(verbatim: retry.statusMessage)
+                        .font(MobileType.footnote)
+                        .foregroundStyle(MobilePalette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("重试", action: onRetryRemoval)
+                        .font(MobileType.captionStrong)
+                        .buttonStyle(.borderedProminent)
+                        .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                }
+                .accessibilityElement(children: .contain)
+            }
+        }
+        if let errorText = actions.errorMessage ?? recoveryErrorMessage, !errorText.isEmpty {
+            Section {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.circle")
+                        .foregroundStyle(MobilePalette.amber)
+                        .accessibilityHidden(true)
+                    Text(verbatim: errorText)
+                        .font(MobileType.footnote)
+                        .foregroundStyle(MobilePalette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if actions.errorMessage != nil {
+                        Button("关闭") { actions.errorMessage = nil }
+                            .font(MobileType.captionStrong)
+                            .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                    }
+                }
+            }
         }
     }
 }
@@ -121,6 +277,7 @@ extension View {
     func terminalRecoveryActiveActions(
         entry: MobileTerminalActiveEntry,
         coordinator: TerminalRecoveryActionCoordinator,
+        recovery: any MobileTerminalRecoveryControlling,
         onAttach: @escaping () -> Void,
         onDetach: @escaping (UUID) -> Void
     ) -> some View {
@@ -128,12 +285,12 @@ extension View {
         return self
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if caps.canForgetRunning || caps.canForgetHistoryOnly {
-                    Button(role: .destructive) { coordinator.requestForget(entry) } label: {
+                    Button(role: .destructive) { coordinator.requestForget(entry, recovery: recovery) } label: {
                         Label(caps.canForgetRunning ? "忘记" : "仅删历史", systemImage: "trash")
                     }
                 }
                 if caps.canTerminate {
-                    Button(role: .destructive) { coordinator.requestTerminate(entry) } label: {
+                    Button(role: .destructive) { coordinator.requestTerminate(entry, recovery: recovery) } label: {
                         Label("结束", systemImage: "stop.circle")
                     }
                 }
@@ -173,12 +330,12 @@ extension View {
                     }
                 }
                 if caps.canTerminate {
-                    Button(role: .destructive) { coordinator.requestTerminate(entry) } label: {
+                    Button(role: .destructive) { coordinator.requestTerminate(entry, recovery: recovery) } label: {
                         Label("结束会话…", systemImage: "stop.circle")
                     }
                 }
                 if caps.canForgetRunning || caps.canForgetHistoryOnly {
-                    Button(role: .destructive) { coordinator.requestForget(entry) } label: {
+                    Button(role: .destructive) { coordinator.requestForget(entry, recovery: recovery) } label: {
                         Label(caps.canForgetRunning ? "忘记…" : "仅删除历史…", systemImage: "trash")
                     }
                 }
