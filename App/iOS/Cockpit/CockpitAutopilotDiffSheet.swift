@@ -2,34 +2,53 @@ import SSHMonCore
 import SwiftUI
 import SwiftTerm
 
-/// Writes sanitized review notes into a live terminal as a single (bracketed) paste without pressing Enter,
-/// so the user can glance at the injected prompt before submitting it to the Agent.
+/// Writes sanitized review notes into a target-locked terminal session via `TerminalSessionCore.deliver`
+/// without pressing Enter (§13.6.2, Q4), so the user can inspect the injected prompt before submitting.
 enum MobileDiffTerminalBridge {
     struct BindingIdentity: Hashable {
         let sessionID: UUID
-        let ptySessionID: String
+        let ptySessionID: String?
         let workspaceID: String
         let patch: String?
     }
 
     @MainActor
-    static func deliver(_ text: String, to session: MobileTerminalSessionController?) async -> Bool {
-        guard let session,
-              let bytes = reviewPayload(text, bracketedPasteMode: session.terminalView.terminal?.bracketedPasteMode == true) else {
-            return false
+    static func deliverResult(
+        _ text: String,
+        to session: (any MobileTerminalSessionDriving)?
+    ) async -> TerminalDeliveryResult {
+        guard let session else { return .rejected(.notAttached) }
+        guard !session.isPTYInputLocked else { return .rejected(.notWritable) }
+        guard let target = session.writeTarget else {
+            return .rejected(session.state.canWrite ? .notAttached : .notWritable)
         }
-        return await session.writeReviewInput(Data(bytes))
+        return await deliverResult(text, to: session, target: target)
     }
 
-    static func reviewPayload(_ text: String, bracketedPasteMode: Bool) -> [UInt8]? {
-        guard bracketedPasteMode, !text.isEmpty else { return nil }
-        return MobileTerminalPasteSanitizer.makeWirePayload(for: text, bracketedPasteMode: true)
+    @MainActor
+    static func deliverResult(
+        _ text: String,
+        to session: (any MobileTerminalSessionDriving)?,
+        target: TerminalWriteTarget
+    ) async -> TerminalDeliveryResult {
+        guard let session else { return .rejected(.notAttached) }
+        guard !session.isPTYInputLocked else { return .rejected(.notWritable) }
+        return await session.deliver(.paste(text, requireBracketedForMultiline: true), to: target)
     }
 
-    static func matches(_ summary: CockpitAutopilotSummary, sessionID: UUID, ptySessionID: String) -> Bool {
+    @MainActor
+    static func deliver(_ text: String, to session: (any MobileTerminalSessionDriving)?) async -> Bool {
+        if case .written(let bytes) = await deliverResult(text, to: session) {
+            return bytes > 0
+        }
+        return false
+    }
+
+    static func matches(_ summary: CockpitAutopilotSummary, sessionID: UUID, ptySessionID: String?) -> Bool {
         guard let sid = summary.sessionID, !sid.isEmpty else { return false }
-        return sid.caseInsensitiveCompare(sessionID.uuidString) == .orderedSame
-            || (!ptySessionID.isEmpty && sid == ptySessionID)
+        if sid.caseInsensitiveCompare(sessionID.uuidString) == .orderedSame { return true }
+        guard let ptySessionID, !ptySessionID.isEmpty else { return false }
+        return sid == ptySessionID
     }
 
     /// Resolves the patch to render: real server patch first, then the demo sample in demo mode.
@@ -60,7 +79,7 @@ struct CockpitAutopilotDiffSheet: View {
     private var boundSession: MobileTerminalSessionController? {
         guard let sid = summary.sessionID, !sid.isEmpty else { return nil }
         return model.terminalStore.sessions.first {
-            $0.id.uuidString == sid || (!$0.ptySessionID.isEmpty && $0.ptySessionID == sid)
+            $0.id.uuidString == sid || ($0.ptySessionID.map { !$0.isEmpty && $0 == sid } ?? false)
         }
     }
 
@@ -184,7 +203,7 @@ struct CockpitAutopilotDiffSheet: View {
         store.deliverToAgent = { [weak model] text in
             guard let model, let sid = summary.sessionID, !sid.isEmpty else { return false }
             let session = model.terminalStore.sessions.first {
-                $0.id.uuidString == sid || (!$0.ptySessionID.isEmpty && $0.ptySessionID == sid)
+                $0.id.uuidString == sid || ($0.ptySessionID.map { !$0.isEmpty && $0 == sid } ?? false)
             }
             return await MobileDiffTerminalBridge.deliver(text, to: session)
         }

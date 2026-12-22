@@ -150,12 +150,12 @@ public extension CockpitOrchestrationStore {
     }
 
     /// Requires explicit Ed25519 signature verification before pasting a suggested fix into a
-    /// connected terminal via bracketed-paste (never sends Enter / zero silent execution).
+    /// connected terminal via `TerminalSessionCore.deliver` (never sends Enter / zero silent execution).
     @discardableResult
-    func signAndPasteAIOpsFix(
+    internal func signAndPasteAIOpsFix(
         card: AIOpsDiagnosticCard,
         suggestion: AIOpsFixSuggestion,
-        to session: MobileTerminalSessionController?,
+        to session: (any MobileTerminalSessionDriving)?,
         authBundle: MobileAuthBundle?,
         deviceNodeID: String,
         privateKey: Curve25519.Signing.PrivateKey? = nil,
@@ -195,17 +195,33 @@ public extension CockpitOrchestrationStore {
         }
 
         if session?.isPTYInputLocked == true {
-            lastError = String(localized: "当前共享会话已锁定终端输入（N8），无法粘贴命令。")
+            lastError = String(localized: "当前共享会话或旁观态已锁定终端输入，无法粘贴命令。")
             return false
         }
-        let delivered = await MobileDiffTerminalBridge.deliver(command, to: session)
-        if delivered {
+        switch await MobileDiffTerminalBridge.deliverResult(command, to: session) {
+        case .written(let bytes) where bytes > 0:
             lastError = ""
-            showTransientFeedback(String(localized: "已签名并粘贴到终端（未自动回车，请核对后执行）。"))
+            showTransientFeedback(String(localized: "已签名并发送到终端通道（未自动回车，请核对后执行）。"))
             return true
+        case .written:
+            lastError = String(localized: "命令为空，未发送到终端。")
+            return false
+        case .rejected(.bracketedPasteRequired):
+            lastError = String(localized: "目标终端未开启括号粘贴模式，已取消粘贴。")
+            return false
+        case .rejected(.notWritable):
+            lastError = String(localized: "当前终端无写入权限，无法粘贴命令。")
+            return false
+        case .rejected(.queueFull):
+            lastError = String(localized: "终端输入缓冲已满，请稍后重试。")
+            return false
+        case .rejected:
+            lastError = String(localized: "未检测到可用的已连接终端，请先打开或重连目标节点终端。")
+            return false
+        case .indeterminate(let error):
+            lastError = String(localized: "发送结果未确认（\(error.localizedDescription)），请先检查终端状态。")
+            return false
         }
-        lastError = String(localized: "未检测到支持括号粘贴的已连接终端，请先打开目标节点终端。")
-        return false
     }
 
     private func matchedPeer(

@@ -5,471 +5,404 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
+/// Thin iOS/iPadOS platform shell over `TerminalSessionCore` conforming to `MobileTerminalSessionDriving`.
+/// Owns zero duplicate terminal, scroll, mode, link, control, or checkpoint state: every session state
+/// field projects directly from `core` while `bridge` synchronizes `MobileTerminalHostView` presentation,
+/// policy, monotonic engine configuration, and input/gesture events.
 @Observable
 @MainActor
-public final class MobileTerminalSessionController: Identifiable {
-    public enum ConnectionPhase: Equatable {
-        case connecting
-        case reconnecting(Date)
-        case daemonRestarting(Date)
-        case connected
-        case exited(Int?)
-        case failed(String)
-    }
+public final class MobileTerminalSessionController: MobileTerminalSessionDriving {
+    // MARK: - Owned Collaborators & Metadata
 
-    private enum Input: Sendable {
-        case bytes(TerminalAdmittedInput)
-        case review(TerminalAdmittedInput, sessionID: String, CheckedContinuation<Bool, Never>)
-        case size(TerminalSize)
-    }
+    @ObservationIgnored public let core: TerminalSessionCore
+    @ObservationIgnored public let hostView: any MobileTerminalHostView
+    @ObservationIgnored public let appearanceStore: TerminalAppearanceStore
+    @ObservationIgnored let platformAdapter: any MobileTerminalPlatformAdapting
+    @ObservationIgnored let bridge: MobileTerminalSessionCoreBridge
 
-    public let id: UUID = UUID()
+    public nonisolated var id: UUID { core.id }
     public var title: String
     public let subtitle: String
     public let serverID: UUID?
     public let target: AirTTYConnectionTarget
-    public var peerNodeID: String? { target.peerNodeID }
-    @ObservationIgnored let credentialSource: (any AirTTYCredentialSource)?
+    @ObservationIgnored public let credentialSource: (any AirTTYCredentialSource)?
+    public let hosting: TerminalHosting
+    public let checkpointPolicy: TerminalCheckpointContext.Policy?
 
-    /// Persistent `MobileTerminalView` owned by the session so switching tabs/splits never recreates the emulator view.
-    @ObservationIgnored public let terminalView: MobileTerminalView
-    public var attachedTerminalView: MobileTerminalView? { terminalView }
+    @ObservationIgnored public weak var workspaceDelegate: (any MobileTerminalSessionWorkspaceDelegate)?
 
-    public internal(set) var phase: ConnectionPhase = .connecting
-    public var dynamicTitle: String = ""
-    public var isScrollLocked: Bool = false
-    public var scrolledLinesFromBottom: Int = 0
-    public var isCtrlActive: Bool = false
-    public var currentCols: Int = 80
-    public var currentRows: Int = 24
-    public internal(set) var fontSize: CGFloat = MobileTerminalAppearancePolicy.defaultBaseFontSize
+    // MARK: - Direct Core State Projections (Zero Duplicate State)
+
+    public var ptySessionID: String? { core.hostedPTYSessionID }
+    public var state: TerminalSessionState { core.state }
+    public var isRequestingControl: Bool { core.isRequestingControl }
+    public var isAwaitingDeferredAttach: Bool { core.isAwaitingDeferredAttach }
+    public var lastCloseOutcome: TerminalCloseOutcome? { core.lastCloseOutcome }
+    public var lastReconnectFailure: AirTTYConnError? { core.lastReconnectFailure }
+    public var recentFeedbackEvents: [TerminalSessionFeedbackEvent] { core.recentFeedbackEvents }
+    public var feedbackSequence: UInt64 { core.feedbackSequence }
+    public var writeTarget: TerminalWriteTarget? { core.writeTarget }
+
+    // MARK: - Single-Owner Platform Shell State
+
+    public internal(set) var sessionSnapshot: AirTTYSessionSnapshot?
+    var pendingRemovalRetry: MobileTerminalRemovalRetryState?
+    var pendingPresentationEvent: MobileTerminalPresentationEvent?
+    public internal(set) var searchSummary = TerminalSearchSummary(
+        generation: 0, matchCount: 0, currentIndex: nil, truncated: false, status: .cleared
+    )
+
+    public internal(set) var currentCols: Int
+    public internal(set) var currentRows: Int
     public internal(set) var temporaryFontSizeOffset: CGFloat = 0
     public internal(set) var dynamicTypeSize: DynamicTypeSize = .large
-    public internal(set) var resolvedTerminalThemeID: String = "adaptive"
+    public internal(set) var isDarkAppearance = true
+    public internal(set) var accessibilityPreferences: TerminalAccessibilityPreferences = .default
     public internal(set) var fontHUDRevision: UInt64 = 0
     public internal(set) var fontBoundaryHitCount: UInt64 = 0
     public var pendingMultilinePaste: PendingMultilinePasteItem?
-    public private(set) var queuedInputBytes = 0
-    public private(set) var connectionNotice: String?
-    private(set) var connectionFailure: AirTTYConnError?
-    private(set) var streamDenial: AirTTYConnError?
-    private(set) var inputNotice: AirTTYPTYInputEvent?
-    private(set) var discardedInput: AirTTYPTYInputEvent?
-    public private(set) var persistenceError: String?
-    public internal(set) var ptySessionID = ""
-    public internal(set) var isResumedPersistentPTY = false
-    var sessionSnapshot: AirTTYSessionSnapshot?
-
-    // MARK: - AI CLI Activity, Search, Snapshot & Drawer Triggers
-    public internal(set) var aiActivityState: TerminalViewportActivityState = .idle
-    public internal(set) var detectedLocalhostPort: Int?
-    public var isSearchBarVisible: Bool = false
-    public var isShowingSnapshotSheet: Bool = false
-    public var isShowingSnippetsSheet: Bool = false
-    public var pendingParameterSnippet: TerminalSnippet?
-    public var isShowingSFTPSheet: Bool = false
-    public var requestedSFTPInitialPath: String?
-    public var isShowingPortForwardSheet: Bool = false
-    public var requestedPortForwardPort: Int?
     public var shareCollabID: String?
     public var shareCollabPolicy: ShareCollabPolicy?
-    public var isPTYInputLocked: Bool {
-        if connectionFailure?.code == .policyDenied { return true }
-        guard let sid = shareCollabID?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty else { return false }
+
+    var isShareCollabLocked: Bool {
+        guard let sid = shareCollabID?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty else {
+            return false
+        }
         return !(shareCollabPolicy?.effectiveAllowsPTYInput ?? false)
     }
 
-    @ObservationIgnored var viewportHysteresis = TerminalActivityHysteresis()
-    @ObservationIgnored var viewportSettleTask: Task<Void, Never>?
-
-    @ObservationIgnored public var onShortcutAction: (@MainActor (MobileTerminalShortcutAction) -> Void)?
-    @ObservationIgnored public var onBroadcastInputData: (@MainActor (MobileTerminalSessionController, Data) -> Void)?
-    @ObservationIgnored public var onPhaseOrActivityChanged: (@MainActor () -> Void)?
-
     var routeSource: AirTTYRouteBadgeSource {
-        switch phase {
-        case .reconnecting(let since):
-            return .session(sessionSnapshot, reconnectingSince: since)
-        case .exited, .failed:
-            return .session(.init(state: .closed()))
-        case .connecting, .daemonRestarting, .connected:
+        switch state.link {
+        case .attached(let info):
+            if let sessionSnapshot { return .session(sessionSnapshot) }
+            return .session(.init(route: info.route, state: .connected))
+        case .reconnecting:
+            return .session(sessionSnapshot, reconnectingSince: reconnectingStartedAt)
+        case .connecting, .daemonRestarting:
             return .session(sessionSnapshot)
+        case .restored, .ended:
+            return .session(.init(state: .closed()))
         }
     }
 
-    var routeSummary: String? {
-        routeSource.summary(languageCode: Locale.current.identifier)
+    var routeSummary: String? { routeSource.summary(languageCode: Locale.current.identifier) }
+
+    // MARK: - Host Focus Forwarding
+
+    public var isHostMountedInWindow: Bool { hostView.visibilityState.isMountedInWindow }
+    public var isHostFirstResponder: Bool { hostView.isHostFirstResponder }
+
+    @discardableResult
+    public func requestHostFocus() -> Bool {
+        guard !state.isHistoryOnly else { return false }
+        return hostView.requestHostFocus()
     }
 
-    public var hasLiveOrConnectingTransport: Bool {
-        switch phase {
-        case .connecting, .connected, .reconnecting, .daemonRestarting: return true
-        case .exited, .failed: return false
-        }
+    @discardableResult
+    public func resignHostFocus() -> Bool { hostView.resignHostFocus() }
+
+    // MARK: - Internal Observation & Task Storage
+
+    struct PendingClipboardCopy: Sendable {
+        let id: UUID
+        let eventID: UInt64
+        let text: String
+        var cancelTimer: (@Sendable () -> Void)?
     }
 
-    var canReconnect: Bool { connectionFailure?.code != .policyDenied }
+    @ObservationIgnored let connectionEvents: ConnectionEventStore?
+    @ObservationIgnored let requestSource: AirTTYPromptPresenter.Source
+    @ObservationIgnored var nextPresentationEventID: UInt64 = 0
+    @ObservationIgnored var sessionObserverTask: Task<Void, Never>?
+    @ObservationIgnored var pendingConfigTask: Task<Void, Never>?
+    @ObservationIgnored var pendingDeliveryTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var pendingClipboardCopy: PendingClipboardCopy?
+    @ObservationIgnored var observedConnectionSessionID: String?
+    @ObservationIgnored var hasEverAttachedConnection = false
+    @ObservationIgnored var reportedOpenFailure = false
+    @ObservationIgnored var lastObservedLink: TerminalSessionState.Link?
+    @ObservationIgnored var lastObservedActivity: TerminalActivity?
+    var reconnectingStartedAt: Date?
 
-    @ObservationIgnored private let delegateBridge = SessionViewDelegateBridge()
-    @ObservationIgnored public let appearanceStore: TerminalAppearanceStore
-    @ObservationIgnored var lastAppliedColorSchemeIsDark: Bool = true
-    @ObservationIgnored var lastAppliedStoreCursorStyle: TerminalCursorStyle?
-    @ObservationIgnored private var attachment: AirTTYTerminalAttachment?
-    @ObservationIgnored private var pendingAttachment: AirTTYTerminalAttachedInfo?
-    @ObservationIgnored private var attachedSessionID: String?
-    @ObservationIgnored private var admission = TerminalSessionInputAdmission()
-    @ObservationIgnored private var eventTask: Task<Void, Never>?
-    @ObservationIgnored private var stateTask: Task<Void, Never>?
-    @ObservationIgnored private var outputCoalescer: TerminalOutputCoalescer?
-    @ObservationIgnored private var inputs: AsyncStream<Input>.Continuation?
-    @ObservationIgnored private var workspaceID: String?
+    // MARK: - Initializers
 
+    /// Primary designated initializer wiring `TerminalSessionCore` and `MobileTerminalHostView`.
     public init(
+        id: UUID = UUID(),
         title: String,
         subtitle: String,
         serverID: UUID? = nil,
         target: AirTTYConnectionTarget,
         credentialSource: (any AirTTYCredentialSource)? = nil,
-        appearanceStore: TerminalAppearanceStore
+        transport: any TerminalPTYTransport,
+        connectionEvents: ConnectionEventStore?,
+        requestSource: AirTTYPromptPresenter.Source = .foreground,
+        hostView: any MobileTerminalHostView,
+        appearanceStore: TerminalAppearanceStore,
+        checkpoints: TerminalCheckpointStore,
+        checkpointing: TerminalCheckpointContext?,
+        hostingResolver: any TerminalHostingResolver,
+        restoring read: AirTTYCheckpointRead? = nil,
+        restorationMode: TerminalRestorationMode = .automatic,
+        opening intent: AirTTYTerminalOpenIntent = .new,
+        initialSize: TerminalSize = TerminalSize(cols: 80, rows: 24),
+        platformAdapter: any MobileTerminalPlatformAdapting = LiveMobileTerminalPlatformAdapter()
     ) {
+        let clampedSize = TerminalSize(cols: max(2, initialSize.cols), rows: max(1, initialSize.rows))
+        let initialFontSize = MobileTerminalAppearancePolicy.effectiveDisplayFontSize(
+            baseSize: MobileTerminalAppearancePolicy.resolvedBaseFontSize(from: appearanceStore),
+            dynamicTypeSize: .large
+        )
+        let targetHosting = MobileHostingResolver.resolveTargetHosting(for: target)
+        let resolvedHosting = (hostingResolver as? MobileHostingResolver)?.targetHosting ?? targetHosting
+        let validatedCheckpointing = Self.validatedCheckpointContext(
+            checkpointing,
+            targetHosting: targetHosting,
+            resolvedHosting: resolvedHosting,
+            restoring: read,
+            restorationMode: restorationMode
+        )
+
         self.title = title
         self.subtitle = subtitle
         self.serverID = serverID
         self.target = target
         self.credentialSource = credentialSource
+        self.hosting = resolvedHosting
+        self.checkpointPolicy = validatedCheckpointing?.policy
+        self.hostView = hostView
         self.appearanceStore = appearanceStore
+        self.connectionEvents = connectionEvents
+        self.requestSource = requestSource
+        self.platformAdapter = platformAdapter
+        self.currentCols = clampedSize.cols
+        self.currentRows = clampedSize.rows
+        self.bridge = MobileTerminalSessionCoreBridge(initialSize: clampedSize, initialFontSize: initialFontSize)
 
-        let initialSize = MobileTerminalAppearancePolicy.effectiveDisplayFontSize(
-            baseSize: MobileTerminalAppearancePolicy.resolvedBaseFontSize(from: appearanceStore),
-            dynamicTypeSize: .large
+        let callbackBox = CallbackBox()
+        let callbacks = TerminalSessionPlatformCallbacks(
+            clipboardCopy: { request in
+                Task { @MainActor in callbackBox.owner?.handleOSC52ClipboardCopy(request) }
+            },
+            notification: { noteTitle, noteBody in
+                Task { @MainActor in
+                    guard let owner = callbackBox.owner else { return }
+                    owner.platformAdapter.deliverNotification(
+                        session: owner,
+                        title: noteTitle.isEmpty ? owner.title : noteTitle,
+                        body: noteBody.isEmpty ? "终端收到通知" : noteBody,
+                        isApprovalRequired: false
+                    )
+                }
+            },
+            inputFollowRequested: { callbackBox.owner?.bridge.resetSubrowOffsetAtomically() }
         )
-        self.fontSize = initialSize
-        let view = MobileTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
-        view.setFontSize(initialSize)
-        self.terminalView = view
-        self.delegateBridge.owner = self
-        view.mobileDelegate = self.delegateBridge
-        syncToolbarSnippets()
-        observeAppearanceStore()
-        syncAppearanceFromStore(emitHUDOnFontChange: false)
-    }
 
-    public func sendCommandText(_ text: String, executeImmediately: Bool) {
-        guard !isPTYInputLocked else { return }
-        let payload = executeImmediately ? (text + "\r") : text
-        terminalView.sendBytes(Array(payload.utf8))
-    }
-
-    public func adjustTerminalFontSize(by delta: CGFloat) {
-        guard delta.isFinite, delta != 0 else { return }
-        let next = MobileTerminalAppearancePolicy.clampDisplayFontSize(
-            fontSize + delta, minSize: terminalView.minFontSize, maxSize: terminalView.maxFontSize
+        self.core = TerminalSessionCore(
+            id: id, transport: transport, appearance: appearanceStore,
+            checkpoints: checkpoints, checkpointing: validatedCheckpointing, hostingResolver: hostingResolver,
+            restoring: read, restorationMode: restorationMode, opening: intent,
+            initialSize: clampedSize, platformCallbacks: callbacks
         )
-        if abs(next - fontSize) >= 0.25 {
-            temporaryFontSizeOffset = MobileTerminalAppearancePolicy.quantizeHalfPoint(
-                next - currentBaselineDisplayFontSize
-            )
-        }
-        applyDisplayFontSize(next, emitHUD: true, forceHUD: true)
-        if (delta > 0 && next >= terminalView.maxFontSize) || (delta < 0 && next <= terminalView.minFontSize) {
-            fontBoundaryHitCount &+= 1
-        }
+
+        callbackBox.owner = self
+        self.bridge.owner = self
+        self.hostView.eventReceiver = self.bridge
+
+        let clearColor = MobileTerminalAppearancePolicy.clearColor(
+            forThemeID: resolvedTerminalThemeID, appIsDark: isDarkAppearance
+        )
+        self.hostView.bind(to: core.renderSource, clearColor: clearColor)
+        self.bridge.pushInteractionContext(from: core.state)
+        self.syncPresentationAndEngineConfiguration(emitHUDIfFontChanged: false)
+        self.observeAppearanceStore()
+        self.observeCoreState()
     }
 
-    public func resetTerminalFontSize() {
-        temporaryFontSizeOffset = 0
-        applyDisplayFontSize(expectedDisplayFontSize, emitHUD: true, forceHUD: true)
+    /// Production convenience initializer constructing the single `AirTTYTerminalAttachment`
+    /// transport over `ConnectionService` and binding `MobileHostingResolver(target:)`.
+    public convenience init(
+        id: UUID = UUID(),
+        title: String,
+        subtitle: String,
+        serverID: UUID? = nil,
+        target: AirTTYConnectionTarget,
+        credentialSource: (any AirTTYCredentialSource)? = nil,
+        service: any ConnectionService,
+        requestSource: AirTTYPromptPresenter.Source = .foreground,
+        labels: [String: String] = [:],
+        hostView: any MobileTerminalHostView,
+        appearanceStore: TerminalAppearanceStore,
+        checkpoints: TerminalCheckpointStore,
+        checkpointing: TerminalCheckpointContext?,
+        restoring read: AirTTYCheckpointRead? = nil,
+        restorationMode: TerminalRestorationMode = .automatic,
+        opening intent: AirTTYTerminalOpenIntent = .new,
+        initialSize: TerminalSize = TerminalSize(cols: 80, rows: 24),
+        platformAdapter: any MobileTerminalPlatformAdapting = LiveMobileTerminalPlatformAdapter()
+    ) {
+        let clampedSize = TerminalSize(cols: max(2, initialSize.cols), rows: max(1, initialSize.rows))
+        let requestContext = AirTTYConnectionRequestContext(source: requestSource, owner: id)
+        var effectiveLabels = labels
+        if effectiveLabels["clientSessionId"] == nil { effectiveLabels["clientSessionId"] = id.uuidString }
+        let attachment = AirTTYTerminalAttachment(
+            service: service, target: target, size: clampedSize, term: "xterm-256color",
+            name: title, labels: effectiveLabels, credentialSource: credentialSource,
+            requestContext: requestContext
+        )
+        self.init(
+            id: id, title: title, subtitle: subtitle, serverID: serverID,
+            target: target, credentialSource: credentialSource,
+            transport: attachment, connectionEvents: service.events, requestSource: requestSource,
+            hostView: hostView, appearanceStore: appearanceStore, checkpoints: checkpoints,
+            checkpointing: checkpointing, hostingResolver: MobileHostingResolver(target: target),
+            restoring: read, restorationMode: restorationMode, opening: intent,
+            initialSize: clampedSize, platformAdapter: platformAdapter
+        )
     }
 
     deinit {
-        eventTask?.cancel()
-        stateTask?.cancel()
-        outputCoalescer?.invalidate()
-        inputs?.finish()
-        if let attachment { Task { await attachment.close() } }
+        sessionObserverTask?.cancel()
+        pendingConfigTask?.cancel()
+        pendingClipboardCopy?.cancelTimer?()
+        for task in pendingDeliveryTasks.values { task.cancel() }
     }
 
-    public func start() {
-        start(resuming: nil, source: .foreground)
+    // MARK: - Lifecycle, Control, Checkpoint & Reconnect Actions
+
+    public func start() { core.start() }
+
+    @discardableResult
+    public func attachIfDeferred() async -> AirTTYTerminalStartResult { await core.attachIfDeferred() }
+
+    public func reconnectNow() { core.reconnectNow() }
+    public func saveCheckpoint() async { await core.saveCheckpoint() }
+
+    public func detach() async {
+        pendingMultilinePaste = nil
+        clearPendingClipboardCopy()
+        cancelPendingDeliveries()
+        await core.detach()
+        stopConnectionObserver()
+        hostView.unbindRenderSource()
     }
 
-    func start(resuming record: PersistentPTYSessionRecord?, source: AirTTYPromptPresenter.Source) {
-        guard attachment == nil else { return }
-        let service: ConnectionClient
-        do {
-            service = try MobileBridgeClient.connectionClient()
-        } catch {
-            setPhase(.failed(error.localizedDescription))
-            return
-        }
-        start(using: service, resuming: record, source: source)
-    }
+    public func close() async { await core.close() }
 
-    func start(
-        using service: any ConnectionService,
-        resuming record: PersistentPTYSessionRecord?,
-        source: AirTTYPromptPresenter.Source
-    ) {
-        guard attachment == nil else { return }
-        ptySessionID = record?.ptySessionID ?? ""
-        workspaceID = record?.workspaceID
-        isResumedPersistentPTY = false
-        sessionSnapshot = nil
-        queuedInputBytes = 0
-        inputNotice = nil
-        discardedInput = nil
-        connectionFailure = nil
-        streamDenial = nil
-        connectionNotice = nil
-        persistenceError = nil
-        setPhase(.connecting)
-
-        let requestContext = AirTTYConnectionRequestContext(source: source, owner: id)
-        let intent: AirTTYTerminalOpenIntent = record.map {
-            .restore(.init(ptySessionID: $0.ptySessionID, resumeOffset: 0))
-        } ?? .new
-        let attachment = AirTTYTerminalAttachment(
-            service: service, target: target, size: .init(cols: currentCols, rows: currentRows),
-            term: "xterm-256color",
-            credentialSource: credentialSource,
-            requestContext: requestContext
-        )
-        self.attachment = attachment
-        self.inputs = Self.bindInput(to: attachment, session: self)
-
-        let coalescer = TerminalOutputCoalescer(
-            maxBatchBytes: 65_536, timeSliceNanoseconds: TerminalOutputCoalescer.defaultTimeSliceNanoseconds,
-            highWaterBytes: 1_048_576, deliveryQueue: .main
-        )
-        outputCoalescer = coalescer
-        coalescer.setBatchHandler { [weak self] batch in
-            MainActor.assumeIsolated {
-                guard let self, self.attachment === attachment else { return }
-                self.terminalView.feed(Data(batch))
-            }
-        }
-        eventTask = Task.detached(priority: .userInitiated) { [weak self] in
-            defer { coalescer.invalidate() }
-            await attachment.start(intent)
-            for await event in attachment.events {
-                guard !Task.isCancelled else { return }
-                switch event {
-                case .output(let segment):
-                    coalescer.enqueue(segment.bytes)
-                case .attached, .controlChanged, .controlDenied, .shellReplaced,
-                     .streamGap, .replayEnded, .routeChanged,
-                     .reconnecting, .reconnected,
-                     .daemonRestarting, .reconnectFailed, .input, .ended:
-                    let rendered = await MainActor.run { [weak self] in
-                        guard let self, self.attachment === attachment else { return false }
-                        coalescer.flushSynchronously()
-                        self.render(event, events: service.events, requestContext: requestContext)
-                        return true
-                    }
-                    if !rendered { return }
-                }
-            }
-        }
-    }
-
-    private static func bindInput(
-        to attachment: AirTTYTerminalAttachment, session: MobileTerminalSessionController
-    ) -> AsyncStream<Input>.Continuation {
-        let (stream, inputs) = AsyncStream<Input>.makeStream()
-        Task { [weak session] in
-            for await input in stream {
-                switch input {
-                case .bytes(let input):
-                    guard let session, session.attachment === attachment, !session.isPTYInputLocked else { continue }
-                    _ = try? await input.submit(to: attachment)
-                case .size(let size): await attachment.resize(size)
-                case .review(let input, let sessionID, let completion):
-                    guard let session, session.attachment === attachment, !session.isPTYInputLocked else {
-                        completion.resume(returning: false)
-                        continue
-                    }
-                    do {
-                        let sent = try await input.submit(to: attachment)
-                        let stayedConnected = session.phase == .connected && session.attachedSessionID == sessionID
-                        completion.resume(returning: sent && stayedConnected && !session.isPTYInputLocked)
-                    } catch {
-                        if session.attachedSessionID == sessionID {
-                            session.connectionNotice = error.localizedDescription
-                        }
-                        completion.resume(returning: false)
-                    }
-                }
-            }
-        }
-        return inputs
-    }
-
-    private func render(
-        _ event: AirTTYTerminalEvent, events: ConnectionEventStore, requestContext: AirTTYConnectionRequestContext
-    ) {
-        admission.observe(event)
-        switch event {
-        case .attached(let info):
-            pendingAttachment = info
-        case .controlChanged:
-            guard let info = pendingAttachment else { break }
-            pendingAttachment = nil
-            applyAttached(info, events: events)
-        case .reconnecting:
-            if case .reconnecting = phase { break }
-            setPhase(.reconnecting(Date()))
-        case .reconnected:
-            if case .reconnecting = phase { setPhase(.connected) }
-        case .daemonRestarting:
-            pendingAttachment = nil
-            stateTask?.cancel()
-            stateTask = nil
-            sessionSnapshot = nil
-            setPhase(.daemonRestarting(Date()))
-        case .reconnectFailed(let error):
-            connectionNotice = error.localizedDescription
-        case .input(let notice):
-            inputNotice = notice
-            switch notice {
-            case .queued(let totalBytes): queuedInputBytes = totalBytes
-            case .flushed: queuedInputBytes = 0
-            case .discarded:
-                queuedInputBytes = 0
-                discardedInput = notice
-            case .queueFull: break
-            }
-        case .ended(let exitCode, let error):
-            connectionFailure = error
-            if let error, attachedSessionID == nil, requestContext.source == .foreground {
-                AirTTYConnectionPresentation.shared.reportOpenFailure(
-                    error, host: title, username: target.username, owner: id
-                )
-            } else if let error, error.code == .policyDenied {
-                streamDenial = error
-            }
-            forgetAttachment()
-            terminalView.resetModesPreservingHistory()
-            removePersistedRecord(ptySessionID)
-            ptySessionID = ""
-            if let error {
-                setPhase(.failed(error.localizedDescription))
-            } else {
-                setPhase(.exited(exitCode.map(Int.init)))
-            }
-        case .shellReplaced, .output, .streamGap, .replayEnded, .routeChanged, .controlDenied:
+    @discardableResult
+    public func forget(terminating: Bool) async -> TerminalForgetOutcome {
+        let effectiveTerminating = pendingRemovalRetry == nil ? terminating : false
+        let outcome = await core.forget(terminating: effectiveTerminating)
+        switch outcome {
+        case .forgotten:
+            pendingRemovalRetry = nil
+            pendingMultilinePaste = nil
+            clearPendingClipboardCopy()
+            cancelPendingDeliveries()
+            stopConnectionObserver()
+            hostView.unbindRenderSource()
+        case .removalFailed(let hostExitConfirmed):
+            pendingRemovalRetry = MobileTerminalRemovalRetryState(hostExitConfirmed: hostExitConfirmed)
+        case .denied, .terminationUnconfirmed:
             break
         }
+        return outcome
     }
 
-    private func applyAttached(_ info: AirTTYTerminalAttachedInfo, events: ConnectionEventStore) {
-        let previousPTY = ptySessionID
-        ptySessionID = info.ptySessionID ?? ""
-        attachedSessionID = info.sessionID
-        isResumedPersistentPTY = info.resumed
-        sessionSnapshot = nil
-        if info.replacedSession {
-            terminalView.resetModesPreservingHistory()
-            connectionNotice = String(localized: "原会话已结束，已打开新会话")
-            removePersistedRecord(previousPTY)
+    @discardableResult
+    public func requestControl() async -> TerminalControlRequestResult { await core.requestControl() }
+
+    /// Immediately revokes host rendering and pending local state during account logout (§13.9.1).
+    public func revokeForLogout() {
+        stopConnectionObserver()
+        pendingConfigTask?.cancel()
+        pendingConfigTask = nil
+        cancelPendingDeliveries()
+        pendingMultilinePaste = nil
+        clearPendingClipboardCopy()
+        pendingPresentationEvent = nil
+        hostView.unbindRenderSource()
+    }
+
+    // MARK: - Font Scaling & Configuration Commit
+
+    public func adjustFontSize(by delta: CGFloat) {
+        guard delta.isFinite, delta != 0 else { return }
+        let current = effectiveFontSize
+        let next = MobileTerminalAppearancePolicy.clampDisplayFontSize(current + delta)
+        if abs(next - current) >= 0.25 {
+            temporaryFontSizeOffset = MobileTerminalAppearancePolicy.quantizeHalfPoint(next - currentBaselineDisplayFontSize)
         }
-        savePersistedRecord()
-        setPhase(.connected)
-        observeSession(info.sessionID, events: events)
+        fontHUDRevision &+= 1
+        if (delta > 0 && next >= MobileTerminalAppearancePolicy.maxDisplayFontSize)
+            || (delta < 0 && next <= MobileTerminalAppearancePolicy.minDisplayFontSize) {
+            fontBoundaryHitCount &+= 1
+        }
+        syncPresentationAndEngineConfiguration(emitHUDIfFontChanged: false)
     }
 
-    private func observeSession(_ id: String, events: ConnectionEventStore) {
-        stateTask?.cancel()
-        stateTask = Task { [weak self] in
-            for await snapshot in await events.session(id) {
-                guard !Task.isCancelled, let self, self.attachedSessionID == id else { return }
-                let previous = self.sessionSnapshot
-                self.sessionSnapshot = snapshot
-                if previous?.route != snapshot?.route { self.onPhaseOrActivityChanged?() }
+    public func resetFontSize() {
+        temporaryFontSizeOffset = 0
+        fontHUDRevision &+= 1
+        syncPresentationAndEngineConfiguration(emitHUDIfFontChanged: false)
+    }
+
+    /// Synchronizes presentation/policy to `hostView` and awaits Core's configuration commit (§13.4).
+    @discardableResult
+    public func applyCurrentConfiguration() async -> TerminalConfigurationResult {
+        guard let config = bridge.preparePresentationAndConfiguration(
+            emitHUDIfFontChanged: false, forceEngineConfig: true
+        ) else {
+            return .unchanged
+        }
+        return await core.applyConfiguration(config)
+    }
+
+    /// Enforces that `checkpointing` and any restored checkpoint match the actual connection
+    /// target's hosting and node identity (P2-00 §13.9.1). Any mismatch fails closed to `nil`.
+    private static func validatedCheckpointContext(
+        _ checkpointing: TerminalCheckpointContext?,
+        targetHosting: TerminalHosting,
+        resolvedHosting: TerminalHosting,
+        restoring read: AirTTYCheckpointRead?,
+        restorationMode: TerminalRestorationMode
+    ) -> TerminalCheckpointContext? {
+        guard let checkpointing, targetHosting == resolvedHosting else { return nil }
+        switch targetHosting {
+        case .peerDaemon(let nodeID):
+            guard checkpointing.hostNodeID == nodeID else { return nil }
+            if let read {
+                guard let checkpoint = read.checkpoint,
+                      checkpoint.accountID == checkpointing.accountID,
+                      checkpoint.hostNodeID == nodeID else {
+                    return nil
+                }
+                if restorationMode != .historyOnly {
+                    guard let ptyID = checkpoint.ptySessionID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !ptyID.isEmpty else {
+                        return nil
+                    }
+                }
             }
+            return checkpointing
+        case .inProcess:
+            if let read {
+                guard let checkpoint = read.checkpoint,
+                      checkpoint.accountID == checkpointing.accountID,
+                      checkpoint.hostNodeID == checkpointing.hostNodeID else {
+                    return nil
+                }
+                if restorationMode != .historyOnly, checkpoint.ptySessionID != nil {
+                    return nil
+                }
+            }
+            return checkpointing
+        case .localDaemon, .unknown:
+            return nil
         }
     }
+}
 
-    private func setPhase(_ phase: ConnectionPhase) {
-        guard self.phase != phase else { return }
-        self.phase = phase
-        onPhaseOrActivityChanged?()
-    }
-
-    func writeReviewInput(_ data: Data) async -> Bool {
-        guard phase == .connected, !isPTYInputLocked, let attachedSessionID, let inputs,
-              let input = admission.admit(data, forSessionID: attachedSessionID) else { return false }
-        return await withCheckedContinuation { completion in
-            let result = inputs.yield(.review(input, sessionID: attachedSessionID, completion))
-            if case .terminated = result { completion.resume(returning: false) }
-        }
-    }
-
-    public func sendData(_ data: Data) {
-        guard !isPTYInputLocked, !data.isEmpty, let input = admission.admit(data) else { return }
-        inputs?.yield(.bytes(input))
-    }
-
-    public func resize(cols: Int, rows: Int) {
-        guard cols > 0, rows > 0 else { return }
-        currentCols = cols
-        currentRows = rows
-        inputs?.yield(.size(.init(cols: cols, rows: rows)))
-    }
-
-    public func reconnect() {
-        guard canReconnect else { return }
-        if let attachment {
-            Task { await attachment.reconnectNow() }
-        } else {
-            start()
-        }
-    }
-
-    public func stop() {
-        let attachment = self.attachment
-        eventTask?.cancel()
-        forgetAttachment()
-        viewportSettleTask?.cancel()
-        viewportSettleTask = nil
-        removePersistedRecord(ptySessionID)
-        if let attachment { Task { await attachment.close() } }
-    }
-
-    private func forgetAttachment() {
-        attachment = nil
-        pendingAttachment = nil
-        attachedSessionID = nil
-        admission = TerminalSessionInputAdmission()
-        sessionSnapshot = nil
-        eventTask = nil
-        stateTask?.cancel()
-        stateTask = nil
-        outputCoalescer?.invalidate()
-        outputCoalescer = nil
-        inputs?.finish()
-        inputs = nil
-        queuedInputBytes = 0
-    }
-
-    private func savePersistedRecord() {
-        guard !ptySessionID.isEmpty, let peerNodeID = target.persistentPeerID else { return }
-        let record = PersistentPTYSessionRecord(
-            sessionID: id, ptySessionID: ptySessionID, hostID: serverID, nodeID: peerNodeID,
-            workspaceID: workspaceID, title: dynamicTitle.isEmpty ? title : dynamicTitle, subtitle: subtitle
-        )
-        do {
-            try PersistentPTYSessionStore.shared.upsert(record)
-        } catch {
-            persistenceError = String(localized: "无法保存会话记录：\(error.localizedDescription)")
-        }
-    }
-
-    private func removePersistedRecord(_ id: String) {
-        guard !id.isEmpty else { return }
-        do {
-            try PersistentPTYSessionStore.shared.remove(ptySessionID: id)
-        } catch {
-            persistenceError = String(localized: "无法移除会话记录：\(error.localizedDescription)")
-        }
-    }
+private final class CallbackBox: @unchecked Sendable {
+    @MainActor weak var owner: MobileTerminalSessionController?
 }
