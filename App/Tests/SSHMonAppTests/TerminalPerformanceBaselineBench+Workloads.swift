@@ -1,7 +1,6 @@
 import AppKit
 import Darwin
 import Foundation
-import MetalKit
 import QuartzCore
 import XCTest
 @testable import SSHMonApp
@@ -30,8 +29,6 @@ extension TerminalPerformanceBaselineBench {
         )
         try await Task.sleep(for: .milliseconds(300))
 
-        // Run (c) concurrent 5-session RSS/CPU before (b) 100k scrollback so the 100k ring buffer
-        // allocator high-water mark doesn't inflate (c)'s baseline RSS.
         let concurrentResult = try await runConcurrentBench(
             kind: kind,
             concurrentCount: concurrentCount,
@@ -77,29 +74,16 @@ extension TerminalPerformanceBaselineBench {
             windowA.close()
         }
         try await attachAndWaitReady(sessA, in: windowA, scrollback: 10_000)
-        let usingMetal = sessA.terminal.isUsingMetalRenderer
-        let cols = sessA.terminal.getTerminal().cols
-        let rows = sessA.terminal.getTerminal().rows
-        let metalProxyA = sessA.installMetalCounter()
+        let usingMetal = sessA.surfaceView.currentMetalLayer != nil
+        let cols = sessA.terminal.currentLayout.columns
+        let rows = sessA.terminal.currentLayout.rows
         let vsyncA = VSyncProbe(window: windowA, fallbackFPS: fallbackFPS)
         defer { vsyncA.stop() }
         await vsyncA.startAndVerify()
 
-        var lastRedrawReqA = sessA.terminal.metalRenderer?.redrawRequestCountForTesting ?? 0
-        if vsyncA.isTimerFallback {
-            let viewA = sessA.terminal
-            vsyncA.onTick = { ts in
-                guard let renderer = viewA.metalRenderer else { return }
-                let req = renderer.redrawRequestCountForTesting
-                if req != lastRedrawReqA || renderer.pendingRedraw {
-                    lastRedrawReqA = req
-                    renderer.drawNowOnActiveVSync(vsyncTimestamp: ts)
-                }
-            }
-        }
         try await Task.sleep(for: .milliseconds(100))
         vsyncA.reset()
-        metalProxyA?.reset()
+        let framesBefore = sessA.presentedFrameCount()
 
         let catSuffix = String(UUID().uuidString.prefix(8))
         let doneCatToken = "__CAT_DONE_\(catSuffix)__"
@@ -126,15 +110,8 @@ extension TerminalPerformanceBaselineBench {
             vsyncDropRatePercent: catStats.dropRatePercent,
             maxFrameIntervalMs: catStats.maxIntervalMs,
             p95FrameIntervalMs: catStats.p95IntervalMs,
-            metalFramesDrawn: metalProxyA?.drawTimestamps.count ?? 0
+            metalFramesDrawn: max(0, sessA.presentedFrameCount() - framesBefore)
         )
-        print(String(
-            format: "[AIRTTY-BENCH] [%@] (a) cat 50MiB: %.3fs (%.2f MiB/s), ticks=%d, dropped=%d (%.1f%%), p95=%.1fms, maxStall=%.1fms, metalDraws=%d (fallback=%@)",
-            kind.label, catResult.elapsedSeconds, catResult.throughputMiBPerSec,
-            catResult.vsyncTicksDelivered, catResult.vsyncDroppedFrames, catResult.vsyncDropRatePercent,
-            catResult.p95FrameIntervalMs, catResult.maxFrameIntervalMs, catResult.metalFramesDrawn,
-            vsyncA.isTimerFallback ? "yes" : "no"
-        ))
         return (catResult, usingMetal, cols, rows, vsyncA.isTimerFallback, vsyncA.targetFPS)
     }
 
@@ -164,41 +141,38 @@ extension TerminalPerformanceBaselineBench {
         let fillElapsed = CACurrentMediaTime() - fillStart
         try await Task.sleep(for: .milliseconds(250))
 
-        let termB = sessB.terminal.getTerminal()
-        let actualYBase = termB.buffer.yBase
-        let metalProxyB = sessB.installMetalCounter()
+        let actualYBase = sessB.core?.state.scroll.bottomLine ?? 0
         let vsyncB = VSyncProbe(window: windowB, fallbackFPS: fallbackFPS)
         defer { vsyncB.stop() }
         await vsyncB.startAndVerify()
 
-        var scrollDirection: CGFloat = 1.0 // +delta scrolls UP into history
-        let pixelsPerTick: CGFloat = 140.0
+        var scrollDirection: Double = 1.0
+        let pixelsPerTick: Double = 140.0
         var scrollSteps = 0
         var beganSent = false
         let viewB = sessB.terminal
-        let timerFallbackB = vsyncB.isTimerFallback
-        vsyncB.onTick = { ts in
-            let buf = viewB.getTerminal().buffer
-            if scrollDirection > 0 && buf.yDisp <= 2 {
+        let coreB = sessB.core
+        vsyncB.onTick = { _ in
+            let scroll = coreB?.state.scroll
+            let topLine = scroll?.topLine ?? 0
+            let bottomLine = scroll?.bottomLine ?? 0
+            if scrollDirection > 0 && topLine <= 2 {
                 scrollDirection = -1.0
-            } else if scrollDirection < 0 && buf.yDisp >= max(0, buf.yBase - 2) {
+            } else if scrollDirection < 0 && topLine >= max(0, bottomLine - 2) {
                 scrollDirection = 1.0
             }
-            viewB.smoothScroll(pixelDeltaY: scrollDirection * pixelsPerTick, began: !beganSent, ended: false)
+            viewB.applySmoothScroll(pixelDeltaY: scrollDirection * pixelsPerTick, began: !beganSent, ended: false)
             beganSent = true
             scrollSteps += 1
-            if timerFallbackB, let renderer = viewB.metalRenderer {
-                renderer.drawNowOnActiveVSync(vsyncTimestamp: ts)
-            }
         }
 
         let scrollStart = CACurrentMediaTime()
         vsyncB.reset()
-        metalProxyB?.reset()
+        let framesBefore = sessB.presentedFrameCount()
         while CACurrentMediaTime() - scrollStart < scrollSeconds {
             try await Task.sleep(for: .milliseconds(50))
         }
-        viewB.smoothScroll(pixelDeltaY: 0, began: false, ended: true)
+        viewB.applySmoothScroll(pixelDeltaY: 0, began: false, ended: true)
         let scrollEnd = CACurrentMediaTime()
         vsyncB.stop()
 
@@ -208,11 +182,7 @@ extension TerminalPerformanceBaselineBench {
             duration: scrollElapsed,
             targetFPS: vsyncB.targetFPS
         )
-        let metalScrollStats = computeFrameStats(
-            timestamps: metalProxyB?.drawTimestamps ?? [],
-            duration: scrollElapsed,
-            targetFPS: vsyncB.targetFPS
-        )
+        let metalFrames = max(0, sessB.presentedFrameCount() - framesBefore)
         let scrollResult = ScrollBenchResult(
             fillElapsedSeconds: fillElapsed,
             scrollbackLinesActual: actualYBase,
@@ -226,18 +196,11 @@ extension TerminalPerformanceBaselineBench {
             vsyncP95IntervalMs: vsyncScrollStats.p95IntervalMs,
             vsyncP99IntervalMs: vsyncScrollStats.p99IntervalMs,
             vsyncMaxIntervalMs: vsyncScrollStats.maxIntervalMs,
-            metalFramesDrawn: metalProxyB?.drawTimestamps.count ?? 0,
-            metalAvgFPS: metalScrollStats.avgFPS,
-            metalWorst1sFPS: metalScrollStats.worst1sFPS,
-            metalMaxIntervalMs: metalScrollStats.maxIntervalMs
+            metalFramesDrawn: metalFrames,
+            metalAvgFPS: Double(metalFrames) / scrollElapsed,
+            metalWorst1sFPS: vsyncScrollStats.worst1sFPS,
+            metalMaxIntervalMs: vsyncScrollStats.maxIntervalMs
         )
-        print(String(
-            format: "[AIRTTY-BENCH] [%@] (b) scroll %d lines (%.1fs, steps=%d): vsync avg=%.1f worst1s=%.1f dropped=%d p99=%.1fms max=%.1fms | metal avg=%.1f worst1s=%.1f draws=%d",
-            kind.label, actualYBase, scrollElapsed, scrollSteps,
-            scrollResult.vsyncAvgFPS, scrollResult.vsyncWorst1sFPS, scrollResult.vsyncDroppedFrames,
-            scrollResult.vsyncP99IntervalMs, scrollResult.vsyncMaxIntervalMs,
-            scrollResult.metalAvgFPS, scrollResult.metalWorst1sFPS, scrollResult.metalFramesDrawn
-        ))
         return (scrollResult, vsyncB.isTimerFallback, vsyncB.targetFPS)
     }
 
@@ -269,9 +232,6 @@ extension TerminalPerformanceBaselineBench {
             let pFrame = NSRect(x: CGFloat(idx) * paneWidth, y: 0, width: paneWidth, height: gridSize.height)
             let s = try await openSession(kind: kind, frame: pFrame, scrollback: 10_000)
             containerC.addSubview(s.terminal)
-            if SSHTerminalSession.isMetalHardwareSupported && !s.terminal.isUsingMetalRenderer {
-                try? s.terminal.setUseMetal(true)
-            }
             if let ssh = s.sshSession {
                 ssh.isPresented = true
                 ssh.start(focusOnConnect: false)
@@ -279,7 +239,6 @@ extension TerminalPerformanceBaselineBench {
             sessionsC.append(s)
         }
 
-        // Wait for all SSH sessions to connect before launching synchronized streams.
         let allConnectDeadline = CACurrentMediaTime() + 25
         for s in sessionsC {
             if let ssh = s.sshSession {
@@ -292,36 +251,18 @@ extension TerminalPerformanceBaselineBench {
                     }
                     try await Task.sleep(for: .milliseconds(25))
                 }
-                if SSHTerminalSession.isMetalHardwareSupported && !s.terminal.isUsingMetalRenderer {
-                    try? s.terminal.setUseMetal(true)
-                }
             }
         }
         await vsyncC.startAndVerify()
-        if vsyncC.isTimerFallback {
-            var lastReqs = sessionsC.map { $0.terminal.metalRenderer?.redrawRequestCountForTesting ?? 0 }
-            let views = sessionsC.map(\.terminal)
-            vsyncC.onTick = { ts in
-                for i in views.indices {
-                    guard let renderer = views[i].metalRenderer else { continue }
-                    let req = renderer.redrawRequestCountForTesting
-                    if req != lastReqs[i] || renderer.pendingRedraw {
-                        lastReqs[i] = req
-                        renderer.drawNowOnActiveVSync(vsyncTimestamp: ts)
-                    }
-                }
-            }
-        }
         try await Task.sleep(for: .milliseconds(250))
 
         let runSecs = Int(ceil(concurrentSeconds)) + 2
-        let batchPerTick = max(10, streamLinesPerSec / 20) // emit every 50ms -> deterministic sustained rate
+        let batchPerTick = max(10, streamLinesPerSec / 20)
         for (idx, s) in sessionsC.enumerated() {
             let cmd = "python3 -u -c 'import sys,time; t=time.monotonic()+\(runSecs); n=0; line=\"2026-12-08T14:00:00Z INFO sess=\(idx) worker=stream payload=0123456789abcdef0123456789abcdef\\n\"*\(batchPerTick)\nwhile time.monotonic()<t: sys.stdout.write(line); sys.stdout.flush(); n+=\(batchPerTick); time.sleep(0.05)'"
             s.sendCommand(cmd)
         }
 
-        // 1s warmup so all 5 producers are running concurrently.
         try await Task.sleep(for: .seconds(1))
 
         var rssSamples: [Double] = []
@@ -348,18 +289,12 @@ extension TerminalPerformanceBaselineBench {
         }
 
         vsyncC.stop()
-        for s in sessionsC {
-            if let cb = s.terminal.inProcessCallbacks, cb.isRunning() {
-                cb.sendData([0x03], .interactive)
-            } else {
-                s.terminal.send(source: s.terminal, data: [0x03][...])
-            }
-        }
+        for s in sessionsC { s.sendInterrupt() }
         try await Task.sleep(for: .milliseconds(150))
         for s in sessionsC { s.stop() }
         sessionsC.removeAll()
 
-        let concurrentResult = ConcurrentBenchResult(
+        return ConcurrentBenchResult(
             sessionCount: concurrentCount,
             sampleDurationSeconds: CACurrentMediaTime() - sampleStart,
             sampleCount: rssSamples.count,
@@ -373,12 +308,5 @@ extension TerminalPerformanceBaselineBench {
             avgCPUPercent: average(cpuSamples),
             peakCPUPercent: cpuSamples.max() ?? 0
         )
-        print(String(
-            format: "[AIRTTY-BENCH] [%@] (c) %d concurrent: RSS avg=%.1fMiB peak=%.1fMiB (delta +%.1f), footprint peak=%.1fMiB, CPU avg=%.1f%% peak=%.1f%%",
-            kind.label, concurrentCount, concurrentResult.avgRSSMiB, concurrentResult.peakRSSMiB,
-            concurrentResult.peakRSSMiB - concurrentResult.baselineRSSMiB,
-            concurrentResult.peakFootprintMiB, concurrentResult.avgCPUPercent, concurrentResult.peakCPUPercent
-        ))
-        return concurrentResult
     }
 }

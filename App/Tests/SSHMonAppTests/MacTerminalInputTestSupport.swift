@@ -44,6 +44,7 @@ final class TestInMemoryClipboard: TerminalClipboard {
 final class StubMacTerminalSurfaceHost: NSView, MacTerminalSurfaceHosting {
     var hostedSurfaceView: NSView? { self }
     var renderSurface: TerminalRenderSurface?
+    var hostedRenderSurface: TerminalRenderSurface? { renderSurface }
     var latestPresentedSnapshot: TerminalPresentedSnapshot?
     weak var eventDelegate: (any MacTerminalViewEventDelegate)?
 
@@ -55,7 +56,7 @@ final class StubMacTerminalSurfaceHost: NSView, MacTerminalSurfaceHosting {
     private(set) var appliedLayouts: [TerminalLayoutPresentation] = []
     private(set) var appearanceUpdates: [(TerminalAppearancePresentation, TerminalAccessibilityPreferences)] = []
     private(set) var policyUpdates: [TerminalSurfacePolicyState] = []
-    private(set) var searchSummaries: [MacTerminalSearchSummary] = []
+    private(set) var searchSummaries: [TerminalSearchSummary] = []
     private(set) var findBarVisibilityHistory: [Bool] = []
 
     var latestIMEComposition: TerminalIMEComposition? {
@@ -109,7 +110,7 @@ final class StubMacTerminalSurfaceHost: NSView, MacTerminalSurfaceHosting {
         policyUpdates.append(policy)
     }
 
-    func updateSearchSummary(_ summary: MacTerminalSearchSummary) {
+    func updateSearchSummary(_ summary: TerminalSearchSummary) {
         searchSummaries.append(summary)
     }
 }
@@ -122,6 +123,7 @@ final class RecordingMacTerminalSessionDriver: MacTerminalSessionDriver {
     let renderSource: TerminalRenderSource
     var isRequestingControl: Bool = false
     var writeTarget: TerminalWriteTarget?
+    var currentAttachmentIdentity: TerminalAttachmentIdentity?
     var lastCloseOutcome: TerminalCloseOutcome?
 
     private(set) var sentInputs: [TerminalInput] = []
@@ -313,9 +315,17 @@ final class RecordingMacTerminalSessionDriver: MacTerminalSessionDriver {
     func reconnectNow() { reconnectNowCount += 1 }
     func attachIfDeferred() async -> AirTTYTerminalStartResult { .started }
     func detach() async { detachCount += 1 }
-    func close() async {}
-    func forget(terminating: Bool) async -> TerminalForgetOutcome {
-        forgetCalls.append(terminating)
+    @discardableResult
+    func close(expecting expected: TerminalAttachmentIdentity) async -> TerminalCloseOutcome {
+        _ = expected
+        return .confirmedHostExit(exitCode: 0)
+    }
+    @discardableResult
+    func forget(_ mode: TerminalForgetMode) async -> TerminalForgetOutcome {
+        switch mode {
+        case .historyOnly: forgetCalls.append(false)
+        case .terminating: forgetCalls.append(true)
+        }
         return .forgotten
     }
     func saveCheckpoint() async {}

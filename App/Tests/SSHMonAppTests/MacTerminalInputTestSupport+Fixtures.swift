@@ -133,6 +133,10 @@ final class ControlledTerminalPTYTransport: TerminalPTYTransport {
         return .started
     }
 
+    func emit(_ event: AirTTYTerminalEvent) {
+        streamContinuation.yield(event)
+    }
+
     func emitOutput(_ text: String) {
         let data = Data(text.utf8)
         let (start, end, gen) = stateLock.withLock { s -> (UInt64, UInt64, UInt64) in

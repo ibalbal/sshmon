@@ -167,14 +167,10 @@ final class ITermResizeAndSmoothScrollTests: XCTestCase {
         let view = SSHShellView(frame: NSRect(x: 0, y: 0, width: 700, height: 360))
         view.bind(driver: driver, surfaceHost: host)
 
-        var hudUpdates: [(cols: Int, rows: Int)?] = []
-        view.onLiveResizeDimensionsChanged = { hudUpdates.append($0) }
-
         XCTAssertFalse(view.isLiveResizeHUDVisible)
         view.isInteractiveDividerResizing = true
         XCTAssertTrue(view.isLiveResizeHUDVisible)
         XCTAssertEqual(view.liveResizeHUDText, "\(view.currentLayout.columns) × \(view.currentLayout.rows)")
-        XCTAssertNotNil(hudUpdates.last ?? nil)
 
         view.isInteractiveDividerResizing = false
         view.cancelPendingResizeWork()

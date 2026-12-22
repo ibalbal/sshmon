@@ -63,7 +63,7 @@ final class WorkbenchShellTests: XCTestCase {
         session.status = .connecting
         XCTAssertEqual(model.workbenchNodes.last?.routeSource.summary(languageCode: "zh"), "等待路由")
         let relay = AirTTYRoute(kind: .meshRelay, engine: .netd, rttMs: -1, peerService: .peer, observedAt: .now)
-        session.applyConnectionSnapshot(.init(route: relay, state: .connected))
+        session.sessionSnapshot = .init(route: relay, state: .connected)
         XCTAssertEqual(model.workbenchNodes.last?.routeSource.route, relay)
         XCTAssertEqual(model.routeSource(for: peer).route, relay)
         XCTAssertEqual(model.routeSource(for: hostSSH).route, relay)
@@ -93,7 +93,7 @@ final class WorkbenchShellTests: XCTestCase {
         await service.emitRouteUpdate(updated, forSession: "terminal")
         await service.emitStateUpdate(.connected, forSession: "terminal")
         let current = await service.events.current.sessions["terminal"]
-        terminal.applyConnectionSnapshot(try XCTUnwrap(current))
+        terminal.sessionSnapshot = try XCTUnwrap(current)
         XCTAssertEqual(model.workbenchNodes.last?.routeSource.route, updated)
         await service.emitStateUpdate(.connected, forSession: "monitor")
         host.monitorSession = await service.events.current.sessions["monitor"]
@@ -289,14 +289,14 @@ final class WorkbenchShellTests: XCTestCase {
         let sessionA = WorkbenchSessionItem(
             id: UUID(), nodeID: WorkbenchNodeItem.localMacNodeID, title: "claude",
             directory: "~", statusText: "ok", isConnected: true, isDetached: false,
-            hasUnreadOutput: false, isLocalScaffold: true, launchCommand: "claude",
-            agentKind: .claude, turnState: .waitingApproval, pendingApproval: nil
+            hasUnreadOutput: false, launchCommand: "claude",
+            agentKind: .claude, turnState: .waitingApproval, pendingApproval: nil, isDemoPreview: true
         )
         let sessionB = WorkbenchSessionItem(
             id: UUID(), nodeID: WorkbenchNodeItem.localMacNodeID, title: "zsh",
             directory: "~", statusText: "ok", isConnected: true, isDetached: false,
-            hasUnreadOutput: false, isLocalScaffold: true, launchCommand: nil,
-            agentKind: nil, turnState: .idle, pendingApproval: nil
+            hasUnreadOutput: false, launchCommand: nil,
+            agentKind: nil, turnState: .idle, pendingApproval: nil, isDemoPreview: true
         )
         let now = Date()
         let approvalForA = WorkbenchPendingApproval(
@@ -321,9 +321,9 @@ final class WorkbenchShellTests: XCTestCase {
         let hostID = try XCTUnwrap(model.servers.first?.id)
         XCTAssertNil(model.existingSFTPSession(for: hostID))
         XCTAssertTrue(model.sftpSessions.isEmpty)
-        model.ensureWorkbenchSFTPSessionPresented(for: hostID)
+        model.ensureWorkbenchSFTPSessionPresented(for: hostID, in: model.workbenchState)
         XCTAssertTrue(model.existingSFTPSession(for: hostID)?.isPresented == true)
-        model.syncWorkbenchPresentedSFTP(for: nil)
+        model.syncWorkbenchPresentedSFTP(for: nil, in: model.workbenchState)
         XCTAssertFalse(model.existingSFTPSession(for: hostID)?.isPresented == true)
 
         let now = Date()
@@ -338,8 +338,8 @@ final class WorkbenchShellTests: XCTestCase {
             WorkbenchSessionItem(
                 id: localID, nodeID: WorkbenchNodeItem.localMacNodeID, title: "claude",
                 directory: "~", statusText: "ok", isConnected: true, isDetached: false,
-                hasUnreadOutput: false, isLocalScaffold: true, launchCommand: "claude",
-                agentKind: .claude, turnState: .waitingApproval, pendingApproval: localApproval
+                hasUnreadOutput: false, launchCommand: "claude",
+                agentKind: .claude, turnState: .waitingApproval, pendingApproval: localApproval, isDemoPreview: true
             )
         ]
         model.resolveWorkbenchApproval(localApproval, decision: .deny)
@@ -355,7 +355,7 @@ final class WorkbenchShellTests: XCTestCase {
 
         // Close remote tab helper updates revision & removes from terminalSessions.
         let beforeRev = model.workspaceRevision
-        model.closeWorkbenchRemoteTab(probePane.id)
+        model.requestCloseRemoteTab(probePane.id, in: nil)
         XCTAssertGreaterThan(model.workspaceRevision, beforeRev)
         XCTAssertNil(model.session(byTabID: probePane.id))
         await model.shutdown()

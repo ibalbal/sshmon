@@ -301,11 +301,12 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
             "DYLD_INSERT_LIBRARIES": "/tmp/evil.dylib"
         ])
         XCTAssertEqual(sanitized, ["AIRTTY_WORKSPACE": "/tmp/ws"])
-        XCTAssertEqual(LocalPTYLaunchSpec.resolveCommandSpec(shellPath: "/bin/zsh", command: nil), (nil, []))
-        XCTAssertEqual(
-            LocalPTYLaunchSpec.resolveCommandSpec(shellPath: "/bin/zsh", command: "claude"),
-            ("/bin/zsh", ["-l", "-i", "-c", "claude"])
-        )
+        let emptySpec = LocalPTYLaunchSpec.resolveCommandSpec(shellPath: "/bin/zsh", command: nil)
+        XCTAssertNil(emptySpec.command)
+        XCTAssertEqual(emptySpec.args, [])
+        let claudeSpec = LocalPTYLaunchSpec.resolveCommandSpec(shellPath: "/bin/zsh", command: "claude")
+        XCTAssertEqual(claudeSpec.command, "/bin/zsh")
+        XCTAssertEqual(claudeSpec.args, ["-l", "-i", "-c", "claude"])
     }
 }
 

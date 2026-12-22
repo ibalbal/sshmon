@@ -243,20 +243,13 @@ final class AirTTYWorkbenchPromptScreenshotTests: XCTestCase {
         host.streamDenial = nil
         session.status = .connecting
         session.overlayState.reconnectStartedAt = .now - .seconds(8)
-        session.applyInputNotice(.queued(totalBytes: 216))
         try capture(TerminalStageView(session: session, hostState: host, connect: {}), to: directory
             .appendingPathComponent("reconnecting.png"))
-        session.applyInputNotice(.queued(totalBytes: 65_536))
-        session.applyInputNotice(.queueFull(rejectedBytes: 1))
-        try capture(TerminalStageView(session: session, hostState: host, connect: {}), to: directory
-            .appendingPathComponent("queue-full.png"))
         session.status = .daemonRestarting
-        session.applyInputNotice(.queued(totalBytes: 216))
         try capture(TerminalStageView(session: session, hostState: host, connect: {}), to: directory
             .appendingPathComponent("service-restarting.png"))
         session.overlayState.reconnectStartedAt = nil
         session.status = .connected
-        session.applyInputNotice(.discarded(bytes: 216))
         try capture(TerminalStageView(session: session, hostState: host, connect: {}), to: directory
             .appendingPathComponent("new-session.png"))
         await model.shutdown()

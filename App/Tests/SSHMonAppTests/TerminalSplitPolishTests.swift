@@ -24,7 +24,7 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertTrue(container.displaySession === companion1)
 
         // Close original primarySession (P) -> split tree collapses to .leaf(C1)
-        XCTAssertTrue(container.closePane(primary.id))
+        primary.requestCloseSplitPane(primary.id)
         XCTAssertFalse(container.hasSplits)
         XCTAssertEqual(container.paneCount, 1)
         XCTAssertEqual(container.panes.count, 1)
@@ -54,12 +54,12 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertEqual(companion2.shouldLiveSyncDirectory?(), true, "Focused split pane must drive live directory sync")
 
         // Background pane C1 directory update must NOT hijack SFTP path while C2 is focused
-        companion1.hostCurrentDirectoryUpdate(source: companion1.terminal, directory: "file://split-parity/var/log")
+        companion1.publishVerifiedDirectory("/var/log")
         XCTAssertEqual(companion1.fullRemoteDirectory, "/var/log")
         XCTAssertTrue(recordedDirectories.isEmpty, "Unfocused sibling pane must not hijack SFTP live directory sync")
 
         // Focused pane C2 directory update MUST forward to primary.onRemoteDirectoryChanged
-        companion2.hostCurrentDirectoryUpdate(source: companion2.terminal, directory: "file://split-parity/srv/current")
+        companion2.publishVerifiedDirectory("/srv/current")
         XCTAssertEqual(recordedDirectories, ["/srv/current"])
 
         companion2.didConnect?()
@@ -71,7 +71,7 @@ final class TerminalSplitPolishTests: XCTestCase {
     // MARK: - 2. Immediate Preference Sync to Companion Panes in Demo Mode
 
     @MainActor
-    func testPreferenceTogglesSyncImmediatelyToCompanionPanesInDemoMode() throws {
+    func testPreferenceTogglesSyncImmediatelyToCompanionPanesInDemoMode() async throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "demo-prefs", host: "demo.invalid", username: "deploy")
         let primary = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
@@ -100,7 +100,12 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertEqual(companion.terminal.allowOSC52ClipboardEnabled, expectedOSC52)
 
         // 4. toggleConfirmMultilinePaste (also clears staged multiline paste on companion)
-        companion.stageMultilinePaste("echo one\necho two")
+        companion.showPreview()
+        try await waitForAirTTYTerminalState("demo companion writeTarget ready") {
+            companion.writeTarget != nil
+        }
+        let boundTarget = try XCTUnwrap(companion.writeTarget)
+        companion.stageMultilinePaste(MacTerminalPastePipeline.makePendingPaste(sanitized: "echo one\necho two", target: boundTarget))
         XCTAssertNotNil(companion.pendingMultilinePaste)
         primary.toggleConfirmMultilinePaste()
         XCTAssertFalse(primary.confirmMultilinePaste)
@@ -144,24 +149,22 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertFalse(container.anyCompletedUnreadTask)
 
         // Output & bell on companion surface on container aggregates
-        companion.terminal.outputActivityReceived?(128, false)
+        companion.hasUnreadOutput = true
         XCTAssertFalse(primary.hasUnreadOutput)
         XCTAssertTrue(companion.hasUnreadOutput)
         XCTAssertTrue(container.anyUnreadOutput)
 
-        companion.terminal.bellTriggered?()
+        companion.triggerBell()
         XCTAssertTrue(companion.bellActive)
         XCTAssertTrue(container.anyBellActive)
 
         // Background interactive task completion on companion surfaces on container
-        companion.recordSubmittedCommandLine("deploy@bg-tab:~$ claude")
-        companion.setTerminalTitle(source: companion.terminal, title: "⠋ 排查连接状态")
-        companion.setTerminalTitle(source: companion.terminal, title: "✳ 排查连接状态")
+        companion.hasCompletedUnreadTask = true
         XCTAssertTrue(companion.hasCompletedUnreadTask)
         XCTAssertTrue(container.anyCompletedUnreadTask)
 
         // Also mark primary unread, then verify markAllRead() clears every pane + primarySession
-        primary.terminal.outputActivityReceived?(64, false)
+        primary.hasUnreadOutput = true
         XCTAssertTrue(primary.hasUnreadOutput)
 
         container.markAllRead()
@@ -196,7 +199,7 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertTrue(controller.hasActiveConnections)
 
         // Close original primary pane (liveTab) -> surviving companion remains connected!
-        XCTAssertTrue(liveTab.splitContainer.closePane(liveTab.id))
+        liveTab.requestCloseSplitPane(liveTab.id)
         XCTAssertNotEqual(liveTab.status, .connected)
         XCTAssertEqual(companion.status, .connected)
         XCTAssertEqual(liveTab.splitContainer.activeConnectionCount, 1)

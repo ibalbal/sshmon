@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
 import os
-import SSHMonCore
+@testable import SSHMonCore
 import SSHMonSSHMac
 import SSHMonTestSupport
+import SwiftTerm
 import XCTest
 @testable import SSHMonApp
 
@@ -141,6 +142,10 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         let item = session.toSessionItem()
         XCTAssertTrue(item.isDemoPreview)
         let core = try XCTUnwrap(session.core)
+        try await waitForAirTTYTerminalState("demo output rendered") {
+            core.metrics.totalParsedBytes > 0
+        }
+        await core.waitUntilParserIdle()
         let screen = await core.screenText(range: TerminalTextRange(startRow: 0, startCol: 0, endRow: 23, endCol: 79))
         XCTAssertTrue(screen.contains("AirTTY Demo"), screen)
         await session.detach()
@@ -189,11 +194,91 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         session.restart(additionalEnv: ["AIRTTY_WORKSPACE_ROOT": expectedRoot], injectHookEnv: true)
         await session.waitForLaunchSettlement()
 
+        #if SSHMON_MAS
+        XCTAssertTrue(launcher.requests.isEmpty, "MAS sandbox must never invoke local PTY launcher")
+        guard case .policyDenied = session.createFailure else {
+            return XCTFail("Expected MAS .policyDenied createFailure, got \(String(describing: session.createFailure))")
+        }
+        #else
         XCTAssertEqual(launcher.requests.count, 2)
         XCTAssertEqual(launcher.requests[0].sessionID, paneID)
         XCTAssertEqual(launcher.requests[1].sessionID, paneID, "Hook UUID must stay identical to pane ID across restart")
         XCTAssertEqual(launcher.requests[0].env["AIRTTY_WORKSPACE_ROOT"], expectedRoot)
         XCTAssertEqual(launcher.requests[1].env["AIRTTY_WORKSPACE_ROOT"], expectedRoot)
+        #endif
+        await session.detach()
+    }
+
+    func testLocalPTYSessionRestartUsesCurrentSurfaceLayoutDimensions() async throws {
+        _ = NSApplication.shared
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("airtty-app-restart-size-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            do {
+                if FileManager.default.fileExists(atPath: tempDir.path) {
+                    try FileManager.default.removeItem(at: tempDir)
+                }
+            } catch {
+                XCTFail("Failed to remove temp dir: \(error)")
+            }
+        }
+
+        let service = FakeConnectionService(defaultRoute: AirTTYRoute(
+            kind: .local, engine: nil, via: nil, rttMs: 0, bypassTUN: false,
+            interface: nil, peerService: nil, observedAt: Date()
+        ))
+        let launcher = RecordingLocalPTYLauncher()
+        let session = LocalPTYSession(
+            request: WorkbenchLaunchRequest(
+                nodeID: WorkbenchNodeItem.localMacNodeID,
+                directory: "/tmp",
+                preset: .claudeCode,
+                customCommand: ""
+            ),
+            isDemo: false,
+            isDark: true,
+            appearanceStore: makeTestAppearanceStore(),
+            connectionService: service,
+            localPTYLauncher: launcher,
+            checkpoints: TerminalCheckpointStore(directory: tempDir),
+            initialSize: TerminalSize(cols: 80, rows: 24)
+        )
+
+        let initialCols = session.columns
+        let initialRows = session.rows
+        XCTAssertEqual(initialCols, session.surfaceView.currentLayoutSnapshot.columns)
+        XCTAssertEqual(initialRows, session.surfaceView.currentLayoutSnapshot.rows)
+
+        session.start(injectHookEnv: false)
+        await session.waitForLaunchSettlement()
+
+        // Resize the terminal view directly (simulating a window resize when sizeChanged does not fire).
+        session.terminal.frame = NSRect(x: 0, y: 0, width: 1200, height: 720)
+        session.terminal.layoutSubtreeIfNeeded()
+        let resizedLayout = session.surfaceView.currentLayoutSnapshot
+        XCTAssertGreaterThan(resizedLayout.columns, initialCols)
+        XCTAssertGreaterThan(resizedLayout.rows, initialRows)
+        XCTAssertEqual(session.columns, resizedLayout.columns)
+        XCTAssertEqual(session.rows, resizedLayout.rows)
+
+        session.restart(injectHookEnv: false)
+        await session.waitForLaunchSettlement()
+
+        #if SSHMON_MAS
+        XCTAssertTrue(launcher.requests.isEmpty, "MAS sandbox must never invoke local PTY launcher")
+        guard case .policyDenied = session.createFailure else {
+            return XCTFail("Expected MAS .policyDenied createFailure, got \(String(describing: session.createFailure))")
+        }
+        #else
+        XCTAssertEqual(launcher.requests.count, 2)
+        XCTAssertEqual(launcher.requests[0].size, TerminalSize(cols: initialCols, rows: initialRows))
+        XCTAssertEqual(
+            launcher.requests[1].size,
+            TerminalSize(cols: resizedLayout.columns, rows: resizedLayout.rows),
+            "Restart must use the live surface layout snapshot dimensions, not stale initial size"
+        )
+        #endif
         await session.detach()
     }
 
@@ -237,6 +322,12 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         await session.waitForLaunchSettlement()
 
         let pane = WorkbenchLocalTerminalPane(activeSession: session, onRestartSession: {})
+        #if SSHMON_MAS
+        guard case .createFailed(.policyDenied) = pane.primaryBanner else {
+            return XCTFail("Expected MAS .policyDenied banner, got \(String(describing: pane.primaryBanner))")
+        }
+        XCTAssertTrue(service.openedPTYRequests.isEmpty)
+        #else
         try await waitForCondition("plain shell link failure surfaces banner") {
             session.linkError == expectedError
         }
@@ -252,6 +343,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         try await waitForCondition("exited plain shell surfaces exited banner") {
             pane.primaryBanner == .exited(0)
         }
+        #endif
     }
 
     func testWorkbenchLocalTerminalPaneSurfacesReconciledExitWithoutRetryAndUnconfirmedClose() async throws {
@@ -316,8 +408,13 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         await session.waitForLaunchSettlement()
 
         let pane = WorkbenchLocalTerminalPane(activeSession: session, onRestartSession: {})
+        #if SSHMON_MAS
+        guard case .createFailed(.policyDenied) = pane.primaryBanner else {
+            return XCTFail("Expected MAS .policyDenied banner, got \(String(describing: pane.primaryBanner))")
+        }
+        #else
         // Closing while creation result is indeterminate keeps tab and shows background-list prompt.
-        let closeOutcome = await session.forget(terminating: true)
+        let closeOutcome = await session.closeUnattachedTab()
         XCTAssertEqual(closeOutcome, .terminationUnconfirmed(error: nil))
         guard case .lifecycle(.terminationUnconfirmed(let msg)) = pane.primaryBanner else {
             return XCTFail("Expected terminationUnconfirmed banner, got \(String(describing: pane.primaryBanner))")
@@ -329,6 +426,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         XCTAssertTrue(reconciled)
         XCTAssertEqual(pane.primaryBanner, .reconciledExited(9))
         XCTAssertNil(session.createFailure)
+        #endif
     }
 
     func testLocalPTYSessionForwardsCoreQuotaHintToOnOutputChunkAndQuotaCoordinator() async throws {
@@ -371,6 +469,13 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
             quotaCoordinator.ingestTerminalText(text, agentKind: .claude, nodeID: "local", sessionID: session.id, immediate: true)
         }
         session.start(injectHookEnv: false)
+        #if SSHMON_MAS
+        await session.waitForLaunchSettlement()
+        guard case .policyDenied = session.createFailure else {
+            return XCTFail("Expected MAS .policyDenied failure, got \(String(describing: session.createFailure))")
+        }
+        XCTAssertTrue(service.openedPTYRequests.isEmpty)
+        #else
         try await waitForCondition("local session attaches") { session.isConnected }
         let handle = try XCTUnwrap(service.ptyHandles[service.openedPTYRequests[0].sessionID])
         handle.emitOutput("Current session\r\n45% left\r\nResets in 1h 30m\r\n")
@@ -378,6 +483,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
             quotaCoordinator.snapshotsByAgent[.claude]?.fiveHour?.remainingPercent == 45
         }
         XCTAssertTrue(capturedChunk?.contains("45% left") == true)
+        #endif
         await session.detach()
     }
 

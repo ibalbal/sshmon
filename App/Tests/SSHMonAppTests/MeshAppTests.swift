@@ -420,8 +420,8 @@ final class MeshAppTests: XCTestCase {
     }
 
     @MainActor
-    func terminalText(_ terminal: TerminalView) -> String {
-        String(decoding: terminal.getTerminal().getBufferAsData(), as: UTF8.self)
+    func terminalText(_ session: SSHTerminalSession) async -> String {
+        await terminalScreenText(of: session)
     }
 }
 

@@ -1,0 +1,452 @@
+import AppKit
+import Foundation
+import SSHMonTestSupport
+import SwiftTerm
+import SwiftUI
+import XCTest
+@testable import SSHMonApp
+@testable import SSHMonCore
+@testable import SSHMonSSHMac
+
+/// Table-driven consistency tests proving that for every `WorkbenchStageContent` case,
+/// the rendered `WorkbenchRootView` stage terminal identity matches `resolve(...).terminalSessionID`,
+/// and pure `WorkbenchStageResolution.resolve(...)` enforces width==0, Bot-owned filtering, and zero fallbacks.
+extension MacP205CDFix3RegressionTests {
+
+    func test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity() async throws {
+        _ = NSApplication.shared
+        let server = ServerDefinition(name: "fix3-matrix", host: "10.31.0.20", username: "dev", usesSSHConfig: false)
+        let harness = try makeHarness(servers: [server])
+        defer { cleanupHarness(harness) }
+        let model = harness.model
+        let service = harness.service
+
+        // Standalone local & remote (with split) terminals.
+        let (standaloneLocal, _) = try await makeConnectedLocalPTY(in: model, title: "standalone-local")
+        let standaloneRemotePane1 = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
+        standaloneRemotePane1.shellIntegrationAutoInject = false
+        _ = try await openAirTTYTestTerminal(standaloneRemotePane1, using: service, route: testRoute)
+        let standaloneRemotePane2 = try XCTUnwrap(standaloneRemotePane1.splitRight())
+        standaloneRemotePane2.shellIntegrationAutoInject = false
+        let ptySplit2 = try await nextAirTTYTestEvent(service.openedPTYHandles, "matrix split pane 2")
+        await service.emitRouteUpdate(testRoute, forSession: ptySplit2.sessionID)
+        await service.emitStateUpdate(.connected, forSession: ptySplit2.sessionID)
+        try await waitForAirTTYTerminalState("matrix split pane 2 connected") {
+            standaloneRemotePane2.status == .connected && standaloneRemotePane2.currentAttachmentIdentity != nil
+        }
+
+        // Bot-owned local & remote (with split) terminals.
+        let (botLocal, _) = try await makeConnectedLocalPTY(in: model, title: "bot-local")
+        let botRemotePane1 = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
+        botRemotePane1.shellIntegrationAutoInject = false
+        _ = try await openAirTTYTestTerminal(botRemotePane1, using: service, route: testRoute)
+        let botRemotePane2 = try XCTUnwrap(botRemotePane1.splitRight())
+        botRemotePane2.shellIntegrationAutoInject = false
+        let botPtySplit2 = try await nextAirTTYTestEvent(service.openedPTYHandles, "matrix bot split pane 2")
+        await service.emitRouteUpdate(testRoute, forSession: botPtySplit2.sessionID)
+        await service.emitStateUpdate(.connected, forSession: botPtySplit2.sessionID)
+        try await waitForAirTTYTerminalState("matrix bot split pane 2 connected") {
+            botRemotePane2.status == .connected && botRemotePane2.currentAttachmentIdentity != nil
+        }
+
+        let localBot = model.workbenchBotStore.createBot(
+            name: "LocalBot",
+            goal: "",
+            primaryNodeID: WorkbenchNodeItem.localMacNodeID,
+            workingDirectory: "~",
+            engine: "claude",
+            initialSessionID: botLocal.id
+        )
+        let remoteBot = model.workbenchBotStore.createBot(
+            name: "RemoteBot",
+            goal: "",
+            primaryNodeID: server.id,
+            workingDirectory: "~",
+            engine: "claude",
+            initialSessionID: botRemotePane1.id
+        )
+        let archivedBot = model.workbenchBotStore.createBot(
+            name: "ArchivedBot",
+            goal: "",
+            primaryNodeID: server.id,
+            workingDirectory: "~",
+            engine: "claude"
+        )
+        model.workbenchBotStore.archiveBot(archivedBot.id)
+
+        // Pure width==0 & threshold unit checks (before mounting any window).
+        let unlaidState = WorkbenchState()
+        unlaidState.selectedBotID = localBot.id
+        unlaidState.botStageMode = .conversation
+        unlaidState.botSplitTerminalVisible = true
+        XCTAssertEqual(unlaidState.stageWidth, 0)
+        XCTAssertEqual(
+            model.resolveWorkbenchStage(in: unlaidState),
+            .botConversation(botID: localBot.id),
+            "stageWidth == 0 (unlaid out) MUST refuse to emit .botSplit"
+        )
+
+        unlaidState.updateStageWidth(WorkbenchStageResolution.minimumBotSplitStageWidth - 1)
+        XCTAssertEqual(model.resolveWorkbenchStage(in: unlaidState), .botConversation(botID: localBot.id))
+        unlaidState.updateStageWidth(WorkbenchStageResolution.minimumBotSplitStageWidth)
+        XCTAssertEqual(
+            model.resolveWorkbenchStage(in: unlaidState),
+            .botSplit(botID: localBot.id, terminal: .local(sessionID: botLocal.id))
+        )
+
+        // Mount a real WorkbenchWindowController and drive every `WorkbenchStageContent` case in a table.
+        let controller = model.openPrimaryWorkbenchWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
+        defer { controller.detachAndClose() }
+        controller.state.sidebarVisible = false
+        controller.state.companionVisible = false
+
+        struct MatrixCase {
+            let label: String
+            let windowWidth: CGFloat
+            let setup: @MainActor () -> Void
+            let expected: WorkbenchStageContent
+        }
+
+        let missingSessionID = UUID()
+        let cases: [MatrixCase] = [
+            MatrixCase(
+                label: "empty-nil-selection",
+                windowWidth: 1080,
+                setup: {
+                    controller.state.selectedBotID = nil
+                    controller.state.selectedNodeID = WorkbenchNodeItem.localMacNodeID
+                    controller.state.selectedSessionID = nil
+                },
+                expected: .empty
+            ),
+            MatrixCase(
+                label: "empty-missing-selection-no-fallback",
+                windowWidth: 1080,
+                setup: {
+                    controller.state.selectedBotID = nil
+                    controller.state.selectedNodeID = server.id
+                    controller.state.selectedSessionID = missingSessionID
+                },
+                expected: .empty
+            ),
+            MatrixCase(
+                label: "empty-bot-owned-local-filtered",
+                windowWidth: 1080,
+                setup: {
+                    controller.state.selectedBotID = nil
+                    controller.state.selectedNodeID = WorkbenchNodeItem.localMacNodeID
+                    controller.state.selectedSessionID = botLocal.id
+                },
+                expected: .empty
+            ),
+            MatrixCase(
+                label: "empty-archived-bot",
+                windowWidth: 1080,
+                setup: {
+                    controller.state.selectedBotID = archivedBot.id
+                    controller.state.botStageMode = .conversation
+                    controller.state.botSplitTerminalVisible = false
+                },
+                expected: .empty
+            ),
+            MatrixCase(
+                label: "botConversation-no-split",
+                windowWidth: 1080,
+                setup: {
+                    controller.state.selectedBotID = localBot.id
+                    controller.state.botStageMode = .conversation
+                    controller.state.botSplitTerminalVisible = false
+                },
+                expected: .botConversation(botID: localBot.id)
+            ),
+            MatrixCase(
+                label: "botConversation-narrow-hides-split",
+                windowWidth: 780,
+                setup: {
+                    controller.state.selectedBotID = localBot.id
+                    controller.state.botStageMode = .conversation
+                    controller.state.botSplitTerminalVisible = true
+                },
+                expected: .botConversation(botID: localBot.id)
+            ),
+            MatrixCase(
+                label: "botConversation-missing-terminal-mode",
+                windowWidth: 1080,
+                setup: {
+                    controller.state.selectedBotID = localBot.id
+                    controller.state.botStageMode = .terminal(missingSessionID)
+                    controller.state.botSplitTerminalVisible = false
+                },
+                expected: .botConversation(botID: localBot.id)
+            ),
+            MatrixCase(
+                label: "botSplit-local",
+                windowWidth: 1080,
+                setup: {
+                    controller.state.selectedBotID = localBot.id
+                    controller.state.botStageMode = .conversation
+                    controller.state.botSplitTerminalVisible = true
+                },
+                expected: .botSplit(botID: localBot.id, terminal: .local(sessionID: botLocal.id))
+            ),
+            MatrixCase(
+                label: "botSplit-remote-split-pane2",
+                windowWidth: 1080,
+                setup: {
+                    botRemotePane1.splitContainer.focus(botRemotePane2.id, makeFirstResponder: false)
+                    controller.state.selectedBotID = remoteBot.id
+                    controller.state.botStageMode = .conversation
+                    controller.state.botSplitTerminalVisible = true
+                },
+                expected: .botSplit(
+                    botID: remoteBot.id,
+                    terminal: .remote(tabID: botRemotePane1.id, paneID: botRemotePane2.id)
+                )
+            ),
+            MatrixCase(
+                label: "botTerminal-local-narrow-allowed",
+                windowWidth: 780,
+                setup: {
+                    controller.state.selectedBotID = localBot.id
+                    controller.state.botStageMode = .terminal(botLocal.id)
+                    controller.state.botSplitTerminalVisible = false
+                },
+                expected: .botTerminal(botID: localBot.id, terminal: .local(sessionID: botLocal.id))
+            ),
+            MatrixCase(
+                label: "botTerminal-remote-split-pane2",
+                windowWidth: 1080,
+                setup: {
+                    botRemotePane1.splitContainer.focus(botRemotePane2.id, makeFirstResponder: false)
+                    controller.state.selectedBotID = remoteBot.id
+                    controller.state.botStageMode = .terminal(botRemotePane1.id)
+                    controller.state.botSplitTerminalVisible = false
+                },
+                expected: .botTerminal(
+                    botID: remoteBot.id,
+                    terminal: .remote(tabID: botRemotePane1.id, paneID: botRemotePane2.id)
+                )
+            ),
+            MatrixCase(
+                label: "localTerminal-standalone",
+                windowWidth: 1080,
+                setup: {
+                    controller.state.selectedBotID = nil
+                    controller.state.selectedNodeID = WorkbenchNodeItem.localMacNodeID
+                    controller.state.selectedSessionID = standaloneLocal.id
+                },
+                expected: .localTerminal(sessionID: standaloneLocal.id)
+            ),
+            MatrixCase(
+                label: "remoteTerminal-standalone-pane1",
+                windowWidth: 1080,
+                setup: {
+                    standaloneRemotePane1.splitContainer.focus(standaloneRemotePane1.id, makeFirstResponder: false)
+                    controller.state.selectedBotID = nil
+                    controller.state.selectedNodeID = server.id
+                    controller.state.selectedSessionID = standaloneRemotePane1.id
+                },
+                expected: .remoteTerminal(tabID: standaloneRemotePane1.id, paneID: standaloneRemotePane1.id)
+            ),
+            MatrixCase(
+                label: "remoteTerminal-standalone-pane2",
+                windowWidth: 1080,
+                setup: {
+                    standaloneRemotePane1.splitContainer.focus(standaloneRemotePane2.id, makeFirstResponder: false)
+                    controller.state.selectedBotID = nil
+                    controller.state.selectedNodeID = server.id
+                    controller.state.selectedSessionID = standaloneRemotePane1.id
+                },
+                expected: .remoteTerminal(tabID: standaloneRemotePane1.id, paneID: standaloneRemotePane2.id)
+            ),
+        ]
+
+        for testCase in cases {
+            controller.window.setFrame(
+                NSRect(x: 80, y: 80, width: testCase.windowWidth, height: 700),
+                display: true
+            )
+            testCase.setup()
+            controller.window.contentView?.layoutSubtreeIfNeeded()
+            try await waitForAirTTYTerminalState("stage rendered for \(testCase.label)") {
+                let resolved = model.resolveWorkbenchStage(in: controller.state)
+                guard resolved == testCase.expected else { return false }
+                let mountedShells = Self.collectMountedShellViews(in: controller.window.contentView)
+                if let expectedID = testCase.expected.terminalSessionID {
+                    return mountedShells.contains(where: { $0.driver?.id == expectedID })
+                }
+                return mountedShells.isEmpty
+            }
+
+            let resolved = model.resolveWorkbenchStage(in: controller.state)
+            XCTAssertEqual(resolved, testCase.expected, "Case \(testCase.label): resolved stage mismatch")
+
+            let renderedTerminalID = Self.renderedStageTerminalID(
+                in: controller.window.contentView,
+                model: model
+            )
+            XCTAssertEqual(
+                renderedTerminalID,
+                resolved.terminalSessionID,
+                "Case \(testCase.label): rendered stage terminal ID must equal resolve(...).terminalSessionID"
+            )
+            XCTAssertEqual(
+                model.captureActiveWorkbenchWriteTarget(in: controller.state, window: controller.window)?.sessionID,
+                resolved.terminalSessionID,
+                "Case \(testCase.label): captured writeTarget must equal resolve(...).terminalSessionID"
+            )
+        }
+
+        await model.shutdown()
+    }
+
+    private static func collectMountedShellViews(in root: NSView?) -> [SSHShellView] {
+        guard let root else { return [] }
+        var result: [SSHShellView] = []
+        if let shell = root as? SSHShellView, !shell.isHiddenOrHasHiddenAncestor {
+            result.append(shell)
+        }
+        for subview in root.subviews {
+            result.append(contentsOf: collectMountedShellViews(in: subview))
+        }
+        return result
+    }
+
+    private static func collectAccessibilityIdentifiers(in root: NSView?) -> [String] {
+        guard let root else { return [] }
+        var ids: [String] = []
+        let id = root.accessibilityIdentifier()
+        if !id.isEmpty { ids.append(id) }
+        for subview in root.subviews {
+            ids.append(contentsOf: collectAccessibilityIdentifiers(in: subview))
+        }
+        return ids
+    }
+
+    private static func renderedStageTerminalID(
+        in root: NSView?,
+        model: AppModel
+    ) -> UUID? {
+        let mounted = collectMountedShellViews(in: root)
+        guard !mounted.isEmpty else { return nil }
+        // First check SwiftUI-exposed stage accessibility identifier if present on hosting tree.
+        for identifier in collectAccessibilityIdentifiers(in: root) {
+            if let exposedID = WorkbenchStageAccessibility.terminalSessionID(fromIdentifier: identifier),
+               mounted.contains(where: { $0.driver?.id == exposedID }) {
+                return exposedID
+            }
+        }
+        // Derive directly from the mounted live `SSHShellView`s in the stage hierarchy.
+        if mounted.count == 1 {
+            return mounted[0].driver?.id
+        }
+        // Multiple mounted panes belong to a remote split tree; identify the focused displayed pane.
+        let mountedIDs = Set(mounted.compactMap { $0.driver?.id })
+        for tab in model.terminalSessions {
+            let displayed = tab.splitContainer.displaySession.id
+            if mountedIDs.contains(displayed) {
+                return displayed
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Shared Test Harness Helpers
+
+    struct Harness {
+        let model: AppModel
+        let service: FakeConnectionService
+        let stateDir: URL
+        let suiteName: String
+        let defaults: UserDefaults
+    }
+
+    func makeHarness(servers: [ServerDefinition]) throws -> Harness {
+        let suiteName = "com.airtty.tests.fix3.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        let stateDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("airtty-fix3-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+        let service = FakeConnectionService(defaultRoute: testRoute)
+        let meshCtrl = MeshDaemonController(
+            isDemo: false,
+            autoLaunchDaemon: false,
+            customSocketPath: stateDir.appendingPathComponent("ctrl.sock").path,
+            customStateDirectory: stateDir,
+            defaults: defaults
+        )
+        meshCtrl.applyStatus(MeshDaemonStatus(
+            running: true,
+            activePTYCount: 0,
+            loggedIn: true,
+            serverUrl: "https://mesh.airtty.test",
+            signalConnected: true,
+            selfNodeId: "node-mac-01",
+            selfPublicKey: "ed25519-pub-node-mac-01",
+            user: MeshUserInfo(id: "fix3-user", username: "alice"),
+            peers: []
+        ))
+        let model = AppModel(
+            isDemo: false,
+            sharedDirectory: stateDir.appendingPathComponent("shared", isDirectory: true),
+            autoLaunchMeshDaemon: false,
+            customDefaults: defaults,
+            customMeshController: meshCtrl,
+            initialServers: servers,
+            connectionService: service
+        )
+        return Harness(model: model, service: service, stateDir: stateDir, suiteName: suiteName, defaults: defaults)
+    }
+
+    func cleanupHarness(_ harness: Harness) {
+        harness.defaults.removePersistentDomain(forName: harness.suiteName)
+        if FileManager.default.fileExists(atPath: harness.stateDir.path) {
+            do { try FileManager.default.removeItem(at: harness.stateDir) } catch {
+                XCTFail("Failed to remove temp state dir: \(error)")
+            }
+        }
+    }
+
+    func makeConnectedLocalPTY(
+        in model: AppModel,
+        title: String
+    ) async throws -> (LocalPTYSession, ControlledTerminalPTYTransport) {
+        let request = WorkbenchLaunchRequest(
+            nodeID: WorkbenchNodeItem.localMacNodeID,
+            directory: "~",
+            preset: .custom,
+            customCommand: title
+        )
+        let session = LocalPTYSession(
+            request: request,
+            isDemo: false,
+            isDark: true,
+            defaults: model.defaults,
+            appearanceStore: model.terminalAppearanceStore,
+            connectionService: nil,
+            localPTYLauncher: nil,
+            checkpoints: model.terminalCheckpointStore,
+            checkpointing: nil,
+            isDirectDaemon: true
+        )
+        let transport = ControlledTerminalPTYTransport()
+        session.controller.startCustomTransport(
+            transport,
+            hostingResolver: DemoTerminalHostingResolver(),
+            size: TerminalSize(cols: 80, rows: 24)
+        )
+        model.wireLocalPTYSessionCallbacks(session)
+        model.workbenchState.localPTYSessions[session.id] = session
+        model.workbenchState.localSessions.append(session.toSessionItem())
+        model.workbenchState.localPTYRevision &+= 1
+        try await waitForAirTTYTerminalState("local PTY \(title) attached") {
+            session.isRunning && session.isConnected && session.core?.writeTarget != nil
+        }
+        transport.emitOutput("\u{1b}[?2004h")
+        try await waitForAirTTYTerminalState("local PTY \(title) bracketed paste ready") {
+            session.core?.state.modes.bracketedPasteMode == true
+        }
+        return (session, transport)
+    }
+}

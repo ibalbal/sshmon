@@ -35,15 +35,15 @@ final class WorkbenchWave2ScreenshotTests: XCTestCase {
                 id: localWorkingID, nodeID: WorkbenchNodeItem.localMacNodeID,
                 title: "claude", directory: "~/ios/sshmon", statusText: "运行中",
                 isConnected: true, isDetached: false, hasUnreadOutput: false,
-                isLocalScaffold: true, launchCommand: "claude", agentKind: .claude,
-                turnState: .working, pendingApproval: nil
+                launchCommand: "claude", agentKind: .claude,
+                turnState: .working, pendingApproval: nil, isDemoPreview: true
             ),
             WorkbenchSessionItem(
                 id: localIdleID, nodeID: WorkbenchNodeItem.localMacNodeID,
                 title: "zsh", directory: "~/ios/sshmon", statusText: "空闲",
                 isConnected: true, isDetached: false, hasUnreadOutput: false,
-                isLocalScaffold: true, launchCommand: nil, agentKind: nil,
-                turnState: .idle, pendingApproval: nil
+                launchCommand: nil, agentKind: nil,
+                turnState: .idle, pendingApproval: nil, isDemoPreview: true
             ),
         ]
 

@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import SSHMonTestSupport
 import XCTest
 @testable import SwiftTerm
 @testable import SSHMonApp
@@ -94,11 +95,20 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
     }
 
     @MainActor
-    func testTerminalTabStateIsIsolatedFromViewportScrollAndLatencyUpdates() {
+    func testTerminalTabStateIsIsolatedFromViewportScrollAndLatencyUpdates() async throws {
         _ = NSApplication.shared
-        let server = ServerDefinition(name: "tab-obs", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
-        session.showPreview()
+        let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 12, observedAt: .now)
+        let service = FakeConnectionService(defaultRoute: route)
+        let server = ServerDefinition(name: "tab-obs", host: "127.0.0.1", username: "deploy")
+        let session = SSHTerminalSession(
+            server: server,
+            isDemo: false,
+            connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
+        )
+        session.shellIntegrationAutoInject = false
+        defer { session.stop() }
+        let pty = try await openAirTTYTestTerminal(session, using: service, route: route)
 
         let tabChipInvalidations = FlagBox()
         withObservationTracking {
@@ -114,6 +124,7 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
         // Viewport scrollback, text selection, and RTT updates must NOT invalidate TerminalTabChip observers.
         session.terminal.viewportChanged?(24, true)
         session.terminal.selectionDidChange?(true)
+        await service.emitRouteUpdate(.init(kind: .direct, engine: .sshcore, rttMs: 37, observedAt: .now), forSession: pty.sessionID)
         session.sessionSnapshot = .init(route: .init(kind: .direct, rttMs: 37, observedAt: .now), state: .connected)
         XCTAssertEqual(session.historyOffset, 24)
         XCTAssertTrue(session.hasNewOutput)
@@ -125,76 +136,87 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
             "Viewport scroll, selection, and RTT probe updates must not invalidate TerminalTabChip observers"
         )
 
-        // Updating active command / foreground mode MUST notify TerminalTabChip observers.
-        session.recordSubmittedCommandLine("deploy@tab-obs:~$ htop")
-        XCTAssertEqual(tabChipInvalidations.count, 1)
+        // Updating active command / activity via core MUST notify TerminalTabChip observers.
+        pty.emitOutput("\u{1b}]133;C\u{07}\u{1b}]0;htop\u{07}")
+        try await waitForAirTTYTerminalState("tab activity updated") {
+            session.tabActivityState == .runningCommand && session.activeCommand == "htop"
+        }
+        XCTAssertGreaterThanOrEqual(tabChipInvalidations.count, 1)
     }
 
     @MainActor
-    func testActivityStateMachineSnapshotAcrossShellBatchInteractiveTUIAndCompletion() {
+    func testActivityStateMachineSnapshotAcrossShellBatchInteractiveTUIAndCompletion() async throws {
         _ = NSApplication.shared
-        let server = ServerDefinition(name: "activity-snap", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
+        let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 6, observedAt: .now)
+        let service = FakeConnectionService(defaultRoute: route)
+        let server = ServerDefinition(name: "activity-snap", host: "127.0.0.1", username: "deploy")
+        let session = SSHTerminalSession(
+            server: server,
+            isDemo: false,
+            connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
+        )
+        session.shellIntegrationAutoInject = false
+        defer { session.stop() }
 
         // 1. Unstarted idle state
         XCTAssertEqual(session.tabActivityState, .unstarted)
         XCTAssertEqual(session.tabActivitySubtitle, "尚未连接")
 
-        // 2. Demo preview -> idlePrompt
-        session.showPreview()
+        // 2. Live connected -> idlePrompt
+        let pty = try await openAirTTYTestTerminal(session, using: service, route: route)
+        let core = try XCTUnwrap(session.core)
         session.isPresented = false
-        XCTAssertEqual(session.tabActivityState, .idlePrompt)
-        XCTAssertEqual(session.foregroundMode, .shellPrompt)
+        try await waitForAirTTYTerminalState("idle prompt") { session.tabActivityState == .idlePrompt }
 
-        // 3. Batch command via OSC 133;C and progress report -> runningCommand -> OSC 9;4 remove -> unread completion
-        session.terminal.feed(text: "\u{1b}]133;C\u{07}")
-        XCTAssertEqual(session.foregroundMode, .batchCommand)
-        XCTAssertEqual(session.tabActivityState, .runningCommand)
+        // 3. Batch command via OSC 133;C and OSC 9;4 progress report -> runningCommand -> OSC 133;D;0 -> idlePrompt
+        pty.emitOutput("\u{1b}]133;C\u{07}\u{1b}]9;4;3;0\u{07}")
+        try await waitForAirTTYTerminalState("batch command running") { session.tabActivityState == .runningCommand }
 
-        session.terminal.progressReportReceived?(Terminal.ProgressReport(state: .indeterminate, progress: nil))
-        XCTAssertTrue(session.oscProgressBusy)
-        XCTAssertEqual(session.tabActivityState, .runningCommand)
-
-        session.terminal.feed(text: "\u{1b}]133;D;0\u{07}")
-        XCTAssertEqual(session.foregroundMode, .shellPrompt)
-        XCTAssertEqual(session.tabActivityState, .idlePrompt)
+        pty.emitOutput("\u{1b}]9;4;0;0\u{07}\u{1b}]133;D;0\u{07}")
+        try await waitForAirTTYTerminalState("batch command finished") { session.tabActivityState == .idlePrompt }
 
         // Background explicit busy -> idle completion marks hasCompletedUnreadTask when not presented
-        session.recordSubmittedCommandLine("deploy@activity-snap:~$ claude")
-        XCTAssertEqual(session.foregroundMode, .interactiveCLI)
-        XCTAssertEqual(session.tabActivityState, .interactiveIdle)
+        session.markRead()
+        pty.emitOutput("\u{1b}[2J\u{1b}[Hdeploy@activity-snap:~$ claude")
+        try await waitForAirTTYTerminalOutput(session, containing: "claude")
+        core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+        try await waitForAirTTYTerminalState("interactive CLI entered") { session.tabActivityState == .interactiveIdle }
 
-        session.setTerminalTitle(source: session.terminal, title: "⠋ 修复连接池")
-        XCTAssertEqual(session.tabActivityState, .runningCommand)
-        XCTAssertEqual(session.activeCommand, "修复连接池")
+        pty.emitOutput("\u{1b}]0;⠋ 修复连接池\u{07}")
+        try await waitForAirTTYTerminalState("AI busy title") {
+            session.tabActivityState == .runningCommand && session.activeCommand == "修复连接池"
+        }
         XCTAssertFalse(session.hasCompletedUnreadTask)
 
-        session.setTerminalTitle(source: session.terminal, title: "✳ 修复连接池")
-        XCTAssertEqual(session.tabActivityState, .interactiveIdle)
-        XCTAssertTrue(session.hasCompletedUnreadTask)
+        pty.emitOutput("\u{1b}]0;✳ 修复连接池\u{07}")
+        try await waitForAirTTYTerminalState("AI completed title") {
+            session.tabActivityState == .interactiveIdle && session.hasCompletedUnreadTask
+        }
 
         session.markRead()
         XCTAssertFalse(session.hasCompletedUnreadTask)
 
         // 4. Ctrl-C in interactiveCLI stops busy hint without dropping back to shellPrompt
-        session.setTerminalTitle(source: session.terminal, title: "⠋ 正在生成代码")
-        XCTAssertEqual(session.tabActivityState, .runningCommand)
-        session.terminal.interruptSent?()
-        XCTAssertEqual(session.foregroundMode, .interactiveCLI)
-        XCTAssertEqual(session.tabActivityState, .interactiveIdle)
+        pty.emitOutput("\u{1b}]0;⠋ 正在生成代码\u{07}")
+        try await waitForAirTTYTerminalState("AI generating") { session.tabActivityState == .runningCommand }
+        core.send(.key(TerminalKeyEvent(key: .unicode(UInt32(UnicodeScalar("c").value)), modifiers: [.ctrl])))
+        try await waitForAirTTYTerminalState("AI interrupted") { session.tabActivityState == .interactiveIdle }
 
         // 5. Alternate screen TUI transitions cleanly in and out
-        session.terminal.alternateScreenChanged?(true)
-        XCTAssertEqual(session.tabActivityState, .interactiveTUI)
-        XCTAssertEqual(session.foregroundMode, .alternateScreen)
+        pty.emitOutput("\u{1b}[?1049h\u{1b}[2J\u{1b}[H")
+        try await waitForAirTTYTerminalState("alt screen TUI") {
+            session.tabActivityState == .interactiveTUI && session.inAlternateScreen
+        }
 
-        session.terminal.alternateScreenChanged?(false)
-        XCTAssertEqual(session.tabActivityState, .idlePrompt)
-        XCTAssertEqual(session.foregroundMode, .shellPrompt)
+        pty.emitOutput("\u{1b}[?1049l")
+        try await waitForAirTTYTerminalState("exit alt screen") {
+            session.tabActivityState == .idlePrompt && !session.inAlternateScreen
+        }
     }
 
     func testPureTerminalActivityStateMachineValueTransitionsAndEchoFiltering() {
-        var machine = TerminalActivityStateMachine()
+        var machine = ActivityDetector()
         let t0 = ContinuousClock.now
         XCTAssertEqual(machine.resolveActivityState(status: .idle, hasStarted: false), .unstarted)
         XCTAssertEqual(machine.resolveActivityState(status: .connecting, hasStarted: true), .connecting)
@@ -227,17 +249,15 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
             machine.reconcileTransition(
                 status: .connected,
                 hasStarted: true,
-                isPresented: false,
                 now: t0 + .seconds(1)
             )
         )
 
-        // Completing after >= 800ms while not presented signals unread task completion
+        // Completing after >= 800ms signals unread task completion
         machine.isStreamingOutput = false
         let markCompleted = machine.reconcileTransition(
             status: .connected,
             hasStarted: true,
-            isPresented: false,
             now: t0 + .seconds(2)
         )
         XCTAssertTrue(markCompleted)

@@ -8,6 +8,11 @@ import XCTest
 @testable import SSHMonApp
 
 @MainActor
+private final class TestBroadcastBarrierOwner: MacTerminalBroadcastBarrierOwning {
+    var broadcastPasteBarrier: TerminalBroadcastPasteBarrier?
+}
+
+@MainActor
 final class MacTerminalBroadcastTargetAndViewportTests: XCTestCase {
 
     // MARK: - Item 1 (P0): Broadcast Captures All Write Targets Upfront & Preserves Per-Pane FIFO
@@ -24,6 +29,10 @@ final class MacTerminalBroadcastTargetAndViewportTests: XCTestCase {
 
         let primaryShell = SSHShellView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
         let siblingShell = SSHShellView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        let primaryBarrierOwner = TestBroadcastBarrierOwner()
+        let siblingBarrierOwner = TestBroadcastBarrierOwner()
+        primaryShell.broadcastBarrierOwner = primaryBarrierOwner
+        siblingShell.broadcastBarrierOwner = siblingBarrierOwner
         primaryShell.bind(driver: primaryCore)
         siblingShell.bind(driver: siblingCore)
 
@@ -145,10 +154,116 @@ final class MacTerminalBroadcastTargetAndViewportTests: XCTestCase {
         }
         XCTAssertEqual(String(decoding: primaryTransport.immediatePayloads[0], as: UTF8.self), "echo m1\recho m2")
         XCTAssertEqual(siblingFailures.last?.0, .rejected(.staleGeneration))
-        XCTAssertFalse(siblingFailures.last?.1.isEmpty ?? true)
+        XCTAssertTrue(siblingFailures.last?.1.contains("广播未送达") == true)
         await siblingCore.waitUntilParserIdle()
         let siblingGen3Writes = siblingTransport.wirePayloads.filter { $0.generation == 3 }
         XCTAssertTrue(siblingGen3Writes.isEmpty, "Sibling replacement shell (generation 3) must receive ZERO bytes")
+    }
+
+    // MARK: - 05C-C Leftover P1: Broadcast Paste Skipped While Reconnecting Blocks Subsequent Enter & Notifies
+
+    func testBroadcastPasteWhileSiblingReconnectingSkipsSiblingShowsNoticeAndBlocksFollowUpEnter() async throws {
+        _ = NSApplication.shared
+        let (primaryCore, primaryTransport, _, _, dir1) = try await makeRealCoreForInputTests()
+        let (siblingCore, siblingTransport, _, _, dir2) = try await makeRealCoreForInputTests()
+        defer {
+            Task { await primaryCore.detach(); await siblingCore.detach() }
+            removeTemporaryDirectory(dir1)
+            removeTemporaryDirectory(dir2)
+        }
+
+        let primaryShell = SSHShellView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        let siblingShell = SSHShellView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        let primaryBarrierOwner = TestBroadcastBarrierOwner()
+        let siblingBarrierOwner = TestBroadcastBarrierOwner()
+        primaryShell.broadcastBarrierOwner = primaryBarrierOwner
+        siblingShell.broadcastBarrierOwner = siblingBarrierOwner
+        primaryShell.bind(driver: primaryCore)
+        siblingShell.bind(driver: siblingCore)
+        primaryShell.broadcastTargetsProvider = { [siblingShell] }
+        siblingShell.broadcastTargetsProvider = { [primaryShell] }
+
+        var siblingFailures: [(TerminalDeliveryResult, String)] = []
+        siblingShell.pasteDeliveryFeedback = { result, message in
+            siblingFailures.append((result, message))
+        }
+
+        let window = NSWindow(contentRect: primaryShell.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = primaryShell
+        XCTAssertTrue(window.makeFirstResponder(primaryShell))
+        defer { window.close() }
+
+        let enterDown = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: UInt16(kVK_Return)
+        ))
+        let enterUp = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyUp, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: UInt16(kVK_Return)
+        ))
+        let keyA = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "a",
+            charactersIgnoringModifiers: "a", isARepeat: false, keyCode: UInt16(kVK_ANSI_A)
+        ))
+
+        // Put sibling into `.reconnecting` (canWrite == true via Q40, writeTarget == nil).
+        siblingTransport.emit(.reconnecting(attempt: 1, retryInSeconds: 1.0))
+        try await waitUntilMainActor("sibling enters reconnecting with nil writeTarget") {
+            if case .reconnecting = siblingCore.state.link {
+                return siblingCore.state.canWrite && siblingCore.writeTarget == nil
+            }
+            return false
+        }
+
+        primaryTransport.resetWrites()
+        siblingTransport.resetWrites()
+        siblingFailures.removeAll()
+
+        // Broadcast paste while sibling is reconnecting, followed by extra key + Enter.
+        let outcome = await primaryShell.submitPaste("echo deploy-prod", mode: .interactive)
+        guard case .delivered(.written) = outcome else {
+            return XCTFail("Expected primary paste to succeed, got \(outcome)")
+        }
+        primaryShell.keyDown(with: keyA)
+        primaryShell.keyDown(with: enterDown)
+        primaryShell.keyUp(with: enterUp)
+        await primaryCore.waitUntilParserIdle()
+        await siblingCore.waitUntilParserIdle()
+
+        XCTAssertEqual(siblingFailures.count, 1)
+        XCTAssertEqual(siblingFailures.first?.1, "广播未送达")
+        XCTAssertEqual(
+            siblingCore.state.pendingInputBytes,
+            0,
+            "Sibling that missed broadcast paste must NOT queue follow-up typing or Enter into Q40"
+        )
+        XCTAssertTrue(siblingTransport.writtenPayloads.isEmpty)
+        XCTAssertTrue(siblingTransport.immediatePayloads.isEmpty)
+
+        // When sibling reconnects, zero queued Enter/typing flushes to it!
+        siblingTransport.emit(.reconnected)
+        siblingTransport.emit(.controlChanged(
+            AirTTYPTYControlState(role: .controller, writeMode: "exclusive", controllerDeviceName: "This Mac")
+        ))
+        try await waitUntilMainActor("sibling reconnects with writeTarget") {
+            siblingCore.writeTarget != nil
+        }
+        await siblingCore.waitUntilParserIdle()
+        XCTAssertTrue(siblingTransport.writtenPayloads.isEmpty, "No stale follow-up Enter may execute after reconnect")
+
+        // Next fresh command after the suppressed command ended broadcasts normally to both panes.
+        primaryTransport.resetWrites()
+        siblingTransport.resetWrites()
+        primaryShell.keyDown(with: keyA)
+        primaryShell.keyDown(with: enterDown)
+        let s1 = try await siblingTransport.nextWireWrite("sibling next command char")
+        let s2 = try await siblingTransport.nextWireWrite("sibling next command enter")
+        XCTAssertEqual(String(decoding: s1.data, as: UTF8.self), "a")
+        XCTAssertEqual(String(decoding: s2.data, as: UTF8.self), "\r")
     }
 
     // MARK: - Item 2 (P1): Rejected Anchored Selection Clears Selection Without Row-Number Fallback

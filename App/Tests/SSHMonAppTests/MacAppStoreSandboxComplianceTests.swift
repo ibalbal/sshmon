@@ -9,80 +9,52 @@ import SSHMonTestSupport
 
 final class MacAppStoreSandboxComplianceTests: XCTestCase {
 
-    // MARK: - 1. In-Process Terminal Stream & Debounced Live Resize on SSHShellView
+    // MARK: - 1. Core-Backed Terminal Stream & Continuous Live Resize on SSHShellView
 
     @MainActor
     func testInProcessTerminalStreamAndDebouncedResizeOnSSHShellView() async throws {
         _ = NSApplication.shared
+        let (core, transport, _, _, tempDir) = try await makeRealCoreForInputTests(cols: 80, rows: 24)
+        defer {
+            Task { await core.detach() }
+            removeTemporaryDirectory(tempDir)
+        }
         let view = SSHShellView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
-        XCTAssertFalse(view.process.running, "In-process terminal mode must not spawn a child LocalProcess")
-        XCTAssertFalse(view.isSessionRunning)
-
-        var running = true
-        var sentChunks: [[UInt8]] = []
-        var resizeEvents: [(cols: Int, rows: Int)] = []
-        var terminateCount = 0
-        var activityBytes = 0
-        var observedOutgoing: [UInt8] = []
-
-        view.outputActivityReceived = { count, _ in activityBytes += count }
-        view.outgoingDataObserver = { observedOutgoing.append(contentsOf: $0) }
-        view.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
-            isRunning: { running },
-            sendData: { bytes, _ in sentChunks.append(bytes) },
-            deliverData: { bytes in sentChunks.append(bytes); return running },
-            resize: { cols, rows in resizeEvents.append((cols: cols, rows: rows)) },
-            terminate: { running = false; terminateCount += 1 }
-        )
-
-        XCTAssertTrue(view.isSessionRunning)
-        XCTAssertFalse(view.process.running)
+        XCTAssertFalse(view.acceptsShellInput)
+        view.bind(driver: core)
+        XCTAssertTrue(view.acceptsShellInput)
 
         let banner = "inproc-mas-ready$ echo ok\r\n"
-        view.receiveInProcessOutput(Array(banner.utf8))
-        XCTAssertTrue(String(decoding: view.getTerminal().getBufferAsData(), as: UTF8.self).contains("inproc-mas-ready$ echo ok"))
-        XCTAssertEqual(activityBytes, banner.utf8.count)
+        transport.emitOutput(banner)
+        await core.waitUntilParserIdle()
+        let text = await terminalScreenText(of: core)
+        XCTAssertTrue(text.contains("inproc-mas-ready$ echo ok"))
 
-        view.sendSessionBytes(Array("uname -a\r".utf8))
-        let directCommand: [UInt8] = Array("pwd\r".utf8)
-        view.send(source: view, data: directCommand[...])
-        XCTAssertEqual(sentChunks.map { String(decoding: $0, as: UTF8.self) }, ["uname -a\r", "pwd\r"])
-        XCTAssertEqual(String(decoding: observedOutgoing, as: UTF8.self), "uname -a\rpwd\r")
-        XCTAssertFalse(view.process.running)
+        core.send(.bytes(Data("uname -a\r".utf8)))
+        core.send(.bytes(Data("pwd\r".utf8)))
+        let first = try await transport.nextWireWrite("first command")
+        let second = try await transport.nextWireWrite("second command")
+        XCTAssertEqual(String(decoding: first.data, as: UTF8.self), "uname -a\r")
+        XCTAssertEqual(String(decoding: second.data, as: UTF8.self), "pwd\r")
 
-        let cellWidth = max(view.cellDimension.width, 7)
+        let cellWidth = max(CGFloat(view.currentLayout.cellMetrics.widthPoints), 7)
         let baseWidth = view.bounds.width
         view.isInteractiveDividerResizing = true
         for step in 1...3 {
             view.setFrameSize(NSSize(width: baseWidth + CGFloat(step * 6) * cellWidth, height: 320))
-            if step < 3 { try await Task.sleep(for: .milliseconds(35)) }
+            view.layoutSubtreeIfNeeded()
         }
-        XCTAssertTrue(resizeEvents.isEmpty, "Continuous divider drag must defer in-process resize via trailing debounce")
-        XCTAssertTrue(view.hasPendingWinSizeForTesting)
         XCTAssertTrue(view.isLiveResizeHUDVisible)
-
-        try await Task.sleep(for: .milliseconds(210))
-        XCTAssertEqual(resizeEvents.count, 1)
-        XCTAssertEqual(resizeEvents.last?.cols, view.getTerminal().cols)
-        XCTAssertEqual(resizeEvents.last?.rows, view.getTerminal().rows)
-        XCTAssertFalse(view.hasPendingWinSizeForTesting)
+        let wideCols = view.currentLayout.columns
+        XCTAssertGreaterThan(wideCols, 80)
 
         view.setFrameSize(NSSize(width: baseWidth + CGFloat(24) * cellWidth, height: 360))
-        XCTAssertEqual(resizeEvents.count, 1)
-        XCTAssertTrue(view.hasPendingWinSizeForTesting)
+        view.layoutSubtreeIfNeeded()
         view.isInteractiveDividerResizing = false
-        XCTAssertEqual(resizeEvents.count, 2)
-        XCTAssertEqual(resizeEvents.last?.cols, view.getTerminal().cols)
-        XCTAssertEqual(resizeEvents.last?.rows, view.getTerminal().rows)
-        XCTAssertFalse(view.hasPendingWinSizeForTesting)
+        XCTAssertGreaterThanOrEqual(view.currentLayout.columns, wideCols)
 
-        view.stopActiveSession()
-        XCTAssertEqual(terminateCount, 1)
-        XCTAssertNil(view.inProcessCallbacks)
-        XCTAssertFalse(view.isSessionRunning)
-        XCTAssertFalse(view.process.running)
-        view.stopActiveSession()
-        XCTAssertEqual(terminateCount, 1, "Repeated stopActiveSession must be idempotent")
+        view.unbind()
+        XCTAssertFalse(view.acceptsShellInput)
     }
 
     // MARK: - 2. SSH Config Import, Keychain Key URI / Bookmark Round-Trip & Deduplication

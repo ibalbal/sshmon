@@ -1,7 +1,6 @@
 import AppKit
 import Darwin
 import Foundation
-import MetalKit
 import QuartzCore
 import XCTest
 @testable import SSHMonApp
@@ -116,30 +115,6 @@ extension TerminalPerformanceBaselineBench {
 }
 
 // MARK: - Probes & Serializable Report Models
-
-@MainActor
-final class MetalDrawCounterProxy: NSObject, @preconcurrency MTKViewDelegate {
-    weak var target: MTKViewDelegate?
-    private(set) var drawTimestamps: [CFTimeInterval] = []
-
-    init(target: MTKViewDelegate?) {
-        self.target = target
-        super.init()
-    }
-
-    func reset() {
-        drawTimestamps.removeAll(keepingCapacity: true)
-    }
-
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-        target?.mtkView(view, drawableSizeWillChange: size)
-    }
-
-    func draw(in view: MTKView) {
-        drawTimestamps.append(CACurrentMediaTime())
-        target?.draw(in: view)
-    }
-}
 
 @MainActor
 final class VSyncProbe: NSObject {

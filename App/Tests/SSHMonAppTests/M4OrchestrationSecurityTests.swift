@@ -111,11 +111,22 @@ final class M4OrchestrationSecurityTests: XCTestCase {
             XCTAssertNil(OrchestrationWorkbenchStore.sanitizeAIOpsFixCommand(bad), "Must fail closed on: \(bad.debugDescription)")
         }
 
+        let (core, _, _, _, tempDir) = try await makeRealCoreForInputTests()
+        defer {
+            Task { await core.detach() }
+            removeTemporaryDirectory(tempDir)
+        }
+        let target = try XCTUnwrap(core.writeTarget)
         var backend = OrchestrationBackend.demo(nowProvider: { Self.fixedNowMs })
         backend.isMASBuild = false
         let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs })
         var pasted: [String] = []
-        store.onPasteFixToTerminal = { cmd in pasted.append(cmd); return true }
+        store.captureActiveWriteTarget = { target }
+        store.onPasteFixToBoundTarget = { cmd, boundTarget in
+            XCTAssertEqual(boundTarget, target)
+            pasted.append(cmd)
+            return .written(bytes: cmd.utf8.count)
+        }
 
         // Rejects control chars in card.id / card.nodeId.
         let badCard = AIOpsDiagnosticCard(

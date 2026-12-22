@@ -38,7 +38,7 @@ final class AirTTYTerminalDirectoryTests: XCTestCase {
         try await waitForAirTTYTerminalState("old shell confirmed connected") {
             session.connectionLifecycle?.phase == .connected
         }
-        let oldGeneration = session.connectionDriver.generation
+        let oldIdentity = session.currentAttachmentIdentity
         let oldProbe = Task { await session.resolveCurrentRemoteDirectory() }
         defer { oldProbe.cancel() }
         let requestedID = try await nextAirTTYTestEvent(requests, "old shell directory request")
@@ -52,10 +52,12 @@ final class AirTTYTerminalDirectoryTests: XCTestCase {
         service.enqueueError(AirTTYConnError(code: .sessionNotFound, message: "Session ended"), for: .openPTY)
         await service.emitLink(.up(epoch: "after"))
         let newHandle = try await nextAirTTYTestEvent(service.openedPTYHandles, "replacement shell")
-        try await waitForAirTTYTerminalState("replacement shell connected") { session.status == .connected }
+        try await waitForAirTTYTerminalState("replacement shell connected") {
+            session.status == .connected && session.currentAttachmentIdentity != oldIdentity
+        }
         XCTAssertNotEqual(newHandle.sessionID, oldHandle.sessionID)
-        XCTAssertEqual(session.connectionDriver.attached?.replacedSession, true)
-        XCTAssertNotEqual(session.connectionDriver.generation, oldGeneration)
+        XCTAssertTrue(session.shellReplacedNotice)
+        XCTAssertNotEqual(session.currentAttachmentIdentity, oldIdentity)
 
         let newDirectory = "/workspace/new-shell"
         maintenance.scriptCWDResults([.success(newDirectory)])

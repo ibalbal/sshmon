@@ -16,13 +16,13 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         let session = try XCTUnwrap(workspace.terminalSession)
         defer { workspace.forceCloseAndDisconnect() }
         let windowNumber = workspace.window.windowNumber
-        try await Task.sleep(for: .milliseconds(150))
+        let output = try await waitForAirTTYTerminalOutput(session, containing: "uptime")
         XCTAssertEqual(workspace.window.windowNumber, windowNumber)
         XCTAssertGreaterThan(session.terminal.frame.width, 400)
         XCTAssertGreaterThan(session.columns, 40)
-        XCTAssertTrue(buffer(session.terminal).contains("uptime"), buffer(session.terminal))
+        XCTAssertTrue(output.contains("uptime"), output)
         session.changeFont(by: 1)
-        XCTAssertEqual(session.columns, session.terminal.getTerminal().cols)
+        XCTAssertEqual(session.columns, session.terminal.currentLayout.columns)
         await model.shutdown()
     }
 
@@ -49,7 +49,9 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         let workbench = try XCTUnwrap(model.workbenchWindowController)
         defer { workbench.detachAndClose() }
         let first = try XCTUnwrap(model.existingTerminalSession(for: a))
-        first.terminal.feed(text: "\r\nretained-session-A\r\n")
+        try await waitForAirTTYTerminalState("first demo session ready") { first.writeTarget != nil }
+        first.core?.send(.text("retained-session-A\r"))
+        _ = try await waitForAirTTYTerminalOutput(first, containing: "retained-session-A")
         XCTAssertTrue(workbench.window.canBecomeMain)
         XCTAssertEqual(workbench.window.level, .normal)
         XCTAssertEqual(workbench.state.selectedNodeID, a)
@@ -61,7 +63,8 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertEqual(model.workbenchWindows.count, 1)
         XCTAssertEqual(model.terminalSessions.count, 2)
         XCTAssertEqual(workbench.state.selectedNodeID, b)
-        XCTAssertTrue(buffer(first.terminal).contains("retained-session-A"))
+        let firstText = await buffer(first.terminal)
+        XCTAssertTrue(firstText.contains("retained-session-A"))
 
         dock.shutdown()
         await model.shutdown()
@@ -75,7 +78,9 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: server.id))
         let originalContent = workspace.window.contentView
         let shell = try XCTUnwrap(workspace.terminalSession)
-        shell.terminal.feed(text: "\r\nanimation-keeps-this-output\r\n")
+        try await waitForAirTTYTerminalState("demo shell ready") { shell.writeTarget != nil }
+        shell.core?.send(.text("animation-keeps-this-output\r"))
+        _ = try await waitForAirTTYTerminalOutput(shell, containing: "animation-keeps-this-output")
         workspace.toggleMonitorCollapsed()
         XCTAssertEqual(workspace.presentation.monitorWidth, 240)
         workspace.toggleMonitorCollapsed()
@@ -83,7 +88,8 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertTrue(workspace.presentation.terminal === shell)
         XCTAssertEqual(workspace.presentation.monitorWidth, 0)
         XCTAssertFalse(shell.terminal.geometrySuspended)
-        XCTAssertTrue(buffer(shell.terminal).contains("animation-keeps-this-output"))
+        let shellText = await buffer(shell.terminal)
+        XCTAssertTrue(shellText.contains("animation-keeps-this-output"))
         workspace.forceCloseAndDisconnect()
         await model.shutdown()
     }
@@ -143,16 +149,19 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         dock.openTerminal(for: id)
         let workbench = try XCTUnwrap(model.workbenchWindowController)
         let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
-        shell.terminal.feed(text: "retained-after-app-switch")
+        try await waitForAirTTYTerminalState("shell ready") { shell.writeTarget != nil }
+        shell.core?.send(.text("retained-after-app-switch\r"))
+        _ = try await waitForAirTTYTerminalOutput(shell, containing: "retained-after-app-switch")
         XCTAssertEqual(workbench.window.level, .normal)
         XCTAssertTrue(workbench.window.canBecomeMain)
         dock.applicationActivated(processIdentifier: -1)
         dock.closeIfOutside()
         XCTAssertTrue(workbench.window.isVisible, "Workbench window must stay visible when switching apps")
-        XCTAssertTrue(buffer(shell.terminal).contains("retained-after-app-switch"))
+        let retained = await buffer(shell.terminal)
+        XCTAssertTrue(retained.contains("retained-after-app-switch"))
 
         // Closing the active tab removes the session; detaching closes the window.
-        model.closeWorkbenchRemoteTab(shell.id)
+        model.requestCloseRemoteTab(shell.id, in: nil)
         workbench.detachAndClose()
         XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
         XCTAssertEqual(model.sessions(for: id).count, 0)
@@ -189,7 +198,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertEqual(workbench.state.selectedSessionID, initialTabID)
 
         // Explicitly closing the tab and detaching clears the badge.
-        model.closeWorkbenchRemoteTab(initialTabID)
+        model.requestCloseRemoteTab(initialTabID, in: nil)
         workbench.detachAndClose()
         XCTAssertFalse(model.workspaceTerminalOpenHostIDs.contains(a))
         XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
@@ -231,28 +240,32 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertEqual(model.stripAppearance, .light)
         XCTAssertEqual(model.defaultPanelPreferences.appearance, .light)
         XCTAssertEqual(model.states[id]?.preferences.appearance, .light)
-        let lightBg = try XCTUnwrap(shell.terminal.nativeBackgroundColor.usingColorSpace(.sRGB))
+        let lightBg = try XCTUnwrap(shell.terminal.canvasBackgroundColor.usingColorSpace(.sRGB))
         XCTAssertGreaterThan(lightBg.redComponent, 0.9, "Terminal background must switch to light palette")
 
         model.updateAppAppearance(.dark)
         XCTAssertEqual(model.appAppearance, .dark)
         XCTAssertEqual(model.stripAppearance, .dark)
         XCTAssertEqual(model.defaultPanelPreferences.appearance, .dark)
-        let darkBg = try XCTUnwrap(shell.terminal.nativeBackgroundColor.usingColorSpace(.sRGB))
+        let darkBg = try XCTUnwrap(shell.terminal.canvasBackgroundColor.usingColorSpace(.sRGB))
         XCTAssertLessThan(darkBg.redComponent, 0.15, "Terminal background must switch back to dark palette")
 
         // Built-in Powerlevel10k / Catppuccin themes and CJK + Nerd Font cascade
         shell.selectTheme(.p10kDark)
         XCTAssertEqual(shell.colorTheme, .p10kDark)
         shell.selectTheme(.catppuccinLatte)
-        let latteBg = try XCTUnwrap(shell.terminal.nativeBackgroundColor.usingColorSpace(.sRGB))
+        let latteBg = try XCTUnwrap(shell.terminal.canvasBackgroundColor.usingColorSpace(.sRGB))
         XCTAssertGreaterThan(latteBg.redComponent, 0.9, "Catppuccin Latte must apply light palette")
         shell.selectTheme(.adaptive)
 
-        let cascade = shell.terminal.font.fontDescriptor.object(forKey: .cascadeList) as? [NSFontDescriptor]
+        let resolvedFont = SSHTerminalAppearance.resolvedFont(family: shell.fontFamily, size: shell.fontSize)
+        let cascade = resolvedFont.fontDescriptor.object(forKey: .cascadeList) as? [NSFontDescriptor]
         XCTAssertNotNil(cascade, "Terminal font must include CoreText fallback cascade for p10k Nerd Font icons and Chinese CJK")
-        shell.terminal.feed(text: "中文测试 · 生产服务器 · \u{e0b0} main\r\n")
-        XCTAssertTrue(buffer(shell.terminal).contains("中文测试 · 生产服务器"))
+        shell.showPreview()
+        try await waitForAirTTYTerminalState("demo shell writable") { shell.writeTarget != nil }
+        shell.core?.send(.text("中文测试 · 生产服务器 · \u{e0b0} main\r"))
+        let cjkText = try await waitForAirTTYTerminalOutput(shell, containing: "中文测试 · 生产服务器")
+        XCTAssertTrue(cjkText.contains("中文测试 · 生产服务器"))
 
         await model.shutdown()
     }
@@ -318,14 +331,17 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         let workbench = try XCTUnwrap(model.workbenchWindowController)
         defer { workbench.detachAndClose() }
         let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
-        shell.terminal.feed(text: "pinned-session-content")
+        try await waitForAirTTYTerminalState("pinned shell ready") { shell.writeTarget != nil }
+        shell.core?.send(.text("pinned-session-content\r"))
+        _ = try await waitForAirTTYTerminalOutput(shell, containing: "pinned-session-content")
 
         dock.applicationActivated(processIdentifier: -1)
         dock.closeIfOutside()
         XCTAssertTrue(workbench.window.isVisible, "Workbench window must stay visible when switching apps")
         XCTAssertTrue(shell.isPresented)
         XCTAssertEqual(shell.terminal.window, workbench.window)
-        XCTAssertTrue(buffer(shell.terminal).contains("pinned-session-content"))
+        let pinnedText = await buffer(shell.terminal)
+        XCTAssertTrue(pinnedText.contains("pinned-session-content"))
 
         dock.shutdown()
         await model.shutdown()
@@ -338,8 +354,10 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         let hostID = try XCTUnwrap(model.servers.first?.id)
         let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostID))
         let session = try XCTUnwrap(workspace.terminalSession)
+        try await waitForAirTTYTerminalState("workspace demo ready") { session.writeTarget != nil }
         session.tabState.status = .connected
-        session.terminal.feed(text: "\r\nsurvives-window-close\r\n")
+        session.core?.send(.text("survives-window-close\r"))
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "survives-window-close")
 
         XCTAssertTrue(workspace.windowShouldClose(workspace.window))
         workspace.detachAndCloseWindow()
@@ -347,7 +365,8 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertFalse(session.isPresented)
         XCTAssertEqual(session.status, .connected, "Closing the workspace window must detach UI without stopping live sessions")
         XCTAssertTrue(model.terminalSessions.contains(where: { $0.id == session.id }))
-        XCTAssertTrue(buffer(session.terminal).contains("survives-window-close"))
+        let survivedText = await buffer(session.terminal)
+        XCTAssertTrue(survivedText.contains("survives-window-close"))
         await model.shutdown()
     }
 
@@ -371,18 +390,21 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertGreaterThan(preSettleCols, 60)
         XCTAssertGreaterThan(preSettleRows, 20)
 
-        // Simulate Zsh PROMPT_SP (`%` + (cols - 1) spaces + `\r \r`) + p10k prompt arriving immediately!
+        // Simulate Zsh PROMPT_SP (`%` + (cols - 1) spaces + `\r \r`) + p10k prompt arriving in TerminalStateGuard!
+        let guardState = TerminalStateGuard(options: TerminalOptions(cols: preSettleCols, rows: preSettleRows, scrollback: 200))
         let promptSP = "\u{1b}[1m\u{1b}[7m%\u{1b}[27m\u{1b}[1m\u{1b}[0m"
             + String(repeating: " ", count: max(0, preSettleCols - 1))
             + "\r \r"
-        shell.terminal.feed(text: promptSP + "deploy@prod ~/app \u{e0b0} ")
+        feedIntoStateGuard(guardState, text: promptSP + "deploy@prod ~/app \u{e0b0} ")
 
         workbench.window.contentView?.layoutSubtreeIfNeeded()
         shell.refreshDimensions()
 
         XCTAssertEqual(shell.columns, preSettleCols, "Columns must not jump after layout settles")
         XCTAssertEqual(shell.rows, preSettleRows, "Rows must not jump after layout settles")
-        let topLine = shell.terminal.getTerminal().getLine(row: 0)?.translateToString(trimRight: true) ?? ""
+        let topLine = guardState.readContent { term in
+            term.getActiveLine(row: 0)?.translateToString(trimRight: true) ?? ""
+        }
         XCTAssertFalse(topLine.hasPrefix("%"), "Zsh PROMPT_SP must cleanly erase '%' without leaving an orphan '%' at row 0, got: \(topLine)")
         XCTAssertTrue(topLine.contains("deploy@prod ~/app"), "First prompt must remain intact on row 0 without duplication, got: \(topLine)")
 

@@ -171,9 +171,9 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         XCTAssertEqual(TerminalSplitTree.maxLeaves, 8)
 
         var factoryCalls = 0
-        primary.crossServerSessionFactory = { resolvedServer, _ in
+        primary.crossServerSessionFactory = { resolvedServer, _, explicitID in
             factoryCalls += 1
-            return SSHTerminalSession(server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
+            return SSHTerminalSession(id: explicitID ?? UUID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
 
         // Invalid explicit target must be rejected BEFORE calling companion factory.
@@ -184,7 +184,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
 
         // Duplicate UUID matching primary must be rejected without wiring, starting, or storing.
         var duplicatePrimary: SSHTerminalSession?
-        primary.crossServerSessionFactory = { resolvedServer, _ in
+        primary.crossServerSessionFactory = { resolvedServer, _, _ in
             factoryCalls += 1
             let dup = SSHTerminalSession(id: primary.id, server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
             duplicatePrimary = dup
@@ -199,9 +199,9 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
 
         // Restore normal factory and split up to 8 leaves (7 companions).
         factoryCalls = 0
-        primary.crossServerSessionFactory = { resolvedServer, _ in
+        primary.crossServerSessionFactory = { resolvedServer, _, explicitID in
             factoryCalls += 1
-            return SSHTerminalSession(server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
+            return SSHTerminalSession(id: explicitID ?? UUID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
 
         var created: [SSHTerminalSession] = []
@@ -223,11 +223,11 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
 
         // Close one companion, then verify duplicate UUID matching an existing surviving companion is rejected.
         let survivor = created[0]
-        XCTAssertTrue(container.closePane(created[6].id))
+        primary.requestCloseSplitPane(created[6].id)
         XCTAssertEqual(container.paneCount, 7)
 
         var duplicateCompanion: SSHTerminalSession?
-        primary.crossServerSessionFactory = { resolvedServer, _ in
+        primary.crossServerSessionFactory = { resolvedServer, _, _ in
             let dup = SSHTerminalSession(id: survivor.id, server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
             duplicateCompanion = dup
             return dup
@@ -239,9 +239,9 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         XCTAssertFalse(duplicateCompanion?.hasStarted ?? true)
 
         // Close primary and verify reusing closed primary's UUID is also rejected cleanly.
-        XCTAssertTrue(container.closePane(primary.id))
+        primary.requestCloseSplitPane(primary.id)
         XCTAssertEqual(container.paneCount, 6)
-        primary.crossServerSessionFactory = { resolvedServer, _ in
+        primary.crossServerSessionFactory = { resolvedServer, _, _ in
             SSHTerminalSession(id: primary.id, server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
         XCTAssertNil(container.split(axis: .horizontal))
@@ -318,11 +318,11 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         primary.showPreview()
         defer { primary.stop() }
 
-        primary.hostCurrentDirectoryUpdate(source: primary.terminal, directory: "file://a6-host/srv/app")
+        primary.publishVerifiedDirectory("/srv/app")
         let pane2 = try XCTUnwrap(primary.splitRight())
         XCTAssertEqual(pane2.ownWorkingDirectoryForNewTab, "/srv/app")
 
-        pane2.hostCurrentDirectoryUpdate(source: pane2.terminal, directory: "file://a6-host/var/log/api")
+        pane2.publishVerifiedDirectory("/var/log/api")
         XCTAssertEqual(primary.currentWorkingDirectoryForNewTab, "/var/log/api")
 
         // Splitting with pane2 focused inherits pane2's CWD, not primary's.
@@ -352,7 +352,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         primary.onRemoteDirectoryChanged = { remoteDirsForA.append($0) }
         primary.sftpSessionProvider = { nil }
         primary.existingBoundLocalPortProvider = { _ in 9999 }
-        primary.hostCurrentDirectoryUpdate(source: primary.terminal, directory: "file://host-a/srv/secret-a")
+        primary.publishVerifiedDirectory("/srv/secret-a")
         XCTAssertEqual(remoteDirsForA, ["/srv/secret-a"])
         remoteDirsForA.removeAll()
 
@@ -364,7 +364,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         XCTAssertNil(crossPane.existingBoundLocalPortProvider)
 
         // Cross-host companion's CWD must NOT bleed into primary.currentWorkingDirectoryForNewTab or A's SFTP sync.
-        crossPane.hostCurrentDirectoryUpdate(source: crossPane.terminal, directory: "file://host-b/var/lib/postgresql")
+        crossPane.publishVerifiedDirectory("/var/lib/postgresql")
         XCTAssertEqual(crossPane.ownWorkingDirectoryForNewTab, "/var/lib/postgresql")
         XCTAssertEqual(
             primary.currentWorkingDirectoryForNewTab,
@@ -507,7 +507,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         comp1.tabState.status = .connected
         comp2.tabState.status = .connected
 
-        XCTAssertTrue(container.closePane(primary.id))
+        primary.requestCloseSplitPane(primary.id)
         XCTAssertFalse(container.contains(primary.id))
         XCTAssertEqual(container.leafIDs, [comp1.id, comp2.id])
         XCTAssertEqual(container.focusedSessionID, comp1.id)
@@ -520,7 +520,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         XCTAssertEqual(container.leafIDs, [comp1.id, comp2.id])
 
         // Close comp2 down to single surviving comp1; stopping single pane must never resurrect closed primary.
-        XCTAssertTrue(container.closePane(comp2.id))
+        primary.requestCloseSplitPane(comp2.id)
         XCTAssertEqual(container.leafIDs, [comp1.id])
         comp1.stopSinglePane()
         XCTAssertEqual(container.leafIDs, [comp1.id])
@@ -576,51 +576,75 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     // MARK: - A11: Broadcast input & shell command delivery
 
     @MainActor
-    func testA11_BroadcastInputAndCommandDeliverOncePerTargetWithoutEchoingSource() throws {
+    func testA11_BroadcastInputAndCommandDeliverOncePerTargetWithoutEchoingSource() async throws {
         _ = NSApplication.shared
+        let service = FakeConnectionService(defaultRoute: testRoute)
         let server = ServerDefinition(name: "a11-host", host: "203.0.113.20", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: false, appearanceStore: makeTestAppearanceStore())
+        let primary = SSHTerminalSession(
+            server: server,
+            isDemo: false,
+            connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
+        )
+        primary.shellIntegrationAutoInject = false
         defer { primary.stop() }
 
+        let ptyPrimary = try await openAirTTYTestTerminal(primary, using: service, route: testRoute)
         let comp1 = try XCTUnwrap(primary.splitRight())
+        comp1.shellIntegrationAutoInject = false
+        let pty1 = try await nextAirTTYTestEvent(service.openedPTYHandles, "comp1 PTY open")
+        await service.emitRouteUpdate(testRoute, forSession: pty1.sessionID)
+        await service.emitStateUpdate(.connected, forSession: pty1.sessionID)
+        try await waitForAirTTYTerminalState("comp1 connected") { comp1.status == .connected }
+
         let comp2 = try XCTUnwrap(primary.splitDown())
+        comp2.shellIntegrationAutoInject = false
+        let pty2 = try await nextAirTTYTestEvent(service.openedPTYHandles, "comp2 PTY open")
+        await service.emitRouteUpdate(testRoute, forSession: pty2.sessionID)
+        await service.emitStateUpdate(.connected, forSession: pty2.sessionID)
+        try await waitForAirTTYTerminalState("comp2 connected") { comp2.status == .connected }
+
         let container = primary.splitContainer
-
-        var delivered: [UUID: [Data]] = [primary.id: [], comp1.id: [], comp2.id: []]
-        for pane in [primary, comp1, comp2] {
-            pane.tabState.status = .connected
-            pane.terminal.acceptsShellInput = true
-            pane.terminal.inProcessCallbacks = .init(
-                isRunning: { true },
-                sendData: { bytes, _ in
-                    delivered[pane.id, default: []].append(Data(bytes))
-                },
-                deliverData: { bytes in
-                    delivered[pane.id, default: []].append(Data(bytes))
-                    return true
-                },
-                resize: { _, _ in },
-                terminate: {}
-            )
-        }
-
         container.setBroadcastInputEnabled(true)
         XCTAssertTrue(container.isBroadcastInputEnabled)
 
-        // Forward raw interactive bytes from primary -> comp1 & comp2 each receive ONCE, primary receives ZERO.
-        let payload = Array("whoami\r".utf8)
-        container.forwardBroadcastInput(from: primary.id, data: payload[...])
-        XCTAssertEqual(delivered[primary.id], [])
-        XCTAssertEqual(delivered[comp1.id], [Data(payload)])
-        XCTAssertEqual(delivered[comp2.id], [Data(payload)])
+        // Emit first output so startup settles on all panes.
+        for handle in [ptyPrimary, pty1, pty2] {
+            handle.emitOutput("$ ")
+        }
+        try await waitForAirTTYTerminalState("all panes settled") {
+            primary.canSubmitShellCommand && comp1.canSubmitShellCommand && comp2.canSubmitShellCommand
+        }
+
+        // Raw interactive bytes dispatched from primary -> every pane receives ONCE without double delivery.
+        let (allWrites, writeReceipt) = AsyncStream<(Int, Data)>.makeStream()
+        defer { writeReceipt.finish() }
+        ptyPrimary.setWriteAction { writeReceipt.yield((0, $0)) }
+        pty1.setWriteAction { writeReceipt.yield((1, $0)) }
+        pty2.setWriteAction { writeReceipt.yield((2, $0)) }
+
+        let payload = Data("whoami\r".utf8)
+        primary.terminal.dispatchInteractiveInput(.bytes(payload), recordActivity: true)
+        try await nextAirTTYTestEvent(allWrites, "broadcast bytes delivered", timeout: .seconds(3), matching: { _ -> Void? in
+            (ptyPrimary.writtenData.contains(payload)
+                && pty1.writtenData.contains(payload)
+                && pty2.writtenData.contains(payload)) ? () : nil
+        })
+        XCTAssertEqual(ptyPrimary.writtenData.filter { $0 == payload }.count, 1)
+        XCTAssertEqual(pty1.writtenData.filter { $0 == payload }.count, 1)
+        XCTAssertEqual(pty2.writtenData.filter { $0 == payload }.count, 1)
 
         // Broadcast shell command delivers exactly once to every pane without re-entrant duplication.
-        delivered = [primary.id: [], comp1.id: [], comp2.id: []]
-        container.broadcastShellCommand("echo ok", execute: true)
         let expectedCmd = Data("echo ok\r".utf8)
-        XCTAssertEqual(delivered[primary.id], [expectedCmd])
-        XCTAssertEqual(delivered[comp1.id], [expectedCmd])
-        XCTAssertEqual(delivered[comp2.id], [expectedCmd])
+        container.broadcastShellCommand("echo ok", execute: true)
+        try await nextAirTTYTestEvent(allWrites, "broadcast shell command delivered", timeout: .seconds(3), matching: { _ -> Void? in
+            (ptyPrimary.writtenData.contains(expectedCmd)
+                && pty1.writtenData.contains(expectedCmd)
+                && pty2.writtenData.contains(expectedCmd)) ? () : nil
+        })
+        XCTAssertEqual(ptyPrimary.writtenData.filter { $0 == expectedCmd }.count, 1)
+        XCTAssertEqual(pty1.writtenData.filter { $0 == expectedCmd }.count, 1)
+        XCTAssertEqual(pty2.writtenData.filter { $0 == expectedCmd }.count, 1)
     }
 
     // MARK: - A12: Single-pane disables broadcast & control consistency
@@ -646,7 +670,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         XCTAssertEqual(primary.terminal.isBroadcastInputActiveProvider?(), true)
         XCTAssertEqual(comp.terminal.isBroadcastInputActiveProvider?(), true)
 
-        XCTAssertTrue(container.closePane(comp.id))
+        primary.requestCloseSplitPane(comp.id)
         XCTAssertFalse(container.hasSplits)
         XCTAssertFalse(container.isBroadcastInputEnabled)
         XCTAssertEqual(primary.terminal.isBroadcastInputActiveProvider?(), false)
@@ -676,7 +700,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
             comp1.onCleanupEphemeralPortForwards = { comp1StopCalls += 1 }
             comp2.onCleanupEphemeralPortForwards = { comp2StopCalls += 1 }
 
-            XCTAssertTrue(primary.splitContainer.closePane(comp1.id))
+            primary.requestCloseSplitPane(comp1.id)
             XCTAssertNil(comp1.owningSplitContainer)
             XCTAssertFalse(primary.splitContainer.companions.contains(where: { $0.id == comp1.id }))
             XCTAssertEqual(comp1StopCalls, 1)
@@ -805,8 +829,6 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         let server = ServerDefinition(name: "a15-host", host: "203.0.113.24", username: "deploy")
         let hostState = HostState(server: server, isDemo: true)
         let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
-        session.metalDeviceAvailableOverrideForTesting = false
-        session.setMetalRendererEnabled(false)
         session.showPreview()
         defer { session.stop() }
 
@@ -887,7 +909,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         // Same-host split reuses the exact ConnectionService instance, jumpHost, and saved-credentials provider.
         let companion = try XCTUnwrap(primary.splitRight())
         XCTAssertTrue(
-            companion.connectionDriver.service as AnyObject === fakeService,
+            companion.connectionService as AnyObject === fakeService,
             "Same-host split must reuse primary's ConnectionService"
         )
         XCTAssertEqual(companion.storedJumpHost?.id, jump.id)
@@ -910,7 +932,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
 
         // Cross-host split reuses ConnectionService without inheriting host-a's jumpHost.
         let crossCompanion = try XCTUnwrap(primary.splitRight(server: serverB))
-        XCTAssertTrue(crossCompanion.connectionDriver.service as AnyObject === fakeService)
+        XCTAssertTrue(crossCompanion.connectionService as AnyObject === fakeService)
         XCTAssertNil(crossCompanion.storedJumpHost)
         let thirdHandle = try await nextAirTTYTestEvent(fakeService.openedPTYHandles, "cross-host PTY open")
         try await waitForAirTTYTerminalState("cross-host attached") { crossCompanion.status == .connected }
@@ -941,10 +963,8 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
 
         func makeSession() -> SSHTerminalSession {
             let s = SSHTerminalSession(server: serverA, isDemo: true, appearanceStore: makeTestAppearanceStore())
-            s.metalDeviceAvailableOverrideForTesting = false
-            s.setMetalRendererEnabled(false)
             s.showPreview()
-            s.hostCurrentDirectoryUpdate(source: s.terminal, directory: "file://prod-api-01/srv/airtty-api")
+            s.publishVerifiedDirectory("/srv/airtty-api")
             return s
         }
 
@@ -963,7 +983,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
             let s = makeSession()
             defer { s.stop() }
             let right = try XCTUnwrap(s.splitRight())
-            right.terminal.feed(text: "\r\n# Right split pane (horizontal)\r\n$ ls -la /srv/airtty-api\r\n")
+            right.sendSinglePaneShellCommand("ls -la /srv/airtty-api", execute: true)
             try await capturePane(
                 session: s, hostState: hostState, servers: [serverA, serverB],
                 size: size, to: outURL.appendingPathComponent("horizontal.png")
@@ -975,7 +995,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
             let s = makeSession()
             defer { s.stop() }
             let bottom = try XCTUnwrap(s.splitDown())
-            bottom.terminal.feed(text: "\r\n# Bottom split pane (vertical)\r\n$ tail -n 5 /var/log/nginx/access.log\r\n")
+            bottom.sendSinglePaneShellCommand("tail -n 5 /var/log/nginx/access.log", execute: true)
             try await capturePane(
                 session: s, hostState: hostState, servers: [serverA, serverB],
                 size: size, to: outURL.appendingPathComponent("vertical.png")
@@ -987,9 +1007,9 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
             let s = makeSession()
             defer { s.stop() }
             let rightTop = try XCTUnwrap(s.splitRight(server: serverB))
-            rightTop.terminal.feed(text: "\r\n# Cross-server DB pane\r\n$ psql -c 'SELECT now();'\r\n")
+            rightTop.sendSinglePaneShellCommand("psql -c 'SELECT now();'", execute: true)
             let rightBottom = try XCTUnwrap(s.splitContainer.split(axis: .vertical, from: rightTop.id))
-            rightBottom.terminal.feed(text: "\r\n# Nested bottom-right pane\r\n$ pg_stat_activity\r\n")
+            rightBottom.sendSinglePaneShellCommand("pg_stat_activity", execute: true)
             if case .split(let rootID, _, _, .split(let childID, _, _, _, _), _) = s.splitContainer.rootNode {
                 s.splitContainer.updateRatio(splitID: rootID, ratio: 0.42)
                 s.splitContainer.updateRatio(splitID: childID, ratio: 0.38)
@@ -1015,7 +1035,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
             XCTAssertEqual(s.splitContainer.paneCount, TerminalSplitTree.maxLeaves)
             XCTAssertFalse(s.splitContainer.canSplit)
             for (idx, pane) in [s, p5, p2, p6, p3, p7, p4, p8].enumerated() {
-                pane.terminal.feed(text: "\r\n=== PANE \(idx + 1) / 8 ===\r\n")
+                pane.sendSinglePaneShellCommand("echo PANE_\(idx + 1)_OF_8", execute: true)
             }
             try await capturePane(
                 session: s, hostState: hostState, servers: [serverA, serverB],
@@ -1028,10 +1048,10 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
             let s = makeSession()
             defer { s.stop() }
             let c1 = try XCTUnwrap(s.splitRight())
-            c1.terminal.feed(text: "\r\n# Surviving Companion 1 (primary closed)\r\n")
+            c1.sendSinglePaneShellCommand("echo surviving_companion_1", execute: true)
             let c2 = try XCTUnwrap(s.splitContainer.split(axis: .vertical, from: c1.id))
-            c2.terminal.feed(text: "\r\n# Surviving Companion 2\r\n")
-            XCTAssertTrue(s.splitContainer.closePane(s.id))
+            c2.sendSinglePaneShellCommand("echo surviving_companion_2", execute: true)
+            s.requestCloseSplitPane(s.id)
             XCTAssertEqual(s.splitContainer.paneCount, 2)
             XCTAssertEqual(s.splitContainer.focusedSessionID, c1.id)
             try await capturePane(
@@ -1044,8 +1064,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         do {
             let s = makeSession()
             defer { s.stop() }
-            let right = try XCTUnwrap(s.splitRight(server: serverB))
-            right.terminal.feed(text: "\r\n# Broadcast target pane\r\n")
+            _ = try XCTUnwrap(s.splitRight(server: serverB))
             s.splitContainer.setBroadcastInputEnabled(true)
             s.splitContainer.broadcastShellCommand("uptime", execute: true)
             try await capturePane(
