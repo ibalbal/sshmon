@@ -685,6 +685,7 @@ public final class Buffer {
                     if hasAnyImages {
                         retireImagesInRange(0..<amountToTrim)
                     }
+                    evictSemanticMarkers(in: 0..<amountToTrim)
                     lines.trimStart(count: amountToTrim)
                     if hasScrollback || stateOwner != nil {
                         linesTop += amountToTrim
@@ -791,6 +792,7 @@ public final class Buffer {
                             stateOwner.retireForOffLockRelease(retiredLines)
                         }
                     }
+                    evictSemanticMarkers(in: 0..<amountToTrim)
                     lines.trimStart(count: amountToTrim)
                     if hasScrollback || stateOwner != nil {
                         linesTop += amountToTrim
@@ -805,12 +807,24 @@ public final class Buffer {
                         y = max(0, y - (amountToTrim - oldYBase))
                     }
                     lastBufferStorage = (0, 0, 0, 0)
-                    semanticTracker.invalidateCache()
+                    semanticTracker.noteLayoutInvalidated()
                 }
                 lines.maxLength = newMaxLength
             }
         }
         return trimmedCount
+    }
+
+    func evictSemanticMarkers(in range: Range<Int>) {
+        guard semanticTracker.hasTrackedBlocks else { return }
+        let lower = max(0, range.lowerBound)
+        let upper = min(lines.count, range.upperBound)
+        guard lower < upper else { return }
+        for idx in lower..<upper {
+            if let markers = lines.existingLine(at: idx)?.semanticMarkers, !markers.isEmpty {
+                semanticTracker.noteEvictedMarkers(markers)
+            }
+        }
     }
     
     func translateBufferLineToString (lineIndex: Int, trimRight: Bool, startCol: Int = 0, endCol: Int = -1, skipNullCellsFollowingWide: Bool = false, characterProvider: ((CharData) -> Character)? = nil) -> String
@@ -1607,7 +1621,7 @@ public final class Buffer {
         if hasAnyImages {
             recalculateLinesWithImagesCount()
         }
-        semanticTracker.invalidateCache()
+        semanticTracker.noteReflowInvalidated()
     }
     
     

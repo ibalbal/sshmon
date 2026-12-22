@@ -34,6 +34,10 @@ final class TerminalEventCollector: TerminalDelegate {
         pending.append(.semanticMark(mark))
     }
 
+    func semanticCommandFinished(source: Terminal, _ completion: TerminalSemanticCommandFinished) {
+        pending.append(.semanticCommandFinished(completion))
+    }
+
     func progressReport(source: Terminal, report: Terminal.ProgressReport) {
         pending.append(.progress(report))
     }

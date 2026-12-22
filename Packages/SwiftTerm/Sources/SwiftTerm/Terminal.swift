@@ -223,6 +223,9 @@ public protocol TerminalDelegate: AnyObject {
     /// Defaults to the legacy semantic state change callback.
     func semanticMark(source: Terminal, _ mark: TerminalSemanticMark)
 
+    /// Invoked once when an OSC 133 command block transitions into `.finished` for the first time.
+    func semanticCommandFinished(source: Terminal, _ completion: TerminalSemanticCommandFinished)
+
     /**
      * Invoked when the client application issues OSC 9;4 to report progress.
      *
@@ -330,8 +333,18 @@ open class Terminal {
     public var options: TerminalOptions
     
     // The current buffers
-    var normalBuffer: Buffer { didSet { normalBuffer.stateOwner = stateOwner } }
-    var altBuffer: Buffer { didSet { altBuffer.stateOwner = stateOwner } }
+    var normalBuffer: Buffer {
+        didSet {
+            normalBuffer.stateOwner = stateOwner
+            normalBuffer.semanticTracker.bind(idAllocator: semanticBlockIDAllocator)
+        }
+    }
+    var altBuffer: Buffer {
+        didSet {
+            altBuffer.stateOwner = stateOwner
+            altBuffer.semanticTracker.bind(idAllocator: semanticBlockIDAllocator)
+        }
+    }
     /**
      * Returns the active buffer (either the normal buffer or the alternative buffer)
      */
@@ -343,6 +356,19 @@ open class Terminal {
     private(set) var resizeInterruptedSyncRevision: UInt64 = 0
     private(set) var bufferGeneration: UInt64 = 1
     private(set) var reflowGeneration: UInt64 = 0
+    private(set) var semanticRevision: UInt64 = TerminalSemanticRevisionSequence.next()
+    private let semanticBlockIDAllocator = SemanticBlockIDAllocator()
+    var semanticOutputGeneration: UInt64 { semanticBlockIDAllocator.outputGeneration }
+    private struct SemanticRevisionSignature: Equatable {
+        let trackerMutationVersion: UInt64
+        let effectiveHasBlocks: Bool
+        let outputGeneration: UInt64
+        let bufferGeneration: UInt64
+        let reflowGeneration: UInt64
+        let linesTop: Int
+        let live: BufferSemanticTracker.LiveActiveRangeSignature
+    }
+    private var lastSemanticSignature: SemanticRevisionSignature?
     var paletteDirty: Bool = true
     var foregroundColorSource: TerminalColorSource = .default {
         didSet { if foregroundColorSource != oldValue { paletteDirty = true } }
@@ -358,6 +384,54 @@ open class Terminal {
     }
     func bumpBufferGeneration() { bufferGeneration &+= 1 }
     func bumpReflowGeneration() { reflowGeneration &+= 1 }
+
+    private func computeSemanticRevisionSignature() -> SemanticRevisionSignature {
+        let tracker = normalBuffer.semanticTracker
+        let effectiveHasBlocks = !isCurrentBufferAlternate && tracker.hasTrackedBlocks
+        guard effectiveHasBlocks else {
+            return SemanticRevisionSignature(
+                trackerMutationVersion: tracker.mutationVersion,
+                effectiveHasBlocks: false,
+                outputGeneration: 0,
+                bufferGeneration: 0,
+                reflowGeneration: 0,
+                linesTop: 0,
+                live: BufferSemanticTracker.LiveActiveRangeSignature(
+                    blockID: nil, phase: nil, endHistoryRow: -1, hasOutput: false
+                )
+            )
+        }
+        return SemanticRevisionSignature(
+            trackerMutationVersion: tracker.mutationVersion,
+            effectiveHasBlocks: true,
+            outputGeneration: semanticOutputGeneration,
+            bufferGeneration: bufferGeneration,
+            reflowGeneration: reflowGeneration,
+            linesTop: normalBuffer.linesTop,
+            live: tracker.liveActiveRangeSignature(in: normalBuffer)
+        )
+    }
+
+    func advanceSemanticRevisionIfNeededLocked() {
+        let current = computeSemanticRevisionSignature()
+        if let previous = lastSemanticSignature, previous != current {
+            semanticRevision = TerminalSemanticRevisionSequence.next()
+        }
+        lastSemanticSignature = current
+    }
+
+    func didRestoreSemanticStateLocked() {
+        semanticBlockIDAllocator.advanceOutputGeneration()
+        _ = normalBuffer.semanticTracker.clearActiveBlockOnGenerationAdvance()
+        semanticRevision = TerminalSemanticRevisionSequence.next()
+        lastSemanticSignature = computeSemanticRevisionSignature()
+    }
+
+    func advanceSemanticOutputGenerationLocked() {
+        semanticBlockIDAllocator.advanceOutputGeneration()
+        _ = normalBuffer.semanticTracker.clearActiveBlockOnGenerationAdvance()
+        advanceSemanticRevisionIfNeededLocked()
+    }
     weak var stateOwner: TerminalStateGuard? {
         didSet {
             normalBuffer.stateOwner = stateOwner
@@ -790,6 +864,8 @@ open class Terminal {
         // The alt buffer should never have scrollback.
         // See http://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-The-Alternate-Screen-Buffer
         altBuffer = Buffer (cols: cols, rows: rows, tabStopWidth: tabStopWidth, scrollback: nil)
+        normalBuffer.semanticTracker.bind(idAllocator: semanticBlockIDAllocator)
+        altBuffer.semanticTracker.bind(idAllocator: semanticBlockIDAllocator)
         buffer = normalBuffer
 
         cc = CC(send8bit: false)
@@ -802,6 +878,7 @@ open class Terminal {
         setupTabStops()
 
         setup()
+        lastSemanticSignature = computeSemanticRevisionSignature()
     }
 
     /// Installs the new colors as the default colors and recomputes the
@@ -1048,6 +1125,7 @@ open class Terminal {
         if buffer === altBuffer {
             return
         }
+        normalBuffer.semanticTracker.markActiveRunningEnteredAlternateScreen()
         bumpBufferGeneration()
         altBuffer.x = normalBuffer.x
         altBuffer.y = normalBuffer.y
@@ -2130,7 +2208,10 @@ open class Terminal {
 
         switch marker {
         case "A":
-            buffer.semanticTracker.recordPromptStart(in: buffer, row: row, col: col)
+            let implicitCompletion = buffer.semanticTracker.recordPromptStart(in: buffer, row: row, col: col)
+            if let implicitCompletion {
+                tdel?.semanticCommandFinished(source: self, implicitCompletion)
+            }
             tdel?.semanticMark(source: self, .promptStart)
         case "B":
             buffer.semanticTracker.recordCommandStart(in: buffer, row: row, col: col)
@@ -2151,8 +2232,11 @@ open class Terminal {
                     exitCode = Int(rawCode)
                 }
             }
-            buffer.semanticTracker.recordCommandFinished(in: buffer, row: row, col: col, exitCode: exitCode)
+            let completion = buffer.semanticTracker.recordCommandFinished(in: buffer, row: row, col: col, exitCode: exitCode)
             tdel?.semanticMark(source: self, .commandFinished(exitCode: exitCode))
+            if let completion {
+                tdel?.semanticCommandFinished(source: self, completion)
+            }
         default:
             break
         }
@@ -2775,6 +2859,10 @@ open class Terminal {
             if scrollBackSize > 0 {
                 if buffer.hasAnyImages {
                     buffer.retireImagesInRange(0..<scrollBackSize)
+                }
+                if !isCurrentBufferAlternate {
+                    buffer.evictSemanticMarkers(in: 0..<scrollBackSize)
+                    buffer.semanticTracker.noteLayoutInvalidated()
                 }
                 buffer.lines.trimStart (count: scrollBackSize)
                 buffer.linesTop = 0
@@ -5281,6 +5369,14 @@ open class Terminal {
     //
     func resetBufferLine (y: Int, clearImages: Bool = false)
     {
+        if !isCurrentBufferAlternate {
+            let absRow = buffer.yBase + y
+            if let line = buffer.lines.existingLine(at: absRow),
+               let markers = line.semanticMarkers, !markers.isEmpty {
+                line.semanticMarkers = nil
+                buffer.semanticTracker.noteLayoutInvalidated()
+            }
+        }
         eraseInBufferLine (y: y, start: 0, end: cols, clearWrap: true, clearRenderMode: true, clearImages: clearImages)
         updateRange(y)
     }
@@ -5376,6 +5472,7 @@ open class Terminal {
         defer {
             activeParseSlice = previousSlice
             parseStartedInGroundState = previousStartedInGround
+            if !guardedParser { advanceSemanticRevisionIfNeededLocked() }
         }
         parser.parse(data: buffer)
     }
@@ -5576,6 +5673,7 @@ open class Terminal {
         }
         refresh (startRow: 0, endRow: rows-1)
         syncScrollArea ()
+        if !guardedParser { advanceSemanticRevisionIfNeededLocked() }
     }
 
     // Support for:
@@ -5713,6 +5811,11 @@ open class Terminal {
                     if buffer.hasAnyImages, let imgs = lines.existingLine(at: 0)?.images {
                         stateOwner?.retireForOffLockRelease(imgs)
                     }
+                    if !isCurrentBufferAlternate,
+                       let evictedMarkers = lines.existingLine(at: 0)?.semanticMarkers,
+                       !evictedMarkers.isEmpty {
+                        buffer.semanticTracker.noteEvictedMarkers(evictedMarkers)
+                    }
                     let prevLogicalID = (isWrapped && bottomRow > 0) ? lines[bottomRow].logicalLineID : 0
                     let prevLogicalNextOffset = (isWrapped && bottomRow > 0)
                         ? (lines[bottomRow].logicalCellOffset + lines[bottomRow].getTrimmedLength())
@@ -5787,6 +5890,11 @@ open class Terminal {
 
             let scrollRegionHeight = bottomRow - topRow + 1 /*as it's zero-based*/
             if scrollRegionHeight > 1 {
+                if !isCurrentBufferAlternate,
+                   let evictedMarkers = lines.existingLine(at: topRow)?.semanticMarkers,
+                   !evictedMarkers.isEmpty {
+                    buffer.semanticTracker.noteEvictedMarkers(evictedMarkers)
+                }
                 if !lines.shiftElements (start: topRow + 1, count: scrollRegionHeight - 1, offset: -1) {
                     print ("Assertion on scroll, state was: bottomRow=\(bottomRow) topRow=\(topRow) yDisp=\(buffer.yDisp) linesTop=\(buffer.linesTop) isAlternate=\(isCurrentBufferAlternate)")
                 }
@@ -5949,6 +6057,7 @@ open class Terminal {
         if hadSyncOutput {
             tdel?.synchronizedOutputChanged(source: self, active: false)
         }
+        if !guardedParser { advanceSemanticRevisionIfNeededLocked() }
     }
 
     /// Commits buffers resized off-lock on the parser thread under a short guard lock.
@@ -6027,6 +6136,7 @@ open class Terminal {
 
         // Refresh the display to ensure proper rendering after scrollback size change.
         refresh (startRow: 0, endRow: self.rows - 1)
+        if !guardedParser { advanceSemanticRevisionIfNeededLocked() }
     }
 
     /**
@@ -7653,6 +7763,9 @@ public extension TerminalDelegate {
 
     func semanticMark(source: Terminal, _ mark: TerminalSemanticMark) {
         semanticCommandStateChanged(source: source)
+    }
+
+    func semanticCommandFinished(source: Terminal, _ completion: TerminalSemanticCommandFinished) {
     }
 
     func progressReport(source: Terminal, report: Terminal.ProgressReport) {

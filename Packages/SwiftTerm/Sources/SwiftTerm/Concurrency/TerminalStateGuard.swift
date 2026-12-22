@@ -25,6 +25,7 @@ public enum TerminalSemanticMark: Sendable, Equatable {
 
 public enum TerminalParseEvent: Sendable, Equatable {
     case title(String), workingDirectory(URL), semanticMark(TerminalSemanticMark)
+    case semanticCommandFinished(TerminalSemanticCommandFinished)
     case alternateScreen(Bool), synchronizedOutput(Bool), bell
     case send(Data), clipboardCopy(Data), notification(title: String, body: String)
     case sizeChanged(cols: Int, rows: Int)
@@ -285,6 +286,7 @@ public final class TerminalStateGuard: Sendable {
         let forcePalette = owner.paletteForceBump
         owner.paletteForceBump = false
         _ = owner.palette.publishIfDirty(from: terminal, forceRevisionBump: forcePalette)
+        terminal.advanceSemanticRevisionIfNeededLocked()
         owner.contentRevision &+= 1
         owner.lastMutationTime = ContinuousClock.now
         let cleanup = owner.drainRetiredResources()
@@ -359,6 +361,7 @@ public final class TerminalStateGuard: Sendable {
         let terminal = owner.terminal
         owner.events.alternate = terminal.isCurrentBufferAlternate
         terminal.bumpBufferGeneration()
+        terminal.didRestoreSemanticStateLocked()
         terminal.foregroundColorSource = .default
         terminal.backgroundColorSource = .default
         terminal.cursorColorSource = .default
