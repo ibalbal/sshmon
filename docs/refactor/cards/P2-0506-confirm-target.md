@@ -1,0 +1,29 @@
+# P2-0506-confirm-target · 用户确认的动作绑定确认时的目标（Claude 接口卡，2026-12-22）
+
+## 为什么要单独做这张卡
+Wave 1 六路里，有四路出现了同一类 P0：用户在确认框里点「确定」时，动作作用的是**那一刻**的进程，而不是**弹出确认框时**的进程。
+- 05C-C、06C-B：多行粘贴。
+- 06C-C：结束进程确认、批注发送。
+
+如果弹出确认框之后 shell 被替换，旧内容就会进入新进程，或者确认会误杀新进程。
+
+逐个调用点去补，已经补到第二轮了。这说明前提不对：Core 的破坏性 / 投递 API 允许「不带目标」调用。
+
+## 设计（所有者是 Core，用「标识不同即不执行」）
+- 投递类已经具备这个能力：`deliver(_:to: TerminalWriteTarget)` 中的 target 自带 admission 绑定，目标变了就不会写入。所以**投递类的规则**是：确认框弹出的那一刻调用 `core.writeTarget` 取得 target，保存在确认状态里；确认时用这个 target 调用 `deliver`。在确认回调里异步读取 target，等于没绑定。
+- 结束进程类目前没有这个能力：`forget(terminating: true)` 和 `close()` 不带任何目标，确认期间如果换了 shell，会结束新进程。修法：
+  1. Core 新增 `public var currentAttachmentIdentity: TerminalAttachmentIdentity?`。这是一个值类型，包含 `sessionID`、`attachmentID`、`generation`，旁观者也能取得（结束进程不要求写权限）。如果 `TerminalWriteTarget` 已经能表达这三项，就复用它的字段，不要再造一套。
+  2. `forget(terminating: true, expecting: TerminalAttachmentIdentity)`：当前附着与 `expecting` 不一致时，返回新的 `TerminalForgetOutcome.targetChanged`，不发送终止帧，也不删除存档。
+  3. **删除**不带 `expecting` 的 `forget(terminating: true)` 入口。`terminating: false`（只忘记历史）不涉及进程，签名保持不变。
+- 规则写进 `AGY-CODE-RULES.md`：**用户确认类动作，在弹出确认框时取得目标；确认后带着这个目标调用 Core；目标已变时如实提示「会话已变化，未执行」。**
+
+## 范围
+- 只改 SSHMonCore：`TerminalSessionLifecycle.swift`、`TerminalSessionTypes.swift`（新增 outcome case / identity 类型）、对应测试。
+- 不改 App。现有调用方的迁移归各平台块：
+  - 05C-C、06C-B 的粘贴已改为在弹出时取 target，复核即可；
+  - 06C-C 的结束进程和批注发送在它的返工 2 中迁移；
+  - 05C-D、06C-D 集成时迁移剩余的调用方。
+- 测试：
+  - 确认期间换了 shell → 返回 `.targetChanged`，旧进程和新进程都没有被终止；
+  - 附着身份一致 → 正常结束；
+  - 旁观者能取得 identity。
