@@ -26,11 +26,11 @@ final class TerminalSessionProbes: @unchecked Sendable {
     private let stateGuard: TerminalStateGuard
     private let scheduler: any TerminalSessionScheduling
     private let framePublishInterval: Duration
-    private let minProbeInterval: Duration?
     private let timersLock = OSAllocatedUnfairLock(initialState: ActiveTimers())
 
     // Strictly confined to `parserQueue`.
     private var plugins: [any TerminalSessionPlugin]
+    private var portProbe = LocalhostPortHint()
     private var lastProbeAt: ContinuousClock.Instant?
     private var probeScheduledAt: ContinuousClock.Instant?
     private var lastConsumedSettleDeadline: ContinuousClock.Instant?
@@ -52,8 +52,6 @@ final class TerminalSessionProbes: @unchecked Sendable {
         self.plugins = plugins
         self.scheduler = scheduler
         self.framePublishInterval = framePublishInterval
-        let intervals = plugins.compactMap(\.screenProbeInterval)
-        self.minProbeInterval = intervals.min().map { max($0, Self.minimumProbeInterval) }
     }
 
     /// Restores parser-side title and working directory metadata into both observable state
@@ -76,23 +74,29 @@ final class TerminalSessionProbes: @unchecked Sendable {
         }
     }
 
-    /// On the parser queue before the first live byte, snapshot the hint plugins' own
-    /// matches. No synthetic probe tick is dispatched and no activity deadline advances.
+    /// On the parser queue before the first live byte, snapshot both normal and alternate screens'
+    /// hint baselines so switching screens never erases the inactive buffer's historical baseline.
     func captureHintBaseline(into state: inout TerminalSessionState) {
         stateGuard.readContent { terminal in
-            let reader = TerminalSessionScreenReader(terminal: terminal)
-            defer { reader.invalidate() }
+            let normalReader = TerminalSessionScreenReader(terminal: terminal, kind: .normal)
+            let altReader = TerminalSessionScreenReader(terminal: terminal, kind: .alt)
+            defer {
+                normalReader.invalidate()
+                altReader.invalidate()
+            }
             for index in plugins.indices {
                 if var approval = plugins[index] as? ApprovalHint {
-                    approval.captureBaseline(reader)
+                    approval.captureBaselines(normal: normalReader, alternate: altReader)
                     plugins[index] = approval
                     state.approvalHint = nil
                 } else if var quota = plugins[index] as? QuotaHint {
-                    quota.captureBaseline(reader)
+                    quota.captureBaselines(normal: normalReader, alternate: altReader)
                     plugins[index] = quota
                     state.quotaHint = nil
                 }
             }
+            portProbe.captureBaselines(normal: normalReader, alternate: altReader)
+            state.detectedLocalhostPort = nil
         }
     }
 
@@ -103,7 +107,7 @@ final class TerminalSessionProbes: @unchecked Sendable {
         _ signals: [TerminalSignal],
         into state: inout TerminalSessionState
     ) -> Bool {
-        guard !signals.isEmpty, !plugins.isEmpty else { return false }
+        guard !signals.isEmpty else { return false }
         if signals.contains(where: { if case .probeTick = $0 { return false }; return true }) {
             lastConsumedSettleDeadline = nil
         }
@@ -123,6 +127,11 @@ final class TerminalSessionProbes: @unchecked Sendable {
                     )
                     plugins[index] = updated
                     if changed { anyChanged = true }
+                }
+                if let portUpdate = portProbe.handle(signal, screen: reader),
+                   state.detectedLocalhostPort != portUpdate {
+                    state.detectedLocalhostPort = portUpdate
+                    anyChanged = true
                 }
             }
             return anyChanged
@@ -186,7 +195,7 @@ final class TerminalSessionProbes: @unchecked Sendable {
     // MARK: - Unified Throttled Probe Timer (<= 4 Hz)
 
     func scheduleLiveProbe(onFire: @escaping @Sendable () -> Void) {
-        guard let interval = minProbeInterval else { return }
+        let interval = Self.minimumProbeInterval
         let now = scheduler.now
         let target: ContinuousClock.Instant
         if let lastProbeAt {
@@ -199,7 +208,7 @@ final class TerminalSessionProbes: @unchecked Sendable {
     }
 
     func scheduleSettleProbeIfNeeded(onFire: @escaping @Sendable () -> Void) {
-        guard let interval = minProbeInterval else { return }
+        let interval = Self.minimumProbeInterval
         let now = scheduler.now
         guard let deadline = nextActivitySettleDeadline(now: now) else { return }
         let minAllowed = lastProbeAt.map { $0 + interval } ?? now
@@ -229,7 +238,7 @@ final class TerminalSessionProbes: @unchecked Sendable {
     /// returns `true` when the caller should run `.probeTick`.
     func prepareProbeTick(reschedule: @escaping @Sendable () -> Void) -> Bool {
         clearProbeTimerRecord()
-        guard let interval = minProbeInterval else { return false }
+        let interval = Self.minimumProbeInterval
         let now = scheduler.now
         if let lastProbeAt {
             let earliestNext = lastProbeAt + interval

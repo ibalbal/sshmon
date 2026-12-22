@@ -20,7 +20,7 @@ struct TerminalSessionDriverHooks: Sendable {
 }
 
 /// Ordered transport barrier & SwiftTerm parse event handling (exhaustive 14-case `AirTTYTerminalEvent`
-/// switch and 11-case `TerminalParseEvent` switch, zero `default`). Strictly executed on `parserQueue`.
+/// switch and 12-case `TerminalParseEvent` switch, zero `default`). Strictly executed on `parserQueue`.
 extension TerminalSessionParserDriver {
     private enum AttachTransition: Equatable {
         case firstNewAttach
@@ -52,6 +52,7 @@ extension TerminalSessionParserDriver {
             isLive = false
         }
 
+        let sliceSemanticRevision = stateGuard.applySemanticSummary(to: &state)
         var signals: [TerminalSignal] = []
         signals.reserveCapacity(origin == .restore ? 0 : (parseEvents.count + (isLive ? 1 : 0)))
 
@@ -63,6 +64,16 @@ extension TerminalSessionParserDriver {
                 if origin != .restore { signals.append(.workingDirectory(url)) }
             case .semanticMark(let mark):
                 if origin != .restore { signals.append(.semanticMark(Self.convertSemanticMark(mark))) }
+            case .semanticCommandFinished(let finished):
+                if canEmitLiveSideEffect(isLive: isLive) {
+                    platformCallbacks.commandFinished?(TerminalCommandCompletion(
+                        sessionID: sessionID,
+                        blockID: finished.blockID,
+                        revision: sliceSemanticRevision,
+                        command: finished.command,
+                        exitCode: finished.exitCode
+                    ))
+                }
             case .alternateScreen(let active):
                 if origin != .restore { signals.append(.alternateScreen(active)) }
             case .synchronizedOutput(let active):
@@ -182,7 +193,7 @@ extension TerminalSessionParserDriver {
             scheduleCoalescedPublish()
 
         case .replayEnded:
-            // Barrier only: does NOT modify parsedOffset or enable live probes.
+            // Barrier only: does NOT modify parsedOffset, semantic generation, or live probes.
             break
 
         case .shellReplaced(let generation):
@@ -297,9 +308,7 @@ extension TerminalSessionParserDriver {
             }
             return .firstNewAttach
         }
-        if let oldPTY = currentPTYSessionID,
-           let newPTY = info.ptySessionID,
-           oldPTY != newPTY {
+        if currentPTYSessionID != info.ptySessionID || (currentPTYSessionID == nil && !info.resumed) {
             return .replacedWithNewPTY
         }
         let advanced = writableShellGeneration.map { info.shellGeneration > $0 } ?? false
@@ -378,6 +387,8 @@ extension TerminalSessionParserDriver {
             emitFeedback(.shellReplaced)
             resetShellMetadata()
         }
+
+        ptyOutputIdentity.recordAttachment(info, stamp: inputGate.parsedStamp)
 
         let snapshotChanged: Bool
         switch transition {

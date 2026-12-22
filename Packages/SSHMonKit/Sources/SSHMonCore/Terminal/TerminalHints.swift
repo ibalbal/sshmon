@@ -22,13 +22,17 @@ public struct ApprovalHint: TerminalSessionPlugin {
     }
 
     mutating func captureBaseline(_ screen: any TerminalScreenReader) {
-        probe.captureBaseline(Self.matches(screen))
+        probe.captureBaseline(Self.matches(screen), isAlternate: screen.isAlternateScreen)
+    }
+
+    mutating func captureBaselines(normal: any TerminalScreenReader, alternate: any TerminalScreenReader) {
+        probe.captureBaselines(normal: Self.matches(normal), alternate: Self.matches(alternate))
     }
 
     public mutating func handle(
         _ signal: TerminalSignal, screen: any TerminalScreenReader, now: ContinuousClock.Instant
     ) -> TerminalApprovalHint?? {
-        probe.update(signal, canPresent: {
+        probe.update(signal, isAlternate: screen.isAlternateScreen, canPresent: {
             TerminalScreenActivityProbe.analyze(ActivityDetector.snapshot(screen))?.activity.isWaitingApproval == true
         }) { Self.matches(screen) }
     }
@@ -66,13 +70,37 @@ public struct QuotaHint: TerminalSessionPlugin {
     }
 
     mutating func captureBaseline(_ screen: any TerminalScreenReader) {
-        probe.captureBaseline(Self.matches(screen))
+        probe.captureBaseline(Self.matches(screen), isAlternate: screen.isAlternateScreen)
+    }
+
+    mutating func captureBaselines(normal: any TerminalScreenReader, alternate: any TerminalScreenReader) {
+        probe.captureBaselines(normal: Self.matches(normal), alternate: Self.matches(alternate))
     }
 
     public mutating func handle(
         _ signal: TerminalSignal, screen: any TerminalScreenReader, now: ContinuousClock.Instant
     ) -> TerminalQuotaHint?? {
-        probe.update(signal) { Self.matches(screen) }
+        probe.update(signal, isAlternate: screen.isAlternateScreen) { Self.matches(screen) }
+    }
+}
+
+/// Built-in localhost port hint tracker reusing `HintProbe`'s per-buffer multi-candidate baseline
+/// and disappearance reset semantics independently of AI activity classification (§13.6.1).
+struct LocalhostPortHint: Sendable {
+    private var probe = HintProbe<Int>(preference: .last)
+
+    private static func matches(_ screen: any TerminalScreenReader) -> [Match<Int>] {
+        TerminalScreenActivityProbe.detectLocalhostPortMatches(in: screen.visibleLines).map { port in
+            Match(text: String(port), value: port)
+        }
+    }
+
+    mutating func captureBaselines(normal: any TerminalScreenReader, alternate: any TerminalScreenReader) {
+        probe.captureBaselines(normal: Self.matches(normal), alternate: Self.matches(alternate))
+    }
+
+    mutating func handle(_ signal: TerminalSignal, screen: any TerminalScreenReader) -> Int?? {
+        probe.update(signal, isAlternate: screen.isAlternateScreen) { Self.matches(screen) }
     }
 }
 
@@ -83,8 +111,8 @@ func hintFields(_ text: String) -> [String] {
         .map { $0.trimmingCharacters(in: TerminalScreenActivityProbe.boxAndSpaceChars) }
 }
 
-// The generic value type separates approval and quota identities. Keep only the
-// current screen's fingerprints, so removing a cue re-arms it on the next probe.
+// The generic value type separates approval, quota, and port identities. Baselines are retained
+// independently per buffer (normal vs alternate) so visiting one buffer never clears the other's.
 private struct Match<Value: Sendable>: Sendable {
     let fingerprint: String
     let value: Value
@@ -97,51 +125,82 @@ private struct Match<Value: Sendable>: Sendable {
 
 private struct HintProbe<Value: Sendable>: Sendable {
     enum Preference: Sendable { case first, last }
+    enum BufferIdentity: Sendable { case normal, alternate }
+
+    private struct BufferBaselines: Sendable {
+        var baseline: Set<String> = []
+        var published: Set<String> = []
+    }
+
     private let preference: Preference
-    private var baseline: Set<String> = []
-    private var published: Set<String> = []
-    private var presented: String?
+    private var normal = BufferBaselines()
+    private var alternate = BufferBaselines()
+    private var presented: (buffer: BufferIdentity, fingerprint: String)?
     private var gate = TerminalProbeGate()
 
     init(preference: Preference) {
         self.preference = preference
     }
 
-    mutating func captureBaseline(_ matches: [Match<Value>]) {
-        baseline = Set(matches.map(\.fingerprint))
-        published.removeAll()
+    mutating func captureBaseline(_ matches: [Match<Value>], isAlternate: Bool) {
+        captureBaselines(normal: isAlternate ? [] : matches, alternate: isAlternate ? matches : [])
+    }
+
+    mutating func captureBaselines(normal normalMatches: [Match<Value>], alternate altMatches: [Match<Value>]) {
+        normal = BufferBaselines(baseline: Set(normalMatches.map(\.fingerprint)), published: [])
+        alternate = BufferBaselines(baseline: Set(altMatches.map(\.fingerprint)), published: [])
         presented = nil
     }
 
     mutating func update(
-        _ signal: TerminalSignal, canPresent: () -> Bool = { true }, read: () -> [Match<Value>]
+        _ signal: TerminalSignal,
+        isAlternate: Bool,
+        canPresent: () -> Bool = { true },
+        read: () -> [Match<Value>]
     ) -> Value?? {
         gate.observe(signal)
         switch signal {
         case .link(.attached(resumed: false)), .link(.shellReplaced), .link(.ended):
-            baseline.removeAll()
-            published.removeAll()
+            normal = BufferBaselines()
+            alternate = BufferBaselines()
         case .link(.daemonRestarting), .link(.reconnecting):
-            // Retain the visible set across an interrupted attachment.
+            // Retain each buffer's visible baseline across an interrupted attachment.
             break
         case .probeTick where gate.canRead:
+            let identity: BufferIdentity = isAlternate ? .alternate : .normal
             let matches = read()
             let visible = Set(matches.map(\.fingerprint))
-            baseline.formIntersection(visible)
-            published.formIntersection(visible)
-            let fresh = visible.subtracting(baseline).subtracting(published)
-            if fresh.isEmpty && presented == nil { return nil }
-            guard canPresent() else { break }
+            var state = isAlternate ? alternate : normal
+            state.baseline.formIntersection(visible)
+            state.published.formIntersection(visible)
+            let fresh = visible.subtracting(state.baseline).subtracting(state.published)
+            if fresh.isEmpty {
+                if isAlternate { alternate = state } else { normal = state }
+                if let presented, presented.buffer == identity, visible.contains(presented.fingerprint) {
+                    return nil
+                }
+                guard presented != nil else { return nil }
+                presented = nil
+                return .some(nil)
+            }
+            guard canPresent() else {
+                if isAlternate { alternate = state } else { normal = state }
+                break
+            }
             let choice = preference == .first
                 ? matches.first { fresh.contains($0.fingerprint) }
                 : matches.last { fresh.contains($0.fingerprint) }
             if let choice {
                 // One presentation covers the whole matching widget (e.g. header + menu).
-                published.formUnion(fresh)
-                presented = choice.fingerprint
+                state.published.formUnion(fresh)
+                if isAlternate { alternate = state } else { normal = state }
+                presented = (identity, choice.fingerprint)
                 return .some(choice.value)
             }
-            if let presented, visible.contains(presented) { return nil }
+            if isAlternate { alternate = state } else { normal = state }
+            if let presented, presented.buffer == identity, visible.contains(presented.fingerprint) {
+                return nil
+            }
         default:
             return nil
         }

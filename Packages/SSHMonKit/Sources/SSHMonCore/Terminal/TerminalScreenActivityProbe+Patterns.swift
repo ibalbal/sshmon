@@ -20,7 +20,7 @@ extension TerminalScreenActivityProbe {
         options: [.caseInsensitive]
     )
     static let localhostPortRegex = try? NSRegularExpression(
-        pattern: #"(?:https?://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})\b"#,
+        pattern: #"(?<![A-Za-z0-9._-])(?:https?://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d+)\b"#,
         options: [.caseInsensitive]
     )
     static let shellPromptReturnRegex = try? NSRegularExpression(
@@ -33,22 +33,25 @@ extension TerminalScreenActivityProbe {
 
     // MARK: - Localhost Dev-Server Port Detection
 
-    /// Scans lines bottom-up for the most recently announced loopback dev port (`1024...65535`).
-    public static func detectRecentLocalhostPort(in lines: [String]) -> Int? {
-        guard let regex = localhostPortRegex else { return nil }
-        for line in lines.reversed() {
+    /// Extracts all valid loopback ports (`1...65535`) in document order (top-to-bottom, left-to-right).
+    static func detectLocalhostPortMatches(in lines: [String]) -> [Int] {
+        guard let regex = localhostPortRegex else { return [] }
+        var ports: [Int] = []
+        for line in lines {
             let ns = line as NSString
-            let matches = regex.matches(in: line, range: NSRange(location: 0, length: ns.length))
-            for match in matches.reversed() where match.numberOfRanges >= 2 {
+            for match in regex.matches(in: line, range: NSRange(location: 0, length: ns.length)) where match.numberOfRanges >= 2 {
                 let portRange = match.range(at: 1)
                 guard portRange.location != NSNotFound else { continue }
-                if let port = Int(ns.substring(with: portRange)),
-                   (1024...65535).contains(port) {
-                    return port
-                }
+                let token = ns.substring(with: portRange)
+                if token.first != "0", let port = Int(token), (1...65535).contains(port) { ports.append(port) }
             }
         }
-        return nil
+        return ports
+    }
+
+    /// Scans lines bottom-up for the most recently announced loopback port (`1...65535`).
+    public static func detectRecentLocalhostPort(in lines: [String]) -> Int? {
+        detectLocalhostPortMatches(in: lines).last
     }
 
     // MARK: - 5-CLI Agent Identity Detection

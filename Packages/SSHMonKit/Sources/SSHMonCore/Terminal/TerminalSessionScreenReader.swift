@@ -8,6 +8,7 @@ import SwiftTerm
 struct TerminalSessionScreenReader: TerminalScreenReader {
     private final class Backing {
         private var terminal: Terminal?
+        private let kind: Terminal.BufferKind
         private let rows: Int
         private let cursorRow: Int
         private let cursorColumn: Int
@@ -15,8 +16,9 @@ struct TerminalSessionScreenReader: TerminalScreenReader {
         private var cachedPromptLines: [String]?
         private var cachedCursorPrefix: String?
 
-        init(terminal: Terminal, rows: Int, cursorRow: Int, cursorColumn: Int) {
+        init(terminal: Terminal, kind: Terminal.BufferKind, rows: Int, cursorRow: Int, cursorColumn: Int) {
             self.terminal = terminal
+            self.kind = kind
             self.rows = rows
             self.cursorRow = cursorRow
             self.cursorColumn = cursorColumn
@@ -35,7 +37,7 @@ struct TerminalSessionScreenReader: TerminalScreenReader {
             var lines: [String] = []
             lines.reserveCapacity(rows)
             for row in 0..<rows {
-                if let line = terminal.getActiveLine(row: row) {
+                if let line = terminal.getActiveLine(row: row, in: kind) {
                     let rendered = line.translateToString(
                         trimRight: true,
                         skipNullCellsFollowingWide: true
@@ -58,7 +60,7 @@ struct TerminalSessionScreenReader: TerminalScreenReader {
             var lines: [String] = []
             lines.reserveCapacity(rows)
             for row in 0..<rows {
-                if let line = terminal.getActiveLine(row: row) {
+                if let line = terminal.getActiveLine(row: row, in: kind) {
                     lines.append(
                         TerminalSessionScreenReader.renderLineExcludingDimPlaceholders(
                             line,
@@ -76,7 +78,7 @@ struct TerminalSessionScreenReader: TerminalScreenReader {
         var cursorPrefix: String {
             if let cached = cachedCursorPrefix { return cached }
             guard let terminal, cursorColumn > 0,
-                  let line = terminal.getActiveLine(row: cursorRow) else {
+                  let line = terminal.getActiveLine(row: cursorRow, in: kind) else {
                 cachedCursorPrefix = ""
                 return ""
             }
@@ -100,19 +102,24 @@ struct TerminalSessionScreenReader: TerminalScreenReader {
     let hasKittyKeyboardFlags: Bool
     let isMouseModeActive: Bool
 
-    init(terminal: Terminal) {
+    init(terminal: Terminal, kind: Terminal.BufferKind = .active) {
         let rows = max(0, terminal.rows)
         let cols = max(0, terminal.cols)
         let clampedRow = rows > 0 ? max(0, min(rows - 1, terminal.buffer.y)) : 0
         let clampedCol = max(0, min(cols, terminal.buffer.x))
         self.cursorRow = clampedRow
         self.cursorColumn = clampedCol
-        self.isAlternateScreen = terminal.isCurrentBufferAlternate
+        switch kind {
+        case .active: self.isAlternateScreen = terminal.isCurrentBufferAlternate
+        case .normal: self.isAlternateScreen = false
+        case .alt: self.isAlternateScreen = true
+        }
         self.isCursorHidden = terminal.isCursorHidden
         self.hasKittyKeyboardFlags = !terminal.keyboardEnhancementFlags.isEmpty
         self.isMouseModeActive = terminal.mouseMode != .off
         self.backing = Backing(
             terminal: terminal,
+            kind: kind,
             rows: rows,
             cursorRow: clampedRow,
             cursorColumn: clampedCol

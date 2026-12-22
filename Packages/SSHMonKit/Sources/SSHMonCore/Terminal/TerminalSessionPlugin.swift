@@ -48,6 +48,9 @@ public struct TerminalSessionState: Sendable, Equatable {
     public var inputNotice: TerminalInputNotice? = nil
     public var checkpoint: TerminalCheckpointStatus = TerminalCheckpointStatus()
     public var isHistoryOnly: Bool = false
+    public var modes: TerminalModeSnapshot = TerminalModeSnapshot()
+    public var semanticRevision: UInt64 = 0
+    public var detectedLocalhostPort: Int? = nil
 
     public init() {}
 }
