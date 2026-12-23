@@ -17,7 +17,7 @@ final class P209R2MacRegistryIdentityTests: XCTestCase {
         server.identityID = profile.id
 
         let model = AppModel(
-            isDemo: false, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: defaults), initialServers: [server]
+            isDemo: false, autoLaunchMeshDaemon: false, storage: .memory(defaults: defaults), initialServers: [server]
         )
         defer { SSHIdentityRegistry.shared.remove(id: profile.id) }
         let registry = model.credentialBindingRegistry

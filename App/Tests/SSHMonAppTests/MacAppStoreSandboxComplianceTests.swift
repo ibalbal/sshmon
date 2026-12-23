@@ -69,7 +69,6 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let sharedDir = tempDir.appendingPathComponent("shared", isDirectory: true)
         let keyURL = tempDir.appendingPathComponent("id_ed25519_mas_test")
         let pubURL = tempDir.appendingPathComponent("id_ed25519_mas_test.pub")
         let testPEM = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\n-----END OPENSSH PRIVATE KEY-----\n"
@@ -111,15 +110,12 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         XCTAssertEqual(parsed[1].proxyJump, "bastion.internal")
         XCTAssertNil(parsed[1].identityFile)
 
-        let store = CredentialsStore(allowInteraction: false)
+        let storage = MacAppStorage.memory(defaults: suiteDefaults)
+        let store = storage.materials.interactive
         var importedAccount: String?
-        defer {
-            if let importedAccount { try? store.delete(reference: importedAccount) }
-        }
-
         let model = AppModel(
-            isDemo: false, sharedDirectory: sharedDir, autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: suiteDefaults), initialServers: []
+            isDemo: false, autoLaunchMeshDaemon: false,
+            storage: storage, initialServers: []
         )
 
         let first = model.importSSHConfigHosts(parsed, selectedIDs: ["prod-api", "staging-db"])
@@ -139,6 +135,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         XCTAssertEqual(staging.port, 2200)
         XCTAssertEqual(staging.username, "globalops")
 
+        XCTAssertEqual(first.keysImportedToKeychain, 1)
         if first.keysImportedToKeychain == 1 {
             XCTAssertTrue(prod.usesKeychainPrivateKey)
             XCTAssertEqual(prod.privateKeyPath, ServerDefinition.keychainPrivateKeyPath(for: prod.id))
@@ -183,7 +180,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         await model.shutdown()
 
         let reloaded = AppModel(
-            isDemo: false, sharedDirectory: sharedDir, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: suiteDefaults)
+            isDemo: false, autoLaunchMeshDaemon: false, storage: storage
         )
         XCTAssertEqual(reloaded.servers.count, 5)
         if importedAccount != nil {
@@ -217,7 +214,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         await reloaded.shutdown()
 
         let afterDelete = AppModel(
-            isDemo: false, sharedDirectory: sharedDir, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: suiteDefaults)
+            isDemo: false, autoLaunchMeshDaemon: false, storage: storage
         )
         XCTAssertTrue(afterDelete.servers.isEmpty)
         await afterDelete.shutdown()
@@ -412,9 +409,8 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
 
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: tempDir.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: true,
-            dataRoot: .memory(defaults: suiteDefaults),
+            storage: .memory(defaults: suiteDefaults),
             initialServers: []
         )
         defer { Task { await model.shutdown() } }

@@ -83,7 +83,7 @@ final class WorkbenchV3RedesignTests: XCTestCase {
         _ = NSApplication.shared
         let defaults = AirTTYPreferences()
 
-        let model = AppModel(isDemo: false, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: defaults), initialServers: [])
+        let model = AppModel(isDemo: false, autoLaunchMeshDaemon: false, storage: .memory(defaults: defaults), initialServers: [])
         defer { Task { await model.shutdown() } }
         let controller = model.makeWorkbenchWindow()
         let state = controller.state

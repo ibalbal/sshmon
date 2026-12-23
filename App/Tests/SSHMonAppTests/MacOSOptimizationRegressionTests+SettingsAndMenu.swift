@@ -31,9 +31,8 @@ extension MacOSOptimizationRegressionTests {
         )
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: tempDir,
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: testDefaults),
+            storage: .memory(defaults: testDefaults),
             customMeshController: isolatedMesh,
             initialServers: [server]
         )

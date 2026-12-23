@@ -260,17 +260,10 @@ final class MeshAppTests: XCTestCase {
     @MainActor
     func testIdentitiesRouteUnifiedAccountSheetArchiveAndServerEditorIntegration() async throws {
         _ = NSApplication.shared
-        let testDefaults = AirTTYPreferences()
-
-        let sharedDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sm-editor-shared-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: sharedDir) }
 
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: sharedDir,
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: testDefaults),
             initialServers: []
         )
 
@@ -372,13 +365,10 @@ final class MeshAppTests: XCTestCase {
         }
 
         let exportedData = try model.exportConfigurationData()
-        let restoredDefaults = AirTTYPreferences()
 
         let targetModel = AppModel(
             isDemo: false,
-            sharedDirectory: sharedDir,
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: restoredDefaults),
             initialServers: []
         )
         let firstImport = try targetModel.importConfigurationData(exportedData)

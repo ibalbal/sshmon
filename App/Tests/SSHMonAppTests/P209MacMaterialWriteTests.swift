@@ -27,9 +27,9 @@ final class P209MacMaterialWriteTests: XCTestCase {
             interactive: store, silent: store,
             enclave: SecureEnclaveKeyManager(provider: SoftwareP256EnclaveTestProvider())
         )
-        model = AppModel(isDemo: false, sharedDirectory: directory, autoLaunchMeshDaemon: false,
-                         initialServers: [],
-                         connectionService: service, sshMaterialStorage: storage)
+        model = AppModel(isDemo: false, autoLaunchMeshDaemon: false,
+                         storage: .memory(defaults: AirTTYPreferences(), materials: storage),
+                         initialServers: [], connectionService: service)
         service.fakeMaintenance.scriptKeygenResults([.success(.init(
             publicKey: "ssh-ed25519 fixture", privateKeyPEM: pem, privateKeyPath: "",
             publicKeyPath: "", fingerprint: "fixture", comment: "fixture"

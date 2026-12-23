@@ -34,6 +34,27 @@ final class AirTTYDataIsolationTests: XCTestCase {
         }
     }
 
+    func testIndependentMaterialAndAppearanceStores() throws {
+        let first = MacAppStorage.memory()
+        let second = MacAppStorage.memory()
+        let reference = "fixture"
+        try first.materials.interactive.save("marker", reference: reference)
+        XCTAssertEqual(try first.materials.silent.read(reference: reference), "marker")
+        try second.materials.silent.delete(reference: reference)
+        XCTAssertNil(try second.materials.interactive.read(reference: reference))
+        XCTAssertEqual(try first.materials.silent.read(reference: reference), "marker")
+        try first.materials.silent.delete(prefix: "fix")
+        XCTAssertNil(try first.materials.interactive.read(reference: reference))
+
+        first.appearance.inheritPanelAppearance(.system)
+        XCTAssertEqual(first.appearance.value, .system)
+        XCTAssertTrue(first.root.defaults.isolatedValues.isEmpty)
+        first.appearance.set(.light)
+        XCTAssertEqual(first.root.defaults.string(forKey: "strip.appearance.v1"), PanelAppearance.light.rawValue)
+        XCTAssertEqual(AppAppearanceStore(defaults: first.root.defaults).value, .light)
+        XCTAssertNil(second.root.defaults.string(forKey: "app.appearance.v1"))
+    }
+
     func testLiveModelWritesStayInMemory() async throws {
         XCTAssertTrue(AirTTYDataRoot.process.paths.isOverridden)
         let before = try Footprint()

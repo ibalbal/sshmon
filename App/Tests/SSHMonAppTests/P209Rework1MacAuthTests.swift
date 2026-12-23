@@ -12,18 +12,11 @@ import XCTest
 @MainActor
 final class P209Rework1MacAuthTests: XCTestCase {
     private var defaults: AirTTYPreferences!
-    private var sharedDirectory: URL!
 
     override func setUp() async throws {
         let restore = SSHIdentityRegistry.shared.makeRestorer()
         addTeardownBlock { restore() }
         defaults = AirTTYPreferences()
-        sharedDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rw1-mac-auth-\(UUID().uuidString.prefix(8))", isDirectory: true)
-    }
-
-    override func tearDown() async throws {
-        try? FileManager.default.removeItem(at: sharedDirectory)
     }
 
     /// A model with one record bound to a saved identity profile, and the record's current snapshot.
@@ -31,8 +24,8 @@ final class P209Rework1MacAuthTests: XCTestCase {
         authentication: AuthenticationMethod, store: RW1MacSecretStore
     ) throws -> (AppModel, SSHIdentityProfile, AirTTYConnectionTarget, AirTTYAuthSnapshot, RW1Box<Set<String>>) {
         let model = AppModel(
-            isDemo: false, sharedDirectory: sharedDirectory, autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: defaults), initialServers: []
+            isDemo: false, autoLaunchMeshDaemon: false,
+            storage: .memory(defaults: defaults), initialServers: []
         )
         let profile = try model.saveIdentity(
             SSHIdentityProfile(name: "rw1-profile-\(UUID().uuidString.prefix(6))", username: "ops", authentication: authentication),

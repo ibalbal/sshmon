@@ -13,7 +13,7 @@ final class WorkbenchShellTests: XCTestCase {
         let model = AppModel(
             isDemo: false,
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: defaults),
+            storage: .memory(defaults: defaults),
             initialServers: []
         )
         let nodes = model.workbenchNodes

@@ -136,7 +136,7 @@ final class M2SFTPFilesAndPortForwardTests: XCTestCase {
         let service = FakeConnectionService()
         let server = ServerDefinition(host: "host.example", username: "alice", usesSSHConfig: false)
         let model = AppModel(
-            isDemo: false, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: defaults),
+            isDemo: false, autoLaunchMeshDaemon: false, storage: .memory(defaults: defaults),
             initialServers: [server], connectionService: service
         )
         let owner = UUID()

@@ -425,9 +425,8 @@ final class SettingsTokensAndSafeSaveTests: XCTestCase {
         )
         return AppModel(
             isDemo: false,
-            sharedDirectory: tempDir,
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: defaults),
+            storage: .memory(defaults: defaults),
             customMeshController: mesh,
             initialServers: servers
         )

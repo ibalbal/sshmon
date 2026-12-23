@@ -16,8 +16,9 @@ final class P209PullMacTests: XCTestCase {
             defaults.set(try JSONEncoder().encode([server]), forKey: "servers.v1")
             if let jump { defaults.set(try JSONEncoder().encode([jump]), forKey: "ssh.jump-channels.v1") }
         }
-        return AppModel(isDemo: false, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: defaults),
-                        connectionService: service, sshMaterialStorage: .init(interactive: store, silent: store))
+        return AppModel(isDemo: false, autoLaunchMeshDaemon: false, storage: .memory(
+                            defaults: defaults, materials: .init(interactive: store, silent: store)),
+                        connectionService: service)
     }
 
     private func revisions(_ model: AppModel) throws -> AirTTYSourceRevisions {

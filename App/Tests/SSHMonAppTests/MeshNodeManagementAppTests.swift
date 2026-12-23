@@ -187,9 +187,8 @@ final class MeshNodeManagementAppTests: XCTestCase {
         )
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: tempDir.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: defaults),
+            storage: .memory(defaults: defaults),
             customMeshController: mesh,
             initialServers: [manualSubnetServer]
         )

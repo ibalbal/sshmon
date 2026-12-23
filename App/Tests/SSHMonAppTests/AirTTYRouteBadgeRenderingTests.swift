@@ -19,7 +19,7 @@ final class AirTTYRouteBadgeRenderingTests: XCTestCase {
             ServerDefinition(name: "backup.studio", host: "203.0.113.12", username: "ops"),
         ]
         let defaults = AirTTYPreferences()
-        let model = AppModel(isDemo: true, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: defaults), initialServers: servers)
+        let model = AppModel(isDemo: true, autoLaunchMeshDaemon: false, storage: .memory(defaults: defaults), initialServers: servers)
         addTeardownBlock { @MainActor in await model.shutdown() }
         let session = try XCTUnwrap(model.createAdditionalTerminalSession(for: servers[0].id))
         session.showPreview()

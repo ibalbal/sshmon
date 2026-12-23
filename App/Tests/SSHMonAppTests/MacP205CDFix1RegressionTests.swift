@@ -402,9 +402,8 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         let meshCtrl = makeLoggedInMeshController(stateDir: stateDir, defaults: defaults, servers: servers, loggedIn: loggedIn)
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: stateDir.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: defaults),
+            storage: .memory(defaults: defaults),
             customMeshController: meshCtrl,
             initialServers: servers,
             connectionService: connService,

@@ -193,9 +193,8 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
 
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: tempDir,
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: defaults),
+            storage: .memory(defaults: defaults),
             initialServers: []
         )
         let backend = TwoFactorAuthMockBackend(expectedUser: "secops", expectedPassword: "StrongPassword#1", validTOTP: "482910")

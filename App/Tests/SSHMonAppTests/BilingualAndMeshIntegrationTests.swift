@@ -127,9 +127,8 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
         )
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: tempRoot.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: testDefaults),
+            storage: .memory(defaults: testDefaults),
             customMeshController: controller,
             initialServers: [ghostSelfServer]
         )

@@ -203,8 +203,8 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         let serverB = ServerDefinition(name: "prod-beta", host: "10.0.0.12", username: "ops", authentication: .agent, usesSSHConfig: false)
 
         let model1 = AppModel(
-            isDemo: false, sharedDirectory: tempDir, autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: testDefaults), initialServers: [serverA, serverB]
+            isDemo: false, autoLaunchMeshDaemon: false,
+            storage: .memory(defaults: testDefaults), initialServers: [serverA, serverB]
         )
 
         let workspace1 = try XCTUnwrap(model1.openWorkspaceTerminal(for: serverA.id))
@@ -253,8 +253,8 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         await model1.shutdown()
 
         let model2 = AppModel(
-            isDemo: false, sharedDirectory: tempDir, autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: testDefaults), initialServers: [serverA, serverB]
+            isDemo: false, autoLaunchMeshDaemon: false,
+            storage: .memory(defaults: testDefaults), initialServers: [serverA, serverB]
         )
         let workspace2 = WorkspaceWindowController(model: model2, initialHostID: serverA.id)
         XCTAssertEqual(workspace2.customMonitorWidth, 316)

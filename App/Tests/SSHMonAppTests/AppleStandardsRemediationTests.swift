@@ -25,17 +25,12 @@ final class AppleStandardsRemediationTests: XCTestCase {
     func testAppModelObservationFiresForPanelDefaultsAndPendingPasswords() async throws {
         let suiteDefaults = AirTTYPreferences()
 
-        let sharedDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sshmon-remediation-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: sharedDir) }
-
         let serverA = ServerDefinition(name: "panel-obs-a", host: "10.0.0.11", username: "deploy")
         let serverB = ServerDefinition(name: "panel-obs-b", host: "10.0.0.12", username: "deploy")
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: sharedDir,
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: suiteDefaults),
+            storage: .memory(defaults: suiteDefaults),
             initialServers: [serverA, serverB]
         )
 
@@ -282,7 +277,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
         XCTAssertTrue(NSApp.mainMenu === customMenu, "applicationDidBecomeActive with nil model must not overwrite NSApp.mainMenu")
         await testModel.shutdown()
 
-        // 2. AppModel(isDemo: false, dataRoot: .memory(defaults: suiteDefaults)) must not overwrite AirTTYDataRoot.process.defaults["app.appearance.v1"].
+        // 2. AppModel(isDemo: false, storage: .memory(defaults: suiteDefaults)) must not overwrite AirTTYDataRoot.process.defaults["app.appearance.v1"].
         let standardDefaults = AirTTYDataRoot.process.defaults
         let originalStandardValue = standardDefaults.object(forKey: "app.appearance.v1")
         let originalStoreValue = AppAppearanceStore.shared.value
@@ -301,15 +296,10 @@ final class AppleStandardsRemediationTests: XCTestCase {
         let suiteDefaults = AirTTYPreferences()
         suiteDefaults.set(PanelAppearance.light.rawValue, forKey: "app.appearance.v1")
 
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sshmon-appearance-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
         let isolatedModel = AppModel(
             isDemo: false,
-            sharedDirectory: tempDir,
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: suiteDefaults),
+            storage: .memory(defaults: suiteDefaults),
             initialServers: []
         )
         XCTAssertEqual(isolatedModel.appAppearance, .light)

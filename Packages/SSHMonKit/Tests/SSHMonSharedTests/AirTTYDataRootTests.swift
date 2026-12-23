@@ -12,6 +12,32 @@ final class AirTTYDataRootTests: XCTestCase {
         }
     }
 
+    func testStorageNamespacesFollowTheRoot() {
+        let first = AirTTYDataRoot.memory()
+        let second = AirTTYDataRoot.memory()
+        XCTAssertNotEqual(first.macCredentialService, second.macCredentialService)
+        XCTAssertNotEqual(first.iosSecretService, second.iosSecretService)
+        XCTAssertTrue(AirTTYDataRoot.process.macCredentialService.contains(".isolated."))
+        XCTAssertTrue(AirTTYDataRoot.process.iosSecretService.contains(".isolated."))
+        XCTAssertNil(first.snapshots.directory)
+        XCTAssertFalse(first.snapshots.shared)
+    }
+
+    func testPersistentOverrideKeepsSnapshotsAndServiceNamesBoundToDirectory() {
+        let paths = AirTTYDataPaths.current()
+        let root = AirTTYDataRoot(paths: paths, defaults: .init(), persistenceDirectory: paths.directory)
+        XCTAssertFalse(root.snapshots.shared)
+        XCTAssertEqual(root.snapshots.directory, paths.directory.appendingPathComponent("Snapshots", isDirectory: true))
+        XCTAssertEqual(root.macCredentialService, AirTTYDataRoot.process.macCredentialService)
+        XCTAssertEqual(root.iosSecretService, AirTTYDataRoot.process.iosSecretService)
+        let production = AirTTYDataRoot(
+            paths: .init(directory: paths.directory, controlSocketPath: "", socketTier: .applicationSupport),
+            defaults: .init(), persistenceDirectory: paths.directory
+        )
+        XCTAssertEqual(production.macCredentialService.split(separator: "."), ["com", "airtty", "mac", "credentials"])
+        XCTAssertEqual(production.iosSecretService.split(separator: "."), ["com", "airtty", "ios", "secrets"])
+    }
+
     func testIndependentMemorySuites() {
         let first = AirTTYDataRoot.memory()
         let second = AirTTYDataRoot.memory()

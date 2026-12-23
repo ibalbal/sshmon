@@ -18,7 +18,7 @@ final class P209Rework1MacCallerTests: XCTestCase {
         let defaults = AirTTYPreferences()
         let savedJumps = SSHJumpChannelRegistry.shared.allChannels()
         let model = AppModel(
-            isDemo: false, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: defaults),
+            isDemo: false, autoLaunchMeshDaemon: false, storage: .memory(defaults: defaults),
             initialServers: [server], connectionService: service
         )
         model.states[server.id]?.useSavedCredentials = false

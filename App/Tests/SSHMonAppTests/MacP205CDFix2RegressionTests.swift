@@ -461,9 +461,8 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         }
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: stateDir.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: defaults),
+            storage: .memory(defaults: defaults),
             customMeshController: meshCtrl,
             initialServers: servers,
             connectionService: connService,

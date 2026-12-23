@@ -58,7 +58,7 @@ final class MacSingleAuthMultiplexingTests: XCTestCase {
         let model = AppModel(
             isDemo: false,
             autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: defaults),
+            storage: .memory(defaults: defaults),
             initialServers: [server],
             connectionService: service,
             terminalCloseConfirmation: autoConfirm

@@ -128,8 +128,8 @@ extension MeshAppTests {
             ipcClient: mockIPC, defaults: testDefaults, snapshotDebounceDuration: .milliseconds(35)
         )
         let model = AppModel(
-            isDemo: true, sharedDirectory: tempDir.appendingPathComponent("shared", isDirectory: true),
-            autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: testDefaults), customMeshController: controller,
+            isDemo: true,
+            autoLaunchMeshDaemon: false, storage: .memory(defaults: testDefaults), customMeshController: controller,
             initialServers: [sshServer, unnamedSSHServer, peerSelfServer]
         )
 

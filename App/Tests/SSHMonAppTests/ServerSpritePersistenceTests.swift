@@ -126,8 +126,8 @@ final class ServerSpritePersistenceTests: XCTestCase {
             defaults: defaults
         )
         let model = AppModel(
-            isDemo: false, sharedDirectory: tempDir, autoLaunchMeshDaemon: false,
-            dataRoot: .memory(defaults: defaults), customMeshController: mesh, initialServers: initialServers
+            isDemo: false, autoLaunchMeshDaemon: false,
+            storage: .memory(defaults: defaults), customMeshController: mesh, initialServers: initialServers
         )
         return (model, defaults, {
             try? FileManager.default.removeItem(at: tempDir)

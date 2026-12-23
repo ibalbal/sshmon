@@ -294,7 +294,7 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
         _ = NSApplication.shared
         let testDefaults = AirTTYPreferences()
 
-        let model = AppModel(isDemo: true, dataRoot: .memory(defaults: testDefaults))
+        let model = AppModel(isDemo: true, storage: .memory(defaults: testDefaults))
         let id = try XCTUnwrap(model.servers.first?.id)
         model.detachedHostIDs.insert(id)
         model.showInitialPanels()
