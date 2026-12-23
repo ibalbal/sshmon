@@ -1,0 +1,28 @@
+      64 Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalPresentationDemand.swift
+     243 Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalBlinkAndEraseController.swift
+     486 Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalFrameScheduler.swift
+     477 Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurface.swift
+     349 Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurfaceMailbox.swift
+     444 Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurfaceTypes.swift
+     459 Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalSurfaceSubmitter.swift
+     400 Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRunLoopRuntime.swift
+     323 Packages/SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalSurfaceView+Layout.swift
+     287 Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift
+     166 App/macOS/Terminal/Session/MacWindowRenderHost.swift
+     141 App/macOS/Terminal/TerminalView/SSHShellView+DisplayLifecycle.swift
+     271 App/macOS/Terminal/TerminalView/SSHShellView+EventDelegate.swift
+     195 App/macOS/Terminal/TerminalView/SSHShellView+LiveResize.swift
+     323 App/Tests/SSHMonAppTests/TerminalCursorAndRenderLifecycleTests.swift
+    4628 total
+Checking removed symbols in App and Swift package sources and tests
+No remaining Swift references.
+Anchor installation
+App/macOS/Terminal/Session/MacWindowRenderHost.swift:60:        windowRenderThread?.installCadenceClock(for: root)
+Mac terminal window visibility and activity
+App/macOS/Terminal/Session/MacWindowRenderHost.swift:21:    private var applicationIsActive = NSApp.isActive
+App/macOS/Terminal/Session/MacWindowRenderHost.swift:41:        guard applicationIsActive, window?.occlusionState.contains(.visible) == true else { return 30 }
+App/macOS/Terminal/Session/MacWindowRenderHost.swift:67:        let minimized = window.isMiniaturized
+App/macOS/Terminal/Session/MacWindowRenderHost.swift:122:        let appEvents = [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification]
+App/macOS/Terminal/Session/MacWindowRenderHost.swift:135:        case NSApplication.didBecomeActiveNotification: applicationIsActive = true
+App/macOS/Terminal/Session/MacWindowRenderHost.swift:136:        case NSApplication.didResignActiveNotification: applicationIsActive = false
+App/macOS/Terminal/Session/MacWindowRenderHost.swift:146:                if window.occlusionState.contains(.visible) { shell.notifyViewport() }
