@@ -165,11 +165,11 @@ struct TerminalTopStrip<Session: MobileTerminalSessionDriving>: View {
         .padding(.top, 6)
         .padding(.bottom, 6)
         .alert(
-            "重命名终端标签",
+            "重命名会话",
             isPresented: Binding(get: { renamingSessionID != nil }, set: { if !$0 { renamingSessionID = nil } }),
             presenting: renamingSessionID
         ) { targetID in
-            TextField("标签名称", text: $renameDraft)
+            TextField("会话名称（最多 64 个字符）", text: $renameDraft)
             Button("取消", role: .cancel) { renamingSessionID = nil }
             Button("保存") {
                 if let trimmed = TerminalTabRenamePolicy.normalizedTitle(renameDraft) {
@@ -177,6 +177,8 @@ struct TerminalTopStrip<Session: MobileTerminalSessionDriving>: View {
                 }
                 renamingSessionID = nil
             }
+            .disabled(TerminalTabRenamePolicy.normalizedTitle(renameDraft) == nil)
+            .keyboardShortcut(.defaultAction)
         }
     }
 

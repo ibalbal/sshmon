@@ -194,6 +194,9 @@ struct SSHMonIOSApp: App {
                     _ = demoModel.terminalStore.focusSession(id: s1.id)
                 }
                 if opts.screen == "terminal-recovery" {
+                    demoModel.authStore.configureForPreview(serverURL: "https://preview.example", liveVerified: true)
+                    let trust = demoModel.authStore.makeTerminalTrustContext(store: checkpoints)
+                    Task { await demoModel.terminalStore.activateVerifiedAccount(trust) }
                     demoModel.selectedTab = .terminal
                     demoModel.terminalStore.isPresentingWorkspace = false
                 } else if opts.screen == "fleet" || opts.screen == "nodes" {

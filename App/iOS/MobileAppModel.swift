@@ -153,11 +153,7 @@ public final class MobileAppModel {
             self?.handleNotificationDeepLink(payload)
         }
         pushCoordinator.onTerminalSessionDeepLink = { [weak self] sessionID in
-            guard let self else { return }
-            if self.terminalStore.sessions.contains(where: { $0.id == sessionID }) {
-                self.terminalStore.selectedSessionID = sessionID
-                self.isPresentingTerminal = true
-            }
+            self?.openTerminalFromIdentifier(sessionID: sessionID.uuidString, nodeID: nil)
         }
     }
 
@@ -329,7 +325,12 @@ public final class MobileAppModel {
     public func deleteMeshPeerNode(nodeID: String) async -> Bool {
         let ok = await authStore.deletePeerNode(nodeID: nodeID)
         if ok {
-            fleetStore.removePeerNodeEntries(nodeID: nodeID)
+            do {
+                try await fleetStore.removePeerNodeEntries(nodeID: nodeID, terminals: terminalStore)
+            } catch {
+                fleetStore.setPollError("节点已移除，本机历史清理失败。\(error.localizedDescription)")
+                return false
+            }
             if authStore.authBundle == nil && fleetStore.localServers.isEmpty {
                 MobileAppGroupCache.clear()
             } else {
@@ -367,7 +368,8 @@ public final class MobileAppModel {
         }
     }
 
-    public func deleteServer(id: UUID) throws {
+    public func deleteServer(id: UUID) async throws {
+        try await terminalStore.removeHost(id)
         try fleetStore.deleteServer(id: id)
         if authStore.authBundle == nil && fleetStore.localServers.isEmpty {
             MobileAppGroupCache.clear()

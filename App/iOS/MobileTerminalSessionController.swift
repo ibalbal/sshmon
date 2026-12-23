@@ -28,14 +28,22 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
     @ObservationIgnored public let credentialSource: (any AirTTYCredentialSource)?
     public let hosting: TerminalHosting
     public let checkpointPolicy: TerminalCheckpointContext.Policy?
-    public let canReconnectAsNew: Bool
+    var directoryActions: Set<TerminalSessionAction> {
+        guard let workspaceDelegate else { return [] }
+        return workspaceDelegate.directoryActions(for: id)
+    }
 
     @ObservationIgnored public weak var workspaceDelegate: (any MobileTerminalSessionWorkspaceDelegate)?
 
     // MARK: - Direct Core State Projections (Zero Duplicate State)
 
     public var ptySessionID: String? { core.hostedPTYSessionID }
-    public var state: TerminalSessionState { core.state }
+    public var state: TerminalSessionState {
+        var display = core.state
+        // A staged restore has no running transport. Expose only read-only controls until admitted.
+        if core.isAwaitingDeferredAttach { display.isHistoryOnly = true }
+        return display
+    }
     public var isRequestingControl: Bool { core.isRequestingControl }
     public var isAwaitingDeferredAttach: Bool { core.isAwaitingDeferredAttach }
     public var lastCloseOutcome: TerminalCloseOutcome? { core.lastCloseOutcome }
@@ -148,7 +156,6 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
         restoring read: AirTTYCheckpointRead? = nil,
         restorationMode: TerminalRestorationMode = .automatic,
         opening intent: AirTTYTerminalOpenIntent = .new,
-        canReconnectAsNew: Bool = true,
         initialSize: TerminalSize = TerminalSize(cols: 80, rows: 24),
         platformAdapter: any MobileTerminalPlatformAdapting = LiveMobileTerminalPlatformAdapter()
     ) {
@@ -174,7 +181,6 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
         self.credentialSource = credentialSource
         self.hosting = resolvedHosting
         self.checkpointPolicy = validatedCheckpointing?.policy
-        self.canReconnectAsNew = canReconnectAsNew
         self.hostView = hostView
         self.appearanceStore = appearanceStore
         self.connectionEvents = connectionEvents
@@ -244,7 +250,6 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
         restoring read: AirTTYCheckpointRead? = nil,
         restorationMode: TerminalRestorationMode = .automatic,
         opening intent: AirTTYTerminalOpenIntent = .new,
-        canReconnectAsNew: Bool = true,
         initialSize: TerminalSize = TerminalSize(cols: 80, rows: 24),
         platformAdapter: any MobileTerminalPlatformAdapting = LiveMobileTerminalPlatformAdapter()
     ) {
@@ -264,7 +269,6 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
             hostView: hostView, appearanceStore: appearanceStore, checkpoints: checkpoints,
             checkpointing: checkpointing, hostingResolver: MobileHostingResolver(target: target),
             restoring: read, restorationMode: restorationMode, opening: intent,
-            canReconnectAsNew: canReconnectAsNew,
             initialSize: clampedSize, platformAdapter: platformAdapter
         )
     }

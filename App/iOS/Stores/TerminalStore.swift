@@ -50,14 +50,12 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
 
     public internal(set) var sessions: [MobileTerminalSessionController] = []
     public internal(set) var recentHostIDs: [UUID] = []
-    var recoverySnapshot: MobileTerminalRecoverySnapshot = .empty
+    var directory = TerminalDirectorySources()
 
     var layout = WorkspaceLayout()
     var broadcastAuthorizedPanes: Set<UUID>?
-    @ObservationIgnored var trustContext: MobileTerminalTrustContext?
+    var trustContext: MobileTerminalTrustContext?
     @ObservationIgnored var layoutHintsBySessionID: [UUID: TerminalWorkspaceLayoutSnapshot.SessionHint] = [:]
-    @ObservationIgnored var remoteManagedByKey: [String: (peerNodeID: String, info: AirTTYPTYSessionInfo)] = [:]
-    @ObservationIgnored var pendingUnopenedRemovalCores: [UUID: TerminalSessionCore] = [:]
     @ObservationIgnored var isRestoringWorkspace = false
     @ObservationIgnored var isRevokingAccount = false
 
@@ -146,7 +144,6 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
             if presentWorkspace { isPresentingWorkspace = true }
             persistWorkspaceLayoutIfVerified()
         }
-        rebuildRecoverySnapshotFromLocalState()
         return true
     }
 
@@ -246,7 +243,6 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
     public func sessionDidChangeLifecycleOrActivity(_ session: MobileTerminalSessionController) {
         recordLayoutHint(for: session)
         persistWorkspaceLayoutIfVerified()
-        rebuildRecoverySnapshotFromLocalState()
         notifyLifecycleChanged()
     }
 
@@ -259,15 +255,14 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
         restoring read: AirTTYCheckpointRead? = nil,
         restorationMode: TerminalRestorationMode = .automatic,
         opening intent: AirTTYTerminalOpenIntent,
-        requestSource: AirTTYPromptPresenter.Source,
-        canReconnectAsNew: Bool = true
+        requestSource: AirTTYPromptPresenter.Source
     ) -> MobileTerminalSessionController? {
         let service: any ConnectionService
         do {
             service = try connectionServiceProvider()
         } catch {
             Self.logger.error("ConnectionService unavailable, code \((error as NSError).code)")
-            recoverySnapshot.lastErrorMessage = "连接服务暂不可用，请稍后重试。"
+            directory.error = "连接服务暂不可用，请稍后重试。"
             return nil
         }
         let hostView = hostViewFactory(windowRenderProvider)
@@ -279,7 +274,6 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
             hostView: hostView, appearanceStore: appearanceStore,
             checkpoints: checkpoints, checkpointing: checkpointing,
             restoring: read, restorationMode: restorationMode, opening: intent,
-            canReconnectAsNew: canReconnectAsNew,
             platformAdapter: platformAdapter
         )
     }
@@ -311,9 +305,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
         sessions.removeAll()
         broadcastAuthorizedPanes = nil
         layoutHintsBySessionID.removeAll()
-        remoteManagedByKey.removeAll()
-        pendingUnopenedRemovalCores.removeAll()
-        recoverySnapshot = .empty
+        directory = TerminalDirectorySources()
         updateLayout(persist: false) { next in
             next.splitTree = nil
             next.companionPane = nil

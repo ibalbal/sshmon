@@ -362,6 +362,7 @@ extension MobileTerminalSessionController {
 
         switch current.link {
         case .attached(let info):
+            if linkChanged { workspaceDelegate?.sessionDidAttach(self) }
             hasEverAttachedConnection = true
             reconnectingStartedAt = nil
             if observedConnectionSessionID != info.sessionID { observeConnectionSession(info.sessionID) }

@@ -187,9 +187,11 @@ struct LocalServersSubpage: View {
             titleVisibility: .visible,
             presenting: pendingDeleteServer
         ) { srv in
-            Button("删除「\(srv.displayName)」及凭据", role: .destructive) {
-                do { try model.deleteServer(id: srv.id) }
-                catch { fleetStore.setPollError(error.localizedDescription) }
+            Button("删除「\(srv.displayName)」、凭据和本机历史", role: .destructive) {
+                Task {
+                    do { try await model.deleteServer(id: srv.id) }
+                    catch { fleetStore.setPollError(error.localizedDescription) }
+                }
                 pendingDeleteServer = nil
             }
             Button("取消", role: .cancel) { pendingDeleteServer = nil }

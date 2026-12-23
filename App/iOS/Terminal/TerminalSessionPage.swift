@@ -233,9 +233,9 @@ struct TerminalSessionPage<Session: MobileTerminalSessionDriving, TerminalConten
         .task(id: DeferredAttachTaskID(
             sessionID: session.id,
             isVisible: isVisible,
-            isAwaitingDeferredAttach: session.isAwaitingDeferredAttach
+            isAwaitingDeferredAttach: session.isAwaitingDeferredAttach && session.directoryActions.contains(.attach)
         )) {
-            if isVisible && session.isAwaitingDeferredAttach {
+            if isVisible && session.isAwaitingDeferredAttach && session.directoryActions.contains(.attach) {
                 _ = await session.attachIfDeferred()
             }
         }
@@ -405,8 +405,7 @@ struct TerminalSessionPage<Session: MobileTerminalSessionDriving, TerminalConten
         confirmationCoordinator.requestClose(
             for: session,
             presentation: presentation,
-            onDetach: onRequestDetach,
-            onForget: onRequestForget
+            onDetach: onRequestDetach
         )
     }
 

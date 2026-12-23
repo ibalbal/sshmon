@@ -13,14 +13,8 @@ struct FleetSearchTabView: View {
     @State private var searchPath: [UUID] = []
     @State private var prefillConfigHost: HostSnapshot?
 
-    private var matchingSessions: [MobileTerminalSessionController] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !trimmed.isEmpty else { return terminalStore.sessions }
-        return terminalStore.sessions.filter {
-            $0.title.lowercased().contains(trimmed)
-                || $0.state.title.lowercased().contains(trimmed)
-                || $0.subtitle.lowercased().contains(trimmed)
-        }
+    private var matchingSessions: [MobileTerminalEntry] {
+        terminalStore.recoverySnapshot.searchableEntries(matching: query)
     }
 
     private var matchingHosts: [HostSnapshot] {
@@ -46,14 +40,18 @@ struct FleetSearchTabView: View {
                         .background(MobilePalette.background.ignoresSafeArea())
                 } else {
                     List {
+                        if let error = terminalStore.directory.error {
+                            Section { TerminalRecoveryWarning(message: error) }
+                        }
                         if !matchingSessions.isEmpty {
-                            Section("活跃终端（\(matchingSessions.count)）") {
-                                ForEach(matchingSessions) { sess in
-                                    TerminalActiveSessionRow(session: sess) {
-                                        terminalStore.selectedSessionID = sess.id
-                                        model.isPresentingTerminal = true
+                            Section("终端会话（\(matchingSessions.count)）") {
+                                ForEach(matchingSessions) { entry in
+                                    let open: () -> Void = { Task { await terminalStore.recover(entry.id) } }
+                                    if case .ended = entry.row.liveness {
+                                        TerminalHistoryRecoveryRow(entry: entry, onTap: open)
+                                    } else {
+                                        TerminalActiveRecoveryRow(entry: entry, onTap: open)
                                     }
-                                    .listRowBackground(MobilePalette.surface)
                                 }
                             }
                         }
@@ -96,6 +94,7 @@ struct FleetSearchTabView: View {
                     .background(MobilePalette.background.ignoresSafeArea())
                 }
             }
+            .task(id: terminalStore.availableHosts) { await terminalStore.refreshRecoveryEntries() }
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.large)
             .searchable(text: $query, prompt: "搜索终端会话、节点名、IP 或用户名")

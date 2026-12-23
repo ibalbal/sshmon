@@ -94,8 +94,10 @@ struct TerminalSessionTabItem<Session: MobileTerminalSessionDriving>: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityValue(Text(verbatim: routeSummary ?? ""))
         .contextMenu {
-            Button(action: onRename) {
-                Label("重命名", systemImage: "pencil")
+            if session.directoryActions.contains(.rename) {
+                Button(action: onRename) {
+                    Label("重命名", systemImage: "pencil")
+                }
             }
             Button(action: onCopyAddress) {
                 Label("复制主机地址", systemImage: "doc.on.doc")

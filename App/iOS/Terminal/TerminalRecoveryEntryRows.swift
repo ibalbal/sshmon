@@ -6,7 +6,7 @@ import SwiftUI
 /// Standard iOS list row for 「正在进行」 entries (open live sessions + remote managed PTYs).
 /// Tapping the row attaches or focuses; secondary actions live strictly in swipe actions & context menu.
 struct TerminalActiveRecoveryRow: View {
-    let entry: MobileTerminalActiveEntry
+    let entry: MobileTerminalEntry
     var diffStatBadge: String? = nil
     var quotaSnapshot: AgentQuotaSnapshot? = nil
     var isThisMac: Bool = false
@@ -14,13 +14,7 @@ struct TerminalActiveRecoveryRow: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var capabilities: TerminalRecoveryRowCapabilities {
-        TerminalRecoveryRowCapabilities.resolve(for: entry)
-    }
-
-    private var isTappable: Bool {
-        capabilities.canAttachOrFocus || capabilities.canViewLastScreen
-    }
+    private var isTappable: Bool { entry.canOpen }
 
     private var statusMeta: (text: String, symbol: String, tint: Color) {
         if entry.isShareGuest {
@@ -29,18 +23,21 @@ struct TerminalActiveRecoveryRow: View {
             }
             return ("共享访客 · 仅管理", "person.2", MobilePalette.secondary)
         }
+        if entry.row.removalFailure != nil {
+            return ("等待删除本机历史", "clock", .secondary)
+        }
         if entry.isPeerOffline {
-            if capabilities.canViewLastScreen {
-                return ("对端离线 · 可只读查看上次画面", "wifi.slash", MobilePalette.amber)
-            }
-            return ("对端离线 · 原会话保留", "wifi.slash", MobilePalette.amber)
+            return ("离线 · 状态未知", "wifi.slash", .primary)
+        }
+        if entry.row.actions.contains(.attach), entry.openSessionID != nil {
+            return ("可接回原会话", "arrow.uturn.left", .primary)
         }
         if entry.activity == .waitingApproval {
-            return ("等待审批", "hand.raised", MobilePalette.amber)
+            return ("等待审批", "hand.raised", .primary)
         }
         switch entry.controlRole {
         case .controller:
-            return ("可输入 · 本机控制", "keyboard", MobilePalette.pulse)
+            return ("可输入 · 本机控制", "keyboard", .primary)
         case .observer:
             return (entry.canWrite ? "旁观 · 可输入" : "旁观 · 只读", "eye", MobilePalette.secondary)
         case nil:
@@ -50,6 +47,9 @@ struct TerminalActiveRecoveryRow: View {
 
     private var metadataLine: String {
         var parts: [String] = []
+        if entry.openSessionID == nil, let controller = entry.row.hostInfo?.attachments.first(where: \.isController) {
+            parts.append("\(controller.deviceName) 正在控制")
+        }
         if !entry.subtitle.isEmpty { parts.append(entry.subtitle) }
         if let osc = entry.terminalTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
            !osc.isEmpty, osc != entry.title {
@@ -62,17 +62,24 @@ struct TerminalActiveRecoveryRow: View {
     }
 
     var body: some View {
-        Group {
+        let showRoute = !entry.isPeerOffline && !entry.isShareGuest && entry.routeSource.state != .hidden
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        layout {
             if isTappable {
                 Button(action: onTap) { rowContent }
                     .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityHint(entry.row.actions.contains(.viewHistory) ? "只读查看上次画面" :
+                        entry.row.actions.contains(.attach) ? "接回原会话" : "切换至已打开的标签")
             } else {
-                rowContent
+                rowContent.accessibilityElement(children: .combine)
+            }
+            if showRoute {
+                RouteBadgeView(source: entry.routeSource, destination: entry.title)
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isTappable ? .isButton : [])
-        .accessibilityHint(capabilities.canViewLastScreen ? "以只读方式查看上次保存的终端画面" : "")
     }
 
     private var rowContent: some View {
@@ -81,24 +88,16 @@ struct TerminalActiveRecoveryRow: View {
                 Text(verbatim: entry.title)
                     .font(MobileType.bodyStrong)
                     .foregroundStyle(MobilePalette.text)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
                 if isThisMac {
-                    Text("This Mac")
+                    Image(systemName: "desktopcomputer")
                         .font(MobileType.monoMicro)
-                        .foregroundStyle(MobilePalette.badgePurple)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(MobilePalette.badgePurple.opacity(0.14), in: Capsule())
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Mac")
                         .fixedSize()
                 }
                 Spacer(minLength: 4)
-                if isTappable {
-                    Image(systemName: "chevron.right")
-                        .font(MobileType.captionStrong)
-                        .foregroundStyle(MobilePalette.muted)
-                        .accessibilityHidden(true)
-                }
             }
 
             if diffStatBadge != nil || quotaSnapshot != nil {
@@ -118,11 +117,11 @@ struct TerminalActiveRecoveryRow: View {
                     .font(MobileType.caption)
                     .monospacedDigit()
                     .foregroundStyle(MobilePalette.secondary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            statusAndRouteRow
+            statusLine
         }
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize, alignment: .leading)
@@ -145,9 +144,9 @@ struct TerminalActiveRecoveryRow: View {
     }
 
     @ViewBuilder
-    private var statusAndRouteRow: some View {
+    private var statusLine: some View {
         let meta = statusMeta
-        let statusView = Label {
+        Label {
             Text(verbatim: meta.text)
                 .font(MobileType.captionStrong)
                 .monospacedDigit()
@@ -159,24 +158,6 @@ struct TerminalActiveRecoveryRow: View {
         }
         .foregroundStyle(meta.tint)
 
-        let showRoute = !entry.isPeerOffline && !entry.isShareGuest && entry.routeSource.state != .hidden
-        if showRoute {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    statusView
-                    RouteBadgeView(source: entry.routeSource, destination: entry.title)
-                }
-            } else {
-                HStack(alignment: .center, spacing: 8) {
-                    statusView
-                    Spacer(minLength: 4)
-                    RouteBadgeView(source: entry.routeSource, destination: entry.title)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-            }
-        } else {
-            statusView
-        }
     }
 
     private func formattedUptime(since date: Date) -> String {
@@ -190,30 +171,37 @@ struct TerminalActiveRecoveryRow: View {
 
 /// Standard iOS list row for 「上次画面」 entries (verified local checkpoints opened in `.historyOnly`).
 struct TerminalHistoryRecoveryRow: View {
-    let entry: MobileTerminalHistoryEntry
+    let entry: MobileTerminalEntry
     let onTap: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var statusLine: (symbol: String, text: String) {
-        let timeText = entry.savedAt.formatted(date: .abbreviated, time: .shortened)
-        if entry.isHostExitConfirmed {
-            return ("checkmark.circle", "已结束 · \(timeText)")
+        let date = entry.row.checkpoint.map { " · " + $0.savedAt.formatted(date: .abbreviated, time: .shortened) } ?? ""
+        if case .ended(let code) = entry.row.liveness, entry.ptySessionID != nil {
+            return ("checkmark.circle", "已结束" + (code.map { " · 退出码 \($0)" } ?? "") + date)
         }
-        return ("clock.arrow.circlepath", "上次画面 · \(timeText)")
+        return ("clock.arrow.circlepath", "上次画面" + date)
     }
 
     var body: some View {
-        Button(action: onTap) {
+        if entry.canOpen {
+            Button(action: onTap) { content }.buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: entry.title)
                         .font(MobileType.bodyStrong)
                         .foregroundStyle(MobilePalette.text)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        .lineLimit(nil)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.right").opacity(entry.canOpen ? 1 : 0)
                         .font(MobileType.captionStrong)
                         .foregroundStyle(MobilePalette.muted)
                         .accessibilityHidden(true)
@@ -223,7 +211,7 @@ struct TerminalHistoryRecoveryRow: View {
                     Text(verbatim: entry.subtitle)
                         .font(MobileType.caption)
                         .foregroundStyle(MobilePalette.secondary)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        .lineLimit(nil)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -243,10 +231,8 @@ struct TerminalHistoryRecoveryRow: View {
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize, alignment: .leading)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("以只读方式查看上次保存的终端画面")
+        .accessibilityHint(entry.canOpen ? "以只读方式查看上次保存的终端画面" : "")
     }
 }
 
@@ -280,7 +266,7 @@ struct TerminalRecoveryOfflineBannerRow: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "wifi.slash")
                 .font(MobileType.subheadlineStrong)
-                .foregroundStyle(MobilePalette.amber)
+                .foregroundStyle(.primary)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -288,7 +274,7 @@ struct TerminalRecoveryOfflineBannerRow: View {
                     .font(MobileType.subheadlineStrong)
                     .foregroundStyle(MobilePalette.text)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("暂无法同步远端托管会话，原会话身份已保留；仍可只读查看上次画面。")
+                Text("暂时无法同步会话，仍可查看本机保存的上次画面。")
                     .font(MobileType.caption)
                     .foregroundStyle(MobilePalette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -332,5 +318,25 @@ struct TerminalRecoveryLoadingRow: View {
         }
         .frame(minHeight: MobileMetrics.minTapSize)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Kept next to the session list so a failed read stays visible at the originating entry point.
+struct TerminalRecoveryWarning: View {
+    @Environment(TerminalStore.self) private var store
+    let message: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                Task { await store.refreshRecoveryEntries() }
+            } label: {
+                Label("刷新会话列表", systemImage: "arrow.clockwise")
+                    .frame(minHeight: MobileMetrics.minTapSize)
+            }
+            .buttonStyle(.borderless)
+        }
     }
 }

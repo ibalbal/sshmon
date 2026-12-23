@@ -93,7 +93,7 @@ final class TerminalWorkspacePresentationState {
 enum TerminalTabRenamePolicy {
     static func normalizedTitle(_ draft: String) -> String? {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        return trimmed.isEmpty || trimmed.unicodeScalars.count > 64 ? nil : trimmed
     }
 }
 
@@ -132,7 +132,6 @@ struct BoundTerminalLifecycleConfirmation: Equatable, Sendable, TerminalLifecycl
 enum TerminalSessionLifecycleRouter {
     enum CloseDecision: Equatable, Sendable {
         case presentConfirmation(BoundTerminalLifecycleConfirmation)
-        case forgetConfirmedExit
         case detachPreservingRecord
     }
 
@@ -156,8 +155,6 @@ enum TerminalSessionLifecycleRouter {
                     expectedAttachment: expected
                 )
             )
-        case .forgetConfirmedExit:
-            return .forgetConfirmedExit
         case .preserveUnconfirmedExit, .closeHistoryOnlyPreservingRecord:
             return .detachPreservingRecord
         }
@@ -168,33 +165,12 @@ enum TerminalSessionLifecycleRouter {
         for session: Session,
         presentation: TerminalSessionHeaderPresentation
     ) -> BoundTerminalLifecycleConfirmation {
-        switch presentation.forgetBehavior {
-        case .running:
-            if let expected = session.currentAttachmentIdentity {
-                return BoundTerminalLifecycleConfirmation(
-                    sessionID: session.id,
-                    spec: .forgetRunning(title: session.title),
-                    expectedAttachment: expected
-                )
-            }
-            return BoundTerminalLifecycleConfirmation(
-                sessionID: session.id,
-                spec: .forgetHistoryOnly(title: session.title),
-                expectedAttachment: nil
-            )
-        case .historyOnly:
-            return BoundTerminalLifecycleConfirmation(
-                sessionID: session.id,
-                spec: .forgetHistoryOnly(title: session.title),
-                expectedAttachment: nil
-            )
-        case .confirmedEnded:
-            return BoundTerminalLifecycleConfirmation(
-                sessionID: session.id,
-                spec: .forgetHistory(title: session.title),
-                expectedAttachment: nil
-            )
-        }
+        BoundTerminalLifecycleConfirmation(
+            sessionID: session.id,
+            spec: presentation.forgetBehavior == .confirmedEnded
+                ? .forgetHistory(title: session.title) : .forgetHistoryOnly(title: session.title),
+            expectedAttachment: session.currentAttachmentIdentity
+        )
     }
 
     static func executeConfirmationAction(
@@ -203,12 +179,12 @@ enum TerminalSessionLifecycleRouter {
         onForget: @escaping (TerminalForgetMode) async -> TerminalForgetOutcome
     ) async -> TerminalForgetOutcome? {
         switch action {
-        case .confirmCloseAndTerminate, .forgetAndTerminate:
+        case .confirmCloseAndTerminate:
             guard let expected = bound.expectedAttachment else { return .targetChanged }
             return await onForget(.terminating(expecting: expected))
         case .forgetHistoryOnly, .forgetEndedHistory:
             return await onForget(.historyOnly)
-        case .confirmTerminateRemote, .confirmRevokeShare, .cancel:
+        case .confirmTerminateRemote, .cancel:
             return nil
         }
     }
@@ -225,14 +201,11 @@ final class TerminalSessionConfirmationCoordinator {
     func requestClose<Session: MobileTerminalSessionDriving>(
         for session: Session,
         presentation: TerminalSessionHeaderPresentation,
-        onDetach: @escaping () async -> Void,
-        onForget: @escaping (TerminalForgetMode) async -> TerminalForgetOutcome
+        onDetach: @escaping () async -> Void
     ) {
         switch TerminalSessionLifecycleRouter.planClose(for: session, presentation: presentation) {
         case .presentConfirmation(let bound):
             pendingConfirmation = bound
-        case .forgetConfirmedExit:
-            Task { _ = await onForget(.historyOnly) }
         case .detachPreservingRecord:
             Task { await onDetach() }
         }
@@ -242,6 +215,7 @@ final class TerminalSessionConfirmationCoordinator {
         for session: Session,
         presentation: TerminalSessionHeaderPresentation
     ) {
+        guard presentation.canForget else { return }
         pendingConfirmation = TerminalSessionLifecycleRouter.forgetConfirmation(
             for: session,
             presentation: presentation
@@ -283,8 +257,6 @@ final class TerminalSessionConfirmationCoordinator {
 /// Native iOS action sheet (`confirmationDialog`) for terminal lifecycle decisions.
 /// Passes the exact `activeItem` captured when the dialog opened directly to `onAction`
 /// so callers never re-read mutable presentation state after dismissal.
-/// Enforces Prototype Defect 1 fix: for active "Forget", the non-destructive "仅删除历史（进程继续运行）"
-/// choice stays the default option while "结束进程并删除" is marked `.destructive` and never default.
 /// Zero haptics are fired on confirmation presentation (`interaction-motion.md` §3).
 struct TerminalLifecycleConfirmationModifier<Item: TerminalLifecycleConfirmationPresenting>: ViewModifier {
     @Binding var item: Item?
