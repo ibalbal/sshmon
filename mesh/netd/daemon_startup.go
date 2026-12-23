@@ -35,7 +35,7 @@ type Config struct {
 	MachineID                string           // Optional raw hardware/device machine ID override (hashed with domain separation before use)
 	DisableHardwareMachineID bool             // Disable OS hardware ID and device_machine_id file lookup
 	LANMulticastPort         int              // Optional LAN discovery multicast port override (0 = default 41829, <0 = disable)
-	Executable               string           // Executable to watch for replacement (P2-11 patch F.2); empty = not watched
+	Executable               ExecutableImage  // Executable to watch for replacement (P2-11 patch F.2); zero = not watched
 	LockWait                 time.Duration    // How long to wait for the state directory lock (0 = try once, LockWaitForever = no deadline)
 }
 

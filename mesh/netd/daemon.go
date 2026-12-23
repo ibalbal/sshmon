@@ -222,7 +222,7 @@ type Daemon struct {
 	cancel       context.CancelFunc
 	shutdownCh   chan struct{}
 	shutdownOnce sync.Once
-	// restart is the binary-replacement restart (P2-11 patch F.2).
+	// restart is the restart for exit 76 (P2-11 patches F.2, F.3).
 	restart   executableRestart
 	closeOnce sync.Once
 	workerMu  sync.Mutex
@@ -376,9 +376,7 @@ func relayQUICConfig() *quic.Config {
 }
 
 func (d *Daemon) Start() error {
-	if err := d.watchExecutable(); err != nil {
-		return err
-	}
+	d.watchExecutable()
 	if d.lanDiscoverer == nil {
 		d.lanDiscoverer = startLANDiscoverer(d, d.cfg.LANMulticastPort)
 	}

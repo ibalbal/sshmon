@@ -26,7 +26,7 @@ type Host struct {
 	pendingByGrant   map[string]int
 	pendingRingGrant map[string]int64
 	pendingShares    map[*shareLaunch]struct{}
-	// sealed is set once by SealIfIdle; afterwards the host launches nothing.
+	// sealed is set once by SealIfSessionsAre; afterwards the host launches nothing.
 	sealed              bool
 	observer            func(proto.PTYSessionInfo, bool)
 	now                 func() time.Time
@@ -52,7 +52,8 @@ func WithStarter(fn StartFunc) Option {
 }
 
 // WithSessionCountChanged installs a callback for changes to the number of
-// registered sessions. The host calls it outside its lock.
+// registered sessions and for every launch that ends, registered or not. The
+// host calls it outside its lock.
 func WithSessionCountChanged(fn func()) Option {
 	return func(h *Host) { h.sessionCountChanged = fn }
 }
@@ -112,12 +113,14 @@ func (m *Host) ActiveCount() int {
 	return len(m.sessions)
 }
 
-// updateSessions serializes changes to the registry and notifies once per change.
+// updateSessions serializes changes to the registry and launch reservations.
+// It notifies once when the session count changed or a launch ended, registered
+// or not: a waiter for an idle host must see every launch finish.
 func (m *Host) updateSessions(fn func()) {
 	m.mu.Lock()
-	count := len(m.sessions)
+	count, launching := len(m.sessions), m.pendingSessions
 	fn()
-	changed := len(m.sessions) != count
+	changed := len(m.sessions) != count || m.pendingSessions < launching
 	m.mu.Unlock()
 	if changed && m.sessionCountChanged != nil {
 		m.sessionCountChanged()
@@ -242,21 +245,44 @@ func (m *Host) RevokeByGrantOrShare(grantID, shareID string) int {
 	return len(victims)
 }
 
-// ErrHostSealed reports a launch after SealIfIdle sealed the host.
+// ErrHostSealed reports a launch after SealIfSessionsAre sealed the host.
 var ErrHostSealed = errors.New("pty host is restarting")
 
-// SealIfIdle seals the host when it has no session, live or launching, and
-// reports whether it did. A sealed host launches nothing, so the caller may
-// restart the process without ending a session. The decision and the seal are
-// one step under m.mu, so no session can start between them.
-func (m *Host) SealIfIdle() bool {
+// SealIfSessionsAre seals the host when its sessions are exactly confirmed
+// (nil: none) and no launch is in progress, and reports whether it did. A
+// sealed host launches nothing, so the caller may restart the process ending
+// only confirmed sessions. The decision and the seal are one step under m.mu,
+// so no session can start or end between them.
+func (m *Host) SealIfSessionsAre(confirmed []string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.sessions) != 0 || m.pendingSessions != 0 {
+	if m.pendingSessions != 0 || len(m.sessions) != len(confirmed) {
 		return false
+	}
+	seen := make(map[string]struct{}, len(confirmed))
+	for _, id := range confirmed {
+		if _, live := m.sessions[id]; !live {
+			return false
+		}
+		if _, dup := seen[id]; dup {
+			return false
+		}
+		seen[id] = struct{}{}
 	}
 	m.sealed = true
 	return true
+}
+
+// SessionIDs returns the IDs of the registered sessions, sorted.
+func (m *Host) SessionIDs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := make([]string, 0, len(m.sessions))
+	for id := range m.sessions {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 func (m *Host) CloseAll() {

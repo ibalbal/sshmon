@@ -67,9 +67,7 @@ func (m *Host) GetOrCreate(
 	released := false
 	defer func() {
 		if !released {
-			m.mu.Lock()
-			m.releasePendingLocked(res)
-			m.mu.Unlock()
+			m.updateSessions(func() { m.releasePendingLocked(res) })
 		}
 	}()
 

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"testing"
 	"time"
 
 	"sshmon/mesh/connsvc/openssh"
@@ -116,13 +117,16 @@ func resolveDarwinDefaultStateDir(homeDir string) string {
 	return joinPOSIXPrefix(homeDir, "Library/Application Support/"+proto.BrandDisplayName+"/mesh")
 }
 
+// errDefaultPathsInTest stops a test from running netd on the user's default
+// state directory and socket: tests pass both paths.
+var errDefaultPathsInTest = errors.New("netd daemon under go test needs --state-dir and --control-socket")
+
 func runDaemonCmd(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	stateDir := fs.String("state-dir", "", "State directory (0700)")
 	controlSocket := fs.String("control-socket", "", "Unix control socket path (0600)")
 	udpPort := fs.Int("udp-port", 0, "UDP listen port (0 = dynamic)")
-	watchPPID := fs.Int("watch-ppid", 0, "Legacy optional parent PID watchdog (0 = disabled / detached)")
 	stun1 := fs.String("stun-addr-1", "", "Optional override for primary STUN host:port")
 	stun2 := fs.String("stun-addr-2", "", "Optional override for secondary STUN host:port")
 	lockWait := lockWaitFlag(defaultLockWait)
@@ -133,6 +137,9 @@ func runDaemonCmd(args []string) error {
 	}
 	resolvedStateDir := strings.TrimSpace(*stateDir)
 	resolvedControlSocket := strings.TrimSpace(*controlSocket)
+	if (resolvedStateDir == "" || resolvedControlSocket == "") && testing.Testing() {
+		return errDefaultPathsInTest
+	}
 	if runtime.GOOS == "darwin" && (resolvedStateDir == "" || resolvedControlSocket == "") {
 		if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
 			if resolvedStateDir == "" {
@@ -147,7 +154,13 @@ func runDaemonCmd(args []string) error {
 		return errors.New("--state-dir and --control-socket are required")
 	}
 
+	// The image this process runs, recorded before NewDaemon waits for the
+	// lock: a file replaced during the wait is a replacement.
 	executable, err := resolvedExecutable()
+	if err != nil {
+		return err
+	}
+	image, err := netd.StatExecutableImage(executable)
 	if err != nil {
 		return err
 	}
@@ -158,7 +171,7 @@ func runDaemonCmd(args []string) error {
 		STUNAddr1:     *stun1,
 		STUNAddr2:     *stun2,
 		LockWait:      time.Duration(lockWait),
-		Executable:    executable,
+		Executable:    image,
 	})
 	if err != nil {
 		return err
@@ -177,12 +190,6 @@ func runDaemonCmd(args []string) error {
 
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-
-	stopWatchdog := make(chan struct{})
-	defer close(stopWatchdog)
-	if *watchPPID > 0 {
-		startParentWatchdog(*watchPPID, stopWatchdog, d.RequestShutdown)
-	}
 
 	select {
 	case <-sigCh:
