@@ -170,3 +170,10 @@
 - 现象：本机终端运行正常，但侧栏 This Mac 节点和底部状态栏一直显示「等待路由」，用户以为连接出了问题。
 - 根因：`App/macOS/App/AppModel+Workbench.swift:204` 给每个运行中的本机 PTY 传入 `nil` 快照（`localPTYSessions.values.filter(\.isRunning).map { _ in nil }`）。`AirTTYRouteBadgeSource.host` 把 `nil` 当作「首个事件未到」，于是落到 `.observing` 且 route 为空，显示「等待路由」，并且永远不会变。
 - 修法方向：本机会话不走路由，路由状态应由会话所有者给出：本机会话直接给 `.local` 路由，或者不显示路由徽标。不要在显示层对「This Mac」加特判。并入 05D-2（Mac「这台 Mac」列表）一起做。
+
+### P2 · 拿不到单实例锁时 LaunchAgent 每 10 秒空转一次（NETD-single-instance 质询 2，Claude 2026-12-23 裁定保留退出码 75）
+- 只有新旧两个 netd 同时存在时才会出现。launchd 每次重拉都会因拿不到锁立即退出，不连服务端，也不顶掉谁；旧实例一被停掉，下一次重拉就能接管，相当于自愈。
+- 以后如果要消除空转，可以考虑把 plist 的 KeepAlive 改成按 socket 激活，或者锁冲突时以 0 退出、App 改用别的方式识别。改之前先评估 App 依赖退出码 75 做判断的那条路径。
+
+### P2 · 本机终端右侧提示符位置不对（2026-12-23 体验发现）
+- 新开本机终端时，zsh 的右侧提示符只显示了 `at HH:MM:SS`，而且位置在第 60 列附近，不在行尾。可能是首次尺寸协商前 shell 拿到的列数不对，或者渲染宽度和 PTY 列数不一致。并入 RENDER-freeze 之后的渲染体验检查。

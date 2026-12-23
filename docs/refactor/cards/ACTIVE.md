@@ -22,3 +22,6 @@
 | P2-0506D-0 Core 会话目录 + 存档 serverID | Codex（worktree `sshmon-wt/p2-0506d-0`） | Packages/SSHMonKit Terminal（Directory、Checkpoint*）及其测试 | 执行中（2026-12-23） |
 
 各卡完成情况见 [TASKS.md](../TASKS.md)。
+
+| NETD-single-instance | Claude 子代理 | `sshmon-wt/netd-single-instance` | 返工一轮：helloRequired（契约补丁 D/E） | 2026-12-23 |
+| RENDER-freeze | Codex | `sshmon-wt/render-freeze` | 被遮挡后高速输出导致整窗渲染冻结（P1） | 2026-12-23 |
