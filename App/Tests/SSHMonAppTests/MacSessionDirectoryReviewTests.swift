@@ -12,7 +12,6 @@ extension MacColdRestoreAndLifecycleTests {
                                       usesSSHConfig: false, peerNodeID: "peer", isPeerSelfHost: true)
         let h = try makeIsolatedTestHarness(servers: [server])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
         // The fake sshcore transport attaches locally, leaving the peer's list empty.
         await model.refreshSessions(on: "peer")
@@ -42,7 +41,6 @@ extension MacColdRestoreAndLifecycleTests {
                                       usesSSHConfig: false, peerNodeID: "peer", isPeerSelfHost: true)
         let h = try makeIsolatedTestHarness(servers: [server])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
         let a = try XCTUnwrap(model.makeTerminalSession(for: server.id))
         a.shellIntegrationAutoInject = false
@@ -97,7 +95,6 @@ extension MacColdRestoreAndLifecycleTests {
                                       usesSSHConfig: false, peerNodeID: "peer", isPeerSelfHost: true)
         let h = try makeIsolatedTestHarness(servers: [server])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
         let a = try XCTUnwrap(model.makeTerminalSession(for: server.id))
         let b = try XCTUnwrap(a.splitRight())
@@ -124,7 +121,6 @@ extension MacColdRestoreAndLifecycleTests {
                                       usesSSHConfig: false, peerNodeID: "peer", isPeerSelfHost: true)
         let h = try makeIsolatedTestHarness(servers: [server])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
         let session = try XCTUnwrap(model.makeTerminalSession(for: server.id))
         let handle = try await openAirTTYTestTerminal(session, using: h.service, route: testRoute)
@@ -157,7 +153,6 @@ extension MacColdRestoreAndLifecycleTests {
         _ = NSApplication.shared
         let h = try makeIsolatedTestHarness(servers: [])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
         let id = UUID()
         model.sessionCatalog.checkpoints = [.init(key: .direct(sessionID: id), sessionID: id,
@@ -175,7 +170,6 @@ extension MacColdRestoreAndLifecycleTests {
         _ = NSApplication.shared
         let h = try makeIsolatedTestHarness(servers: [])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
         let mac = WorkbenchNodeItem.localMacNodeID
         // MAS has no daemon attachment service. Exercise the same local Core and window on both tracks.

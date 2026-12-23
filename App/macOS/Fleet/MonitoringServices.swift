@@ -76,16 +76,12 @@ final class MonitoringServices {
         return value.isEmpty ? "服务器 \(hostID.uuidString.prefix(6))" : cleanLabel(value)
     }
 
-    init(isDemo: Bool, sharedDirectory: URL? = nil) {
+    init(isDemo: Bool, dataRoot: AirTTYDataRoot) {
         self.isDemo = isDemo
-        options = RuntimeOptions(isDemo: isDemo)
-        let directory = AirTTYDataPaths.current().directory
-        let groupDirectory = WidgetSnapshotContract.sharedDirectory()
-        widgetSharingEnabled = sharedDirectory == nil && groupDirectory != nil
-        backend = PersistenceBackend(directory: directory, sharedDirectory: sharedDirectory ?? groupDirectory)
-        if sharedDirectory != nil {
-            snapshotLocationMessage = "脱敏快照写入指定测试目录；目录注入不代表 App Group 权限已验证。"
-        } else if groupDirectory != nil {
+        options = RuntimeOptions(isDemo: isDemo, defaults: dataRoot.defaults)
+        backend = PersistenceBackend(dataRoot: dataRoot)
+        widgetSharingEnabled = backend.widgetSharingEnabled
+        if widgetSharingEnabled {
             snapshotLocationMessage = "脱敏快照写入 App Group；请求小组件刷新至少间隔 5 分钟，实际刷新由 macOS 决定。"
         } else {
             snapshotLocationMessage = "共享容器未配置或不可访问；脱敏快照保存在 App 私有目录，小组件无法读取。"

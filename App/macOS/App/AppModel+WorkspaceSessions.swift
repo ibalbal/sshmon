@@ -347,6 +347,7 @@ extension AppModel {
         let hostID = key.hostID
         guard !isShuttingDown, let state = states[hostID] else { return nil }
         let created = SSHSFTPSession(
+            defaults: defaults,
             sessionKey: key,
             server: state.server,
             isDemo: isDemo,

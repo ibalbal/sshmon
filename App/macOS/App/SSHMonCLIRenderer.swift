@@ -28,7 +28,7 @@ enum SSHMonCLIRenderer {
     static func renderPanelSnapshot(to outputURL: URL, demoMode: Bool) {
         _ = NSApplication.shared
         AppAppearanceStore.shared.apply()
-        let state = HostState(server: ServerDefinition(name: "production-01", host: "demo.invalid"), isDemo: demoMode)
+        let state = HostState(server: ServerDefinition(name: "production-01", host: "demo.invalid"), isDemo: demoMode, defaults: .init())
         let content = PanelView(model: state)
             .frame(width: 320, height: 660)
             .preferredColorScheme(AppAppearanceStore.shared.colorScheme)

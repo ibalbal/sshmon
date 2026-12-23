@@ -108,11 +108,7 @@ func waitForAirTTYTerminalOutput(
 extension XCTestCase {
     @MainActor
     func makeTestAppearanceStore() -> TerminalAppearanceStore {
-        let ephemeral = SSHTerminalAppearance.makeEphemeralDemoStore(tag: "test.\(UUID().uuidString)")
-        addTeardownBlock {
-            SSHTerminalAppearance.discardEphemeralDemoStore(suiteName: ephemeral.suiteName)
-        }
-        return ephemeral.store
+        TerminalAppearanceStore(defaults: .init())
     }
 
     /// Points the process-wide prompt presentation at a test client and hands it back unobserved at teardown.

@@ -158,17 +158,15 @@ public final class SSHIdentityRegistry: @unchecked Sendable {
 
     private let lock = NSLock()
     private var profilesByID: [UUID: SSHIdentityProfile] = [:]
-    private var hasExplicitSnapshot = false
 
     public init() {}
 
     #if DEBUG
     func makeRestorer() -> @Sendable () -> Void {
-        let (profiles, explicit) = lock.withLock { (profilesByID, hasExplicitSnapshot) }
+        let profiles = lock.withLock { profilesByID }
         return { [self] in
             lock.withLock {
                 profilesByID = profiles
-                hasExplicitSnapshot = explicit
             }
         }
     }
@@ -176,11 +174,11 @@ public final class SSHIdentityRegistry: @unchecked Sendable {
 
     public func replaceAll(_ profiles: [SSHIdentityProfile]) {
         let map = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0) })
-        lock.lock(); profilesByID = map; hasExplicitSnapshot = true; lock.unlock()
+        lock.lock(); profilesByID = map; lock.unlock()
     }
 
     public func upsert(_ profile: SSHIdentityProfile) {
-        lock.lock(); profilesByID[profile.id] = profile; hasExplicitSnapshot = true; lock.unlock()
+        lock.lock(); profilesByID[profile.id] = profile; lock.unlock()
     }
 
     public func remove(id: UUID) {
@@ -188,26 +186,11 @@ public final class SSHIdentityRegistry: @unchecked Sendable {
     }
 
     public func reset() {
-        lock.lock(); profilesByID.removeAll(); hasExplicitSnapshot = false; lock.unlock()
+        lock.lock(); profilesByID.removeAll(); lock.unlock()
     }
 
     public func profile(for id: UUID) -> SSHIdentityProfile? {
-        lock.lock()
-        if let found = profilesByID[id] { lock.unlock(); return found }
-        let explicit = hasExplicitSnapshot
-        lock.unlock()
-        guard !explicit,
-              let data = UserDefaults.standard.data(forKey: Self.userDefaultsKey),
-              let saved = try? JSONDecoder().decode([SSHIdentityProfile].self, from: data) else {
-            return nil
-        }
-        lock.lock()
-        if !hasExplicitSnapshot {
-            for item in saved { profilesByID[item.id] = item }
-        }
-        let resolved = profilesByID[id]
-        lock.unlock()
-        return resolved
+        lock.withLock { profilesByID[id] }
     }
 }
 

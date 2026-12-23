@@ -5,7 +5,7 @@ import UIKit
 /// - Horizontal slide-to-scrub cursor trackpad mode across the key bar (`←`/`→`/`↑`/`↓` with haptic detents)
 /// - Press-and-hold auto-repeating `↑` `↓` `←` `→` keys with acceleration
 /// - Sticky `Ctrl` / `Alt` / `Cmd` modifiers (tap = latch, double-tap = lock)
-/// - User-customizable key bar slots persisted in `UserDefaults`
+/// - User-customizable key bar slots persisted by the host
 /// - Live Snippets / Runbooks `UIMenu` (pushed via `MobileTerminalHostSnippet`) + dedicated Hide-Keyboard button
 @MainActor
 public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecognizerDelegate {
@@ -95,19 +95,18 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
 
     // MARK: - Initialization
 
-    public init(frame: CGRect) {
+    private let saveSlots: ([String]) -> Void
+
+    public init(frame: CGRect, savedSlots: [String]?, saveSlots: @escaping ([String]) -> Void) {
+        self.saveSlots = saveSlots
         super.init(frame: frame, inputViewStyle: .keyboard)
         allowsSelfSizing = true
-        activeSlots = Self.loadSavedSlots()
+        activeSlots = Self.loadSavedSlots(savedSlots)
         setupViews()
     }
 
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        allowsSelfSizing = true
-        activeSlots = Self.loadSavedSlots()
-        setupViews()
-    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
 
     deinit {
         repeatDelayWorkItem?.cancel()
@@ -123,8 +122,8 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
         syncModifierStates()
     }
 
-    public static func loadSavedSlots() -> [MobileTerminalKeySlot] {
-        if let raw = UserDefaults.standard.stringArray(forKey: slotsDefaultsKey) {
+    private static func loadSavedSlots(_ raw: [String]?) -> [MobileTerminalKeySlot] {
+        if let raw {
             let parsed = raw.compactMap(MobileTerminalKeySlot.init(rawValue:))
             if !parsed.isEmpty { return parsed }
         }
@@ -134,7 +133,7 @@ public final class MobileTerminalAccessoryToolbar: UIInputView, UIGestureRecogni
     public func updateSlots(_ newSlots: [MobileTerminalKeySlot]) {
         let resolved = newSlots.isEmpty ? MobileTerminalKeySlot.defaultBarSlots : newSlots
         activeSlots = resolved
-        UserDefaults.standard.set(resolved.map(\.rawValue), forKey: Self.slotsDefaultsKey)
+        saveSlots(resolved.map(\.rawValue))
         rebuildKeyStack()
     }
 

@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import XCTest
@@ -85,7 +86,7 @@ extension MeshHostSSHAppTests {
         var monitorHandles = connectionService.openedMonitorHandles.makeAsyncIterator()
         let (snapshots, mailbox) = AsyncStream<LinuxMetricsSnapshot>.makeStream()
         var samples = snapshots.makeAsyncIterator()
-        let hostState = HostState(server: hostSSHServer, isDemo: false)
+        let hostState = HostState(server: hostSSHServer, isDemo: false, defaults: .init())
         hostState.useSavedCredentials = false
         hostState.snapshotDidChange = { _, snapshot in mailbox.yield(snapshot) }
         let controller = ConnectionController(model: hostState, service: connectionService)
@@ -113,7 +114,7 @@ extension MeshHostSSHAppTests {
         XCTAssertEqual(request.target.host, ServerDefinition.hostSSHPlaceholderHost)
         await controller.shutdown()
 
-        let noUserState = HostState(server: hostSSHMissingUserServer, isDemo: false)
+        let noUserState = HostState(server: hostSSHMissingUserServer, isDemo: false, defaults: .init())
         let noUserController = ConnectionController(model: noUserState, service: connectionService)
         noUserController.connect()
         XCTAssertFalse(noUserState.diagnostic.isEmpty)
@@ -146,6 +147,7 @@ extension MeshHostSSHAppTests {
         let unavailable = AirTTYConnError(code: .daemonUnavailable, message: "test connection ended", stage: .channel)
         connectionService.scriptErrors([unavailable], for: .openSFTP)
         let sftpSession = SSHSFTPSession(
+            defaults: .init(),
             server: hostSSHServer, isDemo: false, connectionService: connectionService, useSavedCredentials: { false }
         )
         defer { sftpSession.stop() }
@@ -169,7 +171,7 @@ extension MeshHostSSHAppTests {
 
         for failure in failures {
             let service = FakeConnectionService()
-            let state = HostState(server: server, isDemo: false)
+            let state = HostState(server: server, isDemo: false, defaults: .init())
             state.useSavedCredentials = false
             state.snapshotDidChange = { _, snapshot in mailbox.yield(snapshot) }
             let controller = ConnectionController(model: state, service: service)
@@ -202,9 +204,7 @@ extension MeshHostSSHAppTests {
     @MainActor
     func testPeerUpgradeFromHostSSHToDirectPeerSelfMigratesInPlaceWithoutDuplicates() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.sshmon.tests.hostssh.upgrade.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-hostssh-upgrade-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -234,6 +234,7 @@ extension MeshHostSSHAppTests {
         let mesh = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: stub,
@@ -242,9 +243,8 @@ extension MeshHostSSHAppTests {
         )
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: tempDir.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
+            storage: .memory(defaults: defaults),
             customMeshController: mesh,
             initialServers: []
         )

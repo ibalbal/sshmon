@@ -62,13 +62,13 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         let session = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
         session.tabState.status = .connected
 
-        let botStore = WorkbenchBotStore(persistence: WorkbenchBotPersistence(fileURL: storeURL))
+        let botStore = WorkbenchBotStore(persistence: WorkbenchBotPersistence(fileURL: storeURL), defaults: nil)
         let bot = botStore.createBot(name: "API Ops", targetNodeIDs: [server.id], initialSessionID: session.id)
         botStore.updateSprite(.cat, for: bot.id) // Legacy alias canonicalizes to `.amber`.
         XCTAssertEqual(botStore.bot(id: bot.id)?.spriteID, .amber)
         XCTAssertTrue(model.existingTerminalSession(for: server.id) === session, "Sprite update must never discard live terminal")
         XCTAssertEqual(session.status, .connected)
-        let reloaded = WorkbenchBotStore(persistence: WorkbenchBotPersistence(fileURL: storeURL))
+        let reloaded = WorkbenchBotStore(persistence: WorkbenchBotPersistence(fileURL: storeURL), defaults: nil)
         XCTAssertEqual(reloaded.bot(id: bot.id)?.spriteID, .amber)
         await model.shutdown()
     }

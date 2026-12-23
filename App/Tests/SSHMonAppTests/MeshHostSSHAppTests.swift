@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import XCTest
@@ -11,9 +12,7 @@ final class MeshHostSSHAppTests: XCTestCase {
 
     @MainActor
     func testAllowHostSSHAndPortChangesRequireOwnerAuthWhileDisableIsInstant() async throws {
-        let suiteName = "com.sshmon.tests.hostssh.policy.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-hostssh-app-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -24,6 +23,7 @@ final class MeshHostSSHAppTests: XCTestCase {
         let controller = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: stub,
@@ -110,9 +110,7 @@ final class MeshHostSSHAppTests: XCTestCase {
 
     @MainActor
     func testProbeHostSSHAndHostSSHOnlyShareCreation() async throws {
-        let suiteName = "com.sshmon.tests.hostssh.share.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-hostssh-share-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -124,6 +122,7 @@ final class MeshHostSSHAppTests: XCTestCase {
         let controller = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: stub,
@@ -190,9 +189,7 @@ final class MeshHostSSHAppTests: XCTestCase {
     @MainActor
     func testPeerSyncRoutesSandboxedHostSSHPeersAndSanitizesAdvisoryUsername() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.sshmon.tests.hostssh.sync.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-hostssh-sync-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -254,6 +251,7 @@ final class MeshHostSSHAppTests: XCTestCase {
         let mesh = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: stub,
@@ -262,9 +260,8 @@ final class MeshHostSSHAppTests: XCTestCase {
         )
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: tempDir.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
+            storage: .memory(defaults: defaults),
             customMeshController: mesh,
             initialServers: []
         )

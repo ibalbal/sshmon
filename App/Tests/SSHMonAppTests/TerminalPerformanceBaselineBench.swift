@@ -236,6 +236,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
                 request: req,
                 isDemo: false,
                 isDark: true,
+                defaults: .init(),
                 appearanceStore: store,
                 connectionService: connectionService,
                 localPTYLauncher: launcher,

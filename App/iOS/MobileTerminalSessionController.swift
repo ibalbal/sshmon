@@ -218,6 +218,16 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
 
         callbackBox.owner = self
         self.bridge.owner = self
+        if let view = hostView as? MobileTerminalView {
+            let defaults = appearanceStore.defaults
+            let key = MobileTerminalAccessoryToolbar.slotsDefaultsKey
+            let toolbar = MobileTerminalAccessoryToolbar(
+                frame: CGRect(x: 0, y: 0, width: 390, height: 48),
+                savedSlots: defaults.stringArray(forKey: key)
+            ) { defaults.set($0, forKey: key) }
+            toolbar.attach(to: view)
+            view.accessoryToolbar = toolbar
+        }
         self.hostView.eventReceiver = self.bridge
 
         let clearColor = MobileTerminalAppearancePolicy.clearColor(

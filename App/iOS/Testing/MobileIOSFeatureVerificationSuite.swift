@@ -100,7 +100,7 @@ public enum MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("1. Shared TerminalRowModel Row-Cache Hits & CJK/Procedural Glyph Rendering") {
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s1.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s1-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
@@ -133,7 +133,7 @@ public enum MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("2. DECSET 2026 Synchronized Output Frame Gating via TerminalRenderSource") {
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s2.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s2-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
@@ -180,7 +180,7 @@ public enum MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("3. 120Hz Sub-Row Scroll Physics & TabView(.page) Gesture Decoupling") {
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s3.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s3-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
@@ -215,7 +215,7 @@ public enum MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("4. UITextInput CJK Marked-Text Preedit, Sticky Modifiers & Kitty Shift+Enter") {
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s4.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s4-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
@@ -282,7 +282,7 @@ public enum MobileIOSFeatureVerificationSuite {
                   !inspected.sanitizedText.contains("\0") else {
                 throw TestFailure("Paste sanitizer failed to strip breakout sequences")
             }
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s5.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s5-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
@@ -311,7 +311,7 @@ public enum MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("6. Accessory Trackpad Scrubbing & Parameterized Snippets") {
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s6.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s6-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
@@ -338,7 +338,7 @@ public enum MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("7. Core Async Scrollback Multi-Match Search & iOS Base Font Range 11...22pt") {
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.s7.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-s7-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
@@ -379,12 +379,15 @@ public enum MobileIOSFeatureVerificationSuite {
         await runTerminalAppearanceChecks(check: check, checkAsync: checkAsync)
         await runSessionContractChecks(checkAsync: checkAsync)
         await runRecoveryUIAndParityChecks(checkAsync: checkAsync)
-        let sharedKeychainBeforeCoreIntegration = MobileKeychainStore.shared.readData(
-            account: MobileKeychainStore.defaultAuthSessionAccount
-        )
-        await runCoreIntegrationChecks(check: check, checkAsync: checkAsync)
+        let backend = IsolatedMemoryKeychainBackend()
+        let sentinel = Data("untouched".utf8)
+        check("06C-D: seed isolated shared account") {
+            let store = MobileKeychainStore(service: MobileKeychainStore.shared.service, backend: backend)
+            try store.saveData(sentinel, account: MobileKeychainStore.defaultAuthSessionAccount)
+        }
+        await runCoreIntegrationChecks(backend: backend, check: check, checkAsync: checkAsync)
         await runRework1Checks(
-            sharedKeychainBeforeCoreIntegration: sharedKeychainBeforeCoreIntegration,
+            backend: backend, sharedKeychainBeforeCoreIntegration: sentinel,
             check: check,
             checkAsync: checkAsync
         )

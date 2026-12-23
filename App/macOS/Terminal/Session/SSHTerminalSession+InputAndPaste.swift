@@ -55,7 +55,7 @@ extension SSHTerminalSession {
             }
         }
         if !isDemo {
-            SSHTerminalAppearance.savePreferredOptionAsMeta(optionAsMeta)
+            SSHTerminalAppearance.savePreferredOptionAsMeta(optionAsMeta, defaults: appearanceStore.defaults)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
         }
     }
@@ -72,7 +72,7 @@ extension SSHTerminalSession {
             }
         }
         if !isDemo {
-            SSHTerminalAppearance.savePreferredConfirmMultilinePaste(confirmMultilinePaste)
+            SSHTerminalAppearance.savePreferredConfirmMultilinePaste(confirmMultilinePaste, defaults: appearanceStore.defaults)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
         }
     }
@@ -87,7 +87,7 @@ extension SSHTerminalSession {
             }
         }
         if !isDemo {
-            SSHTerminalAppearance.savePreferredCopyOnSelect(copyOnSelect)
+            SSHTerminalAppearance.savePreferredCopyOnSelect(copyOnSelect, defaults: appearanceStore.defaults)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
         }
     }
@@ -107,7 +107,7 @@ extension SSHTerminalSession {
             }
         }
         if !isDemo {
-            SSHTerminalAppearance.savePreferredAllowMouseReporting(allowMouseReporting)
+            SSHTerminalAppearance.savePreferredAllowMouseReporting(allowMouseReporting, defaults: appearanceStore.defaults)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
         }
     }
@@ -122,7 +122,7 @@ extension SSHTerminalSession {
             }
         }
         if !isDemo {
-            SSHTerminalAppearance.savePreferredRightClickMouseReporting(allowRightClickMouseReporting)
+            SSHTerminalAppearance.savePreferredRightClickMouseReporting(allowRightClickMouseReporting, defaults: appearanceStore.defaults)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
         }
     }
@@ -165,7 +165,7 @@ extension SSHTerminalSession {
                 }
             }
             if !isDemo {
-                SSHTerminalAppearance.savePreferredConfirmMultilinePaste(false)
+                SSHTerminalAppearance.savePreferredConfirmMultilinePaste(false, defaults: appearanceStore.defaults)
                 NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
             }
         }

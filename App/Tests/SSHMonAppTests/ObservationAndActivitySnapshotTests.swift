@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Observation
 import SSHMonTestSupport
@@ -16,7 +17,7 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
     @MainActor
     func testHostConnectionStateIsIsolatedFromSteady1HzTelemetryUpdates() {
         let server = ServerDefinition(name: "obs-host", host: "10.0.0.12", username: "root")
-        let state = HostState(server: server, isDemo: false)
+        let state = HostState(server: server, isDemo: false, defaults: .init())
         let baseDate = Date()
 
         func makeSnapshot(seq: Int64, cpu: Double) -> LinuxMetricsSnapshot {
@@ -291,11 +292,9 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
     @MainActor
     func testSidebarShortcutKeepsTheHandleVisibleAndDoesNotRestoreDetachedWindows() throws {
         _ = NSApplication.shared
-        let suiteName = "com.airtty.tests.sidebar.\(UUID().uuidString)"
-        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+        let testDefaults = AirTTYPreferences()
 
-        let model = AppModel(isDemo: true, customDefaults: testDefaults)
+        let model = AppModel(isDemo: true, storage: .memory(defaults: testDefaults))
         let id = try XCTUnwrap(model.servers.first?.id)
         model.detachedHostIDs.insert(id)
         model.showInitialPanels()

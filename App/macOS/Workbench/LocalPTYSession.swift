@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import Observation
@@ -36,7 +37,7 @@ final class LocalPTYSession: Identifiable {
     @ObservationIgnored let surfaceView: MacTerminalSurfaceView
     @ObservationIgnored let appearanceStore: TerminalAppearanceStore
     @ObservationIgnored let launchRequest: WorkbenchLaunchRequest
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let defaults: AirTTYPreferences
     @ObservationIgnored private let fallbackTitle: String
     @ObservationIgnored private weak var boundCore: TerminalSessionCore?
     @ObservationIgnored private var lastObservedBellCount: UInt64 = 0
@@ -57,7 +58,7 @@ final class LocalPTYSession: Identifiable {
         request: WorkbenchLaunchRequest,
         isDemo: Bool,
         isDark: Bool,
-        defaults: UserDefaults = .standard,
+        defaults: AirTTYPreferences,
         appearanceStore: TerminalAppearanceStore,
         connectionService: (any ConnectionService)?,
         localPTYLauncher: (any AirTTYLocalPTYLaunching)?,
@@ -448,7 +449,7 @@ final class LocalPTYSession: Identifiable {
     }
 
     private func configureTerminalView() {
-        let prefs: UserDefaults? = isDemo ? nil : defaults
+        let prefs: AirTTYPreferences? = isDemo ? nil : defaults
         applyAppearanceToSurface(forceLayout: true)
         terminal.optionAsMetaKey = SSHTerminalAppearance.preferredOptionAsMeta(defaults: prefs)
         terminal.copyOnSelectEnabled = SSHTerminalAppearance.preferredCopyOnSelect(defaults: prefs)

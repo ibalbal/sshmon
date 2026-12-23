@@ -1,14 +1,10 @@
+import SSHMonShared
 import Foundation
 import XCTest
 @testable import SSHMonCore
 
 @MainActor
 final class TerminalSnippetStoreTests: XCTestCase {
-    private func makeIsolatedDefaults() throws -> (UserDefaults, String) {
-        let suiteName = "com.airtty.tests.snippets.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        return (defaults, suiteName)
-    }
 
     func testVariableExtractionSupportsColonEqualsAndDottedNames() {
         let template = "deploy --env {{app.env=staging}} --flag {{extra:FOO=bar}} --svc {{ service_1 }} --dup {{app.env=prod}} --bad {{invalid name}}"
@@ -48,8 +44,7 @@ final class TerminalSnippetStoreTests: XCTestCase {
     }
 
     func testWireCompatibilityWithLegacyMobileSnippetJSON() throws {
-        let (defaults, suite) = try makeIsolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = AirTTYPreferences()
 
         let id = UUID()
         let json = """
@@ -79,8 +74,7 @@ final class TerminalSnippetStoreTests: XCTestCase {
     }
 
     func testCRUDScopingMoveReloadEmptyStateAndReset() throws {
-        let (defaults, suite) = try makeIsolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = AirTTYPreferences()
 
         let store = TerminalSnippetStore(defaults: defaults, seedDefaultsIfEmpty: false)
         XCTAssertTrue(store.snippets.isEmpty)

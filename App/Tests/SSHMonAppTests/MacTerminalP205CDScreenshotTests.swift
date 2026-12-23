@@ -87,9 +87,7 @@ final class MacTerminalP205CDScreenshotTests: XCTestCase {
         }
 
         let service = FakeConnectionService(defaultRoute: route)
-        let appearanceSuite = "com.airtty.tests.p205cd.shots.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: appearanceSuite))
-        defer { defaults.removePersistentDomain(forName: appearanceSuite) }
+        let defaults = AirTTYPreferences()
         let appearanceStore = TerminalAppearanceStore(defaults: defaults)
 
         // Observer Read-Only session

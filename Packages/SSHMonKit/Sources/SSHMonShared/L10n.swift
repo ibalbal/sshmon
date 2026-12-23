@@ -45,8 +45,7 @@ public enum AppLanguage: String, Codable, CaseIterable, Hashable, Sendable {
         let candidates: [String]
         if let preferredLanguages, !preferredLanguages.isEmpty {
             candidates = preferredLanguages
-        } else if let globalLangs = UserDefaults.standard
-            .persistentDomain(forName: UserDefaults.globalDomain)?["AppleLanguages"] as? [String],
+        } else if let globalLangs = AirTTYDataRoot.systemPreference("AppleLanguages") as? [String],
             !globalLangs.isEmpty {
             candidates = globalLangs
         } else {
@@ -95,7 +94,7 @@ public enum L10n {
         init() {
             if AirTTYProcessKind.isXCTestHost {
                 language = .zhHans
-            } else if let raw = UserDefaults.standard.string(forKey: AppLanguage.defaultsKey),
+            } else if let raw = AirTTYDataRoot.process.defaults.string(forKey: AppLanguage.defaultsKey),
                       let saved = AppLanguage(storageValue: raw) {
                 language = saved
             } else {

@@ -215,8 +215,6 @@ extension MobileTerminalSessionController {
 
     public func syncCustomSnippets(_ snippets: [TerminalSnippet]) { bridge.updateCustomSnippets(snippets) }
 
-    public func syncToolbarSnippets() { syncCustomSnippets(TerminalSnippetStore.shared.snippets) }
-
     public func syncToolbarSnippets(from store: TerminalSnippetStore) { syncCustomSnippets(store.snippets) }
 
     public func selectCustomSnippet(_ snippet: TerminalSnippet) {

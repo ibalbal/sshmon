@@ -122,7 +122,8 @@ final class P209Rework1MacTests: XCTestCase {
             fingerprint: generated.fingerprint
         )
         let bareSigB64 = try AirTTYMacCredentials.signExternalRequest(
-            bareReq, target: target, jumpHop: nil, allowUserInteraction: true, credentialStore: store
+            bareReq, target: target, jumpHop: nil, servers: [],
+            allowUserInteraction: true, credentialStore: store
         )
         let bareSigData = try XCTUnwrap(Data(base64Encoded: bareSigB64))
         XCTAssertFalse(bareSigData.isEmpty)
@@ -153,6 +154,7 @@ final class P209Rework1MacTests: XCTestCase {
             certReq,
             target: target,
             jumpHop: nil,
+            servers: [],
             allowUserInteraction: true,
             credentialStore: store,
             localCertificateProvider: { _, _, _ in certLine }
@@ -163,14 +165,16 @@ final class P209Rework1MacTests: XCTestCase {
         var badFP = bareReq
         badFP.fingerprint = "SHA256:MismatchFingerprint00000000000000000000000"
         XCTAssertThrowsError(try AirTTYMacCredentials.signExternalRequest(
-            badFP, target: target, jumpHop: nil, allowUserInteraction: true, credentialStore: store
+            badFP, target: target, jumpHop: nil, servers: [],
+            allowUserInteraction: true, credentialStore: store
         ))
 
         // 4. Unbound keyRef -> MUST reject without signing!
         var badKeyRef = bareReq
         badKeyRef.keyRef = "se://identity/\(UUID().uuidString.lowercased())"
         XCTAssertThrowsError(try AirTTYMacCredentials.signExternalRequest(
-            badKeyRef, target: target, jumpHop: nil, allowUserInteraction: true, credentialStore: store
+            badKeyRef, target: target, jumpHop: nil, servers: [],
+            allowUserInteraction: true, credentialStore: store
         ))
     }
 
@@ -242,7 +246,7 @@ final class P209Rework1MacTests: XCTestCase {
     @MainActor
     func testR3_S6_MonitorDeclaresOnlyRevisionUntilEndpointPromptConsumesOverride() async throws {
         let service = FakeConnectionService()
-        let coordinator = SSHCoordinator(service: service)
+        let coordinator = SSHCoordinator(service: service, defaults: .init())
         let server = ServerDefinition(
             name: "mon-host", host: "192.0.2.21", port: 22, username: "ops",
             authentication: .password, usesSSHConfig: false

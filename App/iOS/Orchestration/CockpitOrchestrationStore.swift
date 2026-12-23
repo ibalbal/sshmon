@@ -190,7 +190,7 @@ public final class CockpitOrchestrationStore {
         deviceNodeID: String,
         apiClient: MobileServerAPIClient,
         privateKey: Curve25519.Signing.PrivateKey? = nil,
-        stateDirectory: URL = MobileBridgeClient.defaultStateDirectoryURL()
+        stateDirectory: URL
     ) async -> Bool {
         guard MobileServerAPIClient.sanitizeGatePathID(gate.id) != nil else {
             lastError = String(localized: "无效的决策门 ID。")

@@ -234,7 +234,7 @@ struct CockpitAutopilotDiffSheet: View {
         let workspaceID = MobileDiffTerminalBridge.workspaceID(for: summary, fallback: MobileDiffSampleData.workspaceID)
         let store = reviewStore ?? MobileDiffReviewStore(
             workspaceID: workspaceID,
-            backend: isDemo ? .memory : .defaultJSONFile(workspaceID: workspaceID)
+            backend: isDemo ? .memory : .jsonFile(workspaceID: workspaceID, directory: model.dataRoot.mobileDirectory)
         )
         store.deliverToAgent = nil
         await store.load(patch: patch)

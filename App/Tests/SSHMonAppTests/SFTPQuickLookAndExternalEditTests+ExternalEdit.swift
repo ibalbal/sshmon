@@ -47,6 +47,7 @@ extension SFTPQuickLookAndExternalEditTests {
             id: UUID(), name: "extedit-node", host: "127.0.0.1", port: 22, username: "deploy"
         )
         let session = SSHSFTPSession(
+            defaults: .init(),
             server: server, isDemo: false
         )
 
@@ -190,7 +191,7 @@ extension SFTPQuickLookAndExternalEditTests {
     @MainActor
     func testQuickLookSelectionSwitchingMultiWatchStopAndSymlinkSwapDefense() async throws {
         let server = ServerDefinition(id: UUID(), name: "prod-multi", host: "10.0.0.8", port: 22, username: "deploy")
-        let session = SSHSFTPSession(server: server, isDemo: true)
+        let session = SSHSFTPSession(defaults: .init(), server: server, isDemo: true)
         session.externalEditManager.applicationOpener = { _, _ in }
         session.activate()
         session.navigate(to: "/home/deploy/app")
@@ -243,7 +244,7 @@ extension SFTPQuickLookAndExternalEditTests {
     @MainActor
     private func runExternalEditorAssertionsInDemoMode() async throws {
         let server = ServerDefinition(id: UUID(), name: "demo-edit", host: "127.0.0.1", port: 22, username: "deploy")
-        let session = SSHSFTPSession(server: server, isDemo: true)
+        let session = SSHSFTPSession(defaults: .init(), server: server, isDemo: true)
         session.externalEditManager.applicationOpener = { _, _ in }
         session.activate()
         session.navigate(to: "/home/deploy")

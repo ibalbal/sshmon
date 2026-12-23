@@ -10,9 +10,9 @@ extension AppModel {
     var workbenchBotStore: WorkbenchBotStore {
         let wb = workbenchApp
         if let existing = wb.botStore { return existing }
-        let persistence: WorkbenchBotPersistence? = isDemo
-            ? nil
-            : WorkbenchBotPersistence(fileURL: WorkbenchBotPersistence.defaultURL())
+        let persistence = dataRoot.persistenceDirectory.map {
+            WorkbenchBotPersistence(fileURL: $0.appendingPathComponent(WorkbenchBotPersistence.defaultFileName))
+        }
         let autonomyIPC: (any AutonomyIPCClientProtocol)? = {
             #if SSHMON_MAS
             return nil

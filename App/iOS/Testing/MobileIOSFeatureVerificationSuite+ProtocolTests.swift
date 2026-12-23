@@ -50,7 +50,7 @@ extension MobileIOSFeatureVerificationSuite {
                 throw TestFailure("Direct SSH inherited a previously selected exit node")
             }
             let server = try draft(" exit-01 ")
-            let target = try FleetStore().configuration.connectionTarget(for: server, hasInlinePrivateKey: false)
+            let target = try FleetStore(dataRoot: .memory()).configuration.connectionTarget(for: server, hasInlinePrivateKey: false)
             guard server.validationMessage == nil, server.peerRouteMode == .subnet,
                   server.peerNodeID == "exit-01", target.peerNodeID == "exit-01", target.peerService == .subnet,
                   target.host == "db.internal", target.port == 2222,
@@ -84,7 +84,7 @@ extension MobileIOSFeatureVerificationSuite {
             let mixed = ServerDefinition(host: "mesh-target.example.invalid", username: "ops", jumpChannelID: parent.id, peerNodeID: "test-mesh-peer")
             let native = ServerDefinition(name: "node", peerNodeID: "test-peer", isPeerSelfHost: true)
             let hostSSH = ServerDefinition(host: ServerDefinition.hostSSHPlaceholderHost, username: "ops", peerNodeID: "test-host-ssh", peerRouteMode: .hostSSH)
-            let store = FleetStore()
+            let store = FleetStore(dataRoot: .memory())
             store.configureForPreview(
                 localServers: [direct, singleHop, missing, nested, mixed, native, hostSSH],
                 jumpChannels: [parent, child], isDemoMode: store.isDemoMode
@@ -179,7 +179,7 @@ extension MobileIOSFeatureVerificationSuite {
             let upstream = SSHJumpChannel(host: "upstream.example.invalid", username: "ops")
             let child = SSHJumpChannel(host: "child.example.invalid", username: "ops", parentJumpChannelID: upstream.id)
             let server = ServerDefinition(host: "internal.example.invalid", username: "ops", jumpChannelID: referenced.id)
-            let store = FleetStore()
+            let store = FleetStore(dataRoot: .memory())
             store.configureForPreview(localServers: [server], jumpChannels: [referenced, upstream, child], isDemoMode: store.isDemoMode)
             guard store.jumpChannelDeletionError(for: referenced.id) != nil,
                   store.jumpChannelDeletionError(for: upstream.id) != nil,

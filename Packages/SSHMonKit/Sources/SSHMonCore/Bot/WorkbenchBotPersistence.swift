@@ -48,10 +48,6 @@ public struct WorkbenchBotPersistence: Sendable {
         self.fileURL = fileURL
     }
 
-    public static func defaultURL() -> URL {
-        AirTTYDataPaths.current().file(defaultFileName)
-    }
-
     /// Loads persisted Bots; returns `[]` when the file does not exist yet.
     public func load() throws -> [WorkbenchBot] {
         let fm = FileManager.default

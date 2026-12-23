@@ -51,7 +51,6 @@ extension MacP205CDFix2RegressionTests {
         let pty1 = try XCTUnwrap(h1.ptySessionID)
         let pty2 = try XCTUnwrap(h2.ptySessionID)
         await writer.model.shutdown()
-        writer.defaults.removePersistentDomain(forName: writer.suiteName)
 
         // Cold restore into a brand-new AppModel: only the surviving secondary window should restore
         // with its exact frame & selection, while both App-level tabs exist (tab2 foreground, tab1 deferred).
@@ -116,7 +115,6 @@ extension MacP205CDFix2RegressionTests {
         let ptyIDs = try [h1, h2, h3].map { try XCTUnwrap($0.ptySessionID) }
         let accountID = try XCTUnwrap(writer.model.trustedIdentityProvider.activeAccountID)
         await writer.model.shutdown()
-        writer.defaults.removePersistentDomain(forName: writer.suiteName)
 
         // Verify v2 manifest format: schemaVersion == 2, workbench window records carry NO `tabs` field.
         let store = MacWorkspaceLayoutStore(directory: stateDir)

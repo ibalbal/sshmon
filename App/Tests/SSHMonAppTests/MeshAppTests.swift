@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Darwin
 import SwiftUI
@@ -68,14 +69,13 @@ final class MeshAppTests: XCTestCase {
         }
 
         let authTracker = AuthPromptTracker(shouldApprove: false)
-        let suiteName = "com.sshmon.tests.mesh.\(UUID().uuidString)"
-        let testDefaults = UserDefaults(suiteName: suiteName)!
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+        let testDefaults = AirTTYPreferences()
 
         let customClient = MeshIPCClient(socketPath: sockPath, connectionProvider: { _ in try ipcServer.connectClientFD() })
         let controller = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: sockPath,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: customClient,
@@ -221,7 +221,7 @@ final class MeshAppTests: XCTestCase {
         XCTAssertEqual(SSHAppSupport.netdURL(candidates: [missing, fallbackExec]), fallbackExec)
         XCTAssertNil(SSHAppSupport.netdURL(candidates: [missing]))
 
-        let mesh = MeshDaemonController(isDemo: true)
+        let mesh = MeshDaemonController(isDemo: true, dataRoot: AirTTYDataRoot.process.paths, defaults: .init())
         XCTAssertTrue(mesh.sleepAssertionActive)
         mesh.setPreventSleepWhenConnector(false)
         XCTAssertFalse(mesh.sleepAssertionActive)
@@ -260,19 +260,10 @@ final class MeshAppTests: XCTestCase {
     @MainActor
     func testIdentitiesRouteUnifiedAccountSheetArchiveAndServerEditorIntegration() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.sshmon.tests.servereditor.\(UUID().uuidString)"
-        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
-
-        let sharedDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sm-editor-shared-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: sharedDir) }
 
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: sharedDir,
             autoLaunchMeshDaemon: false,
-            customDefaults: testDefaults,
             initialServers: []
         )
 
@@ -374,15 +365,10 @@ final class MeshAppTests: XCTestCase {
         }
 
         let exportedData = try model.exportConfigurationData()
-        let restoredSuite = "com.sshmon.tests.servereditor.restore.\(UUID().uuidString)"
-        let restoredDefaults = try XCTUnwrap(UserDefaults(suiteName: restoredSuite))
-        defer { restoredDefaults.removePersistentDomain(forName: restoredSuite) }
 
         let targetModel = AppModel(
             isDemo: false,
-            sharedDirectory: sharedDir,
             autoLaunchMeshDaemon: false,
-            customDefaults: restoredDefaults,
             initialServers: []
         )
         let firstImport = try targetModel.importConfigurationData(exportedData)

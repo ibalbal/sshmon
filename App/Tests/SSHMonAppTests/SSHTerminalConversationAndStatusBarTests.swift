@@ -219,7 +219,7 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
         XCTAssertFalse(meshSession.isRelayFallback)
 
         // Mount SSHTerminalPane with monitorCollapsed = true to exercise bottom status bar + Sparkline gauges
-        let hostState = HostState(server: directSSHServer, isDemo: true)
+        let hostState = HostState(server: directSSHServer, isDemo: true, defaults: .init())
         let pane = SSHTerminalPane(
             session: sshSession,
             hostState: hostState,

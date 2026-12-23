@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 
 /// Collects one monitor stream and processes its samples in wire order.
@@ -14,11 +15,13 @@ public actor AirTTYMonitorStreamRunner {
         case streaming(any MonitorHandle)
     }
 
+    private let defaults: AirTTYPreferences
     private let service: any ConnectionService
     private var state: State = .idle
     private var detailActive: Bool
 
-    public init(service: any ConnectionService, detailInitiallyActive: Bool) {
+    public init(service: any ConnectionService, detailInitiallyActive: Bool, defaults: AirTTYPreferences) {
+        self.defaults = defaults
         self.service = service
         self.detailActive = detailInitiallyActive
     }
@@ -40,9 +43,10 @@ public actor AirTTYMonitorStreamRunner {
 
         let peerMetrics = target.peerService == .peer
         let initialDetail = detailActive
+        let preferNetd = RemoteCollectorScript.preferDarwinNetd(in: defaults)
         let options = AirTTYMonitorOptions(
-            basicScript: peerMetrics ? nil : RemoteCollectorScript.basic,
-            slowScript: peerMetrics ? nil : RemoteCollectorScript.slow,
+            basicScript: peerMetrics ? nil : RemoteCollectorScript.basic(preferDarwinNetd: preferNetd),
+            slowScript: peerMetrics ? nil : RemoteCollectorScript.slow(preferDarwinNetd: preferNetd),
             detailInitiallyActive: initialDetail
         )
         let handle = try await service.openMonitor(

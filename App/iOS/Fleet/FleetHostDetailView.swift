@@ -220,6 +220,7 @@ struct MobileHostDetailView: View {
         }
         .sheet(item: $forwardAction) { action in
             MobilePortForwardSheet(
+                defaults: model.dataRoot.defaults,
                 title: action.target.title,
                 target: action.target.connectionTarget,
                 credentialSource: action.target.credentialSource
@@ -342,7 +343,7 @@ struct MobileHostDetailView: View {
             }
             do {
                 let runner = AirTTYMonitorStreamRunner(
-                    service: try MobileBridgeClient.connectionClient(), detailInitiallyActive: true
+                    service: try MobileBridgeClient.connectionClient(), detailInitiallyActive: true, defaults: model.dataRoot.defaults
                 )
                 let context = AirTTYConnectionRequestContext(source: .foreground, owner: hostID)
                 try await runner.run(

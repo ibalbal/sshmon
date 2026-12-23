@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import SSHMonTestSupport
@@ -126,9 +127,7 @@ extension TerminalArchitectureUpgradeTests {
     @MainActor
     func testCommandPaletteSnippetsCrossServerSplitsBroadcastInputAndPersistentSessionModes() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.sshmon.tests.palette.snippets.\(UUID().uuidString)"
-        let isolatedDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+        let isolatedDefaults = AirTTYPreferences()
 
         // 5A. Parameterized Snippets Vault (`{{variable}}` & `{{variable:default}}` + control-char sanitization)
         let store = TerminalSnippetStore(

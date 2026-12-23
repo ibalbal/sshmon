@@ -1,0 +1,6 @@
+AirTTYDataRootTests.swift:18:33: error: value of type 'AirTTYDataRoot' has no member 'macCredentialService'
+AirTTYDataRootTests.swift:18:62: error: value of type 'AirTTYDataRoot' has no member 'macCredentialService'
+AirTTYDataRootTests.swift:19:33: error: value of type 'AirTTYDataRoot' has no member 'iosSecretService'
+AirTTYDataRootTests.swift:19:58: error: value of type 'AirTTYDataRoot' has no member 'iosSecretService'
+AirTTYDataRootTests.swift:20:50: error: value of type 'AirTTYDataRoot' has no member 'macCredentialService'
+AirTTYDataRootTests.swift:21:50: error: value of type 'AirTTYDataRoot' has no member 'iosSecretService'

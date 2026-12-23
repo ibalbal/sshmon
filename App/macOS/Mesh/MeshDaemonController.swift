@@ -149,7 +149,7 @@ final class MeshDaemonController {
     @ObservationIgnored let client: any MeshIPCClientProtocol
     @ObservationIgnored let usesInjectedIPCClient: Bool
     @ObservationIgnored let usesInProcessEngine: Bool
-    @ObservationIgnored let defaults: UserDefaults
+    @ObservationIgnored let defaults: AirTTYPreferences
     @ObservationIgnored let autoLaunchDaemon: Bool
     @ObservationIgnored let netdURLProvider: (@Sendable () -> URL?)?
     /// How long a launched or kickstarted netd has to answer.
@@ -182,12 +182,12 @@ final class MeshDaemonController {
 
     init(isDemo: Bool,
          autoLaunchDaemon: Bool = true,
-         dataRoot: AirTTYDataPaths.Root = AirTTYDataPaths.current(),
+         dataRoot: AirTTYDataPaths.Root,
          customSocketPath: String? = nil,
          customStateDirectory: URL? = nil,
          ipcClient: (any MeshIPCClientProtocol)? = nil,
          inProcessClient: InProcessMeshIPCClient? = nil,
-         defaults: UserDefaults = .standard,
+         defaults: AirTTYPreferences,
          snapshotDebounceDuration: Duration = .milliseconds(350),
          syncSleepHandler: (@Sendable (Int) async throws -> Void)? = nil,
          ownerAuthenticator: (@Sendable (String) async throws -> Bool)? = nil,

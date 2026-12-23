@@ -1,3 +1,4 @@
+import SSHMonShared
 // Shared preferences from SSHTerminalAppearance, SSHTerminalSession+Appearance and LocalPTYSession.
 import Foundation
 import Observation
@@ -21,7 +22,7 @@ public final class TerminalAppearanceStore {
         var name: String { "airtty.terminal." + rawValue }
     }
 
-    private let defaults: UserDefaults
+    public let defaults: AirTTYPreferences
     public private(set) var version: UInt64 = 0
 
     public var fontFamily: String {
@@ -72,7 +73,7 @@ public final class TerminalAppearanceStore {
         set { storedScrollback = Self.scrollback(newValue) }
     }
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: AirTTYPreferences) {
         self.defaults = defaults
         func read<Value>(_ key: Key) -> Value? { defaults.object(forKey: key.name) as? Value }
         fontFamily = read(.fontFamily) ?? "auto"

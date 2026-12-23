@@ -1,3 +1,4 @@
+import SSHMonShared
 import CryptoKit
 import Darwin
 import Foundation
@@ -60,7 +61,7 @@ public enum DeviceNodeIdentityLoader {
     }
 
     public static func loadRegisteredIdentity(
-        from stateDirectory: URL = MobileBridgeClient.defaultStateDirectoryURL()
+        from stateDirectory: URL
     ) throws -> RegisteredNodeIdentity {
         let path = stateDirectory.appendingPathComponent(fileName).path
         let rawData = try readRegularFileNoFollow(path: path, maxBytes: maxIdentityFileBytes)

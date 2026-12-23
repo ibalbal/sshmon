@@ -1,3 +1,4 @@
+import SSHMonShared
 #if os(macOS)
 import Darwin
 import Foundation
@@ -248,9 +249,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         let connectionClient = fixture.makeConnectionClient()
         let launcher = fixture.makeLocalPTYClient()
         let checkpointStore = TerminalCheckpointStore(directory: fixture.checkpointDirectory)
-        let suite = "com.airtty.tests.realnetd.localpty.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let defaults = AirTTYPreferences()
         let appearance = TerminalAppearanceStore(defaults: defaults)
 
         let workDir = fixture.scratch.appendingPathComponent("workdir", isDirectory: true)
@@ -354,9 +353,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         let connectionClient = fixture.makeConnectionClient()
         let launcher = fixture.makeLocalPTYClient()
         let checkpointStore = TerminalCheckpointStore(directory: fixture.checkpointDirectory)
-        let suite = "com.airtty.tests.realnetd.fix1.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let defaults = AirTTYPreferences()
         let appearance = TerminalAppearanceStore(defaults: defaults)
 
         let workDir = fixture.scratch.appendingPathComponent("ws-root", isDirectory: true)

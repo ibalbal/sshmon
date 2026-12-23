@@ -22,18 +22,18 @@ public enum MobileAppGroupCache {
         return nil
     }
 
-    public static func containerDirectory(in bundle: Bundle = .main, allowLocalFallback: Bool = true) -> URL? {
-        if let group = configuredGroup(in: bundle),
+    public static func containerDirectory(dataRoot: AirTTYDataRoot, in bundle: Bundle = .main, allowLocalFallback: Bool = true) -> URL? {
+        if dataRoot.allowsAppGroup, let group = configuredGroup(in: bundle),
            let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) {
             return shared
         }
         guard allowLocalFallback else { return nil }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        return dataRoot.mobileDirectory
             .appendingPathComponent(BrandConstants.iosSharedFallbackDirName, isDirectory: true)
     }
 
-    public static func loadCatalog(in bundle: Bundle = .main, allowLocalFallback: Bool = true) -> HostSnapshotCatalog? {
-        guard let dir = containerDirectory(in: bundle, allowLocalFallback: allowLocalFallback) else { return nil }
+    public static func loadCatalog(dataRoot: AirTTYDataRoot, in bundle: Bundle = .main, allowLocalFallback: Bool = true) -> HostSnapshotCatalog? {
+        guard let dir = containerDirectory(dataRoot: dataRoot, in: bundle, allowLocalFallback: allowLocalFallback) else { return nil }
         let fileURL = dir.appendingPathComponent(catalogFileName)
         guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
         defer { try? handle.close() }
@@ -42,10 +42,10 @@ public enum MobileAppGroupCache {
         return try? HostSnapshotCatalog.decode(data)
     }
 
-    public static func saveCatalog(_ catalog: HostSnapshotCatalog, in bundle: Bundle = .main, reloadWidgets: Bool = true) {
+    public static func saveCatalog(_ catalog: HostSnapshotCatalog, dataRoot: AirTTYDataRoot, in bundle: Bundle = .main, reloadWidgets: Bool = true) {
         guard catalog.isValid,
               let data = try? catalog.encoded(),
-              let dir = containerDirectory(in: bundle, allowLocalFallback: true) else { return }
+              let dir = containerDirectory(dataRoot: dataRoot, in: bundle, allowLocalFallback: true) else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let fileURL = dir.appendingPathComponent(catalogFileName)
         try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -86,8 +86,8 @@ public enum MobileAppGroupCache {
         }
     }
 
-    public static func clear(in bundle: Bundle = .main) {
-        guard let dir = containerDirectory(in: bundle, allowLocalFallback: true) else { return }
+    public static func clear(dataRoot: AirTTYDataRoot, in bundle: Bundle = .main) {
+        guard let dir = containerDirectory(dataRoot: dataRoot, in: bundle, allowLocalFallback: true) else { return }
         try? FileManager.default.removeItem(at: dir.appendingPathComponent(catalogFileName))
         try? FileManager.default.removeItem(at: dir.appendingPathComponent(WidgetSnapshotContract.directoryName))
         #if canImport(WidgetKit)

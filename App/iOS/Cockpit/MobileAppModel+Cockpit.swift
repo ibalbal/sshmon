@@ -10,10 +10,10 @@ public extension MobileAppModel {
     func bindCockpitCallbacks() {
         if let bundle = authStore.authBundle {
             let scope = MobileSnippetSyncService.accountKey(for: bundle)
-            MobileSnippetSyncService.shared.activateAccount(scope)
+            snippetSync.activateAccount(scope)
             ecosystemStore.activateAccountScope(scope)
         } else {
-            MobileSnippetSyncService.shared.clearForLogout()
+            snippetSync.clearForLogout()
             ecosystemStore.clearForLogout()
         }
         pushCoordinator.onCockpitRouteReceived = { [weak self] route in
@@ -34,7 +34,7 @@ public extension MobileAppModel {
     var currentActorDeviceID: String {
         let selfNode = authStore.daemonStatus.selfNodeId.trimmingCharacters(in: .whitespacesAndNewlines)
         if !selfNode.isEmpty { return selfNode }
-        if let identity = try? DeviceNodeIdentityLoader.loadRegisteredIdentity(),
+        if let identity = try? DeviceNodeIdentityLoader.loadRegisteredIdentity(from: dataRoot.mobileMeshDirectory),
            !identity.nodeID.isEmpty {
             return identity.nodeID
         }
@@ -82,7 +82,7 @@ public extension MobileAppModel {
         ecosystemStore.clearForLogout()
         if let bundle = authStore.authBundle {
             let scope = MobileSnippetSyncService.accountKey(for: bundle)
-            MobileSnippetSyncService.shared.activateAccount(scope)
+            snippetSync.activateAccount(scope)
             ecosystemStore.activateAccountScope(scope)
         }
         await refreshCockpitInbox()
@@ -102,7 +102,7 @@ public extension MobileAppModel {
         }
         await MobileLifecycleCoordinator.shared.endAndClearLiveActivitiesForLogout()
         await terminalStore.revokeAllSessionsForLogout(deleteCheckpoints: true)
-        MobileSnippetSyncService.shared.clearForLogout()
+        snippetSync.clearForLogout()
         cockpitStore.clearForLogout()
         orchestrationStore.clearForLogout()
         ecosystemStore.clearForLogout()
@@ -130,7 +130,8 @@ public extension MobileAppModel {
             reason: reason,
             authBundle: authStore.authBundle,
             deviceNodeID: currentActorDeviceID,
-            apiClient: apiClient
+            apiClient: apiClient,
+            stateDirectory: dataRoot.mobileMeshDirectory
         )
     }
 

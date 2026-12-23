@@ -114,7 +114,11 @@ public final class MobileEcosystemStore {
     @ObservationIgnored var activeAccountScope: String = ""
     @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
 
-    public init() {}
+    let defaults: AirTTYPreferences
+
+    public init(defaults: AirTTYPreferences) {
+        self.defaults = defaults
+    }
 
     public var selectedTeam: TeamSummary? {
         guard let id = selectedTeamID else { return teams.first }
@@ -130,7 +134,7 @@ public final class MobileEcosystemStore {
             preferredRelayRegionCode = nil
             return
         }
-        let saved = UserDefaults.standard.string(forKey: Self.relayPrefKeyPrefix + scopeKey)
+        let saved = defaults.string(forKey: Self.relayPrefKeyPrefix + scopeKey)
         preferredRelayRegionCode = saved.flatMap { Self.isValidRegionCode($0) ? $0 : nil }
     }
 

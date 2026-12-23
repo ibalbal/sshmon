@@ -34,7 +34,6 @@ extension MacP205CDFix1RegressionTests {
         await tab.core?.saveCheckpoint()
         let ptyID = try XCTUnwrap(handle.ptySessionID)
         await writer.model.shutdown()
-        writer.defaults.removePersistentDomain(forName: writer.suiteName)
 
         // Phase 2: Start brand-new AppModel in LOGGED-OUT state (daemon hasn't finished auth yet).
         let readerService = FakeConnectionService(defaultRoute: testRoute)
@@ -142,7 +141,6 @@ extension MacP205CDFix1RegressionTests {
         let ptyIDs = try [h1, h2, h3, h4].map { try XCTUnwrap($0.ptySessionID) }
         let accountID = try XCTUnwrap(writer.model.trustedIdentityProvider.activeAccountID)
         await writer.model.shutdown()
-        writer.defaults.removePersistentDomain(forName: writer.suiteName)
 
         // Verify persisted manifest contains all 3 windows with distinct kinds, selections, and frames.
         let savedManifest = try XCTUnwrap(MacWorkspaceLayoutStore(directory: stateDir).load(forAccountID: accountID))
@@ -226,7 +224,6 @@ extension MacP205CDFix1RegressionTests {
         let primaryPTYID = try XCTUnwrap(primaryHandle.ptySessionID)
         let companionPTYID = try XCTUnwrap(companionHandle.ptySessionID)
         await writer.model.shutdown()
-        writer.defaults.removePersistentDomain(forName: writer.suiteName)
 
         // Cold restore via verified-account activation: companion MUST go through crossServerSessionFactory
         // with `explicitID`, obtaining peerServer's hostNodeID and restoring its checkpoint screen.

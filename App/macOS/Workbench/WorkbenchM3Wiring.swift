@@ -9,24 +9,17 @@ import SSHMonShared
 private let workbenchWiringLogger = Logger(subsystem: "com.airtty.sshmon", category: "WorkbenchWiring")
 
 /// Lazily opens `WorkspaceStore` (SQLite schema v2 `diff_comments`) on first diff comment
-/// operation. Only explicit demo mode uses volatile persistence; failed opens can be retried.
+/// operation. Failed opens propagate and can be retried.
 actor LazyWorkspaceDiffCommentPersistence: DiffCommentPersisting {
     private let databaseURL: URL?
-    private let isDemo: Bool
-    private let fallback = InMemoryDiffCommentPersistence()
     private var resolved: (any DiffCommentPersisting)?
 
-    init(databaseURL: URL?, isDemo: Bool = false) {
-        self.isDemo = isDemo
+    init(databaseURL: URL?) {
         self.databaseURL = databaseURL
     }
 
     private func backend() async throws -> any DiffCommentPersisting {
         if let resolved { return resolved }
-        if isDemo {
-            resolved = fallback
-            return fallback
-        }
         guard let databaseURL else { throw CocoaError(.fileNoSuchFile) }
         let store = try await WorkspaceStore.open(url: databaseURL)
         let adapter = WorkspaceStoreDiffCommentPersistence(store: store)
@@ -57,9 +50,9 @@ actor LazyWorkspaceDiffCommentPersistence: DiffCommentPersisting {
 
 extension AppModel {
     /// Default SQLite location for `WorkspaceStore` (`diff_comments` + `trusted_configs`).
-    var defaultWorkspaceDatabaseURL: URL? {
+    var workspaceDatabaseURL: URL? {
         guard !isDemo else { return nil }
-        return AirTTYDataPaths.current().file("workspace.sqlite")
+        return dataRoot.persistenceDirectory?.appendingPathComponent("workspace.sqlite")
     }
 
     private var workbenchDiffReviewStore: DiffReviewStore {
@@ -72,10 +65,13 @@ extension AppModel {
         } else {
             loader = DiffReviewLoaders.localGit(runner: SourceControlRunnerFactory.makeGitRunner())
         }
-        let store = DiffReviewStore(
-            diffLoader: loader,
-            persistence: LazyWorkspaceDiffCommentPersistence(databaseURL: defaultWorkspaceDatabaseURL, isDemo: isDemo)
-        )
+        let persistence: any DiffCommentPersisting
+        if let workspaceDatabaseURL {
+            persistence = LazyWorkspaceDiffCommentPersistence(databaseURL: workspaceDatabaseURL)
+        } else {
+            persistence = InMemoryDiffCommentPersistence()
+        }
+        let store = DiffReviewStore(diffLoader: loader, persistence: persistence)
         workbenchApp.diffReviewStore = store
         return store
     }
@@ -129,7 +125,7 @@ extension AppModel {
         let wb = workbenchApp
         if let existing = wb.worktreeStore { return existing }
         let store = WorktreeWorkbenchStore()
-        let dbURL = defaultWorkspaceDatabaseURL
+        let dbURL = workspaceDatabaseURL
         store.onTrustConfig = { draft in
             guard let dbURL else { return }
             let repoKey = draft.repoPath

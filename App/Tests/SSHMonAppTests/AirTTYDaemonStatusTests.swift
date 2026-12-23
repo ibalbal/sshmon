@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import os
 import SSHMonTestSupport
@@ -31,10 +32,8 @@ extension MacDaemonLifecycleTests {
             }
             return snapshot
         }
-        let suiteName = "com.airtty.tests.daemon-status-coalescing.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, ipcClient: ipc, defaults: defaults)
+        let defaults = AirTTYPreferences()
+        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, dataRoot: AirTTYDataRoot.process.paths, ipcClient: ipc, defaults: defaults)
         addTeardownBlock { @MainActor in await controller.shutdown() }
 
         let link = AirTTYDaemonLink.up(epoch: "coalescing")
@@ -98,10 +97,8 @@ extension MacDaemonLifecycleTests {
                 throw MeshIPCError.timedOut
             }
         }
-        let suiteName = "com.airtty.tests.daemon-status-probe.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, ipcClient: ipc, defaults: defaults)
+        let defaults = AirTTYPreferences()
+        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, dataRoot: AirTTYDataRoot.process.paths, ipcClient: ipc, defaults: defaults)
         addTeardownBlock { @MainActor in await controller.shutdown() }
 
         let link = AirTTYDaemonLink.up(epoch: "independent-probe")
@@ -148,8 +145,10 @@ extension MacAppStoreSandboxComplianceTests {
             return try runtime.meshCall(request)
         }
         let controller = MeshDaemonController(
-            isDemo: false, autoLaunchDaemon: false, customStateDirectory: Self.inProcessStateDirectory,
-            inProcessClient: observed
+            isDemo: false, autoLaunchDaemon: false, dataRoot: AirTTYDataRoot.process.paths,
+            customStateDirectory: Self.inProcessStateDirectory,
+            inProcessClient: observed,
+            defaults: .init()
         )
         addTeardownBlock { @MainActor in await controller.shutdown() }
         try await verifyAirTTYDaemonStatusRefresh(
@@ -170,13 +169,12 @@ final class AirTTYDaemonStatusTests: XCTestCase {
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         addTeardownBlock { try FileManager.default.removeItem(at: scratch) }
 
-        let suiteName = "com.airtty.tests.daemon-status.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        addTeardownBlock { @MainActor in defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
         let socketPath = scratch.appendingPathComponent("netd.sock").path
         let stateDirectory = scratch.appendingPathComponent("state", isDirectory: true)
         let starter = MeshDaemonController(
-            isDemo: false, customSocketPath: socketPath, customStateDirectory: stateDirectory,
+            isDemo: false, dataRoot: AirTTYDataRoot.process.paths,
+            customSocketPath: socketPath, customStateDirectory: stateDirectory,
             defaults: defaults, netdURLProvider: { netd }
         )
         addTeardownBlock { @MainActor in await starter.shutdown(stopBackgroundDaemon: true) }
@@ -189,7 +187,8 @@ final class AirTTYDaemonStatusTests: XCTestCase {
             try await live.status(timeout: 3)
         }
         let controller = MeshDaemonController(
-            isDemo: false, autoLaunchDaemon: false, customSocketPath: socketPath,
+            isDemo: false, autoLaunchDaemon: false, dataRoot: AirTTYDataRoot.process.paths,
+            customSocketPath: socketPath,
             customStateDirectory: stateDirectory, ipcClient: observed, defaults: defaults
         )
         addTeardownBlock { @MainActor in await controller.shutdown() }

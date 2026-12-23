@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import XCTest
 import SSHMonTestSupport
@@ -85,12 +86,10 @@ final class P209RetireTests: XCTestCase, @unchecked Sendable {
     }
 
     func testRestartSkipsPreviouslyReservedSequences() throws {
-        let suite = "P209RetireTests.\(UUID())"
-        let storage = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { storage.removePersistentDomain(forName: suite) }
+        let storage = AirTTYPreferences()
         let process = AirTTYPublicationSequence(defaults: storage)
         let last = (0...4096).map { _ in process.next() }.last!
-        let restarted = AirTTYPublicationSequence(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        let restarted = AirTTYPublicationSequence(defaults: storage)
         XCTAssertGreaterThan(restarted.next(), last)
     }
 

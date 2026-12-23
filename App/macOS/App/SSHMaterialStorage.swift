@@ -1,17 +1,77 @@
+import SSHMonShared
 import Foundation
+import os
 import SSHMonCore
 import SSHMonSSHMac
 
-/// The same credential stores serve key generation, file import and manual edits.
-/// Background operations retain a separate Keychain client with interaction disabled.
+/// Process composition is the only path to a persistent Mac credential client.
+/// Models without an application host share nothing with the process stores.
+@MainActor
+struct MacAppStorage {
+    let root: AirTTYDataRoot
+    let materials: SSHMaterialStorage
+    let appearance: AppAppearanceStore
+
+    private init(root: AirTTYDataRoot, materials: SSHMaterialStorage, appearance: AppAppearanceStore) {
+        self.root = root
+        self.materials = materials
+        self.appearance = appearance
+    }
+
+    static func process() -> Self {
+        let root = AirTTYDataRoot.process
+        let materials = SSHMaterialStorage(
+            interactive: CredentialsStore(service: root.macCredentialService),
+            silent: CredentialsStore(service: root.macCredentialService, allowInteraction: false)
+        )
+        return Self(root: root, materials: materials, appearance: .shared)
+    }
+
+    static func memory() -> Self { memory(defaults: AirTTYPreferences()) }
+
+    static func memory(defaults: AirTTYPreferences) -> Self {
+        let store = MemoryCredentials()
+        return memory(defaults: defaults, materials: .init(interactive: store, silent: store))
+    }
+
+    static func memory(defaults: AirTTYPreferences, materials: SSHMaterialStorage) -> Self {
+        Self(root: .memory(defaults: defaults), materials: materials, appearance: AppAppearanceStore(defaults: defaults))
+    }
+}
+
+private final class MemoryCredentials: CredentialsStoring, CredentialsPublicKeyMetadataProviding {
+    private struct Entry: Sendable {
+        let secret: String
+        let metadata: String?
+    }
+    private let entries = OSAllocatedUnfairLock(initialState: [String: Entry]())
+
+    func read(reference: String) -> String? { entries.withLock { $0[reference]?.secret } }
+    func readPublicKeyMetadata(reference: String) -> String? { entries.withLock { $0[reference]?.metadata } }
+    func save(_ secret: String, reference: String) {
+        save(secret, reference: reference, publicKeyMetadata: nil)
+    }
+    func save(_ secret: String, reference: String, publicKeyMetadata: String?) {
+        let entry = Entry(secret: secret, metadata: publicKeyMetadata)
+        entries.withLock { $0[reference] = entry }
+    }
+    func delete(reference: String) { entries.withLock { $0[reference] = nil } }
+    func delete(prefix: String) {
+        entries.withLock { records in
+            for key in records.keys where key.hasPrefix(prefix) { records[key] = nil }
+        }
+    }
+}
+
+/// Interactive and background clients address the same material namespace.
 struct SSHMaterialStorage {
     let interactive: any CredentialsStoring
     let silent: any CredentialsStoring
     let enclave: SecureEnclaveKeyManager
 
     init(
-        interactive: any CredentialsStoring = CredentialsStore(allowInteraction: true),
-        silent: any CredentialsStoring = CredentialsStore(allowInteraction: false),
+        interactive: any CredentialsStoring,
+        silent: any CredentialsStoring,
         enclave: SecureEnclaveKeyManager = .shared
     ) {
         self.interactive = interactive

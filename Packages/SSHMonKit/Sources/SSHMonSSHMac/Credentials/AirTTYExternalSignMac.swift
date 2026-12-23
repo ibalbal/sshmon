@@ -10,6 +10,7 @@ extension AirTTYMacCredentials {
         _ signRequest: AirTTYExternalSignRequest,
         target: AirTTYConnectionTarget?,
         jumpHop: Int?,
+        servers: [ServerDefinition],
         allowUserInteraction: Bool = true,
         credentialStore: (any CredentialsStoring)? = nil,
         localCertificateProvider: ((AirTTYExternalSignRequest, AirTTYConnectionTarget?, Int?) -> String?)? = nil
@@ -57,6 +58,7 @@ extension AirTTYMacCredentials {
             localCandidates.append(injectedCert)
         }
         localCandidates.append(contentsOf: resolveLocalCertificates(
+            servers: servers,
             keyRef: normalizedKeyRef,
             endpointCertPath: endpointCertPath,
             endpointCredentialRef: endpointCredentialRef
@@ -92,6 +94,7 @@ extension AirTTYMacCredentials {
     }
 
     private static func resolveLocalCertificates(
+        servers: [ServerDefinition],
         keyRef: String,
         endpointCertPath: String?,
         endpointCredentialRef: AirTTYCredentialRef?
@@ -132,9 +135,7 @@ extension AirTTYMacCredentials {
         }
 
         if case .server(let serverID) = endpointCredentialRef,
-           let data = UserDefaults.standard.data(forKey: "servers.v1"),
-           let savedServers = try? JSONDecoder().decode([ServerDefinition].self, from: data),
-           let server = savedServers.first(where: { $0.id == serverID }) {
+           let server = servers.first(where: { $0.id == serverID }) {
             appendCert(path: server.certificatePath, bookmark: server.certificateBookmarkBase64)
             if let serverIdentityID = server.identityID,
                let profile = SSHIdentityRegistry.shared.profile(for: serverIdentityID) {

@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import XCTest
@@ -31,9 +32,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
 
     @MainActor
     func testMeshDaemonControllerApproveDeleteAndSelfNodeProtection() async throws {
-        let suiteName = "com.sshmon.tests.nodemgmt.ctrl.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-nodemgmt-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -78,6 +77,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
         let controller = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: stub,
@@ -125,9 +125,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
     @MainActor
     func testAppModelCleansStaleAutoSyncedPeerServersOnDeleteAndDisappearanceWhileSignalConnected() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.sshmon.tests.nodemgmt.sync.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-nodemgmt-sync-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -181,6 +179,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
         let mesh = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: stub,
@@ -188,9 +187,8 @@ final class MeshNodeManagementAppTests: XCTestCase {
         )
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: tempDir.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
+            storage: .memory(defaults: defaults),
             customMeshController: mesh,
             initialServers: [manualSubnetServer]
         )

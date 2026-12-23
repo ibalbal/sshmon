@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import XCTest
 @testable import SSHMonApp
@@ -58,13 +59,8 @@ final class HybridSSHEngineAndOperationsTests: XCTestCase {
         XCTAssertNotNil(badBindHost.validationMessage)
 
         // Round-trip persistence inside `ServerDefinition` and `AppModel` (`servers.v1`).
-        let suiteName = "com.sshmon.tests.hybrid.appmodel.\(UUID().uuidString)"
-        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+        let suiteDefaults = AirTTYPreferences()
 
-        let sharedDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sshmon-hybrid-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: sharedDir) }
 
         let nativeServer = ServerDefinition(
             name: "native-db", host: "10.0.0.21", port: 2222, username: "deploy",
@@ -77,8 +73,8 @@ final class HybridSSHEngineAndOperationsTests: XCTestCase {
         )
 
         let writer = AppModel(
-            isDemo: false, sharedDirectory: sharedDir, autoLaunchMeshDaemon: false,
-            customDefaults: suiteDefaults, initialServers: []
+            isDemo: false, autoLaunchMeshDaemon: false,
+            storage: .memory(defaults: suiteDefaults), initialServers: []
         )
         for srv in [nativeServer, openSSHServer] {
             writer.save(server: srv, connect: false, reveal: false)
@@ -89,8 +85,8 @@ final class HybridSSHEngineAndOperationsTests: XCTestCase {
         await writer.shutdown()
 
         let reader = AppModel(
-            isDemo: false, sharedDirectory: sharedDir, autoLaunchMeshDaemon: false,
-            customDefaults: suiteDefaults
+            isDemo: false, autoLaunchMeshDaemon: false,
+            storage: .memory(defaults: suiteDefaults)
         )
         let reloadedNative = try XCTUnwrap(reader.servers.first { $0.id == nativeServer.id })
         let reloadedOpenSSH = try XCTUnwrap(reader.servers.first { $0.id == openSSHServer.id })

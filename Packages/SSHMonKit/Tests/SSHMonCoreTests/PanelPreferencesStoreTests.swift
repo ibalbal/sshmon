@@ -1,3 +1,4 @@
+import SSHMonShared
 import XCTest
 @testable import SSHMonCore
 
@@ -38,9 +39,7 @@ final class PanelPreferencesStoreTests: XCTestCase {
 
     @MainActor
     func testLegacyOnlyMigratesExistingHostsAndDoesNotReturnAfterReset() throws {
-        let name = "PanelPreferencesStoreTests.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = AirTTYPreferences()
         var legacy = PanelPreferences(); legacy.width = 390; legacy.appearance = .light
         defaults.set(try JSONEncoder().encode(legacy), forKey: "panel.v1")
         let existing = UUID(), new = UUID()
@@ -61,9 +60,7 @@ final class PanelPreferencesStoreTests: XCTestCase {
 
     @MainActor
     func testHostConfigurationTakesPrecedenceAndPersistsAcrossLaunch() throws {
-        let name = "PanelPreferencesStoreTests.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
+        let defaults = AirTTYPreferences()
         let host = UUID()
         var legacy = PanelPreferences(); legacy.width = 400
         var custom = PanelPreferences(); custom.width = 290; custom.hiddenModules = [.network]

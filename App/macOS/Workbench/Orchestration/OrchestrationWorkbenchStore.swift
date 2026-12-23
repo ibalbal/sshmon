@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import Observation
 import SSHMonCore
@@ -7,7 +8,7 @@ import SSHMonSSHMac
 @MainActor
 @Observable
 final class OrchestrationWorkbenchStore {
-    let defaults: UserDefaults?
+    let defaults: AirTTYPreferences?
     let nowMs: () -> Int64
     let backend: OrchestrationBackend
     var resolvingGateIDs: Set<String> = []
@@ -16,7 +17,7 @@ final class OrchestrationWorkbenchStore {
 
     init(
         backend: OrchestrationBackend,
-        defaults: UserDefaults? = .standard,
+        defaults: AirTTYPreferences?,
         nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     ) {
         self.backend = backend

@@ -64,7 +64,7 @@ extension MobileIOSFeatureVerificationSuite {
     }
 
     static func runRework1Checks(
-        sharedKeychainBeforeCoreIntegration: Data?,
+        backend: IsolatedMemoryKeychainBackend, sharedKeychainBeforeCoreIntegration: Data,
         check: (String, () throws -> Void) -> Void,
         checkAsync: (String, @MainActor () async throws -> Void) async -> Void
     ) async {
@@ -73,7 +73,7 @@ extension MobileIOSFeatureVerificationSuite {
                 .appendingPathComponent("airtty-rework1-aiops-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(baseDir) }
             let cpStore = TerminalCheckpointStore(directory: baseDir.appendingPathComponent("cp", isDirectory: true))
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.rw1.aiops.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
 
             let decoyTarget = AirTTYConnectionTarget(serverID: "node-decoy", peerNodeID: "node-decoy", peerService: .peer)
@@ -172,7 +172,7 @@ extension MobileIOSFeatureVerificationSuite {
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(baseDir) }
             let cpStore = TerminalCheckpointStore(directory: baseDir.appendingPathComponent("cp", isDirectory: true))
             let layoutStore = TerminalWorkspaceLayoutStore(directoryURL: baseDir.appendingPathComponent("layout", isDirectory: true))
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.rw1.confirm.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let authBackend = IsolatedMemoryKeychainBackend()
             let model = MobileAppModel(
                 autoBootstrap: false,
@@ -318,7 +318,7 @@ extension MobileIOSFeatureVerificationSuite {
             let layoutDir = baseDir.appendingPathComponent("layout", isDirectory: true)
             let cpStore = TerminalCheckpointStore(directory: cpDir)
             let layoutStore = TerminalWorkspaceLayoutStore(directoryURL: layoutDir)
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.rw1.cp.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
 
             let user = MeshUserInfo(id: "u-cpread", username: "cpread", role: "admin", maxNodes: 10, relayKbpsCap: 4096)
@@ -392,15 +392,14 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         check("06C-D Rework 1 #4 (P1): AuthStore injectable Keychain namespace isolates writes, cleans up, and leaves shared Keychain untouched") {
-            let sharedAfter = MobileKeychainStore.shared.readData(
+            let sharedAfter = backend.snapshot(service: MobileKeychainStore.shared.service,
                 account: MobileKeychainStore.defaultAuthSessionAccount
             )
             guard sharedAfter == sharedKeychainBeforeCoreIntegration else {
                 throw TestFailure("Core integration tests mutated MobileKeychainStore.shared auth bundle entry")
             }
 
-            let backend = IsolatedMemoryKeychainBackend()
-            let prodKeychain = MobileKeychainStore(service: BrandConstants.iosSecretsKeychainService, backend: backend)
+            let prodKeychain = MobileKeychainStore(service: MobileKeychainStore.shared.service, backend: backend)
             let prodSentinel = Data("{\"sentinel\":\"production-login\"}".utf8)
             try prodKeychain.saveData(prodSentinel, account: MobileKeychainStore.defaultAuthSessionAccount)
             let cpDir = FileManager.default.temporaryDirectory
@@ -425,7 +424,7 @@ extension MobileIOSFeatureVerificationSuite {
             )
             isolated.store.updateBundle(testBundle)
             guard backend.snapshot(service: service, account: account) != nil,
-                  backend.snapshot(service: BrandConstants.iosSecretsKeychainService, account: MobileKeychainStore.defaultAuthSessionAccount) == prodSentinel else {
+                  backend.snapshot(service: prodKeychain.service, account: MobileKeychainStore.defaultAuthSessionAccount) == prodSentinel else {
                 throw TestFailure("Isolated AuthStore write must target only its injected namespace and leave production entry untouched")
             }
             let reloaded = AuthStore(keychainStore: MobileKeychainStore(service: service, backend: backend), authBundleAccount: account)
@@ -437,7 +436,7 @@ extension MobileIOSFeatureVerificationSuite {
             }
             isolated.cleanup()
             guard backend.snapshot(service: service, account: account) == nil,
-                  backend.snapshot(service: BrandConstants.iosSecretsKeychainService, account: MobileKeychainStore.defaultAuthSessionAccount) == prodSentinel else {
+                  backend.snapshot(service: prodKeychain.service, account: MobileKeychainStore.defaultAuthSessionAccount) == prodSentinel else {
                 throw TestFailure("Isolated AuthStore cleanup did not delete test entry or disturbed production entry")
             }
         }

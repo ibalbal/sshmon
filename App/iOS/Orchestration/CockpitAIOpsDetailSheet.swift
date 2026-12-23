@@ -100,7 +100,8 @@ struct CockpitAIOpsDetailSheet: View {
                                 to: session,
                                 writeTarget: capturedTarget,
                                 authBundle: authStore.authBundle,
-                                deviceNodeID: model.currentActorDeviceID
+                                deviceNodeID: model.currentActorDeviceID,
+                                stateDirectory: model.dataRoot.mobileMeshDirectory
                             )
                             if ok {
                                 pasteSuccessHaptic += 1

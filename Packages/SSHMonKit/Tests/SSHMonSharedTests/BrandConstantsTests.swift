@@ -18,8 +18,6 @@ final class BrandConstantsTests: XCTestCase {
         XCTAssertEqual(BrandConstants.macDemoBundleID, "com.airtty.mac.demo")
         XCTAssertEqual(BrandConstants.iosBundleID, "com.airtty.ios")
         XCTAssertEqual(BrandConstants.iosAppGroup, "group.com.airtty.ios")
-        XCTAssertEqual(BrandConstants.macCredentialsKeychainService, "com.airtty.mac.credentials")
-        XCTAssertEqual(BrandConstants.iosSecretsKeychainService, "com.airtty.ios.secrets")
         XCTAssertEqual(BrandConstants.iosKeychainAccessGroupSuffix, "com.airtty.ios.shared")
         XCTAssertEqual(
             BrandConstants.shareURLString(code: "AT-8K2P-9X4A"),

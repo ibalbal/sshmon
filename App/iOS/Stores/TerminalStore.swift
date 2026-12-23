@@ -42,6 +42,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
         UIDevice.current.userInterfaceIdiom == .pad ? TerminalSplitTree.maxLeaves : 2
     }
 
+    public let snippets: TerminalSnippetStore
     public let appearanceStore: TerminalAppearanceStore
     public let windowRenderProvider: any MobileWindowRenderThreadProviding
     public let checkpoints: TerminalCheckpointStore
@@ -76,10 +77,8 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
     public init(
         appearanceStore: TerminalAppearanceStore,
         windowRenderProvider: any MobileWindowRenderThreadProviding,
-        checkpoints: TerminalCheckpointStore = TerminalCheckpointStore(
-            directory: MobileTerminalTrustContext.defaultCheckpointDirectoryURL()
-        ),
-        layoutStore: TerminalWorkspaceLayoutStore = TerminalWorkspaceLayoutStore(),
+        checkpoints: TerminalCheckpointStore,
+        layoutStore: TerminalWorkspaceLayoutStore,
         maxTerminalLeaves: Int = TerminalStore.defaultMaxTerminalLeaves,
         connectionServiceProvider: (@MainActor () throws -> any ConnectionService)? = nil,
         hostViewFactory: @escaping @MainActor (any MobileWindowRenderThreadProviding) -> any MobileTerminalHostView = {
@@ -91,6 +90,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
         deliverBroadcastInput: @escaping @MainActor (MobileTerminalSessionController, TerminalInput) -> Void = { $0.send($1) }
     ) {
         self.appearanceStore = appearanceStore
+        self.snippets = TerminalSnippetStore(defaults: appearanceStore.defaults)
         self.windowRenderProvider = windowRenderProvider
         self.checkpoints = checkpoints
         self.layoutStore = layoutStore
@@ -101,7 +101,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
         self.targetResolver = targetResolver
         self.peerListProvider = peerListProvider
         self.deliverBroadcastInput = deliverBroadcastInput
-        if let raw = UserDefaults.standard.array(forKey: "ios.terminal.recentHosts.v1") as? [String] {
+        if let raw = appearanceStore.defaults.array(forKey: "ios.terminal.recentHosts.v1") as? [String] {
             recentHostIDs = raw.compactMap(UUID.init(uuidString:))
         }
     }
@@ -120,7 +120,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
         recentHostIDs.removeAll { $0 == hostID }
         recentHostIDs.insert(hostID, at: 0)
         if recentHostIDs.count > 5 { recentHostIDs = Array(recentHostIDs.prefix(5)) }
-        UserDefaults.standard.set(recentHostIDs.map(\.uuidString), forKey: "ios.terminal.recentHosts.v1")
+        appearanceStore.defaults.set(recentHostIDs.map(\.uuidString), forKey: "ios.terminal.recentHosts.v1")
     }
 
     // MARK: - Unified Session Registration

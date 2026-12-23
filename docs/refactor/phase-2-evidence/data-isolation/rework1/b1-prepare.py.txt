@@ -1,0 +1,11 @@
+from pathlib import Path
+import re
+d=Path('.build/verification')
+p=d/'App/iOS/SSHMonIOSApp.swift'
+p.write_text(p.read_text().replace('@main\n','')+'\n'+Path('docs/refactor/phase-2-evidence/data-isolation/rework1/B1Runner.swift.txt').read_text())
+p=next(d.glob('App/iOS/**/MobileKeychainStore.swift'))
+s=p.read_text().replace('backend ?? SystemMobileKeychainBackend()', 'backend ?? MobileIOSFeatureVerificationSuite.IsolatedMemoryKeychainBackend()')
+assert 'SystemMobileKeychainBackend()' not in s
+p.write_text(s)
+p=d/'Packages/SSHMonKit/Sources/SSHMonShared/AirTTYDataRoot.swift'
+p.write_text(p.read_text().replace('public func set(_ value: Any?, forKey key: String) {','public func set(_ value: Any?, forKey key: String) {\n        print("B1 preference write: " + key)'))

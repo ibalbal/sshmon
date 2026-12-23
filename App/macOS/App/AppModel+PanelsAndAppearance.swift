@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import CoreGraphics
 import Foundation
@@ -278,11 +279,7 @@ extension AppModel {
     }
 
     func updateAppAppearance(_ value: PanelAppearance) {
-        appAppearance = value
-        stripAppearance = value
-        if defaults === UserDefaults.standard {
-            AppAppearanceStore.shared.set(value)
-        }
+        appearanceStore.set(value)
         var didMutatePreferences = false
         if defaultPanelPreferences.appearance != value {
             panelPreferences.updateDefaults { $0.appearance = value }
@@ -301,6 +298,7 @@ extension AppModel {
         if didMutatePreferences {
             panelPreferencesRevision &+= 1
         }
+        appearanceDidChange?(value)
         strip?.setAppearance(value)
         for wb in workbenchWindows { wb.applyAppearance(value) }
         for workspace in workspaceWindows { workspace.applyAppearance(value) }
@@ -308,15 +306,10 @@ extension AppModel {
         switch value {
         case .dark: isDark = true
         case .light: isDark = false
-        case .system: isDark = AppAppearanceStore.shared.resolvedIsDark()
+        case .system: isDark = appearanceStore.resolvedIsDark()
         }
         for session in terminalSessions { session.refreshAppearance(isDark: isDark) }
         for localSession in workbenchApp.localPTYSessions.values { localSession.refreshAppearance(isDark: isDark) }
-        appearanceDidChange?(value)
-        if !isDemo {
-            defaults.set(value.rawValue, forKey: "app.appearance.v1")
-            defaults.set(value.rawValue, forKey: "strip.appearance.v1")
-        }
     }
 
     /// Shuts down UI clients and local streams. By default (`stopBackgroundDaemon == false`,
@@ -358,7 +351,6 @@ extension AppModel {
         for connection in connections.values { await connection.shutdown(evict: shouldStopDaemon) }
         await meshController.shutdown(stopBackgroundDaemon: shouldStopDaemon)
         await services.shutdown()
-        SSHTerminalAppearance.discardEphemeralDemoStore(suiteName: ephemeralAppearanceSuiteName)
     }
 
     func writeSelectedSnapshotAsync(to url: URL) async throws {

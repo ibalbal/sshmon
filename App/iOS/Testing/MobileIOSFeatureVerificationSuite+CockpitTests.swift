@@ -1,3 +1,4 @@
+import SSHMonShared
 #if DEBUG
 import CryptoKit
 import Foundation
@@ -76,7 +77,8 @@ extension MobileIOSFeatureVerificationSuite {
                 actorDeviceID: "dev-iphone-01",
                 reason: "reviewed",
                 timestampMs: tsMs,
-                privateKey: key
+                privateKey: key,
+                stateDirectory: AirTTYDataRoot.memory().mobileMeshDirectory
             )
             guard signedTierC.scope == CanonicalApprovalScope.once.rawValue,
                   ApprovalDecisionSigner.verifyDecision(signedTierC, publicKey: key.publicKey) else {
@@ -106,7 +108,8 @@ extension MobileIOSFeatureVerificationSuite {
                 nonce: "nonce-abc",
                 actorDeviceID: "dev-iphone-01",
                 timestampMs: tsMs,
-                privateKey: key
+                privateKey: key,
+                stateDirectory: AirTTYDataRoot.memory().mobileMeshDirectory
             )
             guard signedTierB.scope == CanonicalApprovalScope.workspace.rawValue,
                   ApprovalDecisionSigner.verifyDecision(signedTierB, publicKey: key.publicKey) else {
@@ -175,7 +178,7 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         check("14. CockpitInboxStore Clears Stale 409 Conflict & 410 Gone Approvals Cleanly") {
-            let store = CockpitInboxStore()
+            let store = CockpitInboxStore(dataRoot: .memory())
             let a1 = CockpitApprovalItem(id: "apr-409", sessionID: "s1", nodeID: "n1", commandPreviewRedacted: "pnpm add x")
             let a2 = CockpitApprovalItem(id: "apr-410", sessionID: "s2", nodeID: "n1", commandPreviewRedacted: "git push")
             store.configureForTesting(approvals: [a1, a2])

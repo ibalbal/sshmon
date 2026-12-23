@@ -93,6 +93,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     func applicationDidFinishLaunching(_ notification: Notification) {
         // D4 Clean Reboot: always launch as a standard `.regular` macOS application (Dock + Cmd-Tab).
         NSApp.setActivationPolicy(.regular)
+        _ = AirTTYDataRoot.process
         if AirTTYProcessKind.isXCTestHost {
             return
         }
@@ -106,13 +107,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 self.installMainMenu()
             }
         }
-        var sharedDirectory: URL?
-        if let index = CommandLine.arguments.firstIndex(of: "--shared-snapshot-directory"), index + 1 < CommandLine.arguments.count {
-            sharedDirectory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
-        }
         let appModel: AppModel
         do {
-            appModel = try makeAppModel(isDemo: SSHMonMacApp.demoMode, sharedDirectory: sharedDirectory)
+            appModel = try makeAppModel(isDemo: SSHMonMacApp.demoMode)
         } catch {
             NSAlert(error: error).runModal()
             NSApp.terminate(nil)
@@ -127,6 +124,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
         AppAppearanceStore.shared.apply()
         appModel.appearanceDidChange = { [weak self] appearance in
+            AppAppearanceStore.shared.apply()
             self?.settingsWindow?.appearance = appearance.nativeAppearance
         }
         if !appModel.isDemo {
@@ -183,19 +181,23 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
     }
 
-    private func makeAppModel(isDemo: Bool, sharedDirectory: URL?) throws -> AppModel {
-        guard !isDemo else { return AppModel(isDemo: true, sharedDirectory: sharedDirectory) }
+    private func makeAppModel(isDemo: Bool) throws -> AppModel {
+        guard !isDemo else { return AppModel(isDemo: true) }
+        let storage = MacAppStorage.process()
+        let root = storage.root
         #if SSHMON_MAS
         let stateDirectory = Self.inProcessStateDirectory()
         let runtime = try AirTTYInProcessRuntime.start(stateDirectory: stateDirectory)
         let daemon = MeshDaemonController(
             isDemo: false,
+            dataRoot: root.paths,
             customStateDirectory: stateDirectory,
-            inProcessClient: InProcessMeshIPCClient(meshCall: runtime.meshCall)
+            inProcessClient: InProcessMeshIPCClient(meshCall: runtime.meshCall),
+            defaults: root.defaults
         )
         let connectionService = runtime.connectionClient
         #else
-        let daemon = MeshDaemonController(isDemo: false)
+        let daemon = MeshDaemonController(isDemo: false, dataRoot: root.paths, defaults: root.defaults)
         let transport = UnixSocketTransport(
             socketPath: daemon.controlSocketPath,
             stateDirectory: daemon.stateDirectory.path
@@ -204,7 +206,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         #endif
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: sharedDirectory,
+            storage: storage,
             customMeshController: daemon,
             connectionService: connectionService
         )
@@ -219,7 +221,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     #if SSHMON_MAS
     static func inProcessStateDirectory() -> URL {
-        AirTTYDataPaths.current().inProcessStateDirectory
+        AirTTYDataRoot.process.paths.inProcessStateDirectory
     }
     #endif
 

@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Darwin
 import Foundation
@@ -71,20 +72,15 @@ private actor MockAutonomyIPCClient: AutonomyIPCClientProtocol {
 
 @MainActor
 final class AutonomySettingsTests: XCTestCase {
-    private var suiteName: String!
-    private var defaults: UserDefaults!
+    private var defaults: AirTTYPreferences!
 
     override func setUp() async throws {
         try await super.setUp()
-        suiteName = "airtty.autonomy.tests.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)!
-        defaults.removePersistentDomain(forName: suiteName)
+        defaults = AirTTYPreferences()
     }
 
     override func tearDown() async throws {
-        if let suiteName { defaults?.removePersistentDomain(forName: suiteName) }
         defaults = nil
-        suiteName = nil
         try await super.tearDown()
     }
 

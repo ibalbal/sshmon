@@ -1,0 +1,15 @@
+from pathlib import Path
+from subprocess import run
+from tempfile import TemporaryDirectory
+import os
+import re
+e=Path('docs/refactor/phase-2-evidence/data-isolation/rework1')
+with (e/'b1-isolated-green.log').open('w') as log:
+ for name,device in [('iPhone 16 Pro','61577E0B-FD4F-4F0E-90D7-AD44BC9A161E'),('iPad Pro 11 M4','712D2D73-BD69-4766-AFB3-BB85E8B2B52F')]:
+    run(['xcrun','simctl','install',device,'.build/derived/Build/Products/Debug-iphonesimulator/SSHMonIOS.app'],check=True)
+    with TemporaryDirectory(prefix='airtty-ios-',dir='/tmp') as root:
+        result=run(['xcrun','simctl','launch','--terminate-running-process','--console-pty',device,'com.airtty.isolationb1'],
+          env={**os.environ,'SIMCTL_CHILD_AIRTTY_DATA_ROOT':root},capture_output=True,text=True,timeout=90)
+        saved='\n'.join(line for line in result.stdout.splitlines() if re.match('^(B1 |PASS P2|FAIL P2)',line))
+        print(name, saved, 'exit='+str(result.returncode), sep='\n',file=log,flush=True)
+        assert result.returncode==0 and 'B1 count 1 failed 0' in saved and 'B1 root isolated true' in saved

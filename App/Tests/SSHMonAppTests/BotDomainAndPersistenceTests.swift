@@ -188,7 +188,7 @@ final class BotDomainAndPersistenceTests: XCTestCase {
 
     @MainActor
     func testDistinctSpriteAssignmentAcrossEightBotsAndPersistentFollowUpReuse() {
-        let store = WorkbenchBotStore()
+        let store = WorkbenchBotStore(persistence: nil, defaults: nil)
         var assigned: [PixelSpriteID] = []
         for idx in 1...8 {
             let bot = store.createBot(name: "Bot \(idx)", targetNodeIDs: [WorkbenchNodeItem.localMacNodeID])

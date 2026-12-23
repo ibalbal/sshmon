@@ -62,8 +62,9 @@ final class AppModel {
     var isUpdatingServers = false
     var stripVisible = false
     var stripOpacity: Double = 0.96
-    var stripAppearance: PanelAppearance = .dark
-    var appAppearance: PanelAppearance = .dark
+    let appearanceStore: AppAppearanceStore
+    var stripAppearance: PanelAppearance { appearanceStore.value }
+    var appAppearance: PanelAppearance { appearanceStore.value }
     var globalHotKeyEnabled = true
     var backupMessage = ""
     var dockPreferences = MonitorDockPreferences()
@@ -83,7 +84,7 @@ final class AppModel {
     let coldRestoreCoordinator: MacTerminalColdRestoreCoordinator
     let terminalCloseConfirmation: MacTerminalCloseConfirmation
     @ObservationIgnored var coldRestoreTask: Task<Void, Never>?
-    @ObservationIgnored let ephemeralAppearanceSuiteName: String?
+    let dataRoot: AirTTYDataRoot
     let airTTYBypassPreferences = AirTTYBypassPreferences()
     let connectionService: (any ConnectionService)?
     let services: MonitoringServices
@@ -103,7 +104,7 @@ final class AppModel {
     @ObservationIgnored private var lastMeshStatusSignature: String?
     @ObservationIgnored var strip: MultiHostStripController?
     @ObservationIgnored var lastObservedHostStatus: [UUID: String] = [:]
-    @ObservationIgnored let defaults: UserDefaults
+    var defaults: AirTTYPreferences { dataRoot.defaults }
     @ObservationIgnored var openSettings: (() -> Void)?
     @ObservationIgnored var standardWindowsDidChange: ((_ activateIfRegular: Bool) -> Void)?
     @ObservationIgnored var appearanceDidChange: ((PanelAppearance) -> Void)?
@@ -145,48 +146,40 @@ final class AppModel {
     }
 
     init(isDemo: Bool,
-         sharedDirectory: URL? = nil,
          autoLaunchMeshDaemon: Bool = true,
-         customDefaults: UserDefaults = .standard,
+         storage: MacAppStorage = .memory(),
          customMeshController: MeshDaemonController? = nil,
          customIdleSleepController: IdleSleepAssertionController? = nil,
          initialServers: [ServerDefinition]? = nil,
          connectionService: (any ConnectionService)? = nil,
          terminalAppearanceStore: TerminalAppearanceStore? = nil,
          terminalCloseConfirmation: MacTerminalCloseConfirmation = MacTerminalCloseConfirmation(),
-         terminalCheckpointStore: TerminalCheckpointStore? = nil,
-         sshMaterialStorage: SSHMaterialStorage = .init()) {
-        self.sshMaterialStorage = sshMaterialStorage
+         terminalCheckpointStore: TerminalCheckpointStore? = nil) {
+        let dataRoot = storage.root
+        self.sshMaterialStorage = storage.materials
+        self.appearanceStore = storage.appearance
         self.isDemo = isDemo
-        if let terminalAppearanceStore {
-            self.terminalAppearanceStore = terminalAppearanceStore
-            self.ephemeralAppearanceSuiteName = nil
-        } else if isDemo {
-            let ephemeral = SSHTerminalAppearance.makeEphemeralDemoStore()
-            self.terminalAppearanceStore = ephemeral.store
-            self.ephemeralAppearanceSuiteName = ephemeral.suiteName
-        } else {
-            self.terminalAppearanceStore = TerminalAppearanceStore(defaults: customDefaults)
-            self.ephemeralAppearanceSuiteName = nil
-        }
+        self.dataRoot = dataRoot
+        let defaults = dataRoot.defaults
+        self.terminalAppearanceStore = terminalAppearanceStore ?? TerminalAppearanceStore(defaults: defaults)
         self.connectionService = connectionService ?? (isDemo ? FakeConnectionService() : nil)
-        self.defaults = customDefaults
-        panelPreferences = PanelPreferencesStore(defaults: isDemo ? nil : customDefaults)
+        panelPreferences = PanelPreferencesStore(defaults: isDemo ? nil : defaults)
         defaultPanelPreferences = panelPreferences.defaultPreferences
-        services = MonitoringServices(isDemo: isDemo, sharedDirectory: sharedDirectory)
+        services = MonitoringServices(isDemo: isDemo, dataRoot: dataRoot)
         meshController = customMeshController ?? MeshDaemonController(
             isDemo: isDemo,
             autoLaunchDaemon: autoLaunchMeshDaemon,
-            defaults: customDefaults
+            dataRoot: dataRoot.paths,
+            defaults: defaults
         )
         let checkpointDir = isDemo
-            ? FileManager.default.temporaryDirectory.appendingPathComponent("airtty-demo-checkpoints-\(UUID().uuidString)", isDirectory: true)
+            ? dataRoot.paths.file("checkpoints")
             : meshController.stateDirectory.appendingPathComponent("checkpoints", isDirectory: true)
         let sharedCheckpointStore = terminalCheckpointStore ?? TerminalCheckpointStore(directory: checkpointDir)
         let identityProvider = MacTrustedIdentityProvider(checkpointStore: sharedCheckpointStore, isDemo: isDemo)
         let layoutStore = MacWorkspaceLayoutStore(
             directory: isDemo
-                ? FileManager.default.temporaryDirectory.appendingPathComponent("airtty-demo-layouts-\(UUID().uuidString)", isDirectory: true)
+                ? dataRoot.paths.file("layouts")
                 : meshController.stateDirectory
         )
         self.terminalCheckpointStore = sharedCheckpointStore
@@ -200,7 +193,7 @@ final class AppModel {
         )
         idleSleepController = customIdleSleepController ?? IdleSleepAssertionController(
             isEnabled: isDemo ? false : nil,
-            defaults: customDefaults,
+            defaults: defaults,
             persistPreference: !isDemo
         )
         if let initialServers {
@@ -222,8 +215,8 @@ final class AppModel {
            let data = defaults.data(forKey: "ssh.identities.v1"),
            let saved = try? JSONDecoder().decode([SSHIdentityProfile].self, from: data) {
             identities = saved
-            SSHIdentityRegistry.shared.replaceAll(saved)
         }
+        SSHIdentityRegistry.shared.replaceAll(identities)
         // Publish the first snapshot only after legacy revisions and profiles are loaded.
         if let updated = servers.revisingCredentials(from: []) {
             servers = updated
@@ -246,17 +239,11 @@ final class AppModel {
         // After the identity profiles: a record's wire username can come from its profile.
         credentialBindingRegistry.syncSnapshot(servers: servers, jumps: jumpChannels)
         stripOpacity = defaults.object(forKey: "strip.opacity.v1") as? Double ?? 0.96
-        let savedAppAppearance = defaults.string(forKey: "app.appearance.v1").flatMap(PanelAppearance.init(rawValue:))
-            ?? defaults.string(forKey: "strip.appearance.v1").flatMap(PanelAppearance.init(rawValue:))
-            ?? defaultPanelPreferences.appearance
-        appAppearance = savedAppAppearance
-        stripAppearance = savedAppAppearance
+        appearanceStore.inheritPanelAppearance(defaultPanelPreferences.appearance)
+        let savedAppAppearance = appearanceStore.value
         if defaultPanelPreferences.appearance != savedAppAppearance {
             panelPreferences.updateDefaults { $0.appearance = savedAppAppearance }
             defaultPanelPreferences = panelPreferences.defaultPreferences
-        }
-        if !isDemo, defaults === UserDefaults.standard {
-            AppAppearanceStore.shared.set(savedAppAppearance)
         }
         globalHotKeyEnabled = isDemo ? false : (defaults.object(forKey: "shortcut.toggle-workspace.enabled.v1") as? Bool ?? true)
         selectedID = servers.first?.id
@@ -418,7 +405,7 @@ final class AppModel {
 
     func createSession(_ server: ServerDefinition, existing: Bool = false) {
         panelPreferences.register(hostID: server.id, existing: existing)
-        let state = HostState(server: server, isDemo: isDemo)
+        let state = HostState(server: server, isDemo: isDemo, defaults: defaults)
         if isDemo, server.name == "staging" { state.alertMessage = "演示异常 · 用于预览筛选效果" }
         var initialPreferences = panelPreferences.preferences(hostID: server.id)
         initialPreferences.clickThrough = false
@@ -483,7 +470,4 @@ final class AppModel {
         }
     }
 
-    deinit {
-        SSHTerminalAppearance.discardEphemeralDemoStore(suiteName: ephemeralAppearanceSuiteName)
-    }
 }

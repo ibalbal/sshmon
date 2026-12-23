@@ -288,12 +288,12 @@ public extension MobileEcosystemStore {
             guard Self.isValidRegionCode(code) else { return }
             preferredRelayRegionCode = code
             if !activeAccountScope.isEmpty {
-                UserDefaults.standard.set(code, forKey: Self.relayPrefKeyPrefix + activeAccountScope)
+                defaults.set(code, forKey: Self.relayPrefKeyPrefix + activeAccountScope)
             }
         } else {
             preferredRelayRegionCode = nil
             if !activeAccountScope.isEmpty {
-                UserDefaults.standard.removeObject(forKey: Self.relayPrefKeyPrefix + activeAccountScope)
+                defaults.removeObject(forKey: Self.relayPrefKeyPrefix + activeAccountScope)
             }
         }
     }

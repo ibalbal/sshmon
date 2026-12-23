@@ -26,7 +26,7 @@ extension MobilePortForwardSheet {
         errorMessage = ""
         defer { isSyncing = false }
         do {
-            if let data = UserDefaults.standard.data(forKey: rulesPersistenceKey) {
+            if let data = defaults.data(forKey: rulesPersistenceKey) {
                 rules = try JSONDecoder().decode([SSHPortForwardRule].self, from: data)
             }
             let service = try MobileBridgeClient.connectionClient()
@@ -119,7 +119,7 @@ extension MobilePortForwardSheet {
             throw error
         }
         rules = updated
-        UserDefaults.standard.set(data, forKey: rulesPersistenceKey)
+        defaults.set(data, forKey: rulesPersistenceKey)
         updateMeshDemand()
     }
 

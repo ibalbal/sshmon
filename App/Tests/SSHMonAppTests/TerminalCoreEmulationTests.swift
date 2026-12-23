@@ -254,17 +254,6 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     @MainActor
     func testContextMenuRespectsMouseReportingAndURLWhitelistBlocksUnsafeSchemes() async throws {
         _ = NSApplication.shared
-        let defaults = UserDefaults.standard
-        let rightClickKey = "terminal.rightClickMouseReporting.v1"
-        let savedRightClickPref = defaults.object(forKey: rightClickKey)
-        defaults.removeObject(forKey: rightClickKey)
-        defer {
-            if let savedRightClickPref {
-                defaults.set(savedRightClickPref, forKey: rightClickKey)
-            } else {
-                defaults.removeObject(forKey: rightClickKey)
-            }
-        }
         let (session, pty, core) = try await makeLiveSession(name: "menu")
         defer { session.stop() }
         session.useInMemoryClipboardForTesting()

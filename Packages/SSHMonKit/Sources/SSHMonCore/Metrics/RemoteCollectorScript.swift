@@ -1,12 +1,11 @@
+import SSHMonShared
 import Foundation
 
 /// Choose on the remote host, rather than inferring its OS from an address.
 public enum RemoteCollectorScript {
-    public static var preferDarwinNetd: Bool {
-        UserDefaults.standard.object(forKey: DarwinCollectorScript.preferNetdDefaultsKey) as? Bool ?? true
+    public static func preferDarwinNetd(in defaults: AirTTYPreferences) -> Bool {
+        defaults.object(forKey: DarwinCollectorScript.preferNetdDefaultsKey) as? Bool ?? true
     }
-    public static var basic: String { basic(preferDarwinNetd: preferDarwinNetd) }
-    public static var slow: String { slow(preferDarwinNetd: preferDarwinNetd) }
     public static func basic(preferDarwinNetd: Bool) -> String {
         dispatch(linux: LinuxCollectorScript.basic, darwin: DarwinCollectorScript.remoteBasic(preferNetd: preferDarwinNetd))
     }

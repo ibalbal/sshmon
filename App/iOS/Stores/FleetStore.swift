@@ -21,9 +21,9 @@ public final class FleetStore {
     public var localServers: [ServerDefinition] { configuration.localServers }
     public var jumpChannels: [SSHJumpChannel] { configuration.jumpChannels }
     public var credentialBindingRegistry: AirTTYCredentialBindingRegistry { configuration.credentialBindingRegistry }
-    public var isDemoMode: Bool = false {
+    public var isDemoMode: Bool {
         didSet {
-            UserDefaults.standard.set(isDemoMode, forKey: "ios.demo.mode.v1")
+            dataRoot.defaults.set(isDemoMode, forKey: "ios.demo.mode.v1")
             onCatalogChanged?()
         }
     }
@@ -118,25 +118,33 @@ public final class FleetStore {
     }
     #endif
 
-    public init(
-        configDirectoryURL: URL? = nil,
-        keychainStore: MobileKeychainStore = .shared
-    ) {
+    let dataRoot: AirTTYDataRoot
+
+    public convenience init(dataRoot: AirTTYDataRoot) {
+        self.init(dataRoot: dataRoot, keychainStore: MobileKeychainStore(service: dataRoot.iosSecretService))
+    }
+
+    public init(dataRoot: AirTTYDataRoot, keychainStore: MobileKeychainStore) {
+        self.dataRoot = dataRoot
+        self.isDemoMode = dataRoot.defaults.bool(forKey: "ios.demo.mode.v1")
         configuration = FleetConfigurationStore(
-            directory: configDirectoryURL ?? FleetConfigurationStore.defaultConfigDirectory(), keychain: keychainStore
+            directory: dataRoot.mobileDirectory.appendingPathComponent("SSHMonIOSConfigs", isDirectory: true),
+            keychain: keychainStore
         )
-        if configDirectoryURL == nil,
-           let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            let dbURL = appSupport.appendingPathComponent("SSHMonIOSHistory/history.sqlite")
-            historyStore = try? HistoryStore(url: dbURL)
+        let dbURL = dataRoot.persistenceDirectory.map { _ in
+            dataRoot.mobileDirectory.appendingPathComponent("SSHMonIOSHistory/history.sqlite")
+        }
+        do {
+            historyStore = try HistoryStore(url: dbURL)
+        } catch {
+            setPollError(error.localizedDescription)
         }
         loadLocalConfigurations()
-        isDemoMode = UserDefaults.standard.bool(forKey: "ios.demo.mode.v1")
     }
 
     public func restoreCachedCloudHosts(hasAuth: Bool) {
         if localServers.isEmpty { loadLocalConfigurations() }
-        if hasAuth && cloudHosts.isEmpty, let cachedCatalog = MobileAppGroupCache.loadCatalog() {
+        if hasAuth && cloudHosts.isEmpty, let cachedCatalog = MobileAppGroupCache.loadCatalog(dataRoot: dataRoot) {
             let demoSet = Set(Self.demoIDs)
             cloudHosts = cachedCatalog.hosts.filter { !demoSet.contains($0.hostID) }
         }

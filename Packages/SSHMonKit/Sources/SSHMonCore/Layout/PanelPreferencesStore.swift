@@ -1,16 +1,17 @@
+import SSHMonShared
 import Foundation
 
 /// Defaults are a reusable appearance template. Window frames remain host-owned.
 @MainActor
 public final class PanelPreferencesStore {
     public private(set) var defaultPreferences: PanelPreferences
-    private let defaults: UserDefaults?
+    private let defaults: AirTTYPreferences?
     private var overrides: [UUID: PanelPreferences] = [:]
     private var registered: Set<UUID> = []
     private static let defaultKey = "panel.defaults.v1"
 
     /// A nil defaults store keeps demonstration changes entirely in memory.
-    public init(defaults: UserDefaults?) {
+    public init(defaults: AirTTYPreferences?) {
         self.defaults = defaults
         defaultPreferences = Self.decode(defaults?.data(forKey: Self.defaultKey)) ?? PanelPreferences()
         defaultPreferences.clickThrough = false

@@ -1,3 +1,4 @@
+import SSHMonShared
 import SafariServices
 import SSHMonCore
 import SwiftUI
@@ -6,6 +7,7 @@ import UIKit
 struct MobilePortForwardSheet: View {
     @Environment(\.dismiss) private var dismiss
 
+    let defaults: AirTTYPreferences
     let title: String
     let target: AirTTYConnectionTarget
     var credentialSource: (any AirTTYCredentialSource)? = nil

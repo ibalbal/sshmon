@@ -40,7 +40,7 @@ struct CockpitApprovalDetailSheet: View {
     }
 
     private var keyFingerprint: String {
-        ApprovalDecisionSigner.currentDeviceKeyFingerprint(allowDemoFallback: !isAuthenticated)
+        ApprovalDecisionSigner.currentDeviceKeyFingerprint(allowDemoFallback: !isAuthenticated, stateDirectory: model.dataRoot.mobileMeshDirectory)
             ?? (isAuthenticated ? "未检测到已注册节点密钥 (identity.json)" : "首次演示签名时自动生成")
     }
 

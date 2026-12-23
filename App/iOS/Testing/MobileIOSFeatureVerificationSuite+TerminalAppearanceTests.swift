@@ -1,3 +1,4 @@
+import SSHMonShared
 #if DEBUG
 import Foundation
 import SSHMonCore
@@ -8,12 +9,6 @@ import UIKit
 extension MobileIOSFeatureVerificationSuite {
     private static func makeTestTarget(host: String) -> AirTTYConnectionTarget {
         AirTTYConnectionTarget(serverID: UUID().uuidString, host: host, port: 22, username: "ops")
-    }
-
-    private static func makeIsolatedDefaults(tag: String) throws -> (suite: String, defaults: UserDefaults) {
-        let suite = "com.airtty.ios.test.appearance.\(tag).\(UUID().uuidString)"
-        let defaults = try TerminalAppearanceStore.makeIsolatedDefaults(suiteName: suite)
-        return (suite, defaults)
     }
 
     private static func makeAppearanceSession(
@@ -98,9 +93,8 @@ extension MobileIOSFeatureVerificationSuite {
         check: (String, () throws -> Void) -> Void,
         checkAsync: (String, @MainActor () async throws -> Void) async -> Void
     ) async {
-        check("P2-06B B1: Single composition root ownership, invalid suite throws, and zero extra preference keys") {
-            let (suite, defaults) = try makeIsolatedDefaults(tag: "b1")
-            defer { defaults.removePersistentDomain(forName: suite) }
+        check("P2-06B B1: Single composition root ownership and zero extra preference keys") {
+            let defaults = AirTTYPreferences()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-b1-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
 
@@ -115,32 +109,36 @@ extension MobileIOSFeatureVerificationSuite {
                 throw TestFailure("MobileAppModel and TerminalStore must share injected appearanceStore and single windowRenderRegistry")
             }
 
-            let (s1, _) = makeAppearanceSession(title: "b1-1", host: "198.51.100.1", appearance: shared, registry: model.windowRenderRegistry, checkpoints: model.terminalCheckpointStore)
+            let (s1, firstView) = makeAppearanceSession(title: "b1-1", host: "198.51.100.1", appearance: shared, registry: model.windowRenderRegistry, checkpoints: model.terminalCheckpointStore)
             let (s2, _) = makeAppearanceSession(title: "b1-2", host: "198.51.100.1", appearance: shared, registry: model.windowRenderRegistry, checkpoints: model.terminalCheckpointStore)
             model.terminalStore.registerSessions([s1, s2], selecting: s1.id)
             guard s1.appearanceStore === shared, s2.appearanceStore === shared else {
                 throw TestFailure("Registered sessions must share the exact injected Store")
             }
 
-            do {
-                _ = try TerminalAppearanceStore.makeIsolatedDefaults(suiteName: UserDefaults.globalDomain)
-                throw TestFailure("Expected makeIsolatedDefaults(suiteName: globalDomain) to throw")
-            } catch IsolatedTerminalAppearanceDefaultsError.invalidSuiteName {}
-
             s1.adjustFontSize(by: 1.5); s1.resetFontSize()
-            guard (defaults.persistentDomain(forName: suite) ?? [:]).isEmpty else {
+            guard defaults.isolatedValues.isEmpty else {
                 throw TestFailure("Init, zoom, and reset must not write any keys to defaults")
             }
             MobileTerminalAppearancePolicy.setBaseFontSize(16.0, in: shared)
-            let writtenKeys = Array((defaults.persistentDomain(forName: suite) ?? [:]).keys)
+            let writtenKeys = Array(defaults.isolatedValues.keys)
             guard writtenKeys.count == 1, TerminalAppearanceStore(defaults: defaults).fontSize == 16.0 else {
                 throw TestFailure("Expected strictly one Store-owned key written, got \(writtenKeys)")
+            }
+
+            guard let toolbar = firstView.accessoryToolbar else { throw TestFailure("Missing toolbar") }
+            let slots = Array(toolbar.activeSlots.reversed())
+            toolbar.updateSlots(slots)
+            let (_, restored) = makeAppearanceSession(title: "restored", host: "198.51.100.1", appearance: shared,
+                                                      registry: model.windowRenderRegistry, checkpoints: model.terminalCheckpointStore)
+            guard restored.accessoryToolbar?.activeSlots == slots,
+                  defaults.stringArray(forKey: MobileTerminalAccessoryToolbar.slotsDefaultsKey) == slots.map(\.rawValue) else {
+                throw TestFailure("Toolbar edits must survive recreation within the injected store")
             }
         }
 
         await checkAsync("P2-06B B2: iOS base font size defaults to 13pt, enforces 11...22pt, clamps Store 10pt & non-finite inputs") {
-            let (suite, defaults) = try makeIsolatedDefaults(tag: "b2")
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let defaults = AirTTYPreferences()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-b2-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
 
@@ -175,15 +173,14 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("P2-06B B3–B5: Live Store sync across sessions, hide/reshow, session-isolated zoom & round-trip zero drift") {
-            let (suite, defaults) = try makeIsolatedDefaults(tag: "b35")
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let defaults = AirTTYPreferences()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-b35-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
 
             let store = TerminalAppearanceStore(defaults: defaults)
             let registry = MobileTerminalWindowRenderRegistry()
             let cp = TerminalCheckpointStore(directory: cpDir)
-            let terminalStore = TerminalStore(appearanceStore: store, windowRenderProvider: registry, checkpoints: cp)
+            let terminalStore = TerminalStore(appearanceStore: store, windowRenderProvider: registry, checkpoints: cp, layoutStore: TerminalWorkspaceLayoutStore(directoryURL: AirTTYDataRoot.memory().paths.file("layout")))
             let (s1, _) = makeAppearanceSession(title: "tab-1", host: "198.51.100.3", appearance: store, registry: registry, checkpoints: cp)
             let (s2, _) = makeAppearanceSession(title: "tab-2", host: "198.51.100.3", appearance: store, registry: registry, checkpoints: cp)
             terminalStore.registerSessions([s1, s2], selecting: s1.id)
@@ -230,8 +227,7 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("P2-06B B6 & B7: Dynamic Type AX5 cap, Light/Dark adaptive themes, Settings cards & zero leaks") {
-            let (suite, defaults) = try makeIsolatedDefaults(tag: "b67")
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let defaults = AirTTYPreferences()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-b67-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
 

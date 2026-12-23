@@ -41,7 +41,7 @@ final class P209R2MacCallerTests: XCTestCase {
         try store.save(password: Self.canaryPassword, for: .server(server.id))
         let service = FakeConnectionService()
         let forwards = AirTTYPortForwardStore()
-        let model = HostState(server: server, isDemo: false)
+        let model = HostState(server: server, isDemo: false, defaults: .init())
         let controller = ConnectionController(
             model: model, service: service, portForwards: forwards,
             credentialBindingRegistry: registry, credentialStore: store
@@ -67,7 +67,7 @@ final class P209R2MacCallerTests: XCTestCase {
         try store.save(password: Self.canaryPassword, for: .server(server.id))
         let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 4, observedAt: Date())
         let service = FakeConnectionService(defaultRoute: route)
-        let model = HostState(server: server, isDemo: false)
+        let model = HostState(server: server, isDemo: false, defaults: .init())
         let controller = ConnectionController(
             model: model, service: service, credentialBindingRegistry: registry, credentialStore: store
         )
@@ -94,7 +94,7 @@ final class P209R2MacCallerTests: XCTestCase {
         registry.syncSnapshot(servers: [server], jumps: [])
         let store = R2CountingMacStore()
         let service = FakeConnectionService()
-        let model = HostState(server: server, isDemo: false)
+        let model = HostState(server: server, isDemo: false, defaults: .init())
         let controller = ConnectionController(model: model, service: service, credentialBindingRegistry: registry, credentialStore: store)
         let submission = PasswordSubmission(host: server.host, username: server.username, password: Self.canaryPassword, remember: false)
         controller.connect(automatic: false, password: submission)
@@ -121,7 +121,7 @@ final class P209R2MacCallerTests: XCTestCase {
         let retired = R2Box<Set<String>>([])
         registry.addRetirementObserver { versions in retired.mutate { $0.formUnion(versions) } }
         let service = P209MonitorService()
-        let model = HostState(server: server, isDemo: false)
+        let model = HostState(server: server, isDemo: false, defaults: .init())
         let controller = ConnectionController(
             model: model, service: service, credentialBindingRegistry: registry, credentialStore: R2CountingMacStore()
         )

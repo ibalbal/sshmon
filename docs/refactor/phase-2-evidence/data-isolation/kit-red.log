@@ -1,0 +1,5 @@
+/Users/y/data/ios/sshmon-wt/data-isolation/Packages/SSHMonKit/Tests/SSHMonSharedTests/AirTTYDataRootTests.swift:7:21: error: cannot find 'AirTTYDataRoot' in scope
+/Users/y/data/ios/sshmon-wt/data-isolation/Packages/SSHMonKit/Tests/SSHMonSharedTests/AirTTYDataRootTests.swift:8:22: error: cannot find 'AirTTYDataRoot' in scope
+/Users/y/data/ios/sshmon-wt/data-isolation/Packages/SSHMonKit/Tests/SSHMonSharedTests/AirTTYDataRootTests.swift:18:25: error: cannot find 'AirTTYPreferences' in scope
+/Users/y/data/ios/sshmon-wt/data-isolation/Packages/SSHMonKit/Tests/SSHMonSharedTests/AirTTYDataRootTests.swift:20:28: error: cannot find 'AirTTYPreferences' in scope
+/Users/y/data/ios/sshmon-wt/data-isolation/Packages/SSHMonKit/Tests/SSHMonSharedTests/AirTTYDataRootTests.swift:23:26: error: cannot find 'AirTTYPreferences' in scope

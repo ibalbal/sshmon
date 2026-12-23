@@ -44,7 +44,7 @@ struct MobileSettingsView: View {
                     MobileSettingsDisplayTerminalCard(appearanceStore: model.terminalAppearanceStore)
                         .staggeredAppear(index: 4)
 
-                    MobileSettingsSnippetSyncCard()
+                    MobileSettingsSnippetSyncCard(service: model.snippetSync)
                         .staggeredAppear(index: 5)
 
                     MobileSettingsTeamGovernanceCard(onTap: { showingTeamGovernanceSheet = true })

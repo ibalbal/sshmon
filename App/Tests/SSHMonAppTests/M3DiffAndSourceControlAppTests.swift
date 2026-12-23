@@ -1,3 +1,4 @@
+import SSHMonShared
 import Darwin
 import Foundation
 import SSHMonTestSupport
@@ -281,9 +282,7 @@ final class M3DiffAndSourceControlAppTests: XCTestCase {
 
     @MainActor
     func testSnippetMeshSyncServiceLWWMergeAndTombstonePersistence() async {
-        let suite = "com.airtty.tests.snippetsync.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = AirTTYPreferences()
 
 
         let remoteID = UUID()

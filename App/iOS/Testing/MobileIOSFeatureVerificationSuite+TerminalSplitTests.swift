@@ -1,3 +1,4 @@
+import SSHMonShared
 #if DEBUG
 import Foundation
 import Observation
@@ -7,17 +8,13 @@ import SwiftUI
 import UIKit
 
 extension MobileIOSFeatureVerificationSuite {
-    private static func makeSplitAppearanceStore(tag: String) throws -> TerminalAppearanceStore {
-        TerminalAppearanceStore(defaults: try TerminalAppearanceStore.makeIsolatedDefaults(suiteName: "com.airtty.ios.test.\(tag).\(UUID().uuidString)"))
-    }
-
     private static func makeSplitTestStore(
         maxLeaves: Int = TerminalSplitTree.maxLeaves,
         deliverBroadcastInput: @escaping @MainActor (MobileTerminalSessionController, TerminalInput) -> Void = { $0.send($1) }
     ) throws -> (store: TerminalStore, cpDir: URL) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-split-\(UUID().uuidString)", isDirectory: true)
         let store = TerminalStore(
-            appearanceStore: try makeSplitAppearanceStore(tag: "split"),
+            appearanceStore: TerminalAppearanceStore.makeIsolated(),
             windowRenderProvider: MobileTerminalWindowRenderRegistry(),
             checkpoints: TerminalCheckpointStore(directory: dir),
             layoutStore: TerminalWorkspaceLayoutStore(directoryURL: dir.appendingPathComponent("layout", isDirectory: true)),
@@ -31,7 +28,7 @@ extension MobileIOSFeatureVerificationSuite {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-split-model-\(UUID().uuidString)", isDirectory: true)
         let model = MobileAppModel(
             autoBootstrap: false,
-            terminalAppearanceStore: try makeSplitAppearanceStore(tag: "splitModel"),
+            terminalAppearanceStore: TerminalAppearanceStore.makeIsolated(),
             terminalCheckpointStore: TerminalCheckpointStore(directory: dir),
             terminalLayoutStore: TerminalWorkspaceLayoutStore(directoryURL: dir.appendingPathComponent("layout", isDirectory: true))
         )
@@ -185,8 +182,10 @@ extension MobileIOSFeatureVerificationSuite {
         await checkAsync("P2-06A A3: Device leaf caps reject without extra sessions and nested 8-leaf replacement preserves topology") {
             let expectedCap = UIDevice.current.userInterfaceIdiom == .pad ? TerminalSplitTree.maxLeaves : 2
             guard TerminalStore(
-                appearanceStore: try makeSplitAppearanceStore(tag: "a3cap"),
-                windowRenderProvider: MobileTerminalWindowRenderRegistry()
+                appearanceStore: TerminalAppearanceStore.makeIsolated(),
+                windowRenderProvider: MobileTerminalWindowRenderRegistry(),
+                checkpoints: TerminalCheckpointStore(directory: AirTTYDataRoot.memory().paths.file("checkpoints")),
+                layoutStore: TerminalWorkspaceLayoutStore(directoryURL: AirTTYDataRoot.memory().paths.file("layout"))
             ).maxTerminalLeaves == expectedCap else {
                 throw TestFailure("Default maxTerminalLeaves mismatch")
             }
@@ -434,7 +433,7 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("P2-06A A7-Ops: Diff companion review note delivers target-locked bracketed bytes strictly to designated terminal") {
-            let fakeService = FakeConnectionService(); let appearance = try makeSplitAppearanceStore(tag: "a7ops")
+            let fakeService = FakeConnectionService(); let appearance = TerminalAppearanceStore.makeIsolated()
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-a7ops-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(dir) }
             let cp = TerminalCheckpointStore(directory: dir); let registry = MobileTerminalWindowRenderRegistry()

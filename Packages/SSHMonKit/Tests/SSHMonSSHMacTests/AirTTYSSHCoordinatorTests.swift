@@ -49,7 +49,7 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
     func testMonitorConsumesOrderedFramesTogglesDetailAndReceivesRouteChanges() async throws {
         let initialRoute = AirTTYRoute(kind: .lan, engine: .sshcore, rttMs: 8, observedAt: Date())
         let service = FakeConnectionService(defaultRoute: initialRoute)
-        let coordinator = SSHCoordinator(service: service, detailInitiallyActive: true)
+        let coordinator = SSHCoordinator(service: service, detailInitiallyActive: true, defaults: .init())
         let configuration = SSHConnectionConfiguration(
             host: "127.0.0.1", username: "fixture", usesSSHConfig: false, useSavedCredentials: false
         )

@@ -12,9 +12,9 @@ final class MonitorDockStalePolishTests: XCTestCase {
         let healthyServer = ServerDefinition(name: "prod-healthy", host: "10.0.0.11", username: "ops")
         let idleServer = ServerDefinition(name: "prod-idle", host: "10.0.0.12", username: "ops")
 
-        let staleState = HostState(server: staleServer, isDemo: false)
-        let healthyState = HostState(server: healthyServer, isDemo: false)
-        let idleState = HostState(server: idleServer, isDemo: false)
+        let staleState = HostState(server: staleServer, isDemo: false, defaults: .init())
+        let healthyState = HostState(server: healthyServer, isDemo: false, defaults: .init())
+        let idleState = HostState(server: idleServer, isDemo: false, defaults: .init())
 
         let t0 = Date(timeIntervalSince1970: 1_732_400_000)
         let expandEvalDate = t0.addingTimeInterval(15)
@@ -55,8 +55,8 @@ final class MonitorDockStalePolishTests: XCTestCase {
         let serverA = ServerDefinition(name: "edge-a", host: "10.0.1.10", username: "root")
         let serverB = ServerDefinition(name: "edge-b", host: "10.0.1.11", username: "root")
 
-        let stateA = HostState(server: serverA, isDemo: false)
-        let stateB = HostState(server: serverB, isDemo: false)
+        let stateA = HostState(server: serverA, isDemo: false, defaults: .init())
+        let stateB = HostState(server: serverB, isDemo: false, defaults: .init())
 
         let t0 = Date(timeIntervalSince1970: 1_732_401_000)
         stateA.apply(makeSnapshot(sampledAt: t0, sequence: 1, cpuPercent: 21.0))
@@ -119,8 +119,8 @@ final class MonitorDockStalePolishTests: XCTestCase {
         let serverA = ServerDefinition(name: "demo-alpha", host: "demo-1.invalid", username: "demo")
         let serverB = ServerDefinition(name: "demo-beta", host: "demo-2.invalid", username: "demo")
 
-        let demoState = HostState(server: serverA, isDemo: true)
-        let liveFlagStateInDemoModel = HostState(server: serverB, isDemo: false)
+        let demoState = HostState(server: serverA, isDemo: true, defaults: .init())
+        let liveFlagStateInDemoModel = HostState(server: serverB, isDemo: false, defaults: .init())
 
         let t0 = Date(timeIntervalSince1970: 1_732_402_000)
         demoState.apply(makeSnapshot(sampledAt: t0, sequence: 1, cpuPercent: 30.0))
@@ -151,9 +151,9 @@ final class MonitorDockStalePolishTests: XCTestCase {
         let disconnectedAlertServer = ServerDefinition(name: "auth-failed", host: "10.0.2.11", username: "ops")
         let staleAndAlertServer = ServerDefinition(name: "double-fault", host: "10.0.2.12", username: "ops")
 
-        let freshAlertState = HostState(server: freshAlertServer, isDemo: false)
-        let disconnectedAlertState = HostState(server: disconnectedAlertServer, isDemo: false)
-        let staleAndAlertState = HostState(server: staleAndAlertServer, isDemo: false)
+        let freshAlertState = HostState(server: freshAlertServer, isDemo: false, defaults: .init())
+        let disconnectedAlertState = HostState(server: disconnectedAlertServer, isDemo: false, defaults: .init())
+        let staleAndAlertState = HostState(server: staleAndAlertServer, isDemo: false, defaults: .init())
 
         let t0 = Date(timeIntervalSince1970: 1_732_403_000)
         let evalDate = t0.addingTimeInterval(20)

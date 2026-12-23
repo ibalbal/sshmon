@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Observation
 import SwiftUI
@@ -47,25 +48,31 @@ extension NSAppearance {
 @MainActor
 @Observable
 final class AppAppearanceStore {
-    static let shared = AppAppearanceStore()
+    static let shared = AppAppearanceStore(defaults:
+        SSHMonMacApp.demoMode || CommandLine.arguments.contains("--render-settings")
+            ? AirTTYPreferences() : AirTTYDataRoot.process.defaults)
     private static let key = "app.appearance.v1"
-    private(set) var value: PanelAppearance
-    private let persists: Bool
+    private var selected: PanelAppearance?
+    var value: PanelAppearance { selected ?? .dark }
+    private let defaults: AirTTYPreferences
+    private static let legacyKey = "strip.appearance.v1"
 
-    private init() {
-        persists = !SSHMonMacApp.demoMode && !CommandLine.arguments.contains("--render-settings")
-        let defaults = UserDefaults.standard
-        let saved = persists ? (defaults.string(forKey: Self.key) ?? defaults.string(forKey: "strip.appearance.v1")) : nil
-        value = saved.flatMap(PanelAppearance.init(rawValue:)) ?? .dark
+    init(defaults: AirTTYPreferences) {
+        self.defaults = defaults
+        selected = defaults.string(forKey: Self.key).flatMap(PanelAppearance.init(rawValue:))
+            ?? defaults.string(forKey: Self.legacyKey).flatMap(PanelAppearance.init(rawValue:))
+    }
+
+    func inheritPanelAppearance(_ appearance: PanelAppearance) {
+        if selected == nil { selected = appearance }
     }
 
     var colorScheme: ColorScheme? { value.colorScheme }
 
     func set(_ next: PanelAppearance) {
-        guard next != value else { apply(); return }
-        value = next
-        if persists { UserDefaults.standard.set(next.rawValue, forKey: Self.key) }
-        apply()
+        selected = next
+        defaults.set(next.rawValue, forKey: Self.key)
+        defaults.set(next.rawValue, forKey: Self.legacyKey)
     }
 
     /// Installs the theme app-wide. Safe to call before any window exists.

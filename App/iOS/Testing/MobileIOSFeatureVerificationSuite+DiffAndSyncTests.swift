@@ -1,3 +1,4 @@
+import SSHMonShared
 #if DEBUG
 import Darwin
 import Foundation
@@ -143,14 +144,10 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("20. MobileSnippetSyncService LWW/Tombstone Merge, Wire Parity & AgentQuotaSnapshot Pill") {
-            let suiteName = "com.airtty.test.snippets.\(UUID().uuidString)"
-            guard let defaults = UserDefaults(suiteName: suiteName) else {
-                throw TestFailure("Unable to open isolated UserDefaults suite")
-            }
+            let defaults = AirTTYPreferences()
             let stateDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("SSHMonSnippetSyncTest-\(UUID().uuidString)", isDirectory: true)
             defer {
-                defaults.removePersistentDomain(forName: suiteName)
                 try? FileManager.default.removeItem(at: stateDir)
             }
 

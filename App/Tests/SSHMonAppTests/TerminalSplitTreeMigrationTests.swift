@@ -827,7 +827,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
 
         // 2. Real SSHTerminalPane + TerminalSplitTreeView under tiny window sizes (0x0 and 10x10)
         let server = ServerDefinition(name: "a15-host", host: "203.0.113.24", username: "deploy")
-        let hostState = HostState(server: server, isDemo: true)
+        let hostState = HostState(server: server, isDemo: true, defaults: .init())
         let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.showPreview()
         defer { session.stop() }
@@ -958,7 +958,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
 
         let serverA = ServerDefinition(name: "prod-api-01", host: "203.0.113.10", username: "deploy")
         let serverB = ServerDefinition(name: "prod-db-02", host: "203.0.113.20", username: "postgres")
-        let hostState = HostState(server: serverA, isDemo: true)
+        let hostState = HostState(server: serverA, isDemo: true, defaults: .init())
         let size = CGSize(width: 1200, height: 760)
 
         func makeSession() -> SSHTerminalSession {

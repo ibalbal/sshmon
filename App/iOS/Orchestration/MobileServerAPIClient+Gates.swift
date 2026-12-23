@@ -117,7 +117,7 @@ public enum DecisionGateSigner {
         timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
         privateKey: Curve25519.Signing.PrivateKey? = nil,
         requireRegisteredIdentity: Bool = false,
-        stateDirectory: URL = MobileBridgeClient.defaultStateDirectoryURL(),
+        stateDirectory: URL,
         keychain: MobileKeychainStore = .shared
     ) throws -> SignedDecisionGatePayload {
         // Match Go `BuildGateDecisionSigningMessage` (`tsMs > 0`), `expiresAtUnixMs`, and option caps.

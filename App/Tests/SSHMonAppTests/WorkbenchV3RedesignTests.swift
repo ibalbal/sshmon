@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import XCTest
@@ -80,11 +81,9 @@ final class WorkbenchV3RedesignTests: XCTestCase {
 
     func testCommandKTogglesSummonBarInTerminalAndFocusesComposerInBot() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.airtty.tests.v3.cmdk.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
-        let model = AppModel(isDemo: false, autoLaunchMeshDaemon: false, customDefaults: defaults, initialServers: [])
+        let model = AppModel(isDemo: false, autoLaunchMeshDaemon: false, storage: .memory(defaults: defaults), initialServers: [])
         defer { Task { await model.shutdown() } }
         let controller = model.makeWorkbenchWindow()
         let state = controller.state
@@ -193,7 +192,7 @@ final class WorkbenchV3RedesignTests: XCTestCase {
         XCTAssertEqual(QuotaFooterFormatting.narrowSummary(snap), "5h 62% · 周 78%")
 
         // Passive exhaustion routing: default `same_engine_resume` -> `.pausedQuota` w/ ScheduledResumeTask.
-        let store = WorkbenchBotStore()
+        let store = WorkbenchBotStore(persistence: nil, defaults: nil)
         let sidSame = UUID()
         let botSame = store.createBot(
             name: "SameEngine", goal: "跑迁移",

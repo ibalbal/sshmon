@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Observation
 import XCTest
@@ -224,14 +225,14 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
     @MainActor
     func testGlobalAppearancePropagatesToDockPanelsAndTerminal() async throws {
         _ = NSApplication.shared
-        let savedAppearanceKey = UserDefaults.standard.object(forKey: "app.appearance.v1")
+        let savedAppearanceKey = AirTTYDataRoot.process.defaults.object(forKey: "app.appearance.v1")
         let savedStoreAppearance = AppAppearanceStore.shared.value
         defer {
             AppAppearanceStore.shared.set(savedStoreAppearance)
             if let savedAppearanceKey {
-                UserDefaults.standard.set(savedAppearanceKey, forKey: "app.appearance.v1")
+                AirTTYDataRoot.process.defaults.set(savedAppearanceKey, forKey: "app.appearance.v1")
             } else {
-                UserDefaults.standard.removeObject(forKey: "app.appearance.v1")
+                AirTTYDataRoot.process.defaults.removeObject(forKey: "app.appearance.v1")
             }
         }
         let model = AppModel(isDemo: true)

@@ -76,8 +76,7 @@ public enum MobileTerminalSessionControllerTests {
     // MARK: - Test 1: B1 Semantics & Core.deliver
 
     private static func testB1DeliverySemantics() async throws {
-        let (appearance, suite, defaults) = try makeIsolatedAppearance(tag: "b1")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let appearance = TerminalAppearanceStore(defaults: .init())
         let (checkpoints, dir) = try makeTempCheckpointStore(tag: "b1")
         defer { removeTempDirectory(dir) }
 
@@ -253,8 +252,7 @@ public enum MobileTerminalSessionControllerTests {
     // MARK: - Test 2: Single-Auth & Channel Reuse
 
     private static func testSingleAuthAndChannelReuse() async throws {
-        let (appearance, suite, defaults) = try makeIsolatedAppearance(tag: "q47")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let appearance = TerminalAppearanceStore(defaults: .init())
         let (checkpoints, dir) = try makeTempCheckpointStore(tag: "q47")
         defer { removeTempDirectory(dir) }
 
@@ -315,8 +313,8 @@ public enum MobileTerminalSessionControllerTests {
     // MARK: - Test 3: Monotonic Configuration & Zero-Reshape Pure Theme Change
 
     private static func testMonotonicConfigurationAndZeroReshapeTheme() async throws {
-        let (appearance, suite, defaults) = try makeIsolatedAppearance(tag: "cfg")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let appearance = TerminalAppearanceStore(defaults: .init())
+        let defaults = appearance.defaults
         let (checkpoints, dir) = try makeTempCheckpointStore(tag: "cfg")
         defer { removeTempDirectory(dir) }
 
@@ -397,12 +395,12 @@ public enum MobileTerminalSessionControllerTests {
             throw Failure("Stale configuration revision must return .superseded, got \(staleRes)")
         }
 
-        let defaultsCountBeforeZoom = (defaults.persistentDomain(forName: suite) ?? [:]).count
+        let defaultsCountBeforeZoom = defaults.isolatedValues.count
         let hudBefore = ctrl.fontHUDRevision
         ctrl.adjustFontSize(by: 2.0)
         guard abs(ctrl.temporaryFontSizeOffset - 2.0) < 0.01,
               ctrl.fontHUDRevision == hudBefore + 1,
-              (defaults.persistentDomain(forName: suite) ?? [:]).count == defaultsCountBeforeZoom else {
+              defaults.isolatedValues.count == defaultsCountBeforeZoom else {
             throw Failure("adjustFontSize must update temporary offset + HUD without writing UserDefaults")
         }
         ctrl.resetFontSize()

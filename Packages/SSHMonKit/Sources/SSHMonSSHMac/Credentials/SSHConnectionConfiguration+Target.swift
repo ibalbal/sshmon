@@ -1,3 +1,4 @@
+import SSHMonShared
 #if os(macOS)
 import SSHMonCore
 
@@ -9,7 +10,7 @@ extension SSHConnectionConfiguration {
         persistentSession: AirTTYPersistentSession? = nil,
         credentialStore: (any CredentialsStoring)? = nil
     ) throws -> AirTTYConnectionTarget {
-        let store = credentialStore ?? CredentialsStore(allowInteraction: false)
+        let store = credentialStore ?? CredentialsStore(service: AirTTYDataRoot.process.macCredentialService, allowInteraction: false)
         return try connectionTarget(local: local, peerNodeID: peerNodeID, persistentSession: persistentSession) {
             AirTTYMacCredentials.targetIdentityMetadata(for: $0, credentialStore: store)
         }

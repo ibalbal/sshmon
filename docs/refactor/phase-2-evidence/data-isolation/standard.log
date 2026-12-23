@@ -1,0 +1,38 @@
+App/Shared/InProcess/Prototypes/AirTTYConnectionPromptFixtures.swift:146:        detail: AirTTYConnectionPromptScene.AuthDetail = .standard,
+App/Shared/InProcess/Prototypes/AirTTYConnectionPromptFixtures.swift:23:    case authentication(AirTTYPromptKind, AuthDetail = .standard)
+App/Shared/InProcess/Prototypes/AirTTYConnectionPromptFixtures.swift:62:            case .standard: suffix = ""
+App/Shared/InProcess/Prototypes/AirTTYConnectionPromptPrototype.swift:350:        guard case let .authentication(_, detail) = scene else { return .standard }
+App/Shared/iOS/MobileMotion.swift:17:        case .standard(.select): return select
+App/Shared/iOS/MobileMotion.swift:18:        case .standard(.content): return content
+App/Shared/iOS/MobileMotion.swift:19:        case .standard(.value): return value
+App/Shared/iOS/MobileMotion.swift:20:        case .standard(.press): return press
+App/Shared/iOS/MobileMotion.swift:21:        case .standard(.drawIn): return drawIn
+Packages/SSHMonKit/Sources/SSHMonCore/Sprites/PixelSpriteCatalog+CoralAndAmber.swift:12:        gridSize: .standard,
+Packages/SSHMonKit/Sources/SSHMonCore/Sprites/PixelSpriteCatalog+CoralAndAmber.swift:180:        gridSize: .standard,
+Packages/SSHMonKit/Sources/SSHMonCore/Sprites/PixelSpriteCatalog+GoldAndRose.swift:12:        gridSize: .standard,
+Packages/SSHMonKit/Sources/SSHMonCore/Sprites/PixelSpriteCatalog+GoldAndRose.swift:180:        gridSize: .standard,
+Packages/SSHMonKit/Sources/SSHMonCore/Sprites/PixelSpriteCatalog+MintAndCobalt.swift:12:        gridSize: .standard,
+Packages/SSHMonKit/Sources/SSHMonCore/Sprites/PixelSpriteCatalog+MintAndCobalt.swift:180:        gridSize: .standard,
+Packages/SSHMonKit/Sources/SSHMonCore/Sprites/PixelSpriteCatalog+VioletAndCyan.swift:12:        gridSize: .standard,
+Packages/SSHMonKit/Sources/SSHMonCore/Sprites/PixelSpriteCatalog+VioletAndCyan.swift:181:        gridSize: .standard,
+Packages/SSHMonKit/Sources/SSHMonCore/Sprites/PixelSpriteDefinition.swift:21:        gridSize: PixelSpriteGridSize = .standard,
+Packages/SSHMonKit/Sources/SSHMonCore/Sprites/PixelSpriteDefinition.swift:52:        gridSize = try c.decodeIfPresent(PixelSpriteGridSize.self, forKey: .gridSize) ?? .standard
+Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCore.swift:108:        plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
+Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCore.swift:142:        plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
+Packages/SSHMonKit/Sources/SSHMonShared/AirTTYDataRoot.swift:18:                : AirTTYPreferences(system: .standard)
+Packages/SSHMonKit/Sources/SSHMonShared/MobileTransportSupport.swift:234:            return .standard(kind)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/PixelSpriteKitTests.swift:12:        XCTAssertEqual(PixelSpriteGridSize.standard, PixelSpriteGridSize(width: 12, height: 12))
+Packages/SSHMonKit/Tests/SSHMonCoreTests/PixelSpriteKitTests.swift:14:            XCTAssertEqual(sprite.gridSize, .standard, "\(sprite.id) must use 12×12 logical grid")
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointClosureGroupBTests.swift:90:        plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalPluginTests.swift:18:        let plugins = TerminalSessionPlugins.standard
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalProgressChainTests.swift:144:        let plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSemanticSnapshotTests.swift:14:        scrollbackLines: Int = 10_000, plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionB1bTests.swift:32:                plugins: TerminalSessionPlugins.standard + [CountingProbePlugin(recorder: activity)],
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift:32:                plugins: TerminalSessionPlugins.standard + [CountingProbePlugin(recorder: recorder)],
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCoreTests.swift:12:        plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:100:        plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:459:                plugins: TerminalSessionPlugins.standard + [CountingProbePlugin(recorder: recorder, interval: .milliseconds(250))],
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:84:        plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
+Packages/SSHMonKit/Tests/SSHMonSharedTests/HostSnapshotCatalogTests.swift:261:        XCTAssertEqual(MotionPolicy.resolve(.select, reduceMotion: false), .standard(.select))
+Packages/SSHMonKit/Tests/SSHMonSharedTests/HostSnapshotCatalogTests.swift:262:        XCTAssertEqual(MotionPolicy.resolve(.content, reduceMotion: false), .standard(.content))
+Packages/SSHMonKit/Tests/SSHMonSharedTests/HostSnapshotCatalogTests.swift:263:        XCTAssertEqual(MotionPolicy.resolve(.drawIn, reduceMotion: false), .standard(.drawIn))

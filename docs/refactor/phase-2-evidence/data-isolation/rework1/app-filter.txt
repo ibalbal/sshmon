@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+filters=()
+for test in MeshAppTests/testIdentitiesRouteUnifiedAccountSheetArchiveAndServerEditorIntegration AirTTYDataIsolationTests AppleStandardsRemediationTests/testApplicationDidBecomeActiveGuardsNilModelAndCustomDefaultsPreservesStandardAppearance TerminalAppearanceStoreMigrationTests WorkbenchV3RedesignTests/testCommandKTogglesSummonBarInTerminalAndFocusesComposerInBot P209MacMaterialWriteTests P209PullMacTests/testLegacyColdStartAndReplacement MacAppStoreSandboxComplianceTests/testSSHConfigImportIntoAppModelWithKeychainKeyAndDeduplication; do
+  filters+=("-only-testing:SSHMonAppTests/$test")
+done
+bash .build/rework.sh test "${filters[@]}"

@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import SwiftUI
@@ -112,24 +113,23 @@ final class ServerSpritePersistenceTests: XCTestCase {
         await model.shutdown()
     }
 
-    private func makeIsolatedModel(initialServers: [ServerDefinition]) throws -> (AppModel, UserDefaults, () -> Void) {
-        let suiteName = "com.airtty.tests.sprite.legacy.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    private func makeIsolatedModel(initialServers: [ServerDefinition]) throws -> (AppModel, AirTTYPreferences, () -> Void) {
+        let defaults = AirTTYPreferences()
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("at-srv-legacy-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         let mesh = MeshDaemonController(
             isDemo: false, autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("mesh-state", isDirectory: true),
             defaults: defaults
         )
         let model = AppModel(
-            isDemo: false, sharedDirectory: tempDir, autoLaunchMeshDaemon: false,
-            customDefaults: defaults, customMeshController: mesh, initialServers: initialServers
+            isDemo: false, autoLaunchMeshDaemon: false,
+            storage: .memory(defaults: defaults), customMeshController: mesh, initialServers: initialServers
         )
         return (model, defaults, {
-            defaults.removePersistentDomain(forName: suiteName)
             try? FileManager.default.removeItem(at: tempDir)
         })
     }

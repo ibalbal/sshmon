@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import Observation
@@ -9,6 +10,7 @@ import UniformTypeIdentifiers
 @Observable
 final class SSHSFTPSession: Identifiable {
     static let maxConcurrentTransfers = 2
+    private let defaults: AirTTYPreferences
     static let showHiddenKey = "sftp.show-hidden.v1"
     static let autoFollowKey = "sftp.auto-follow-terminal.v1"
 
@@ -34,7 +36,7 @@ final class SSHSFTPSession: Identifiable {
     var showHiddenFiles: Bool {
         didSet {
             if !isDemo, oldValue != showHiddenFiles {
-                UserDefaults.standard.set(showHiddenFiles, forKey: Self.showHiddenKey)
+                defaults.set(showHiddenFiles, forKey: Self.showHiddenKey)
             }
         }
     }
@@ -44,7 +46,7 @@ final class SSHSFTPSession: Identifiable {
     var autoFollowTerminal: Bool = false {
         didSet {
             if !isDemo, oldValue != autoFollowTerminal {
-                UserDefaults.standard.set(autoFollowTerminal, forKey: Self.autoFollowKey)
+                defaults.set(autoFollowTerminal, forKey: Self.autoFollowKey)
             }
         }
     }
@@ -161,6 +163,7 @@ final class SSHSFTPSession: Identifiable {
     }
 
     init(
+        defaults: AirTTYPreferences,
         id: UUID = UUID(),
         sessionKey: SFTPSessionKey? = nil,
         server: ServerDefinition,
@@ -171,6 +174,7 @@ final class SSHSFTPSession: Identifiable {
         isLockedToRoot: Bool = false,
         useSavedCredentials: @escaping () -> Bool = { true }
     ) {
+        self.defaults = defaults
         self.id = id
         self.sessionKey = sessionKey ?? .host(server.id)
         self.server = server
@@ -198,8 +202,8 @@ final class SSHSFTPSession: Identifiable {
             )
             return (target, source)
         }
-        self.showHiddenFiles = isDemo ? false : UserDefaults.standard.bool(forKey: Self.showHiddenKey)
-        self.autoFollowTerminal = isDemo ? false : UserDefaults.standard.bool(forKey: Self.autoFollowKey)
+        self.showHiddenFiles = isDemo ? false : defaults.bool(forKey: Self.showHiddenKey)
+        self.autoFollowTerminal = isDemo ? false : defaults.bool(forKey: Self.autoFollowKey)
         self.quickLookController = SFTPQuickLookController(sessionID: id)
         self.externalEditManager = SFTPExternalEditManager(sessionID: id)
         if isDemo {

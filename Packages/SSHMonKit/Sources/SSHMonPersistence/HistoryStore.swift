@@ -38,9 +38,9 @@ public enum HistoryStoreError: Error, LocalizedError, Sendable, Equatable {
 // deinit only closes the handle after the actor releases its last reference.
 private final class SQLiteConnection: @unchecked Sendable {
     private(set) var handle: OpaquePointer?
-    init(url: URL) throws {
+    init(url: URL?) throws {
         var pointer: OpaquePointer?
-        let code = sqlite3_open_v2(url.path, &pointer, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil)
+        let code = sqlite3_open_v2(url?.path ?? ":memory:", &pointer, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil)
         guard code == SQLITE_OK, let pointer else {
             if let pointer { sqlite3_close(pointer) }
             throw HistoryStoreError.database(code)
@@ -76,11 +76,13 @@ public actor HistoryStore {
     private var insertsSinceCleanup = 0
     private var metricColumns: [String] { Self.metricColumns }
 
-    public init(url: URL, retention: HistoryRetention = .default) throws {
+    public init(url: URL?, retention: HistoryRetention = .default) throws {
         guard retention.isValid else { throw HistoryStoreError.invalidRetention }
         self.retention = retention
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                                 attributes: [.posixPermissions: 0o700])
+        if let url {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
         connection = try SQLiteConnection(url: url)
         guard let db = connection.handle else { throw HistoryStoreError.closed }
         do {
@@ -112,7 +114,7 @@ public actor HistoryStore {
         """
         let code = sqlite3_exec(db, sql, nil, nil, nil)
         guard code == SQLITE_OK else { try? connection.close(); throw HistoryStoreError.database(code) }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        if let url { try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
     }
 
     public func append(_ sample: BasicHistorySample, now: Date = Date()) throws { try append(samples: [sample], now: now) }

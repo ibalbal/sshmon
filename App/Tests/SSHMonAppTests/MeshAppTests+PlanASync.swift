@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import XCTest
@@ -9,9 +10,7 @@ extension MeshAppTests {
 
     @MainActor
     func testPlanAAdaptiveSyncLoopAdjustsInterval15sTo3sAndPersistsToggle() async throws {
-        let suiteName = "com.sshmon.tests.planA.adaptive.\(UUID().uuidString)"
-        let testDefaults = UserDefaults(suiteName: suiteName)!
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+        let testDefaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-plana-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -33,6 +32,7 @@ extension MeshAppTests {
         let controller = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: mockIPC,
@@ -87,9 +87,7 @@ extension MeshAppTests {
     @MainActor
     func testAppModelPrivacyRedactionAndImmediateDebouncedPushOnStateChange() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.sshmon.tests.planA.privacy.\(UUID().uuidString)"
-        let testDefaults = UserDefaults(suiteName: suiteName)!
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+        let testDefaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-privacy-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -124,13 +122,14 @@ extension MeshAppTests {
         )
         let controller = MeshDaemonController(
             isDemo: false, autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: mockIPC, defaults: testDefaults, snapshotDebounceDuration: .milliseconds(35)
         )
         let model = AppModel(
-            isDemo: true, sharedDirectory: tempDir.appendingPathComponent("shared", isDirectory: true),
-            autoLaunchMeshDaemon: false, customDefaults: testDefaults, customMeshController: controller,
+            isDemo: true,
+            autoLaunchMeshDaemon: false, storage: .memory(defaults: testDefaults), customMeshController: controller,
             initialServers: [sshServer, unnamedSSHServer, peerSelfServer]
         )
 

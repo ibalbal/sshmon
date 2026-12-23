@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import SSHMonTestSupport
@@ -336,14 +337,11 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         let model: AppModel
         let service: FakeConnectionService
         let stateDir: URL
-        let suiteName: String
-        let defaults: UserDefaults
+        let defaults: AirTTYPreferences
     }
 
     private func makeHarness(servers: [ServerDefinition]) throws -> Harness {
-        let suiteName = "com.airtty.tests.fix4.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
+        let defaults = AirTTYPreferences()
         let stateDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("airtty-fix4-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
@@ -351,6 +349,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         let meshCtrl = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: stateDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: stateDir,
             defaults: defaults
@@ -368,18 +367,16 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         ))
         let model = AppModel(
             isDemo: false,
-            sharedDirectory: stateDir.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
+            storage: .memory(defaults: defaults),
             customMeshController: meshCtrl,
             initialServers: servers,
             connectionService: service
         )
-        return Harness(model: model, service: service, stateDir: stateDir, suiteName: suiteName, defaults: defaults)
+        return Harness(model: model, service: service, stateDir: stateDir, defaults: defaults)
     }
 
     private func cleanupHarness(_ harness: Harness) {
-        harness.defaults.removePersistentDomain(forName: harness.suiteName)
         if FileManager.default.fileExists(atPath: harness.stateDir.path) {
             do { try FileManager.default.removeItem(at: harness.stateDir) } catch {
                 XCTFail("Failed to remove temp state dir: \(error)")

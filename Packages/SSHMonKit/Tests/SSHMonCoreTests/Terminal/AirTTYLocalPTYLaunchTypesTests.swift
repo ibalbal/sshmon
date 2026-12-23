@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import os
 import SSHMonTestSupport
@@ -981,10 +982,8 @@ final class AirTTYLocalPTYLaunchTypesTests: XCTestCase {
 
     @MainActor
     private func makeIsolatedAppearanceStore() -> TerminalAppearanceStore {
-        let suite = "com.airtty.tests.localpty.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = AirTTYPreferences()
         addTeardownBlock {
-            defaults.removePersistentDomain(forName: suite)
         }
         return TerminalAppearanceStore(defaults: defaults)
     }

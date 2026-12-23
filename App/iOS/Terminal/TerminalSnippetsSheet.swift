@@ -6,7 +6,8 @@ import UIKit
 struct TerminalSnippetsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
-    @Bindable var vault: TerminalSnippetStore = .shared
+    @Environment(MobileAppModel.self) private var model: MobileAppModel?
+    @Bindable var vault: TerminalSnippetStore
     var initialParameterEntry: TerminalSnippet?
     let onRunCommand: (String, Bool) -> Void
 
@@ -84,7 +85,7 @@ struct TerminalSnippetsSheet: View {
                     Button("关闭") { dismiss() }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    MobileSnippetSyncButton()
+                    if let model { MobileSnippetSyncButton(service: model.snippetSync) }
                     Button {
                         showingCreator.toggle()
                     } label: {

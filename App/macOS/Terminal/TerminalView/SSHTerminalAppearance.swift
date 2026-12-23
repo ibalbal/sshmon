@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import SSHMonCore
@@ -103,65 +104,51 @@ enum SSHTerminalAppearance {
         }
     }
 
-    @MainActor static func makeEphemeralDemoStore(
-        tag: String = UUID().uuidString
-    ) -> (store: TerminalAppearanceStore, suiteName: String) {
-        let suiteName = "com.airtty.demo.terminalAppearance.\(tag)"
-        let isolatedDefaults = UserDefaults(suiteName: suiteName) ?? UserDefaults()
-        isolatedDefaults.removePersistentDomain(forName: suiteName)
-        return (TerminalAppearanceStore(defaults: isolatedDefaults), suiteName)
-    }
-
-    nonisolated static func discardEphemeralDemoStore(suiteName: String?) {
-        guard let suiteName, !suiteName.isEmpty else { return }
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
-    }
-
-    static func preferredShellIntegrationAutoInject(defaults: UserDefaults? = .standard) -> Bool {
+    static func preferredShellIntegrationAutoInject(defaults: AirTTYPreferences?) -> Bool {
         defaults?.object(forKey: shellIntegrationAutoInjectKey) as? Bool ?? false
     }
 
-    static func savePreferredShellIntegrationAutoInject(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+    static func savePreferredShellIntegrationAutoInject(_ enabled: Bool, defaults: AirTTYPreferences?) {
         defaults?.set(enabled, forKey: shellIntegrationAutoInjectKey)
     }
 
-    static func preferredOptionAsMeta(defaults: UserDefaults? = .standard) -> Bool {
+    static func preferredOptionAsMeta(defaults: AirTTYPreferences?) -> Bool {
         defaults?.object(forKey: optionAsMetaKey) as? Bool ?? false
     }
 
-    static func savePreferredOptionAsMeta(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+    static func savePreferredOptionAsMeta(_ enabled: Bool, defaults: AirTTYPreferences?) {
         defaults?.set(enabled, forKey: optionAsMetaKey)
     }
 
-    static func preferredConfirmMultilinePaste(defaults: UserDefaults? = .standard) -> Bool {
+    static func preferredConfirmMultilinePaste(defaults: AirTTYPreferences?) -> Bool {
         defaults?.object(forKey: confirmMultilinePasteKey) as? Bool ?? true
     }
 
-    static func savePreferredConfirmMultilinePaste(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+    static func savePreferredConfirmMultilinePaste(_ enabled: Bool, defaults: AirTTYPreferences?) {
         defaults?.set(enabled, forKey: confirmMultilinePasteKey)
     }
 
-    static func preferredCopyOnSelect(defaults: UserDefaults? = .standard) -> Bool {
+    static func preferredCopyOnSelect(defaults: AirTTYPreferences?) -> Bool {
         defaults?.object(forKey: copyOnSelectKey) as? Bool ?? true
     }
 
-    static func savePreferredCopyOnSelect(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+    static func savePreferredCopyOnSelect(_ enabled: Bool, defaults: AirTTYPreferences?) {
         defaults?.set(enabled, forKey: copyOnSelectKey)
     }
 
-    static func preferredAllowMouseReporting(defaults: UserDefaults? = .standard) -> Bool {
+    static func preferredAllowMouseReporting(defaults: AirTTYPreferences?) -> Bool {
         defaults?.object(forKey: allowMouseReportingKey) as? Bool ?? true
     }
 
-    static func savePreferredAllowMouseReporting(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+    static func savePreferredAllowMouseReporting(_ enabled: Bool, defaults: AirTTYPreferences?) {
         defaults?.set(enabled, forKey: allowMouseReportingKey)
     }
 
-    static func preferredRightClickMouseReporting(defaults: UserDefaults? = .standard) -> Bool {
+    static func preferredRightClickMouseReporting(defaults: AirTTYPreferences?) -> Bool {
         defaults?.object(forKey: rightClickMouseReportingKey) as? Bool ?? false
     }
 
-    static func savePreferredRightClickMouseReporting(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+    static func savePreferredRightClickMouseReporting(_ enabled: Bool, defaults: AirTTYPreferences?) {
         defaults?.set(enabled, forKey: rightClickMouseReportingKey)
     }
 

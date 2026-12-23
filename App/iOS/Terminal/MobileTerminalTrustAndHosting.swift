@@ -177,12 +177,6 @@ public struct MobileTerminalTrustContext: Sendable {
         self.login = login
     }
 
-    public static func defaultCheckpointDirectoryURL() -> URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("AirTTY", isDirectory: true)
-            .appendingPathComponent("terminal-checkpoints", isDirectory: true)
-    }
-
     /// Normalizes a server URL to `<scheme>://<host>[:<non-default-port>]` so identical user IDs
     /// on distinct servers never collide in the checkpoint namespace (§13.9.1).
     public static func canonicalServerOrigin(from rawServerURL: String) -> String? {

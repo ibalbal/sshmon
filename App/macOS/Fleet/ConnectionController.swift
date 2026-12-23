@@ -60,7 +60,7 @@ final class ConnectionController {
             return
         }
         let peerID = Self.usesPeerMetricsMonitoring(for: server) ? server.peerNodeID : nil
-        let coordinator = SSHCoordinator(service: service, detailInitiallyActive: model.isDetailVisible)
+        let coordinator = SSHCoordinator(service: service, detailInitiallyActive: model.isDetailVisible, defaults: model.defaults)
         self.coordinator = coordinator
         let useSaved = model.useSavedCredentials
         var configuration = server.sshConfiguration(

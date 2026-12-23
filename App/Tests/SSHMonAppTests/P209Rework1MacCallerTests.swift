@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import SSHMonSSHMac
 import SSHMonTestSupport
@@ -14,17 +15,15 @@ final class P209Rework1MacCallerTests: XCTestCase {
     private func makeModel(service: FakeConnectionService) throws -> AppModel {
         let restore = SSHIdentityRegistry.shared.makeRestorer()
         addTeardownBlock { restore() }
-        let suite = "com.airtty.tests.p209-caller.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = AirTTYPreferences()
         let savedJumps = SSHJumpChannelRegistry.shared.allChannels()
         let model = AppModel(
-            isDemo: false, autoLaunchMeshDaemon: false, customDefaults: defaults,
+            isDemo: false, autoLaunchMeshDaemon: false, storage: .memory(defaults: defaults),
             initialServers: [server], connectionService: service
         )
         model.states[server.id]?.useSavedCredentials = false
         addTeardownBlock { @MainActor in
             await model.shutdown()
-            defaults.removePersistentDomain(forName: suite)
             SSHJumpChannelRegistry.shared.replaceAll(savedJumps)
         }
         return model
@@ -43,7 +42,7 @@ final class P209Rework1MacCallerTests: XCTestCase {
             let registry = AirTTYCredentialBindingRegistry()
             registry.syncSnapshot(servers: [host], jumps: [])
             let store = R2CountingMacStore()
-            let state = HostState(server: host)
+            let state = HostState(server: host, defaults: .init())
             let controller = ConnectionController(model: state, service: service, credentialBindingRegistry: registry, credentialStore: store)
             controller.connect(automatic: true)
             if offloaded {
@@ -110,6 +109,7 @@ final class P209Rework1MacCallerTests: XCTestCase {
         observeSharedPresentation(ConnectionClient(transport: LocalScriptedPresentationTransport()),
                                   credentialStore: InMemoryTagCredentialStore(), bindingRegistry: registry)
         let files = SSHSFTPSession(
+            defaults: .init(),
             server: server, isDemo: false, connectionService: service, useSavedCredentials: { false }
         )
         let terminal = SSHTerminalSession(server: server, isDemo: false, useSavedCredentials: { false }, connectionService: service, appearanceStore: makeTestAppearanceStore())
@@ -134,7 +134,7 @@ final class P209Rework1MacCallerTests: XCTestCase {
             let store = InMemoryTagCredentialStore()
             observeSharedPresentation(ConnectionClient(transport: LocalScriptedPresentationTransport()),
                                       credentialStore: store, bindingRegistry: registry)
-            let state = HostState(server: server)
+            let state = HostState(server: server, defaults: .init())
             let controller = ConnectionController(model: state, service: service, credentialBindingRegistry: registry)
             let before = AirTTYConnectionPresentation.shared.resolvedPasswordSaves
             controller.connect(password: .init(host: server.host, username: server.username, password: "tag:manual", remember: remember))
@@ -159,7 +159,7 @@ final class P209Rework1MacCallerTests: XCTestCase {
         let store = InMemoryTagCredentialStore()
         observeSharedPresentation(ConnectionClient(transport: LocalScriptedPresentationTransport()),
                                   credentialStore: store, bindingRegistry: registry)
-        let state = HostState(server: server)
+        let state = HostState(server: server, defaults: .init())
         let controller = ConnectionController(model: state, service: service, credentialBindingRegistry: registry)
         let before = AirTTYConnectionPresentation.shared.resolvedPasswordSaves
         controller.connect(password: .init(host: server.host, username: server.username, password: "unused", remember: true))

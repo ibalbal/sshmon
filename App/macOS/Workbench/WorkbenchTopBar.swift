@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import SwiftUI
 import SSHMonCore
@@ -14,7 +15,7 @@ private struct WorkbenchWindowDragArea: NSViewRepresentable {
                 return
             }
             if event.clickCount == 2 {
-                let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
+                let action = AirTTYDataRoot.systemPreference("AppleActionOnDoubleClick") as? String ?? "Maximize"
                 if action == "Minimize" {
                     window.performMiniaturize(nil)
                 } else if action != "None" {

@@ -288,9 +288,7 @@ final class SettingsTokensAndSafeSaveTests: XCTestCase {
 
     func testSettingsWindowButtonsDynamicTitleAndLastPaneRestoration() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.airtty.tests.settings.restore.\(UUID().uuidString)"
-        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+        let testDefaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("at-settings-restore-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -405,32 +403,30 @@ final class SettingsTokensAndSafeSaveTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeIsolatedModel(initialServers: [ServerDefinition]) throws -> (AppModel, UserDefaults, () -> Void) {
-        let suiteName = "com.airtty.tests.settings.tokens.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+    private func makeIsolatedModel(initialServers: [ServerDefinition]) throws -> (AppModel, AirTTYPreferences, () -> Void) {
+        let defaults = AirTTYPreferences()
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("at-settings-tokens-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         let model = makeModel(defaults: defaults, tempDir: tempDir, servers: initialServers)
         return (model, defaults, {
-            defaults.removePersistentDomain(forName: suiteName)
             try? FileManager.default.removeItem(at: tempDir)
         })
     }
 
-    private func makeModel(defaults: UserDefaults, tempDir: URL, servers: [ServerDefinition]) -> AppModel {
+    private func makeModel(defaults: AirTTYPreferences, tempDir: URL, servers: [ServerDefinition]) -> AppModel {
         let mesh = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("mesh-state", isDirectory: true),
             defaults: defaults
         )
         return AppModel(
             isDemo: false,
-            sharedDirectory: tempDir,
             autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
+            storage: .memory(defaults: defaults),
             customMeshController: mesh,
             initialServers: servers
         )

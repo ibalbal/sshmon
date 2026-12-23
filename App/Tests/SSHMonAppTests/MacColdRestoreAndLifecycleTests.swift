@@ -52,7 +52,6 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
             service: writerService,
             sharedStateDir: stateDir
         )
-        defer { writer.defaults.removePersistentDomain(forName: writer.suiteName) }
 
         let tab1Primary = try XCTUnwrap(writer.model.createAdditionalTerminalSession(for: serverMain.id))
         tab1Primary.shellIntegrationAutoInject = false
@@ -200,7 +199,6 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
             service: readerService,
             sharedStateDir: stateDir
         )
-        defer { reader.defaults.removePersistentDomain(forName: reader.suiteName) }
 
         // Verify hostNodeID mismatch check: if a checkpoint's hostNodeID differs from expected node,
         // buildRestorePlan MUST reject that checkpoint before displaying it.
@@ -308,7 +306,6 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
 
         let harness = try makeIsolatedTestHarness(servers: [server], closeConfirmation: confirmation)
         scheduleDirectoryCleanup(harness.stateDir)
-        defer { harness.defaults.removePersistentDomain(forName: harness.suiteName) }
         let service = harness.service
         let model = harness.model
 

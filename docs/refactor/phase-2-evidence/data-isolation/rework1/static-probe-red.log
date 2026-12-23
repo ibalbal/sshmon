@@ -1,0 +1,7 @@
+Packages/SwiftTerm/Sources/SwiftTerm/iOS/DataIsolationNegativeProbe.swift:1: UserDefaults .standard
+Packages/SwiftTerm/Sources/SwiftTerm/iOS/DataIsolationNegativeProbe.swift:3: com.airtty.mac.credentials
+Packages/SwiftTerm/Sources/SwiftTerm/iOS/DataIsolationNegativeProbe.swift:4: com.airtty.ios.secrets
+Packages/SwiftTerm/Sources/SwiftTerm/iOS/DataIsolationNegativeProbe.swift:5: SSHMaterialStorage()
+python3: warning: confstr() failed with code 5: couldn't get path of DARWIN_USER_TEMP_DIR; using /tmp instead
+FAIL: inject storage from AirTTYDataRoot
+exit=1

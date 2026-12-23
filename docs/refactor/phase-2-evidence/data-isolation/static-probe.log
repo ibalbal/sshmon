@@ -1,0 +1,3 @@
+App/DataIsolationNegativeProbe.swift:1:let deliberatelyUnsafe = UserDefaults.standard
+App/DataIsolationNegativeProbe.swift:2:let unsafePath = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+FAIL: inject the data root or its preferences instead of accessing a default store

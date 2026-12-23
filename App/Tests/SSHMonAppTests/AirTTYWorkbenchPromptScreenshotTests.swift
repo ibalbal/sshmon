@@ -152,7 +152,7 @@ final class AirTTYWorkbenchPromptScreenshotTests: XCTestCase {
     private func makeWorkbench() throws -> WorkbenchCapture {
         let server = ServerDefinition(name: "prod-1", host: "prod-1", username: "deploy")
         let model = AppModel(isDemo: true, autoLaunchMeshDaemon: false, initialServers: [server])
-        model.appAppearance = .light
+        model.updateAppAppearance(.light)
         let state = WorkbenchState(app: model.workbenchApp)
         state.selectedNodeID = server.id
         state.sidebarVisible = true
@@ -204,7 +204,7 @@ final class AirTTYWorkbenchPromptScreenshotTests: XCTestCase {
         let host = try XCTUnwrap(model.states[server.id])
         let session = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
         session.showPreview()
-        let files = SSHSFTPSession(server: server, isDemo: true)
+        let files = SSHSFTPSession(defaults: .init(), server: server, isDemo: true)
         files.status = .failed
         files.currentPath = "/home/deploy"
         files.entries = [

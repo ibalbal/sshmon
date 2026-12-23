@@ -190,7 +190,7 @@ extension MobileIOSFeatureVerificationSuite {
             }
 
             // Cached Tier C item MUST NOT be approved by a sparse route omitting risk/tier/category!
-            let store = CockpitInboxStore()
+            let store = CockpitInboxStore(dataRoot: .memory())
             let tierC = CockpitApprovalItem(
                 id: "apr-tier-c", sessionID: "s1", nodeID: "n1",
                 commandPreviewRedacted: "git push -f", riskLevel: .high, policyTier: .tierCEscalate, nonce: "n-ok"

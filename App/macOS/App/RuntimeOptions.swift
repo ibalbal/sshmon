@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Observation
 import ServiceManagement
@@ -40,17 +41,18 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
     @ObservationIgnored var onSelectTerminalNotification: ((UUID, UUID?, UUID?) -> Void)?
     @ObservationIgnored var terminalNotificationSinkForTesting: ((TerminalNotificationPayload) -> Void)?
     let isDemo: Bool
-    @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private let defaults: AirTTYPreferences
     nonisolated static let terminalNotificationsKey = "terminal.notifications.enabled.v1"
     nonisolated private static var canUseUserNotificationCenter: Bool {
         Bundle.main.bundlePath.hasSuffix(".app")
     }
 
-    nonisolated static func preferredTerminalNotificationsEnabled(defaults: UserDefaults = .standard) -> Bool {
+    nonisolated static func preferredTerminalNotificationsEnabled(defaults: AirTTYPreferences) -> Bool {
         defaults.object(forKey: terminalNotificationsKey) as? Bool ?? true
     }
 
-    init(isDemo: Bool) {
+    init(isDemo: Bool, defaults: AirTTYPreferences) {
+        self.defaults = defaults
         self.isDemo = isDemo
         super.init()
         guard !isDemo else { notificationMessage = "DEMO 不发送通知，也不更改系统设置。"; loginMessage = "DEMO 不更改登录启动。"; return }

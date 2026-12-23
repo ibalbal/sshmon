@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import Observation
 import os
@@ -25,7 +26,6 @@ final class MobileSnippetSyncService {
         let localCount: Int
     }
 
-    static let shared = MobileSnippetSyncService()
     private static let logger = Logger(subsystem: "com.airtty.ios", category: "snippet-sync")
 
     private(set) var isSyncing = false
@@ -39,10 +39,10 @@ final class MobileSnippetSyncService {
     @ObservationIgnored private var inFlightID: UUID?
 
     init(
-        store: TerminalSnippetStore = .shared,
-        defaults: UserDefaults? = .standard,
+        store: TerminalSnippetStore,
+        defaults: AirTTYPreferences?,
         storageKey: String = TerminalSnippetStore.defaultStorageKey,
-        stateDirectory: URL = MobileSecureJSONFile.applicationSupportDirectory(named: "SnippetSync")
+        stateDirectory: URL
     ) {
         journal = MobileSnippetAccountJournal(store: store, defaults: defaults, storageKey: storageKey, directory: stateDirectory)
     }

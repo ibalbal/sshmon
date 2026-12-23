@@ -362,11 +362,11 @@ struct MobileFullScreenTerminalView: View {
                     }
                 )
             case .openSnippets(let parameterSnippet):
-                TerminalSnippetsSheet(initialParameterEntry: parameterSnippet) { command, autoExec in
+                TerminalSnippetsSheet(vault: terminalStore.snippets, initialParameterEntry: parameterSnippet) { command, autoExec in
                     targetSession.sendCommandText(command, executeImmediately: autoExec)
                 }
                 .onDisappear {
-                    targetSession.syncCustomSnippets(TerminalSnippetStore.shared.snippets)
+                    targetSession.syncToolbarSnippets(from: terminalStore.snippets)
                 }
             case .openSFTP(let initialPath):
                 MobileSFTPBrowserSheet(
@@ -377,6 +377,7 @@ struct MobileFullScreenTerminalView: View {
                 )
             case .openPortForward(let port):
                 MobilePortForwardSheet(
+                    defaults: terminalStore.appearanceStore.defaults,
                     title: targetSession.title,
                     target: targetSession.target,
                     credentialSource: targetSession.credentialSource,

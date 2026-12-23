@@ -258,6 +258,7 @@ struct AirTTYFakeNetd {
             isDemo: false,
             dataRoot: dataRoot,
             ipcClient: client ?? self.client,
+            defaults: .init(),
             netdURLProvider: { executable },
             launchAgentController: DaemonLaunchAgentController(
                 service: launchAgent ?? AirTTYMockLaunchAgentService(bundled: false, status: .notFound)

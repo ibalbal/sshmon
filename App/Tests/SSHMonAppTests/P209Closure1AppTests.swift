@@ -159,7 +159,7 @@ final class P209Closure1AppTests: XCTestCase {
 
         let service = P209MonitorService()
         var monitorHandles = service.base.openedMonitorHandles.makeAsyncIterator()
-        let hostState = HostState(server: serverA, isDemo: false)
+        let hostState = HostState(server: serverA, isDemo: false, defaults: .init())
         let controller = ConnectionController(
             model: hostState,
             service: service,
