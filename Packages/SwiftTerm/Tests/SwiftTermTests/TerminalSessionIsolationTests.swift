@@ -160,6 +160,40 @@ final class TerminalSessionIsolationTests: XCTestCase {
     }
 
     #if canImport(QuartzCore) && canImport(Metal)
+    private final class ProbedLayer: CAMetalLayer {
+        var onParentRead: (() -> Void)?
+        override var superlayer: CALayer? {
+            onParentRead?()
+            return super.superlayer
+        }
+    }
+
+    func testLayerSwapAllowsDriverReadsDuringParentLookup() throws {
+        let container = CALayer()
+        let old = ProbedLayer()
+        // The container becomes known only after driver initialization.
+        let driver = TerminalMetalLayerSwapDriver(initialLayer: old)
+        container.addSublayer(old)
+        let oldID = driver.activeLayerID
+        let read = DispatchSemaphore(value: 0)
+        old.onParentRead = { [weak old] in
+            old?.onParentRead = nil
+            Thread.detachNewThread {
+                XCTAssertEqual(driver.activeLayerID, oldID)
+                read.signal()
+            }
+            XCTAssertEqual(read.wait(timeout: .now() + 3), .success, "parent lookup blocks driver reads")
+        }
+        let swap = driver.swapToFreshLayer(forSessionID: 2, clearColor: .black)
+        XCTAssertNil(old.onParentRead)
+        XCTAssertNil(old.superlayer)
+        XCTAssertEqual(swap.revokedLayerID, oldID)
+        XCTAssertTrue(try XCTUnwrap(driver.currentMetalLayer).superlayer === container)
+        _ = driver.detachActiveLayerForUnbind()
+        _ = driver.swapToFreshLayer(forSessionID: 3, clearColor: .black)
+        XCTAssertTrue(try XCTUnwrap(driver.currentMetalLayer).superlayer === container)
+    }
+
     func testPhysicalCAMetalLayerSwapDriverDetachesHidesOldLayerAndInstallsFreshClearLayer() throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
             throw XCTSkip("Metal device unavailable")

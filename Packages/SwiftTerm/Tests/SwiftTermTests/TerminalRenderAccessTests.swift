@@ -14,6 +14,65 @@ final class TerminalRenderAccessTests: XCTestCase {
         state.withLock { $0.feed(text: "private") }
     }
 
+    func testTicketReadsCompleteDuringHandoff() {
+        let access = TerminalRenderAccess()
+        let ticket = TerminalRenderAccessTicket(owner: access, generation: access.snapshot.generation)
+        let read = DispatchSemaphore(value: 0)
+        XCTAssertTrue(ticket.commit {
+            Thread.detachNewThread {
+                XCTAssertTrue(ticket.isCurrent)
+                XCTAssertTrue(ticket.isVisible)
+                read.signal()
+            }
+            XCTAssertEqual(read.wait(timeout: .now() + 3), .success, "ticket read blocked by handoff")
+        })
+    }
+
+    func testSceneSubmissionAllowsConcurrentAccessReads() {
+        let access = TerminalRenderAccess()
+        let ticket = TerminalRenderAccessTicket(owner: access, generation: access.snapshot.generation)
+        var scene = TerminalRenderFixtureBuilder.makeScene()
+        scene.renderTicket = ticket
+        let read = DispatchSemaphore(value: 0)
+        XCTAssertTrue(scene.commitIfAuthorized {
+            Thread.detachNewThread { [scene] in
+                XCTAssertTrue(scene.hasRenderAccess)
+                read.signal()
+            }
+            XCTAssertEqual(read.wait(timeout: .now() + 3), .success, "scene read blocked by submission")
+        })
+    }
+
+    func testConcurrentCommitsCannotHandoffAfterRevokeReturns() {
+        for _ in 0..<100 {
+            let access = TerminalRenderAccess()
+            let ticket = TerminalRenderAccessTicket(owner: access, generation: access.snapshot.generation)
+            let revoked = OSAllocatedUnfairLock(initialState: false)
+            let firstHandoff = DispatchSemaphore(value: 0)
+            let workers = DispatchGroup()
+            var scene = TerminalRenderFixtureBuilder.makeScene()
+            scene.renderTicket = ticket
+            for worker in 0..<4 {
+                DispatchQueue.global().async(group: workers) { [scene] in
+                    for attempt in 0..<100 {
+                        let handoff = {
+                            if attempt == 0 { firstHandoff.signal() }
+                            XCTAssertFalse(revoked.withLock { $0 }, "late handoff")
+                        }
+                        let accepted = worker < 2 ? ticket.commit(handoff) : scene.commitIfAuthorized(handoff)
+                        if !accepted { break }
+                    }
+                }
+            }
+            XCTAssertEqual(firstHandoff.wait(timeout: .now() + 3), .success)
+            XCTAssertTrue(access.transition(to: .revoked))
+            revoked.withLock { $0 = true }
+            XCTAssertFalse(ticket.commit { XCTFail("handoff after revoke") })
+            XCTAssertFalse(scene.commitIfAuthorized { XCTFail("submission after revoke") })
+            XCTAssertEqual(workers.wait(timeout: .now() + 3), .success)
+        }
+    }
+
     private func assertEmpty(_ frame: TerminalRenderFrame, line: UInt = #line) {
         XCTAssertTrue(frame.lines.isEmpty, line: line)
         XCTAssertTrue(frame.dirtyLines.isEmpty, line: line)
