@@ -123,3 +123,47 @@ xcodebuild … -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests \
 - 会话列表的字符串（包括原有的「接回」「暂无会话」和新增的「显示标签页」）在 `Localizable.xcstrings` 中都没有英文条目。这是 05D-2 遗留，本卡没有补。
 - H7 属于同一类问题：App 内其他纯图标的无边框 `Menu`（`MonitorDockView`、`PanelView*`、`TerminalTopToolbar*`、`SSHSFTPPane*`、`FleetServerRowView` 等）很可能同样被读成符号名，应统一改用 `WorkbenchMenuSymbol`（或把它移到 SharedUI）。这些文件不在本卡范围。
 - 没有真机 VoiceOver 录屏。H7 的证据是测试直接读取 `NSPopUpButton` 会被朗读的名字。
+
+## 返工 1（回应 Codex REJECT：`docs/refactor/dispatch/SESSION-list-review-codex.last.md`）
+
+### 做了什么
+- **H6：原地替换叶子。** 分屏树的所有者 `TerminalSplitContainer` 新增了 `replaceLeaf(_:) -> Pane?`。
+  - 它在同一个位置换掉旧叶子，叶子数和布局都不变，不占分屏名额。
+  - 单窗格和多窗格、本机和 SSH 走同一条路径。
+  - `startShellReplacing` 改成 async，步骤是：先按「关闭显示」收尾旧窗格（detach），再 `replaceLeaf`，然后聚焦新窗格，最后 `persistWorkspaceLayoutManifest()`。冷启动时恢复的布局指向新叶子。
+- **标签身份与窗格身份分离。**
+  - 容器的 `primarySessionID` 改成 `id`（标签自身的身份）。
+  - 本机标签在注册时分配新的 `UUID()`，不再用首个窗格 ID 当键。本机窗格 ID 就是存档 ID，重开历史时会复用，所以 P0「重开 A 的历史覆盖原标签」这一类问题由「标识不同即不复用」整体消除。
+  - SSH 标签的身份仍是锚点对象的 `.id`。窗格对象每次都生成新的 `.id`，所以没有碰撞。侧栏的 SSH 标签项改为读取当前显示的窗格（`displaySession`）的状态，不再读锚点。
+  - 舞台契约 `WorkbenchStageTerminal.local` 和 `WorkbenchStageContent.localTerminal` 由 `(sessionID)` 改成 `(tabID:, paneID:)`，与 remote 对称。`resolve` 的输入由 `localSessionIDs: Set` 改成 `localTabs: [tabID: 显示的 paneID]`，`localSessionID` 改名为 `localTabID`。
+  - 迁移了按 ID 查找的调用点：`focusDisplayedWorkbenchTerminal`、`localPTYSession(for:)`（窗格 ID 或标签 ID）、冷启动 `restoreLocalTab` / `existingRestoredWorkbenchTabID`、bot 配额 / IO、通知 / 审批 / 动作中取容器 `id` 的地方。
+- **P1 关闭。** 删除了视图层自行添加的「关闭标签页」。行的所有动作（包括 `.closeDisplay` / `.detach` / `.terminate`）都来自 Directory，并按行的 `openTab` ref 定位到该行自己的窗格。侧栏的选中判断、items 查找和 bot 过滤改用 `AppModel.directoryTab(ref)`，由所有者把 ref 映射到 `(标签 id, 是否为聚焦窗格)`。
+
+### 删除的符号
+- `startShellTab(...)`，以及 `Array.move` 辅助函数（整个「先分屏再删除」的替换路径）
+- `TerminalSplitContainer.primarySessionID`
+- `TerminalSplitContainer.resetToPrimary()`：由 `restoreSplitLayout(tree: .init(leaf: id), companions: [])` 取代
+- `WorkbenchSessionLine.close`、`WorkbenchSessionActions`（视图层的关闭项）
+- `WorkbenchSidebarView.onCloseSession`
+- `WorkbenchStageContent.localSessionID`、`.local(sessionID:)`、`.localTerminal(sessionID:)`
+- `launchWorkbenchSession` 的 `UUID?` 返回值（已无调用方，恢复为 Void）
+
+### 改动的文件
+- 生产代码：`App/macOS/Terminal/Session/TerminalSplitContainer.swift`、`TerminalSplitContainer+SSH.swift`、`SSHTerminalSession+NotificationsAndViewport.swift`、`TerminalApprovalRegistry.swift`、`AppModel+TerminalFeatures.swift`；`App/macOS/App/AppModel+SessionReplacement.swift`、`AppModel+SessionManagement.swift`、`AppModel+SessionDirectory.swift`、`AppModel+WorkbenchSessions.swift`、`AppModel+WorkbenchActions.swift`、`AppModel+TerminalColdRestore.swift`、`AppModel+Workbench.swift`；`App/macOS/Workbench/LocalPTYSession.swift`、`WorkbenchLocalTab.swift`、`WorkbenchStageResolution.swift`、`WorkbenchWindowController.swift`、`WorkbenchRootView.swift`、`WorkbenchRootView+Stage.swift`、`WorkbenchRootView+Sidebar.swift`、`WorkbenchCommandRouter.swift`、`WorkbenchM3Wiring.swift`、`WorkbenchSidebarView.swift`、`WorkbenchSidebarView+Locations.swift`、`WorkbenchSessionLine.swift`、`Bots/AppModel+WorkbenchBotIO.swift`。
+- 测试：
+  - 新增 `App/Tests/SSHMonAppTests/WorkbenchSessionReplacementTests.swift`。
+  - 修改 `WorkbenchSessionListTests.swift`：H6 现在断言标签身份和位置不变，窗格被原地换掉。
+  - 修改 `MacSessionDirectoryScreenshots.swift`、`MacParityTests.swift`、`MacP205CDFix3RegressionTests.swift`、`MacP205CDFix3RegressionTests+StageMatrix.swift`、`MacP205CDFix2RegressionTests+WindowIsolation.swift`：这些测试原来把窗格 ID 当标签 ID 用，现改为标签 ID / `localTab(containing:)` / `(tabID:, paneID:)`。
+
+### 测试
+- **RED**（`.build/session-list/rework-red.log`）：临时把生产代码改回旧行为（标签以窗格 ID 为键，替换受分屏名额限制），跑完已恢复。
+  - `testNewShellReplacesPaneOfFullSplitInPlace` 报 `caught error: "unavailable"`。
+  - `testReopeningReplacedFirstPaneKeepsItsFormerTab` 报 `("1") is not equal to ("2")`，标签被覆盖，并报出「A tab identity never names a pane」。
+  - `testReplacedLayoutColdRestoresToNewLeaf` 和 `testClosingRowClosesItsOwnPaneNotTheFocusedOne` 在这次变异下仍通过，属于回归护栏。原来那个关闭缺陷在视图层，新增的关闭用例只覆盖 Directory 路径，没有复现它；它是靠删掉视图层的入口从结构上消除的。
+- **GREEN**（`.build/session-list/rework-green.log`，使用 `TEST_RUNNER_AIRTTY_DATA_ROOT` 临时根）：`run-tests.sh rework-green`，覆盖 `MacColdRestoreAndLifecycleTests MacParityTests AirTTYTerminalConnectionTests WorkbenchShellTests MacP205CDFix1/2/3RegressionTests AirTTYLocalPTYLaunchClientTests WorkbenchBrokerAndLocalPTYTests TerminalArchitectureUpgradeTests TerminalSplitAndPasteSanitizationTests TerminalSplitPolishTests TerminalSplitTreeMigrationTests BotDomainAndPersistenceTests WorkbenchV31BotConversationTests AirTTYRouteBadgeRenderingTests MacSessionDirectoryTests MacSessionDirectoryReviewTests M2Wave2WorkbenchTests`。结果为 `** TEST SUCCEEDED **`、rc=0、165 passed、0 failed。
+- **四项检查**全部 PASS：`check-unwired-hooks`（134 scanned / 122 wired / 12 allowlisted）、`check-data-isolation`、`SSHMON_MAS_BUILD=NO check-apple-standards`、`check-go-file-size`。
+- 没有跑全量门禁。
+
+### 未完成 / 进 BACKLOG
+- 远端标签的身份仍取自锚点对象：锚点被原地替换后，它是一个不在树里的「标签对象」，生命周期由容器的 `panes` 管理。更彻底的做法是把 SSH 标签也拆成独立的标签对象，与 `terminalSessions: [SSHTerminalSession]` 的结构重构一起做。
+- `activeWorkbenchLocalSessionID(in:)` 返回的已经是标签 ID，但名字没改，留待顺手重命名。
