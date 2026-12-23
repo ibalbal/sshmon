@@ -7,6 +7,65 @@ import XCTest
 
 @MainActor
 final class TerminalKeyboardAndTypingTests: XCTestCase {
+    private func makeKittyShell() async throws -> (SSHShellView, TerminalSessionCore, ControlledTerminalPTYTransport) {
+        let (core, transport, _, _, tempDir) = try await makeRealCoreForInputTests()
+        addTeardownBlock {
+            await core.detach()
+            removeTemporaryDirectory(tempDir)
+        }
+        let shell = SSHShellView(frame: NSRect(x: 0, y: 0, width: 640, height: 240))
+        shell.bind(driver: core)
+        transport.emitOutput("\u{1b}[>3u" + String(repeating: "history\r\n", count: 100))
+        try await waitUntilMainActor("Kitty history ready") { core.state.scroll.bottomLine > 50 }
+        await core.waitUntilParserIdle()
+        transport.resetWrites()
+        return (shell, core, transport)
+    }
+
+    private func functionKey(
+        _ type: NSEvent.EventType, scalar: Int, code: UInt16,
+        flags: NSEvent.ModifierFlags, repeating: Bool = false
+    ) throws -> NSEvent {
+        let text = String(try XCTUnwrap(UnicodeScalar(scalar)))
+        return try XCTUnwrap(NSEvent.keyEvent(
+            with: type, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+            context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: repeating, keyCode: code
+        ))
+    }
+
+    func testLocalPageUpRepeatAfterShiftReleaseStaysInHistory() async throws {
+        let (shell, core, transport) = try await makeKittyShell()
+        let shifted: NSEvent.ModifierFlags = [.shift, .function]
+        shell.keyDown(with: try functionKey(.keyDown, scalar: NSPageUpFunctionKey, code: 116, flags: shifted))
+        let firstPage = core.state.scroll
+        XCTAssertTrue(firstPage.isUserScrolling)
+        shell.keyDown(with: try functionKey(.keyDown, scalar: NSPageUpFunctionKey, code: 116, flags: shifted, repeating: true))
+        let reading = core.state.scroll
+        XCTAssertLessThan(reading.topLine, firstPage.topLine)
+
+        // Shift is now up, but the physical PageUp press still belongs to local scrollback.
+        shell.keyDown(with: try functionKey(.keyDown, scalar: NSPageUpFunctionKey, code: 116, flags: .function, repeating: true))
+        shell.keyUp(with: try functionKey(.keyUp, scalar: NSPageUpFunctionKey, code: 116, flags: .function))
+        await core.waitUntilParserIdle()
+        XCTAssertEqual(core.state.scroll, reading)
+        XCTAssertEqual(transport.writtenPayloads, [])
+    }
+
+    func testRemoteArrowReleaseDuringIMEPreeditReachesKitty() async throws {
+        let (shell, core, transport) = try await makeKittyShell()
+        let flags: NSEvent.ModifierFlags = [.numericPad, .function]
+        shell.keyDown(with: try functionKey(.keyDown, scalar: NSUpArrowFunctionKey, code: 126, flags: flags))
+        shell.keyDown(with: try functionKey(.keyDown, scalar: NSUpArrowFunctionKey, code: 126, flags: flags, repeating: true))
+        shell.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0),
+                            replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(shell.hasMarkedText())
+        shell.keyUp(with: try functionKey(.keyUp, scalar: NSUpArrowFunctionKey, code: 126, flags: flags))
+        await core.waitUntilParserIdle()
+        XCTAssertEqual(transport.writtenPayloads.map { String(decoding: $0, as: UTF8.self) },
+                       ["\u{1b}[A", "\u{1b}[1;1:2A", "\u{1b}[1;1:3A"])
+        XCTAssertTrue(shell.hasMarkedText())
+    }
+
     func testShiftKeyCombinationsAcrossKittyModifyOtherKeysStandardVTAndFocusRing() async throws {
         _ = NSApplication.shared
         let (core, transport, _, _, tempDir) = try await makeRealCoreForInputTests()
