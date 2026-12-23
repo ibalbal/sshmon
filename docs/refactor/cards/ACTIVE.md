@@ -11,9 +11,12 @@
 | 05C-0 / 06C-0 边界契约 | — | — | ✅ 2026-12-22（63b907f / 60c2aee，direct/mas PASS） |
 | 05C / 06C Wave 1（A/B/C × 2） | — | — | ✅ 六块均已提交到分支，并分别合入 `refactor/p2-05c-d` / `refactor/p2-06c-d` |
 | P2-0506 确认绑定目标（内核） | — | — | ✅ 2026-12-22 合入 4731169；direct 20261222-214145-26274 PASS，mas 20261222-215738-59818 PASS（首轮 mas 被 Go 偶发失败挡下） |
-| 05C-D Mac 集成 | agy（worktree `sshmon-wt/p2-05c-d`） | App/macOS、App/Tests，见 [卡](P2-05C-D.md) | 执行中（2026-12-22） |
-| 06C-D iOS 集成 | agy（worktree `sshmon-wt/p2-06c-d`） | App/iOS、Config/iOS-Info.plist、test-all.sh 中 iOS 部分，见 [卡](P2-06C-D.md) | 执行中（2026-12-22） |
-| netd 事件环截断偶发失败 | agy（worktree `sshmon-wt/p2-flake-ring`） | mesh/netd | 执行中（2026-12-22） |
+| 05C-D Mac 集成 | — | — | ✅ 2026-12-23 合入主线（返工 4 轮，Codex APPROVE） |
+| 06C-D iOS 集成 | — | — | ✅ 2026-12-23 合入 3fede5e0（fix2 后 Codex APPROVE） |
+| netd 事件环截断偶发失败 | — | — | ✅ 合入 8fbd5e4c |
 | P2-06A+B | — | — | ✅ 合入 65a7b3a |
+| 测试基础设施（偶发崩溃 + 产物保留） | — | — | ✅ 2026-12-23 合入 ef5d915c |
+| 渲染授权锁 ABBA 死锁 | — | — | ✅ 2026-12-23 合入 d8aef7f4（Codex 实现 + 复审 APPROVE） |
+| P2-06C-E 共同删除 | Codex（agy 无额度；worktree `sshmon-wt/p2-06c-e`） | Packages/SwiftTerm、Packages/SSHMonKit Terminal、App 中 `onDeliverInstruction` 及相关测试 | 执行中（2026-12-23） |
 
 各卡完成情况见 [TASKS.md](../TASKS.md)。
