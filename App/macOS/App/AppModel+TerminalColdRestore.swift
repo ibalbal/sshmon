@@ -352,7 +352,7 @@ extension AppModel {
 
     /// Synchronously unbinds & seals every remote and local terminal surface and clears UI registries
     /// so old account titles/directories/snapshots can never reappear across an async hop.
-    func sealAndClearRevokedAccountSessionsSynchronously() {
+    private func sealAndClearRevokedAccountSessionsSynchronously() {
         sessionCatalog.events?.cancel()
         sessionCatalog = MacSessionCatalog()
         coldRestoreTask?.cancel()
@@ -384,26 +384,24 @@ extension AppModel {
         notifyWorkspaceSessionsChanged()
     }
 
-    /// Removes all persisted checkpoints and layout manifest for a revoked account login.
-    func purgeRevokedAccountStorage(
-        login: CheckpointLogin,
-        accountID: String
-    ) async {
-        do {
-            try await terminalCheckpointStore.removeAll(for: login)
-        } catch {
-            coldRestoreAppLogger.error("Failed to remove checkpoints on account revocation: \(error.localizedDescription, privacy: .public)")
-        }
-        workspaceLayoutStore.removeLayout(forAccountID: accountID)
-    }
-
-    /// Atomic logout / account-switch revocation (`P2-05C.plan.md` §2.2(4)).
+    /// Seal on this actor turn. Only disk cleanup waits for earlier revocations.
+    @discardableResult
     func revokeAccountCheckpointsAndSessions(
         login: CheckpointLogin,
         accountID: String
-    ) async {
+    ) -> Task<Void, Never> {
         sealAndClearRevokedAccountSessionsSynchronously()
-        await purgeRevokedAccountStorage(login: login, accountID: accountID)
+        let purge = Task { [previous = revocationPurge, terminalCheckpointStore, workspaceLayoutStore] in
+            await previous?.value
+            do {
+                try await terminalCheckpointStore.removeAll(for: login)
+            } catch {
+                coldRestoreAppLogger.error("Failed to remove checkpoints on account revocation: \(error.localizedDescription, privacy: .public)")
+            }
+            workspaceLayoutStore.removeLayout(forAccountID: accountID)
+        }
+        revocationPurge = purge
+        return purge
     }
 }
 
