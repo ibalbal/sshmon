@@ -207,3 +207,7 @@
 - **确认结束后，宿主替换了 shell 代次**（06D 审查 P0 → P2）：对于未打开的行，确认只能看到本地缓存，Go 的 `PTYCtrlTerminateSession` 只按会话 ID 结束（`mesh/ptyhost/ctrl.go:93-111`）。用户确认的是「结束这个会话」，所以结束当前代次仍然符合用户意图。如果要严格绑定代次，需要在 ctrl 契约里加 `expectedGeneration`，由 Go 比对。
 - **访客 PTY ID 与旧的删除失败记录冲突**（05D-2 审查 P0 → P2）：ID 由客户端随机生成（UUID，或 `mpty-` 加 96 位随机数），只有故意构造才会冲突，这不在同用户威胁模型之内。
 - **移除主机期间登录状态变化，清理被静默跳过**（`AppModel+TerminalHostRemoval.swift:45-49`）：配置已经删除，但本机历史可能有残留，应改为「清理未完成」时保留可重试的记录。
+
+### P2 · NETD-single-instance 遗留（Claude 2026-12-23）
+- 「立即重启」横幅（pendingRestart / target=localNetd）目前只在组网页显示。05D-2 合入后，改为在工作台窗口全局可见。当 App 已更新而 netd 还在等待重启时，用户必须能在任意窗口看到原因。
+- 正在建立的会话预约失败时，没有触发 `SealIfIdle` 的重新判断，pendingRestart 可能要等到下一个会话结束才会推进。
