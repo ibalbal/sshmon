@@ -14,6 +14,7 @@ final class LocalPTYSession: Identifiable {
     let launchCommand: String?
     let agentKind: WorkbenchAgentKind?
     let isDemo: Bool
+    private(set) var directoryAttachment: TerminalOpenTab.Attachment?
     var attachmentTrigger: MacAttachmentTrigger = .selection
     let controller: AirTTYLocalPTYSessionController
 
@@ -420,6 +421,8 @@ final class LocalPTYSession: Identifiable {
     private func configureControllerCallbacks() {
         controller.onStateChanged = { [weak self] in
             guard let self else { return }
+            let attachment = self.core.flatMap { TerminalOpenTab.Attachment(observing: $0, previous: self.directoryAttachment) }
+            if attachment != self.directoryAttachment { self.directoryAttachment = attachment }
             self.syncTerminalDriverBinding()
             self.onStateChanged?()
         }

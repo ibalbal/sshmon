@@ -241,6 +241,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
     }
 
     public func sessionDidChangeLifecycleOrActivity(_ session: MobileTerminalSessionController) {
+        recordAttachment(of: session)
         recordLayoutHint(for: session)
         persistWorkspaceLayoutIfVerified()
         notifyLifecycleChanged()
@@ -284,6 +285,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
         let previousActiveID = activeSession?.id
         let previousHadResponder = (activeSession?.isHostFirstResponder == true) || removed.isHostFirstResponder
         removed.workspaceDelegate = nil
+        directory.attachments[id] = nil
         sessions.remove(at: idx)
         updateLayout(previousActiveID: previousActiveID, previousHadResponder: previousHadResponder) { next in
             if var tree = next.splitTree, tree.leaves.contains(id) {
@@ -317,6 +319,13 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
     func wireSession(_ session: MobileTerminalSessionController) {
         precondition(session.appearanceStore === appearanceStore, "Registered session must share TerminalStore.appearanceStore")
         session.workspaceDelegate = self
+        recordAttachment(of: session)
+    }
+
+    private func recordAttachment(of session: MobileTerminalSessionController) {
+        let previous = directory.attachments[session.id]
+        let current = TerminalOpenTab.Attachment(observing: session.core, previous: previous)
+        if current != previous { directory.attachments[session.id] = current }
     }
 
     func notifyLifecycleChanged() {

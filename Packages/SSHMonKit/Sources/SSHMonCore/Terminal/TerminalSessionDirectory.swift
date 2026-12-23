@@ -6,7 +6,7 @@ public enum TerminalSessionDirectory {
 
         var sources: [TerminalSessionKey: Sources] = [:]
         for tab in input.openTabs {
-            if let current = sources[tab.key]?.tab, current.directoryOrder >= tab.directoryOrder { continue }
+            if let current = sources[tab.key]?.tab, current.takesPrecedence(over: tab) { continue }
             sources[tab.key, default: Sources()].tab = tab
         }
         for checkpoint in input.checkpoints {
@@ -15,7 +15,7 @@ public enum TerminalSessionDirectory {
             sources[checkpoint.key, default: Sources()].checkpoint = checkpoint
         }
         for (node, list) in input.hostLists {
-            guard case .listed(let role, let sessions) = list else { continue }
+            guard case .listed(let role, let sessions, _) = list else { continue }
             for info in sessions where role == .owner || info.opener.kind == .share {
                 let id = TerminalSessionKey.hosted(accountID: input.accountID, hostNodeID: node,
                                                    ptySessionID: info.ptySessionID)
@@ -91,11 +91,14 @@ public enum TerminalSessionDirectory {
             if failure?.hostExitConfirmed == true { return .ended(exitCode: nil) }
             if info != nil { return .live }
             switch host {
-            // A completed list may predate a new attachment. Only explicit exits
-            // above can contradict a live local attachment.
-            case .listed where tab?.state == .attached: return .live
-            case .listed(.owner, _): return .ended(exitCode: nil)
-            case .listed(.guest, _), .unreachable: return .unknownOffline
+            case .listed(.owner, _, let requestedAt):
+                // The response can arrive after attach even if the request preceded it.
+                if tab?.state == .attached {
+                    guard let attachedAt = tab?.attachedAt, requestedAt > attachedAt else { return .live }
+                }
+                return .ended(exitCode: nil)
+            case .listed(.guest, _, _): return tab?.state == .attached ? .live : .unknownOffline
+            case .unreachable: return .unknownOffline
             case nil:
                 switch tab?.state {
                 case .attached: return .live
@@ -147,6 +150,16 @@ public enum TerminalSessionDirectory {
 }
 
 private extension TerminalOpenTab {
+    // An owner list must postdate the most recent attachment across all open panes.
+    func takesPrecedence(over other: Self) -> Bool {
+        if state == .attached, other.state == .attached, attachedAt != other.attachedAt {
+            guard let attachedAt else { return false }
+            guard let otherTime = other.attachedAt else { return true }
+            return attachedAt > otherTime
+        }
+        return directoryOrder >= other.directoryOrder
+    }
+
     /// Exit is conclusive even when the host snapshot still shows a live PTY.
     /// Keep state and focus target together, breaking equal ranks by stable pane identity.
     var directoryOrder: (Int, String, String, String, Int32, String) {

@@ -106,9 +106,10 @@ extension AppModel {
             return false
         }
         do {
+            let requestedAt = ContinuousClock.now
             let sessions = try await service.list(peerNodeID: node == local ? nil : node)
             guard catalog.requests[node] == request, !Task.isCancelled else { return false }
-            catalog.hosts[node] = .listed(.owner, sessions)
+            catalog.hosts[node] = .listed(.owner, sessions, requestedAt: requestedAt)
             catalog.errors[node] = nil
             return true
         } catch {
@@ -189,7 +190,8 @@ extension AppModel {
         var tabs: [TerminalOpenTab] = []
         var removals = catalog.pending
         var denials = catalog.denials
-        func add(_ core: TerminalSessionCore?, pty: String?, ref: TerminalOpenTabRef,
+        func add(_ core: TerminalSessionCore?, attachment: TerminalOpenTab.Attachment?,
+                 pty: String?, ref: TerminalOpenTabRef,
                  server: UUID, failure: Bool?, denial: String?) {
             guard let core, let node = hostNode(for: server) else { return }
             let key: TerminalSessionKey
@@ -206,6 +208,7 @@ extension AppModel {
             }
             if let denial { denials[key] = .init(reason: denial) }
             tabs.append(.init(key: key, ref: ref, state: core.directoryState,
+                              attachedAt: attachment?.attachedAt(in: core),
                               serverID: server == WorkbenchNodeItem.localMacNodeID ? nil : server.uuidString))
         }
         for session in workbenchApp.localPTYSessions.values {
@@ -213,7 +216,8 @@ extension AppModel {
             var denial: String?
             if case .removalFailed(let confirmed) = session.lastLifecycleNotice { failed = confirmed }
             if case .closeDenied(let reason) = session.lastLifecycleNotice { denial = reason }
-            add(session.core, pty: session.hostedPTYSessionID, ref: .init(tabID: session.id),
+            add(session.core, attachment: session.directoryAttachment, pty: session.hostedPTYSessionID,
+                ref: .init(tabID: session.id),
                 server: WorkbenchNodeItem.localMacNodeID, failure: failed, denial: denial)
         }
         for tab in terminalSessions {
@@ -223,7 +227,7 @@ extension AppModel {
                 var denial: String?
                 if case .removalFailed(let confirmed) = pane.lastLifecycleNotice { failed = confirmed }
                 if case .closeDenied(let reason) = pane.lastLifecycleNotice { denial = reason }
-                add(pane.core, pty: pane.hostedPTYSessionID,
+                add(pane.core, attachment: pane.directoryAttachment, pty: pane.hostedPTYSessionID,
                     ref: .init(windowID: window, tabID: tab.id, paneID: pane.sessionID),
                     server: pane.server.id, failure: failed, denial: denial)
             }

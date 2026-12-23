@@ -280,6 +280,8 @@ extension SSHTerminalSession {
     }
 
     func applyCoreStateProjection(_ observedCore: TerminalSessionCore) {
+        let attachment = TerminalOpenTab.Attachment(observing: observedCore, previous: directoryAttachment)
+        if attachment != directoryAttachment { directoryAttachment = attachment }
         let state = observedCore.state
         let previousStatus = status
         let previousActivity = tabState.activityState

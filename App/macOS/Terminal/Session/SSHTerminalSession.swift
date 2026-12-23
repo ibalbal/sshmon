@@ -29,6 +29,7 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     let overlayState = ViewportOverlayState()
     let tabState = TerminalTabState()
 
+    var directoryAttachment: TerminalOpenTab.Attachment?
     var attachmentTrigger: MacAttachmentTrigger = .selection
     private(set) var core: TerminalSessionCore?
     var sessionSnapshot: AirTTYSessionSnapshot?
