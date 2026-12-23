@@ -13,9 +13,9 @@ extension MacColdRestoreAndLifecycleTests {
         let peer = TerminalSessionKey.hosted(accountID: "a", hostNodeID: "studio", ptySessionID: "offline")
         let failure = TerminalSessionKey.direct(sessionID: UUID())
         let groups = TerminalSessionDirectory.rows(.init(accountID: "a", localNodeID: "mac",
-            hostLists: ["mac": .listed(.owner, [live, guest]), "studio": .unreachable(.owner)],
+            hostLists: ["mac": .listed(.owner, [live, guest], requestedAt: .now), "studio": .unreachable(.owner)],
             denials: [id: .init(reason: "宿主拒绝了结束请求")],
-            openTabs: [.init(key: id, ref: .init(tabID: UUID()), state: .attached)],
+            openTabs: [.init(key: id, ref: .init(tabID: UUID()), state: .attached, attachedAt: .now)],
             checkpoints: [.init(key: peer, sessionID: UUID(), serverID: nil, title: "Data export", savedAt: Date())],
             pendingRemovals: [failure: .init(hostExitConfirmed: true)]))
         let active = try XCTUnwrap(groups[.active])

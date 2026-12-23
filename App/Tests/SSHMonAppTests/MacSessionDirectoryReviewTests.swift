@@ -6,6 +6,31 @@ import SSHMonTestSupport
 @testable import SSHMonCore
 
 extension MacColdRestoreAndLifecycleTests {
+    func testOnlyPeerListRequestedAfterAttachmentCanEndPane() async throws {
+        _ = NSApplication.shared
+        let server = ServerDefinition(name: "Studio", host: "peer.test", username: "ops",
+                                      usesSSHConfig: false, peerNodeID: "peer", isPeerSelfHost: true)
+        let h = try makeIsolatedTestHarness(servers: [server])
+        scheduleDirectoryCleanup(h.stateDir)
+        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
+        let model = h.model
+        // The fake sshcore transport attaches locally, leaving the peer's list empty.
+        await model.refreshSessions(on: "peer")
+        let pane = try XCTUnwrap(model.makeTerminalSession(for: server.id))
+        let handle = try await openAirTTYTestTerminal(pane, using: h.service, route: testRoute)
+        let row = try XCTUnwrap(model.directoryRows.first { $0.openTab?.paneID == pane.id })
+        XCTAssertEqual(row.liveness, .live)
+        XCTAssertFalse(row.actions.contains(.reconnectNew))
+        await model.refreshSessions(on: "peer")
+        handle.emitOutput("same attachment\r\n")
+        _ = try await waitForAirTTYTerminalOutput(pane, containing: "same attachment")
+        let refreshed = try XCTUnwrap(model.directoryRows.first { $0.id == row.id })
+        XCTAssertEqual(refreshed.liveness, .ended(exitCode: nil))
+        XCTAssertTrue(refreshed.actions.contains(.reconnectNew))
+        XCTAssertEqual(refreshed.openTab, row.openTab)
+        await model.shutdown()
+    }
+
     func testDetachedPrimaryReturnsIndependently() async throws {
         try await exerciseRemovedPrimary(live: true)
         try await exerciseRemovedPrimary(live: false)
@@ -152,15 +177,18 @@ extension MacColdRestoreAndLifecycleTests {
         scheduleDirectoryCleanup(h.stateDir)
         defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
-        let id = UUID()
         let mac = WorkbenchNodeItem.localMacNodeID
-        model.restoreLocalLeaf(.init(sessionID: id, serverID: mac, isLocal: true, instanceNumber: 1,
-            splitPaneSlot: 0, localDirectory: "~", checkpointRead: nil, openIntent: .new,
-            restorationMode: .automatic, ptySessionID: "local-running"), trigger: .selection)
-        let session = try XCTUnwrap(model.localPTYSession(for: id))
-        try await waitForAirTTYTerminalState("local attached") { session.isRunning }
+        // MAS has no daemon attachment service. Exercise the same local Core and window on both tracks.
+        let session = LocalPTYSession(
+            request: .init(nodeID: mac, directory: "~", preset: .loginShell, customCommand: ""),
+            isDemo: false, isDark: true, defaults: h.defaults, appearanceStore: model.terminalAppearanceStore,
+            connectionService: nil, localPTYLauncher: nil, checkpoints: model.terminalCheckpointStore
+        )
+        model.registerLocalPTYSession(session)
+        session.controller.startCustomTransport(ControlledTerminalPTYTransport())
+        try await waitForAirTTYTerminalState("local attached") { session.isConnected && session.isRunning }
         let controller = model.workbenchRouter.ensureWindow(selecting: mac)
-        model.selectWorkbenchSession(nodeID: mac, sessionID: id, in: controller)
+        model.selectWorkbenchSession(nodeID: mac, sessionID: session.id, in: controller)
         controller.window.appearance = NSAppearance(named: .darkAqua)
         let root = try XCTUnwrap(controller.window.contentView)
         root.layoutSubtreeIfNeeded()
