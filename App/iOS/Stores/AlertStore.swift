@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import Observation
 
@@ -12,8 +13,11 @@ public final class AlertStore {
     public private(set) var isSavingRules: Bool = false
     public var alertFeedbackMessage: String = ""
 
-    public init() {
-        if let saved = UserDefaults.standard.array(forKey: Self.readIDsDefaultsKey) as? [String] {
+    let defaults: AirTTYPreferences
+
+    public init(defaults: AirTTYPreferences) {
+        self.defaults = defaults
+        if let saved = defaults.array(forKey: Self.readIDsDefaultsKey) as? [String] {
             readEventIDs = Set(saved)
         }
     }
@@ -83,7 +87,7 @@ public final class AlertStore {
 
     private func persistReadIDs() {
         let trimmed = Array(readEventIDs.prefix(200))
-        UserDefaults.standard.set(trimmed, forKey: Self.readIDsDefaultsKey)
+        defaults.set(trimmed, forKey: Self.readIDsDefaultsKey)
     }
 
     public static let demoHistoricalReadEventID = "demo-alert-earlier-mysql-disk"

@@ -30,11 +30,6 @@ public final class FleetConfigurationStore {
         }
     }
 
-    nonisolated static func defaultConfigDirectory() -> URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("SSHMonIOSConfigs", isDirectory: true)
-    }
-
     /// Reloads the committed manifest (process start, retry) and lazily collects unreferenced revisions. An
     /// unreadable, corrupt, untrusted or vanished configuration keeps the previously published trusted state.
     public func loadLocalConfigurations() throws {

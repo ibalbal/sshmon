@@ -183,7 +183,7 @@ struct TerminalSplitDiffCompanionPane<Session: MobileTerminalSessionDriving>: Vi
         } else {
             store = MobileDiffReviewStore(
                 workspaceID: workspaceID,
-                backend: isDemoMode ? .memory : .defaultJSONFile(workspaceID: workspaceID),
+                backend: isDemoMode ? .memory : .jsonFile(workspaceID: workspaceID, directory: model?.dataRoot.mobileDirectory),
                 renderMode: .unified
             )
             await store.loadPersistedComments()

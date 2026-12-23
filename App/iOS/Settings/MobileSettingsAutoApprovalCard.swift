@@ -8,7 +8,7 @@ struct MobileSettingsAutoApprovalCard: View {
 
     private var signingFingerprint: String {
         let isLoggedIn = authStore?.authBundle != nil
-        return ApprovalDecisionSigner.currentDeviceKeyFingerprint(allowDemoFallback: !isLoggedIn)
+        return ApprovalDecisionSigner.currentDeviceKeyFingerprint(allowDemoFallback: !isLoggedIn, stateDirectory: cockpitStore.dataRoot.mobileMeshDirectory)
             ?? (isLoggedIn ? "未检测到节点身份（请唤醒组网）" : "未生成（首次演示审批自动创建）")
     }
 

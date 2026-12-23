@@ -34,7 +34,7 @@ public final class MobileAppModel {
     public var dashboardPath: [UUID] = [] { didSet { updateFleetVisibility() } }
     public var activeDeepLinkBanner: DeepLinkAlertPayload?
     public var appearanceMode: MobileAppearanceMode = .system {
-        didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "ios.appearance.mode.v1") }
+        didSet { dataRoot.defaults.set(appearanceMode.rawValue, forKey: "ios.appearance.mode.v1") }
     }
 
     public var isPresentingTerminal: Bool {
@@ -57,7 +57,9 @@ public final class MobileAppModel {
     public let alertStore: AlertStore
     public let cockpitStore: CockpitInboxStore
     public let orchestrationStore: CockpitOrchestrationStore
-    public let ecosystemStore = MobileEcosystemStore()
+    public let ecosystemStore: MobileEcosystemStore
+    public let dataRoot: AirTTYDataRoot
+    let snippetSync: MobileSnippetSyncService
     public let pushCoordinator = PushNotificationCoordinator.shared
 
     @ObservationIgnored private var isSceneActive: Bool = true
@@ -65,22 +67,42 @@ public final class MobileAppModel {
     @ObservationIgnored private var backgroundedAt: Date?
     @ObservationIgnored private var isBootstrapping: Bool = false
 
-    public convenience init() {
-        self.init(autoBootstrap: true, terminalAppearanceStore: TerminalAppearanceStore(defaults: .standard))
+    public convenience init(dataRoot: AirTTYDataRoot) {
+        self.init(autoBootstrap: true, dataRoot: dataRoot,
+                  terminalAppearanceStore: TerminalAppearanceStore(defaults: dataRoot.defaults))
     }
 
-    public init(
-        autoBootstrap: Bool = false,
+    public convenience init(
+        autoBootstrap: Bool,
         terminalAppearanceStore: TerminalAppearanceStore,
-        terminalCheckpointStore: TerminalCheckpointStore = TerminalCheckpointStore(
-            directory: MobileTerminalTrustContext.defaultCheckpointDirectoryURL()
-        ),
-        terminalLayoutStore: TerminalWorkspaceLayoutStore = TerminalWorkspaceLayoutStore(),
+        terminalCheckpointStore: TerminalCheckpointStore? = nil,
+        terminalLayoutStore: TerminalWorkspaceLayoutStore? = nil,
+        authKeychainStore: MobileKeychainStore = .shared,
+        authBundleAccount: String = MobileKeychainStore.defaultAuthSessionAccount
+    ) {
+        self.init(autoBootstrap: autoBootstrap, dataRoot: .memory(defaults: terminalAppearanceStore.defaults),
+                  terminalAppearanceStore: terminalAppearanceStore, terminalCheckpointStore: terminalCheckpointStore,
+                  terminalLayoutStore: terminalLayoutStore, authKeychainStore: authKeychainStore,
+                  authBundleAccount: authBundleAccount)
+    }
+
+    private init(
+        autoBootstrap: Bool,
+        dataRoot: AirTTYDataRoot,
+        terminalAppearanceStore: TerminalAppearanceStore,
+        terminalCheckpointStore: TerminalCheckpointStore? = nil,
+        terminalLayoutStore: TerminalWorkspaceLayoutStore? = nil,
         authKeychainStore: MobileKeychainStore = .shared,
         authBundleAccount: String = MobileKeychainStore.defaultAuthSessionAccount
     ) {
         let auth = AuthStore(keychainStore: authKeychainStore, authBundleAccount: authBundleAccount)
-        let fleet = FleetStore()
+        self.dataRoot = dataRoot
+        self.ecosystemStore = MobileEcosystemStore(defaults: dataRoot.defaults)
+        let fleet = FleetStore(dataRoot: dataRoot, keychainStore: authKeychainStore)
+        let terminalCheckpointStore = terminalCheckpointStore ?? TerminalCheckpointStore(
+            directory: dataRoot.paths.file("terminal-checkpoints"))
+        let terminalLayoutStore = terminalLayoutStore ?? TerminalWorkspaceLayoutStore(
+            directoryURL: dataRoot.paths.file("terminal-workspace-layout"))
         let renderRegistry = self.windowRenderRegistry
         let terminal = TerminalStore(
             appearanceStore: terminalAppearanceStore,
@@ -100,8 +122,12 @@ public final class MobileAppModel {
             },
             peerListProvider: { [weak auth] in auth?.remoteMeshPeers ?? [] }
         )
-        let alerts = AlertStore()
-        let cockpit = CockpitInboxStore()
+        self.snippetSync = MobileSnippetSyncService(
+            store: terminal.snippets, defaults: dataRoot.defaults,
+            stateDirectory: dataRoot.mobileDirectory.appendingPathComponent("SnippetSync", isDirectory: true)
+        )
+        let alerts = AlertStore(defaults: dataRoot.defaults)
+        let cockpit = CockpitInboxStore(dataRoot: dataRoot)
         let orchestration = CockpitOrchestrationStore()
         self.terminalCheckpointStore = terminalCheckpointStore
         self.terminalLayoutStore = terminalLayoutStore
@@ -113,7 +139,7 @@ public final class MobileAppModel {
         self.cockpitStore = cockpit
         self.orchestrationStore = orchestration
 
-        if let savedMode = UserDefaults.standard.string(forKey: "ios.appearance.mode.v1"),
+        if let savedMode = dataRoot.defaults.string(forKey: "ios.appearance.mode.v1"),
            let mode = MobileAppearanceMode(rawValue: savedMode) {
             appearanceMode = mode
         }
@@ -121,10 +147,10 @@ public final class MobileAppModel {
         auth.restoreCachedBundle()
         fleet.restoreCachedCloudHosts(hasAuth: auth.authBundle != nil)
         if auth.authBundle == nil && fleet.localServers.isEmpty,
-           let staleCatalog = MobileAppGroupCache.loadCatalog() {
+           let staleCatalog = MobileAppGroupCache.loadCatalog(dataRoot: dataRoot) {
             let demoSet = Set(FleetStore.demoIDs)
             if !staleCatalog.hosts.isEmpty && staleCatalog.hosts.allSatisfy({ demoSet.contains($0.hostID) }) {
-                MobileAppGroupCache.clear()
+                MobileAppGroupCache.clear(dataRoot: dataRoot)
             }
         }
 
@@ -162,7 +188,7 @@ public final class MobileAppModel {
         guard authStore.authBundle != nil || !fleetStore.localServers.isEmpty else { return }
         let catalog = HostSnapshotCatalog(hosts: Array(fleetStore.realMergedHosts.prefix(128)))
         guard catalog.isValid else { return }
-        MobileAppGroupCache.saveCatalog(catalog)
+        MobileAppGroupCache.saveCatalog(catalog, dataRoot: dataRoot)
     }
 
     // MARK: - Lifecycle & Visibility-Driven Polling
@@ -300,7 +326,7 @@ public final class MobileAppModel {
         fleetStore.clearCloudHosts()
         alertStore.clearEvents()
         if fleetStore.localServers.isEmpty {
-            MobileAppGroupCache.clear()
+            MobileAppGroupCache.clear(dataRoot: dataRoot)
         } else {
             publishWidgetCatalog()
         }
@@ -332,7 +358,7 @@ public final class MobileAppModel {
                 return false
             }
             if authStore.authBundle == nil && fleetStore.localServers.isEmpty {
-                MobileAppGroupCache.clear()
+                MobileAppGroupCache.clear(dataRoot: dataRoot)
             } else {
                 publishWidgetCatalog()
             }
@@ -372,7 +398,7 @@ public final class MobileAppModel {
         try await terminalStore.removeHost(id)
         try fleetStore.deleteServer(id: id)
         if authStore.authBundle == nil && fleetStore.localServers.isEmpty {
-            MobileAppGroupCache.clear()
+            MobileAppGroupCache.clear(dataRoot: dataRoot)
         } else {
             publishWidgetCatalog()
         }

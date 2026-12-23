@@ -1,3 +1,4 @@
+import SSHMonShared
 import CryptoKit
 import Foundation
 import SSHMonCore
@@ -103,7 +104,7 @@ public enum ApprovalDecisionSigner {
     /// - Demo/unauthenticated mode: prefers `identity.json` if present, otherwise uses the Keychain demo key.
     public static func resolveSigningIdentity(
         requireRegisteredIdentity: Bool,
-        stateDirectory: URL = MobileBridgeClient.defaultStateDirectoryURL(),
+        stateDirectory: URL,
         keychain: MobileKeychainStore = .shared
     ) throws -> (privateKey: Curve25519.Signing.PrivateKey, nodeID: String?) {
         if requireRegisteredIdentity {
@@ -128,7 +129,7 @@ public enum ApprovalDecisionSigner {
     /// falling back to the local demo Keychain key only when unauthenticated (`allowDemoFallback == true`).
     public static func currentDeviceKeyFingerprint(
         allowDemoFallback: Bool = true,
-        stateDirectory: URL = MobileBridgeClient.defaultStateDirectoryURL(),
+        stateDirectory: URL,
         keychain: MobileKeychainStore = .shared,
         account: String = keychainAccount
     ) -> String? {
@@ -157,7 +158,7 @@ public enum ApprovalDecisionSigner {
         timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
         privateKey: Curve25519.Signing.PrivateKey? = nil,
         requireRegisteredIdentity: Bool = false,
-        stateDirectory: URL = MobileBridgeClient.defaultStateDirectoryURL(),
+        stateDirectory: URL,
         keychain: MobileKeychainStore = .shared
     ) throws -> SignedApprovalDecisionPayload {
         let cleanID = approvalID.trimmingCharacters(in: .whitespacesAndNewlines)

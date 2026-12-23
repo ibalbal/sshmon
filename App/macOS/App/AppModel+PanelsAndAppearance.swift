@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import CoreGraphics
 import Foundation
@@ -280,7 +281,7 @@ extension AppModel {
     func updateAppAppearance(_ value: PanelAppearance) {
         appAppearance = value
         stripAppearance = value
-        if defaults === UserDefaults.standard {
+        if defaults === AirTTYDataRoot.process.defaults {
             AppAppearanceStore.shared.set(value)
         }
         var didMutatePreferences = false
@@ -358,7 +359,6 @@ extension AppModel {
         for connection in connections.values { await connection.shutdown(evict: shouldStopDaemon) }
         await meshController.shutdown(stopBackgroundDaemon: shouldStopDaemon)
         await services.shutdown()
-        SSHTerminalAppearance.discardEphemeralDemoStore(suiteName: ephemeralAppearanceSuiteName)
     }
 
     func writeSelectedSnapshotAsync(to url: URL) async throws {

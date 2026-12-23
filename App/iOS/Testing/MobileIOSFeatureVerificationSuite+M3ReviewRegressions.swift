@@ -68,9 +68,9 @@ extension MobileIOSFeatureVerificationSuite {
 
     private static func accountMutationRegressions() async throws {
         let suite = "com.airtty.m3.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = AirTTYPreferences()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
-        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
+        defer { try? FileManager.default.removeItem(at: directory) }
         let store = TerminalSnippetStore(defaults: defaults, storageKey: suite, seedDefaultsIfEmpty: false)
         let service = MobileSnippetSyncService(store: store, defaults: defaults, storageKey: suite, stateDirectory: directory)
         let local = store.add(title: "guest", commandTemplate: "guest-secret")
@@ -127,10 +127,9 @@ extension MobileIOSFeatureVerificationSuite {
     }
 
     private static func reviewDeliveryRegressions() async throws {
-        let suite = "m3-review-\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suite) else { throw TestFailure("Missing UserDefaults suite") }
+        let defaults = AirTTYPreferences()
         let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-m3-\(UUID().uuidString)", isDirectory: true)
-        defer { defaults.removePersistentDomain(forName: suite); MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
+        defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
         let appearance = TerminalAppearanceStore(defaults: defaults)
         let registry = MobileTerminalWindowRenderRegistry()
         let checkpoints = TerminalCheckpointStore(directory: cpDir)

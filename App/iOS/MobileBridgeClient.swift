@@ -10,20 +10,15 @@ public final class MobileBridgeClient: Sendable {
 
     public init() {}
 
-    public static func defaultStateDirectoryURL() -> URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent(BrandConstants.iosMobileMeshDirName, isDirectory: true)
-    }
-
     /// Persists the Keychain-backed stable device ID into `<stateDir>/device_machine_id` (mode `0600`)
     /// before initializing the Go Mesh engine so clean reinstalls reuse the same hashed `machineId` and `nodeId`.
     @discardableResult
     public func prepareDeviceMachineID(
         vendorIdentifier: String? = nil,
-        stateDirectory: URL? = nil,
+        stateDirectory: URL,
         keychain: MobileKeychainStore = .shared
     ) throws -> String {
-        let stateURL = stateDirectory ?? Self.defaultStateDirectoryURL()
+        let stateURL = stateDirectory
         let fm = FileManager.default
         try fm.createDirectory(
             at: stateURL,
@@ -55,7 +50,7 @@ public final class MobileBridgeClient: Sendable {
     }
 
     private func runtime() throws -> AirTTYInProcessRuntime {
-        let directory = Self.defaultStateDirectoryURL()
+        let directory = AirTTYDataRoot.process.mobileMeshDirectory
         return try AirTTYInProcessRuntime.start(stateDirectory: directory) {
             let vendorID = Thread.isMainThread
                 ? MainActor.assumeIsolated { UIDevice.current.identifierForVendor?.uuidString }

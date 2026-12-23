@@ -1,3 +1,4 @@
+import SSHMonShared
 #if DEBUG
 import Foundation
 import Observation
@@ -186,7 +187,9 @@ extension MobileIOSFeatureVerificationSuite {
             let expectedCap = UIDevice.current.userInterfaceIdiom == .pad ? TerminalSplitTree.maxLeaves : 2
             guard TerminalStore(
                 appearanceStore: try makeSplitAppearanceStore(tag: "a3cap"),
-                windowRenderProvider: MobileTerminalWindowRenderRegistry()
+                windowRenderProvider: MobileTerminalWindowRenderRegistry(),
+                checkpoints: TerminalCheckpointStore(directory: AirTTYDataRoot.memory().paths.file("checkpoints")),
+                layoutStore: TerminalWorkspaceLayoutStore(directoryURL: AirTTYDataRoot.memory().paths.file("layout"))
             ).maxTerminalLeaves == expectedCap else {
                 throw TestFailure("Default maxTerminalLeaves mismatch")
             }

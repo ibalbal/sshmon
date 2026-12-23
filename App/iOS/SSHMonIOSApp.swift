@@ -213,10 +213,10 @@ struct SSHMonIOSApp: App {
             }
             _model = State(initialValue: demoModel)
         } else {
-            _model = State(initialValue: MobileAppModel())
+            _model = State(initialValue: MobileAppModel(dataRoot: .process))
         }
         #else
-        _model = State(initialValue: MobileAppModel())
+        _model = State(initialValue: MobileAppModel(dataRoot: .process))
         #endif
     }
 

@@ -3,7 +3,7 @@ import SwiftUI
 /// Toolbar / settings control that triggers a non-blocking cross-device snippet sync for the signed-in account.
 struct MobileSnippetSyncButton: View {
     @Environment(MobileAppModel.self) private var model: MobileAppModel?
-    var service: MobileSnippetSyncService = .shared
+    let service: MobileSnippetSyncService
     @State private var confirmsLocalImport = false
 
     private var isSignedIn: Bool { model?.authStore.authBundle != nil }
@@ -65,7 +65,7 @@ struct MobileSnippetSyncButton: View {
 /// Settings card mirroring the snippet sheet sync control (status line + `立即同步`).
 struct MobileSettingsSnippetSyncCard: View {
     @Environment(MobileAppModel.self) private var model: MobileAppModel?
-    var service: MobileSnippetSyncService = .shared
+    let service: MobileSnippetSyncService
 
     private var isSignedIn: Bool { model?.authStore.authBundle != nil }
 

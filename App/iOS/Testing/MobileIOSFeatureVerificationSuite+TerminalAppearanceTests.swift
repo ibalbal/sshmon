@@ -1,3 +1,4 @@
+import SSHMonShared
 #if DEBUG
 import Foundation
 import SSHMonCore
@@ -8,12 +9,6 @@ import UIKit
 extension MobileIOSFeatureVerificationSuite {
     private static func makeTestTarget(host: String) -> AirTTYConnectionTarget {
         AirTTYConnectionTarget(serverID: UUID().uuidString, host: host, port: 22, username: "ops")
-    }
-
-    private static func makeIsolatedDefaults(tag: String) throws -> (suite: String, defaults: UserDefaults) {
-        let suite = "com.airtty.ios.test.appearance.\(tag).\(UUID().uuidString)"
-        let defaults = try TerminalAppearanceStore.makeIsolatedDefaults(suiteName: suite)
-        return (suite, defaults)
     }
 
     private static func makeAppearanceSession(
@@ -99,8 +94,7 @@ extension MobileIOSFeatureVerificationSuite {
         checkAsync: (String, @MainActor () async throws -> Void) async -> Void
     ) async {
         check("P2-06B B1: Single composition root ownership, invalid suite throws, and zero extra preference keys") {
-            let (suite, defaults) = try makeIsolatedDefaults(tag: "b1")
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let defaults = AirTTYPreferences()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-b1-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
 
@@ -123,24 +117,23 @@ extension MobileIOSFeatureVerificationSuite {
             }
 
             do {
-                _ = try TerminalAppearanceStore.makeIsolatedDefaults(suiteName: UserDefaults.globalDomain)
+                _ = try TerminalAppearanceStore.makeIsolatedDefaults(suiteName: "NSGlobalDomain")
                 throw TestFailure("Expected makeIsolatedDefaults(suiteName: globalDomain) to throw")
             } catch IsolatedTerminalAppearanceDefaultsError.invalidSuiteName {}
 
             s1.adjustFontSize(by: 1.5); s1.resetFontSize()
-            guard (defaults.persistentDomain(forName: suite) ?? [:]).isEmpty else {
+            guard defaults.isolatedValues.isEmpty else {
                 throw TestFailure("Init, zoom, and reset must not write any keys to defaults")
             }
             MobileTerminalAppearancePolicy.setBaseFontSize(16.0, in: shared)
-            let writtenKeys = Array((defaults.persistentDomain(forName: suite) ?? [:]).keys)
+            let writtenKeys = Array(defaults.isolatedValues.keys)
             guard writtenKeys.count == 1, TerminalAppearanceStore(defaults: defaults).fontSize == 16.0 else {
                 throw TestFailure("Expected strictly one Store-owned key written, got \(writtenKeys)")
             }
         }
 
         await checkAsync("P2-06B B2: iOS base font size defaults to 13pt, enforces 11...22pt, clamps Store 10pt & non-finite inputs") {
-            let (suite, defaults) = try makeIsolatedDefaults(tag: "b2")
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let defaults = AirTTYPreferences()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-b2-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
 
@@ -175,15 +168,14 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("P2-06B B3–B5: Live Store sync across sessions, hide/reshow, session-isolated zoom & round-trip zero drift") {
-            let (suite, defaults) = try makeIsolatedDefaults(tag: "b35")
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let defaults = AirTTYPreferences()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-b35-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
 
             let store = TerminalAppearanceStore(defaults: defaults)
             let registry = MobileTerminalWindowRenderRegistry()
             let cp = TerminalCheckpointStore(directory: cpDir)
-            let terminalStore = TerminalStore(appearanceStore: store, windowRenderProvider: registry, checkpoints: cp)
+            let terminalStore = TerminalStore(appearanceStore: store, windowRenderProvider: registry, checkpoints: cp, layoutStore: TerminalWorkspaceLayoutStore(directoryURL: AirTTYDataRoot.memory().paths.file("layout")))
             let (s1, _) = makeAppearanceSession(title: "tab-1", host: "198.51.100.3", appearance: store, registry: registry, checkpoints: cp)
             let (s2, _) = makeAppearanceSession(title: "tab-2", host: "198.51.100.3", appearance: store, registry: registry, checkpoints: cp)
             terminalStore.registerSessions([s1, s2], selecting: s1.id)
@@ -230,8 +222,7 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("P2-06B B6 & B7: Dynamic Type AX5 cap, Light/Dark adaptive themes, Settings cards & zero leaks") {
-            let (suite, defaults) = try makeIsolatedDefaults(tag: "b67")
-            defer { defaults.removePersistentDomain(forName: suite) }
+            let defaults = AirTTYPreferences()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-b67-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
 

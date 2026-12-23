@@ -9,8 +9,7 @@ extension MobileTerminalSessionControllerTests {
     // MARK: - Test 7: P0-3 Multiline Paste Bound to Prompt-Time writeTarget
 
     static func testMultilinePasteTargetBindingAndDeliveryFeedback() async throws {
-        let (appearance, suite, defaults) = try makeIsolatedAppearance(tag: "p03")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let appearance = TerminalAppearanceStore(defaults: .init())
         appearance.scrollToBottomOnInput = true
         let (checkpoints, dir) = try makeTempCheckpointStore(tag: "p03")
         defer { removeTempDirectory(dir) }
@@ -184,8 +183,7 @@ extension MobileTerminalSessionControllerTests {
     // MARK: - Test 8: P1-2 OSC 52 ConfirmToast Clipboard Copy (Confirm, Cancel, Timeout & Policy)
 
     static func testOSC52ClipboardConfirmationLifecycle() async throws {
-        let (appearance, suite, defaults) = try makeIsolatedAppearance(tag: "p12")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let appearance = TerminalAppearanceStore(defaults: .init())
         appearance.osc52Policy = .confirmToast
         let (checkpoints, dir) = try makeTempCheckpointStore(tag: "p12")
         defer { removeTempDirectory(dir) }

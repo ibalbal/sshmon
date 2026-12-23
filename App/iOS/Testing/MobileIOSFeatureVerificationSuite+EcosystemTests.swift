@@ -85,7 +85,7 @@ extension MobileIOSFeatureVerificationSuite {
             }
 
             // Go JSON 404 ("share not found") revokes cached collab policy WITHOUT flipping global isServerPreM5.
-            let errStore = MobileEcosystemStore()
+            let errStore = MobileEcosystemStore(defaults: .init())
             errStore.loadDemoData()
             errStore.applyShareCollabError(.resourceNotFound("share not found"), shareId: MobileEcosystemStore.demoCollabShareID)
             guard !errStore.isServerPreM5,
@@ -102,7 +102,7 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("24. MobileEcosystemStore Transcript Sanitization, Collab N8 Hard Lock & Generation Logout Wipe") {
-            let store = MobileEcosystemStore()
+            let store = MobileEcosystemStore(defaults: .init())
             let apiClient = MobileServerAPIClient()
 
             // Defense-in-depth transcript sanitization (ANSI, bidi/control smuggling, Bearer, key, PEM) + 4KiB entry clamp.

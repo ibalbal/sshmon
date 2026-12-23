@@ -107,16 +107,8 @@ public final class TerminalWorkspaceLayoutStore: Sendable {
 
     public let directoryURL: URL
 
-    public init(directoryURL: URL = TerminalWorkspaceLayoutStore.defaultDirectoryURL()) {
+    public init(directoryURL: URL) {
         self.directoryURL = directoryURL
-    }
-
-    public static func defaultDirectoryURL() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        return base
-            .appendingPathComponent("AirTTY", isDirectory: true)
-            .appendingPathComponent("terminal-workspace-layout", isDirectory: true)
     }
 
     public static func accountFileStem(for accountID: String) -> String? {

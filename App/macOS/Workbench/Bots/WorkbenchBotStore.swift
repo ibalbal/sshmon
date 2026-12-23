@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import Observation
 import SSHMonCore
@@ -21,7 +22,7 @@ final class WorkbenchBotStore {
     var lastError: String?
 
     @ObservationIgnored let persistence: WorkbenchBotPersistence?
-    @ObservationIgnored let defaults: UserDefaults?
+    @ObservationIgnored let defaults: AirTTYPreferences?
     @ObservationIgnored let isDemo: Bool
     @ObservationIgnored let cliRunner: BotCLIRunner
     @ObservationIgnored var ipcClient: (any AutonomyIPCClientProtocol)?
@@ -52,8 +53,8 @@ final class WorkbenchBotStore {
     @ObservationIgnored var onHealthyEngines: ((String?) -> [String])?
 
     init(
-        persistence: WorkbenchBotPersistence? = nil,
-        defaults: UserDefaults? = nil,
+        persistence: WorkbenchBotPersistence?,
+        defaults: AirTTYPreferences?,
         ipcClient: (any AutonomyIPCClientProtocol)? = nil,
         cliRunner: BotCLIRunner = BotCLIRunner(),
         isDemo: Bool = false,
@@ -436,7 +437,7 @@ final class WorkbenchBotStore {
         do { try persistence.save(bots, now: now); lastError = nil } catch { lastError = error.localizedDescription }
     }
 
-    static func loadLocalDefaults(from defaults: UserDefaults?) -> GlobalAutonomyDefaults {
+    static func loadLocalDefaults(from defaults: AirTTYPreferences?) -> GlobalAutonomyDefaults {
         guard let data = defaults?.data(forKey: WorkbenchBot.sharedAutonomyDefaultsKey),
               let decoded = try? JSONDecoder().decode(GlobalAutonomyDefaults.self, from: data) else {
             return .lockedDefault

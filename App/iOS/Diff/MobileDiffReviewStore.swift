@@ -14,8 +14,8 @@ enum MobileDiffCommentBackend: Sendable {
     case workspace(WorkspaceStore)
 
     /// Per-workspace JSON fallback inside Application Support (`DiffReviews/<sha>.json`).
-    static func defaultJSONFile(workspaceID: String) -> MobileDiffCommentBackend {
-        let dir = MobileSecureJSONFile.applicationSupportDirectory(named: "DiffReviews")
+    static func jsonFile(workspaceID: String, directory: URL?) -> MobileDiffCommentBackend {
+        guard let dir = directory?.appendingPathComponent("DiffReviews", isDirectory: true) else { return .memory }
         return .jsonFile(dir.appendingPathComponent("\(MobileSecureJSONFile.stableFileStem(workspaceID)).json"))
     }
 }

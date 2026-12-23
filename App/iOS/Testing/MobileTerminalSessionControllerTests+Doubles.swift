@@ -320,12 +320,6 @@ extension MobileTerminalSessionControllerTests {
         }
     }
 
-    static func makeIsolatedAppearance(tag: String) throws -> (store: TerminalAppearanceStore, suite: String, defaults: UserDefaults) {
-        let suite = "com.airtty.ios.test.06cb.\(tag).\(UUID().uuidString)"
-        let defaults = try TerminalAppearanceStore.makeIsolatedDefaults(suiteName: suite)
-        return (TerminalAppearanceStore(defaults: defaults), suite, defaults)
-    }
-
     static func makePeerRoute() -> AirTTYRoute {
         AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 11, peerService: .peer, observedAt: Date())
     }

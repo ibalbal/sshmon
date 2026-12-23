@@ -1,3 +1,4 @@
+import SSHMonShared
 import SSHMonCore
 import SwiftTerm
 import SwiftUI
@@ -63,7 +64,8 @@ private enum TerminalPreviewFixtures {
         let store = TerminalStore(
             appearanceStore: appearanceStore,
             windowRenderProvider: registry,
-            checkpoints: checkpoints
+            checkpoints: checkpoints,
+            layoutStore: TerminalWorkspaceLayoutStore(directoryURL: AirTTYDataRoot.memory().paths.file("layout"))
         )
         let titles = ["prod-01", "mysql-01", "staging", "worker-01"]
         var list: [MobileTerminalSessionController] = []

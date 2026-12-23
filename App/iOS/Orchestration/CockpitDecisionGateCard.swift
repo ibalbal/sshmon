@@ -1,3 +1,4 @@
+import SSHMonShared
 import SSHMonCore
 import SwiftUI
 
@@ -31,7 +32,7 @@ struct CockpitDecisionGateCard: View {
     }
 
     private var keyFingerprint: String {
-        ApprovalDecisionSigner.currentDeviceKeyFingerprint(allowDemoFallback: !isAuthenticated)
+        ApprovalDecisionSigner.currentDeviceKeyFingerprint(allowDemoFallback: !isAuthenticated, stateDirectory: AirTTYDataRoot.process.mobileMeshDirectory)
             ?? (isAuthenticated
                 ? String(localized: "未检测到 identity.json")
                 : String(localized: "演示密钥自动生成"))

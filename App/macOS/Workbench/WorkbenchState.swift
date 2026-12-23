@@ -1,3 +1,4 @@
+import SSHMonShared
 import CoreGraphics
 import Foundation
 import Observation
@@ -321,7 +322,7 @@ final class WorkbenchState {
         }
     }
 
-    func loadPersistedLayoutIfNeeded(from defaults: UserDefaults, isDemo: Bool) {
+    func loadPersistedLayoutIfNeeded(from defaults: AirTTYPreferences, isDemo: Bool) {
         guard !layoutLoaded else { return }
         layoutLoaded = true
         guard !isDemo else { return }
@@ -341,19 +342,19 @@ final class WorkbenchState {
         pinTerminalAIBar = defaults.bool(forKey: WorkbenchLayoutMetrics.pinTerminalAIBarDefaultsKey)
     }
 
-    func persistPinTerminalAIBar(to defaults: UserDefaults, isDemo: Bool) {
+    func persistPinTerminalAIBar(to defaults: AirTTYPreferences, isDemo: Bool) {
         guard !isDemo else { return }
         defaults.set(pinTerminalAIBar, forKey: WorkbenchLayoutMetrics.pinTerminalAIBarDefaultsKey)
     }
 
-    func persistColumnWidths(to defaults: UserDefaults, isDemo: Bool) {
+    func persistColumnWidths(to defaults: AirTTYPreferences, isDemo: Bool) {
         guard !isDemo else { return }
         defaults.set(Double(sidebarWidth), forKey: WorkbenchLayoutMetrics.sidebarWidthDefaultsKey)
         defaults.set(Double(inspectorWidth), forKey: WorkbenchLayoutMetrics.inspectorWidthDefaultsKey)
         defaults.set(Double(inspectorDiffWidth), forKey: WorkbenchLayoutMetrics.inspectorDiffWidthDefaultsKey)
     }
 
-    func persistSessionSortMode(to defaults: UserDefaults, isDemo: Bool) {
+    func persistSessionSortMode(to defaults: AirTTYPreferences, isDemo: Bool) {
         guard !isDemo else { return }
         defaults.set(sessionSortMode.rawValue, forKey: WorkbenchLayoutMetrics.sessionSortModeDefaultsKey)
     }

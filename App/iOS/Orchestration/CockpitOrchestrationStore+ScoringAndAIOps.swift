@@ -188,7 +188,7 @@ public extension CockpitOrchestrationStore {
         authBundle: MobileAuthBundle?,
         deviceNodeID: String,
         privateKey: Curve25519.Signing.PrivateKey? = nil,
-        stateDirectory: URL = MobileBridgeClient.defaultStateDirectoryURL()
+        stateDirectory: URL
     ) async -> Bool {
         guard suggestion.requiresEd25519Approval else {
             lastError = String(localized: "安全策略拒绝：缺少 Ed25519 审批标记。")

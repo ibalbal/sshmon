@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import Observation
@@ -53,20 +54,23 @@ final class HostState {
     @ObservationIgnored var lastDiskAt: Date?
     @ObservationIgnored var userSelectedNetwork = false
 
-    init(server: ServerDefinition, isDemo: Bool = false) {
+    let defaults: AirTTYPreferences
+
+    init(server: ServerDefinition, isDemo: Bool = false, defaults: AirTTYPreferences) {
+        self.defaults = defaults
         self.connectionState = HostConnectionState(server: server)
         self.telemetry = HostTelemetry()
         self.isDemo = isDemo
     }
 
     func recordLegacyAccessIfNeeded() {
-        if !ObservationMigrationSwitch.isFineGrainedEnabled {
+        if !ObservationMigrationSwitch.isFineGrainedEnabled(in: defaults) {
             _ = connectionState.legacyBroadcastEpoch
         }
     }
 
     func bumpLegacyEpochIfNeeded() {
-        if !ObservationMigrationSwitch.isFineGrainedEnabled {
+        if !ObservationMigrationSwitch.isFineGrainedEnabled(in: defaults) {
             connectionState.legacyBroadcastEpoch &+= 1
         }
     }

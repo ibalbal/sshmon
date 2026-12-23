@@ -190,12 +190,15 @@ final class AirTTYConnectionPresentation {
             let target = item.target
             let jumpHop = item.prompt.jumpHop
             do {
-                let store = (passwordCommitter as? AppModel)?.enclaveStore(for: signRequest.keyRef, interactive: true)
+                let model = passwordCommitter as? AppModel
+                let servers = model?.servers ?? []
+                let store = model?.enclaveStore(for: signRequest.keyRef, interactive: true)
                 let signature = try await Task.detached {
                     try AirTTYMacCredentials.signExternalRequest(
                         signRequest,
                         target: target,
                         jumpHop: jumpHop,
+                        servers: servers,
                         allowUserInteraction: true,
                         credentialStore: store
                     )

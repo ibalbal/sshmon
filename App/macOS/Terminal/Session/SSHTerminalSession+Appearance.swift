@@ -59,7 +59,7 @@ extension SSHTerminalSession {
             }
         }
         if !isDemo {
-            SSHTerminalAppearance.savePreferredShellIntegrationAutoInject(enabled)
+            SSHTerminalAppearance.savePreferredShellIntegrationAutoInject(enabled, defaults: appearanceStore.defaults)
             NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
         }
     }
@@ -78,7 +78,7 @@ extension SSHTerminalSession {
             }
         }
         if !isDemo && saveAsServerDefault {
-            TerminalShellIntegration.savePreferredPersistentSessionMode(mode, for: server.id)
+            TerminalShellIntegration.savePreferredPersistentSessionMode(mode, for: server.id, defaults: appearanceStore.defaults)
         }
     }
 
@@ -145,12 +145,12 @@ extension SSHTerminalSession {
     }
 
     func syncPlatformPreferences() {
-        let savedShellHook = SSHTerminalAppearance.preferredShellIntegrationAutoInject()
-        let savedMeta = SSHTerminalAppearance.preferredOptionAsMeta()
-        let savedConfirmPaste = SSHTerminalAppearance.preferredConfirmMultilinePaste()
-        let savedCopyOnSelect = SSHTerminalAppearance.preferredCopyOnSelect()
-        let savedAllowMouseReporting = SSHTerminalAppearance.preferredAllowMouseReporting()
-        let savedRightClickMouseReporting = SSHTerminalAppearance.preferredRightClickMouseReporting()
+        let savedShellHook = SSHTerminalAppearance.preferredShellIntegrationAutoInject(defaults: appearanceStore.defaults)
+        let savedMeta = SSHTerminalAppearance.preferredOptionAsMeta(defaults: appearanceStore.defaults)
+        let savedConfirmPaste = SSHTerminalAppearance.preferredConfirmMultilinePaste(defaults: appearanceStore.defaults)
+        let savedCopyOnSelect = SSHTerminalAppearance.preferredCopyOnSelect(defaults: appearanceStore.defaults)
+        let savedAllowMouseReporting = SSHTerminalAppearance.preferredAllowMouseReporting(defaults: appearanceStore.defaults)
+        let savedRightClickMouseReporting = SSHTerminalAppearance.preferredRightClickMouseReporting(defaults: appearanceStore.defaults)
         if shellIntegrationAutoInject != savedShellHook { shellIntegrationAutoInject = savedShellHook }
         if optionAsMeta != savedMeta {
             optionAsMeta = savedMeta

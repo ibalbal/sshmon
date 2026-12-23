@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import Observation
 
@@ -166,16 +167,15 @@ public struct TerminalSnippet: Identifiable, Codable, Equatable, Hashable, Senda
 public final class TerminalSnippetStore {
     public nonisolated static let defaultStorageKey = "terminal.snippets.v1"
     public nonisolated static let didChangeNotification = Notification.Name("TerminalSnippetStoreDidChange")
-    public static let shared = TerminalSnippetStore()
 
     public private(set) var snippets: [TerminalSnippet] = []
 
-    @ObservationIgnored private let defaults: UserDefaults?
+    @ObservationIgnored private let defaults: AirTTYPreferences?
     @ObservationIgnored private let storageKey: String
     @ObservationIgnored private let seedDefaultsIfEmpty: Bool
 
     public init(
-        defaults: UserDefaults? = .standard,
+        defaults: AirTTYPreferences?,
         storageKey: String = TerminalSnippetStore.defaultStorageKey,
         seedDefaultsIfEmpty: Bool = true
     ) {

@@ -69,17 +69,17 @@ extension MobileIOSFeatureVerificationSuite {
             for (bid, bopt, bnonce, bts) in badInputs {
                 let badGate = DecisionGateRecord(id: bid, runId: "r", question: "q", nonce: bnonce, createdAtUnixMs: nowMs, expiresAtUnixMs: nowMs + 60_000)
                 do {
-                    _ = try DecisionGateSigner.signDecision(gate: badGate, allow: false, selectedOption: bopt, actorDeviceID: "n1", timestampMs: bts, privateKey: key)
+                    _ = try DecisionGateSigner.signDecision(gate: badGate, allow: false, selectedOption: bopt, actorDeviceID: "n1", timestampMs: bts, privateKey: key, stateDirectory: AirTTYDataRoot.memory().mobileMeshDirectory)
                     throw TestFailure("Expected framing/ts error for \(bid)/\(bts)")
                 } catch is DecisionGateSigningError {}
             }
             do {
-                _ = try DecisionGateSigner.signDecision(gate: gate, allow: true, selectedOption: "Proceed", actorDeviceID: "n1", timestampMs: gate.expiresAtUnixMs, privateKey: key)
+                _ = try DecisionGateSigner.signDecision(gate: gate, allow: true, selectedOption: "Proceed", actorDeviceID: "n1", timestampMs: gate.expiresAtUnixMs, privateKey: key, stateDirectory: AirTTYDataRoot.memory().mobileMeshDirectory)
                 throw TestFailure("Expected ts >= expiresAtUnixMs to throw gateExpired")
             } catch DecisionGateValidationError.gateExpired {}
             for oversized in [String(repeating: "a", count: 129), String(repeating: "测", count: 86)] {
                 do {
-                    _ = try DecisionGateSigner.signDecision(gate: gate, allow: true, selectedOption: oversized, actorDeviceID: "n1", timestampMs: nowMs, privateKey: key)
+                    _ = try DecisionGateSigner.signDecision(gate: gate, allow: true, selectedOption: oversized, actorDeviceID: "n1", timestampMs: nowMs, privateKey: key, stateDirectory: AirTTYDataRoot.memory().mobileMeshDirectory)
                     throw TestFailure("Expected oversized selectedOption to throw")
                 } catch DecisionGateValidationError.selectedOptionTooLong {}
             }

@@ -1,3 +1,4 @@
+import SSHMonShared
 import CoreGraphics
 import CoreText
 import Foundation
@@ -11,15 +12,14 @@ public enum IsolatedTerminalAppearanceDefaultsError: Error, Equatable {
 }
 
 extension TerminalAppearanceStore {
-    /// Single throwing implementation that creates and resets an isolated `UserDefaults` suite.
+    /// Single throwing implementation that creates an isolated in-memory suite.
     public static func makeIsolatedDefaults(
         suiteName: String = "com.airtty.ios.ephemeral.terminalAppearance.\(UUID().uuidString)"
-    ) throws -> UserDefaults {
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+    ) throws -> AirTTYPreferences {
+        guard !suiteName.isEmpty, suiteName != "NSGlobalDomain" else {
             throw IsolatedTerminalAppearanceDefaultsError.invalidSuiteName(suiteName)
         }
-        defaults.removePersistentDomain(forName: suiteName)
-        return defaults
+        return AirTTYPreferences()
     }
 
     #if DEBUG
@@ -32,7 +32,7 @@ extension TerminalAppearanceStore {
         do {
             return TerminalAppearanceStore(defaults: try makeIsolatedDefaults(suiteName: suiteName))
         } catch {
-            preconditionFailure("Unable to create isolated UserDefaults suite '\(suiteName)': \(error)")
+            preconditionFailure("Invalid isolated preference suite '\(suiteName)': \(error)")
         }
     }
     #endif

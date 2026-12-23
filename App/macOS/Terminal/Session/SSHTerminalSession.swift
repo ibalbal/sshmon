@@ -167,11 +167,11 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
             )
         }
 
-        let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta()
-        let initialConfirmPaste = isDemo ? true : SSHTerminalAppearance.preferredConfirmMultilinePaste()
-        let initialCopyOnSelect = isDemo ? true : SSHTerminalAppearance.preferredCopyOnSelect()
-        let initialShellHook = isDemo ? false : SSHTerminalAppearance.preferredShellIntegrationAutoInject()
-        let storedPersistentMode = isDemo ? TerminalPersistentSessionMode.off : TerminalShellIntegration.preferredPersistentSessionMode(for: server.id)
+        let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta(defaults: appearanceStore.defaults)
+        let initialConfirmPaste = isDemo ? true : SSHTerminalAppearance.preferredConfirmMultilinePaste(defaults: appearanceStore.defaults)
+        let initialCopyOnSelect = isDemo ? true : SSHTerminalAppearance.preferredCopyOnSelect(defaults: appearanceStore.defaults)
+        let initialShellHook = isDemo ? false : SSHTerminalAppearance.preferredShellIntegrationAutoInject(defaults: appearanceStore.defaults)
+        let storedPersistentMode = isDemo ? TerminalPersistentSessionMode.off : TerminalShellIntegration.preferredPersistentSessionMode(for: server.id, defaults: appearanceStore.defaults)
         let serverPersistentMode: TerminalPersistentSessionMode = switch server.persistentSessionMode {
         case .none: .off
         case .tmux: .tmux
@@ -179,8 +179,8 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         case .auto: .auto
         }
         let initialPersistentMode = storedPersistentMode != .off ? storedPersistentMode : (isDemo ? .off : serverPersistentMode)
-        let initialAllowMouseReporting = isDemo ? true : SSHTerminalAppearance.preferredAllowMouseReporting()
-        let initialRightClickMouseReporting = isDemo ? false : SSHTerminalAppearance.preferredRightClickMouseReporting()
+        let initialAllowMouseReporting = isDemo ? true : SSHTerminalAppearance.preferredAllowMouseReporting(defaults: appearanceStore.defaults)
+        let initialRightClickMouseReporting = isDemo ? false : SSHTerminalAppearance.preferredRightClickMouseReporting(defaults: appearanceStore.defaults)
 
         let initialVisualBell = appearanceStore.visualBell
         let initialOSC52Policy = appearanceStore.osc52Policy

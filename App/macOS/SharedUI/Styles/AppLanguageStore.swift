@@ -10,16 +10,16 @@ typealias AppLanguage = SSHMonShared.AppLanguage
 @MainActor
 @Observable
 final class AppLanguageStore {
-    static let shared = AppLanguageStore()
+    static let shared = AppLanguageStore(defaults: AirTTYDataRoot.process.defaults)
     static let key = AppLanguage.defaultsKey
     static let didChangeNotification = Notification.Name("SSHMonAppLanguageDidChange")
 
     private(set) var value: AppLanguage
     private(set) var resolvedLanguageCode: String
     private let persists: Bool
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let defaults: AirTTYPreferences
 
-    init(defaults: UserDefaults = .standard, persists: Bool? = nil) {
+    init(defaults: AirTTYPreferences, persists: Bool? = nil) {
         let isTest = AirTTYProcessKind.isXCTestHost
         self.defaults = defaults
         let shouldPersist = persists ?? (!SSHMonMacApp.demoMode && !CommandLine.arguments.contains("--render-settings") && !isTest)
@@ -90,7 +90,7 @@ final class AppLanguageStore {
         return L10n.formatArguments(key, arguments: arguments, table: table, bundle: bundle, languageCode: code)
     }
 
-    private static func syncAppleLanguages(for language: AppLanguage, in defaults: UserDefaults) {
+    private static func syncAppleLanguages(for language: AppLanguage, in defaults: AirTTYPreferences) {
         switch language {
         case .system:
             defaults.removeObject(forKey: "AppleLanguages")

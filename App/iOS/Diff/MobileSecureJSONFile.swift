@@ -16,13 +16,6 @@ enum MobileSecureJSONFile {
 
     static let defaultMaxBytes = 4 * 1024 * 1024
 
-    /// Application Support sub-directory (created lazily with `0o700`).
-    static func applicationSupportDirectory(named component: String) -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent(component, isDirectory: true)
-    }
-
     static func write(_ data: Data, to fileURL: URL, maxBytes: Int = defaultMaxBytes) throws {
         guard data.count <= maxBytes else { throw IOError.payloadTooLarge }
         let parent = fileURL.deletingLastPathComponent()

@@ -54,13 +54,13 @@ final class AutonomyDefaultsStore {
     var detectedCLIs: [DetectedAgentCLI] = []
     var hasPendingLocalSync: Bool
     var isLoadingQuotas = false; var isProbingCLIs = false; var copiedSetupCommand = false
-    private let storage: UserDefaults; private let isDemo: Bool
+    private let storage: AirTTYPreferences; private let isDemo: Bool
     private let ipcClient: (any AutonomyIPCClientProtocol)?
     private let quotaLoader: (@Sendable (Bool) async -> [AgentQuotaSnapshot])?
     private let cliDiscoveryLoader: (@Sendable () async -> [DetectedAgentCLI])?
     @ObservationIgnored private var mutationGeneration = 0; @ObservationIgnored private var syncTask: Task<Void, Never>?
 
-    init(storage: UserDefaults = .standard, ipcClient: (any AutonomyIPCClientProtocol)? = nil,
+    init(storage: AirTTYPreferences, ipcClient: (any AutonomyIPCClientProtocol)? = nil,
          quotaLoader: (@Sendable (Bool) async -> [AgentQuotaSnapshot])? = nil,
          cliDiscoveryLoader: (@Sendable () async -> [DetectedAgentCLI])? = nil, isDemo: Bool = false) {
         self.storage = storage; self.isDemo = isDemo
@@ -71,9 +71,9 @@ final class AutonomyDefaultsStore {
         self.syncState = isDemo ? .demo : .idle
     }
 
-    static func makeLive(socketPath: String, stateDirectory: String, isDemo: Bool) -> AutonomyDefaultsStore {
+    static func makeLive(storage: AirTTYPreferences, socketPath: String, stateDirectory: String, isDemo: Bool) -> AutonomyDefaultsStore {
         let client = MeshIPCClient(socketPath: socketPath, stateDirectory: stateDirectory)
-        return AutonomyDefaultsStore(storage: .standard, ipcClient: client, quotaLoader: { force in
+        return AutonomyDefaultsStore(storage: storage, ipcClient: client, quotaLoader: { force in
             if let resp = try? await client.fetchAgentQuotas(refresh: force, timeout: 3) { return resp.quotas }
             return await Task.detached(priority: .utility) { LocalCodexQuotaReader.readLatest().map { [$0] } ?? [] }.value
         }, cliDiscoveryLoader: {
@@ -83,11 +83,11 @@ final class AutonomyDefaultsStore {
         }, isDemo: isDemo)
     }
 
-    static func loadLocal(from storage: UserDefaults = .standard) -> GlobalAutonomyDefaults {
+    static func loadLocal(from storage: AirTTYPreferences) -> GlobalAutonomyDefaults {
         guard let d = storage.data(forKey: defaultsKey), let v = try? JSONDecoder().decode(GlobalAutonomyDefaults.self, from: d) else { return .lockedDefault }
         return normalizeWithFullOrder(v)
     }
-    static func saveLocal(_ value: GlobalAutonomyDefaults, to storage: UserDefaults = .standard) { if let d = try? JSONEncoder().encode(normalizeWithFullOrder(value)) { storage.set(d, forKey: defaultsKey) } }
+    static func saveLocal(_ value: GlobalAutonomyDefaults, to storage: AirTTYPreferences) { if let d = try? JSONEncoder().encode(normalizeWithFullOrder(value)) { storage.set(d, forKey: defaultsKey) } }
     static func normalizeWithFullOrder(_ value: GlobalAutonomyDefaults) -> GlobalAutonomyDefaults { var n = value.normalized(); n.fallbackOrder = normalizedFallbackOrder(n.fallbackOrder); return n }
     static func normalizedFallbackOrder(_ order: [String]) -> [String] {
         var seen: Set<String> = []
@@ -111,7 +111,7 @@ final class AutonomyDefaultsStore {
     static func claudeSetupCommand(socketPath: String) -> String {
         let trimmed = socketPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let unsafe = trimmed.isEmpty || trimmed.contains("\0") || trimmed.contains("\n") || trimmed.contains("\r")
-        let safeSock = (unsafe ? AirTTYDataPaths.current().controlSocketPath : trimmed).replacingOccurrences(of: "'", with: "'\\''")
+        let safeSock = (unsafe ? AirTTYDataRoot.process.paths.controlSocketPath : trimmed).replacingOccurrences(of: "'", with: "'\\''")
         let protocolVersion = AirTTYProtocolHandshake.local.protocolVersion.replacingOccurrences(of: "'", with: "'\\''")
         return """
         mkdir -p "$HOME/.config/airtty" "$HOME/.claude" && cat <<'AIRTTY_EOF' > "$HOME/.config/airtty/claude-quota-hook.sh"

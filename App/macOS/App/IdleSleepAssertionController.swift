@@ -84,13 +84,13 @@ final class IdleSleepAssertionController {
     private(set) var isAssertionActive: Bool = false
     private(set) var isTerminating: Bool = false
 
-    @ObservationIgnored private let defaults: UserDefaults?
+    @ObservationIgnored private let defaults: AirTTYPreferences?
     @ObservationIgnored private let persistPreference: Bool
     @ObservationIgnored private let tokenBox: IdleSleepAssertionTokenBox
 
     init(
         isEnabled: Bool? = nil,
-        defaults: UserDefaults? = .standard,
+        defaults: AirTTYPreferences?,
         persistPreference: Bool = true,
         backend: any IdleSleepAssertionBackend = IOKitIdleSleepAssertionBackend()
     ) {

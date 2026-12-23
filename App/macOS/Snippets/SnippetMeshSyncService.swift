@@ -1,3 +1,4 @@
+import SSHMonShared
 import CryptoKit
 import Foundation
 import Observation
@@ -29,7 +30,7 @@ final class SnippetMeshSyncService {
     private(set) var lastServerCursorUnixMs: Int64?
 
     @ObservationIgnored private var transport: any SnippetSyncTransport
-    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let defaults: AirTTYPreferences
     @ObservationIgnored private let nowUnixMs: @Sendable () -> Int64
     @ObservationIgnored private var prefix: String
     @ObservationIgnored private var syncedState: [String: SyncedEntry] = [:]
@@ -39,7 +40,7 @@ final class SnippetMeshSyncService {
     init(
         accountID: String,
         transport: any SnippetSyncTransport,
-        defaults: UserDefaults = .standard,
+        defaults: AirTTYPreferences,
         nowUnixMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     ) {
         self.defaults = defaults

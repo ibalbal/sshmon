@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Observation
 import SwiftUI
@@ -47,14 +48,16 @@ extension NSAppearance {
 @MainActor
 @Observable
 final class AppAppearanceStore {
-    static let shared = AppAppearanceStore()
+    static let shared = AppAppearanceStore(defaults: AirTTYDataRoot.process.defaults)
     private static let key = "app.appearance.v1"
     private(set) var value: PanelAppearance
     private let persists: Bool
 
-    private init() {
+    private let defaults: AirTTYPreferences
+
+    init(defaults: AirTTYPreferences) {
         persists = !SSHMonMacApp.demoMode && !CommandLine.arguments.contains("--render-settings")
-        let defaults = UserDefaults.standard
+        self.defaults = defaults
         let saved = persists ? (defaults.string(forKey: Self.key) ?? defaults.string(forKey: "strip.appearance.v1")) : nil
         value = saved.flatMap(PanelAppearance.init(rawValue:)) ?? .dark
     }
@@ -64,7 +67,7 @@ final class AppAppearanceStore {
     func set(_ next: PanelAppearance) {
         guard next != value else { apply(); return }
         value = next
-        if persists { UserDefaults.standard.set(next.rawValue, forKey: Self.key) }
+        if persists { defaults.set(next.rawValue, forKey: Self.key) }
         apply()
     }
 

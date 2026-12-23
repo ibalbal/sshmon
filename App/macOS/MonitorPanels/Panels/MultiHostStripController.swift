@@ -110,7 +110,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate, MacWindowRende
         tracking.addSubview(hosting)
         tracking.onMousePresenceChanged = { [weak self] _ in self?.syncPointerFromCurrentMouseLocation() }
         panel.contentView = tracking
-        if !model.isDemo, let data = UserDefaults.standard.data(forKey: "dock.detail-placement.v1"),
+        if !model.isDemo, let data = model.defaults.data(forKey: "dock.detail-placement.v1"),
            let saved = try? JSONDecoder().decode(FloatingDetailPlacement.self, from: data) { detailPlacement = saved }
         let wsObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
@@ -333,7 +333,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate, MacWindowRende
     }
     func persistDetailPlacement() {
         if !model.isDemo, let data = try? JSONEncoder().encode(detailPlacement) {
-            UserDefaults.standard.set(data, forKey: "dock.detail-placement.v1")
+            model.defaults.set(data, forKey: "dock.detail-placement.v1")
         }
     }
     func synchronizeModel() {

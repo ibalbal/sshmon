@@ -76,11 +76,11 @@ final class MonitoringServices {
         return value.isEmpty ? "服务器 \(hostID.uuidString.prefix(6))" : cleanLabel(value)
     }
 
-    init(isDemo: Bool, sharedDirectory: URL? = nil) {
+    init(isDemo: Bool, dataRoot: AirTTYDataRoot, sharedDirectory: URL? = nil) {
         self.isDemo = isDemo
-        options = RuntimeOptions(isDemo: isDemo)
-        let directory = AirTTYDataPaths.current().directory
-        let groupDirectory = WidgetSnapshotContract.sharedDirectory()
+        options = RuntimeOptions(isDemo: isDemo, defaults: dataRoot.defaults)
+        let directory = dataRoot.persistenceDirectory
+        let groupDirectory = dataRoot.allowsAppGroup ? WidgetSnapshotContract.sharedDirectory() : nil
         widgetSharingEnabled = sharedDirectory == nil && groupDirectory != nil
         backend = PersistenceBackend(directory: directory, sharedDirectory: sharedDirectory ?? groupDirectory)
         if sharedDirectory != nil {

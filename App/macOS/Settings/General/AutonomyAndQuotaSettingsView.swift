@@ -11,7 +11,7 @@ struct AutonomyAndQuotaSettingsView: View {
 
     init(model: AppModel, meshController: MeshDaemonController, store: AutonomyDefaultsStore? = nil) {
         self.model = model; self.meshController = meshController
-        let resolved = store ?? AutonomyDefaultsStore.makeLive(socketPath: meshController.controlSocketPath, stateDirectory: meshController.stateDirectory.path, isDemo: model.isDemo)
+        let resolved = store ?? AutonomyDefaultsStore.makeLive(storage: meshController.defaults, socketPath: meshController.controlSocketPath, stateDirectory: meshController.stateDirectory.path, isDemo: model.isDemo)
         _store = State(initialValue: resolved); _backoffText = State(initialValue: "\(resolved.backoffMinutesValue)")
     }
 

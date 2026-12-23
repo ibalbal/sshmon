@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import Observation
@@ -21,7 +22,7 @@ final class TerminalCommandPaletteController {
         var toggleSFTP: (() -> Void)?
     }
 
-    static let shared = TerminalCommandPaletteController()
+    static let shared = TerminalCommandPaletteController(snippetStore: TerminalSnippetStore(defaults: AirTTYDataRoot.process.defaults))
 
     let snippetStore: TerminalSnippetStore
     private(set) var isPresented = false
@@ -54,7 +55,7 @@ final class TerminalCommandPaletteController {
     @ObservationIgnored private weak var previousFirstResponder: NSResponder?
     private(set) var commandError: String?
 
-    init(snippetStore: TerminalSnippetStore = .shared) {
+    init(snippetStore: TerminalSnippetStore) {
         self.snippetStore = snippetStore
     }
 

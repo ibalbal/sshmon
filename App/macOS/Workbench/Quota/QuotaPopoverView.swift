@@ -404,7 +404,7 @@ struct QuotaPopoverView: View {
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(
-                AutonomyDefaultsStore.claudeSetupCommand(socketPath: AirTTYDataPaths.current().controlSocketPath),
+                AutonomyDefaultsStore.claudeSetupCommand(socketPath: AirTTYDataRoot.process.paths.controlSocketPath),
                 forType: .string
             )
         }

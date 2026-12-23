@@ -28,7 +28,7 @@ public final class CockpitInboxStore {
 
     public var autoApprovalPreset: CockpitAutoApprovalPreset = .balanced {
         didSet {
-            UserDefaults.standard.set(autoApprovalPreset.rawValue, forKey: Self.presetDefaultsKey)
+            dataRoot.defaults.set(autoApprovalPreset.rawValue, forKey: Self.presetDefaultsKey)
         }
     }
 
@@ -36,8 +36,11 @@ public final class CockpitInboxStore {
     @ObservationIgnored private var activeRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var feedbackClearTask: Task<Void, Never>?
 
-    public init() {
-        if let saved = UserDefaults.standard.string(forKey: Self.presetDefaultsKey),
+    let dataRoot: AirTTYDataRoot
+
+    public init(dataRoot: AirTTYDataRoot) {
+        self.dataRoot = dataRoot
+        if let saved = dataRoot.defaults.string(forKey: Self.presetDefaultsKey),
            let parsed = CockpitAutoApprovalPreset(rawValue: saved) {
             autoApprovalPreset = parsed
         }
@@ -223,7 +226,8 @@ public final class CockpitInboxStore {
                 actorDeviceID: actorID,
                 reason: reason,
                 privateKey: privateKey,
-                requireRegisteredIdentity: isAuthenticated
+                requireRegisteredIdentity: isAuthenticated,
+                stateDirectory: dataRoot.mobileMeshDirectory
             )
         } catch {
             lastError = error.localizedDescription

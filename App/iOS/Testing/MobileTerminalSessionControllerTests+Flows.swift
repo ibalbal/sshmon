@@ -10,8 +10,7 @@ extension MobileTerminalSessionControllerTests {
     // MARK: - Test 4: Shared Activity State, Localhost Port Hint & Replay Suppression
 
     static func testSharedActivityPortHintAndReplaySuppression() async throws {
-        let (appearance, suite, defaults) = try makeIsolatedAppearance(tag: "act")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let appearance = TerminalAppearanceStore(defaults: .init())
         let (checkpoints, dir) = try makeTempCheckpointStore(tag: "act")
         defer { removeTempDirectory(dir) }
 
@@ -80,8 +79,7 @@ extension MobileTerminalSessionControllerTests {
     // MARK: - Test 5: Deferred Attach, Control Claim, Forget/Detach & Trust/Hosting
 
     static func testDeferredAttachControlClaimForgetAndTrust() async throws {
-        let (appearance, suite, defaults) = try makeIsolatedAppearance(tag: "trust")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let appearance = TerminalAppearanceStore(defaults: .init())
         let (checkpoints, dir) = try makeTempCheckpointStore(tag: "trust")
         defer { removeTempDirectory(dir) }
 
@@ -370,8 +368,7 @@ extension MobileTerminalSessionControllerTests {
     // MARK: - Test 6: Host View Bridge Contract
 
     static func testHostBridgeInteractions() async throws {
-        let (appearance, suite, defaults) = try makeIsolatedAppearance(tag: "bridge")
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let appearance = TerminalAppearanceStore(defaults: .init())
         let (checkpoints, dir) = try makeTempCheckpointStore(tag: "bridge")
         defer { removeTempDirectory(dir) }
 

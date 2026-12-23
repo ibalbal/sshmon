@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import SSHMonCore
 
@@ -11,7 +12,7 @@ final class MobileSnippetAccountJournal {
     }
 
     private let store: TerminalSnippetStore
-    private let defaults: UserDefaults?
+    private let defaults: AirTTYPreferences?
     private let storageKey: String
     private let directory: URL
     private let ownerKey: String
@@ -27,7 +28,7 @@ final class MobileSnippetAccountJournal {
     private(set) var generation = 0
     private(set) var mutations: [String: Int] = [:]
 
-    init(store: TerminalSnippetStore, defaults: UserDefaults?, storageKey: String, directory: URL) {
+    init(store: TerminalSnippetStore, defaults: AirTTYPreferences?, storageKey: String, directory: URL) {
         self.store = store
         self.defaults = defaults
         self.storageKey = storageKey
@@ -44,7 +45,7 @@ final class MobileSnippetAccountJournal {
             // Legacy local content stays in the guest vault until the user chooses import.
             vault.snippets = store.snippets
         } else {
-            // Account vaults are authoritative: two UserDefaults keys cannot change atomically.
+            // Account vaults are authoritative: two AirTTYPreferences keys cannot change atomically.
             // A crash between content and owner updates must never relabel another account's data.
             do { try replace(vault.snippets) } catch { persistenceFailure = error }
         }

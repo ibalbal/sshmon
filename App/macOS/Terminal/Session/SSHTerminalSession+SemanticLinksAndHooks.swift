@@ -233,6 +233,7 @@ extension SSHTerminalSession {
         if let provided = sftpSessionProvider?() { return provided }
         if let fallback = fallbackOwnedSFTPSession { return fallback }
         let created = SSHSFTPSession(
+            defaults: appearanceStore.defaults,
             server: server,
             isDemo: isDemo,
             connectionService: connectionService,

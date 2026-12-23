@@ -1,3 +1,4 @@
+import SSHMonShared
 #if os(macOS)
 import Foundation
 import SSHMonCore
@@ -6,9 +7,9 @@ public actor SSHCoordinator {
     private let service: any ConnectionService
     private let monitorRunner: AirTTYMonitorStreamRunner
 
-    public init(service: any ConnectionService, detailInitiallyActive: Bool = false) {
+    public init(service: any ConnectionService, detailInitiallyActive: Bool = false, defaults: AirTTYPreferences) {
         self.service = service
-        self.monitorRunner = AirTTYMonitorStreamRunner(service: service, detailInitiallyActive: detailInitiallyActive)
+        self.monitorRunner = AirTTYMonitorStreamRunner(service: service, detailInitiallyActive: detailInitiallyActive, defaults: defaults)
     }
 
     public func monitor(

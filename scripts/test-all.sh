@@ -36,7 +36,7 @@ Defaults to Official Website Direct Developer ID (SSHMON_MAS_BUILD=NO) unless ov
 silently drift CI/verification runs.
 
 --only takes a comma-separated list of steps or groups and marks the run PARTIAL:
-  standards  apple-standards, unwired-hooks, go-file-size
+  standards  apple-standards, data-isolation, unwired-hooks, go-file-size
   go         go-vet, go-test, go-race
   swift      swift-sshmonkit, swift-swiftterm
   app        netd-fixture, macos-app
@@ -99,6 +99,10 @@ step_apple_standards() {
   SSHMON_TRACK="$SSHMON_TRACK" SSHMON_MAS_BUILD="$SSHMON_MAS_BUILD" bash scripts/check-apple-standards.sh
 }
 
+step_data_isolation() {
+  bash scripts/check-data-isolation.sh
+}
+
 step_unwired_hooks() {
   bash scripts/check-unwired-hooks.sh
 }
@@ -152,7 +156,9 @@ swift_package_tests() {
 }
 
 step_swift_sshmonkit() {
-  swift_package_tests swift-sshmonkit "$ROOT/Packages/SSHMonKit" "$ROOT/.build/spm-sshmonkit"
+  local root
+  root="$(mktemp -d /tmp/airtty-kit.XXXXXX)"
+  TMPDIR="$root" AIRTTY_DATA_ROOT="$root" swift_package_tests swift-sshmonkit "$ROOT/Packages/SSHMonKit" "$ROOT/.build/spm-sshmonkit"
 }
 
 step_swift_swiftterm() {
@@ -210,6 +216,9 @@ step_macos_app() {
   # The App test host's only data root (AirTTYDataPaths); without it the host stops.
   # Under /tmp so <root>/run/c.sock fits sockaddr_un from any checkout path.
   export TEST_RUNNER_AIRTTY_DATA_ROOT="$(mktemp -d /tmp/airtty-app.XXXXXX)"
+  # Keep even framework-managed preferences out of the production app domain.
+  export TEST_RUNNER_CFFIXED_USER_HOME="$TEST_RUNNER_AIRTTY_DATA_ROOT"
+  export TEST_RUNNER_TMPDIR="$TEST_RUNNER_AIRTTY_DATA_ROOT"
   echo "App test data root: $TEST_RUNNER_AIRTTY_DATA_ROOT"
   mkdir -p "$CLANG_MODULE_CACHE_PATH" "$CFFIXED_USER_HOME"
   xcodebuild -project SSHMon.xcodeproj -scheme SSHMon \
@@ -221,6 +230,7 @@ step_macos_app() {
     -resultBundlePath "$bundle" \
     -disableAutomaticPackageResolution \
     -IDEPackageSupportDisableManifestSandbox=YES \
+    AIRTTY_MAC_BUNDLE_ID=com.airtty.isolation-host \
     CODE_SIGNING_ALLOWED=NO \
     ONLY_ACTIVE_ARCH=YES \
     "SSHMON_MAS_BUILD=$SSHMON_MAS_BUILD" \
@@ -258,6 +268,7 @@ step_required_tests() {
 }
 
 ta_plan_step apple-standards step_apple_standards
+ta_plan_step data-isolation step_data_isolation
 ta_plan_step unwired-hooks step_unwired_hooks
 ta_plan_step go-file-size step_go_file_size
 ta_plan_step go-vet step_go_vet
@@ -277,7 +288,7 @@ if [[ -z "$only" ]]; then
 else
   for item in $(printf '%s' "$only" | tr ',' ' '); do
     case "$item" in
-      standards) ta_select apple-standards; ta_select unwired-hooks; ta_select go-file-size ;;
+      standards) ta_select apple-standards; ta_select data-isolation; ta_select unwired-hooks; ta_select go-file-size ;;
       go) ta_select go-vet; ta_select go-test; ta_select go-race ;;
       swift) ta_select swift-sshmonkit; ta_select swift-swiftterm ;;
       app) ta_select netd-fixture; ta_select macos-app ;;

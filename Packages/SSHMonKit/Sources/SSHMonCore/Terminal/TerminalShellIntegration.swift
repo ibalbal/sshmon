@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 
 /// Opt-in persistent remote session multiplexer mode (`tmux` / `zellij`) so standard SSH reconnects reattach cleanly without `SIGHUP`.
@@ -40,7 +41,7 @@ public enum TerminalShellIntegration {
 
     public nonisolated static func preferredPersistentSessionMode(
         for serverID: UUID? = nil,
-        defaults: UserDefaults? = .standard
+        defaults: AirTTYPreferences?
     ) -> TerminalPersistentSessionMode {
         if let serverID,
            let perServerRaw = defaults?.string(forKey: persistentModeStoragePrefix + serverID.uuidString.lowercased()),
@@ -57,7 +58,7 @@ public enum TerminalShellIntegration {
     public nonisolated static func savePreferredPersistentSessionMode(
         _ mode: TerminalPersistentSessionMode,
         for serverID: UUID? = nil,
-        defaults: UserDefaults? = .standard
+        defaults: AirTTYPreferences?
     ) {
         if let serverID {
             defaults?.set(mode.rawValue, forKey: persistentModeStoragePrefix + serverID.uuidString.lowercased())
@@ -68,7 +69,7 @@ public enum TerminalShellIntegration {
 
     public nonisolated static func clearServerPersistentSessionOverride(
         for serverID: UUID,
-        defaults: UserDefaults? = .standard
+        defaults: AirTTYPreferences?
     ) {
         defaults?.removeObject(forKey: persistentModeStoragePrefix + serverID.uuidString.lowercased())
     }
