@@ -99,7 +99,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
         // Closing that tab in-place must also fire observation immediately.
         withObservationTracking { _ = model.workspaceTerminalOpenHostIDs } onChange: { terminalChanges.count += 1 }
         let tabB = try XCTUnwrap(workspace.openTabs.first { $0.server.id == hostB })
-        workspace.closeTab(tabB.id)
+        workspace.closeTab(tabB.tabID)
         XCTAssertEqual(model.workspaceWindows.count, 1)
         XCTAssertEqual(terminalChanges.count, 3, "Closing a tab inside an existing workspace window must invalidate workspaceTerminalOpenHostIDs")
         XCTAssertEqual(model.workspaceTerminalOpenHostIDs, [hostA])

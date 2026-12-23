@@ -42,7 +42,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
             primaryNodeID: server.id,
             workingDirectory: "~",
             engine: "claude",
-            initialSessionID: childSession.id
+            initialSessionID: childSession.tabID
         )
 
         let controller = model.workbenchRouter.ensureWindow(selecting: server.id, focus: false)
@@ -60,7 +60,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         }
         XCTAssertEqual(
             model.resolveWorkbenchStage(in: controller.state),
-            .botSplit(botID: bot.id, terminal: .remote(tabID: childSession.id, paneID: childSession.id))
+            .botSplit(botID: bot.id, terminal: .remote(tabID: childSession.tabID, paneID: childSession.id))
         )
         XCTAssertEqual(
             model.captureActiveWorkbenchWriteTarget(in: controller.state, window: controller.window)?.sessionID,
@@ -193,9 +193,9 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
             winA.detachAndClose()
         }
         winA.state.selectedNodeID = server.id
-        winA.state.selectedSessionID = sharedSession.id
+        winA.state.selectedSessionID = sharedSession.tabID
         winB.state.selectedNodeID = server.id
-        winB.state.selectedSessionID = sharedSession.id
+        winB.state.selectedSessionID = sharedSession.tabID
         winA.window.contentView?.layoutSubtreeIfNeeded()
         winB.window.contentView?.layoutSubtreeIfNeeded()
 
@@ -261,13 +261,13 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         let controller = model.workbenchRouter.ensureWindow(selecting: server.id, focus: false)
         defer { controller.detachAndClose() }
         controller.state.selectedNodeID = server.id
-        controller.state.selectedSessionID = pane1.id
+        controller.state.selectedSessionID = pane1.tabID
         pane1.splitContainer.focus(pane2.id, makeFirstResponder: false)
         controller.window.contentView?.layoutSubtreeIfNeeded()
 
         // Verify resolve identifies the exact focused split pane (`pane2.id`), not just the root `tabID`.
         let resolvedSplit = model.resolveWorkbenchStage(in: controller.state)
-        XCTAssertEqual(resolvedSplit, .remoteTerminal(tabID: pane1.id, paneID: pane2.id))
+        XCTAssertEqual(resolvedSplit, .remoteTerminal(tabID: pane1.tabID, paneID: pane2.id))
         XCTAssertEqual(resolvedSplit.terminalSessionID, pane2.id)
 
         // Capture writeTarget synchronously while pane2 is focused, then switch focus to pane1
@@ -297,7 +297,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         pane1.splitContainer.focus(pane1.id, makeFirstResponder: false)
         XCTAssertEqual(
             model.resolveWorkbenchStage(in: controller.state),
-            .remoteTerminal(tabID: pane1.id, paneID: pane1.id)
+            .remoteTerminal(tabID: pane1.tabID, paneID: pane1.id)
         )
         diffStore.beginComment(at: DiffCommentAnchor(filePath: "Split.swift", side: .new, line: 24, anchorText: "return"))
         let added2 = await diffStore.submitComment(body: "Bound target stays on pane 2 after focus change")
@@ -336,8 +336,8 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         // Open Workbench window hosting the split tab with broadcast enabled.
         let win1 = model.workbenchRouter.ensureWindow(selecting: server.id, focus: false)
         win1.state.selectedNodeID = server.id
-        win1.state.selectedSessionID = paneA.id
-        model.syncWorkbenchPresentedRemoteSession(to: paneA.id, in: win1.state, activateIn: win1.window, focus: false)
+        win1.state.selectedSessionID = paneA.tabID
+        model.syncWorkbenchPresentedRemoteSession(to: paneA.tabID, in: win1.state, activateIn: win1.window, focus: false)
         win1.window.contentView?.layoutSubtreeIfNeeded()
         paneA.splitContainer.setBroadcastInputEnabled(true)
         XCTAssertTrue(paneA.splitContainer.isBroadcastInputEnabled)
@@ -365,8 +365,8 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         let win2 = model.workbenchRouter.ensureWindow(selecting: server.id, focus: false)
         defer { win2.detachAndClose() }
         win2.state.selectedNodeID = server.id
-        win2.state.selectedSessionID = paneA.id
-        model.syncWorkbenchPresentedRemoteSession(to: paneA.id, in: win2.state, activateIn: win2.window, focus: false)
+        win2.state.selectedSessionID = paneA.tabID
+        model.syncWorkbenchPresentedRemoteSession(to: paneA.tabID, in: win2.state, activateIn: win2.window, focus: false)
         win2.window.contentView?.layoutSubtreeIfNeeded()
 
         // Pane B regains control (becomes writable again) after window reopen!

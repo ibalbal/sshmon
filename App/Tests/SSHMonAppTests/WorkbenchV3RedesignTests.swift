@@ -21,7 +21,7 @@ final class WorkbenchV3RedesignTests: XCTestCase {
             name: "升级 API",
             goal: "灰度发布 v3",
             targetNodeIDs: [server.id],
-            initialSessionID: botSession.id
+            initialSessionID: botSession.tabID
         )
 
         // Manual `claude` in pure terminal stays in `终端` without spawning a duplicate Bot!
@@ -31,18 +31,18 @@ final class WorkbenchV3RedesignTests: XCTestCase {
             excludingSessionIDs: model.workbenchBotStore.ownedSessionIDs,
             mode: .byStatus
         )
-        XCTAssertEqual(standalone.map(\.id), [manualClaudeSession.id])
+        XCTAssertEqual(standalone.map(\.id), [manualClaudeSession.tabID])
         XCTAssertEqual(model.standaloneSessionCount(for: server.id), 1)
 
         // Promote/detach Bot-owned session -> now visible in standalone `终端`!
-        let detached = model.workbenchBotStore.detachSessionToStandalone(botSession.id, from: bot.id)
+        let detached = model.workbenchBotStore.detachSessionToStandalone(botSession.tabID, from: bot.id)
         XCTAssertTrue(detached)
         let afterPromote = WorkbenchSidebarOrdering.sortedSessions(
             from: model.workbenchNodes,
             excludingSessionIDs: model.workbenchBotStore.ownedSessionIDs,
             mode: .byNode
         )
-        XCTAssertEqual(Set(afterPromote.map(\.id)), Set([botSession.id, manualClaudeSession.id]))
+        XCTAssertEqual(Set(afterPromote.map(\.id)), Set([botSession.tabID, manualClaudeSession.tabID]))
         XCTAssertEqual(model.standaloneSessionCount(for: server.id), 2)
     }
 

@@ -233,7 +233,7 @@ final class WorkbenchShellTests: XCTestCase {
         workspace.detachAndCloseWindow()
 
         let node = try XCTUnwrap(model.workbenchNodes.first { $0.id == hostID })
-        let mapped = try XCTUnwrap(node.sessions.first { $0.id == session.id })
+        let mapped = try XCTUnwrap(node.sessions.first { $0.id == session.tabID })
         XCTAssertTrue(mapped.isConnected)
         XCTAssertTrue(mapped.isDetached)
         await model.shutdown()
@@ -253,19 +253,19 @@ final class WorkbenchShellTests: XCTestCase {
         sessionB.tabState.status = .connected
 
         let controller = model.workbenchRouter.ensureWindow(selecting: hostA, focus: false)
-        model.selectWorkbenchSession(nodeID: hostA, sessionID: sessionA1.id, in: controller)
+        model.selectWorkbenchSession(nodeID: hostA, sessionID: sessionA1.tabID, in: controller)
         XCTAssertTrue(sessionA1.isPresented)
         XCTAssertFalse(sessionA2.isPresented)
 
         // Switching sessions clears previous session's `isPresented` atomically.
-        model.selectWorkbenchSession(nodeID: hostA, sessionID: sessionA2.id, in: controller)
+        model.selectWorkbenchSession(nodeID: hostA, sessionID: sessionA2.tabID, in: controller)
         XCTAssertFalse(sessionA1.isPresented)
         XCTAssertTrue(sessionA2.isPresented)
 
         // Switching node to hostB clears sessionA2 unless hosted elsewhere.
         let externalWorkspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostA, inNewWindow: true))
         externalWorkspace.openTerminal(for: hostA, session: sessionA2, focus: false)
-        model.selectWorkbenchSession(nodeID: hostB, sessionID: sessionB.id, in: controller)
+        model.selectWorkbenchSession(nodeID: hostB, sessionID: sessionB.tabID, in: controller)
         XCTAssertTrue(sessionA2.isPresented, "Session simultaneously hosted in WorkspaceWindow must stay presented")
         XCTAssertTrue(sessionB.isPresented)
 
@@ -356,9 +356,9 @@ final class WorkbenchShellTests: XCTestCase {
 
         // Close remote tab helper updates revision & removes from terminalSessions.
         let beforeRev = model.workspaceRevision
-        model.requestCloseRemoteTab(probePane.id, in: nil)
+        model.requestCloseRemoteTab(probePane.tabID, in: nil)
         XCTAssertGreaterThan(model.workspaceRevision, beforeRev)
-        XCTAssertNil(model.session(byTabID: probePane.id))
+        XCTAssertNil(model.session(byTabID: probePane.tabID))
         await model.shutdown()
     }
 

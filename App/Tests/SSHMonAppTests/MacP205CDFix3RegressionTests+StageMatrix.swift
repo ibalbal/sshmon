@@ -64,7 +64,7 @@ extension MacP205CDFix3RegressionTests {
             primaryNodeID: server.id,
             workingDirectory: "~",
             engine: "claude",
-            initialSessionID: botRemotePane1.id
+            initialSessionID: botRemotePane1.tabID
         )
         let archivedBot = model.workbenchBotStore.createBot(
             name: "ArchivedBot",
@@ -201,7 +201,7 @@ extension MacP205CDFix3RegressionTests {
                 },
                 expected: .botSplit(
                     botID: remoteBot.id,
-                    terminal: .remote(tabID: botRemotePane1.id, paneID: botRemotePane2.id)
+                    terminal: .remote(tabID: botRemotePane1.tabID, paneID: botRemotePane2.id)
                 )
             ),
             MatrixCase(
@@ -220,12 +220,12 @@ extension MacP205CDFix3RegressionTests {
                 setup: {
                     botRemotePane1.splitContainer.focus(botRemotePane2.id, makeFirstResponder: false)
                     controller.state.selectedBotID = remoteBot.id
-                    controller.state.botStageMode = .terminal(botRemotePane1.id)
+                    controller.state.botStageMode = .terminal(botRemotePane1.tabID)
                     controller.state.botSplitTerminalVisible = false
                 },
                 expected: .botTerminal(
                     botID: remoteBot.id,
-                    terminal: .remote(tabID: botRemotePane1.id, paneID: botRemotePane2.id)
+                    terminal: .remote(tabID: botRemotePane1.tabID, paneID: botRemotePane2.id)
                 )
             ),
             MatrixCase(
@@ -245,9 +245,9 @@ extension MacP205CDFix3RegressionTests {
                     standaloneRemotePane1.splitContainer.focus(standaloneRemotePane1.id, makeFirstResponder: false)
                     controller.state.selectedBotID = nil
                     controller.state.selectedNodeID = server.id
-                    controller.state.selectedSessionID = standaloneRemotePane1.id
+                    controller.state.selectedSessionID = standaloneRemotePane1.tabID
                 },
-                expected: .remoteTerminal(tabID: standaloneRemotePane1.id, paneID: standaloneRemotePane1.id)
+                expected: .remoteTerminal(tabID: standaloneRemotePane1.tabID, paneID: standaloneRemotePane1.id)
             ),
             MatrixCase(
                 label: "remoteTerminal-standalone-pane2",
@@ -256,9 +256,9 @@ extension MacP205CDFix3RegressionTests {
                     standaloneRemotePane1.splitContainer.focus(standaloneRemotePane2.id, makeFirstResponder: false)
                     controller.state.selectedBotID = nil
                     controller.state.selectedNodeID = server.id
-                    controller.state.selectedSessionID = standaloneRemotePane1.id
+                    controller.state.selectedSessionID = standaloneRemotePane1.tabID
                 },
-                expected: .remoteTerminal(tabID: standaloneRemotePane1.id, paneID: standaloneRemotePane2.id)
+                expected: .remoteTerminal(tabID: standaloneRemotePane1.tabID, paneID: standaloneRemotePane2.id)
             ),
         ]
 

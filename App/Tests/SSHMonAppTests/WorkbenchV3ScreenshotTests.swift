@@ -144,7 +144,7 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
         )
 
         // 2. Dark: Pure standalone `终端` selected (ZERO Bot header, ZERO AI input bar clutter, clean 64pt chrome).
-        model.selectWorkbenchSession(nodeID: servers[0].id, sessionID: standaloneRemote.id, in: controller)
+        model.selectWorkbenchSession(nodeID: servers[0].id, sessionID: standaloneRemote.tabID, in: controller)
         state.terminalCmdKBarVisible = false
         state.pinTerminalAIBar = false
         try await renderView(

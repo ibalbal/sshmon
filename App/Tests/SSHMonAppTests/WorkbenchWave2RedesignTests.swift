@@ -63,7 +63,7 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         session.tabState.status = .connected
 
         let botStore = WorkbenchBotStore(persistence: WorkbenchBotPersistence(fileURL: storeURL), defaults: nil)
-        let bot = botStore.createBot(name: "API Ops", targetNodeIDs: [server.id], initialSessionID: session.id)
+        let bot = botStore.createBot(name: "API Ops", targetNodeIDs: [server.id], initialSessionID: session.tabID)
         botStore.updateSprite(.cat, for: bot.id) // Legacy alias canonicalizes to `.amber`.
         XCTAssertEqual(botStore.bot(id: bot.id)?.spriteID, .amber)
         XCTAssertTrue(model.existingTerminalSession(for: server.id) === session, "Sprite update must never discard live terminal")

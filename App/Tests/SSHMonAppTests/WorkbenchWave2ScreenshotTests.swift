@@ -68,7 +68,7 @@ final class WorkbenchWave2ScreenshotTests: XCTestCase {
         // 1. Dark mode remote terminal + Telemetry inspector (0 pending approvals -> Inbox hidden!)
         let state = WorkbenchState(app: model.workbenchApp)
         state.selectedNodeID = servers[0].id
-        state.selectedSessionID = prodSession.id
+        state.selectedSessionID = prodSession.tabID
         state.sidebarVisible = true
         state.companionVisible = true
         state.companionTab = .telemetry
@@ -118,7 +118,7 @@ final class WorkbenchWave2ScreenshotTests: XCTestCase {
         // 5. Dark mode collapsed sidebar -> compact TopBar Tab Strip (sprites + ×, zero ms)
         state.app.pendingApprovals = []
         state.selectedNodeID = servers[0].id
-        state.selectedSessionID = prodSession.id
+        state.selectedSessionID = prodSession.tabID
         state.sidebarVisible = false
         state.companionVisible = false
         try await renderSnapshot(

@@ -111,32 +111,32 @@ extension MacP205CDFix2RegressionTests {
         let peer = try XCTUnwrap(model.createAdditionalTerminalSession(for: other.id))
         let a = model.createAdditionalWorkbenchWindow(selecting: host.id, focus: false)
         let b = model.createAdditionalWorkbenchWindow(selecting: other.id, focus: true)
-        model.selectWorkbenchSession(nodeID: host.id, sessionID: tab.id, in: a)
-        model.selectWorkbenchSession(nodeID: other.id, sessionID: peer.id, in: b)
+        model.selectWorkbenchSession(nodeID: host.id, sessionID: tab.tabID, in: a)
+        model.selectWorkbenchSession(nodeID: other.id, sessionID: peer.tabID, in: b)
         model.installGlobalTerminalFocusHandlersIfNeeded()
         b.bringToFront()
-        model.services.options.onSelectTerminalNotification?(host.id, tab.id, tab.id)
+        model.services.options.onSelectTerminalNotification?(host.id, tab.tabID, tab.id)
         XCTAssertTrue(NSApp.orderedWindows.first { $0 === a.window || $0 === b.window } === a.window)
-        XCTAssertEqual(b.state.selectedSessionID, peer.id)
-        XCTAssertEqual(a.state.selectedSessionID, tab.id)
+        XCTAssertEqual(b.state.selectedSessionID, peer.tabID)
+        XCTAssertEqual(a.state.selectedSessionID, tab.tabID)
         b.bringToFront()
         TerminalApprovalRegistry.shared.onFocusEntry?(.init(
-            paneID: tab.id, rootTabID: tab.id, serverID: host.id, serverTitle: host.name,
+            paneID: tab.id, rootTabID: tab.tabID, serverID: host.id, serverTitle: host.name,
             topic: "Review", updatedAt: Date()
         ))
         XCTAssertTrue(NSApp.orderedWindows.first { $0 === a.window || $0 === b.window } === a.window)
-        XCTAssertEqual(b.state.selectedSessionID, peer.id)
-        XCTAssertEqual(a.state.selectedSessionID, tab.id)
+        XCTAssertEqual(b.state.selectedSessionID, peer.tabID)
+        XCTAssertEqual(a.state.selectedSessionID, tab.tabID)
         XCTAssertEqual(model.workbenchWindows.count, 2)
 
         let bot = model.workbenchBotStore.createBot(
             name: "A", goal: "", primaryNodeID: host.id, workingDirectory: "~",
-            engine: "claude", initialSessionID: tab.id
+            engine: "claude", initialSessionID: tab.tabID
         )
         model.selectWorkbenchBot(bot.id, stageMode: .conversation, in: a)
         a.state.botSplitTerminalVisible = true
         model.updateWorkbenchStageWidth(1400, in: a.state)
-        XCTAssertEqual(a.state.presentedRemoteSessionID, tab.id)
+        XCTAssertEqual(a.state.presentedRemoteSessionID, tab.tabID)
         b.bringToFront()
         model.focusWorkbenchApproval(WorkbenchPendingApproval(
             id: "focus", sessionID: tab.id, nodeID: host.id, nodeTitle: host.name,
@@ -144,10 +144,10 @@ extension MacP205CDFix2RegressionTests {
             targetPath: nil, riskTier: .tierB, createdAt: Date(), expiresAt: Date().addingTimeInterval(60)
         ), in: b)
         XCTAssertTrue(NSApp.orderedWindows.first { $0 === a.window || $0 === b.window } === a.window)
-        XCTAssertEqual(b.state.selectedSessionID, peer.id)
+        XCTAssertEqual(b.state.selectedSessionID, peer.tabID)
         model.updateWorkbenchStageWidth(300, in: a.state)
         XCTAssertNil(a.state.presentedRemoteSessionID)
-        XCTAssertEqual(b.state.presentedRemoteSessionID, peer.id)
+        XCTAssertEqual(b.state.presentedRemoteSessionID, peer.tabID)
         model.selectWorkbenchBot(bot.id, stageMode: .conversation, in: b)
         model.workbenchBotStore.archiveBot(bot.id)
         XCTAssertNil(a.state.selectedBotID)

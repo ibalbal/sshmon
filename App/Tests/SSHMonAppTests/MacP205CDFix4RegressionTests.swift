@@ -46,7 +46,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         let controller = model.workbenchRouter.ensureWindow(selecting: server.id, focus: false)
         defer { controller.detachAndClose() }
         controller.state.selectedNodeID = server.id
-        controller.state.selectedSessionID = sessionA.id
+        controller.state.selectedSessionID = sessionA.tabID
         controller.window.contentView?.layoutSubtreeIfNeeded()
 
         // Unwired store disables Diff send button.
@@ -97,7 +97,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         XCTAssertEqual(diffStore.comments.last?.status, .open)
 
         // Production-wired Checks store: button enabled, delivers to displayed terminal, stays enabled on empty stage.
-        controller.state.selectedSessionID = sessionA.id
+        controller.state.selectedSessionID = sessionA.tabID
         controller.window.contentView?.layoutSubtreeIfNeeded()
         let prodSCStore = model.sourceControlPanel(for: controller.state)
         XCTAssertTrue(prodSCStore.hasTerminalDeliveryWiring)
@@ -154,7 +154,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         let controller = model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         defer { controller.detachAndClose() }
         controller.state.selectedNodeID = serverA.id
-        controller.state.selectedSessionID = sessionA.id
+        controller.state.selectedSessionID = sessionA.tabID
         controller.window.contentView?.layoutSubtreeIfNeeded()
 
         let diffStore = model.diffReviewPanel(for: controller.state)
@@ -175,7 +175,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         // 2A (Diff): Click while A is shown, then SYNCHRONOUSLY switch stage A -> B before Task executes.
         diffView.sendOpenNotesFromButton()
         controller.state.selectedNodeID = serverB.id
-        controller.state.selectedSessionID = sessionB.id
+        controller.state.selectedSessionID = sessionB.tabID
         controller.window.contentView?.layoutSubtreeIfNeeded()
 
         let receivedOnA = try await nextAirTTYTestEvent(writesA, "sessionA receives synchronously bound Diff note", timeout: .seconds(2))
@@ -187,7 +187,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
 
         // 2B (Checks): Switch to A, click Checks button, synchronously switch stage A -> B before Task executes.
         controller.state.selectedNodeID = serverA.id
-        controller.state.selectedSessionID = sessionA.id
+        controller.state.selectedSessionID = sessionA.tabID
         controller.window.contentView?.layoutSubtreeIfNeeded()
 
         let checksStore = makeProductionWiredChecksStore(model: model, state: controller.state)
@@ -198,7 +198,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
 
         checksView.sendFailingChecksFromButton()
         controller.state.selectedNodeID = serverB.id
-        controller.state.selectedSessionID = sessionB.id
+        controller.state.selectedSessionID = sessionB.tabID
         controller.window.contentView?.layoutSubtreeIfNeeded()
 
         let checksOnA = try await nextAirTTYTestEvent(writesA, "sessionA receives synchronously bound Checks prompt", timeout: .seconds(2))
@@ -209,7 +209,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         // 2C (Diff + Checks): Return to A, click button, then SYNCHRONOUSLY invalidate A and switch to B
         // BEFORE the queued Task runs -> MUST reject with "会话已变化，未执行。" and NOT deliver to B!
         controller.state.selectedNodeID = serverA.id
-        controller.state.selectedSessionID = sessionA.id
+        controller.state.selectedSessionID = sessionA.tabID
         controller.window.contentView?.layoutSubtreeIfNeeded()
 
         diffStore.beginComment(at: DiffCommentAnchor(
@@ -223,7 +223,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         checksView.sendFailingChecksFromButton()
         sessionA.revokeRenderAccessAndUnbind()
         controller.state.selectedNodeID = serverB.id
-        controller.state.selectedSessionID = sessionB.id
+        controller.state.selectedSessionID = sessionB.tabID
         controller.window.contentView?.layoutSubtreeIfNeeded()
 
         try await waitForAirTTYTerminalState("stale Diff and Checks deliveries both rejected") {
@@ -256,9 +256,9 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
             primaryNodeID: server.id,
             workingDirectory: "~",
             engine: "claude",
-            initialSessionID: botSession.id
+            initialSessionID: botSession.tabID
         )
-        XCTAssertTrue(model.workbenchBotStore.ownedSessionIDs.contains(botSession.id))
+        XCTAssertTrue(model.workbenchBotStore.ownedSessionIDs.contains(botSession.tabID))
         XCTAssertEqual(model.sessions(for: server.id).map(\.id), [botSession.id])
 
         // Open a normal remote terminal via WorkbenchCommandRouter (createNewTab == false).
@@ -270,7 +270,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         XCTAssertNil(controller.state.selectedBotID)
         XCTAssertEqual(controller.state.selectedNodeID, server.id)
         let standaloneID = try XCTUnwrap(controller.state.selectedSessionID)
-        XCTAssertNotEqual(standaloneID, botSession.id, "Opening a normal remote terminal must NEVER reuse a Bot-owned session")
+        XCTAssertNotEqual(standaloneID, botSession.tabID, "Opening a normal remote terminal must NEVER reuse a Bot-owned session")
         XCTAssertEqual(model.sessions(for: server.id).count, 2, "Must create a new standalone session for the host")
         XCTAssertTrue(
             WorkbenchStageResolution.isStandaloneSession(
@@ -280,14 +280,14 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         )
         XCTAssertEqual(
             model.resolveWorkbenchStage(in: controller.state),
-            .remoteTerminal(tabID: standaloneID, paneID: standaloneID),
+            .remoteTerminal(tabID: standaloneID, paneID: try XCTUnwrap(model.session(byTabID: standaloneID)).id),
             "Workbench stage must resolve to the newly created standalone remote terminal, never .empty"
         )
 
         // Even after a second Bot session is attached to the same host (updating activeTerminalByHost),
         // opening a normal terminal reuses the standalone session rather than a Bot session or spawning a duplicate.
         let botSession2 = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
-        model.workbenchBotStore.attachNode(server.id, sessionID: botSession2.id, to: bot.id)
+        model.workbenchBotStore.attachNode(server.id, sessionID: botSession2.tabID, to: bot.id)
         let controllerReused = try XCTUnwrap(
             model.workbenchRouter.openTerminal(for: server.id, in: controller, createNewTab: false, focus: false)
         )
@@ -295,7 +295,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         XCTAssertEqual(model.sessions(for: server.id).count, 3)
         XCTAssertEqual(
             model.resolveWorkbenchStage(in: controllerReused.state),
-            .remoteTerminal(tabID: standaloneID, paneID: standaloneID)
+            .remoteTerminal(tabID: standaloneID, paneID: try XCTUnwrap(model.session(byTabID: standaloneID)).id)
         )
 
         // Sibling standalone display callers (`existingTerminalSession`, `prepareSharedTerminal`,
@@ -307,7 +307,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
             primaryNodeID: serverWorkspace.id,
             workingDirectory: "~",
             engine: "claude",
-            initialSessionID: wsBotSession.id
+            initialSessionID: wsBotSession.tabID
         )
         XCTAssertNil(
             model.existingTerminalSession(for: serverWorkspace.id),

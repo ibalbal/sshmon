@@ -164,7 +164,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertTrue(retained.contains("retained-after-app-switch"))
 
         // Closing the active tab removes the session; detaching closes the window.
-        model.requestCloseRemoteTab(shell.id, in: nil)
+        model.requestCloseRemoteTab(shell.tabID, in: nil)
         workbench.detachAndClose()
         XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
         XCTAssertEqual(model.sessions(for: id).count, 0)

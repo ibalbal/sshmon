@@ -87,13 +87,13 @@ extension MacColdRestoreAndLifecycleTests {
         let tab = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
         tab.shellIntegrationAutoInject = false
         let pty = try await openAirTTYTestTerminal(tab, using: h.service, route: testRoute)
-        _ = model.workbenchBotStore.createBot(name: "Remote", primaryNodeID: server.id, initialSessionID: tab.id)
+        _ = model.workbenchBotStore.createBot(name: "Remote", primaryNodeID: server.id, initialSessionID: tab.tabID)
 
         pty.emitOutput("\u{1b}]133;A\u{07}deploy@a:~$ \u{1b}]133;B\u{07}pytest -q\r\n"
             + "\u{1b}]133;C\u{07}42 passed in 0.8s\r\n\u{1b}]133;D;0\u{07}")
 
-        try await waitSynced(model, "pytest -q", tab: tab.id)
-        let message = try XCTUnwrap(synced(model, "pytest -q", tab: tab.id).first)
+        try await waitSynced(model, "pytest -q", tab: tab.tabID)
+        let message = try XCTUnwrap(synced(model, "pytest -q", tab: tab.tabID).first)
         XCTAssertEqual(message.exitCode, 0)
         XCTAssertEqual(message.outputExcerpt, "42 passed in 0.8s")
         await model.shutdown()

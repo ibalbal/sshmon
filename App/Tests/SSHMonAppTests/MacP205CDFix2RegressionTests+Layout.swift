@@ -36,12 +36,12 @@ extension MacP205CDFix2RegressionTests {
 
         let wb1 = writer.model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         wb1.state.selectedNodeID = serverA.id
-        wb1.state.selectedSessionID = tab1.id
+        wb1.state.selectedSessionID = tab1.tabID
         wb1.window.setFrame(primaryFrame, display: false)
 
         let wb2 = writer.model.createAdditionalWorkbenchWindow(selecting: serverB.id, focus: false)
         wb2.state.selectedNodeID = serverB.id
-        wb2.state.selectedSessionID = tab2.id
+        wb2.state.selectedSessionID = tab2.tabID
         wb2.window.setFrame(secondaryFrame, display: false)
 
         // Close the primary Workbench window BEFORE quitting, leaving ONLY the secondary window open.
@@ -69,12 +69,12 @@ extension MacP205CDFix2RegressionTests {
         XCTAssertEqual(reader.model.workbenchWindows.count, 1, "Only the unclosed secondary Workbench window should restore")
         let restoredWin = try XCTUnwrap(reader.model.workbenchWindows.last)
         XCTAssertEqual(restoredWin.state.selectedNodeID, serverB.id)
-        XCTAssertEqual(restoredWin.state.selectedSessionID, tab2.id)
+        XCTAssertEqual(restoredWin.state.selectedSessionID, tab2.tabID)
         XCTAssertEqual(restoredWin.window.frame.size.width, secondaryFrame.width, accuracy: 2)
         XCTAssertEqual(restoredWin.window.frame.size.height, secondaryFrame.height, accuracy: 2)
-        XCTAssertNotNil(reader.model.session(byTabID: tab1.id), "App-level workbench tab1 must still restore")
-        XCTAssertNotNil(reader.model.session(byTabID: tab2.id))
-        XCTAssertTrue(reader.model.session(byTabID: tab1.id)?.isAwaitingDeferredAttach == true)
+        XCTAssertNotNil(reader.model.session(byTabID: tab1.tabID), "App-level workbench tab1 must still restore")
+        XCTAssertNotNil(reader.model.session(byTabID: tab2.tabID))
+        XCTAssertTrue(reader.model.session(byTabID: tab1.tabID)?.isAwaitingDeferredAttach == true)
 
         await reader.model.shutdown()
     }
@@ -104,12 +104,12 @@ extension MacP205CDFix2RegressionTests {
         let wb2Frame = NSRect(x: 260, y: 160, width: 860, height: 580)
         let wb1 = writer.model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         wb1.state.selectedNodeID = serverA.id
-        wb1.state.selectedSessionID = tab1.id
+        wb1.state.selectedSessionID = tab1.tabID
         wb1.window.setFrame(wb1Frame, display: false)
 
         let wb2 = writer.model.createAdditionalWorkbenchWindow(selecting: serverA.id, focus: false)
         wb2.state.selectedNodeID = serverA.id
-        wb2.state.selectedSessionID = tab2.id
+        wb2.state.selectedSessionID = tab2.tabID
         wb2.window.setFrame(wb2Frame, display: false)
 
         let ptyIDs = try [h1, h2, h3].map { try XCTUnwrap($0.ptySessionID) }
@@ -153,13 +153,13 @@ extension MacP205CDFix2RegressionTests {
         await reader.model.coldRestoreTask?.value
 
         XCTAssertEqual(reader.model.workbenchWindows.count, 2)
-        let restored1 = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab1.id })
-        let restored2 = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab2.id })
-        XCTAssertEqual(restored1.state.selectedSessionID, tab1.id)
-        XCTAssertEqual(restored2.state.selectedSessionID, tab2.id)
+        let restored1 = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab1.tabID })
+        let restored2 = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab2.tabID })
+        XCTAssertEqual(restored1.state.selectedSessionID, tab1.tabID)
+        XCTAssertEqual(restored2.state.selectedSessionID, tab2.tabID)
         XCTAssertEqual(restored1.window.frame.size.width, wb1Frame.width, accuracy: 2)
         XCTAssertEqual(restored2.window.frame.size.width, wb2Frame.width, accuracy: 2)
-        XCTAssertTrue(reader.model.session(byTabID: tab3.id)?.isAwaitingDeferredAttach == true)
+        XCTAssertTrue(reader.model.session(byTabID: tab3.tabID)?.isAwaitingDeferredAttach == true)
 
         await reader.model.shutdown()
     }

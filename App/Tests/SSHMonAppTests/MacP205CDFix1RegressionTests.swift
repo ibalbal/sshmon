@@ -69,11 +69,11 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
             defer: true
         )
         XCTAssertFalse(hiddenWindow.isVisible)
-        model.requestCloseRemoteTab(tabInvisible.id, in: hiddenWindow)
+        model.requestCloseRemoteTab(tabInvisible.tabID, in: hiddenWindow)
         XCTAssertTrue(presentedAlerts.isEmpty, "Invisible window must not present alert")
         XCTAssertEqual(handleInvisible.closeRequestCount, 0, "Invisible window must not skip confirmation to terminate tab")
         XCTAssertFalse(handleInvisible.isClosed)
-        XCTAssertNotNil(model.session(byTabID: tabInvisible.id))
+        XCTAssertNotNil(model.session(byTabID: tabInvisible.tabID))
 
         // A3. `requestClosePane` with no visible window must NOT terminate a live split pane.
         let splitPane = try XCTUnwrap(tabInvisible.splitRight())
@@ -145,11 +145,11 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         // Open primary Workbench selecting mainSession, and secondary Workbench selecting secondarySession.
         let primaryWin = model.workbenchRouter.ensureWindow(selecting: serverMain.id, focus: false)
         primaryWin.state.selectedNodeID = serverMain.id
-        primaryWin.state.selectedSessionID = mainSession.id
+        primaryWin.state.selectedSessionID = mainSession.tabID
         primaryWin.window.contentView?.layoutSubtreeIfNeeded()
         let secondaryWin = model.createAdditionalWorkbenchWindow(selecting: serverSecondary.id, focus: false)
         secondaryWin.state.selectedNodeID = serverSecondary.id
-        secondaryWin.state.selectedSessionID = secondarySession.id
+        secondaryWin.state.selectedSessionID = secondarySession.tabID
         secondaryWin.window.contentView?.layoutSubtreeIfNeeded()
         XCTAssertFalse(secondaryWin.state === primaryWin.state)
 
@@ -311,7 +311,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         XCTAssertEqual(handleB.closeRequestCount, 1, "Retry must NOT re-send host close to pane B")
         XCTAssertTrue(FileManager.default.fileExists(atPath: cpA.path), "Pane A checkpoint MUST still exist on disk after pane B retry")
         XCTAssertEqual(paneA.status, .connected, "Pane A must remain connected and unaffected")
-        XCTAssertNotNil(model.session(byTabID: paneA.id))
+        XCTAssertNotNil(model.session(byTabID: paneA.tabID))
         let login = try XCTUnwrap(model.trustedIdentityProvider.activeLogin)
         let remainingCheckpoints = try await customStore.all(for: login)
         XCTAssertTrue(remainingCheckpoints.contains { $0.checkpoint?.sessionID == paneA.id }, "Pane A history must remain readable")

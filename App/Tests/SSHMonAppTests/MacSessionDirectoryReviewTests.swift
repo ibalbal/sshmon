@@ -58,6 +58,7 @@ extension MacColdRestoreAndLifecycleTests {
         else { model.meshController.status.peers = [.init(node: .init(id: "peer", name: "Studio", online: false, allowHostPTY: true))] }
         await model.refreshSessions(on: "peer")
         let old = try XCTUnwrap(model.directoryRows.first { $0.openTab?.paneID == a.id })
+        let originalTab = a.tabID
         try await model.manage(.detach, target: model.managementTarget(old))
         XCTAssertEqual(a.splitContainer.leafIDs, [b.id])
         let detached = try XCTUnwrap(model.directoryRows.first { $0.id == old.id })
@@ -65,7 +66,7 @@ extension MacColdRestoreAndLifecycleTests {
         XCTAssertEqual(detached.checkpoint?.sessionID, a.id)
         try await model.manage(live ? .attach : .viewHistory, target: model.managementTarget(detached))
         let ref = try XCTUnwrap(model.directoryRows.first { $0.id == old.id }?.openTab)
-        XCTAssertNotEqual(ref.tabID, a.id)
+        XCTAssertNotEqual(ref.tabID, originalTab)
         XCTAssertEqual(ref.paneID, a.id)
         let opened = try XCTUnwrap(model.directoryPane(ref))
         XCTAssertEqual(opened.core?.id, a.id)
@@ -82,10 +83,9 @@ extension MacColdRestoreAndLifecycleTests {
         let account = try XCTUnwrap(model.trustedIdentityProvider.activeAccountID)
         let layout = try XCTUnwrap(model.workspaceLayoutStore.load(forAccountID: account))
         XCTAssertEqual(Set(layout.workbenchTabs.flatMap(\.leaves).map(\.sessionID)), [a.id, b.id])
-        XCTAssertEqual(Set(layout.workbenchTabs.map(\.tabID)), [a.id, b.id])
-        for tab in layout.workbenchTabs {
-            XCTAssertEqual(tab.splitTree.leaves, [tab.tabID])
-        }
+        // The tab the first pane left keeps its identity; the reopened pane gets its own tab.
+        let leavesByTab = Dictionary(uniqueKeysWithValues: layout.workbenchTabs.map { ($0.tabID, $0.splitTree.leaves) })
+        XCTAssertEqual(leavesByTab, [originalTab: [b.id], ref.tabID: [a.id]])
         await model.shutdown()
     }
 
@@ -127,7 +127,7 @@ extension MacColdRestoreAndLifecycleTests {
         handle.emitOutput("historic screen\r\n")
         _ = try await waitForAirTTYTerminalOutput(session, containing: "historic screen")
         await session.detach()
-        model.removeSettledRemoteTab(session.id)
+        model.removeSettledRemoteTab(session.tabID)
         let account = try XCTUnwrap(model.trustedIdentityProvider.activeLogin)
         let archives = try await model.terminalCheckpointStore.all(for: account)
         let read = try XCTUnwrap(archives.first { $0.checkpoint?.sessionID == session.id })
@@ -138,7 +138,7 @@ extension MacColdRestoreAndLifecycleTests {
         let info = try await h.service.fakePTYSessions.list()
         await h.service.fakePTYSessions.insert(try XCTUnwrap(info.first), peerNodeID: "peer")
         await model.refreshSessions(on: "peer")
-        let row = try XCTUnwrap(model.directoryRows.first { $0.openTab?.tabID == session.id })
+        let row = try XCTUnwrap(model.directoryRows.first { $0.openTab?.tabID == restored.tabID })
         XCTAssertTrue(restored.isHistoryOnly)
         XCTAssertTrue(row.actions.contains(.attach))
         XCTAssertEqual(h.service.openedPTYRequests.count, 1)

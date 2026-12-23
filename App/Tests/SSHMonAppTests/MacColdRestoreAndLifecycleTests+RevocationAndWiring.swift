@@ -290,8 +290,8 @@ extension MacColdRestoreAndLifecycleTests {
         let workbenchWin = model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         defer { workbenchWin.detachAndClose() }
         workbenchWin.state.selectedNodeID = serverA.id
-        workbenchWin.state.selectedSessionID = botSession.id
-        model.setActiveTerminalTab(botSession.id)
+        workbenchWin.state.selectedSessionID = botSession.tabID
+        model.setActiveTerminalTab(botSession.tabID)
         workbenchWin.window.contentView?.layoutSubtreeIfNeeded()
         let capturedTargetA = try XCTUnwrap(
             model.captureActiveWorkbenchWriteTarget(in: workbenchWin.state, window: workbenchWin.window)
@@ -300,8 +300,8 @@ extension MacColdRestoreAndLifecycleTests {
 
         // Switch focus to B while A is still open -> sending to capturedTargetA MUST land on A, NEVER on B!
         workbenchWin.state.selectedNodeID = serverB.id
-        workbenchWin.state.selectedSessionID = sessionB.id
-        model.setActiveTerminalTab(sessionB.id)
+        workbenchWin.state.selectedSessionID = sessionB.tabID
+        model.setActiveTerminalTab(sessionB.tabID)
         workbenchWin.window.contentView?.layoutSubtreeIfNeeded()
 
         let diffStore = model.diffReviewPanel(for: workbenchWin.state)

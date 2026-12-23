@@ -124,7 +124,7 @@ extension MacColdRestoreAndLifecycleTests {
         let ended = try XCTUnwrap(model.makeTerminalSession(for: server.id))
         _ = try await openAirTTYTestTerminal(ended, using: h.service, route: testRoute)
         let neighbor = try XCTUnwrap(model.makeTerminalSession(for: server.id))
-        XCTAssertEqual(model.terminalSessions.map(\.id), [ended.id, neighbor.id])
+        XCTAssertEqual(model.terminalSessions.map(\.tabID), [ended.tabID, neighbor.tabID])
         // The fake transport attaches locally, so a newer peer list without it proves the exit.
         await model.refreshSessions(on: "peer")
         let row = try XCTUnwrap(model.directoryRows.first { $0.openTab?.paneID == ended.id })
@@ -133,7 +133,7 @@ extension MacColdRestoreAndLifecycleTests {
 
         try await model.manage(.reconnectNew, target: model.managementTarget(row))
 
-        XCTAssertEqual(model.terminalSessions.map(\.id), [ended.id, neighbor.id],
+        XCTAssertEqual(model.terminalSessions.map(\.tabID), [ended.tabID, neighbor.tabID],
                        "The ended tab keeps its identity and position, not joined by a second tab")
         let panes = ended.splitContainer.panes
         XCTAssertEqual(panes.count, 1)

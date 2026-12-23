@@ -61,7 +61,7 @@ extension MacColdRestoreAndLifecycleTests {
         handle.emitOutput("saved screen\r\n")
         _ = try await waitForAirTTYTerminalOutput(session, containing: "saved screen")
         await session.detach()
-        model.removeSettledRemoteTab(session.id)
+        model.removeSettledRemoteTab(session.tabID)
         let peers = model.meshController.status.peers
         model.meshController.status.peers = [
             .init(node: .init(id: "peer", name: "Studio", online: false, allowHostMetrics: true, allowHostPTY: true))
@@ -210,7 +210,7 @@ extension MacColdRestoreAndLifecycleTests {
         second.scriptExitCode(0)
         second.finishOutput()
         try await waitForAirTTYTerminalState("sibling exited") { other.status == .ended }
-        let outcome = await h.model.closeUnattachedRemoteTab(root.id)
+        let outcome = await h.model.closeUnattachedRemoteTab(root.tabID)
         XCTAssertEqual(outcome, .targetChanged)
         XCTAssertEqual(first.closeRequestCount, 0)
         XCTAssertEqual(root.splitContainer.leafIDs, [root.id])
@@ -236,7 +236,7 @@ extension MacColdRestoreAndLifecycleTests {
         root.splitContainer.focus(root.id)
         await model.refreshSessions(on: "node-mac-01")
         let row = try XCTUnwrap(model.directoryRows.first { $0.openTab?.paneID == pane.id })
-        XCTAssertEqual(row.openTab?.tabID, root.id)
+        XCTAssertEqual(row.openTab?.tabID, root.tabID)
         XCTAssertEqual(model.serverID(for: row), server.id)
         if case .hosted = row.id {
             XCTAssertEqual(model.sessionLocation(for: row), WorkbenchNodeItem.localMacNodeID)
@@ -245,7 +245,7 @@ extension MacColdRestoreAndLifecycleTests {
         }
         try await model.manage(.focus, target: model.managementTarget(row))
         XCTAssertEqual(root.splitContainer.focusedSessionID, pane.id)
-        XCTAssertEqual(Set(model.commandsForTab(root.id).map(\.action)), row.actions)
+        XCTAssertEqual(Set(model.commandsForTab(root.tabID).map(\.action)), row.actions)
         let active = try XCTUnwrap(model.directoryRows.first { $0.openTab?.paneID == pane.id })
         let action: TerminalSessionAction = active.actions.contains(.detach) ? .detach : .closeDisplay
         try await model.manage(action, target: model.managementTarget(active))
@@ -295,7 +295,7 @@ extension MacColdRestoreAndLifecycleTests {
         handle.emitOutput("unopened archive\r\n")
         _ = try await waitForAirTTYTerminalOutput(session, containing: "unopened archive")
         await session.detach()
-        model.removeSettledRemoteTab(session.id)
+        model.removeSettledRemoteTab(session.tabID)
         await model.readSessionArchives()
         let row = try XCTUnwrap(model.directoryRows.first { $0.checkpoint?.sessionID == session.id })
         XCTAssertNil(row.openTab)
@@ -322,8 +322,8 @@ extension MacColdRestoreAndLifecycleTests {
         try await waitForAirTTYTerminalState("split live") { other.currentAttachmentIdentity != nil }
         let core = try XCTUnwrap(other.core)
         try await model.removeTerminalHost(a.id).value
-        XCTAssertEqual(model.terminalSessions.map(\.id), [other.id])
-        XCTAssertTrue(model.session(byTabID: other.id)?.splitContainer.displaySession.core === core)
+        XCTAssertEqual(model.terminalSessions.map(\.tabID), [other.tabID])
+        XCTAssertTrue(model.session(byTabID: other.tabID)?.splitContainer.displaySession.core === core)
         XCTAssertEqual(retired.closeRequestCount, 0)
         XCTAssertEqual(retired.detachCount, 1)
         XCTAssertEqual(kept.detachCount, 0)
