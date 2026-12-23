@@ -1,0 +1,70 @@
+Building for debugging...
+[Pre-planning 1 / 125]
+[Planning deferred tasks]
+[3 / 7]
+[4 / 8] SwiftTerm
+[5 / 9] SwiftTerm
+[10 / 13] SwiftTermTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/render-freeze/.build/spm-swiftterm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[16 / 22] SwiftTerm
+[26 / 32] SwiftTerm
+[28 / 32] SwiftTerm
+[30 / 32] SwiftTermTests-product
+[43 / 45] SwiftTermTests-product
+[49 / 50] SwiftTermTests-product
+Build complete! (11.17秒)
+Test Suite 'Selected tests' started at 2026-12-23 11:22:21.442.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-23 11:22:21.443.
+Test Suite 'TerminalRenderOcclusionTests' started at 2026-12-23 11:22:21.443.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionAfterResumeWakesWaitingFrameWithoutMoreOutput]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionAfterResumeWakesWaitingFrameWithoutMoreOutput]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionOutlivesSurfaceAndReturnsCapacity]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionOutlivesSurfaceAndReturnsCapacity]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testContinuousCompletionsWithoutPresentationThenRealScanout]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testContinuousCompletionsWithoutPresentationThenRealScanout]' passed (0.011 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testFailedCompletionWithoutPresentationReleasesSlotAndRetries]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testFailedCompletionWithoutPresentationReleasesSlotAndRetries]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testRejectedSubmissionAndNonScreenCompletionEachReturnOneSlot]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testRejectedSubmissionAndNonScreenCompletionEachReturnOneSlot]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testResumeAfterOccludedCompletionsWithoutPresentation]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testResumeAfterOccludedCompletionsWithoutPresentation]' passed (0.001 seconds).
+Test Suite 'TerminalRenderOcclusionTests' passed at 2026-12-23 11:22:21.458.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.015 (0.015) seconds
+Test Suite 'TerminalRenderSurfaceTests' started at 2026-12-23 11:22:21.458.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testB6DroppedPresentationExceedsThreeDropsRecoversWithZeroNewOutputAndPausesWhenHidden]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testB6DroppedPresentationExceedsThreeDropsRecoversWithZeroNewOutputAndPausesWhenHidden]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testB6GPUCompletionReturnsSlotAndWatchdogRetriesMissingPresentationWithoutPolling]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testB6GPUCompletionReturnsSlotAndWatchdogRetriesMissingPresentationWithoutPolling]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testB6OldGenInFlightSlotReleaseWakesNewSessionAndBackoffPreservesPresentationUpdates]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testB6OldGenInFlightSlotReleaseWakesNewSessionAndBackoffPreservesPresentationUpdates]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testB7NonScreenCompletionO3CorrelationS5HiddenZeroWakeupsUnbindAndS6HeldPreErase]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testB7NonScreenCompletionO3CorrelationS5HiddenZeroWakeupsUnbindAndS6HeldPreErase]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testBehaviorMatrixNoChangeContentCursorFontTransformBlinkIMEAndPrePrepare]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testBehaviorMatrixNoChangeContentCursorFontTransformBlinkIMEAndPrePrepare]' passed (0.003 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testCrossSessionRapidRebindAndSameSessionContinuity]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testCrossSessionRapidRebindAndSameSessionContinuity]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testDECActiveWithoutCompleteFrameWaitsAndWithCompleteFrameRetainsOldScene]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testDECActiveWithoutCompleteFrameWaitsAndWithCompleteFrameRetainsOldScene]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testOnDemandNextDrawableImmediateDiscreteCoalesceSlotCapAndUnavailableRecovery]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testOnDemandNextDrawableImmediateDiscreteCoalesceSlotCapAndUnavailableRecovery]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testSimulatorNonScreenPublishesSnapshotPreservingB7WhileHeadlessUnbindAndRevokeStayNil]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testSimulatorNonScreenPublishesSnapshotPreservingB7WhileHeadlessUnbindAndRevokeStayNil]' passed (0.012 seconds).
+Test Suite 'TerminalRenderSurfaceTests' passed at 2026-12-23 11:22:21.478.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.019 (0.020) seconds
+Test Suite 'TerminalSessionIsolationTests' started at 2026-12-23 11:22:21.478.
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testBindingTrackerDetectsABBAAndABABeforeDrainAsCrossSession]' started.
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testBindingTrackerDetectsABBAAndABABeforeDrainAsCrossSession]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testBoundFrameCaptureDiscardsFrameImmediatelyOnMidCopyRebind]' started.
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testBoundFrameCaptureDiscardsFrameImmediatelyOnMidCopyRebind]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testLayerSwapAllowsDriverReadsDuringParentLookup]' started.
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testLayerSwapAllowsDriverReadsDuringParentLookup]' passed (0.046 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testMandatoryCrossSessionLayerIsolatorRevokesOldLayerAndAppliesTargetClearColor]' started.
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testMandatoryCrossSessionLayerIsolatorRevokesOldLayerAndAppliesTargetClearColor]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testPhysicalCAMetalLayerSwapDriverDetachesHidesOldLayerAndInstallsFreshClearLayer]' started.
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testPhysicalCAMetalLayerSwapDriverDetachesHidesOldLayerAndInstallsFreshClearLayer]' passed (0.003 seconds).
+Test Suite 'TerminalSessionIsolationTests' passed at 2026-12-23 11:22:21.528.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.049 (0.050) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-23 11:22:21.528.
+	 Executed 20 tests, with 0 failures (0 unexpected) in 0.083 (0.085) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 11:22:21.528.
+	 Executed 20 tests, with 0 failures (0 unexpected) in 0.083 (0.086) seconds

@@ -1,0 +1,26 @@
+Building for debugging...
+[Using on-disk description]
+[1 / 5]
+[2 / 4] SwiftTermTests-product
+[4 / 6] SwiftTermTests-product
+[10 / 11] SwiftTermTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/render-freeze/.build/spm-swiftterm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (2.99秒)
+Test Suite 'Selected tests' started at 2026-12-23 11:28:59.678.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-23 11:28:59.679.
+Test Suite 'TerminalRenderOcclusionTests' started at 2026-12-23 11:28:59.679.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender]' started.
+/Users/y/data/ios/sshmon-wt/render-freeze/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:84: error: -[SwiftTermTests.TerminalRenderOcclusionTests testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender] : XCTAssertEqual failed: ("2") is not equal to ("1") - A sibling wake must not re-enter the exhausted pool
+/Users/y/data/ios/sshmon-wt/render-freeze/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:86: error: -[SwiftTermTests.TerminalRenderOcclusionTests testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender] : XCTAssertEqual failed: ("1.007 seconds") is not equal to ("0.007 seconds")
+/Users/y/data/ios/sshmon-wt/render-freeze/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:90: error: -[SwiftTermTests.TerminalRenderOcclusionTests testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender] : XCTAssertEqual failed: ("3") is not equal to ("2")
+/Users/y/data/ios/sshmon-wt/render-freeze/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:97: error: -[SwiftTermTests.TerminalRenderOcclusionTests testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender] : XCTAssertEqual failed: ("3") is not equal to ("2")
+/Users/y/data/ios/sshmon-wt/render-freeze/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:102: error: -[SwiftTermTests.TerminalRenderOcclusionTests testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender] : XCTAssertEqual failed: ("Optional(Swift.ContinuousClock.Instant(_value: 1612374.315800875 seconds))") is not equal to ("Optional(Swift.ContinuousClock.Instant(_value: 1612374.331800875 seconds))")
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender]' failed (2.351 seconds).
+Test Suite 'TerminalRenderOcclusionTests' failed at 2026-12-23 11:29:02.030.
+	 Executed 1 test, with 5 failures (0 unexpected) in 2.351 (2.351) seconds
+Test Suite 'SwiftTermTests.xctest' failed at 2026-12-23 11:29:02.030.
+	 Executed 1 test, with 5 failures (0 unexpected) in 2.351 (2.351) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 11:29:02.030.
+	 Executed 1 test, with 5 failures (0 unexpected) in 2.351 (2.352) seconds
+Note: Some test targets reported failures:
+  - SwiftTermTests (XCTest)

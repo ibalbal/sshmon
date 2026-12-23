@@ -60,6 +60,16 @@ public final class TerminalSurfaceSessionGate: Sendable {
         }
     }
 
+    /// Binding and surface generations advance together on a session switch or detach.
+    func advanceBinding(to sessionID: UInt64) -> TerminalSurfaceGenerationTuple {
+        tuple.withLock { current in
+            if sessionID == 0 || current.sessionID != sessionID { current.surfaceGeneration &+= 1 }
+            current.sessionID = sessionID
+            current.bindingGeneration &+= 1
+            return current
+        }
+    }
+
     public func isEligible(_ token: TerminalSubmissionToken) -> Bool {
         tuple.withLock { $0.matches(token) }
     }
@@ -108,18 +118,6 @@ struct TerminalPendingSourceRebind: Sendable {
 
 struct SendableSignpostState: @unchecked Sendable { let state: OSSignpostIntervalState }
 
-/// Thread-safe exactly-once drawable slot release token ensuring per-layer `inFlightDrawableCount`
-/// is always recycled once on presentation, non-screen completion, GPU error, or pre-commit abort.
-final class OnceDrawableSlotRelease: Sendable {
-    private struct Box: Sendable { var release: (@Sendable () -> Void)? }
-    private let action: OSAllocatedUnfairLock<Box>
-    init(_ release: @escaping @Sendable () -> Void) { self.action = OSAllocatedUnfairLock(initialState: Box(release: release)) }
-    func releaseOnce() {
-        let cb = action.withLock { box -> (@Sendable () -> Void)? in let fn = box.release; box.release = nil; return fn }
-        cb?()
-    }
-}
-
 /// Cached pre-prepared scene produced on the render thread BEFORE `Update.drawable` arrives (B2/B4).
 struct TerminalSurfacePrePrepareCache {
     var scene: TerminalRenderScene?
@@ -140,47 +138,6 @@ struct TerminalSurfacePrePrepareCache {
               ctx.deviceGeneration == deviceGeneration, self.targetSize == targetSize else { return nil }
         clear()
         return (prepared, ctx)
-    }
-}
-
-/// Bounded ring store indexing `TerminalSubmissionCorrelationRecord` strictly by `submissionID` (O3 / B3).
-struct TerminalSubmissionRecordRing: Sendable {
-    let capacity: Int
-    private var order: [UInt64] = []
-    private var tickets: [UInt64: TerminalRenderAccessTicket] = [:]
-    private var byID: [UInt64: TerminalSubmissionCorrelationRecord] = [:]
-
-    init(capacity: Int = 128) {
-        self.capacity = max(1, capacity)
-    }
-
-    var allRecords: [TerminalSubmissionCorrelationRecord] {
-        order.compactMap { self[$0] }
-    }
-
-    mutating func record(_ ticket: TerminalRenderAccessTicket?, for id: UInt64) {
-        tickets[id] = ticket
-    }
-
-    subscript(submissionID: UInt64) -> TerminalSubmissionCorrelationRecord? {
-        get { tickets[submissionID]?.isCurrent == false ? nil : byID[submissionID] }
-        set {
-            if let value = newValue {
-                if byID[submissionID] == nil {
-                    order.append(submissionID)
-                    if order.count > capacity {
-                        let evicted = order.removeFirst()
-                        tickets.removeValue(forKey: evicted)
-                        byID.removeValue(forKey: evicted)
-                    }
-                }
-                byID[submissionID] = value
-            } else {
-                tickets.removeValue(forKey: submissionID)
-                byID.removeValue(forKey: submissionID)
-                order.removeAll { $0 == submissionID }
-            }
-        }
     }
 }
 

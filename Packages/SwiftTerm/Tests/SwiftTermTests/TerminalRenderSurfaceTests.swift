@@ -404,7 +404,7 @@ final class TerminalRenderSurfaceTests: XCTestCase {
         XCTAssertEqual(surface.latestPresentedSnapshot?.visibleText(), "SESSION_B")
     }
 
-    func testB6MissingPresentedHandlerWatchdogRecoversAndReclaimsDrawableSlotWithoutPolling() throws {
+    func testB6GPUCompletionReturnsSlotAndWatchdogRetriesMissingPresentationWithoutPolling() throws {
         let (clock, _, backend, presentation, _, surface) = makeSurface(maxInFlight: 3, autoComplete: false)
         let drawableSource = FakeTerminalDrawableSource(size: presentation.transform.drawableSize, maximumDrawableCount: 2)
         let source = ScriptedFrameProvider(
@@ -425,13 +425,14 @@ final class TerminalRenderSurfaceTests: XCTestCase {
         XCTAssertTrue(r1.decision.nextWakeReason.isEmpty, "Watchdog timer must not emit spurious invalidation reason")
         XCTAssertTrue(backend.finishCompletionOnly(submissionID: tok1.submissionID, succeeded: true))
         XCTAssertNil(surface.latestPresentedSnapshot)
-        XCTAssertEqual(drawableSource.inFlightDrawableCount, 1, "Slot still held until watchdog reclaims")
+        XCTAssertEqual(drawableSource.inFlightDrawableCount, 0, "Completion returns capacity before the watchdog fires")
+        XCTAssertEqual(drawableSource.releaseCallCount, 1)
 
-        // Advance clock past watchdog -> watchdog reclaims leaked drawable slot and submits retry immediately with 0 new output!
+        // The watchdog must retry the missing frame without releasing the original slot again.
         clock.set(watchdogDeadline)
         let r2 = surface.renderImmediateIfNeeded(drawableSource: drawableSource)
         guard case .submitted(let tok2) = r2.submissionOutcome else { return XCTFail("Watchdog must trigger retry submission") }
-        XCTAssertEqual(drawableSource.inFlightDrawableCount, 1, "Leaked slot from tok1 must be reclaimed before tok2 acquires its slot")
+        XCTAssertEqual(drawableSource.inFlightDrawableCount, 1, "Only the retry is in flight")
         XCTAssertEqual(drawableSource.releaseCallCount, 1)
 
         // Retry presents cleanly -> snapshot updates, slot returns to 0, watchdog disarms cleanly!
@@ -490,8 +491,8 @@ final class TerminalRenderSurfaceTests: XCTestCase {
         let diagBox = TerminalRenderDiagnostics(); let mbox = TerminalSurfaceMailbox(presentation: .default, policy: .default, sessionGate: gate, clock: clock)
         let tok = TerminalSubmissionToken(sessionID: 9, surfaceGeneration: 1, deviceGeneration: 1, bindingGeneration: 1, sceneRevision: 3, submissionID: 77)
         let snap = TerminalRowModel().buildScene(frame: TerminalRenderFixtureBuilder.makeFrame(lines: ["MboxSim"], cols: 10, rows: 2), presentation: .default, sessionID: 9, bindingGeneration: 1, sceneRevision: 3).presentedSnapshot
-        mbox.recordInFlightSubmission(token: tok, correlation: .init(submissionID: 77, sourceID: 9), snapshot: snap, isCrossSessionClear: false, submitTime: clock.now, gpuSignpost: diagBox.signposter.beginInterval(.gpuComplete), presentSignpost: diagBox.signposter.beginInterval(.presented), drawableSlotRelease: nil)
-        _ = mbox.handleNonScreenCompletion(.init(kind: .simulator, token: tok, succeeded: true, gpuCompletedTime: clock.now, correlation: .init(submissionID: 77, sourceID: 9)), diagnostics: diagBox)
+        mbox.recordInFlightSubmission(token: tok, correlation: .init(submissionID: 77, sourceID: 9), snapshot: snap, isCrossSessionClear: false, submitTime: clock.now, gpuSignpost: diagBox.signposter.beginInterval(.gpuComplete), presentSignpost: diagBox.signposter.beginInterval(.presented), diagnostics: diagBox)
+        mbox.handleNonScreenCompletion(.init(kind: .simulator, token: tok, succeeded: true, gpuCompletedTime: clock.now, correlation: .init(submissionID: 77, sourceID: 9)), diagnostics: diagBox)
         XCTAssertEqual(mbox.latestPresentedSnapshot?.visibleText(), "MboxSim"); XCTAssertEqual(mbox.lastPresentedSubmissionID, 0)
     }
 }

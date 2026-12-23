@@ -199,8 +199,6 @@ public final class TerminalRenderSurface: @unchecked Sendable {
         runRenderStep(cadenceTick: tick, targetSize: target.pixelSize, acquireTarget: { .acquired(target) }, drawableSource: nil, allowPrePrepare: false, at: instant)
     }
 
-    // MARK: - Private Render-Thread Pipeline
-
     private func runRenderStep(
         cadenceTick: TerminalDisplayCadenceTick?, targetSize: TerminalPixelSize,
         acquireTarget: () -> TerminalDrawableAcquireResult, drawableSource: (any TerminalDrawableProviding)?,
@@ -279,10 +277,9 @@ public final class TerminalRenderSurface: @unchecked Sendable {
 
         switch acquireTarget() {
         case .acquired(let target):
-            let release = OnceDrawableSlotRelease.make(for: drawableSource, target: target)
             let outcome = submitResolvedScene(
                 scene, frameContext: frameContext, isHeldPreErase: isHeldPreErase, decision: decision, cadenceTick: cadenceTick,
-                target: target, drawableSlotRelease: release, waitDuration: waitDuration, at: now
+                target: target, releaseSlot: drawableSource?.slotRelease(for: target), waitDuration: waitDuration, at: now
             )
             return finishTick(didCopy: consumed.didCopy, didBuild: didBuild, didTransform: didTransform, usedPrePrepared: usedPrePrepared, outcome: outcome, drawableSource: drawableSource, at: now)
         case .inFlightDrawablesFull:
@@ -293,9 +290,10 @@ public final class TerminalRenderSurface: @unchecked Sendable {
             }
             return finishTick(didCopy: consumed.didCopy, didBuild: didBuild, didTransform: didTransform, usedPrePrepared: usedPrePrepared, outcome: .skipped(reason: .inFlightLimitReached), drawableSource: drawableSource, at: now)
         case .unavailable:
+            let returnedAt = scheduler.clock.now // nextDrawable() can outlast the retry delay.
             if !isHeldPreErase { rt.prePrepareCache.store(scene: scene, context: frameContext, targetSize: targetSize) }
-            diagnostics.recordFailedSubmission(isRetry: true); _ = scheduler.recordTransientFailure(at: now)
-            return finishTick(didCopy: consumed.didCopy, didBuild: didBuild, didTransform: didTransform, usedPrePrepared: usedPrePrepared, outcome: .retryableFailure(reason: .drawableUnavailable), drawableSource: drawableSource, at: now)
+            diagnostics.recordFailedSubmission(isRetry: true); _ = scheduler.recordTransientFailure(at: returnedAt)
+            return finishTick(didCopy: consumed.didCopy, didBuild: didBuild, didTransform: didTransform, usedPrePrepared: usedPrePrepared, outcome: .retryableFailure(reason: .drawableUnavailable), drawableSource: drawableSource, at: returnedAt)
         case .drawableSizeZero:
             rt.prePrepareCache.clear()
             return TerminalSurfaceTickOutcome(decision: evaluateIdleScheduler(at: now), didCopyFrame: consumed.didCopy, shouldPauseDisplayLink: true)
@@ -408,7 +406,7 @@ public final class TerminalRenderSurface: @unchecked Sendable {
     private func submitResolvedScene(
         _ scene: TerminalRenderScene, frameContext: TerminalCapturedFrameContext, isHeldPreErase: Bool,
         decision: TerminalSchedulerDecision, cadenceTick: TerminalDisplayCadenceTick?, target: TerminalGPURenderTarget,
-        drawableSlotRelease: OnceDrawableSlotRelease?, waitDuration: Duration?, at now: ContinuousClock.Instant
+        releaseSlot: (@Sendable () -> Void)?, waitDuration: Duration?, at now: ContinuousClock.Instant
     ) -> TerminalGPUSubmissionOutcome {
         let submissionID = Self.submissionIDSequence.withLock { $0 &+= 1; return $0 }
         let effective = rt.flags.needsEffectiveContentMark && !rt.flags.pendingBlinkOnly && !rt.flags.isClearingForSessionSwitch && !isHeldPreErase
@@ -417,11 +415,13 @@ public final class TerminalRenderSurface: @unchecked Sendable {
             interaction: rt.appliedPresentation.interaction, inputEventMediaTime: mailbox.lastInputEventMediaTime,
             displayLinkWaitDuration: waitDuration, isEffectiveContentChange: effective,
             isClearingForSessionSwitch: rt.flags.isClearingForSessionSwitch, submissionID: submissionID,
-            skipResourcePrepare: true, drawableSlotRelease: drawableSlotRelease
+            skipResourcePrepare: true
         )
         let (outcome, shouldBackoff, fatalStop) = submitter.prepareAndSubmit(
             ctx,
-            onComplete: { [weak self] event in self?.handleGPUCompletion(event) },
+            // A submitted frame owns its slot until GPU completion, even if the surface dies.
+            // Return it before waking a waiter. Presentation may never be reported.
+            onComplete: { [weak self] event in releaseSlot?(); self?.handleGPUCompletion(event) },
             onPresented: { [weak self] event in self?.handleGPUPresented(event) },
             onNonScreenComplete: { [weak self] event in self?.handleNonScreenCompletion(event) }
         )
@@ -433,8 +433,9 @@ public final class TerminalRenderSurface: @unchecked Sendable {
                 rt.flags.needsEffectiveContentMark = false; rt.flags.pendingBlinkOnly = false
                 scheduler.markFrameSubmitted(armWatchdog: mailbox.hasUnpresentedTarget, at: now)
             }
-        case .deviceInvalidated: syncDeviceInvalidation(newGeneration: gpuBackend.deviceGeneration, invalidateSurface: true)
         default:
+            releaseSlot?() // No command buffer was committed, so there will be no completion.
+            if case .deviceInvalidated = outcome { syncDeviceInvalidation(newGeneration: gpuBackend.deviceGeneration, invalidateSurface: true) }
             if shouldBackoff { _ = scheduler.recordTransientFailure(at: now) }
             if fatalStop { rt.flags.needsPresentation = false }
         }
@@ -478,7 +479,7 @@ public final class TerminalRenderSurface: @unchecked Sendable {
     }
 
     private func handleGPUCompletion(_ event: TerminalGPUCompletionEvent) { if mailbox.handleGPUCompletion(event, diagnostics: diagnostics) { invalidation.invalidate(.retry) } }
-    private func handleNonScreenCompletion(_ event: TerminalGPUNonScreenCompletionEvent) { if mailbox.handleNonScreenCompletion(event, diagnostics: diagnostics) { invalidation.invalidate(.retry) } }
+    private func handleNonScreenCompletion(_ event: TerminalGPUNonScreenCompletionEvent) { mailbox.handleNonScreenCompletion(event, diagnostics: diagnostics) }
     private func handleGPUPresented(_ event: TerminalGPUPresentedEvent) {
         let outcome = mailbox.handleGPUPresented(event, presentedAt: scheduler.clock.now, diagnostics: diagnostics)
         if outcome.didRealPresent { rt.endActiveResumeSignpostIfNeeded(diagnostics: diagnostics) }

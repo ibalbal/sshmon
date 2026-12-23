@@ -1,0 +1,30 @@
+Building for debugging...
+[1 / 5]
+[4 / 6] SwiftTermTests-product
+[6 / 8] SwiftTermTests-product
+[12 / 13] SwiftTermTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/render-freeze/.build/spm-swiftterm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (2.08秒)
+Test Suite 'Selected tests' started at 2026-12-23 11:18:31.950.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-23 11:18:31.951.
+Test Suite 'TerminalRenderOcclusionTests' started at 2026-12-23 11:18:31.951.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionAfterResumeWakesWaitingFrameWithoutMoreOutput]' started.
+/Users/y/data/ios/sshmon-wt/render-freeze/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:87: error: -[SwiftTermTests.TerminalRenderOcclusionTests testCompletionAfterResumeWakesWaitingFrameWithoutMoreOutput] : failed - First completion must allow the final frame to submit
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionAfterResumeWakesWaitingFrameWithoutMoreOutput]' failed (0.317 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionOutlivesSurfaceAndReturnsCapacity]' started.
+/Users/y/data/ios/sshmon-wt/render-freeze/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:103: error: -[SwiftTermTests.TerminalRenderOcclusionTests testCompletionOutlivesSurfaceAndReturnsCapacity] : XCTAssertEqual failed: ("0") is not equal to ("1")
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionOutlivesSurfaceAndReturnsCapacity]' failed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testRejectedSubmissionAndNonScreenCompletionEachReturnOneSlot]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testRejectedSubmissionAndNonScreenCompletionEachReturnOneSlot]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testResumeAfterOccludedCompletionsWithoutPresentation]' started.
+/Users/y/data/ios/sshmon-wt/render-freeze/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:61: error: -[SwiftTermTests.TerminalRenderOcclusionTests testResumeAfterOccludedCompletionsWithoutPresentation] : failed - No resume frame. Occupied slots: 2, next wake: nil
+/Users/y/data/ios/sshmon-wt/render-freeze/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:64: error: -[SwiftTermTests.TerminalRenderOcclusionTests testResumeAfterOccludedCompletionsWithoutPresentation] : XCTAssertNotNil failed - Still frozen after watchdog interval and surface invalidation
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testResumeAfterOccludedCompletionsWithoutPresentation]' failed (0.001 seconds).
+Test Suite 'TerminalRenderOcclusionTests' failed at 2026-12-23 11:18:32.271.
+	 Executed 4 tests, with 4 failures (0 unexpected) in 0.319 (0.320) seconds
+Test Suite 'SwiftTermTests.xctest' failed at 2026-12-23 11:18:32.271.
+	 Executed 4 tests, with 4 failures (0 unexpected) in 0.319 (0.320) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 11:18:32.271.
+	 Executed 4 tests, with 4 failures (0 unexpected) in 0.319 (0.321) seconds
+Note: Some test targets reported failures:
+  - SwiftTermTests (XCTest)

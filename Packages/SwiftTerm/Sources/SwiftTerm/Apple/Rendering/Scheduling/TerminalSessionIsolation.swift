@@ -279,17 +279,15 @@ public final class TerminalCrossSessionLayerIsolator: @unchecked Sendable {
     #endif
 }
 
-extension OnceDrawableSlotRelease {
-    static func make(for drawableSource: (any TerminalDrawableProviding)?, target: TerminalGPURenderTarget) -> OnceDrawableSlotRelease? {
-        guard let src = drawableSource else { return nil }
+extension TerminalDrawableProviding {
+    /// Capture only the source and original layer identity, never the drawable or surface.
+    func slotRelease(for target: TerminalGPURenderTarget) -> @Sendable () -> Void {
         #if canImport(QuartzCore) && canImport(Metal)
-        if let iso = src as? TerminalIsolatedMetalLayerDrawableSource, case .metalDrawable(let box) = target {
-            let layerID = iso.swapDriver.layerID(for: box.drawable.layer)
-            if layerID != 0 { return OnceDrawableSlotRelease { iso.releaseDrawableSlot(forLayerID: layerID) } }
+        if let source = self as? TerminalIsolatedMetalLayerDrawableSource, case .metalDrawable(let box) = target {
+            let layerID = source.swapDriver.layerID(for: box.drawable.layer)
+            if layerID != 0 { return { source.releaseDrawableSlot(forLayerID: layerID) } }
         }
-        #else
-        _ = target
         #endif
-        return OnceDrawableSlotRelease { src.releaseDrawableSlot() }
+        return { self.releaseDrawableSlot() }
     }
 }

@@ -32,7 +32,6 @@ struct TerminalSurfaceSubmitter {
         let isClearingForSessionSwitch: Bool
         let submissionID: UInt64
         let skipResourcePrepare: Bool
-        let drawableSlotRelease: OnceDrawableSlotRelease?
     }
 
     struct PresentationDelta {
@@ -144,28 +143,27 @@ struct TerminalSurfaceSubmitter {
     ) -> (outcome: TerminalGPUSubmissionOutcome, shouldBackoff: Bool, fatalStop: Bool) {
         let frameContext = context.frameContext
         guard frameContext.matchesScene(context.scene), frameContext.isStillEligible(against: sessionGate) else {
-            context.drawableSlotRelease?.releaseOnce()
             return (.skipped(reason: .staleSession), false, false)
         }
         if !context.skipResourcePrepare {
             switch prepareResourcesWithDiagnostics(for: context.scene) {
             case .ready: break
             case .retryableFailure(let reason):
-                context.drawableSlotRelease?.releaseOnce(); diagnostics.recordFailedSubmission(isRetry: true)
+                diagnostics.recordFailedSubmission(isRetry: true)
                 return (.retryableFailure(reason: reason), true, false)
             case .deviceInvalidated:
-                context.drawableSlotRelease?.releaseOnce(); return (.deviceInvalidated, false, false)
+                return (.deviceInvalidated, false, false)
             case .fatalShaderError(let message):
-                context.drawableSlotRelease?.releaseOnce(); diagnostics.recordFailedSubmission()
+                diagnostics.recordFailedSubmission()
                 return (.fatalError(message), false, true)
             }
         }
         guard frameContext.deviceGeneration == gpuBackend.deviceGeneration else {
-            context.drawableSlotRelease?.releaseOnce(); return (.deviceInvalidated, false, false)
+            return (.deviceInvalidated, false, false)
         }
         let token = frameContext.makeSubmissionToken(sceneRevision: context.scene.revision, submissionID: context.submissionID)
         guard sessionGate.isEligible(token) else {
-            context.drawableSlotRelease?.releaseOnce(); return (.skipped(reason: .staleSession), false, false)
+            return (.skipped(reason: .staleSession), false, false)
         }
 
         let encodeState = diagnostics.signposter.beginInterval(.metalEncode)
@@ -205,8 +203,7 @@ struct TerminalSurfaceSubmitter {
             isCrossSessionClear: context.isClearingForSessionSwitch,
             submitTime: submitInstant,
             gpuSignpost: gpuSp,
-            presentSignpost: presSp,
-            drawableSlotRelease: context.drawableSlotRelease
+            presentSignpost: presSp, diagnostics: diagnostics
         )
 
         let outcome: TerminalGPUSubmissionOutcome
