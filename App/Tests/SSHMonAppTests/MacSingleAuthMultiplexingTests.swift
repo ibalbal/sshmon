@@ -131,7 +131,7 @@ final class MacSingleAuthMultiplexingTests: XCTestCase {
         )
 
         // Close one split pane via confirmation without breaking sibling panes or triggering re-authentication.
-        tab1.requestCloseSplitPane(splitDown.id, in: visibleWindow)
+        tab1.splitContainer.requestClosePane(splitDown.id, in: visibleWindow)
         try await waitForAirTTYTerminalState("splitDown closed after confirmation") {
             !tab1.splitContainer.contains(splitDown.id)
         }

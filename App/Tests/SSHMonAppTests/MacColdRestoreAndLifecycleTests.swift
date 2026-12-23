@@ -265,6 +265,9 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         XCTAssertFalse(readerService.openedPTYRequests.contains { $0.resume?.ptySessionID == pty5ID })
         let searchSummary = await restoredTab4.terminal.performSearch(TerminalSearchQuery(text: "S5-line-9999"))
         XCTAssertGreaterThanOrEqual(searchSummary?.matchCount ?? 0, 1)
+        try await MacParityTests.checkSearch(restoredTab4.terminal, restoredTab4.surfaceView,
+            XCTUnwrap(restoredTab4.core), query: "S5-line-1", evidence: "history-search")
+        XCTAssertFalse(restoredTab4.terminal.acceptsShellInput)
         let newShell = try XCTUnwrap(restoredTab4.terminal.resumeCommand)
         XCTAssertEqual(newShell.action, .reconnectNew)
         XCTAssertEqual(newShell.title, "新建 Shell")

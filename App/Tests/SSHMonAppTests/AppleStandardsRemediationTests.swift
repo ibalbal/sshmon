@@ -209,7 +209,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
         XCTAssertFalse(primaryBuffer1.contains("echo switched_to_companion"))
 
         // 2. After closing the primary pane, sendShellCommand on primary still routes to surviving companion.
-        primary.requestCloseSplitPane(primary.id)
+        primary.splitContainer.requestClosePane(primary.id)
         XCTAssertEqual(primary.splitContainer.paneCount, 1)
         XCTAssertTrue(primary.splitContainer.displaySession === companion)
 
@@ -234,7 +234,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
             livePrimary.stop()
             liveCompanion.stop()
         }
-        livePrimary.requestCloseSplitPane(livePrimary.id)
+        livePrimary.splitContainer.requestClosePane(livePrimary.id)
 
         let companionHandle = try await openAirTTYTestTerminal(liveCompanion, using: service, route: route)
         companionHandle.emitOutput("ready$ ")

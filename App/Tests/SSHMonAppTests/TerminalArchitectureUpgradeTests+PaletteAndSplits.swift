@@ -288,7 +288,7 @@ extension TerminalArchitectureUpgradeTests {
         _ = try await waitForAirTTYTerminalOutput(crossCompanion, containing: "echo broadcast-check")
 
         // Closing companion pane back down to 1 pane automatically disables Broadcast Input for safety!
-        primarySession.requestCloseSplitPane(crossCompanion.id)
+        primarySession.splitContainer.requestClosePane(crossCompanion.id)
         XCTAssertEqual(primarySession.splitContainer.paneCount, 1)
         XCTAssertFalse(primarySession.splitContainer.isBroadcastInputEnabled)
 

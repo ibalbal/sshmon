@@ -75,7 +75,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         XCTAssertFalse(handleInvisible.isClosed)
         XCTAssertNotNil(model.session(byTabID: tabInvisible.id))
 
-        // A3. `requestCloseSplitPane` with no visible window must NOT terminate a live split pane.
+        // A3. `requestClosePane` with no visible window must NOT terminate a live split pane.
         let splitPane = try XCTUnwrap(tabInvisible.splitRight())
         splitPane.shellIntegrationAutoInject = false
         let handleSplit = try await nextAirTTYTestEvent(service.openedPTYHandles, "live split PTY")
@@ -84,7 +84,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         try await waitForAirTTYTerminalState("split connected") {
             splitPane.status == .connected && splitPane.currentAttachmentIdentity != nil
         }
-        tabInvisible.requestCloseSplitPane(splitPane.id)
+        tabInvisible.splitContainer.requestClosePane(splitPane.id)
         XCTAssertTrue(presentedAlerts.isEmpty)
         XCTAssertEqual(handleSplit.closeRequestCount, 0, "Invisible window must not skip confirmation to terminate split pane")
         XCTAssertFalse(handleSplit.isClosed)
@@ -97,7 +97,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         fallbackWindow = visibleWindow
 
         nextAlertResponse = .alertSecondButtonReturn // Cancel
-        tabInvisible.requestCloseSplitPane(splitPane.id)
+        tabInvisible.splitContainer.requestClosePane(splitPane.id)
         XCTAssertEqual(presentedAlerts.count, 1)
         XCTAssertTrue(presentedAlerts[0].buttons[0].hasDestructiveAction)
         XCTAssertEqual(presentedAlerts[0].buttons[0].keyEquivalent, "")
@@ -106,7 +106,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         XCTAssertTrue(tabInvisible.splitContainer.contains(splitPane.id))
 
         nextAlertResponse = .alertFirstButtonReturn // Confirm destructive close
-        tabInvisible.requestCloseSplitPane(splitPane.id)
+        tabInvisible.splitContainer.requestClosePane(splitPane.id)
         try await waitForAirTTYTerminalState("confirmed split close settles") {
             !tabInvisible.splitContainer.contains(splitPane.id)
         }
@@ -293,7 +293,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
 
         // Arm single failure for pane B's checkpoint removal, then close ONLY pane B with confirmation.
         failGate.arm(sessionID: paneB.id)
-        paneA.requestCloseSplitPane(paneB.id, in: visibleWindow)
+        paneA.splitContainer.requestClosePane(paneB.id, in: visibleWindow)
         try await waitForAirTTYTerminalState("pane B removalFailed surfaced") {
             paneB.lastLifecycleNotice == .removalFailed(hostExitConfirmed: true)
         }

@@ -351,7 +351,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         }
         #else
         // Closing while creation result is indeterminate keeps tab and shows background-list prompt.
-        let closeOutcome = await session.closeUnattachedTab()
+        let closeOutcome = await session.closeUnattachedPane()
         XCTAssertEqual(closeOutcome, .terminationUnconfirmed(error: nil))
         guard case .lifecycle(.terminationUnconfirmed(let msg)) = pane.primaryBanner else {
             return XCTFail("Expected terminationUnconfirmed banner, got \(String(describing: pane.primaryBanner))")
