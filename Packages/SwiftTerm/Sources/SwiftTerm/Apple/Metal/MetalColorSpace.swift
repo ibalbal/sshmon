@@ -16,10 +16,6 @@ import Metal
 #if canImport(simd)
 import simd
 #endif
-#if os(macOS)
-import AppKit
-import os
-#endif
 
 #if canImport(simd)
 enum MetalColorSpace {
@@ -155,64 +151,4 @@ enum MetalColorSpace {
     }
     #endif
 }
-
-#if os(macOS)
-extension MetalColorSpace {
-    // Hash resolved components only. NSColor hashing and equality can call into AppKit.
-    private static let legacyColorCache = OSAllocatedUnfairLock(initialState: [SIMD4<Float>: SIMD4<Float>]())
-    static let maxLinearColorCacheEntries = 512
-
-    static var linearColorCacheCountForTesting: Int {
-        legacyColorCache.withLock { $0.count }
-    }
-
-    static func resetLinearColorCacheForTesting() {
-        legacyColorCache.withLock { $0.removeAll() }
-    }
-
-    /// Converts an AppKit `NSColor` to straight linear-space RGBA (`SIMD4<Float>`) for `.bgra8Unorm_srgb` rendering.
-    /// Preserved for existing linear color-space unit tests.
-    static func linearSIMD(from color: TTColor) -> SIMD4<Float> {
-        let isCacheable = color.type == .componentBased
-        let srgbColor: TTColor
-        if isCacheable && color.colorSpace == .sRGB {
-            srgbColor = color
-        } else {
-            srgbColor = color.usingColorSpace(.sRGB) ?? color.usingColorSpace(.deviceRGB) ?? color
-        }
-        var r: CGFloat = 0
-        var g: CGFloat = 0
-        var b: CGFloat = 0
-        var a: CGFloat = 1
-        srgbColor.getRed(&r, green: &g, blue: &b, alpha: &a)
-        let key = SIMD4(Float(r), Float(g), Float(b), Float(a))
-        if isCacheable, let cached = legacyColorCache.withLock({ $0[key] }) {
-            return cached
-        }
-        let result = SIMD4<Float>(
-            srgbToLinear(key.x), srgbToLinear(key.y), srgbToLinear(key.z),
-            min(1.0, max(0.0, key.w))
-        )
-        if isCacheable {
-            legacyColorCache.withLock { cache in
-                if cache.count >= maxLinearColorCacheEntries { cache.removeAll(keepingCapacity: true) }
-                cache[key] = result
-            }
-        }
-        return result
-    }
-
-    /// Computes linear-space `MTLClearColor` matching `linearSIMD(from:)` for `.bgra8Unorm_srgb` targets.
-    static func linearClearColor(from color: TTColor?, clearsDefaultBackground: Bool) -> MTLClearColor {
-        if clearsDefaultBackground {
-            return MTLClearColorMake(0, 0, 0, 0)
-        }
-        guard let color else {
-            return MTLClearColorMake(0, 0, 0, 1)
-        }
-        let lin = linearSIMD(from: color)
-        return MTLClearColorMake(Double(lin.x), Double(lin.y), Double(lin.z), Double(lin.w))
-    }
-}
-#endif
 #endif

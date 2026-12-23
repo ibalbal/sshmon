@@ -114,7 +114,7 @@ extension Terminal {
 
     /// Invalidates normal-buffer search overlay in-lock after history trimming without rebuilding indices.
     func invalidateNormalSearchAfterHistoryTrimLocked() {
-        stateOwner?.requireLock()
+        stateOwner.requireLock()
         let linesTop = normalBuffer.linesTop
         let validUpper = linesTop + normalBuffer.lines.count
         if let search = viewport.normal.search {
@@ -125,11 +125,11 @@ extension Terminal {
             if !viewport.normal.highlights.isEmpty {
                 var empty = TerminalHighlightIndex([], version: 0)
                 swap(&viewport.normal.highlights, &empty)
-                stateOwner?.retireForOffLockRelease(empty)
+                stateOwner.retireForOffLockRelease(empty)
                 viewport.normal.origin = linesTop
             }
             viewport.normal.currentHighlight = nil
-            if !search.rowAnchors.isEmpty { stateOwner?.retireForOffLockRelease(search.rowAnchors) }
+            if !search.rowAnchors.isEmpty { stateOwner.retireForOffLockRelease(search.rowAnchors) }
             viewport.normal.search = TerminalViewport.ManagedSearchState(
                 generation: search.generation, status: .stale, currentIndex: nil, truncated: false,
                 bufferGeneration: bufferGeneration, reflowGeneration: reflowGeneration,
@@ -145,7 +145,7 @@ extension Terminal {
            maxEnd - (linesTop - viewport.normal.origin) < 0 {
             var empty = TerminalHighlightIndex([], version: 0)
             swap(&viewport.normal.highlights, &empty)
-            stateOwner?.retireForOffLockRelease(empty)
+            stateOwner.retireForOffLockRelease(empty)
             viewport.normal.origin = linesTop
         }
     }

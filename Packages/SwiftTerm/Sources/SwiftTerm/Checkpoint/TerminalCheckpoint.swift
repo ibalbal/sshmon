@@ -221,9 +221,13 @@ extension TerminalStateGuard {
     /// Run on the parser queue between slices, outside withLock. Throws
     /// encodingFailed if the live screens cannot be archived within the limit.
     public func serializeState() throws -> Data {
+        try serializeState(limit: CheckpointFormat.limit)
+    }
+
+    func serializeState(limit: Int) throws -> Data {
         try readContent { terminal in
             let viewport = withViewportLock { CheckpointViewport($0) }
-            var encoder = CheckpointEncoder(t: terminal, limit: CheckpointFormat.limit)
+            var encoder = CheckpointEncoder(t: terminal, limit: min(limit, CheckpointFormat.limit))
             return try encoder.serialize(viewport)
         }
     }
@@ -241,23 +245,6 @@ extension TerminalStateGuard {
 }
 
 extension Terminal {
-    /// For an exclusively owned engine. Once guarded, call the matching
-    /// TerminalStateGuard method outside withLock to keep long reads off-lock.
-    public func serializeState() throws -> Data {
-        try serializeState(limit: CheckpointFormat.limit)
-    }
-
-    func serializeState(limit: Int) throws -> Data {
-        precondition(!guardedParser, "Use TerminalStateGuard.serializeState()")
-        var encoder = CheckpointEncoder(t: self, limit: min(limit, CheckpointFormat.limit))
-        return try encoder.serialize(CheckpointViewport(self))
-    }
-
-    public func restoreState(_ data: Data) throws {
-        precondition(!guardedParser, "Use TerminalStateGuard.restoreState(_:)")
-        _ = try CheckpointImage.decode(data).install(self)
-    }
-
     /// Inspect the v1 header without decompressing the state.
     public static func truncatedScrollbackLines(in state: Data) throws -> Int {
         try state.withUnsafeBytes { bytes in

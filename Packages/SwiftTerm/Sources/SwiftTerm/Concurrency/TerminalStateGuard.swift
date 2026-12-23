@@ -1,15 +1,6 @@
 import Foundation
 import os
 
-/// Old view timers borrow this token weakly. Once the interval ends, they
-/// cannot touch an engine that has since been handed to another queue.
-final class TerminalSyncWindow {
-    let deadline: ContinuousClock.Instant
-    init(guarded: Bool) {
-        deadline = .now + (guarded ? .milliseconds(150) : .seconds(1))
-    }
-}
-
 public enum TerminalSemanticMark: Sendable, Equatable {
     case promptStart, commandStart, commandExecuted, commandFinished(exitCode: Int?)
 
@@ -43,7 +34,7 @@ public struct TerminalParseBudget: Sendable {
     }
 }
 
-/// Transfer exclusive ownership at initialization. The session's serial parser
+/// Owns the terminal from construction onward. The session's serial parser
 /// is the only content writer. Other callers may only copy frames or manipulate
 /// viewport scalars via the dedicated API. Never leak a borrowed engine object.
 public final class TerminalStateGuard: Sendable {
@@ -90,15 +81,18 @@ public final class TerminalStateGuard: Sendable {
     // Never acquired while holding `lock`, and `lock` is never acquired while holding these.
     private let subscriptions = OSAllocatedUnfairLock(initialState: SubscriptionState())
     private let searchCache = OSAllocatedUnfairLock(initialState: SearchIndexCache())
-    let owner: Owner
+    let owner = Owner()
 
     // All accesses require lock except parser-only reads of stable content
     // while a checkpoint is being encoded. Scalar snapshots always take lock.
     final class Owner: @unchecked Sendable {
-        let terminal: Terminal
-        let events: TerminalEventCollector
-        var palette: TerminalGuardPalette
-        let images: TerminalGuardImages
+        // Two-phase construction stays private. The guard creates its parser once,
+        // before publication, so Terminal can hold a non-optional unowned guard.
+        private var parser: Terminal!
+        var terminal: Terminal { parser }
+        var events: TerminalEventCollector { terminal.tdel }
+        fileprivate var palette: TerminalGuardPalette!
+        let images = TerminalGuardImages()
         var cellMetrics: TerminalCellMetrics = .default
         var contentRevision: UInt64 = 1
         var eraseRevision: UInt64 = 0
@@ -109,14 +103,10 @@ public final class TerminalStateGuard: Sendable {
         var readingContent = false
         var retiredResources: [Any] = []
 
-        init(_ terminal: Terminal, events: TerminalEventCollector) {
-            self.events = events
-            self.terminal = terminal
-            precondition(!terminal.guardedParser, "Terminal already has an owner")
-            self.palette = TerminalGuardPalette(terminal: terminal)
-            self.images = TerminalGuardImages(terminal: terminal)
+        fileprivate func initialize(for guardState: TerminalStateGuard, options: TerminalOptions) {
+            parser = Terminal(stateOwner: guardState, options: options)
+            palette = TerminalGuardPalette(terminal: terminal)
             events.alternate = terminal.isCurrentBufferAlternate
-            terminal.tdel = events
         }
 
         func drainRetiredResources() -> [Any] {
@@ -127,26 +117,12 @@ public final class TerminalStateGuard: Sendable {
         }
     }
 
-    /// Transfer an idle engine. Finish any outstanding legacy DEC 2026
-    /// interval on its original queue before moving the engine.
-    public convenience init(terminal: sending Terminal) {
-        self.init(terminal, events: TerminalEventCollector())
-    }
-
-    private init(_ terminal: Terminal, events: TerminalEventCollector) {
-        precondition(terminal.synchronizedOutputDeadline == nil, "Finish legacy synchronized output first")
+    public init(options: TerminalOptions = .default) {
         sourceID = Self.sourceIDSequence.withLock { seq -> UInt64 in
             seq += 1
             return seq
         }
-        owner = Owner(terminal, events: events)
-        events.stateOwner = self
-        terminal.stateOwner = self
-    }
-
-    public convenience init(options: TerminalOptions = .default) {
-        let events = TerminalEventCollector()
-        self.init(Terminal(delegate: events, options: options), events: events)
+        owner.initialize(for: self, options: options)
     }
 
     func requireLock() { lock.precondition(.owner) }
@@ -486,7 +462,7 @@ extension Terminal {
     /// The owner arms a one-shot timer on its own queue. Stale wakeups are harmless.
     @discardableResult
     public func expireSynchronizedOutput(at now: ContinuousClock.Instant = .now) -> Bool {
-        stateOwner?.requireLock()
+        stateOwner.requireLock()
         guard let deadline = synchronizedOutputDeadline, now >= deadline else { return false }
         endSynchronizedOutput()
         return true

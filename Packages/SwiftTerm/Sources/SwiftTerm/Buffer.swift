@@ -18,6 +18,8 @@ import Foundation
  */
 public final class Buffer {
     private var _lines: CircularBufferLineList
+    // Only published buffers participate in viewport locking and deferred release.
+    // Resize clones and decoded checkpoints are private until installed by Terminal.
     weak var stateOwner: TerminalStateGuard?
     var xDisp, xBase: Int
     private var _yDisp: Int
@@ -25,7 +27,6 @@ public final class Buffer {
     private var _linesWithImagesCount: Int = 0
     private var _imageHistoryRows: Set<Int> = []
     private var _imageRowIndexValid: Bool = true
-    var offLockRetiredImages: [Any] = []
     var semanticTracker = BufferSemanticTracker()
     
     // this keeps incrementing even as we run out of space in _lines and trim out
@@ -289,11 +290,7 @@ public final class Buffer {
         guard !indices.isEmpty else { return }
         for idx in indices {
             if let imgs = lines.existingLine(at: idx)?.images {
-                if let owner = stateOwner {
-                    owner.retireForOffLockRelease(imgs)
-                } else {
-                    offLockRetiredImages.append(imgs)
-                }
+                stateOwner?.retireForOffLockRelease(imgs)
             }
         }
     }
@@ -378,57 +375,6 @@ public final class Buffer {
         setupTabStops (tabStopWidth: tabStopWidth)
     }
 
-    /// Lightweight DEC 2026 display snapshot: shares immutable scrollback lines via CoW
-    /// (protected by `CircularBufferLineList.recycle`'s uniqueness check) and only snapshots
-    /// active-screen lines (`yBase..<total`) with `BufferLine(snapshotOf:)` so `rowRenderCache`
-    /// identities remain valid and scrolling deep into history never triggers O(N) deep cloning.
-    init (snapshotOf source: Buffer, tabStopWidth: Int) {
-        self.hasScrollback = source.hasScrollback
-        self._yDisp = source.yDisp
-        self.xDisp = source.xDisp
-        self._yBase = source._yBase
-        self.tabStops = source.tabStops
-        self.savedX = source.savedX
-        self.savedY = source.savedY
-        self.savedOriginMode = source.savedOriginMode
-        self.savedMarginMode = source.savedMarginMode
-        self.savedWraparound = source.savedWraparound
-        self.savedReverseWraparound = source.savedReverseWraparound
-        self._marginLeft = source._marginLeft
-        self._marginRight = source._marginRight
-        self.savedAttr = source.savedAttr
-        self.savedCharset = source.savedCharset
-        self.xBase = source.xBase
-        self._scrollTop = source._scrollTop
-        self._scrollBottom = source._scrollBottom
-        self.linesTop = source.linesTop
-        self._x = source._x
-        self._y = source._y
-        self._cols = source._cols
-        self._rows = source._rows
-        self.scrollback = source.scrollback
-        self._linesWithImagesCount = source._linesWithImagesCount
-        self._imageHistoryRows = source._imageHistoryRows
-        self._imageRowIndexValid = source._imageRowIndexValid
-        self.semanticTracker = source.semanticTracker
-        self.curAttr = source.curAttr
-        self.insertMode = source.insertMode
-        self.marginMode = source.marginMode
-        self.wraparound = source.wraparound
-
-        _lines = CircularBufferLineList(shallowCopyOf: source._lines)
-        _lines.makeEmpty = { [unowned self] _ in getBlankLine(attribute: CharData.defaultAttr, isWrapped: false) }
-        setupLinesCallbacks()
-
-        let total = source._lines.count
-        let activeStart = max(0, min(source._yBase, total))
-        if activeStart < total {
-            for idx in activeStart..<total {
-                _lines[idx] = BufferLine(snapshotOf: source._lines[idx])
-            }
-        }
-    }
-
     /// Deep-clones `source` for off-lock resize staging on the parser thread without mutating
     /// `source` or touching `source.yDisp` / `source.stateOwner`.
     init(cloningForOffLockResize source: Buffer, targetCols: Int, initialYDisp: Int) {
@@ -465,7 +411,6 @@ public final class Buffer {
         self.insertMode = source.insertMode
         self.marginMode = source.marginMode
         self.wraparound = source.wraparound
-        self.stateOwner = nil
 
         let total = source._lines.count
         let cloneCols = max(source._cols, targetCols)
@@ -687,9 +632,7 @@ public final class Buffer {
                     }
                     evictSemanticMarkers(in: 0..<amountToTrim)
                     lines.trimStart(count: amountToTrim)
-                    if hasScrollback || stateOwner != nil {
-                        linesTop += amountToTrim
-                    }
+                    linesTop += amountToTrim
                     yBase = max (yBase - amountToTrim, 0)
                     yDisp = max (yDisp - amountToTrim, 0)
                     cursorAbsY = max (cursorAbsY - amountToTrim, 0)
@@ -780,23 +723,19 @@ public final class Buffer {
                     if hasAnyImages {
                         retireImagesInRange(0..<amountToTrim)
                     }
-                    if let stateOwner {
-                        var retiredLines: [BufferLine] = []
-                        retiredLines.reserveCapacity(amountToTrim)
-                        for idx in 0..<amountToTrim {
-                            if let line = lines.existingLine(at: idx) {
-                                retiredLines.append(line)
-                            }
+                    var retiredLines: [BufferLine] = []
+                    retiredLines.reserveCapacity(amountToTrim)
+                    for idx in 0..<amountToTrim {
+                        if let line = lines.existingLine(at: idx) {
+                            retiredLines.append(line)
                         }
-                        if !retiredLines.isEmpty {
-                            stateOwner.retireForOffLockRelease(retiredLines)
-                        }
+                    }
+                    if !retiredLines.isEmpty {
+                        stateOwner?.retireForOffLockRelease(retiredLines)
                     }
                     evictSemanticMarkers(in: 0..<amountToTrim)
                     lines.trimStart(count: amountToTrim)
-                    if hasScrollback || stateOwner != nil {
-                        linesTop += amountToTrim
-                    }
+                    linesTop += amountToTrim
                     yBase = max(oldYBase - amountToTrim, 0)
                     if wasAtBottom {
                         yDisp = yBase
