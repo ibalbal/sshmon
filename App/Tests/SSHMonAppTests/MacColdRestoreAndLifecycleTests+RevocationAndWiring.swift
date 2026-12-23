@@ -250,9 +250,9 @@ extension MacColdRestoreAndLifecycleTests {
         XCTAssertNil(guestSession.checkpointStatus.failure)
     }
 
-    // MARK: - §4.5 #6: Diff & Bot Real Wiring (`commandFinished` + `commandOutput` + Bound-Target Diff Delivery)
+    // MARK: - §4.5 #6: Bound-Target Diff Delivery (bot command sync: WorkbenchBotCommandSyncTests)
 
-    func testBotCommandFinishedSyncAndDiffBoundTargetPreventsMisdeliveryAfterFocusSwitch() async throws {
+    func testDiffBoundTargetPreventsMisdeliveryAfterFocusSwitch() async throws {
         _ = NSApplication.shared
         let serverA = ServerDefinition(name: "bot-host-a", host: "10.10.0.5", username: "deploy", usesSSHConfig: false)
         let serverB = ServerDefinition(name: "bot-host-b", host: "10.10.0.6", username: "deploy", usesSSHConfig: false)
@@ -270,37 +270,9 @@ extension MacColdRestoreAndLifecycleTests {
         let model = harness.model
         let service = harness.service
 
-        // 6A. Bot command completion driven by `TerminalSessionCore` `platformCallbacks.commandFinished` + `core.commandOutput`.
         let botSession = try XCTUnwrap(model.createAdditionalTerminalSession(for: serverA.id))
         botSession.shellIntegrationAutoInject = false
         let botPTY = try await openAirTTYTestTerminal(botSession, using: service, route: testRoute)
-        model.attachBotCommandSyncHook(toRemote: botSession)
-
-        var receivedCompletions: [TerminalCommandCompletion] = []
-        let prevCallback = botSession.onCommandFinished
-        let (completionStream, completionReceipt) = AsyncStream<TerminalCommandCompletion>.makeStream()
-        defer { completionReceipt.finish() }
-        botSession.onCommandFinished = { completion in
-            prevCallback?(completion)
-            receivedCompletions.append(completion)
-            completionReceipt.yield(completion)
-        }
-
-        botPTY.emitOutput(
-            "\u{1b}]133;A\u{07}deploy@a:~$ \u{1b}]133;B\u{07}pytest -q\r\n"
-            + "\u{1b}]133;C\u{07}42 passed in 0.8s\r\n"
-            + "\u{1b}]133;D;0\u{07}"
-        )
-        let completion = try await nextAirTTYTestEvent(completionStream, "OSC 133 commandFinished callback")
-        XCTAssertEqual(completion.exitCode, 0)
-        XCTAssertEqual(completion.command, "pytest -q")
-        let botCore = try XCTUnwrap(botSession.core)
-        let extracted = try await botCore.commandOutput(
-            blockID: completion.blockID,
-            revision: completion.revision,
-            includeCommand: false
-        )
-        XCTAssertTrue(extracted.contains("42 passed in 0.8s"))
 
         // 6B. Diff review notes bound to captured `writeTarget` NEVER misdeliver after focus switches to another session!
         let sessionB = try XCTUnwrap(model.createAdditionalTerminalSession(for: serverB.id))

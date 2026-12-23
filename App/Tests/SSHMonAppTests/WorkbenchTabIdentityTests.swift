@@ -64,7 +64,6 @@ extension MacColdRestoreAndLifecycleTests {
         model.registerLocalPTYSession(pane, as: tabID)
         try await waitForAirTTYTerminalState("local PTY attached") { pane.isRunning && pane.isConnected }
         let bot = model.workbenchBotStore.createBot(name: "Local", primaryNodeID: mac, initialSessionID: tabID)
-        model.attachBotCommandSyncHook(toLocal: pane)
 
         transport.emitOutput("\u{1b}]133;A\u{07}$ \u{1b}]133;B\u{07}make test\r\n"
             + "\u{1b}]133;C\u{07}all green\r\n\u{1b}]133;D;0\u{07}")
