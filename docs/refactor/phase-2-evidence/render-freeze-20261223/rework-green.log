@@ -1,0 +1,23 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 5]
+[2 / 6] SwiftTerm
+[3 / 7] SwiftTerm
+[7 / 10] SwiftTerm
+[8 / 10] SwiftTerm
+[9 / 11] SwiftTerm
+[10 / 11] SwiftTermTests-product
+[13 / 13] SwiftTerm-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/render-freeze/.build/spm-swiftterm/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (7.59秒)
+Test Suite 'Selected tests' started at 2026-12-23 11:29:31.707.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-23 11:29:31.708.
+Test Suite 'TerminalRenderOcclusionTests' started at 2026-12-23 11:29:31.708.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender]' passed (0.005 seconds).
+Test Suite 'TerminalRenderOcclusionTests' passed at 2026-12-23 11:29:31.714.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.005 (0.005) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-23 11:29:31.714.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.005 (0.005) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 11:29:31.714.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.005 (0.007) seconds

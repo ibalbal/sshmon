@@ -1,0 +1,1 @@
+PASS: All non-allowlisted optional hooks are wired (145 scanned, 132 wired, 13 allowlisted across 756 files).
