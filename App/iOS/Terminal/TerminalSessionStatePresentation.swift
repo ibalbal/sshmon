@@ -38,13 +38,11 @@ enum TerminalSessionPrimaryAction: Equatable, Sendable {
 
 enum TerminalSessionCloseBehavior: Equatable, Sendable {
     case confirmAndTerminate
-    case forgetConfirmedExit
     case preserveUnconfirmedExit
     case closeHistoryOnlyPreservingRecord
 }
 
 enum TerminalSessionForgetBehavior: Equatable, Sendable {
-    case running
     case historyOnly
     case confirmedEnded
 }
@@ -113,7 +111,7 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
         switch closeBehavior {
         case .confirmAndTerminate: "关闭标签（结束进程）…"
         case .closeHistoryOnlyPreservingRecord: "关闭标签（保留历史）"
-        case .forgetConfirmedExit, .preserveUnconfirmedExit: "关闭标签"
+        case .preserveUnconfirmedExit: "关闭标签"
         }
     }
 
@@ -128,10 +126,7 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
     ) -> TerminalSessionHeaderPresentation {
         let state = session.state
         let archive = makeArchive(status: state.checkpoint, policy: session.checkpointPolicy)
-        let isManagedHosting: Bool = switch session.hosting {
-        case .localDaemon, .peerDaemon: true
-        case .inProcess, .unknown: false
-        }
+        let actions = session.directoryActions
         let isEndedLink: Bool = if case .ended = state.link { true } else { false }
         let isHostExitConfirmed: Bool = {
             guard !state.isHistoryOnly else { return false }
@@ -140,36 +135,17 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
             }
             return false
         }()
-        let isLiveSession: Bool = {
-            guard !state.isHistoryOnly else { return false }
-            if session.isAwaitingDeferredAttach { return true }
-            return !isEndedLink
-        }()
         let closeBehavior: TerminalSessionCloseBehavior = if state.isHistoryOnly {
             .closeHistoryOnlyPreservingRecord
         } else if isHostExitConfirmed {
-            .forgetConfirmedExit
+            .closeHistoryOnlyPreservingRecord
         } else if isEndedLink {
             .preserveUnconfirmedExit
         } else {
             .confirmAndTerminate
         }
-        let forgetBehavior: TerminalSessionForgetBehavior = if state.isHistoryOnly {
-            .historyOnly
-        } else if isHostExitConfirmed {
-            .confirmedEnded
-        } else if isEndedLink {
-            .historyOnly
-        } else {
-            .running
-        }
-        let isPolicyBlockedWithoutHistory: Bool = {
-            guard let policy = session.checkpointPolicy, case .doNotPersist = policy else { return false }
-            return !state.isHistoryOnly && isHostExitConfirmed && state.checkpoint.lastSavedAt == nil
-        }()
-        let canForget = !isPolicyBlockedWithoutHistory
-            && (state.isHistoryOnly || isLiveSession || state.checkpoint.eligibility != .disabled
-                || state.checkpoint.lastSavedAt != nil || isEndedLink)
+        let forgetBehavior: TerminalSessionForgetBehavior = isHostExitConfirmed || actions.contains(.reconnectNew)
+            ? .confirmedEnded : .historyOnly
         let streamDenial: AirTTYConnError? = {
             guard !state.isHistoryOnly, case .ended(_, let err) = state.link, let err, err.code == .policyDenied else {
                 return nil
@@ -189,7 +165,7 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
             state: state,
             isRequestingControl: session.isRequestingControl,
             isAwaitingDeferredAttach: session.isAwaitingDeferredAttach,
-            canReconnectAsNew: session.canReconnectAsNew,
+            canReconnectAsNew: actions.contains(.reconnectNew),
             recentFeedbackEvents: session.recentFeedbackEvents
         )
         let notice = makeNotice(
@@ -205,10 +181,10 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
             archive: archive,
             notice: notice,
             streamDenial: streamDenial,
-            canDetach: isManagedHosting && isLiveSession && !state.isHistoryOnly,
+            canDetach: actions.contains(.detach),
             closeBehavior: closeBehavior,
             forgetBehavior: forgetBehavior,
-            canForget: canForget,
+            canForget: actions.contains(.forgetHistory),
             isHistoryOnly: state.isHistoryOnly
         )
     }
@@ -370,7 +346,7 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
             case .denied(let reason):
                 return makeCloseDeniedNotice(reason: reason)
             case .attachmentEndedWithoutConfirmedExit:
-                return makeUnconfirmedExitNotice()
+                return makeUnconfirmedExitNotice(actions: session.directoryActions)
             case .confirmedHostExit, .targetChanged:
                 break
             }
@@ -409,17 +385,17 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
     private static func makeCloseDeniedNotice(reason: String) -> TerminalSessionNotice {
         .init(kind: .closeDenied(reason: reason),
               title: "无法结束会话 · 已保留标签与存档",
-              detail: reason.isEmpty ? "仅当前控制方可结束此进程。" : reason,
+              detail: [reason, "仅控制者可在此结束，可在会话列表结束。"].filter { !$0.isEmpty }.joined(separator: " "),
               symbol: "lock.slash", isWarning: true, usesNeedsYouAccent: false,
               primaryActionTitle: nil, dismissible: true)
     }
 
-    private static func makeUnconfirmedExitNotice() -> TerminalSessionNotice {
+    private static func makeUnconfirmedExitNotice(actions: Set<TerminalSessionAction>) -> TerminalSessionNotice {
         .init(kind: .terminationUnconfirmed,
               title: "尚未确认进程是否已结束 · 已保留标签与存档",
-              detail: "未能确认宿主进程已退出，恢复记录未删除。如需仅删除本地历史，请点「仅删除历史」。",
+              detail: "未能确认宿主进程已退出，恢复记录未删除。",
               symbol: "exclamationmark.circle", isWarning: true, usesNeedsYouAccent: false,
-              primaryActionTitle: "仅删除历史", dismissible: true)
+              primaryActionTitle: actions.contains(.forgetHistory) ? "仅删除历史" : nil, dismissible: true)
     }
 
     static func formattedClock(_ date: Date) -> String {

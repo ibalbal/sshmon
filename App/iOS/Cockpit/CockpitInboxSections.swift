@@ -81,15 +81,14 @@ struct CockpitAutopilotPromptBar: View {
 }
 
 /// Unified recent terminal recovery card rendered below inbox cards, consuming the exact same
-/// deduplicated `MobileTerminalActiveEntry` (「正在进行」) & `MobileTerminalHistoryEntry` (「上次画面」)
+/// deduplicated `MobileTerminalEntry` (「正在进行」) & `MobileTerminalEntry` (「上次画面」)
 /// models as `CockpitTerminalsView`.
 struct CockpitRecentTerminalsSection: View {
-    let activeEntries: [MobileTerminalActiveEntry]
-    let historyEntries: [MobileTerminalHistoryEntry]
+    let activeEntries: [MobileTerminalEntry]
+    let historyEntries: [MobileTerminalEntry]
     let quickLaunchHosts: [HostSnapshot]
     let onShowAllTerminals: () -> Void
-    let onAttachActiveEntry: (MobileTerminalActiveEntry) -> Void
-    let onOpenHistoryEntry: (MobileTerminalHistoryEntry) -> Void
+    let onOpenEntry: (MobileTerminalEntry) -> Void
     let onOpenHost: (UUID) -> Void
     let onNewSession: () -> Void
 
@@ -117,7 +116,7 @@ struct CockpitRecentTerminalsSection: View {
             VStack(spacing: 0) {
                 ForEach(topActive) { entry in
                     TerminalActiveRecoveryRow(entry: entry) {
-                        onAttachActiveEntry(entry)
+                        onOpenEntry(entry)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)
@@ -128,7 +127,7 @@ struct CockpitRecentTerminalsSection: View {
 
                 ForEach(topHistory) { entry in
                     TerminalHistoryRecoveryRow(entry: entry) {
-                        onOpenHistoryEntry(entry)
+                        onOpenEntry(entry)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)

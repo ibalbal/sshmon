@@ -389,6 +389,7 @@ public enum MobileIOSFeatureVerificationSuite {
             checkAsync: checkAsync
         )
         await runFix2Checks(checkAsync: checkAsync)
+        await runDirectoryChecks(checkAsync: checkAsync)
 
         let controllerReport = await MobileTerminalSessionControllerTests.runAll()
         passed += controllerReport.passed

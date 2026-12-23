@@ -293,8 +293,8 @@ public extension MobileAppModel {
         case "terminal":
             let parsed = Self.extractSafeDeepLinkSegment(from: url, maxBytes: 128)
             guard parsed.valid else { return false }
-            if let sid = parsed.segment {
-                openTerminalFromIdentifier(sessionID: sid, nodeID: nil)
+            if let id = parsed.segment {
+                openTerminalFromIdentifier(sessionID: id, nodeID: nil)
             } else if !terminalStore.sessions.isEmpty {
                 isPresentingTerminal = true
             } else {
@@ -373,59 +373,19 @@ public extension MobileAppModel {
     }
 
     func openTerminalFromIdentifier(sessionID: String?, nodeID: String?) {
-        if let sid = sessionID?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty {
-            if let match = terminalStore.sessions.first(where: {
-                $0.id.uuidString.caseInsensitiveCompare(sid) == .orderedSame || $0.ptySessionID == sid
-            }) {
-                terminalStore.selectedSessionID = match.id
-                isPresentingTerminal = true
+        let login = terminalStore.trustContext?.login
+        Task {
+            await terminalStore.refreshRecoveryEntries()
+            guard terminalStore.trustContext?.login == login else { return }
+            terminalStore.directory.missingSession = false
+            if let entry = terminalStore.uniqueEntry(sessionID: sessionID, nodeID: nodeID) {
+                if await terminalStore.recover(entry.id) == nil { selectedTab = .terminal }
                 return
             }
-            let snapshot = terminalStore.recoverySnapshot
-            if let activeEntry = snapshot.activeEntries.first(where: {
-                $0.openSessionID?.uuidString.caseInsensitiveCompare(sid) == .orderedSame
-                    || $0.checkpointSessionID?.uuidString.caseInsensitiveCompare(sid) == .orderedSame
-                    || $0.ptySessionID == sid
-                    || $0.id == sid
-            }) {
-                let action = TerminalRecoveryGrouping.openAction(for: activeEntry, in: snapshot)
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    switch action {
-                    case .attachActive(let entry):
-                        if await self.terminalStore.attachActiveEntry(entry, presentWorkspace: true) != nil {
-                            self.isPresentingTerminal = true
-                        }
-                    case .openHistory(let history):
-                        if await self.terminalStore.openHistoryEntry(history, presentWorkspace: true) != nil {
-                            self.isPresentingTerminal = true
-                        }
-                    case .none:
-                        break
-                    }
-                }
-                return
-            }
-            if let historyEntry = snapshot.historyEntries.first(where: {
-                $0.id.uuidString.caseInsensitiveCompare(sid) == .orderedSame || $0.ptySessionID == sid
-            }) {
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if await self.terminalStore.openHistoryEntry(historyEntry, presentWorkspace: true) != nil {
-                        self.isPresentingTerminal = true
-                    }
-                }
-                return
-            }
-        }
-        if let nid = nodeID?.trimmingCharacters(in: .whitespacesAndNewlines), !nid.isEmpty {
-            let uuid = UUID(uuidString: nid) ?? DeterministicNodeUUID.uuid(forNodeID: nid)
-            if openTerminalForHost(uuid, presentImmediately: true) { return }
-        }
-        if !terminalStore.sessions.isEmpty {
-            isPresentingTerminal = true
-        } else {
+            guard terminalStore.trustContext?.login == login else { return }
+            isPresentingTerminal = false
             selectedTab = .terminal
+            terminalStore.directory.missingSession = true
         }
     }
 

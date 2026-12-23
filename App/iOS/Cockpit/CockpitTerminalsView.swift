@@ -29,10 +29,10 @@ struct CockpitTerminalsView: View {
     @State private var actions = TerminalRecoveryActionCoordinator()
 
     private var recovery: MobileTerminalRecoverySnapshot {
-        TerminalRecoveryGrouping.deduplicated(terminalStore.recoverySnapshot)
+        terminalStore.recoverySnapshot
     }
 
-    private var filteredActiveEntries: [MobileTerminalActiveEntry] {
+    private var filteredActiveEntries: [MobileTerminalEntry] {
         let sorted = recovery.activeEntries.sorted { lhs, rhs in
             let lMac = isThisMacEntry(lhs)
             let rMac = isThisMacEntry(rhs)
@@ -49,7 +49,7 @@ struct CockpitTerminalsView: View {
         }
     }
 
-    private var visibleHistoryEntries: [MobileTerminalHistoryEntry] {
+    private var visibleHistoryEntries: [MobileTerminalEntry] {
         filter == .all ? recovery.historyEntries : []
     }
 
@@ -102,11 +102,18 @@ struct CockpitTerminalsView: View {
                         }
                     }
                 }
-                TerminalRecoveryFeedbackSection(
-                    actions: actions,
-                    recoveryErrorMessage: recovery.lastErrorMessage
-                ) {
-                    Task { await actions.retryPendingRemoval(using: terminalStore) }
+                if terminalStore.directory.missingSession {
+                    Section {
+                        Label("找不到该会话", systemImage: "questionmark.folder")
+                        Button("新建终端") {
+                            terminalStore.directory.missingSession = false
+                            showingNewConnectionSheet = true
+                        }
+                        Button("关闭提示") { terminalStore.directory.missingSession = false }
+                    }
+                }
+                if let error = recovery.lastErrorMessage {
+                    Section { TerminalRecoveryWarning(message: error) }
                 }
                 if filter == .all, !orchestrationStore.dagRuns.isEmpty {
                     Section("跨机 DAG 编排 · \(orchestrationStore.dagRuns.count)") {
@@ -120,22 +127,8 @@ struct CockpitTerminalsView: View {
                 if !filteredActiveEntries.isEmpty {
                     Section("正在进行") {
                         ForEach(filteredActiveEntries) { entry in
-                            let summary = autopilotSummary(for: entry)
-                            let openEntry: () -> Void = { openActiveEntry(entry) }
-                            TerminalActiveRecoveryRow(
-                                entry: entry,
-                                diffStatBadge: summary?.diffStatText,
-                                quotaSnapshot: summary?.quota,
-                                isThisMac: isThisMacEntry(entry),
-                                onTap: openEntry
-                            )
-                            .terminalRecoveryActiveActions(
-                                entry: entry,
-                                coordinator: actions,
-                                recovery: terminalStore,
-                                onAttach: openEntry,
-                                onDetach: { sid in Task { _ = await terminalStore.detachSession(id: sid) } }
-                            )
+                            TerminalManagementRow(entry: entry, coordinator: actions,
+                                summary: autopilotSummary(for: entry), isMac: isThisMacEntry(entry))
                         }
                     }
                 } else if filter != .all {
@@ -151,15 +144,7 @@ struct CockpitTerminalsView: View {
                 if !visibleHistoryEntries.isEmpty {
                     Section("上次画面") {
                         ForEach(visibleHistoryEntries) { entry in
-                            let openHistory: () -> Void = {
-                                Task {
-                                    if await terminalStore.openHistoryEntry(entry, presentWorkspace: true) != nil {
-                                        model.isPresentingTerminal = true
-                                    }
-                                }
-                            }
-                            TerminalHistoryRecoveryRow(entry: entry, onTap: openHistory)
-                                .terminalRecoveryHistoryActions(entry: entry, coordinator: actions, onOpen: openHistory)
+                            TerminalManagementRow(entry: entry, coordinator: actions)
                         }
                     }
                 }
@@ -171,7 +156,7 @@ struct CockpitTerminalsView: View {
                     }
                 }
                 if !ptyPeers.isEmpty {
-                    Section("This Mac 与组网节点") {
+                    Section("组网节点") {
                         ForEach(ptyPeers, id: \.node.id) { peer in
                             TerminalMeshPeerRow(peer: peer) {
                                 let uuid = DeterministicNodeUUID.uuid(forNodeID: peer.node.id)
@@ -219,13 +204,29 @@ struct CockpitTerminalsView: View {
                     .accessibilityLabel("新建终端")
                 }
             }
-            .task { await terminalStore.refreshRecoveryEntries() }
+            .task(id: terminalStore.availableHosts) {
+                await terminalStore.refreshRecoveryEntries()
+            }
             .refreshable {
                 await terminalStore.refreshRecoveryEntries()
                 await model.refreshCockpitInbox()
                 await model.refreshSnapshotsOnce()
             }
-            .sensoryFeedback(.selection, trigger: filter)
+            .alert("重命名会话", isPresented: Binding(
+                get: { actions.renaming != nil }, set: { if !$0 { actions.renaming = nil } }
+            ), presenting: actions.renaming) { entry in
+                TextField("会话名称（最多 64 个字符）", text: Bindable(actions).name)
+                Button("取消", role: .cancel) { actions.renaming = nil }
+                Button("保存") {
+                    guard let name = TerminalTabRenamePolicy.normalizedTitle(actions.name) else { return }
+                    Task {
+                        do { try await terminalStore.rename(entry.id, to: name) }
+                        catch { terminalStore.directory.error = TerminalStore.managementError(error) }
+                    }
+                }
+                .disabled(TerminalTabRenamePolicy.normalizedTitle(actions.name) == nil)
+                .keyboardShortcut(.defaultAction)
+            }
             .terminalLifecycleConfirmation(Bindable(actions).pendingConfirmation) { action, pending in
                 Task { await actions.execute(action, pending: pending, using: terminalStore) }
             }
@@ -251,8 +252,13 @@ struct CockpitTerminalsView: View {
         }
     }
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     private var filterPillBar: some View {
-        HStack(spacing: 8) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
             ForEach(CockpitTerminalFilter.allCases) { item in
                 let isSelected = filter == item
                 let count = pillCount(for: item)
@@ -265,7 +271,7 @@ struct CockpitTerminalsView: View {
                     }
                     .font(MobileType.captionStrong)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: 34)
+                    .frame(minHeight: 44)
                     .background(isSelected ? MobilePalette.ctaFill : MobilePalette.surface, in: Capsule())
                     .foregroundStyle(isSelected ? MobilePalette.ctaForeground : MobilePalette.text)
                     .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
@@ -280,13 +286,13 @@ struct CockpitTerminalsView: View {
 
     private func pillCount(for mode: CockpitTerminalFilter) -> Int {
         switch mode {
-        case .all: return recovery.activeEntries.count
+        case .all: return recovery.entries.count
         case .running: return recovery.activeEntries.filter { !$0.isPeerOffline && !$0.isShareGuest }.count
         case .waitingApproval: return recovery.activeEntries.filter { hasPendingApproval(for: $0) }.count
         }
     }
 
-    private func hasPendingApproval(for entry: MobileTerminalActiveEntry) -> Bool {
+    private func hasPendingApproval(for entry: MobileTerminalEntry) -> Bool {
         if entry.activity == .waitingApproval { return true }
         return cockpitStore.pendingApprovals.contains { item in
             if let openID = entry.openSessionID, item.sessionID == openID.uuidString { return true }
@@ -295,7 +301,7 @@ struct CockpitTerminalsView: View {
         }
     }
 
-    private func autopilotSummary(for entry: MobileTerminalActiveEntry) -> CockpitAutopilotSummary? {
+    private func autopilotSummary(for entry: MobileTerminalEntry) -> CockpitAutopilotSummary? {
         cockpitStore.autopilotSummaries.first { summary in
             if let openID = entry.openSessionID, summary.sessionID == openID.uuidString { return true }
             if let ptyID = entry.ptySessionID, !ptyID.isEmpty, summary.sessionID == ptyID { return true }
@@ -303,26 +309,8 @@ struct CockpitTerminalsView: View {
         }
     }
 
-    private func openActiveEntry(_ entry: MobileTerminalActiveEntry) {
-        let action = TerminalRecoveryGrouping.openAction(for: entry, in: terminalStore.recoverySnapshot)
-        Task {
-            switch action {
-            case .attachActive(let target):
-                if await terminalStore.attachActiveEntry(target, presentWorkspace: true) != nil {
-                    model.isPresentingTerminal = true
-                }
-            case .openHistory(let history):
-                if await terminalStore.openHistoryEntry(history, presentWorkspace: true) != nil {
-                    model.isPresentingTerminal = true
-                }
-            case .none:
-                break
-            }
-        }
-    }
-
-    private func isThisMacEntry(_ entry: MobileTerminalActiveEntry) -> Bool {
-        if let hostID = TerminalRecoveryGrouping.resolvedHostNodeID(for: entry),
+    private func isThisMacEntry(_ entry: MobileTerminalEntry) -> Bool {
+        if let hostID = entry.hostNodeID,
            let peer = authStore.daemonStatus.peers.first(where: { $0.node.id == hostID }) {
             return FleetDeviceIdentity.isMacNode(osType: peer.node.osType, name: peer.node.displayName)
         }

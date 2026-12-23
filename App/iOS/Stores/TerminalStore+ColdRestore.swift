@@ -85,7 +85,7 @@ extension TerminalStore {
             Self.recoveryLogger.error("Cold restore checkpoint read failed, code \((error as NSError).code)")
             return
         }
-        guard !reads.isEmpty, let savedLayout else { return }
+        guard trustContext?.login == trust.login, let savedLayout else { return }
 
         let hintsByID = Dictionary(uniqueKeysWithValues: savedLayout.sessionHints.map { ($0.sessionID, $0) })
         layoutHintsBySessionID = hintsByID
@@ -147,20 +147,21 @@ extension TerminalStore {
         persistWorkspaceLayoutIfVerified()
     }
 
-    private func makeRestoredController(
+    func makeRestoredController(
         read: AirTTYCheckpointRead, checkpoint: TerminalCheckpoint,
         hint: TerminalWorkspaceLayoutSnapshot.SessionHint?, trust: MobileTerminalTrustContext,
         isForegroundVisible: Bool
     ) -> MobileTerminalSessionController? {
-        if let ptyID = checkpoint.ptySessionID?.trimmingCharacters(in: .whitespacesAndNewlines), !ptyID.isEmpty,
-           checkpoint.hostNodeID != trust.selfNodeID {
+        let server = checkpoint.serverID.flatMap(UUID.init(uuidString:)) ?? hint?.serverID
+        if let ptyID = checkpoint.ptySessionID {
+            guard !ptyID.isEmpty, let peer = verifiedPeers.first(where: { $0.node.id == checkpoint.hostNodeID }) else { return nil }
             let (target, cred, serverID, title, subtitle) = resolvePeerTarget(
                 hostNodeID: checkpoint.hostNodeID,
-                serverID: hint?.serverID,
+                serverID: server,
                 fallbackTitle: hint?.title ?? checkpoint.hostNodeID,
                 fallbackSubtitle: hint?.subtitle ?? checkpoint.hostNodeID
             )
-            let mode: TerminalRestorationMode = isForegroundVisible ? .automatic : .deferredAttach
+            let mode: TerminalRestorationMode = isForegroundVisible && peer.node.online ? .automatic : .deferredAttach
             let resume = AirTTYPTYResume(ptySessionID: ptyID, resumeOffset: checkpoint.streamOffset, attachIntent: .observe, controlLease: nil)
             return makeLiveController(
                 id: checkpoint.sessionID, title: title, subtitle: subtitle, serverID: serverID,
@@ -169,14 +170,11 @@ extension TerminalStore {
             )
         }
         // Direct `.inProcess` checkpoint cannot resume an exited remote shell; open read-only history (§13.9.2).
-        let entry = MobileTerminalHistoryEntry(
-            id: checkpoint.sessionID, hostNodeID: checkpoint.hostNodeID, ptySessionID: nil,
-            title: hint?.title ?? "直连终端", subtitle: hint?.subtitle ?? "上次画面",
-            savedAt: checkpoint.savedAt, hosting: .inProcess, isHostExitConfirmed: false, canReconnectAsNew: true
-        )
-        let resolved = resolveTargetForHistory(entry: entry, hint: hint)
+        guard checkpoint.hostNodeID == trust.selfNodeID else { return nil }
+        let resolved = resolveDirectHistory(id: checkpoint.sessionID, server: server, hint: hint)
         return MobileTerminalSessionController(
-            id: checkpoint.sessionID, title: entry.title, subtitle: entry.subtitle, serverID: resolved.serverID,
+            id: checkpoint.sessionID, title: hint?.title ?? "直连终端", subtitle: hint?.subtitle ?? "上次画面",
+            serverID: resolved.serverID,
             target: resolved.target, credentialSource: resolved.credentialSource,
             transport: InactiveHistoryTerminalTransport(), connectionEvents: nil,
             requestSource: .background, hostView: hostViewFactory(windowRenderProvider),
@@ -184,7 +182,7 @@ extension TerminalStore {
             checkpointing: trust.checkpointContext(for: resolved.target, policy: .persist),
             hostingResolver: MobileHostingResolver(target: resolved.target),
             restoring: read, restorationMode: .historyOnly, opening: .new,
-            canReconnectAsNew: true, platformAdapter: platformAdapter
+            platformAdapter: platformAdapter
         )
     }
 
@@ -208,6 +206,14 @@ extension TerminalStore {
 
     func persistWorkspaceLayoutIfVerified() {
         guard !isRestoringWorkspace, !isRevokingAccount, let trust = trustContext else { return }
+        do {
+            try saveWorkspaceLayout(for: trust)
+        } catch {
+            Self.recoveryLogger.error("Layout store save failed, code \((error as NSError).code)")
+        }
+    }
+
+    func saveWorkspaceLayout(for trust: MobileTerminalTrustContext) throws {
         for sess in sessions { recordLayoutHint(for: sess) }
         let snapshot = TerminalWorkspaceLayoutSnapshot(
             splitTree: layout.splitTree,
@@ -217,197 +223,33 @@ extension TerminalStore {
             sessionOrder: sessions.map(\.id),
             sessionHints: Array(layoutHintsBySessionID.values)
         )
-        do {
-            try layoutStore.save(snapshot, for: trust.accountID)
-        } catch {
-            Self.recoveryLogger.error("Layout store save failed, code \((error as NSError).code)")
-        }
-    }
-
-    // MARK: - Recovery Snapshot Assembly & Target Resolution
-
-    func rebuildRecoverySnapshotFromLocalState() {
-        let existingOffline = recoverySnapshot.offlinePeerNodeIDs
-        let openEntries = buildOpenActiveEntries(checkpointIDByKey: [:], offlinePeers: existingOffline)
-        let remoteEntries = remoteManagedByKey.values.map { item in
-            makeRemoteActiveEntry(peerNodeID: item.peerNodeID, info: item.info, checkpointID: nil)
-        }
-        recoverySnapshot = TerminalRecoveryGrouping.deduplicated(
-            MobileTerminalRecoverySnapshot(
-                activeEntries: openEntries + remoteEntries,
-                historyEntries: recoverySnapshot.historyEntries,
-                isLoadingRemoteSessions: recoverySnapshot.isLoadingRemoteSessions,
-                offlinePeerNodeIDs: existingOffline,
-                lastErrorMessage: recoverySnapshot.lastErrorMessage
-            )
-        )
+        try layoutStore.save(snapshot, for: trust.accountID)
     }
 
     enum CheckpointReadLookupResult {
-        case found(AirTTYCheckpointRead)
+        case found(AirTTYCheckpointRead, TerminalCheckpoint)
         case notFound
         case failed(any Error)
     }
 
-    func loadCheckpointRead(
-        sessionID: UUID?, hostNodeID: String, ptySessionID: String?,
-        trust: MobileTerminalTrustContext
-    ) async -> CheckpointReadLookupResult {
-        let reads: [AirTTYCheckpointRead]
+    // A directory row is a projection, not proof of absence. Both attach and removal
+    // resolve the actual archive by the same key used by TerminalSessionDirectory.
+    func loadCheckpointRead(for key: TerminalSessionKey, trust: MobileTerminalTrustContext) async -> CheckpointReadLookupResult {
         do {
-            reads = try await checkpoints.all(for: trust.login)
+            var newest: (AirTTYCheckpointRead, TerminalCheckpoint)?
+            for read in try await checkpoints.all(for: trust.login) {
+                guard let cp = read.checkpoint else { return .failed(TerminalCheckpointStoreError.staleWrite) }
+                guard cp.accountID == trust.accountID,
+                      cp.ptySessionID != nil || cp.hostNodeID == trust.selfNodeID,
+                      TerminalCheckpointRef(cp).key == key else { continue }
+                if let newest, newest.1.savedAt >= cp.savedAt { continue }
+                newest = (read, cp)
+            }
+            guard let (read, cp) = newest else { return .notFound }
+            return .found(read, cp)
         } catch {
             return .failed(error)
         }
-        var sawInvalidatedRead = false
-        var fallbackByPTY: AirTTYCheckpointRead?
-        for read in reads {
-            guard let cp = read.checkpoint else {
-                sawInvalidatedRead = true
-                continue
-            }
-            if let sessionID, cp.sessionID == sessionID, cp.hostNodeID == hostNodeID {
-                return .found(read)
-            }
-            if fallbackByPTY == nil,
-               let ptySessionID, !ptySessionID.isEmpty,
-               cp.hostNodeID == hostNodeID, cp.ptySessionID == ptySessionID {
-                fallbackByPTY = read
-            }
-        }
-        if let fallbackByPTY { return .found(fallbackByPTY) }
-        if sawInvalidatedRead { return .failed(TerminalCheckpointStoreError.staleWrite) }
-        return .notFound
-    }
-
-    func assembleRecoverySnapshot(
-        trust: MobileTerminalTrustContext,
-        reads: [AirTTYCheckpointRead],
-        remoteLive: [(peerNodeID: String, info: AirTTYPTYSessionInfo)],
-        remoteExitedByKey: [String: AirTTYPTYSessionInfo],
-        listedOnlinePeers: Set<String>,
-        offlinePeers: Set<String>,
-        errorMessage: String?
-    ) -> MobileTerminalRecoverySnapshot {
-        var cpIDByKey: [String: UUID] = [:]
-        var cpIDBySessionID: [UUID: UUID] = [:]
-        for read in reads {
-            guard let cp = read.checkpoint else { continue }
-            cpIDBySessionID[cp.sessionID] = cp.sessionID
-            if let pty = cp.ptySessionID, !pty.isEmpty {
-                cpIDByKey[Self.hostedKey(hostNodeID: cp.hostNodeID, ptySessionID: pty)] = cp.sessionID
-            }
-        }
-
-        var activeEntries = buildOpenActiveEntries(checkpointIDByKey: cpIDByKey, checkpointIDs: cpIDBySessionID, offlinePeers: offlinePeers)
-        for item in remoteLive {
-            let key = Self.hostedKey(hostNodeID: item.peerNodeID, ptySessionID: item.info.ptySessionID)
-            activeEntries.append(makeRemoteActiveEntry(peerNodeID: item.peerNodeID, info: item.info, checkpointID: cpIDByKey[key]))
-        }
-
-        let liveRemoteKeys = Set(remoteLive.map { Self.hostedKey(hostNodeID: $0.peerNodeID, ptySessionID: $0.info.ptySessionID) })
-        var historyEntries: [MobileTerminalHistoryEntry] = []
-
-        for read in reads {
-            guard let cp = read.checkpoint else { continue }
-            let hint = layoutHintsBySessionID[cp.sessionID]
-            if let pty = cp.ptySessionID, !pty.isEmpty, cp.hostNodeID != trust.selfNodeID {
-                let key = Self.hostedKey(hostNodeID: cp.hostNodeID, ptySessionID: pty)
-                if offlinePeers.contains(cp.hostNodeID) {
-                    let peerTitle = peerDisplayName(for: cp.hostNodeID) ?? hint?.title ?? cp.hostNodeID
-                    activeEntries.append(MobileTerminalActiveEntry(
-                        id: key, openSessionID: nil, checkpointSessionID: cp.sessionID,
-                        hostNodeID: cp.hostNodeID, ptySessionID: pty,
-                        title: hint?.title ?? peerTitle, terminalTitle: nil,
-                        subtitle: hint?.subtitle ?? peerTitle, hosting: .peerDaemon(nodeID: cp.hostNodeID),
-                        routeSource: .session(nil), controlRole: nil, canWrite: false,
-                        isShareGuest: false, shareExpiresAt: nil, isPeerOffline: true,
-                        startedAt: cp.savedAt, activity: .idlePrompt
-                    ))
-                    continue
-                }
-                if !liveRemoteKeys.contains(key) {
-                    let exitedInfo = remoteExitedByKey[key]
-                    let confirmedExit = listedOnlinePeers.contains(cp.hostNodeID) && exitedInfo?.exitCode != nil
-                    let peerTitle = peerDisplayName(for: cp.hostNodeID) ?? hint?.title ?? cp.hostNodeID
-                    historyEntries.append(MobileTerminalHistoryEntry(
-                        id: cp.sessionID, hostNodeID: cp.hostNodeID, ptySessionID: pty,
-                        title: hint?.title ?? exitedInfo?.name ?? peerTitle,
-                        subtitle: hint?.subtitle ?? peerTitle, savedAt: cp.savedAt,
-                        hosting: .peerDaemon(nodeID: cp.hostNodeID),
-                        isHostExitConfirmed: confirmedExit,
-                        canReconnectAsNew: listedOnlinePeers.contains(cp.hostNodeID)
-                    ))
-                }
-            } else {
-                historyEntries.append(MobileTerminalHistoryEntry(
-                    id: cp.sessionID, hostNodeID: cp.hostNodeID, ptySessionID: nil,
-                    title: hint?.title ?? "直连终端", subtitle: hint?.subtitle ?? "本地存档",
-                    savedAt: cp.savedAt, hosting: .inProcess,
-                    isHostExitConfirmed: false, canReconnectAsNew: hint != nil
-                ))
-            }
-        }
-
-        return MobileTerminalRecoverySnapshot(
-            activeEntries: activeEntries, historyEntries: historyEntries,
-            isLoadingRemoteSessions: false, offlinePeerNodeIDs: offlinePeers, lastErrorMessage: errorMessage
-        )
-    }
-
-    func buildOpenActiveEntries(
-        checkpointIDByKey: [String: UUID],
-        checkpointIDs: [UUID: UUID] = [:],
-        offlinePeers: Set<String>
-    ) -> [MobileTerminalActiveEntry] {
-        sessions.compactMap { sess -> MobileTerminalActiveEntry? in
-            guard !sess.state.isHistoryOnly else { return nil }
-            if case .ended(let code, let err) = sess.state.link, code != nil, err == nil { return nil }
-            let hostNodeID: String? = switch sess.hosting {
-            case .peerDaemon(let nodeID): nodeID
-            case .inProcess: trustContext?.selfNodeID
-            case .localDaemon, .unknown: nil
-            }
-            let cpID: UUID? = checkpointIDs[sess.id] ?? {
-                guard let hostNodeID, let pty = sess.ptySessionID, !pty.isEmpty else { return nil }
-                return checkpointIDByKey[Self.hostedKey(hostNodeID: hostNodeID, ptySessionID: pty)]
-            }() ?? (sess.state.checkpoint.lastSavedAt != nil ? sess.id : nil)
-            let isOffline = hostNodeID.map { offlinePeers.contains($0) } ?? false
-            let rowID: String = if let hostNodeID, let pty = sess.ptySessionID, !pty.isEmpty {
-                Self.hostedKey(hostNodeID: hostNodeID, ptySessionID: pty)
-            } else {
-                "open|\(sess.id.uuidString)"
-            }
-            let isAttachedLink: Bool = if case .attached = sess.state.link { true } else { false }
-            return MobileTerminalActiveEntry(
-                id: rowID, openSessionID: sess.id, checkpointSessionID: cpID,
-                hostNodeID: hostNodeID, ptySessionID: sess.ptySessionID,
-                title: sess.title, terminalTitle: sess.state.title.isEmpty ? nil : sess.state.title,
-                subtitle: sess.subtitle, hosting: sess.hosting, routeSource: sess.routeSource,
-                controlRole: isAttachedLink ? sess.state.controlRole : nil, canWrite: sess.state.canWrite,
-                isShareGuest: false, shareExpiresAt: nil, isPeerOffline: isOffline,
-                startedAt: nil, activity: sess.state.activity
-            )
-        }
-    }
-
-    func makeRemoteActiveEntry(
-        peerNodeID: String, info: AirTTYPTYSessionInfo, checkpointID: UUID?
-    ) -> MobileTerminalActiveEntry {
-        let peerName = peerDisplayName(for: peerNodeID) ?? peerNodeID
-        let rowTitle = info.name.isEmpty ? peerName : info.name
-        let isGuest = info.opener.kind == .share
-        return MobileTerminalActiveEntry(
-            id: Self.hostedKey(hostNodeID: peerNodeID, ptySessionID: info.ptySessionID),
-            openSessionID: nil, checkpointSessionID: isGuest ? nil : checkpointID,
-            hostNodeID: peerNodeID, ptySessionID: info.ptySessionID,
-            title: rowTitle, terminalTitle: nil, subtitle: peerName,
-            hosting: .peerDaemon(nodeID: peerNodeID),
-            routeSource: .session(.init(route: info.route, state: .connected)),
-            controlRole: nil, canWrite: false,
-            isShareGuest: isGuest, shareExpiresAt: info.opener.shareExpiresAt,
-            isPeerOffline: false, startedAt: info.createdAt, activity: .idlePrompt
-        )
     }
 
     func resolvePeerTarget(
@@ -426,22 +268,17 @@ extension TerminalStore {
         return (target, nil, serverID, fallbackTitle.isEmpty ? hostNodeID : fallbackTitle, fallbackSubtitle)
     }
 
-    func resolveTargetForHistory(
-        entry: MobileTerminalHistoryEntry, hint: TerminalWorkspaceLayoutSnapshot.SessionHint?
+    func resolveDirectHistory(
+        id: UUID, server: UUID?, hint: TerminalWorkspaceLayoutSnapshot.SessionHint?
     ) -> (target: AirTTYConnectionTarget, credentialSource: (any AirTTYCredentialSource)?, serverID: UUID?) {
-        if case .peerDaemon(let nodeID) = entry.hosting {
-            let peer = resolvePeerTarget(hostNodeID: nodeID, serverID: hint?.serverID, fallbackTitle: entry.title, fallbackSubtitle: entry.subtitle)
-            return (peer.target, peer.cred, peer.serverID)
-        }
-        if let resolved = targetResolver(hint?.serverID, nil),
+        if let resolved = targetResolver(server, nil),
            MobileHostingResolver.resolveTargetHosting(for: resolved.connectionTarget) == .inProcess {
-            return (resolved.connectionTarget, resolved.credentialSource, hint?.serverID)
+            return (resolved.connectionTarget, resolved.credentialSource, server)
         }
         if let hint {
             return (hint.nonSecretTarget, nil, hint.serverID)
         }
-        let placeholder = AirTTYConnectionTarget(serverID: entry.id.uuidString, host: "history.local", port: 22, username: "user")
-        return (placeholder, nil, nil)
+        return (AirTTYConnectionTarget(serverID: server?.uuidString ?? id.uuidString), nil, server)
     }
 
     func peerDisplayName(for nodeID: String) -> String? {
@@ -456,9 +293,6 @@ extension TerminalStore {
         return pruned.root != nil ? pruned : nil
     }
 
-    static func hostedKey(hostNodeID: String, ptySessionID: String) -> String {
-        "\(hostNodeID)|\(ptySessionID)"
-    }
 }
 
 /// Non-connecting transport used strictly by `.historyOnly` read-only sessions and unstarted

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Default iPhone launch tab (`待处理`): high-signal pending approvals, Autopilot acceptance summaries,
 /// inline one-sentence Autopilot goal input bar (text + keyboard dictation ready), and
-/// unified two-group recent terminal recovery section backed by `MobileTerminalRecoveryControlling`.
+/// unified two-group recent terminal recovery section backed by `TerminalStore`.
 struct CockpitInboxView: View {
     @Environment(MobileAppModel.self) private var model
     @Environment(AuthStore.self) private var authStore
@@ -20,7 +20,7 @@ struct CockpitInboxView: View {
     @State private var refreshErrorTrigger = 0
 
     private var recovery: MobileTerminalRecoverySnapshot {
-        TerminalRecoveryGrouping.deduplicated(terminalStore.recoverySnapshot)
+        terminalStore.recoverySnapshot
     }
 
     private var unreadTriggeredAlerts: [MobileAlertEventItem] {
@@ -68,6 +68,9 @@ struct CockpitInboxView: View {
                     autopilotSummariesSection
                     aiopsCardsSection
                     alertsCompactSection
+                    if let error = recovery.lastErrorMessage {
+                        TerminalRecoveryWarning(message: error)
+                    }
                     recentTerminalsSection
                 }
                 .padding(.horizontal, MobileMetrics.horizontalPadding)
@@ -318,34 +321,11 @@ struct CockpitInboxView: View {
 
     private var recentTerminalsSection: some View {
         CockpitRecentTerminalsSection(
-            activeEntries: recovery.activeEntries,
-            historyEntries: recovery.historyEntries,
+            activeEntries: recovery.activeEntries.filter(\.canOpen),
+            historyEntries: recovery.historyEntries.filter(\.canOpen),
             quickLaunchHosts: quickLaunchHosts,
             onShowAllTerminals: { model.selectedTab = .terminal },
-            onAttachActiveEntry: { entry in
-                let action = TerminalRecoveryGrouping.openAction(for: entry, in: terminalStore.recoverySnapshot)
-                Task {
-                    switch action {
-                    case .attachActive(let target):
-                        if await terminalStore.attachActiveEntry(target, presentWorkspace: true) != nil {
-                            model.isPresentingTerminal = true
-                        }
-                    case .openHistory(let history):
-                        if await terminalStore.openHistoryEntry(history, presentWorkspace: true) != nil {
-                            model.isPresentingTerminal = true
-                        }
-                    case .none:
-                        break
-                    }
-                }
-            },
-            onOpenHistoryEntry: { entry in
-                Task {
-                    if await terminalStore.openHistoryEntry(entry, presentWorkspace: true) != nil {
-                        model.isPresentingTerminal = true
-                    }
-                }
-            },
+            onOpenEntry: { entry in Task { await terminalStore.recover(entry.id) } },
             onOpenHost: { hid in _ = model.openTerminalForHost(hid) },
             onNewSession: { showingNewSessionSheet = true }
         )

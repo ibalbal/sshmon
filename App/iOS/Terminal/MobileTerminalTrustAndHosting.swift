@@ -108,6 +108,8 @@ public protocol MobileTerminalSessionWorkspaceDelegate: AnyObject {
         _ session: MobileTerminalSessionController,
         didSendBroadcastInput input: TerminalInput
     )
+    func directoryActions(for sessionID: UUID) -> Set<TerminalSessionAction>
+    func sessionDidAttach(_ session: MobileTerminalSessionController)
     func sessionDidChangeLifecycleOrActivity(_ session: MobileTerminalSessionController)
 }
 
@@ -268,9 +270,9 @@ public struct MobileTerminalTrustContext: Sendable {
     ) -> TerminalCheckpointContext? {
         switch MobileHostingResolver.resolveTargetHosting(for: target) {
         case .peerDaemon(let nodeID):
-            return TerminalCheckpointContext(login: login, hostNodeID: nodeID, policy: policy)
+            return TerminalCheckpointContext(login: login, hostNodeID: nodeID, serverID: target.serverID, policy: policy)
         case .inProcess:
-            return TerminalCheckpointContext(login: login, hostNodeID: selfNodeID, policy: policy)
+            return TerminalCheckpointContext(login: login, hostNodeID: selfNodeID, serverID: target.serverID, policy: policy)
         case .localDaemon, .unknown:
             return nil
         }

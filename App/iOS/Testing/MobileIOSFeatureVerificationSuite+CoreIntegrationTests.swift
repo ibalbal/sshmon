@@ -16,7 +16,7 @@ import UIKit
 /// - Offline history `canReconnectAsNew == false` (06C-C #3), connected manual reconnect (06C-C #4),
 ///   and unopened checkpoint deletion via unstarted `.historyOnly` Core (I-1 #4)
 extension MobileIOSFeatureVerificationSuite {
-    private static func makeVerifiedTrust(
+    static func makeVerifiedTrust(
         accountUserID: String,
         serverURL: String = "https://mesh.example.com",
         selfNodeID: String = "ios-self-d",
@@ -284,11 +284,14 @@ extension MobileIOSFeatureVerificationSuite {
             )
             let transportSpy = MobileTerminalSessionControllerTests.WriteObservingTransport(inner: rawTransport)
             let transport = rawTransport
+            let fixture = try DirectoryFixture()
+            defer { MobileTerminalSessionControllerTests.removeTempDirectory(fixture.root) }
+            try await fixture.host("pty-c-1", node: "peer-c")
+            fixture.peers = [fixture.peer("peer-c", online: true)]
             let store = TerminalStore(
                 appearanceStore: appearance, windowRenderProvider: registry,
                 checkpoints: cpStore, layoutStore: layoutStore,
-                connectionServiceProvider: { FakeConnectionService() },
-                peerListProvider: { [MeshPeerRuntimeStatus(node: MeshNodeInfo(id: "peer-c", name: "Mac C", online: false, allowHostPTY: true))] }
+                connectionServiceProvider: { fixture.service }, peerListProvider: { fixture.peers }
             )
             await store.activateVerifiedAccount(trust)
             let ctrl = MobileTerminalSessionController(
@@ -312,8 +315,7 @@ extension MobileIOSFeatureVerificationSuite {
             let closeCoordinator = TerminalSessionConfirmationCoordinator()
             closeCoordinator.requestClose(
                 for: ctrl, presentation: presGen1,
-                onDetach: { _ = await store.detachSession(id: ctrl.id) },
-                onForget: { mode in await store.forgetSession(id: ctrl.id, mode: mode) }
+                onDetach: { _ = await store.detachSession(id: ctrl.id) }
             )
             guard let boundClose = closeCoordinator.pendingConfirmation,
                   let capturedWriteTarget = ctrl.writeTarget else {
@@ -321,14 +323,8 @@ extension MobileIOSFeatureVerificationSuite {
             }
 
             let coord = TerminalRecoveryActionCoordinator()
-            let activeRow = MobileTerminalActiveEntry(
-                id: "peer-c|pty-c-1", openSessionID: ctrl.id, checkpointSessionID: ctrl.id,
-                hostNodeID: "peer-c", ptySessionID: "pty-c-1", title: "mac-c", terminalTitle: nil,
-                subtitle: "Mac C", hosting: .peerDaemon(nodeID: "peer-c"), routeSource: ctrl.routeSource,
-                controlRole: .controller, canWrite: true, isShareGuest: false, shareExpiresAt: nil,
-                isPeerOffline: false, startedAt: Date(), activity: .idlePrompt
-            )
-            coord.requestTerminate(activeRow, recovery: store)
+            guard let activeRow = store.recoverySnapshot.activeEntries.first else { throw TestFailure("missing active row") }
+            coord.request(.terminate, entry: activeRow, using: store)
             guard let pendingRecoveryTerminate = coord.pendingConfirmation else {
                 throw TestFailure("Expected pendingConfirmation from recovery requestTerminate")
             }
@@ -355,7 +351,7 @@ extension MobileIOSFeatureVerificationSuite {
                 closeCoordinator.pendingConfirmation == nil
                     && closePresentationState.transientFeedback(for: ctrl.id) == TerminalSessionLifecycleRouter.targetChangedMessage
             }
-            await coord.execute(.confirmCloseAndTerminate, pending: pendingRecoveryTerminate, using: store)
+            await coord.execute(.confirmTerminateRemote, pending: pendingRecoveryTerminate, using: store)
 
             let diffStore = MobileDiffReviewStore(workspaceID: "stale-diff", backend: .memory)
             _ = diffStore.addComment(filePath: "a.swift", side: .new, line: 1, body: "fix")
@@ -372,12 +368,12 @@ extension MobileIOSFeatureVerificationSuite {
                 deviceNodeID: "ios-d", privateKey: Curve25519.Signing.PrivateKey(), stateDirectory: baseDir
             )
             guard closePresentationState.transientFeedback(for: ctrl.id) == TerminalSessionLifecycleRouter.targetChangedMessage,
-                  coord.errorMessage == TerminalSessionLifecycleRouter.targetChangedMessage,
+                  store.directory.error == TerminalSessionLifecycleRouter.targetChangedMessage,
                   diffSent == 0, diffStore.lastDeliveryOutcome == .targetChanged, diffStore.openCount == 1,
                   !aiopsOK, orch.lastError == "会话已变化，未执行",
                   store.session(for: ctrl.id) != nil,
                   (await transport.acceptedWrites).isEmpty else {
-                throw TestFailure("Target-bound confirmation guard failed: close=\(String(describing: closePresentationState.transientFeedback(for: ctrl.id))) coord=\(String(describing: coord.errorMessage)) diff=\(diffStore.lastDeliveryOutcome) aiops=\(orch.lastError)")
+                throw TestFailure("Target-bound confirmation guard failed: close=\(String(describing: closePresentationState.transientFeedback(for: ctrl.id))) coord=\(String(describing: store.directory.error)) diff=\(diffStore.lastDeliveryOutcome) aiops=\(orch.lastError)")
             }
 
             // 5b. Connected manual reconnect forwards reconnectNow() (06C-C #4).
@@ -405,15 +401,15 @@ extension MobileIOSFeatureVerificationSuite {
                 throw TestFailure("Uncertain close must keep tab and project terminationUnconfirmed directly from Core")
             }
 
+            fixture.peers = [fixture.peer("peer-c", online: false)]
             // 5d. Save checkpoint & detach -> offline peer shows conservative offline entry -> open read-only history has canReconnectAsNew == false (06C-C #3) -> unopened forget via unstarted Core (I-1 #4).
             _ = await store.detachSession(id: ctrl.id)
             await store.refreshRecoveryEntries()
             guard let offlineEntry = store.recoverySnapshot.activeEntries.first(where: { $0.ptySessionID == "pty-c-1" && $0.isPeerOffline }),
-                  case .openHistory(let offlineHistory) = TerminalRecoveryGrouping.openAction(for: offlineEntry, in: store.recoverySnapshot),
-                  !offlineHistory.canReconnectAsNew else {
+                  offlineEntry.row.actions.contains(.viewHistory), !offlineEntry.row.actions.contains(.reconnectNew) else {
                 throw TestFailure("Offline peer checkpoint must stay in active group with isPeerOffline == true and canReconnectAsNew == false")
             }
-            guard let openedHistID = await store.openHistoryEntry(offlineHistory, presentWorkspace: false),
+            guard let openedHistID = await store.recover(offlineEntry.id, presentWorkspace: false),
                   let histSession = store.session(for: openedHistID) else {
                 throw TestFailure("Failed to open offline history entry")
             }
@@ -430,7 +426,8 @@ extension MobileIOSFeatureVerificationSuite {
             _ = await store.detachSession(id: openedHistID)
 
             // Delete unopened checkpoint via unstarted `.historyOnly` Core (I-1 #4).
-            let unopenedForget = await store.forgetHistoryOnlyForUnopenedActiveEntry(offlineEntry)
+            guard let target = store.managementTarget(offlineEntry) else { throw TestFailure("missing target") }
+            let unopenedForget = await store.manage(.forgetHistory, target: target)
             guard unopenedForget == .forgotten,
                   (try await cpStore.all(for: trust.login)).isEmpty else {
                 throw TestFailure("Unopened checkpoint deletion via unstarted Core failed: \(unopenedForget)")

@@ -254,6 +254,9 @@ extension MobileTerminalSessionControllerTests {
             broadcastInputs.append(input)
         }
 
+        func directoryActions(for sessionID: UUID) -> Set<TerminalSessionAction> { [] }
+        func sessionDidAttach(_ session: MobileTerminalSessionController) { attached.append(session.id) }
+        var attached: [UUID] = []
         func sessionDidChangeLifecycleOrActivity(_ session: MobileTerminalSessionController) {
             _ = session
             lifecycleChangeCount += 1

@@ -16,7 +16,7 @@ struct TerminalHistoryReadOnlyBar: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(canReconnectAsNew
                  ? "只读历史画面 · 支持滚动、搜索与复制；重新连接将开启新会话"
-                 : "只读历史画面 · 节点当前离线，支持滚动、搜索与复制")
+                 : "只读历史画面 · 支持滚动、搜索与复制")
                 .font(MobileType.caption)
                 .foregroundStyle(MobilePalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)

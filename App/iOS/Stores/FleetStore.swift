@@ -338,18 +338,18 @@ public final class FleetStore {
     }
 
     /// Removes stale local peer-self / `HOST_SSH` entries and cached snapshots for a deleted Mesh node.
-    public func removePeerNodeEntries(nodeID: String) {
+    public func removePeerNodeEntries(nodeID: String, terminals: TerminalStore) async throws {
         let trimmed = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let staleLocal = localServers.filter {
             ($0.isPeerSelfHost || $0.usesPeerHostSSH)
                 && $0.peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
         }
-        for srv in staleLocal {
-            do { try deleteServer(id: srv.id) }
-            catch { setPollError(error.localizedDescription) }
-        }
         let deterministicID = DeterministicNodeUUID.uuid(forNodeID: trimmed)
+        for id in Set(staleLocal.map(\.id) + [deterministicID]) {
+            try await terminals.removeHost(id)
+        }
+        for srv in staleLocal { try deleteServer(id: srv.id) }
         cloudHosts.removeAll { $0.hostID == deterministicID }
         localLiveSnapshots.removeValue(forKey: deterministicID)
         onCatalogChanged?()

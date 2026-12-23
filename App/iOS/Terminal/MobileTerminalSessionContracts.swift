@@ -48,63 +48,6 @@ struct MobileTerminalPresentationEvent: Identifiable, Equatable, Sendable {
     let kind: Kind
 }
 
-/// Deduplicated 「正在进行」 list row projection assembled by `06C-D` from live open sessions
-/// and `PTYSessionService.list(peerNodeID:)` (deduplicated by `(hostNodeID, ptySessionID)`).
-struct MobileTerminalActiveEntry: Identifiable, Equatable, Sendable {
-    let id: String
-    let openSessionID: UUID?
-    /// Verified local checkpoint UUID for this managed PTY (`nil` if no local checkpoint exists).
-    /// Enables 「仅删除历史（进程继续运行）」 on unopened managed active rows (pre-card I-1 #4).
-    let checkpointSessionID: UUID?
-    let hostNodeID: String?
-    let ptySessionID: String?
-    let title: String
-    let terminalTitle: String?
-    let subtitle: String
-    let hosting: TerminalHosting
-    let routeSource: AirTTYRouteBadgeSource
-    let controlRole: TerminalControlRole?
-    let canWrite: Bool
-    /// True for `opener.kind == .share` guest sessions: owner may terminate/revoke, never attach (§8.2).
-    let isShareGuest: Bool
-    let shareExpiresAt: Date?
-    /// True when the hosting peer is offline or `ptySessions.list` failed; preserves offline semantics (§13.9.2).
-    let isPeerOffline: Bool
-    let startedAt: Date?
-    let activity: TerminalActivity
-
-    var hasLocalCheckpoint: Bool { checkpointSessionID != nil }
-}
-
-/// Verified 「上次画面」 list row projection assembled by `06C-D` from `TerminalCheckpointStore.all(for:)`
-/// excluding sessions already present in 「正在进行」 (§13.9.2 / §13.9.3).
-struct MobileTerminalHistoryEntry: Identifiable, Equatable, Sendable {
-    let id: UUID
-    let hostNodeID: String
-    let ptySessionID: String?
-    let title: String
-    let subtitle: String
-    let savedAt: Date
-    let hosting: TerminalHosting
-    /// True strictly when host exit was confirmed; `false` for `.inProcess` or unknown remote state (§13.9.2).
-    let isHostExitConfirmed: Bool
-    let canReconnectAsNew: Bool
-}
-
-/// Immutable two-group recovery snapshot consumed by `06C-C` (`CockpitTerminalsView`, `CockpitInboxView`).
-struct MobileTerminalRecoverySnapshot: Equatable, Sendable {
-    var activeEntries: [MobileTerminalActiveEntry]
-    var historyEntries: [MobileTerminalHistoryEntry]
-    var isLoadingRemoteSessions: Bool
-    var offlinePeerNodeIDs: Set<String>
-    var lastErrorMessage: String?
-
-    static let empty = MobileTerminalRecoverySnapshot(
-        activeEntries: [], historyEntries: [],
-        isLoadingRemoteSessions: false, offlinePeerNodeIDs: [], lastErrorMessage: nil
-    )
-}
-
 // MARK: - Session Controller Boundary (Unique Implementer: 06C-B; Consumer: 06C-C & 06C-D)
 
 /// Read-only session state projections and Core-aligned actions consumed by `06C-C`
@@ -141,10 +84,7 @@ protocol MobileTerminalSessionDriving: AnyObject, Identifiable where ID == UUID 
     /// Stable managed host PTY ID preserved across disconnect, reconnect, daemon restart, and end (`nil` for `.inProcess`).
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.hostedPTYSessionID` (direct projection, never derived from `state.link`).
     var ptySessionID: String? { get }
-    /// Whether this session supports creating a brand-new connection via explicit "重新连接".
-    /// `false` for offline managed-peer history views opened from an unreachable peer (06C-C #3).
-    /// - Unique implementer: `06C-B`. Core API: none (session capability metadata).
-    var canReconnectAsNew: Bool { get }
+    var directoryActions: Set<TerminalSessionAction> { get }
 
     // MARK: Core State & Lifecycle Projections (Zero Second State)
 
@@ -418,47 +358,6 @@ extension MobileTerminalSessionDriving {
     }
 }
 
-// MARK: - Recovery Entry & Two-Group List Boundary (Unique Implementer: 06C-D; Consumer: 06C-C)
-
-/// Recovery entry, two-group terminal list（「正在进行」/「上次画面」）, and tab lifecycle coordinator
-/// consumed by `06C-C` (`CockpitTerminalsView`, `CockpitInboxView`, `TerminalTopStrip`, `TerminalSessionStateControls`).
-///
-/// Unique implementer: `06C-D` (`TerminalStore` / cold-restore integration).
-@MainActor
-protocol MobileTerminalRecoveryControlling: AnyObject {
-    /// Read-only two-group snapshot deduplicated across live sessions, `PTYSessionService.list`, and `TerminalCheckpointStore.all(for:)`.
-    /// - Unique implementer: `06C-D`. Core API: `PTYSessionService.list(peerNodeID:)` + `TerminalCheckpointStore.all(for:)`.
-    var recoverySnapshot: MobileTerminalRecoverySnapshot { get }
-    /// Refreshes remote managed PTY listings and verified local checkpoints without misclassifying offline peers as ended.
-    /// - Unique implementer: `06C-D`. Core API: `PTYSessionService.list(peerNodeID:)` + `TerminalCheckpointStore.all(for:)`.
-    func refreshRecoveryEntries() async
-    /// Focuses an open 「正在进行」 session or attaches a remote managed PTY with `.observe` intent (never attaches share-guest rows).
-    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore(opening: .restore(AirTTYPTYResume(..., attachIntent: .observe, controlLease: nil)))`.
-    func attachActiveEntry(_ entry: MobileTerminalActiveEntry, presentWorkspace: Bool) async -> UUID?
-    /// Opens a verified 「上次画面」 checkpoint strictly in read-only history mode without starting a transport (§13.9.2).
-    /// - Unique implementer: `06C-D`. Core API: `TerminalCheckpointStore.all(for:)` + `TerminalSessionCore(restoring: read, restorationMode: .historyOnly)`.
-    func openHistoryEntry(_ entry: MobileTerminalHistoryEntry, presentWorkspace: Bool) async -> UUID?
-    /// Explicitly creates a brand-new `.new` session from a `.historyOnly` or `.ended` session without reusing old input or leases (§13.9.2).
-    /// Returns a structured error on refusal or failure so the UI presents feedback to the user (06C-C #3).
-    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore(opening: .new, ...)`.
-    func reconnectAsNewSession(from sessionID: UUID) async -> Result<UUID, AirTTYConnError>
-    /// Captures the live attachment identity of an open session when opening a destructive confirmation dialog (P2-0506-confirm-target).
-    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.currentAttachmentIdentity`.
-    func currentAttachmentIdentity(for sessionID: UUID) -> TerminalAttachmentIdentity?
-    /// Detaches an open session, commits its final checkpoint, and removes the local tab while keeping the host process running.
-    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.detach()`.
-    @discardableResult func detachSession(id: UUID) async -> Bool
-    /// Closes/forgets an open session via Core and removes the tab strictly when `.forgotten` is returned (§13.8.2, Ruling D, P2-0506-confirm-target).
-    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore.forget(_:)`.
-    @discardableResult func forgetSession(id: UUID, mode: TerminalForgetMode) async -> TerminalForgetOutcome
-    /// Deletes an unopened 「上次画面」 checkpoint via an unstarted `.historyOnly` Core (I-1 #4; zero Store bypass).
-    /// - Unique implementer: `06C-D`. Core API: `TerminalSessionCore(restoring: read, restorationMode: .historyOnly)` + `TerminalSessionCore.forget(.historyOnly)`.
-    @discardableResult func forgetUnopenedHistoryEntry(_ entry: MobileTerminalHistoryEntry) async -> TerminalForgetOutcome
-    /// Deletes ONLY local checkpoint history for an unopened managed 「正在进行」 entry (`openSessionID == nil && checkpointSessionID != nil`),
-    /// keeping the managed process running via an unstarted `.historyOnly` Core (pre-card I-1 #4; never calls `PTYSessionService.terminate`).
-    /// - Unique implementer: `06C-D`. Core API: `TerminalCheckpointStore.all(for:)` + `TerminalSessionCore(restoring: read, restorationMode: .historyOnly)` + `TerminalSessionCore.forget(.historyOnly)`.
-    @discardableResult func forgetHistoryOnlyForUnopenedActiveEntry(_ entry: MobileTerminalActiveEntry) async -> TerminalForgetOutcome
-    /// Terminates a non-open remote managed PTY (or owner-managed share-guest session) via `PTYSessionService`.
-    /// - Unique implementer: `06C-D`. Core API: `PTYSessionService.terminate(ptySessionID:peerNodeID:)`.
-    @discardableResult func terminateRemoteActiveEntry(_ entry: MobileTerminalActiveEntry) async -> Result<Void, AirTTYConnError>
+extension MobileTerminalSessionDriving {
+    var canReconnectAsNew: Bool { directoryActions.contains(.reconnectNew) }
 }

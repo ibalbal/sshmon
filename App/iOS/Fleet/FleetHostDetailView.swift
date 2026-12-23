@@ -229,12 +229,14 @@ struct MobileHostDetailView: View {
             ActivityShareSheet(items: [item.text]).presentationDetents([.medium, .large])
         }
         .confirmationDialog("确认删除此主机？", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
-            Button("删除主机与凭据", role: .destructive) {
-                do {
-                    try model.deleteServer(id: hostID)
-                    dismiss()
-                } catch {
-                    fleetStore.setPollError(error.localizedDescription)
+            Button("删除主机、凭据和本机历史", role: .destructive) {
+                Task {
+                    do {
+                        try await model.deleteServer(id: hostID)
+                        dismiss()
+                    } catch {
+                        fleetStore.setPollError(error.localizedDescription)
+                    }
                 }
             }
             Button("取消", role: .cancel) {}

@@ -45,164 +45,75 @@ extension MobileIOSFeatureVerificationSuite {
                 authBundle: bundle, daemonStatus: status, isLiveVerified: true, store: cpStore
             ) else { throw TestFailure("Failed to create trust context") }
 
+            let f = try DirectoryFixture()
+            defer { MobileTerminalSessionControllerTests.removeTempDirectory(f.root) }
+            f.peers = [f.peer("mac", online: true)]
+            try await f.host("build")
             let store = TerminalStore(
                 appearanceStore: appearance, windowRenderProvider: registry,
-                checkpoints: cpStore, layoutStore: layoutStore, connectionServiceProvider: { FakeConnectionService() }
-            )
+                checkpoints: cpStore, layoutStore: layoutStore, connectionServiceProvider: { f.service },
+                peerListProvider: { f.peers })
             await store.activateVerifiedAccount(trust)
 
-            @MainActor func seedUnopenedCheckpoint(title: String) async throws -> (id: UUID, fileURL: URL) {
-                let target = AirTTYConnectionTarget(serverID: title, host: "198.51.100.88", port: 22, username: "ops")
+            @MainActor func seed(_ pty: String?) async throws -> MobileTerminalEntry {
+                let target = pty == nil
+                    ? AirTTYConnectionTarget(serverID: "direct", host: "198.51.100.88", port: 22, username: "ops")
+                    : AirTTYConnectionTarget(serverID: "mac", peerNodeID: "mac", peerService: .peer)
                 let transport = FakeTerminalPTYTransport()
                 let ctrl = MobileTerminalSessionController(
-                    title: title, subtitle: "ops@198.51.100.88", serverID: nil, target: target, credentialSource: nil,
+                    title: pty ?? "direct", subtitle: "Mac", serverID: nil, target: target, credentialSource: nil,
                     transport: transport, connectionEvents: nil,
                     hostView: MobileTerminalView(frame: .zero, windowRenderProvider: registry),
                     appearanceStore: appearance, checkpoints: cpStore,
-                    checkpointing: trust.checkpointContext(for: target, policy: .persist),
-                    hostingResolver: MobileHostingResolver(target: target)
-                )
+                    checkpointing: trust.checkpointContext(for: target), hostingResolver: MobileHostingResolver(target: target))
                 store.registerSession(ctrl)
-                try await connectLive(ctrl, transport: transport)
+                try await connectLive(ctrl, transport: transport, ptySessionID: pty,
+                    route: pty == nil ? nil : .init(kind: .lan, engine: .netd, rttMs: 4, peerService: .peer, observedAt: Date()))
                 await ctrl.saveCheckpoint()
-                _ = await store.detachSession(id: ctrl.id)
-                let fileURL = cpDir.appendingPathComponent("\(ctrl.id.uuidString).checkpoint")
-                guard FileManager.default.fileExists(atPath: fileURL.path) else {
-                    throw TestFailure("Expected seeded checkpoint file on disk: \(fileURL.lastPathComponent)")
+                await store.detachSession(id: ctrl.id)
+                guard let entry = store.recoverySnapshot.entries.first(where: { $0.row.checkpoint?.sessionID == ctrl.id }) else {
+                    throw TestFailure("Expected persisted screen")
                 }
-                return (ctrl.id, fileURL)
+                return entry
             }
-
-            let seeded1 = try await seedUnopenedCheckpoint(title: "fix2-retry-1")
-            let entry1 = MobileTerminalHistoryEntry(
-                id: seeded1.id, hostNodeID: trust.selfNodeID, ptySessionID: nil,
-                title: "fix2-retry-1", subtitle: "ops@198.51.100.88",
-                savedAt: Date(), hosting: .inProcess,
-                isHostExitConfirmed: false, canReconnectAsNew: true
-            )
-
-            // Make cpDir read-only (0o500): reading checkpoint succeeds, deleting checkpoint fails with EACCES.
+            let direct = try await seed(nil)
+            let hosted = try await seed("build")
+            guard let first = store.managementTarget(direct), let second = store.managementTarget(hosted) else {
+                throw TestFailure("Missing targets")
+            }
             try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: cpDir.path)
-
-            // 1. Confirm first forget: checkpoint is readable, deletion fails -> .removalFailed, retry banner shown, file still exists.
-            let actions = TerminalRecoveryActionCoordinator()
-            actions.requestForgetHistory(entry1)
-            guard let pending = actions.pendingConfirmation else {
-                throw TestFailure("Expected pending confirmation for history forget")
+            guard await store.manage(.forgetHistory, target: first) == .removalFailed(hostExitConfirmed: false),
+                  await store.manage(.terminate, target: second) == .removalFailed(hostExitConfirmed: true),
+                  try await f.service.ptySessions.list(peerNodeID: "mac").isEmpty else {
+                throw TestFailure("Expected independent read-only directory failures")
             }
-            let modifier = TerminalLifecycleConfirmationModifier(
-                item: Bindable(actions).pendingConfirmation
-            ) { action, captured in
-                Task { await actions.execute(action, pending: captured, using: store) }
+            @MainActor func retry(_ entry: MobileTerminalEntry) async throws -> TerminalForgetOutcome {
+                guard let row = store.entry(for: entry.id), row.row.actions == [.retryRemoval],
+                      let target = store.managementTarget(row) else { throw TestFailure("Lost retry") }
+                return await store.manage(.retryRemoval, target: target)
             }
-            modifier.confirm(.forgetEndedHistory, for: pending)
-            try await MobileTerminalSessionControllerTests.waitUntil(description: "first deletion failure surfaced retry") {
-                actions.pendingConfirmation == nil && actions.pendingRemovalRetry != nil
-            }
-            guard actions.pendingRemovalRetry?.hostExitConfirmed == false,
-                  actions.pendingRemovalRetry?.summaryLabel == "删除失败 · 重试",
-                  store.pendingUnopenedRemovalCores[seeded1.id] != nil,
-                  FileManager.default.fileExists(atPath: seeded1.fileURL.path) else {
-                throw TestFailure("First deletion failure must surface retry, retain owning Core, and leave checkpoint file on disk")
-            }
-
-            // 2. Retry while IO is STILL failing (cpDir still 0o500): MUST stay .removalFailed, never falsely report .forgotten!
-            await actions.retryPendingRemoval(using: store)
-            guard actions.pendingRemovalRetry != nil,
-                  actions.pendingRemovalRetry?.hostExitConfirmed == false,
-                  store.pendingUnopenedRemovalCores[seeded1.id] != nil,
-                  FileManager.default.fileExists(atPath: seeded1.fileURL.path) else {
-                throw TestFailure("Retry while IO still fails falsely cleared retry banner or lost file: retry=\(String(describing: actions.pendingRemovalRetry)) exists=\(FileManager.default.fileExists(atPath: seeded1.fileURL.path))")
-            }
-
-            // 3. Restore directory permissions -> retry MUST succeed with .forgotten, release Core, and physically delete the file.
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cpDir.path)
-            await actions.retryPendingRemoval(using: store)
-            let lookupAfterRetry = await store.loadCheckpointRead(
-                sessionID: entry1.id, hostNodeID: entry1.hostNodeID, ptySessionID: nil, trust: trust
-            )
-            let remainingReads = try await cpStore.all(for: trust.login)
-            guard actions.pendingRemovalRetry == nil,
-                  actions.errorMessage == nil,
-                  store.pendingUnopenedRemovalCores[seeded1.id] == nil,
-                  !FileManager.default.fileExists(atPath: seeded1.fileURL.path),
-                  case .notFound = lookupAfterRetry,
-                  remainingReads.isEmpty else {
-                throw TestFailure("Retry after IO recovery did not complete deletion cleanly: retry=\(String(describing: actions.pendingRemovalRetry)) exists=\(FileManager.default.fileExists(atPath: seeded1.fileURL.path)) lookup=\(lookupAfterRetry) reads=\(remainingReads.count)")
-            }
-
-            // 3b. Unopened active entry (`forgetHistoryOnlyForUnopenedActiveEntry`) follows the same retained-Core retry path.
-            let peerTarget = AirTTYConnectionTarget(serverID: "peer-fix2", peerNodeID: "peer-fix2", peerService: .peer)
-            let peerTransport = FakeTerminalPTYTransport()
-            let peerCtrl = MobileTerminalSessionController(
-                title: "fix2-active", subtitle: "Mac Studio", serverID: nil, target: peerTarget, credentialSource: nil,
-                transport: peerTransport, connectionEvents: nil,
-                hostView: MobileTerminalView(frame: .zero, windowRenderProvider: registry),
-                appearanceStore: appearance, checkpoints: cpStore,
-                checkpointing: trust.checkpointContext(for: peerTarget, policy: .persist),
-                hostingResolver: MobileHostingResolver(target: peerTarget)
-            )
-            store.registerSession(peerCtrl)
-            let peerRoute = AirTTYRoute(kind: .lan, engine: .netd, rttMs: 4, peerService: .peer, observedAt: Date())
-            try await connectLive(peerCtrl, transport: peerTransport, ptySessionID: "pty-fix2-active", route: peerRoute)
-            await peerCtrl.saveCheckpoint()
-            _ = await store.detachSession(id: peerCtrl.id)
-            let activeFileURL = cpDir.appendingPathComponent("\(peerCtrl.id.uuidString).checkpoint")
-            let activeEntry = MobileTerminalActiveEntry(
-                id: "peer-fix2|pty-fix2-active", openSessionID: nil, checkpointSessionID: peerCtrl.id,
-                hostNodeID: "peer-fix2", ptySessionID: "pty-fix2-active", title: "fix2-active", terminalTitle: nil,
-                subtitle: "Mac Studio", hosting: .peerDaemon(nodeID: "peer-fix2"), routeSource: .session(nil),
-                controlRole: nil, canWrite: false, isShareGuest: false, shareExpiresAt: nil,
-                isPeerOffline: true, startedAt: Date(), activity: .idlePrompt
-            )
-            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: cpDir.path)
-            actions.requestForget(activeEntry)
-            guard let pendingActiveForget = actions.pendingConfirmation else {
-                throw TestFailure("Expected pending confirmation for unopened active history-only forget")
-            }
-            modifier.confirm(.forgetHistoryOnly, for: pendingActiveForget)
-            try await MobileTerminalSessionControllerTests.waitUntil(description: "unopened active deletion failure surfaced retry") {
-                actions.pendingConfirmation == nil && actions.pendingRemovalRetry != nil
-            }
-            await actions.retryPendingRemoval(using: store)
-            guard actions.pendingRemovalRetry != nil,
-                  store.pendingUnopenedRemovalCores[peerCtrl.id] != nil,
-                  FileManager.default.fileExists(atPath: activeFileURL.path) else {
-                throw TestFailure("Unopened active retry while IO still fails must remain .removalFailed with file intact")
+            guard try await retry(direct) == .removalFailed(hostExitConfirmed: false),
+                  try await retry(hosted) == .removalFailed(hostExitConfirmed: true),
+                  try FileManager.default.contentsOfDirectory(atPath: cpDir.path).filter({ $0.hasSuffix(".checkpoint") }).count == 2 else {
+                throw TestFailure("Retry must keep both files while I/O still fails")
             }
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cpDir.path)
-            await actions.retryPendingRemoval(using: store)
-            let activeLookupAfter = await store.loadCheckpointRead(
-                sessionID: peerCtrl.id, hostNodeID: "peer-fix2", ptySessionID: "pty-fix2-active", trust: trust
-            )
-            guard actions.pendingRemovalRetry == nil,
-                  store.pendingUnopenedRemovalCores[peerCtrl.id] == nil,
-                  !FileManager.default.fileExists(atPath: activeFileURL.path),
-                  case .notFound = activeLookupAfter else {
-                throw TestFailure("Unopened active retry after IO recovery did not complete deletion cleanly")
+            try await f.host("build")
+            guard try await retry(hosted) == .forgotten,
+                  try await f.service.ptySessions.list(peerNodeID: "mac").count == 1,
+                  store.entry(for: direct.id)?.row.actions == [.retryRemoval],
+                  try await retry(direct) == .forgotten, try await cpStore.all(for: trust.login).isEmpty else {
+                throw TestFailure("Retry must delete only the intended file without terminating again")
             }
-
-            // 4. Logout revocation cleans up a pending unopened removal Core and purges the remaining checkpoint.
-            let seeded2 = try await seedUnopenedCheckpoint(title: "fix2-retry-logout")
-            let entry2 = MobileTerminalHistoryEntry(
-                id: seeded2.id, hostNodeID: trust.selfNodeID, ptySessionID: nil,
-                title: "fix2-retry-logout", subtitle: "ops@198.51.100.88",
-                savedAt: Date(), hosting: .inProcess,
-                isHostExitConfirmed: false, canReconnectAsNew: true
-            )
+            let last = try await seed(nil)
             try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: cpDir.path)
-            let failedBeforeLogout = await store.forgetUnopenedHistoryEntry(entry2)
-            guard case .removalFailed(hostExitConfirmed: false) = failedBeforeLogout,
-                  store.pendingUnopenedRemovalCores[seeded2.id] != nil,
-                  FileManager.default.fileExists(atPath: seeded2.fileURL.path) else {
-                throw TestFailure("Expected .removalFailed before logout, got \(failedBeforeLogout)")
+            guard let target = store.managementTarget(last),
+                  await store.manage(.forgetHistory, target: target) == .removalFailed(hostExitConfirmed: false) else {
+                throw TestFailure("Expected retry before logout")
             }
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cpDir.path)
             await store.revokeAllSessionsForLogout(deleteCheckpoints: true)
-            guard store.pendingUnopenedRemovalCores.isEmpty,
-                  !FileManager.default.fileExists(atPath: seeded2.fileURL.path) else {
-                throw TestFailure("Logout revocation failed to release retained Core or purge pending unopened checkpoint file")
-            }
+            guard store.directory.removals.isEmpty else { throw TestFailure("Logout retained retry") }
             guard let freshTrust = MobileTerminalTrustContext.make(
                 authBundle: bundle, daemonStatus: status, isLiveVerified: true, store: cpStore
             ) else { throw TestFailure("Failed to re-sign in after logout") }

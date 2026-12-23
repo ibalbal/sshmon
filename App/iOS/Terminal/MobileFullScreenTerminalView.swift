@@ -162,8 +162,11 @@ struct MobileFullScreenTerminalView: View {
                         },
                         onSelectSession: { _ = terminalStore.selectSession($0) },
                         onRenameSession: { id, newTitle in
-                            guard let target = terminalStore.session(for: id) else { return }
-                            target.title = newTitle
+                            guard let entry = terminalStore.recoverySnapshot.entries.first(where: { $0.openSessionID == id }) else { return }
+                            Task {
+                                do { try await terminalStore.rename(entry.id, to: newTitle) }
+                                catch { presentationState.showTransientFeedback(TerminalStore.managementError(error), for: id) }
+                            }
                         },
                         onNewSession: { showingNewConnectionSheet = true },
                         onReconnectAsNewSession: { id in
@@ -393,8 +396,7 @@ struct MobileFullScreenTerminalView: View {
         confirmationCoordinator.requestClose(
             for: session,
             presentation: presentation,
-            onDetach: { _ = await terminalStore.detachSession(id: sessionID) },
-            onForget: { mode in await terminalStore.forgetSession(id: sessionID, mode: mode) }
+            onDetach: { _ = await terminalStore.detachSession(id: sessionID) }
         )
     }
 

@@ -142,9 +142,11 @@ struct FleetDashboardView: View {
                         onCopyAddress: copyHostAddress,
                         onEditSSH: { editingServer = $0 },
                         onConfigureSSH: { prefillConfigHost = $0 },
-                        onConfirmDelete: {
-                            do { try model.deleteServer(id: $0.hostID) }
-                            catch { fleetStore.setPollError(error.localizedDescription) }
+                        onConfirmDelete: { host in
+                            Task {
+                                do { try await model.deleteServer(id: host.hostID) }
+                                catch { fleetStore.setPollError(error.localizedDescription) }
+                            }
                         }
                     )
                 )

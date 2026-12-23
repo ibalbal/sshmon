@@ -15,7 +15,7 @@ import UIKit
 /// 3. P1 Checkpoint read failure returning `.removalFailed(hostExitConfirmed: false)` + inline 「删除失败 · 重试」
 /// 4. P1 AuthStore injectable Keychain `(service, account)` namespace preventing shared Keychain mutation
 extension MobileIOSFeatureVerificationSuite {
-    private final class IsolatedMemoryKeychainBackend: MobileKeychainBackend, @unchecked Sendable {
+    final class IsolatedMemoryKeychainBackend: MobileKeychainBackend, @unchecked Sendable {
         private struct Key: Hashable {
             let service: String
             let account: String
@@ -237,7 +237,11 @@ extension MobileIOSFeatureVerificationSuite {
                 throw TestFailure("Core transport did not receive .close from MobileFullScreenTerminalView Cmd+W confirmation")
             }
 
-            // 2b. TerminalSessionPage Close & Forget Running view action entries -> Core forget(.terminating(expecting:)) & stale rejection.
+            // The full-screen workspace has closed. Do not remount it on the next fixture's registration.
+            window.isHidden = true
+            window.rootViewController = nil
+
+            // 2b. TerminalSessionPage close -> Core forget(.terminating(expecting:)) & stale rejection.
             let target2 = AirTTYConnectionTarget(serverID: "peer-rw1-b", peerNodeID: "peer-rw1-b", peerService: .peer)
             let transport2 = FakeTerminalPTYTransport(closeVerdicts: [[.ended(exitCode: 0, error: nil)]])
             let ctrl2 = MobileTerminalSessionController(
@@ -263,8 +267,12 @@ extension MobileIOSFeatureVerificationSuite {
                 onFocusRequested: {}, onRequestDetach: { _ = await store.detachSession(id: ctrl2.id) },
                 onRequestForget: pageForgetHandler, onRequestReconnectAsNew: { await store.reconnectAsNewSession(from: ctrl2.id) }
             ) { Color.black }
-            window.rootViewController = UIHostingController(rootView: page)
-            window.layoutIfNeeded()
+            let pageWindow = UIWindow(windowScene: windowScene)
+            pageWindow.frame = window.frame
+            pageWindow.rootViewController = UIHostingController(rootView: page)
+            pageWindow.makeKeyAndVisible()
+            defer { pageWindow.isHidden = true }
+            pageWindow.layoutIfNeeded()
 
             page.handleRequestClose()
             guard let staleBound = pageConfirmation.pendingConfirmation, staleBound.expectedAttachment == gen1Identity else {
@@ -288,11 +296,11 @@ extension MobileIOSFeatureVerificationSuite {
             }
 
             guard let gen2Identity = ctrl2.currentAttachmentIdentity else { throw TestFailure("Missing gen2 identity") }
-            page.handleRequestForget()
+            page.handleRequestClose()
             guard let freshForget = pageConfirmation.pendingConfirmation, freshForget.expectedAttachment == gen2Identity else {
-                throw TestFailure("TerminalSessionPage.handleRequestForget did not capture gen2 identity")
+                throw TestFailure("TerminalSessionPage.handleRequestClose did not capture gen2 identity")
             }
-            pageModifier.confirm(.forgetAndTerminate, for: freshForget)
+            pageModifier.confirm(.confirmCloseAndTerminate, for: freshForget)
             try await MobileTerminalSessionControllerTests.waitUntil(description: "Core closed & forgot ctrl2 via TerminalSessionPage confirmation") {
                 store.session(for: ctrl2.id) == nil
             }
@@ -351,6 +359,8 @@ extension MobileIOSFeatureVerificationSuite {
             guard let cpFile = cpFiles.first else {
                 throw TestFailure("Expected checkpoint file on disk before inducing read error")
             }
+            guard let entry = store.recoverySnapshot.historyEntries.first,
+                  let targetToForget = store.managementTarget(entry) else { throw TestFailure("Missing saved screen") }
             try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: cpFile.path)
             var restoredPerms = false
             defer {
@@ -360,77 +370,24 @@ extension MobileIOSFeatureVerificationSuite {
                 }
             }
 
-            let entry = MobileTerminalHistoryEntry(
-                id: ctrl.id, hostNodeID: trust.selfNodeID, ptySessionID: nil,
-                title: "direct-cp", subtitle: "ops@198.51.100.77",
-                savedAt: Date(), hosting: .inProcess,
-                isHostExitConfirmed: false, canReconnectAsNew: true
-            )
-
-            // 3a. Direct lookup distinguishes `.failed`; forget returns `.removalFailed(hostExitConfirmed: false)` with file intact.
-            let lookup = await store.loadCheckpointRead(
-                sessionID: entry.id, hostNodeID: entry.hostNodeID, ptySessionID: nil, trust: trust
-            )
-            guard case .failed = lookup else {
-                throw TestFailure("Expected loadCheckpointRead to return .failed on EACCES, got \(lookup)")
+            guard case .failed = await store.loadCheckpointRead(for: entry.id, trust: trust),
+                await store.recover(entry.id, presentWorkspace: false) == nil,
+                store.directory.error?.contains("读取本地终端存档失败") == true else {
+                throw TestFailure("Unreadable history must surface the read error")
             }
-            let actions = TerminalRecoveryActionCoordinator()
-            actions.requestForgetHistory(entry)
-            guard let pendingHistoryForget = actions.pendingConfirmation else {
-                throw TestFailure("Expected pending history forget confirmation")
-            }
-            let recoveryModifier = TerminalLifecycleConfirmationModifier(
-                item: Bindable(actions).pendingConfirmation
-            ) { action, pending in
-                Task { await actions.execute(action, pending: pending, using: store) }
-            }
-            recoveryModifier.confirm(.forgetEndedHistory, for: pendingHistoryForget)
-            try await MobileTerminalSessionControllerTests.waitUntil(description: "recovery forget read failure surfaced retry") {
-                actions.pendingConfirmation == nil && actions.pendingRemovalRetry != nil
-            }
-            guard actions.pendingRemovalRetry?.hostExitConfirmed == false,
-                  actions.pendingRemovalRetry?.summaryLabel == "删除失败 · 重试",
+            guard await store.manage(.forgetHistory, target: targetToForget) == .removalFailed(hostExitConfirmed: false),
+                  let retry = store.entry(for: entry.id), retry.row.actions == [.retryRemoval],
+                  let retryTarget = store.managementTarget(retry),
                   FileManager.default.fileExists(atPath: cpFile.path) else {
-                throw TestFailure("Read failure during forget must surface '删除失败 · 重试' and keep file on disk")
+                throw TestFailure("Unreadable history must remain retryable")
             }
 
-            // 3b. openHistoryEntry & attachActiveEntry both surface read failure cleanly instead of swallowing it.
-            let openedOnReadFailure = await store.openHistoryEntry(entry, presentWorkspace: false)
-            guard openedOnReadFailure == nil,
-                  store.recoverySnapshot.lastErrorMessage?.contains("读取本地终端存档失败") == true else {
-                throw TestFailure("openHistoryEntry must report checkpoint read failure")
-            }
-            let remoteActive = MobileTerminalActiveEntry(
-                id: "peer-rw1|pty-live", openSessionID: nil, checkpointSessionID: entry.id,
-                hostNodeID: "peer-rw1", ptySessionID: "pty-live", title: "peer", terminalTitle: nil,
-                subtitle: "Mac", hosting: .peerDaemon(nodeID: "peer-rw1"), routeSource: .session(nil),
-                controlRole: nil, canWrite: false, isShareGuest: false, shareExpiresAt: nil,
-                isPeerOffline: false, startedAt: Date(), activity: .idlePrompt
-            )
-            let attachedOnReadFail = await store.attachActiveEntry(remoteActive, presentWorkspace: false)
-            guard let attachedID = attachedOnReadFail,
-                  store.recoverySnapshot.lastErrorMessage?.contains("已直接接回远端会话") == true else {
-                throw TestFailure("attachActiveEntry must report checkpoint read failure while still attaching")
-            }
-            _ = await store.detachSession(id: attachedID)
-
-            // 3c. Restore file permissions -> inline retry deletes checkpoint and clears pendingRemovalRetry.
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cpFile.path)
             restoredPerms = true
-            await actions.retryPendingRemoval(using: store)
-            guard actions.pendingRemovalRetry == nil,
-                  actions.errorMessage == nil,
-                  !FileManager.default.fileExists(atPath: cpFile.path) else {
-                throw TestFailure("Retrying removal after read recovery must delete file and clear retry banner")
-            }
-
-            // 3d. Confirmed `.notFound` returns `.forgotten`.
-            let afterDeleteLookup = await store.loadCheckpointRead(
-                sessionID: entry.id, hostNodeID: entry.hostNodeID, ptySessionID: nil, trust: trust
-            )
-            let secondForget = await store.forgetUnopenedHistoryEntry(entry)
-            guard case .notFound = afterDeleteLookup, secondForget == .forgotten else {
-                throw TestFailure("Confirmed non-existent checkpoint must return .notFound and .forgotten")
+            guard await store.manage(.retryRemoval, target: retryTarget) == .forgotten,
+                  store.entry(for: entry.id) == nil, !FileManager.default.fileExists(atPath: cpFile.path),
+                  case .notFound = await store.loadCheckpointRead(for: entry.id, trust: trust) else {
+                throw TestFailure("Retry after read recovery must remove file and row")
             }
         }
 

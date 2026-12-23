@@ -23,7 +23,7 @@ extension MobileIOSFeatureVerificationSuite {
         let credentialSource: (any AirTTYCredentialSource)? = nil
         var hosting: TerminalHosting
         var ptySessionID: String?
-        var canReconnectAsNew: Bool
+        var directoryActions: Set<TerminalSessionAction> = [.forgetHistory, .reconnectNew]
 
         var state: TerminalSessionState
         var isRequestingControl = false
@@ -70,13 +70,13 @@ extension MobileIOSFeatureVerificationSuite {
         init(
             id: UUID = UUID(), title: String = "prod-db", subtitle: String = "Mac Studio",
             hosting: TerminalHosting = .peerDaemon(nodeID: "peer-mac"), ptySessionID: String? = "pty-1",
-            canReconnectAsNew: Bool = true, state: TerminalSessionState = TerminalSessionState(),
+            state: TerminalSessionState = TerminalSessionState(),
             checkpointPolicy: TerminalCheckpointContext.Policy? = .persist,
             isAwaitingDeferredAttach: Bool = false, routeSource: AirTTYRouteBadgeSource = .session(nil)
         ) {
             self.id = id; self.title = title; self.subtitle = subtitle; self.serverID = nil
             self.target = AirTTYConnectionTarget(serverID: "srv-1", host: "10.0.0.12", port: 22, username: "deploy", peerNodeID: "peer-mac", peerService: .peer)
-            self.hosting = hosting; self.ptySessionID = ptySessionID; self.canReconnectAsNew = canReconnectAsNew
+            self.hosting = hosting; self.ptySessionID = ptySessionID
             self.state = state; self.checkpointPolicy = checkpointPolicy
             self.isAwaitingDeferredAttach = isAwaitingDeferredAttach; self.routeSource = routeSource
         }
@@ -155,31 +155,6 @@ extension MobileIOSFeatureVerificationSuite {
         func resetFontSize() { effectiveFontSize -= temporaryFontSizeOffset; temporaryFontSizeOffset = 0 }
     }
 
-    @Observable
-    @MainActor
-    final class RecoveryUIFakeController: MobileTerminalRecoveryControlling {
-        var recoverySnapshot: MobileTerminalRecoverySnapshot
-        @ObservationIgnored private(set) var forgottenActiveHistoryOnlyIDs: [String] = []
-        @ObservationIgnored private(set) var terminatedRemoteIDs: [String] = []
-        @ObservationIgnored var nextForgetOutcome: TerminalForgetOutcome = .forgotten
-
-        init(snapshot: MobileTerminalRecoverySnapshot = .empty) { self.recoverySnapshot = snapshot }
-        func refreshRecoveryEntries() async {}
-        func attachActiveEntry(_ entry: MobileTerminalActiveEntry, presentWorkspace: Bool) async -> UUID? { _ = presentWorkspace; return entry.isShareGuest ? nil : UUID() }
-        func openHistoryEntry(_ entry: MobileTerminalHistoryEntry, presentWorkspace: Bool) async -> UUID? { _ = presentWorkspace; return entry.id }
-        func reconnectAsNewSession(from sessionID: UUID) async -> Result<UUID, AirTTYConnError> { _ = sessionID; return .success(UUID()) }
-        func currentAttachmentIdentity(for sessionID: UUID) -> TerminalAttachmentIdentity? { _ = sessionID; return nil }
-        @discardableResult func detachSession(id: UUID) async -> Bool { _ = id; return true }
-        @discardableResult func forgetSession(id: UUID, mode: TerminalForgetMode) async -> TerminalForgetOutcome { _ = (id, mode); return nextForgetOutcome }
-        @discardableResult func forgetUnopenedHistoryEntry(_ entry: MobileTerminalHistoryEntry) async -> TerminalForgetOutcome { _ = entry; return nextForgetOutcome }
-        @discardableResult func forgetHistoryOnlyForUnopenedActiveEntry(_ entry: MobileTerminalActiveEntry) async -> TerminalForgetOutcome {
-            forgottenActiveHistoryOnlyIDs.append(entry.id); return nextForgetOutcome
-        }
-        @discardableResult func terminateRemoteActiveEntry(_ entry: MobileTerminalActiveEntry) async -> Result<Void, AirTTYConnError> {
-            terminatedRemoteIDs.append(entry.id); return .success(())
-        }
-    }
-
     @MainActor
     private final class DisplayFrameBarrier {
         private let continuation: CheckedContinuation<Void, Never>
@@ -201,89 +176,10 @@ extension MobileIOSFeatureVerificationSuite {
     static func runRecoveryUIAndParityChecks(
         checkAsync: (String, @MainActor () async throws -> Void) async -> Void
     ) async {
-        await checkAsync("06C-C #1: Two-group deduplication, capabilities, offline unopened history fallback & share-guest gating") {
-            let openID = UUID(), directHistoryID = UUID(), dupHistoryID = UUID(), offlineCP = UUID()
-            let lanRoute = AirTTYRoute(kind: .lan, engine: .netd, rttMs: 4, peerService: .peer, observedAt: Date())
-            let activeOpen = MobileTerminalActiveEntry(
-                id: "peer-mac|pty-100", openSessionID: openID, checkpointSessionID: dupHistoryID,
-                hostNodeID: "peer-mac", ptySessionID: "pty-100", title: "prod-db", terminalTitle: "psql",
-                subtitle: "Mac Studio", hosting: .peerDaemon(nodeID: "peer-mac"),
-                routeSource: .session(.init(route: lanRoute, state: .init(phase: .connected))),
-                controlRole: .controller, canWrite: true, isShareGuest: false, shareExpiresAt: nil,
-                isPeerOffline: false, startedAt: Date(), activity: .runningCommand
-            )
-            let dupRemote = MobileTerminalActiveEntry(
-                id: "dup|pty-100", openSessionID: nil, checkpointSessionID: nil,
-                hostNodeID: "peer-mac", ptySessionID: "pty-100", title: "prod-db", terminalTitle: nil,
-                subtitle: "Mac Studio", hosting: .peerDaemon(nodeID: "peer-mac"),
-                routeSource: .session(.init(route: lanRoute, state: .init(phase: .connected))),
-                controlRole: .observer, canWrite: false, isShareGuest: false, shareExpiresAt: nil,
-                isPeerOffline: false, startedAt: Date(), activity: .idlePrompt
-            )
-            let shareGuest = MobileTerminalActiveEntry(
-                id: "peer-mac|pty-guest", openSessionID: nil, checkpointSessionID: nil,
-                hostNodeID: "peer-mac", ptySessionID: "pty-guest", title: "guest", terminalTitle: nil,
-                subtitle: "Mac Studio", hosting: .peerDaemon(nodeID: "peer-mac"), routeSource: .session(nil),
-                controlRole: nil, canWrite: false, isShareGuest: true, shareExpiresAt: Date().addingTimeInterval(600),
-                isPeerOffline: false, startedAt: Date(), activity: .idlePrompt
-            )
-            let offlineUnopened = MobileTerminalActiveEntry(
-                id: "peer-off|pty-off", openSessionID: nil, checkpointSessionID: offlineCP,
-                hostNodeID: nil, ptySessionID: "pty-off", title: "nightly", terminalTitle: nil,
-                subtitle: "Mac mini", hosting: .peerDaemon(nodeID: "peer-off"), routeSource: .session(nil),
-                controlRole: nil, canWrite: false, isShareGuest: false, shareExpiresAt: nil,
-                isPeerOffline: true, startedAt: Date().addingTimeInterval(-600), activity: .idlePrompt
-            )
-            let dupHistory = MobileTerminalHistoryEntry(
-                id: dupHistoryID, hostNodeID: "peer-mac", ptySessionID: "pty-100", title: "prod-db",
-                subtitle: "Mac Studio", savedAt: Date(), hosting: .peerDaemon(nodeID: "peer-mac"),
-                isHostExitConfirmed: false, canReconnectAsNew: false
-            )
-            let directHistory = MobileTerminalHistoryEntry(
-                id: directHistoryID, hostNodeID: "self-ios", ptySessionID: nil, title: "staging-ssh",
-                subtitle: "deploy@198.51.100.10:22", savedAt: Date(), hosting: .inProcess,
-                isHostExitConfirmed: false, canReconnectAsNew: true
-            )
-            let raw = MobileTerminalRecoverySnapshot(
-                activeEntries: [activeOpen, dupRemote, shareGuest, offlineUnopened],
-                historyEntries: [dupHistory, directHistory],
-                isLoadingRemoteSessions: false, offlinePeerNodeIDs: ["peer-off"], lastErrorMessage: nil
-            )
-            let dedup = TerminalRecoveryGrouping.deduplicated(raw)
-            let guestCaps = TerminalRecoveryRowCapabilities.resolve(for: shareGuest)
-            let offlineCaps = TerminalRecoveryRowCapabilities.resolve(for: offlineUnopened)
-            guard dedup.activeEntries.count == 3, dedup.activeEntries.first?.openSessionID == openID,
-                  dedup.historyEntries.map(\.id) == [directHistoryID],
-                  !guestCaps.canAttachOrFocus && guestCaps.canRevokeShare && !guestCaps.canForgetHistoryOnly,
-                  !offlineCaps.canTerminate && offlineCaps.canViewLastScreen && offlineCaps.canForgetHistoryOnly else {
-                throw TestFailure("Deduplication or capability matrix mismatch")
-            }
-            guard case .openHistory(let synthesized) = TerminalRecoveryGrouping.openAction(for: offlineUnopened, in: raw),
-                  synthesized.id == offlineCP, synthesized.hostNodeID == "peer-off", !synthesized.canReconnectAsNew else {
-                throw TestFailure("Offline unopened row must synthesize read-only history with canReconnectAsNew == false")
-            }
-            let coordinator = TerminalRecoveryActionCoordinator()
-            coordinator.requestTerminate(offlineUnopened)
-            guard coordinator.confirmationSpec == nil else { throw TestFailure("Offline row must refuse terminate confirmation") }
-            coordinator.requestForget(offlineUnopened)
-            guard let pendingOfflineForget = coordinator.pendingConfirmation,
-                  coordinator.confirmationSpec?.actions.contains(where: { $0.kind == .forgetHistoryOnly }) == true,
-                  coordinator.confirmationSpec?.actions.contains(where: { $0.kind == .forgetAndTerminate }) == false else {
-                throw TestFailure("Offline row forget dialog must offer history-only exclusively")
-            }
-            let fakeRecovery = RecoveryUIFakeController(snapshot: raw)
-            await coordinator.execute(.forgetHistoryOnly, pending: pendingOfflineForget, using: fakeRecovery)
-            guard fakeRecovery.forgottenActiveHistoryOnlyIDs == [offlineUnopened.id], fakeRecovery.terminatedRemoteIDs.isEmpty else {
-                throw TestFailure("Offline row history-only forget must not call terminateRemoteActiveEntry")
-            }
-        }
-
-        await checkAsync("06C-C #2: Non-destructive forget default, archive/needs-you separation, EOF/policyDenied/unconfirmed-exit close rules & search/copy parity") {
-            let forgetRun = TerminalLifecycleConfirmationSpec.forgetRunning(title: "prod-db")
-            guard forgetRun.defaultAction?.kind == .forgetHistoryOnly, forgetRun.defaultAction?.isDestructive == false,
-                  TerminalLifecycleConfirmationSpec.closeActive(title: "managed", canDetach: true).message.contains("分离"),
+        await checkAsync("06C-C #2: archive/needs-you separation, EOF/policyDenied/unconfirmed-exit close rules & search/copy parity") {
+            guard TerminalLifecycleConfirmationSpec.closeActive(title: "managed", canDetach: true).message.contains("分离"),
                   !TerminalLifecycleConfirmationSpec.closeActive(title: "direct", canDetach: false).message.contains("分离") else {
-                throw TestFailure("Forget default or close dialog copy mismatch")
+                throw TestFailure("Close dialog copy mismatch")
             }
 
             var eofState = TerminalSessionState(); eofState.link = .ended(exitCode: nil, error: nil)
@@ -297,8 +193,7 @@ extension MobileIOSFeatureVerificationSuite {
             let eofCoordinator = TerminalSessionConfirmationCoordinator()
             eofCoordinator.requestClose(
                 for: eofDriver, presentation: eofHeader,
-                onDetach: { await eofDriver.detach() },
-                onForget: { mode in await eofDriver.forget(mode) }
+                onDetach: { await eofDriver.detach() }
             )
             try await MobileTerminalSessionControllerTests.waitUntil(description: "unconfirmed ended close detached") {
                 eofDriver.detachCallCount == 1
@@ -313,16 +208,15 @@ extension MobileIOSFeatureVerificationSuite {
             let confirmedCoordinator = TerminalSessionConfirmationCoordinator()
             confirmedCoordinator.requestClose(
                 for: confirmedDriver, presentation: confirmedHeader,
-                onDetach: { await confirmedDriver.detach() },
-                onForget: { mode in await confirmedDriver.forget(mode) }
+                onDetach: { await confirmedDriver.detach() }
             )
-            try await MobileTerminalSessionControllerTests.waitUntil(description: "confirmed exit close forgot historyOnly") {
-                confirmedDriver.forgetModes == [.historyOnly]
+            try await MobileTerminalSessionControllerTests.waitUntil(description: "confirmed exit preserves history") {
+                confirmedDriver.detachCallCount == 1 && confirmedDriver.forgetModes.isEmpty
             }
-            guard confirmedHeader.closeBehavior == .forgetConfirmedExit,
+            guard confirmedHeader.closeBehavior == .closeHistoryOnlyPreservingRecord,
                   confirmedCoordinator.pendingConfirmation == nil,
-                  confirmedDriver.detachCallCount == 0 else {
-                throw TestFailure("Confirmed exit close must call forget(.historyOnly)")
+                  confirmedDriver.detachCallCount == 1 else {
+                throw TestFailure("Confirmed exit must preserve history")
             }
 
             var deniedState = TerminalSessionState()
@@ -380,8 +274,10 @@ extension MobileIOSFeatureVerificationSuite {
             var restoredState = TerminalSessionState()
             restoredState.link = .restored(checkpointDate: Date(timeIntervalSince1970: 1_700_000_000))
             let visibleUnfocused = RecoveryUISessionDriver(title: "right-pane", state: restoredState, isAwaitingDeferredAttach: true)
+            visibleUnfocused.directoryActions = [.attach, .focus, .closeDisplay]
             let hiddenTab = RecoveryUISessionDriver(title: "hidden-tab", state: restoredState, isAwaitingDeferredAttach: true)
 
+            hiddenTab.directoryActions = [.attach, .focus, .closeDisplay]
             @MainActor func makePage(_ d: RecoveryUISessionDriver, isActive: Bool, isVisible: Bool) -> AnyView {
                 AnyView(TerminalSessionPage(
                     session: d, isActive: isActive, isVisible: isVisible,
@@ -430,8 +326,7 @@ extension MobileIOSFeatureVerificationSuite {
                 onOpenCheckpointDetail: {}, onDetach: {}, onRequestClose: {}, onRequestForget: {}
             ).environment(\.dynamicTypeSize, .large).environment(\.horizontalSizeClass, .regular))
             headerHost.safeAreaRegions = []
-            window.frame = CGRect(x: 0, y: 0, width: 1210, height: 800)
-            window.rootViewController = headerHost
+            // Measure the two views without replacing the visible page's controller mid-transition.
             let headerHeight = headerHost.sizeThatFits(in: CGSize(width: 1210, height: UIView.layoutFittingCompressedSize.height)).height
             guard headerHeight <= 72 else { throw TestFailure("iPad wide header height \(headerHeight)pt exceeded 72pt budget") }
 
@@ -439,7 +334,6 @@ extension MobileIOSFeatureVerificationSuite {
                 let noticeHost = UIHostingController(rootView: TerminalSessionNoticeStrip(notice: notice, onPrimaryAction: {}, onDismiss: {})
                     .environment(\.dynamicTypeSize, .large).environment(\.horizontalSizeClass, .regular))
                 noticeHost.safeAreaRegions = []
-                window.rootViewController = noticeHost
                 let noticeHeight = noticeHost.sizeThatFits(in: CGSize(width: 1210, height: UIView.layoutFittingCompressedSize.height)).height
                 guard noticeHeight <= 96 else { throw TestFailure("iPad wide notice height \(noticeHeight)pt exceeded 96pt budget") }
             }

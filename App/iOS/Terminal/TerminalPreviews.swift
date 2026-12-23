@@ -30,8 +30,9 @@ private enum TerminalPreviewFixtures {
                 username: "deploy", authentication: .password, privateKeyPath: "",
                 usesSSHConfig: false, connectionTimeoutSeconds: 20
             )
-            try? m.fleetStore.upsertServer(srv, basis: .unsaved, password: nil, privateKeyPEM: "", passphrase: "")
+            m.fleetStore.configureForPreview(cloudHosts: FleetStore.demoFleetSnapshots(), localServers: [srv], isDemoMode: false)
         }
+        m.authStore.configureForPreview(serverURL: "https://preview.example", liveVerified: true)
         if hasSessions {
             let s1 = MobileTerminalSessionController.makePreviewSession(
                 title: "prod-01", linkKind: .connected, cols: 120, rows: 40,
@@ -97,12 +98,18 @@ private enum TerminalPreviewFixtures {
 private struct TerminalLauncherPreviewHost: View {
     let model: MobileAppModel
     var body: some View {
-        MobileTerminalWorkspaceView()
+        CockpitTerminalsView()
+            .environment(model.cockpitStore)
+            .environment(model.orchestrationStore)
             .environment(model)
             .environment(model.authStore)
             .environment(model.fleetStore)
             .environment(model.terminalStore)
             .environment(model.alertStore)
+            .task {
+                let trust = model.authStore.makeTerminalTrustContext(store: model.terminalCheckpointStore)
+                await model.terminalStore.activateVerifiedAccount(trust)
+            }
     }
 }
 
