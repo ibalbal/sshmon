@@ -93,13 +93,9 @@ public final class TerminalMetalLayerSwapDriver: TerminalLayerSwapDriver, @unche
 
     public func layerID(for layer: CAMetalLayer) -> UInt64 {
         if let tokenized = layer as? TerminalTokenizedMetalLayer { return tokenized.layerToken }
-        return lock.withLockUnchecked { tokenLocked(for: layer) }
-    }
-
-    private func tokenLocked(for layer: CAMetalLayer) -> UInt64 {
-        if let tokenized = layer as? TerminalTokenizedMetalLayer { return tokenized.layerToken }
-        if let initial = storage.initialUntokenizedLayer, initial === layer { return storage.initialUntokenizedLayerID }
-        return 0
+        return lock.withLockUnchecked {
+            storage.initialUntokenizedLayer === layer ? storage.initialUntokenizedLayerID : 0
+        }
     }
 
     public func currentEligibleLayer(forSessionID sessionID: UInt64, isolator: TerminalCrossSessionLayerIsolator) -> (layer: CAMetalLayer, layerID: UInt64)? {
@@ -111,10 +107,10 @@ public final class TerminalMetalLayerSwapDriver: TerminalLayerSwapDriver, @unche
     }
 
     public func isMetalLayerEligible(_ layer: CAMetalLayer) -> Bool {
-        lock.withLockUnchecked {
-            guard let active = storage.activeLayer, storage.activeLayerID != 0, active === layer else { return false }
-            let token = tokenLocked(for: layer)
-            return token != 0 && token == storage.activeLayerID && !storage.revokedLayerIDs.contains(token)
+        let token = layerID(for: layer)
+        return lock.withLockUnchecked {
+            storage.activeLayer === layer && token != 0 && storage.activeLayerID == token
+                && !storage.revokedLayerIDs.contains(token)
         }
     }
 
@@ -129,24 +125,27 @@ public final class TerminalMetalLayerSwapDriver: TerminalLayerSwapDriver, @unche
             let old = storage.activeLayer
             let oldID = storage.activeLayerID
             if oldID != 0 { storage.revokedLayerIDs.insert(oldID) }
-            if let old { storage.templateLayer = old }
             let freshID = storage.nextLayerID
             storage.nextLayerID &+= 1
-            return (old, storage.templateLayer, oldID, freshID, storage.containerLayer ?? old?.superlayer, storage.installReplacement, storage.onLayerReplaced)
+            return (old, storage.templateLayer, oldID, freshID, storage.containerLayer, storage.installReplacement, storage.onLayerReplaced)
         }
 
+        let container = snap.container ?? snap.old?.superlayer
         let fresh = Self.cloneLayer(from: snap.template, token: snap.freshID, clearColor: clearColor)
         let freshBox = TerminalMetalLayerBox(fresh, layerID: snap.freshID)
         let oldBox = snap.old.map { TerminalMetalLayerBox($0, layerID: snap.oldID) }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         if let old = snap.old { old.isHidden = true; old.opacity = 0; old.removeFromSuperlayer() }
         if let install = snap.install { install(freshBox, oldBox) }
-        else if let container = snap.container { container.addSublayer(fresh) }
+        else if let container { container.addSublayer(fresh) }
         CATransaction.commit()
 
-        lock.withLockUnchecked {
-            storage.activeLayer = fresh; storage.templateLayer = fresh; storage.activeLayerID = snap.freshID
-            if storage.containerLayer == nil { storage.containerLayer = fresh.superlayer ?? snap.container }
+        let installedContainer = snap.container ?? fresh.superlayer ?? container
+        withExtendedLifetime(snap.template) {
+            lock.withLockUnchecked {
+                storage.activeLayer = fresh; storage.templateLayer = fresh; storage.activeLayerID = snap.freshID
+                if storage.containerLayer == nil { storage.containerLayer = installedContainer }
+            }
         }
         snap.notify?(oldBox, freshBox, newSessionID)
         return (snap.oldID, snap.freshID)
@@ -160,7 +159,6 @@ public final class TerminalMetalLayerSwapDriver: TerminalLayerSwapDriver, @unche
             let old = storage.activeLayer
             let oldID = storage.activeLayerID
             if oldID != 0 { storage.revokedLayerIDs.insert(oldID) }
-            if let old { storage.templateLayer = old }
             storage.activeLayer = nil; storage.activeLayerID = 0
             return (old, oldID, storage.onLayerReplaced)
         }

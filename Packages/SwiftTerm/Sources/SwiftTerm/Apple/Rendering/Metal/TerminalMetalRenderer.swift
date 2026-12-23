@@ -384,14 +384,14 @@ public final class TerminalMetalRenderer: TerminalSurfaceScopedGPUBackend, @unch
         guard let queue = newDevice.makeCommandQueue() else { throw MetalError.commandQueueUnavailable }
         let pipelines = try MetalPipelineSet(device: newDevice, colorPixelFormat: colorPixelFormat)
         try atlasManager.invalidate(newDevice: newDevice)
-        let newGen = lock.withLockUnchecked { () -> UInt64 in
-            storage.deviceGeneration &+= 1
-            storage.device = newDevice
-            storage.commandQueue = queue
-            storage.pipelines = pipelines
-            storage.needsDeviceRebuild = false
-            return storage.deviceGeneration
+        let (newGen, retired) = lock.withLockUnchecked {
+            let previous = storage
+            storage = ResourceState(device: newDevice, commandQueue: queue, pipelines: pipelines,
+                deviceGeneration: previous.deviceGeneration &+ 1, inFlightBySurface: previous.inFlightBySurface,
+                totalInFlight: previous.totalInFlight)
+            return (storage.deviceGeneration, previous)
         }
+        withExtendedLifetime(retired) {}
         bufferPool.invalidate(newDevice: newDevice, deviceGeneration: newGen)
         imageCache.invalidateForDeviceRebuild(newDevice: newDevice, deviceGeneration: newGen)
         notifySurfacesOfDeviceInvalidation(newGen)
@@ -430,8 +430,8 @@ public final class TerminalMetalRenderer: TerminalSurfaceScopedGPUBackend, @unch
     #if os(macOS)
     @discardableResult
     func handleDeviceRemovalNotification(removedRegistryID: UInt64, replacementDevice: MTLDevice? = nil) -> UInt64? {
-        let activeID = lock.withLockUnchecked { storage.device.registryID }
-        guard activeID == removedRegistryID else { return nil }
+        let active = lock.withLockUnchecked { storage.device }
+        guard active.registryID == removedRegistryID else { return nil }
         let candidate = replacementDevice ?? MTLCreateSystemDefaultDevice() ?? MTLCopyAllDevices().first { $0.registryID != removedRegistryID }
         if let candidate {
             do { return try invalidateDevice(newDevice: candidate) } catch {}

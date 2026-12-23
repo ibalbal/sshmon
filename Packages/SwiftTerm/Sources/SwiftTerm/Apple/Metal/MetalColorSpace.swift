@@ -158,32 +158,22 @@ enum MetalColorSpace {
 
 #if os(macOS)
 extension MetalColorSpace {
-    private final class LegacyColorCacheBox: @unchecked Sendable {
-        let lock = OSAllocatedUnfairLock(initialState: ())
-        var storage: [TTColor: SIMD4<Float>] = [:]
-    }
-
-    private static let legacyColorCache = LegacyColorCacheBox()
+    // Hash resolved components only. NSColor hashing and equality can call into AppKit.
+    private static let legacyColorCache = OSAllocatedUnfairLock(initialState: [SIMD4<Float>: SIMD4<Float>]())
     static let maxLinearColorCacheEntries = 512
 
     static var linearColorCacheCountForTesting: Int {
-        legacyColorCache.lock.withLock { _ in legacyColorCache.storage.count }
+        legacyColorCache.withLock { $0.count }
     }
 
     static func resetLinearColorCacheForTesting() {
-        legacyColorCache.lock.withLock { _ in legacyColorCache.storage.removeAll(keepingCapacity: false) }
+        legacyColorCache.withLock { $0.removeAll() }
     }
 
     /// Converts an AppKit `NSColor` to straight linear-space RGBA (`SIMD4<Float>`) for `.bgra8Unorm_srgb` rendering.
     /// Preserved for existing linear color-space unit tests.
     static func linearSIMD(from color: TTColor) -> SIMD4<Float> {
         let isCacheable = color.type == .componentBased
-        if isCacheable {
-            let cached = legacyColorCache.lock.withLock { _ in legacyColorCache.storage[color] }
-            if let cached {
-                return cached
-            }
-        }
         let srgbColor: TTColor
         if isCacheable && color.colorSpace == .sRGB {
             srgbColor = color
@@ -195,18 +185,18 @@ extension MetalColorSpace {
         var b: CGFloat = 0
         var a: CGFloat = 1
         srgbColor.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let key = SIMD4(Float(r), Float(g), Float(b), Float(a))
+        if isCacheable, let cached = legacyColorCache.withLock({ $0[key] }) {
+            return cached
+        }
         let result = SIMD4<Float>(
-            srgbToLinear(Float(r)),
-            srgbToLinear(Float(g)),
-            srgbToLinear(Float(b)),
-            min(1.0, max(0.0, Float(a)))
+            srgbToLinear(key.x), srgbToLinear(key.y), srgbToLinear(key.z),
+            min(1.0, max(0.0, key.w))
         )
         if isCacheable {
-            legacyColorCache.lock.withLock { _ in
-                if legacyColorCache.storage.count >= maxLinearColorCacheEntries {
-                    legacyColorCache.storage.removeAll(keepingCapacity: true)
-                }
-                legacyColorCache.storage[color] = result
+            legacyColorCache.withLock { cache in
+                if cache.count >= maxLinearColorCacheEntries { cache.removeAll(keepingCapacity: true) }
+                cache[key] = result
             }
         }
         return result

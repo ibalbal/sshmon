@@ -202,7 +202,14 @@ public final class TerminalCrossSessionLayerIsolator: @unchecked Sendable {
     public var currentClearColor: TerminalLinearColor { state.withLock { $0.clearColor } }
     public func setObserver(_ observer: (@Sendable (TerminalLayerIsolationEvent) -> Void)?) { state.withLock { $0.observer = observer } }
     public func installDriver(_ driver: any TerminalLayerSwapDriver) {
-        state.withLock { s in s.driver = driver; s.activeLayerID = driver.activeLayerID }
+        let layerID = driver.activeLayerID
+        let previous = state.withLock { s in
+            let old = s.driver
+            s.driver = driver
+            s.activeLayerID = layerID
+            return old
+        }
+        withExtendedLifetime(previous) {}
     }
 
     @discardableResult
@@ -235,7 +242,15 @@ public final class TerminalCrossSessionLayerIsolator: @unchecked Sendable {
     }
 
     public func syncSessionWithoutSwap(_ sessionID: UInt64) {
-        state.withLock { s in s.activeSessionID = sessionID; if s.activeLayerID == 0 { s.activeLayerID = s.driver.activeLayerID } }
+        let pending = state.withLock { s in
+            s.activeSessionID = sessionID
+            return s.activeLayerID == 0 ? (s.driver, s.isolationEpoch) : nil
+        }
+        guard let (driver, epoch) = pending else { return }
+        let layerID = driver.activeLayerID
+        state.withLock { s in
+            if s.driver === driver, s.isolationEpoch == epoch, s.activeLayerID == 0 { s.activeLayerID = layerID }
+        }
     }
 
     public func isLayerEligible(layerID: UInt64, forSessionID sessionID: UInt64) -> Bool {
