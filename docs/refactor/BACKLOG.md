@@ -165,3 +165,8 @@
   - 根因：`mesh/netd` 和 `mesh/cmd` 没有对状态目录加排他锁；App 也不检查正在运行的 netd 是不是同一个版本、不会去接管它。
   - 方向（结构性）：netd 启动时对 `state-dir` 加排他锁（flock），拿不到锁就立即退出并报告「已有实例」。App 通过控制握手读取运行中 netd 的构建版本，版本不一致时先请它优雅退出，再拉起自己内置的 netd。这样「同一状态目录只有一个 netd」由结构保证，不靠在各个时间窗口里加检查。
   - **归属**：独立小卡（Go 侧加锁 + App 侧接管），排在 P2-08 故障矩阵之前；需要 Codex / agy 有额度。
+
+### P1 · Mac「This Mac」节点和本机终端状态栏一直显示「等待路由」（2026-12-23 体验发现）
+- 现象：本机终端运行正常，但侧栏 This Mac 节点和底部状态栏一直显示「等待路由」，用户以为连接出了问题。
+- 根因：`App/macOS/App/AppModel+Workbench.swift:204` 给每个运行中的本机 PTY 传入 `nil` 快照（`localPTYSessions.values.filter(\.isRunning).map { _ in nil }`）。`AirTTYRouteBadgeSource.host` 把 `nil` 当作「首个事件未到」，于是落到 `.observing` 且 route 为空，显示「等待路由」，并且永远不会变。
+- 修法方向：本机会话不走路由，路由状态应由会话所有者给出：本机会话直接给 `.local` 路由，或者不显示路由徽标。不要在显示层对「This Mac」加特判。并入 05D-2（Mac「这台 Mac」列表）一起做。
