@@ -125,7 +125,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
 
         // Closing `standaloneClose` (when `botLocal` is the last item before it) MUST skip `botLocal`
         // and fall back to `standaloneKeep`!
-        let firstCloseOutcome = try XCTUnwrap(model.directoryRows.first { $0.openTab?.tabID == standaloneClose.id })
+        let firstCloseOutcome = try XCTUnwrap(model.directoryRows.first { $0.openTab?.paneID == standaloneClose.id })
         try await model.manage(.closeDisplay, target: model.managementTarget(firstCloseOutcome))
         XCTAssertNil(model.localPTYSession(for: standaloneClose.id))
         XCTAssertEqual(
@@ -136,7 +136,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         XCTAssertEqual(model.resolveWorkbenchStage(in: controller.state), .localTerminal(tabID: keepTab, paneID: standaloneKeep.id))
 
         // Close the final standalone local tab -> fallback MUST NOT select `botLocal.id` (must be nil)!
-        let outcome = try XCTUnwrap(model.directoryRows.first { $0.openTab?.tabID == standaloneKeep.id })
+        let outcome = try XCTUnwrap(model.directoryRows.first { $0.openTab?.paneID == standaloneKeep.id })
         try await model.manage(.closeDisplay, target: model.managementTarget(outcome))
         XCTAssertNil(model.localPTYSession(for: standaloneKeep.id))
         XCTAssertNil(

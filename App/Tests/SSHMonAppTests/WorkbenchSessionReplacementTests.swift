@@ -27,7 +27,7 @@ extension MacColdRestoreAndLifecycleTests {
         let tree = tab.splitTree
         let old = before[3]
 
-        try await model.startShellReplacing(.init(tabID: old), on: localMac, in: nil)
+        try await model.startShellReplacing(.init(tabID: tab.id, paneID: old), on: localMac, in: nil)
 
         XCTAssertEqual(tab.paneCount, TerminalSplitTree.maxLeaves, "Replacing must not need a ninth pane")
         let fresh = tab.leafIDs[3]
@@ -45,11 +45,11 @@ extension MacColdRestoreAndLifecycleTests {
     func testReopeningReplacedFirstPaneKeepsItsFormerTab() async throws {
         let (model, tab) = try await demoLocalTab(panes: 3)
         let ids = tab.leafIDs
-        try await model.startShellReplacing(.init(tabID: ids[0]), on: localMac, in: nil)
+        try await model.startShellReplacing(.init(tabID: tab.id, paneID: ids[0]), on: localMac, in: nil)
         let fresh = tab.leafIDs[0]
 
         // "View last screen" on the replaced pane reopens its archive identity as a tab.
-        model.restoreLocalLeaf(.init(sessionID: ids[0], serverID: localMac, isLocal: true, instanceNumber: 1,
+        let reopenedID = model.restoreLocalLeaf(.init(sessionID: ids[0], serverID: localMac, isLocal: true, instanceNumber: 1,
             splitPaneSlot: 0, localDirectory: "/tmp", checkpointRead: nil, openIntent: .new,
             restorationMode: .historyOnly, ptySessionID: nil), trigger: .request)
 
@@ -57,8 +57,9 @@ extension MacColdRestoreAndLifecycleTests {
         XCTAssertEqual(app.localTabs.count, 2)
         XCTAssertTrue(app.localTabs[tab.id] === tab)
         XCTAssertEqual(tab.leafIDs, [fresh, ids[1], ids[2]], "The other panes stay in their tab")
-        let reopened = try XCTUnwrap(app.localTab(containing: ids[0]))
+        let reopened = try XCTUnwrap(reopenedID.flatMap { app.localTabs[$0] })
         XCTAssertFalse(reopened === tab)
+        XCTAssertTrue(app.localTab(containingPane: ids[0]) === reopened)
         let paneIDs = app.localTabs.values.flatMap(\.leafIDs)
         XCTAssertEqual(Set(paneIDs).count, paneIDs.count)
         XCTAssertTrue(Set(app.localTabs.keys).isDisjoint(with: paneIDs), "A tab identity never names a pane")
@@ -70,11 +71,11 @@ extension MacColdRestoreAndLifecycleTests {
     func testReplacedLayoutColdRestoresToNewLeaf() async throws {
         let (model, tab) = try await demoLocalTab(panes: 3)
         let old = tab.leafIDs[0]
-        try await model.startShellReplacing(.init(tabID: old), on: localMac, in: nil)
+        try await model.startShellReplacing(.init(tabID: tab.id, paneID: old), on: localMac, in: nil)
         let record = tab.layoutRecord
         XCTAssertEqual(record.leaves.map(\.sessionID), tab.leafIDs)
         XCTAssertFalse(record.leaves.contains { $0.sessionID == old })
-        XCTAssertEqual(record.tabID, tab.leafIDs[0])
+        XCTAssertEqual(record.tabID, tab.id)
 
         let reader = AppModel(isDemo: true)
         reader.restoreLocalTab(.init(tabID: record.tabID, serverID: localMac, isLocal: true, isForeground: true,
@@ -83,7 +84,7 @@ extension MacColdRestoreAndLifecycleTests {
                       splitPaneSlot: index, localDirectory: leaf.localDirectory, checkpointRead: nil,
                       openIntent: .new, restorationMode: .historyOnly, ptySessionID: nil)
             }))
-        let restored = try XCTUnwrap(reader.workbenchApp.localTab(containing: record.tabID))
+        let restored = try XCTUnwrap(reader.workbenchApp.localTabs[record.tabID])
         XCTAssertEqual(restored.leafIDs, tab.leafIDs)
         XCTAssertEqual(restored.splitTree, record.splitTree)
         await reader.shutdown()
@@ -105,7 +106,8 @@ extension MacColdRestoreAndLifecycleTests {
         }
         let first = pane()
         let second = pane()
-        let tabID = model.registerLocalPTYSession(first)
+        let tabID = UUID()
+        model.registerLocalPTYSession(first, as: tabID)
         let tab = try XCTUnwrap(model.workbenchApp.localTabs[tabID])
         var tree = TerminalSplitTree(leaf: first.id)
         tree.split(first.id, axis: .horizontal, inserting: second.id)
@@ -115,7 +117,8 @@ extension MacColdRestoreAndLifecycleTests {
             await item.waitForLaunchSettlement()
         }
         tab.focus(second.id, makeFirstResponder: false)
-        let row = try XCTUnwrap(model.directoryRows.first { $0.openTab?.tabID == first.id })
+        let row = try XCTUnwrap(model.directoryRows.first { $0.openTab?.paneID == first.id })
+        XCTAssertEqual(row.openTab?.tabID, tabID, "A local row names its tab and its pane")
         let commands = model.commands(for: row, in: nil)
         XCTAssertEqual(Set(commands.map(\.action)), row.actions)
         XCTAssertTrue(row.actions.contains(.closeDisplay))

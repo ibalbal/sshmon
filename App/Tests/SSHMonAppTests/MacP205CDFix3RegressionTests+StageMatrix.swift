@@ -454,7 +454,8 @@ extension MacP205CDFix3RegressionTests {
             hostingResolver: DemoTerminalHostingResolver(),
             size: TerminalSize(cols: 80, rows: 24)
         )
-        let tab = model.registerLocalPTYSession(session)
+        let tab = UUID()
+        model.registerLocalPTYSession(session, as: tab)
         try await waitForAirTTYTerminalState("local PTY \(title) attached") {
             session.isRunning && session.isConnected && session.core?.writeTarget != nil
         }

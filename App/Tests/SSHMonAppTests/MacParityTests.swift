@@ -16,7 +16,7 @@ final class MacParityTests: XCTestCase {
         let pane = LocalPTYSession(request: request, isDemo: true, isDark: true, defaults: model.defaults,
                                    appearanceStore: makeTestAppearanceStore(), connectionService: nil,
                                    localPTYLauncher: nil, checkpoints: model.terminalCheckpointStore)
-        model.registerLocalPTYSession(pane)
+        model.registerLocalPTYSession(pane, as: UUID())
         let item = NSMenuItem(title: "向右分屏", action: #selector(SSHShellView.sshmonSplitRight(_:)), keyEquivalent: "d")
         XCTAssertTrue(pane.terminal.validateTerminalUserInterfaceItem(item))
         let surface = pane.surfaceView
@@ -282,6 +282,7 @@ extension MacColdRestoreAndLifecycleTests {
         scheduleDirectoryCleanup(writer.stateDir)
         await writer.model.coldRestoreTask?.value
         let ids = [UUID(), UUID(), UUID()]
+        let tabID = UUID()
         let node = WorkbenchNodeItem.localMacNodeID
         var tree = TerminalSplitTree(leaf: ids[0])
         tree.split(ids[0], axis: .horizontal, inserting: ids[1])
@@ -294,17 +295,18 @@ extension MacColdRestoreAndLifecycleTests {
                 openIntent: .restore(.init(ptySessionID: "local-\(index)", resumeOffset: 0, attachIntent: .observe, controlLease: nil)),
                 restorationMode: .deferredAttach, ptySessionID: "local-\(index)")
         }
-        writer.model.restoreLocalTab(.init(tabID: ids[0], serverID: node, isLocal: true,
+        writer.model.restoreLocalTab(.init(tabID: tabID, serverID: node, isLocal: true,
                                           isForeground: true, splitTree: tree, leaves: leaves))
         let win = writer.model.makeWorkbenchWindow()
         win.state.selectedNodeID = node
-        win.state.selectedSessionID = writer.model.workbenchApp.localTab(containing: ids[0])?.id
+        win.state.selectedSessionID = tabID
         try writer.model.saveSessionLayout()
         let account = try XCTUnwrap(writer.model.trustedIdentityProvider.activeAccountID)
-        XCTAssertEqual(writer.model.workbenchApp.localTab(containing: ids[0])?.splitTree, tree)
+        XCTAssertEqual(writer.model.workbenchApp.localTabs[tabID]?.splitTree, tree)
         let saved = try XCTUnwrap(writer.model.workspaceLayoutStore.load(forAccountID: account))
         XCTAssertEqual(saved.workbenchTabs.first?.splitTree, tree)
-        XCTAssertEqual(saved.windows.first?.selectedTabID, ids[0])
+        XCTAssertEqual(saved.workbenchTabs.first?.tabID, tabID)
+        XCTAssertEqual(saved.windows.first?.selectedTabID, tabID)
         let service = FakeConnectionService(defaultRoute: testRoute)
         let opener = AirTTYPTYSessionInfo.Opener(kind: .thisDevice, deviceName: "Mac", shareID: nil, shareLabel: nil, shareExpiresAt: nil)
         for id in leaves.compactMap(\.ptySessionID) {
@@ -323,7 +325,7 @@ extension MacColdRestoreAndLifecycleTests {
         await cold.value
         let readPlan = await reader.model.coldRestoreCoordinator.buildRestorePlan(knownServerIDs: [], peerNodeIDByServerID: [:])
         XCTAssertEqual(readPlan?.workbenchTabs.first?.splitTree, tree)
-        let restored = try XCTUnwrap(reader.model.workbenchApp.localTab(containing: ids[0]))
+        let restored = try XCTUnwrap(reader.model.workbenchApp.localTabs[tabID], "The tab keeps its identity")
         XCTAssertEqual(restored.splitTree, tree)
         XCTAssertEqual(restored.panes.map(\.workingDirectory), leaves.compactMap(\.localDirectory))
         XCTAssertEqual(reader.model.workbenchApp.localSessions.count, 1)
@@ -337,7 +339,8 @@ extension MacColdRestoreAndLifecycleTests {
         let plan = await reader.model.coldRestoreCoordinator.buildRestorePlan(knownServerIDs: [], peerNodeIDByServerID: [:])
         tree.remove(ids[0])
         XCTAssertEqual(plan?.workbenchTabs.first?.splitTree, tree)
-        XCTAssertEqual(plan?.windows.first?.selectedTabID, ids[1])
+        XCTAssertEqual(plan?.workbenchTabs.first?.tabID, tabID, "Losing a pane keeps the tab's identity")
+        XCTAssertEqual(plan?.windows.first?.selectedTabID, tabID)
         let window = try XCTUnwrap(reader.model.workbenchWindows.first)
         window.present(focus: false)
         let pane = try XCTUnwrap(restored.session(for: ids[1]))

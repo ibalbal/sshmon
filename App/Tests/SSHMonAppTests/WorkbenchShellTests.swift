@@ -306,11 +306,11 @@ final class WorkbenchShellTests: XCTestCase {
             createdAt: now, expiresAt: now.addingTimeInterval(300)
         )
         XCTAssertEqual(
-            WorkbenchRootView.matchingApproval(in: [approvalForA], remoteTerminal: nil, localSession: sessionA)?.id,
+            WorkbenchRootView.matchingApproval(in: [approvalForA], remoteTerminal: nil, localPaneIDs: [sessionA.id])?.id,
             "appr-a"
         )
         XCTAssertNil(
-            WorkbenchRootView.matchingApproval(in: [approvalForA], remoteTerminal: nil, localSession: sessionB)
+            WorkbenchRootView.matchingApproval(in: [approvalForA], remoteTerminal: nil, localPaneIDs: [sessionB.id])
         )
     }
 

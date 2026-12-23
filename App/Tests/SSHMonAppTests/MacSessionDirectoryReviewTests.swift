@@ -178,11 +178,12 @@ extension MacColdRestoreAndLifecycleTests {
             isDemo: false, isDark: true, defaults: h.defaults, appearanceStore: model.terminalAppearanceStore,
             connectionService: nil, localPTYLauncher: nil, checkpoints: model.terminalCheckpointStore
         )
-        model.registerLocalPTYSession(session)
+        let tabID = UUID()
+        model.registerLocalPTYSession(session, as: tabID)
         session.controller.startCustomTransport(ControlledTerminalPTYTransport())
         try await waitForAirTTYTerminalState("local attached") { session.isConnected && session.isRunning }
         let controller = model.workbenchRouter.ensureWindow(selecting: mac)
-        model.selectWorkbenchSession(nodeID: mac, sessionID: session.id, in: controller)
+        model.selectWorkbenchSession(nodeID: mac, sessionID: tabID, in: controller)
         controller.window.appearance = NSAppearance(named: .darkAqua)
         let root = try XCTUnwrap(controller.window.contentView)
         root.layoutSubtreeIfNeeded()

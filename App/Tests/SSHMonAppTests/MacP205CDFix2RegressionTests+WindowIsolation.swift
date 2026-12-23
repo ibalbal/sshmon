@@ -17,7 +17,7 @@ extension MacP205CDFix2RegressionTests {
         let second = try XCTUnwrap(secondary.state.selectedSessionID)
         XCTAssertNotEqual(first, second)
         XCTAssertEqual(primary.state.selectedSessionID, first)
-        let session = try XCTUnwrap(model.localPTYSession(for: second))
+        let session = try XCTUnwrap(model.workbenchApp.localTabs[second]?.displaySession)
 
         model.workbenchRouter.toggleSidebar(in: secondary)
         XCTAssertTrue(primary.state.sidebarVisible)
@@ -35,8 +35,8 @@ extension MacP205CDFix2RegressionTests {
         model.selectWorkbenchSession(nodeID: local, sessionID: second, in: secondary)
         secondary.detachAndClose()
         XCTAssertEqual(model.workbenchWindows.count, 1)
-        XCTAssertTrue(model.localPTYSession(for: second) === session)
-        XCTAssertNotNil(model.localPTYSession(for: first))
+        XCTAssertTrue(model.workbenchApp.localTabs[second]?.displaySession === session)
+        XCTAssertNotNil(model.workbenchApp.localTabs[first]?.displaySession)
         XCTAssertEqual(primary.state.selectedSessionID, first)
         await model.shutdown()
     }
