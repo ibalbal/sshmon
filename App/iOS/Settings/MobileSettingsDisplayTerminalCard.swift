@@ -6,7 +6,8 @@ import SwiftUI
 struct MobileSettingsDisplayTerminalCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    let appearanceStore: TerminalAppearanceStore
+    @Environment(\.locale) private var locale
+    @Bindable var appearanceStore: TerminalAppearanceStore
     @State private var fontStepTrigger = 0
 
     private var baseFontSize: CGFloat {
@@ -30,6 +31,7 @@ struct MobileSettingsDisplayTerminalCard: View {
     }
 
     var body: some View {
+        let copy = JumpToLatestCopy(locale: locale)
         VStack(alignment: .leading, spacing: 7) {
             Text("显示与终端手感")
                 .font(MobileType.captionStrong)
@@ -85,9 +87,25 @@ struct MobileSettingsDisplayTerminalCard: View {
                         displayFontSize: previewDisplayFontSize
                     )
                 }
+
+                Divider().overlay(MobilePalette.line)
+                Toggle(isOn: $appearanceStore.scrollToBottomOnInput) {
+                    Text(verbatim: copy.scrollOnInputTitle)
+                        .font(MobileType.subheadlineStrong)
+                        .foregroundStyle(MobilePalette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(minHeight: 44)
+                .accessibilityHint(Text(verbatim: copy.scrollOnInputFootnote))
             }
             .padding(14)
             .serverCard()
+
+            Text(verbatim: copy.scrollOnInputFootnote)
+                .font(.footnote)
+                .foregroundStyle(MobilePalette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 6)
         }
     }
 

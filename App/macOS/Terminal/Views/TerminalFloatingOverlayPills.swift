@@ -20,8 +20,7 @@ struct TerminalFloatingOverlayPills: View {
     }
 
     private var hasAnyVisiblePill: Bool {
-        overlayState.isScrolledBack
-            || isDisconnectedAfterStart
+        isDisconnectedAfterStart
             || overlayState.copiedBannerVisible
             || overlayState.statusToastMessage != nil
             || session.recoveryNotice != nil
@@ -30,6 +29,16 @@ struct TerminalFloatingOverlayPills: View {
     }
 
     var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            feedbackPills
+            JumpToLatestOverlay(hint: .init(count: session.core?.historyOutputCount)) {
+                focusPane()
+                session.returnToLatest()
+            }
+        }
+    }
+
+    private var feedbackPills: some View {
         Group {
             if hasAnyVisiblePill {
                 VStack(alignment: .trailing, spacing: 8) {
@@ -109,24 +118,6 @@ struct TerminalFloatingOverlayPills: View {
                             .transition(.opacity)
                         }
 
-                        if overlayState.isScrolledBack {
-                            Button(action: session.returnToLatest) {
-                                HStack(spacing: 7) {
-                                    Image(systemName: "arrow.down")
-                                    Text(overlayState.hasNewOutput ? "有新输出 · 返回最新" : "返回最新")
-                                }
-                                .font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .foregroundStyle(primaryText)
-                                .background(pillBackground, in: Capsule())
-                                .overlay { Capsule().strokeBorder(lineSeparator, lineWidth: 0.75) }
-                            }
-                            .buttonStyle(.plain)
-                            .help("返回最新输出并恢复跟随")
-                            .accessibilityLabel(overlayState.hasNewOutput ? "有新输出，返回最新" : "返回最新输出")
-                            .transition(.opacity)
-                        }
                     }
                 }
                 .padding(.trailing, 16)

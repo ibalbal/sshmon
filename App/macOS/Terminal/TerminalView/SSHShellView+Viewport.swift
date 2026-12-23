@@ -144,6 +144,13 @@ extension SSHShellView {
         scrollAccumulator.reset()
         subrowOffset = 0
         surfaceHost?.updateSubrowOffset(0)
+        surfaceHost?.updateInteraction(.interactiveGesture(false))
+    }
+
+    func didFollowInput() {
+        alignViewportToRows()
+        (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
+        notifyViewport()
     }
 
     func returnToLatest() {
@@ -238,18 +245,13 @@ extension SSHShellView {
         scrollIndicatorController.scheduleFade()
     }
 
-    func notifyViewport(newOutput: Bool = false) {
-        pendingNewOutput = pendingNewOutput || newOutput
+    func notifyViewport() {
         guard !viewportPending else { return }
         viewportPending = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.viewportPending = false
-            let pending = self.pendingNewOutput
-            self.pendingNewOutput = false
-            let currentDist = self.scrollbackDistance
-            self.lastNotifiedScrollback = currentDist
-            self.viewportChanged?(currentDist, currentDist > 0 && pending)
+            self.viewportChanged?()
         }
     }
 }

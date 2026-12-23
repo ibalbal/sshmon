@@ -33,16 +33,6 @@ extension SSHTerminalSession {
         set { if dimensionsState.rows != newValue { dimensionsState.rows = newValue } }
     }
 
-    var historyOffset: Int {
-        get { overlayState.historyOffset }
-        set { if overlayState.historyOffset != newValue { overlayState.historyOffset = newValue } }
-    }
-
-    var hasNewOutput: Bool {
-        get { overlayState.hasNewOutput }
-        set { if overlayState.hasNewOutput != newValue { overlayState.hasNewOutput = newValue } }
-    }
-
     var canCopy: Bool {
         get { overlayState.canCopy }
         set { if overlayState.canCopy != newValue { overlayState.canCopy = newValue } }
@@ -116,7 +106,7 @@ extension SSHTerminalSession {
     var writeTarget: TerminalWriteTarget? { core?.writeTarget }
     var isRequestingControl: Bool { core?.isRequestingControl == true }
     var isAwaitingDeferredAttach: Bool { core?.isAwaitingDeferredAttach == true }
-    var isHistoryOnly: Bool { core?.state.isHistoryOnly == true || (attachmentTrigger == .request && isAwaitingDeferredAttach) }
+    var isHistoryOnly: Bool { core?.isHistoryOnly == true || (attachmentTrigger == .request && isAwaitingDeferredAttach) }
     var controllerDeviceName: String? { core?.state.controllerDeviceName }
     var checkpointStatus: TerminalCheckpointStatus {
         core?.state.checkpoint ?? TerminalCheckpointStatus(eligibility: .disabled)

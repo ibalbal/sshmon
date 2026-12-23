@@ -179,7 +179,7 @@ final class SSHShellView: NSView, FloatingDragExcluding {
 
     // MARK: - UI Coordination Callbacks (Wired by Session/Window Hosts)
 
-    var viewportChanged: ((Int, Bool) -> Void)?
+    var viewportChanged: (() -> Void)?
     var selectionDidChange: ((Bool) -> Void)?
     var fontAdjustment: ((CGFloat) -> Void)?
     var resetFontRequested: (() -> Void)?
@@ -270,8 +270,6 @@ final class SSHShellView: NSView, FloatingDragExcluding {
     var windowObservers: [NotificationObserverToken] = []
     var tracking: NSTrackingArea?
     var viewportPending = false
-    var pendingNewOutput = false
-    var lastNotifiedScrollback = 0
     var geometryHolds = 0
     var geometrySuspended: Bool { geometryHolds > 0 }
     func beginGeometryTransition() { geometryHolds += 1 }

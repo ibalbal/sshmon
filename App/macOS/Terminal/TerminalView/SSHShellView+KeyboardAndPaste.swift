@@ -131,7 +131,7 @@ extension SSHShellView {
             case kVK_UpArrow:
                 scrollToHistoryTop()
                 return true
-            case kVK_DownArrow:
+            case kVK_DownArrow, kVK_End:
                 returnToLatest()
                 return true
             case kVK_PageUp:

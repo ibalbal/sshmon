@@ -24,7 +24,15 @@ public final class TerminalSessionCore: Identifiable {
             redacted.link = .ended(exitCode: nil, error: Self.restoreDeniedError("Session authorization revoked"))
             return redacted
         }
-        set { withMutation(keyPath: \.state) { published = newValue } }
+        set { publishState(from: published, to: newValue) { published = newValue } }
+    }
+    public var isHistoryOnly: Bool {
+        access(keyPath: \.isHistoryOnly)
+        return scope.isLive && published.isHistoryOnly
+    }
+    public var historyOutputCount: Int? {
+        access(keyPath: \.historyOutputCount)
+        return scope.isLive ? published.scroll.historyOutputCount : nil
     }
     @ObservationIgnored private(set) var publishedInputStamp = WriteAdmissionStamp()
     @ObservationIgnored private var publishedMetrics = TerminalSessionMetrics()
@@ -47,6 +55,7 @@ public final class TerminalSessionCore: Identifiable {
 
     // Internal hooks & shared collaborators.
     nonisolated let stateGuard: TerminalStateGuard
+    let scrollPublication: TerminalScrollPublication
     let inputAppearance: TerminalAppearanceStore
     @ObservationIgnored var scrollRevision: UInt64 = 0
     var statePublishCount: UInt64 = 0
@@ -148,6 +157,7 @@ public final class TerminalSessionCore: Identifiable {
         serializeStateOverride: (@Sendable () throws -> Data)? = nil
     ) {
         self.id = id
+        self.scrollPublication = TerminalScrollPublication(scheduler: scheduler)
         self.inputAppearance = appearance
         self.transport = transport
         self.checkpoints = checkpoints
@@ -304,7 +314,7 @@ public final class TerminalSessionCore: Identifiable {
     }
 
     func applyScroll(_ request: TerminalScrollRequest) {
-        let next = stateGuard.scroll(request)
+        let next = scrollForPublication(stateGuard.scroll(request))
         if state.scroll != next { state.scroll = next }
     }
 
@@ -386,7 +396,7 @@ public final class TerminalSessionCore: Identifiable {
     }
 
     func syncScrollMirrorFromGuard() {
-        let actual = stateGuard.scrollState
+        let actual = scrollForPublication(stateGuard.scrollState)
         if state.scroll != actual { var next = state; next.scroll = actual; applyDirectState(next) }
     }
 
@@ -439,7 +449,7 @@ public final class TerminalSessionCore: Identifiable {
         }
 
         // Preserve newer main-thread scroll state across asynchronous parser snapshots.
-        nextState.scroll = stateGuard.scrollState
+        nextState.scroll = scrollForPublication(stateGuard.scrollState)
         let authority = checkpoints.authority
         let changed = published != nextState
         let hostedPTYChanged = publishedHostedPTYSessionID != snapshot.hostedPTYSessionID
@@ -465,7 +475,7 @@ public final class TerminalSessionCore: Identifiable {
         let commit = { authority.lock.withLock { install() } }
         let updateHosted = { hostedPTYChanged ? self.withMutation(keyPath: \.hostedPTYSessionID, commit) : commit() }
         let updateMetrics = { metricsChanged ? self.withMutation(keyPath: \.metrics, updateHosted) : updateHosted() }
-        if changed { withMutation(keyPath: \.state, updateMetrics) } else { updateMetrics() }
+        if changed { publishState(from: published, to: nextState, install: updateMetrics) } else { updateMetrics() }
         if applied && changed { statePublishCount &+= 1 }
         if applied && snapshot.restoreToken != nil {
             if let derivedStart {

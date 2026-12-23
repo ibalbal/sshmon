@@ -82,7 +82,7 @@ struct TerminalBottomStatusBar: View {
                 }
 
                 TerminalScrollOffsetReadout(
-                    overlayState: session.overlayState,
+                    session: session,
                     mint: mint
                 )
 
@@ -173,12 +173,12 @@ private struct TerminalActivityStatusPill: View {
 }
 
 private struct TerminalScrollOffsetReadout: View {
-    let overlayState: SSHTerminalSession.ViewportOverlayState
+    let session: SSHTerminalSession
     let mint: Color
 
     var body: some View {
-        if overlayState.historyOffset > 0 {
-            Text("历史 · 距最新 \(overlayState.historyOffset) 行")
+        if let scroll = session.core?.state.scroll, scroll.isUserScrolling {
+            Text("历史 · 距最新 \(scroll.bottomLine - scroll.topLine) 行")
                 .foregroundStyle(mint)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)

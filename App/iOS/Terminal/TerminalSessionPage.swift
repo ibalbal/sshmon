@@ -7,7 +7,6 @@ import UIKit
 /// zero duplicate state, zero terminal-content animation).
 struct TerminalSessionPage<Session: MobileTerminalSessionDriving, TerminalContent: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
 
     private struct DeferredAttachTaskID: Equatable, Hashable {
         let sessionID: UUID
@@ -104,14 +103,6 @@ struct TerminalSessionPage<Session: MobileTerminalSessionDriving, TerminalConten
         presentationState.isSearchVisible(for: session.id)
     }
 
-    private var scrolledLinesFromBottom: Int {
-        max(0, session.state.scroll.bottomLine - session.state.scroll.topLine)
-    }
-
-    private var showsJumpToLatestButton: Bool {
-        session.state.scroll.isUserScrolling || scrolledLinesFromBottom > 0 || session.state.scroll.unseenLinesBelow > 0
-    }
-
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
@@ -197,18 +188,15 @@ struct TerminalSessionPage<Session: MobileTerminalSessionDriving, TerminalConten
                 }
 
                 // Opaque terminal canvas: zero animations on terminal content (`interaction-motion.md` §2).
-                ZStack(alignment: .bottomTrailing) {
-                    terminalContent()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .simultaneousGesture(TapGesture().onEnded { onFocusRequested() })
-
-                    if showsJumpToLatestButton {
-                        jumpToLatestButton
-                            .padding(12)
-                            .transition(.opacity)
+                terminalContent()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .simultaneousGesture(TapGesture().onEnded { onFocusRequested() })
+                    .overlay(alignment: .bottomTrailing) {
+                        JumpToLatestOverlay(
+                            hint: .init(count: session.state.scroll.historyOutputCount),
+                            action: session.scrollToBottom
+                        )
                     }
-                }
-                .animation(TerminalMotion.statusFade(reduceMotion: reduceMotion), value: showsJumpToLatestButton)
 
                 if session.state.isHistoryOnly {
                     TerminalHistoryReadOnlyBar(
@@ -289,41 +277,6 @@ struct TerminalSessionPage<Session: MobileTerminalSessionDriving, TerminalConten
                 onDismiss: { showingRestoreGapDetail = false }
             )
         }
-    }
-
-    private var jumpToLatestButton: some View {
-        let unseen = session.state.scroll.unseenLinesBelow
-        let labelText = if unseen > 0 {
-            "回到最新 (+\(unseen))"
-        } else if scrolledLinesFromBottom > 0 {
-            "回到最新 (-\(scrolledLinesFromBottom))"
-        } else {
-            "回到最新"
-        }
-        return Button {
-            session.scrollToBottom()
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.down.to.line.compact")
-                    .accessibilityHidden(true)
-                Text(verbatim: labelText)
-            }
-            .font(MobileType.captionStrong)
-            .monospacedDigit()
-            .padding(.horizontal, 13)
-            .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
-            .background(MobilePalette.surface.opacity(0.96), in: Capsule())
-            .foregroundStyle(MobilePalette.text)
-            .overlay(
-                Capsule().strokeBorder(
-                    contrast == .increased ? MobilePalette.strongLine : MobilePalette.line,
-                    lineWidth: contrast == .increased ? 1.25 : 0.75
-                )
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableButtonStyle())
-        .accessibilityLabel(Text(verbatim: labelText))
     }
 
     private func handlePresentationEvent(_ event: MobileTerminalPresentationEvent) {

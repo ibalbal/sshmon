@@ -211,6 +211,7 @@ extension WorkbenchTopBar {
         if let remote = activeRemoteTerminal {
             let focused = remote.splitContainer.displaySession
             appearanceSubmenus(
+                appearance: focused.appearanceStore, selectLimit: focused.selectScrollbackLimit,
                 currentTheme: focused.canvasState.colorTheme,
                 currentFont: focused.fontFamily,
                 ligatures: Binding(get: { focused.fontLigaturesEnabled }, set: { focused.setFontLigaturesEnabled($0) }),
@@ -224,6 +225,7 @@ extension WorkbenchTopBar {
         } else if let local = activeLocalPTY {
             MacSessionMenu(commands: local.terminal.sessionCommands())
             appearanceSubmenus(
+                appearance: local.appearanceStore, selectLimit: { local.appearanceStore.scrollbackLines = $0 },
                 currentTheme: local.colorTheme,
                 currentFont: local.fontFamily,
                 ligatures: Binding(get: { local.fontLigaturesEnabled }, set: { local.setFontLigaturesEnabled($0) }),
@@ -238,6 +240,8 @@ extension WorkbenchTopBar {
 
     @ViewBuilder
     private func appearanceSubmenus(
+        appearance: TerminalAppearanceStore,
+        selectLimit: @escaping (Int) -> Void,
         currentTheme: TerminalColorTheme,
         currentFont: String,
         ligatures: Binding<Bool>,
@@ -273,6 +277,7 @@ extension WorkbenchTopBar {
             Divider()
             Toggle("编程字体连字", isOn: ligatures)
         }
+        TerminalScrollSettings(appearance: appearance, selectLimit: selectLimit)
         Divider()
         Button("清屏  ⌥⌘K", action: onClear)
     }

@@ -118,20 +118,7 @@ struct TerminalAppearanceMenuButton: View {
             set: { session.setFontLigaturesEnabled($0) }
         ))
 
-        Menu("回滚历史行数 (\(session.scrollbackLimit.formatted()) 行)") {
-            ForEach(SSHTerminalAppearance.scrollbackLimitOptions, id: \.self) { limit in
-                Button {
-                    session.selectScrollbackLimit(limit)
-                } label: {
-                    HStack {
-                        Text("\(limit.formatted()) 行\(limit == SSHTerminalAppearance.defaultScrollbackLimit ? "（默认）" : "")")
-                        if session.scrollbackLimit == limit {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-            }
-        }
+        TerminalScrollSettings(appearance: session.appearanceStore, selectLimit: session.selectScrollbackLimit)
 
         Toggle("视觉响铃闪烁 (Visual Bell)", isOn: Binding(
             get: { session.visualBellEnabled },
@@ -224,4 +211,32 @@ struct TerminalAppearanceMenuButton: View {
         }
     }
 
+}
+
+/// Shared by the standalone terminal and the workbench's local and remote panes.
+struct TerminalScrollSettings: View {
+    @Environment(\.locale) private var locale
+    @Bindable var appearance: TerminalAppearanceStore
+    let selectLimit: (Int) -> Void
+
+    var body: some View {
+        Menu("回滚历史行数 (\(appearance.scrollbackLines.formatted()) 行)") {
+            ForEach(SSHTerminalAppearance.scrollbackLimitOptions, id: \.self) { limit in
+                Button {
+                    selectLimit(limit)
+                } label: {
+                    HStack {
+                        Text("\(limit.formatted()) 行\(limit == SSHTerminalAppearance.defaultScrollbackLimit ? "（默认）" : "")")
+                        if appearance.scrollbackLines == limit {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+        }
+
+        Toggle(isOn: $appearance.scrollToBottomOnInput) {
+            Text(verbatim: JumpToLatestCopy(locale: locale).scrollOnInputTitle)
+        }
+    }
 }

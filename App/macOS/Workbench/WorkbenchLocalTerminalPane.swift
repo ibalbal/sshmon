@@ -38,6 +38,12 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
             }
             TerminalEmulatorSurface(sessionID: activeSession.id, view: activeSession.terminal)
                 .equatable()
+                .overlay(alignment: .bottomTrailing) {
+                    JumpToLatestOverlay(hint: .init(count: activeSession.core?.historyOutputCount)) {
+                        activeSession.terminal.returnToLatest()
+                        activeSession.terminal.requestFocusWhenAttached()
+                    }
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(canvasColor)
