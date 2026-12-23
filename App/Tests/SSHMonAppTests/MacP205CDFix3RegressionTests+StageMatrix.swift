@@ -303,17 +303,20 @@ extension MacP205CDFix3RegressionTests {
             model.captureActiveWorkbenchWriteTarget(in: peer.state, window: peer.window)?.sessionID == standaloneLocal.id
         }
         let palette = TerminalCommandPaletteController()
+        // Palette delivery uses immediate writes. PTY write histories don't publish Observation changes.
         palette.present(model: model, in: peer, showPanel: false)
         palette.dispatchCommandToTerminal("echo local", execute: true)
-        try await waitForAirTTYTerminalState("local command") {
-            localTransport.writtenPayloads.contains(Data("echo local\r".utf8))
-        }
+        let localCommand = try await localTransport.nextImmediateWrite("local command")
+        XCTAssertEqual(localCommand, Data("echo local\r".utf8))
         XCTAssertTrue(ptySplit2.writtenData.isEmpty)
+
+        let (remoteWrites, remoteReceipt) = AsyncStream<Data>.makeStream()
+        defer { remoteReceipt.finish() }
+        ptySplit2.setWriteAction { remoteReceipt.yield($0) }
         palette.present(model: model, in: controller, showPanel: false)
         palette.dispatchCommandToTerminal("echo remote", execute: true)
-        try await waitForAirTTYTerminalState("remote split command") {
-            ptySplit2.writtenData.contains(Data("echo remote\r".utf8))
-        }
+        let remoteCommand = try await nextAirTTYTestEvent(remoteWrites, "remote split command")
+        XCTAssertEqual(remoteCommand, Data("echo remote\r".utf8))
 
         await model.shutdown()
     }
