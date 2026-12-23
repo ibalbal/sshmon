@@ -587,3 +587,5 @@ Go 工具链：`/opt/homebrew/opt/go@1.25/bin`（与 `mesh/go.mod` 和 `scripts/
   - `AirTTYLocalPTYLaunchClientTests.swift`（757 行）和 `AutonomySettingsTests.swift`（1006 行）原本就超过 500 行，本节各只改了 1 行。
 - 已知限制：在 Xcode 界面里直接跑测试，scheme 没有带这个变量，宿主会立即停止并在报错里给出变量名。scheme 按要求没有改；如果需要，可以在 scheme 的 TestAction 里补上（需要一个足够短的路径）。
 - 违规自报：曾误执行一次 `git diff --no-index /dev/null /dev/null`。这是空操作，没有读 `.git`。
+
+门禁修复（2026-12-23）：把 `AutonomySyncState` 和 `AutonomyDefaultsStore` 从 `AutonomyAndQuotaSettingsView.swift` 原样搬到同目录新文件 `AutonomyDefaultsStore.swift`（189 行），逻辑一行未改。各文件只留自己用到的 import：视图文件（164 行）只留 SSHMonCore 和 SwiftUI；存储文件用 AppKit、Foundation、SSHMonCore、SSHMonSSHMac、SSHMonShared、SwiftUI。检查结果：check-apple-standards、App build-for-testing、check-go-file-size、check-unwired-hooks 全部通过（rc=0）。
