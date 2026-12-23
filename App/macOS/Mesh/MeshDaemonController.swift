@@ -111,9 +111,12 @@ final class MeshDaemonController {
     /// Latest `GET /v1/host-ssh/probe` result for this Mac's own Remote Login (`sshd`).
     var hostSSHProbe: MeshHostSSHProbeResult?
     var isProbingHostSSH = false
-    /// What the App tells the user about netd's lifecycle (P2-11 patch F.1);
-    /// `netdNotice` adds the restart netd reports in its status.
+    /// What the App tells the user about netd itself (P2-11 patch F.1);
+    /// `netdNotices` adds the restart netd reports in its status.
     var lifecycleNotice: NetdNotice?
+    /// What the App tells the user about background running: approval or a
+    /// failed registration. Set only by the run-mode decision.
+    var backgroundNotice: NetdNotice?
     /// How the latest ensure runs netd; nil before the first one.
     var runMode: NetdRunMode?
     let launchAgentController: DaemonLaunchAgentController
@@ -133,6 +136,10 @@ final class MeshDaemonController {
     @ObservationIgnored var syncFeedbackClearTask: Task<Void, Never>?
 
     let isDemo: Bool
+    /// The data root this controller's default paths come from.
+    let dataRoot: AirTTYDataPaths.Root
+    /// Whether the socket or state directory replaced the data root's.
+    let usesCustomPaths: Bool
     let stateDirectory: URL
     let controlSocketPath: String
 
@@ -175,6 +182,7 @@ final class MeshDaemonController {
 
     init(isDemo: Bool,
          autoLaunchDaemon: Bool = true,
+         dataRoot: AirTTYDataPaths.Root = AirTTYDataPaths.current(),
          customSocketPath: String? = nil,
          customStateDirectory: URL? = nil,
          ipcClient: (any MeshIPCClientProtocol)? = nil,
@@ -197,9 +205,10 @@ final class MeshDaemonController {
         self.snapshotDebounceDuration = snapshotDebounceDuration
         self.syncSleepHandler = syncSleepHandler
 
-        let defaultPaths = AirTTYDataPaths.current()
-        let resolvedSocketPath = customSocketPath ?? defaultPaths.controlSocketPath
-        let resolvedStateDirectory = customStateDirectory ?? defaultPaths.stateDirectory
+        let resolvedSocketPath = customSocketPath ?? dataRoot.controlSocketPath
+        let resolvedStateDirectory = customStateDirectory ?? dataRoot.stateDirectory
+        self.dataRoot = dataRoot
+        self.usesCustomPaths = customSocketPath != nil || customStateDirectory != nil
         self.controlSocketPath = resolvedSocketPath
 
         let resolvedInjected: Bool
@@ -428,6 +437,7 @@ final class MeshDaemonController {
         }
 
         let wasLoggedIn = status.loggedIn
+        let previousSessions = status.activePTYCount
         let prevSignalConnected = status.signalConnected
         let prevSelfID = status.selfNodeId
         let prevPeerSig = status.peers.map { "\($0.node.id):\($0.node.pendingApproval):\($0.node.allowHostMetrics):\($0.node.allowHostPTY):\($0.node.allowHostSSH):\($0.node.hostSSHPort):\($0.node.allowLocalForwards):\($0.node.localForwardPorts):\($0.keyConflict):\($0.node.displayName)" }
@@ -440,6 +450,7 @@ final class MeshDaemonController {
         if !sanitized.loggedIn { resetServerSyncState() }
         updateSleepAssertion()
         updateSnapshotSyncLoop()
+        if previousSessions > 0, sanitized.activePTYCount == 0 { ensureAfterChildBecameIdle() }
 
         if sanitized.loggedIn && (!wasLoggedIn || prevSignalConnected != sanitized.signalConnected || prevSelfID != sanitized.selfNodeId || prevPeerSig != nextPeerSig) {
             onPeersUpdatedForSync?()

@@ -19,10 +19,6 @@ enum DaemonLaunchAgentStatus: String, Equatable, Sendable {
 protocol DaemonLaunchAgentServicing: Sendable {
     var plistName: String { get }
     var isPlistBundled: Bool { get }
-    /// Whether the agent's netd serves these paths. The plist starts netd with
-    /// its default state directory and socket, so a controller using any
-    /// other paths is not served by the agent.
-    func serves(controlSocketPath: String, stateDirectory: URL) -> Bool
     func currentStatus() -> DaemonLaunchAgentStatus
     func register() throws
     /// `launchctl kickstart`; with `restarting`, `-k` makes launchd stop the
@@ -49,12 +45,6 @@ struct SystemDaemonLaunchAgentService: DaemonLaunchAgentServicing {
             .appendingPathComponent(plistName)
         return FileManager.default.fileExists(atPath: plistURL.path)
         #endif
-    }
-
-    func serves(controlSocketPath: String, stateDirectory: URL) -> Bool {
-        let defaults = AirTTYDataPaths.current()
-        return controlSocketPath == defaults.controlSocketPath
-            && stateDirectory.standardizedFileURL == defaults.stateDirectory.standardizedFileURL
     }
 
     func currentStatus() -> DaemonLaunchAgentStatus {
@@ -136,18 +126,17 @@ final class DaemonLaunchAgentController {
 
     @ObservationIgnored private let service: any DaemonLaunchAgentServicing
 
+    /// Creating the controller asks launchd nothing; only the run-mode
+    /// decision does, and only for the default data root.
     init(service: any DaemonLaunchAgentServicing = SystemDaemonLaunchAgentService()) {
         self.service = service
-        self.status = service.currentStatus()
+        self.status = .unknown
     }
 
     var plistName: String { service.plistName }
 
-    /// Whether launchd can own netd for these paths: the agent is bundled and
-    /// its netd serves them.
-    func canManage(controlSocketPath: String, stateDirectory: URL) -> Bool {
-        service.isPlistBundled && service.serves(controlSocketPath: controlSocketPath, stateDirectory: stateDirectory)
-    }
+    /// Whether the App bundle carries the agent's plist.
+    var isPlistBundled: Bool { service.isPlistBundled }
 
     @discardableResult
     func refreshStatus() -> DaemonLaunchAgentStatus {
@@ -156,9 +145,9 @@ final class DaemonLaunchAgentController {
         return latest
     }
 
-    /// Registers the bundled agent unless it already is, and reports the result.
-    @discardableResult
-    func ensureRegisteredIfBundled() -> DaemonLaunchAgentStatus {
+    /// Registers the bundled agent unless it already is, and reports its
+    /// status. A failed registration throws: the caller tells the user.
+    func ensureRegistered() throws -> DaemonLaunchAgentStatus {
         #if SSHMON_MAS
         status = .unsupportedInSandbox
         return status
@@ -167,17 +156,15 @@ final class DaemonLaunchAgentController {
             status = .notFound
             return status
         }
-        let current = refreshStatus()
-        guard current == .notRegistered else {
-            if current == .enabled { lastError = nil }
-            return current
-        }
+        guard refreshStatus() == .notRegistered else { return status }
         do {
             try service.register()
-            lastError = nil
         } catch {
             lastError = error.localizedDescription
+            _ = refreshStatus()
+            throw error
         }
+        lastError = nil
         return refreshStatus()
         #endif
     }

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The netd lifecycle notice and its one action (P2-11 patches F.1 and F.2).
-/// A restart ends local sessions, so it runs only after a confirmation that
-/// is bound to the notice shown when it opened.
+/// The netd notices, netd's own first, each with its one action (P2-11
+/// patches F.1–F.3). A restart ends local sessions, so it runs only after a
+/// confirmation bound to the notice shown when it opened.
 struct NetdNoticeCallout: View {
     let mesh: MeshDaemonController
     @State private var confirming: ConfirmedRestart?
@@ -13,12 +13,17 @@ struct NetdNoticeCallout: View {
     }
 
     var body: some View {
-        if let notice = mesh.netdNotice {
-            VStack(alignment: .leading, spacing: 8) {
-                SettingsCallout(verbatim: notice.message, icon: "exclamationmark.triangle.fill", tint: MonitorColor.copper)
-                if let action = mesh.netdNoticeAction {
-                    Button(action.title) { perform(action, for: notice) }
-                        .controlSize(.small)
+        let notices = mesh.netdNotices
+        if !notices.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(notices, id: \.message) { notice in
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsCallout(verbatim: notice.message, icon: "exclamationmark.triangle.fill", tint: MonitorColor.copper)
+                        if let action = mesh.action(for: notice) {
+                            Button(action.title) { perform(action, for: notice) }
+                                .controlSize(.small)
+                        }
+                    }
                 }
             }
             .confirmationDialog(
@@ -42,6 +47,8 @@ struct NetdNoticeCallout: View {
         switch action {
         case .openLoginItemsSettings:
             mesh.openLoginItemsSettings()
+        case .retryBackgroundRegistration:
+            Task { await mesh.retryBackgroundRegistration() }
         case .restartNetd(_, let confirmation):
             confirming = ConfirmedRestart(notice: notice, confirmation: confirmation)
         }

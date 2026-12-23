@@ -13,17 +13,6 @@ extension MeshDaemonController {
     /// every 30 seconds.
     static let recoveryBackoff: [Duration] = [.zero, .seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30)]
 
-    /// The notice to show: a lifecycle event, else a restart netd reports.
-    var netdNotice: NetdNotice? {
-        lifecycleNotice ?? status.pendingRestart.map {
-            .restartPending(liveSessions: $0.liveSessions, featuresLimited: false)
-        }
-    }
-
-    var netdNoticeAction: NetdNoticeAction? {
-        netdNotice?.action(in: runMode, ownsChild: spawnedDaemon != nil)
-    }
-
     @discardableResult
     func performEnsureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
@@ -43,7 +32,12 @@ extension MeshDaemonController {
         runMode = .attachOnly
         return await attachToRunningDaemon(silent: silent, unavailableMessage: AppLanguageStore.shared.tr("连接服务不可用"))
         #else
-        let mode = resolveRunMode()
+        var mode = resolveRunMode()
+        // A child launched before the user approved background running keeps
+        // its sessions: it stays until idle, then launchd's netd takes over.
+        if mode == .managed, let child = spawnedDaemon, !(await retireIdleChild(child)) {
+            mode = .withApp
+        }
         runMode = mode
         switch mode {
         case .attachOnly: return await attachToRunningDaemon(silent: silent, unavailableMessage: nil)
@@ -91,7 +85,7 @@ extension MeshDaemonController {
         case .app:
             lifecycleNotice = .appUpdateRequired
         case .localNetd:
-            lifecycleNotice = .restartPending(liveSessions: nil, featuresLimited: true)
+            lifecycleNotice = .restartPending(sessions: nil, featuresLimited: true)
         case .peerNetd, nil:
             return false
         }
@@ -99,8 +93,18 @@ extension MeshDaemonController {
     }
 
     func adoptDaemon(_ reachable: MeshDaemonStatus) {
-        if lifecycleNotice != .needsBackgroundApproval { lifecycleNotice = nil }
+        lifecycleNotice = nil
         applyStatus(reachable)
+    }
+
+    /// The App's child just ended its last session. If the user approved
+    /// background running meanwhile, the ensure's run-mode decision hands netd
+    /// to launchd now.
+    func ensureAfterChildBecameIdle() {
+        guard runMode == .withApp, spawnedDaemon != nil, !isShuttingDown else { return }
+        Task { @MainActor [weak self] in
+            _ = await self?.ensureDaemonRunningIfNeeded(silent: true)
+        }
     }
 
     // MARK: - Recovery
@@ -131,46 +135,7 @@ extension MeshDaemonController {
         daemonRecoveryTask = nil
     }
 
-    // MARK: - Restart and Shutdown
-
-    /// Restarts netd after the user confirmed `notice`: launchd restarts a
-    /// managed netd (`kickstart -k`); the App's own child is asked to exit
-    /// through its pipe and launched again. A notice that changed while the
-    /// confirmation was open is not acted on.
-    @discardableResult
-    func restartNetd(confirmed notice: NetdNotice) async -> Bool {
-        guard !isDemo, !isShuttingDown else { return false }
-        guard netdNotice == notice, case .restartNetd = netdNoticeAction else {
-            setBanner("后台服务状态已变化，未执行重启。", isError: false, source: .daemonLifecycle)
-            return false
-        }
-        return await runExclusiveLifecycleOperation { [self] in
-            guard !isShuttingDown else { return false }
-            switch runMode {
-            case .managed:
-                guard await launchAgentController.restart() else {
-                    setBanner("无法重启后台服务：\(launchAgentController.lastError ?? "")", isError: true, source: .daemonLifecycle)
-                    return false
-                }
-            case .withApp:
-                guard let child = spawnedDaemon else { return false }
-                spawnedDaemon = nil
-                child.releaseParentPipe()
-                guard await child.exit(before: .now + startupTimeout) != nil else {
-                    lifecycleNotice = .lockedByAnotherProcess
-                    return false
-                }
-            case .attachOnly, nil:
-                return false
-            }
-            lifecycleNotice = nil
-            return await performEnsureDaemonRunningIfNeeded(silent: false)
-        }
-    }
-
-    func openLoginItemsSettings() {
-        launchAgentController.openLoginItemsSettings()
-    }
+    // MARK: - Shutdown
 
     /// Detaches UI observers and assertions. A managed netd and its PTYs
     /// survive the App by default; `stopBackgroundDaemon` (⌥⌘Q) asks it to
@@ -204,23 +169,56 @@ extension MeshDaemonController {
 
 #if !SSHMON_MAS
 extension MeshDaemonController {
-    /// Managed when launchd can own netd for these paths and the agent is
-    /// enabled; until the user approves it, the App runs netd itself.
+    /// The one run-mode decision. The plist runs netd on the user's default
+    /// data root, so launchd can own netd only for a controller on that root:
+    /// no custom paths and no `AIRTTY_DATA_ROOT` (a test host always has one).
+    /// Any other root runs netd with the App and never asks launchd anything.
+    /// Until the user approves the agent, or when registering it fails (shown,
+    /// with a retry), the App runs netd itself.
     private func resolveRunMode() -> NetdRunMode {
         guard autoLaunchDaemon else { return .attachOnly }
-        guard launchAgentController.canManage(controlSocketPath: controlSocketPath, stateDirectory: stateDirectory) else {
+        guard !usesCustomPaths, !dataRoot.isOverridden, launchAgentController.isPlistBundled else {
+            backgroundNotice = nil
             return .withApp
         }
-        switch launchAgentController.ensureRegisteredIfBundled() {
+        let agent: DaemonLaunchAgentStatus
+        do {
+            agent = try launchAgentController.ensureRegistered()
+        } catch {
+            backgroundNotice = .backgroundUnavailable(reason: cleanLabel(error.localizedDescription))
+            return .withApp
+        }
+        switch agent {
         case .enabled:
-            if lifecycleNotice == .needsBackgroundApproval { lifecycleNotice = nil }
+            backgroundNotice = nil
             return .managed
         case .requiresApproval:
-            lifecycleNotice = .needsBackgroundApproval
+            backgroundNotice = .needsBackgroundApproval
             return .withApp
         case .notRegistered, .notFound, .unsupportedInSandbox, .unknown:
+            backgroundNotice = .backgroundUnavailable(reason: "登录项未能启用")
             return .withApp
         }
+    }
+
+    /// Ends the App's idle child so launchd's netd can take the state
+    /// directory: a restart confirming no session, which netd refuses (and the
+    /// child stays) if a session exists or is starting. False keeps the child.
+    private func retireIdleChild(_ child: SpawnedDaemonHandle) async -> Bool {
+        do {
+            try await client.restart(confirmedSessions: [], timeout: 2)
+        } catch MeshIPCError.sessionsChanged {
+            return false
+        } catch {
+            // Not confirmed idle, so it keeps its sessions; the next ensure asks again.
+            NSLog("AirTTY: the idle netd child did not confirm its restart: %@", String(describing: error))
+            return false
+        }
+        if spawnedDaemon === child { spawnedDaemon = nil }
+        // A child still exiting at the deadline holds the lock; launchd's
+        // netd then waits for it, and the managed ensure reports the outcome.
+        _ = await child.exit(before: .now + startupTimeout)
+        return true
     }
 
     /// launchd starts netd if it is not running (`kickstart` without `-k`),

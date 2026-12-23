@@ -73,6 +73,8 @@ public enum AirTTYDataPaths {
 
         /// netd's state directory.
         public var stateDirectory: URL { directory.appendingPathComponent("mesh", isDirectory: true) }
+        /// Whether `AIRTTY_DATA_ROOT` moved the root away from the user's default.
+        public var isOverridden: Bool { socketTier == .override }
         /// The MAS in-process engine's state directory.
         public var inProcessStateDirectory: URL { directory.appendingPathComponent("mesh-inproc", isDirectory: true) }
 

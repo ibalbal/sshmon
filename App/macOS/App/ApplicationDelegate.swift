@@ -336,6 +336,12 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
         if terminationPending { return .terminateLater }
+        // Like Terminal and iTerm: quitting asks first when it ends local
+        // sessions, i.e. when netd is the App's own child (⌥⌘Q says so itself).
+        if !model.stopBackgroundDaemonOnNextShutdown,
+           !Self.confirmQuitEnding(sessions: model.meshController.sessionsEndingOnQuit) {
+            return .terminateCancel
+        }
         terminationPending = true
         model.meshController.stopObservingDaemonLink()
         statusBarStaleTimer?.invalidate()
@@ -354,6 +360,17 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.finishTermination() }
         return .terminateLater
+    }
+
+    private static func confirmQuitEnding(sessions: Int) -> Bool {
+        guard sessions > 0 else { return true }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "退出将结束 \(sessions) 个本机会话"
+        alert.informativeText = "这些会话运行在 AirTTY 中。允许 AirTTY 在后台运行后，退出 App 会话仍会保留。"
+        alert.addButton(withTitle: "退出")
+        alert.addButton(withTitle: "取消")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private func finishTermination() {

@@ -56,6 +56,12 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         let _: MeshOKResponse = try await request(method: "POST", path: "/v1/shutdown", body: EmptyBody(), timeout: timeout)
     }
 
+    public func restart(confirmedSessions: [String], timeout: TimeInterval = 5) async throws {
+        let _: MeshOKResponse = try await request(
+            method: "POST", path: "/v1/restart", body: MeshRestartRequest(confirmedSessions: confirmedSessions), timeout: timeout
+        )
+    }
+
     public func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval = 20) async throws -> MeshDaemonStatus {
         try await loginWithTOTP(serverURL: serverURL, username: username, password: password, totpCode: nil, deviceName: deviceName, timeout: timeout)
     }
@@ -248,6 +254,7 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
             }
         } else {
             if let apiErr = try? JSONDecoder().decode(MeshAPIErrorResponse.self, from: body) {
+                if statusCode == 409, apiErr.code == "sessionsChanged" { throw MeshIPCError.sessionsChanged }
                 let cleaned = String(SSHOutputSanitizer.clean(apiErr.error).prefix(512))
                 if apiErr.totpRequired {
                     throw MeshIPCError.totpRequired(

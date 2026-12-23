@@ -30,14 +30,17 @@ public struct MeshNetPreferences: Codable, Equatable, Sendable {
 }
 
 /// A netd restart waiting for its PTY sessions to end, after netd found its
-/// executable replaced (`/v1/status` `pendingRestart`, P2-11 patch F.2).
+/// executable replaced (`/v1/status` `pendingRestart`, P2-11 patches F.2,
+/// F.3). `sessions` are the live sessions' IDs: a confirmed restart names them.
 public struct MeshPendingRestart: Codable, Equatable, Sendable {
     public var reason: String
     public var liveSessions: Int
+    public var sessions: [String]
 
-    public init(reason: String = "binaryReplaced", liveSessions: Int) {
+    public init(reason: String = "binaryReplaced", sessions: [String]) {
         self.reason = reason
-        self.liveSessions = liveSessions
+        self.liveSessions = sessions.count
+        self.sessions = sessions
     }
 }
 
@@ -220,6 +223,15 @@ public struct MeshPingPeerRequest: Codable, Equatable, Sendable {
     }
 }
 
+/// `POST /v1/restart` (P2-11 patch F.3): the sessions the user confirmed ending.
+public struct MeshRestartRequest: Codable, Equatable, Sendable {
+    public var confirmedSessions: [String]
+
+    public init(confirmedSessions: [String]) {
+        self.confirmedSessions = confirmedSessions
+    }
+}
+
 public struct MeshOKResponse: Codable, Equatable, Sendable {
     public var ok: Bool
     public init(ok: Bool) { self.ok = ok }
@@ -228,20 +240,24 @@ public struct MeshOKResponse: Codable, Equatable, Sendable {
 public struct MeshAPIErrorResponse: Codable, Equatable, Sendable {
     public var error: String
     public var totpRequired: Bool
+    /// A machine-readable reason, e.g. `sessionsChanged` (P2-11 patch F.3).
+    public var code: String?
 
-    public init(error: String, totpRequired: Bool = false) {
+    public init(error: String, totpRequired: Bool = false, code: String? = nil) {
         self.error = error
         self.totpRequired = totpRequired
+        self.code = code
     }
 
     enum CodingKeys: String, CodingKey {
-        case error, totpRequired
+        case error, totpRequired, code
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         error = try c.decode(String.self, forKey: .error)
         totpRequired = try c.decodeIfPresent(Bool.self, forKey: .totpRequired) ?? false
+        code = try c.decodeIfPresent(String.self, forKey: .code)
     }
 }
 

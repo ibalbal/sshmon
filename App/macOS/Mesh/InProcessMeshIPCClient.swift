@@ -24,6 +24,11 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
         // In-process embedded Mesh daemon shares the app lifecycle; never terminate the host app.
     }
 
+    func restart(confirmedSessions: [String], timeout: TimeInterval) async throws {
+        // The in-process engine lives and ends with the App; there is no netd to restart.
+        throw MeshIPCError.apiError(statusCode: 405, message: "进程内组网引擎随 App 运行，无法单独重启。")
+    }
+
     func login(
         serverURL: String,
         username: String,
