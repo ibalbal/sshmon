@@ -1,0 +1,10 @@
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute]' started (Iteration 1 of 3).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute]' passed (36.960 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute]' started (Iteration 2 of 3).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute]' passed (1.174 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute]' started (Iteration 3 of 3).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute]' passed (1.194 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 39.329 (39.330) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 39.329 (39.330) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 39.329 (39.331) seconds
+** TEST SUCCEEDED **

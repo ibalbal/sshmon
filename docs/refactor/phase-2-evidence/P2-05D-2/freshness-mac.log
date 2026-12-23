@@ -1,0 +1,15 @@
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAllMenuActionsMatchDirectory]' passed (0.393 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAttachFocusedLeafDoesNotLaunchSibling]' passed (36.995 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCancelForgetAndRejectReplacedHostTarget]' passed (0.551 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testDetachedPrimaryReturnsIndependently]' passed (1.563 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testDirectoryAttachRenameAndTerminateOnlyOnPeer]' passed (0.800 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testHostedHistoryOnlyCanResumeSameCore]' passed (0.623 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute]' passed (1.169 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOfflineHistoryReusesCoreAndForgetsWithoutClosingHost]' passed (1.669 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOnlyPeerListRequestedAfterAttachmentCanEndPane]' passed (0.560 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOwnerVisitorCommandsAndLocalUpdates]' passed (0.462 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testPaneFocusAndCloseDisplayStayOnRequestedLeaf]' passed (0.661 seconds).
+	 Executed 11 tests, with 0 failures (0 unexpected) in 45.445 (45.448) seconds
+	 Executed 11 tests, with 0 failures (0 unexpected) in 45.445 (45.449) seconds
+	 Executed 11 tests, with 0 failures (0 unexpected) in 45.445 (45.449) seconds
+** TEST SUCCEEDED **
