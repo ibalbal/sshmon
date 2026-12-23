@@ -20,7 +20,7 @@ func restartDaemon(t *testing.T) (*Daemon, string) {
 	writeExecutable(t, exe, "build 1")
 	d, err := NewDaemon(Config{
 		StateDir: t.TempDir(), ControlSocket: filepath.Join(testkit.ShortSocketTempDir(t), "r.sock"),
-		LANMulticastPort: -1, Executable: exe,
+		LANMulticastPort: -1, Executable: startedImage(t, exe),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +43,23 @@ func writeExecutable(t *testing.T, path, content string) {
 	if err := os.Rename(tmp, path); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// startedImage is the executable as a process records it when it starts.
+func startedImage(t *testing.T, path string) ExecutableImage {
+	t.Helper()
+	image, err := StatExecutableImage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return image
+}
+
+// observeReplacement runs the two checks a replacement needs: the new file
+// must look the same in consecutive checks (an executableCheckInterval apart).
+func observeReplacement(d *Daemon) {
+	d.checkExecutable()
+	d.checkExecutable()
 }
 
 func shutdownRequested(d *Daemon) bool {
@@ -71,7 +88,7 @@ func fakeSession(t *testing.T, d *Daemon, id string) {
 func TestReplacedExecutableRestartsAnIdleDaemon(t *testing.T) {
 	d, exe := restartDaemon(t)
 	writeExecutable(t, exe, "build 2")
-	d.checkExecutable()
+	observeReplacement(d)
 
 	if !shutdownRequested(d) || !d.BinaryReplaced() {
 		t.Fatalf("idle daemon after replacement: shutdown=%v binaryReplaced=%v", shutdownRequested(d), d.BinaryReplaced())
@@ -91,7 +108,7 @@ func TestReplacedExecutableWaitsForTheLastSession(t *testing.T) {
 	fakeSession(t, d, "one")
 	fakeSession(t, d, "two")
 	writeExecutable(t, exe, "build 2")
-	d.checkExecutable()
+	observeReplacement(d)
 
 	if shutdownRequested(d) || d.BinaryReplaced() {
 		t.Fatal("daemon with PTY sessions shut down for a replaced executable")
@@ -100,8 +117,8 @@ func TestReplacedExecutableWaitsForTheLastSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"pendingRestart":{"reason":"binaryReplaced","liveSessions":2}`) {
-		t.Fatalf("status = %s; want pendingRestart with 2 live sessions", raw)
+	if !strings.Contains(string(raw), `"pendingRestart":{"reason":"binaryReplaced","liveSessions":2,"sessions":["one","two"]}`) {
+		t.Fatalf("status = %s; want pendingRestart with the 2 live sessions", raw)
 	}
 
 	d.ptyManager.TerminateSession("one")
@@ -128,7 +145,7 @@ func TestExecutableCheckIgnoresAccessAndWaitsForAMissingFile(t *testing.T) {
 	if err := os.Chmod(exe, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	d.checkExecutable()
+	observeReplacement(d)
 	if shutdownRequested(d) {
 		t.Fatal("read or chmod counted as a replacement")
 	}
@@ -136,12 +153,12 @@ func TestExecutableCheckIgnoresAccessAndWaitsForAMissingFile(t *testing.T) {
 	if err := os.Remove(exe); err != nil {
 		t.Fatal(err)
 	}
-	d.checkExecutable()
+	observeReplacement(d)
 	if shutdownRequested(d) {
 		t.Fatal("a missing executable counted as a replacement")
 	}
 	writeExecutable(t, exe, "build 1")
-	d.checkExecutable()
+	observeReplacement(d)
 	if !shutdownRequested(d) || !d.BinaryReplaced() {
 		t.Fatal("a file reappearing at the path did not count as a replacement")
 	}
@@ -155,7 +172,7 @@ func TestTouchedExecutableCountsAsReplaced(t *testing.T) {
 	if err := os.Chtimes(exe, later, later); err != nil {
 		t.Fatal(err)
 	}
-	d.checkExecutable()
+	observeReplacement(d)
 	if !d.BinaryReplaced() {
 		t.Fatal("an mtime change did not count as a replacement")
 	}

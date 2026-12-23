@@ -137,3 +137,24 @@ func TestStreamMetricsLocal(t *testing.T) {
 		})
 	}
 }
+
+// netd has one parent lifecycle: stdin EOF (--exit-with-parent). The legacy
+// parent-PID watchdog is gone.
+func TestWatchPPIDFlagIsGone(t *testing.T) {
+	dir := t.TempDir()
+	err := runDaemonCmd([]string{"--state-dir", dir, "--control-socket", dir + "/c.sock", "--lock-wait", "0s", "--watch-ppid", "1"})
+	if err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -watch-ppid") {
+		t.Fatalf("--watch-ppid = %v; want an undefined flag", err)
+	}
+}
+
+// A test never runs netd on the user's default state directory or socket:
+// without both paths the daemon command refuses to start under go test.
+func TestDaemonCommandRefusesDefaultPathsInTests(t *testing.T) {
+	for _, args := range [][]string{nil, {"--state-dir", t.TempDir()}, {"--control-socket", t.TempDir() + "/c.sock"}} {
+		err := runDaemonCmd(args)
+		if !errors.Is(err, errDefaultPathsInTest) {
+			t.Fatalf("daemon %v = %v; want errDefaultPathsInTest", args, err)
+		}
+	}
+}
