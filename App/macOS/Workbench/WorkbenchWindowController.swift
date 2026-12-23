@@ -126,10 +126,13 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
             window.contentView?.layoutSubtreeIfNeeded()
             model.session(byTabID: remoteID)?.refreshDimensions()
         case .local(let localID):
-            let local = model.localPTYSession(for: localID)
-            local?.rebindPresentedSurfaceIfNeeded()
-            local?.attachIfDeferred()
-            if focus { local?.focus(in: window) }
+            if let tab = model.workbenchApp.localTabs[localID] {
+                for pane in tab.panes {
+                    pane.rebindPresentedSurfaceIfNeeded()
+                    pane.attachIfDeferred()
+                }
+                if focus { tab.displaySession.focus(in: window) }
+            }
         case nil:
             break
         }
@@ -221,8 +224,8 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
             guard let id else { return }
             if let remote = model.session(byTabID: id) {
                 remoteByID[remote.id] = remote
-            } else if let local = model.localPTYSession(for: id) {
-                localByID[local.id] = local
+            } else if let tab = model.workbenchApp.localTab(containing: id) {
+                for pane in tab.panes { localByID[pane.id] = pane }
             }
         }
         // Window-close checkpoint saving and Surface unbinding inspect session registries
@@ -362,7 +365,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
                     remote.splitContainer.refreshAllPaneDimensions()
                 }
             case .local(let localID):
-                model.localPTYSession(for: localID)?.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
+                model.workbenchApp.localTabs[localID]?.panes.forEach { $0.refreshDimensions() }
             case nil:
                 break
             }

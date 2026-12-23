@@ -48,7 +48,7 @@ extension AppModel {
         // 1. Restore App-level shared Workbench tabs first.
         for tabPlan in plan.workbenchTabs {
             if tabPlan.isLocal {
-                if let leaf = tabPlan.leaves.first { restoreLocalLeaf(leaf, trigger: .selection) }
+                restoreLocalTab(tabPlan)
             } else {
                 _ = restoreRemoteTab(tabPlan, isSelectedInWindow: tabPlan.isForeground)
             }
@@ -144,31 +144,28 @@ extension AppModel {
         window.setFrame(resolved, display: false)
     }
 
+    func restoreLocalTab(_ plan: MacColdRestorePlan.TabPlan) {
+        guard let first = plan.leaves.first(where: { $0.sessionID == plan.tabID }),
+              plan.leaves.allSatisfy({ $0.isLocal && workbenchApp.localPTYSessions[$0.sessionID] == nil }) else { return }
+        let primary = restoredLocalPane(first, trigger: .selection)
+        registerLocalPTYSession(primary)
+        let others = plan.leaves.filter { $0.sessionID != first.sessionID }.map {
+            restoredLocalPane($0, trigger: .selection)
+        }
+        primary.tab?.restoreSplitLayout(tree: plan.splitTree, companions: others)
+        refreshLocalTab(primary.id)
+    }
+
     func restoreLocalLeaf(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) {
-        let wb = workbenchApp
-        guard wb.localPTYSessions[leaf.sessionID] == nil else { return }
-        let request = WorkbenchLaunchRequest(
-            nodeID: WorkbenchNodeItem.localMacNodeID,
-            directory: leaf.localDirectory ?? "~",
-            preset: .loginShell,
-            customCommand: ""
-        )
-        let session = LocalPTYSession(
-            id: leaf.sessionID,
-            request: request,
-            isDemo: false,
-            isDark: resolvedWorkbenchIsDark,
-            defaults: defaults,
-            appearanceStore: terminalAppearanceStore,
-            connectionService: connectionService,
-            localPTYLauncher: resolveLocalPTYLauncher(),
-            checkpoints: terminalCheckpointStore,
-            checkpointing: trustedIdentityProvider.localCheckpointContext(),
-            isDirectDaemon: !meshController.usesInProcessEngine
-        )
+        guard workbenchApp.localPTYSessions[leaf.sessionID] == nil else { return }
+        registerLocalPTYSession(restoredLocalPane(leaf, trigger: trigger))
+    }
+
+    private func restoredLocalPane(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) -> LocalPTYSession {
+        let session = makeLocalPane(.init(nodeID: WorkbenchNodeItem.localMacNodeID,
+            directory: leaf.localDirectory ?? "~", preset: .loginShell, customCommand: ""), id: leaf.sessionID)
         let plan = MacPaneRestore(read: leaf.checkpointRead, intent: leaf.openIntent, mode: leaf.restorationMode, trigger: trigger)
         session.attachmentTrigger = plan.trigger
-        registerLocalPTYSession(session)
         if let ptyID = leaf.ptySessionID {
             let offset: UInt64 = {
                 if case .restore(let r) = plan.intent { return r.resumeOffset }
@@ -190,6 +187,7 @@ extension AppModel {
                 restorationMode: .historyOnly
             )
         }
+        return session
     }
 
     @discardableResult
@@ -259,21 +257,8 @@ extension AppModel {
 
         var workbenchTabs: [MacWorkspaceLayoutManifest.TabRecord] = []
         for local in wb.localSessions {
-            guard let live = wb.localPTYSessions[local.id], !live.isDemo else { continue }
-            let leaf = MacWorkspaceLayoutManifest.LeafRecord(
-                sessionID: live.id,
-                serverID: WorkbenchNodeItem.localMacNodeID,
-                isLocal: true,
-                ptySessionID: live.hostedPTYSessionID,
-                localDirectory: live.workingDirectory
-            )
-            workbenchTabs.append(MacWorkspaceLayoutManifest.TabRecord(
-                tabID: live.id,
-                serverID: WorkbenchNodeItem.localMacNodeID,
-                isLocal: true,
-                splitTree: TerminalSplitTree(leaf: live.id),
-                leaves: [leaf]
-            ))
+            guard let tab = wb.localTabs[local.id], !tab.displaySession.isDemo else { continue }
+            workbenchTabs.append(tab.layoutRecord)
         }
         for term in terminalSessions where !term.isDemo && !workspaceOwnedTabIDs.contains(term.id) {
             workbenchTabs.append(makeTabRecord(for: term))
@@ -315,7 +300,7 @@ extension AppModel {
     ) -> UUID? {
         guard let selected = state.selectedSessionID else { return nil }
         if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
-            return workbenchApp.localSessions.contains(where: { $0.id == selected }) ? selected : nil
+            return workbenchApp.localTabs[selected]?.layoutRecord.tabID
         }
         guard states[state.selectedNodeID] != nil,
               let match = terminalSessions.first(where: { $0.id == selected || $0.splitContainer.contains(selected) }),
@@ -374,7 +359,7 @@ extension AppModel {
         }
         terminalSessions.removeAll()
         activeTerminalByHost.removeAll()
-        workbenchApp.localPTYSessions.removeAll()
+        workbenchApp.localTabs.removeAll()
         workbenchApp.localSessions.removeAll()
         for wb in workbenchWindows {
             wb.state.selectedSessionID = nil

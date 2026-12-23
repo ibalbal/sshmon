@@ -62,8 +62,8 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     @ObservationIgnored let storedJumpHost: SSHJumpChannel?
     @ObservationIgnored let useSavedCredentialsProvider: () -> Bool
     @ObservationIgnored let ensureMeshDaemonReadyProvider: () async -> Bool
-    @ObservationIgnored var _splitContainer: TerminalSplitContainer?
-    @ObservationIgnored weak var owningSplitContainer: TerminalSplitContainer?
+    @ObservationIgnored var _splitContainer: TerminalSplitContainer<SSHTerminalSession>?
+    @ObservationIgnored weak var owningSplitContainer: TerminalSplitContainer<SSHTerminalSession>?
     @ObservationIgnored var broadcastPasteBarrier: TerminalBroadcastPasteBarrier?
 
     @ObservationIgnored var focusOnNextConnection = false
@@ -222,10 +222,6 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         self.terminal.windowKeyFocusChanged = { [weak self] focused in
             guard let self else { return }
             if self.inputFocused != focused { self.inputFocused = focused }
-        }
-        self.terminal.didBecomeFirstResponder = { [weak self] in
-            guard let self else { return }
-            self.splitContainer.focus(self.id, makeFirstResponder: false)
         }
         self.preferencesObservation = NotificationObserverToken(name: Self.preferencesDidChangeNotification) { [weak self] notification in
             let senderID = (notification.object as? SSHTerminalSession).map(ObjectIdentifier.init)

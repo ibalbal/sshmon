@@ -56,6 +56,8 @@ extension MacTerminalSurfaceView {
         }
         bar.isHidden = false
         bar.updateSearchSummary(currentSearchSummary)
+        needsLayout = true
+        layoutSubtreeIfNeeded()
         let fallbackTotalRows = latestPresentedSnapshot.map { $0.viewportStartLine + $0.layout.rows }
             ?? presentationState.layout.layout.rows
         tickBar.update(summary: currentSearchSummary, fallbackTotalRows: fallbackTotalRows)
@@ -70,6 +72,8 @@ extension MacTerminalSurfaceView {
     public func hideFindBar() {
         guard let bar = findBarView else { return }
         bar.isHidden = true
+        needsLayout = true
+        layoutSubtreeIfNeeded()
         updateSearchSummary(
             TerminalSearchSummary(
                 generation: 0,
@@ -80,9 +84,8 @@ extension MacTerminalSurfaceView {
             )
         )
         eventDelegate?.terminalView(self, didRequestSearch: nil)
-        if window?.firstResponder != self {
-            window?.makeFirstResponder(self)
-        }
+        // The embedding terminal owns keyboard input. The surface only draws its grid.
+        window?.makeFirstResponder(eventDelegate as? NSResponder ?? self)
     }
 
     public func findNextMatch() {

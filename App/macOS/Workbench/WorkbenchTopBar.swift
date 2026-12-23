@@ -116,7 +116,7 @@ struct WorkbenchTopBar: View {
                 }
 
                 if let terminal = activeRemoteTerminal {
-                    let pane = terminal.splitContainer.activeSession(fallback: terminal)
+                    let pane = terminal.splitContainer.displaySession
                     if !pane.isAutoReconnecting && pane.status != .daemonRestarting {
                         RouteBadgeView(source: pane.routeSource, destination: pane.tabServerTitle)
                             .fixedSize()

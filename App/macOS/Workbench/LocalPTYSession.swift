@@ -10,6 +10,7 @@ import SwiftTerm
 @MainActor
 @Observable
 final class LocalPTYSession: Identifiable {
+    @ObservationIgnored weak var tab: TerminalSplitContainer<LocalPTYSession>?
     let id: UUID
     let directory: String
     let launchCommand: String?
@@ -46,7 +47,6 @@ final class LocalPTYSession: Identifiable {
     @ObservationIgnored var onStateChanged: (@MainActor () -> Void)?
     @ObservationIgnored var onNewTabRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onNewTabInCurrentDirectoryRequested: (@MainActor () -> Void)?
-    @ObservationIgnored var onCloseRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onSwitchTabByDeltaRequested: (@MainActor (Int) -> Void)?
     @ObservationIgnored var onSelectTabIndexRequested: (@MainActor (Int) -> Void)?
     @ObservationIgnored var onOpenCommandPaletteRequested: (@MainActor () -> Void)?
@@ -328,7 +328,7 @@ final class LocalPTYSession: Identifiable {
         }
         return await controller.forget(.terminating(expecting: expected))
     }
-    @discardableResult func closeUnattachedTab() async -> TerminalForgetOutcome {
+    @discardableResult func closeUnattachedPane() async -> TerminalForgetOutcome {
         if case .removalFailed(let confirmed) = lastLifecycleNotice {
             return .removalFailed(hostExitConfirmed: confirmed)
         }
@@ -380,7 +380,7 @@ final class LocalPTYSession: Identifiable {
 
     func toSessionItem(pendingApproval: WorkbenchPendingApproval? = nil) -> WorkbenchSessionItem {
         WorkbenchSessionItem(
-            id: id,
+            id: tab?.primarySessionID ?? id,
             nodeID: WorkbenchNodeItem.localMacNodeID,
             title: title,
             directory: workingDirectory,
@@ -459,9 +459,6 @@ final class LocalPTYSession: Identifiable {
         terminal.clearRequested = { [weak self] in self?.clearScreen() }
         terminal.newTabRequested = { [weak self] in self?.onNewTabRequested?() }
         terminal.newTabInCurrentDirectoryRequested = { [weak self] in self?.onNewTabInCurrentDirectoryRequested?() }
-        terminal.closeTabRequested = { [weak self] in self?.onCloseRequested?() }
-
-
         terminal.requestControlRequested = { [weak self] in
             Task { @MainActor [weak self] in _ = await self?.requestControl() }
         }

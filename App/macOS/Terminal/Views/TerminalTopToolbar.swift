@@ -5,7 +5,7 @@ import SSHMonCore
 struct TerminalTopToolbar: View {
     let session: SSHTerminalSession
     let activeSession: SSHTerminalSession
-    let splitContainer: TerminalSplitContainer
+    let splitContainer: TerminalSplitContainer<SSHTerminalSession>
     let workspaceHostID: UUID
     let effectiveTabs: [SSHTerminalSession]
     let availableServers: [ServerDefinition]

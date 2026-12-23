@@ -146,7 +146,14 @@ final class WorkbenchAppState {
     var localSessions: [WorkbenchSessionItem] = []
     var workspaceAllowedRules: Set<String> = []
 
-    @ObservationIgnored var localPTYSessions: [UUID: LocalPTYSession] = [:]
+    var localTabs: [UUID: TerminalSplitContainer<LocalPTYSession>] = [:]
+    var localPTYSessions: [UUID: LocalPTYSession] {
+        Dictionary(uniqueKeysWithValues: localTabs.values.flatMap { $0.panes }.map { ($0.id, $0) })
+    }
+
+    func localTab(containing id: UUID) -> TerminalSplitContainer<LocalPTYSession>? {
+        localTabs[id] ?? localTabs.values.first { $0.contains(id) }
+    }
     @ObservationIgnored var brokerCoordinator: WorkbenchBrokerCoordinator?
     @ObservationIgnored var diffReviewStore: DiffReviewStore?
     let sourceControlStore = SourceControlStore()
@@ -162,11 +169,7 @@ final class WorkbenchAppState {
     /// Optional plug-in point to forward approval resolution to the loopback Approval Broker.
     @ObservationIgnored var onResolveApproval: ((WorkbenchPendingApproval, WorkbenchApprovalDecision) -> Void)?
 
-    func register(_ session: LocalPTYSession) {
-        localPTYSessions[session.id] = session
-        localSessions.append(session.toSessionItem())
-        localPTYRevision &+= 1
-    }
+
 }
 
 /// Selection, presentation and layout belong to a single window.

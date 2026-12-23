@@ -38,6 +38,7 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
     private var presentedBindingIdentity: TerminalBindingIdentity = .unbound
 
     public private(set) var presentationState: TerminalPresentationState
+    private let viewportClip: TerminalRect?
     public private(set) var surfacePolicy: TerminalSurfacePolicyState
     public internal(set) var contentInsets: TerminalEdgeInsets
     public internal(set) var currentSearchSummary: TerminalSearchSummary
@@ -72,6 +73,7 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
         self.layerConfiguration = layerConfiguration
         self.accessibilityAdapter = accessibilityAdapter ?? MacTerminalAccessibilityAdapter()
         self.contentInsets = presentation.layout.layout.contentInsets
+        self.viewportClip = presentation.transform.clipRect
         self.currentSearchSummary = TerminalSearchSummary(
             generation: 0,
             matchCount: 0,
@@ -388,9 +390,21 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
             layoutRevisionCounter = max(layoutRevisionCounter, nextLayout.layout.revision)
         }
         presentationState.layout = nextLayout
-        contentInsets = nextLayout.layout.contentInsets
+        // Keep caller-provided margins separate from the temporary find bar reservation.
+        if !isFindBarVisible { contentInsets = nextLayout.layout.contentInsets }
 
         var transformChanged = false
+        // The grid inset moves row zero. Clip the extra row drawn during smooth scrolling too.
+        let grid = nextLayout.layout
+        let top = grid.contentInsets.top
+        let clip = isFindBarVisible
+            ? grid.effectiveClipRect(transformClip: viewportClip).intersection(
+                TerminalRect(x: 0, y: top, width: grid.boundsWidthPoints, height: grid.boundsHeightPoints - top))
+            : viewportClip
+        if presentationState.transform.clipRect != clip {
+            presentationState.transform.clipRect = clip
+            transformChanged = true
+        }
         if presentationState.transform.drawableSize != nextLayout.layout.drawableSize {
             presentationState.transform.drawableSize = nextLayout.layout.drawableSize
             transformChanged = true

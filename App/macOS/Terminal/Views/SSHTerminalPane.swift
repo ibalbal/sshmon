@@ -11,7 +11,7 @@ private typealias Color = SwiftUI.Color
 struct SSHTerminalPane: View {
     let session: SSHTerminalSession
     private let canvasState: SSHTerminalSession.CanvasViewState
-    private let splitContainer: TerminalSplitContainer
+    private let splitContainer: TerminalSplitContainer<SSHTerminalSession>
     let hostState: HostState
     var tabs: [SSHTerminalSession] = []
     var availableServers: [ServerDefinition] = []
@@ -79,7 +79,7 @@ struct SSHTerminalPane: View {
     }
 
     private var activePaneSession: SSHTerminalSession {
-        splitContainer.activeSession(fallback: session)
+        splitContainer.displaySession
     }
 
     private var effectiveTabs: [SSHTerminalSession] {

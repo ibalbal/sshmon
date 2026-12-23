@@ -336,7 +336,7 @@ extension AppModel {
     ) -> TerminalSessionCore? {
         switch terminalTarget {
         case .local(let sessionID):
-            guard let pty = localPTYSession(for: sessionID),
+            guard let pty = workbenchApp.localTabs[sessionID]?.displaySession,
                   pty.isRunning,
                   pty.isConnected,
                   !pty.isDemo,

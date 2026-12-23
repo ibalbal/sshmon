@@ -27,7 +27,7 @@ extension SSHShellView {
             boundsSize: bounds.size,
             backingScale: scale,
             font: font,
-            contentInsets: .zero,
+            contentInsets: currentLayout.contentInsets,
             subrowOffset: subrowOffset
         )
 

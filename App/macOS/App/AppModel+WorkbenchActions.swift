@@ -52,8 +52,8 @@ extension AppModel {
                remote.splitContainer.panes.contains(where: { $0.terminal.window === controller.window }) {
                 return true
             }
-            if let local = localPTYSession(for: sessionID),
-               local.terminal.window === controller.window {
+            if let tab = workbenchApp.localTab(containing: sessionID),
+               tab.panes.contains(where: { $0.terminal.window === controller.window }) {
                 return true
             }
             return false
@@ -169,7 +169,7 @@ extension AppModel {
                 wb.selectedSessionID = latestLocalID
                 syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
                 syncWorkbenchPresentedSFTP(for: nil, in: wb)
-                localPTYSession(for: latestLocalID)?.focus(in: visibleWin)
+                workbenchApp.localTabs[latestLocalID]?.displaySession.focus(in: visibleWin)
             } else if connectIfEmpty {
                 launchWorkbenchSession(
                     WorkbenchLaunchRequest(nodeID: nodeID, directory: "~", preset: .loginShell, customCommand: ""),
@@ -226,13 +226,16 @@ extension AppModel {
         wb.expandedNodeIDs.insert(nodeID)
         if nodeID == WorkbenchNodeItem.localMacNodeID {
             wb.reconcileCompanionTab(isLocal: true)
-            wb.selectedSessionID = sessionID
+            let tab = workbenchApp.localTab(containing: sessionID)
+            let tabID = tab?.primarySessionID ?? sessionID
+            wb.selectedSessionID = tabID
             syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
             syncWorkbenchPresentedSFTP(for: nil, in: wb)
-            if let idx = workbenchApp.localSessions.firstIndex(where: { $0.id == sessionID }) {
+            if let idx = workbenchApp.localSessions.firstIndex(where: { $0.id == tabID }) {
                 workbenchApp.localSessions[idx].hasCompletedUnreadTask = false
             }
-            localPTYSession(for: sessionID)?.focus(in: visibleWin)
+            if sessionID != tabID { tab?.focus(sessionID, makeFirstResponder: false) }
+            tab?.displaySession.focus(in: visibleWin)
         } else if states[nodeID] != nil {
             wb.reconcileCompanionTab(isLocal: false)
             selectedID = nodeID

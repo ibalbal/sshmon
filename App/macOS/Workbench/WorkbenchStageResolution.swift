@@ -296,7 +296,7 @@ enum WorkbenchStageResolution {
         validRemoteHostIDs: Set<UUID>
     ) -> WorkbenchStageContent {
         _ = state.app.localPTYRevision
-        let liveLocalIDs = Set(state.app.localSessions.map(\.id)).intersection(state.app.localPTYSessions.keys)
+        let liveLocalIDs = Set(state.app.localSessions.map(\.id)).intersection(state.app.localTabs.keys)
         let descriptors = remoteTabs.compactMap { tab -> RemoteTabDescriptor? in
             guard validRemoteHostIDs.contains(tab.server.id) else { return nil }
             return RemoteTabDescriptor(session: tab)

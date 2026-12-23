@@ -233,6 +233,13 @@ struct TerminalColorResolver: Sendable {
         }
     }
 
+    /// Resolve only the transient search ink, leaving the underlying ANSI palette intact.
+    func searchForeground(_ ink: TerminalLinearColor, over fill: TerminalLinearColor) -> TerminalLinearColor {
+        guard MetalColorSpace.contrastRatio(ink, fill) < 4.5 else { return ink }
+        return MetalColorSpace.contrastRatio(.black, fill) > MetalColorSpace.contrastRatio(.white, fill)
+            ? .black : .white
+    }
+
     // MARK: - Contrast & Dim Helpers
 
     private static func dimmedLinear(

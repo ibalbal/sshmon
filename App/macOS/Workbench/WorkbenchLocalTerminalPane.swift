@@ -32,15 +32,15 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
     private var quickFade: Animation? { reduceMotion ? nil : .easeOut(duration: Self.quickFadeDuration) }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            canvasColor
+        VStack(spacing: 0) {
+            if primaryBanner != nil || activeSession.checkpointStatus.failure != nil || oneShotNotice != nil {
+                topStatusChrome.padding(.horizontal, 12).padding(.vertical, 6).transition(.opacity)
+            }
             TerminalEmulatorSurface(sessionID: activeSession.id, view: activeSession.terminal)
                 .equatable()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if primaryBanner != nil || activeSession.checkpointStatus.failure != nil || oneShotNotice != nil {
-                topStatusChrome.padding(.horizontal, 12).padding(.top, 10).transition(.opacity)
-            }
         }
+        .background(canvasColor)
         .animation(quickFade, value: statusAnimationKey)
         .onChange(of: colorScheme) { _, next in activeSession.refreshAppearance(isDark: next == .dark) }
         .onAppear { activeSession.refreshAppearance(isDark: colorScheme == .dark) }
@@ -218,7 +218,7 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
                     }
                 }
             case .targetChanged:
-                statusStrip(symbol: "exclamationmark.circle", tint: MonitorColor.secondary, text: "会话已变化，未结束") {
+                statusStrip(symbol: "exclamationmark.circle", tint: MonitorColor.secondary, text: "会话已变化，未执行") {
                     actionButton("知道了", systemImage: "xmark") { activeSession.clearLifecycleNotice() }
                 }
             }

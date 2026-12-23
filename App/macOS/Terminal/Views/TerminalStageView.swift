@@ -14,7 +14,7 @@ private typealias Color = SwiftUI.Color
 struct TerminalStageView: View {
     let session: SSHTerminalSession
     private let canvasState: SSHTerminalSession.CanvasViewState
-    private let splitContainer: TerminalSplitContainer
+    private let splitContainer: TerminalSplitContainer<SSHTerminalSession>
     let hostState: HostState
     var tabs: [SSHTerminalSession] = []
     var availableServers: [ServerDefinition] = []
@@ -64,7 +64,7 @@ struct TerminalStageView: View {
     }
 
     private var activePaneSession: SSHTerminalSession {
-        splitContainer.activeSession(fallback: session)
+        splitContainer.displaySession
     }
 
     private var effectiveTabs: [SSHTerminalSession] {
@@ -162,7 +162,7 @@ struct TerminalStageView: View {
 
                 ZStack(alignment: .bottomTrailing) {
                     if splitContainer.hasSplits, let rootNode = splitContainer.rootNode {
-                        TerminalSplitTreeView(
+                        SSHSplitTreeView(
                             node: rootNode,
                             splitContainer: splitContainer,
                             isDark: isDark,

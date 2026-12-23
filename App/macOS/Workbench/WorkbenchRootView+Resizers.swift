@@ -79,7 +79,7 @@ extension WorkbenchRootView {
             }
             if !resizing { remote.splitContainer.refreshAllPaneDimensions() }
         }
-        if let local = activeLocalPTYSession {
+        for local in activeLocalPTYSession?.tab?.panes ?? [] {
             local.terminal.isInteractiveDividerResizing = resizing
             if !resizing { local.terminal.recomputeLayoutAndCommitIfNeeded(force: true) }
         }
@@ -87,7 +87,7 @@ extension WorkbenchRootView {
 
     func closeSession(nodeID: UUID, sessionID: UUID) {
         if nodeID == WorkbenchNodeItem.localMacNodeID {
-            model.requestCloseLocalPTYSession(sessionID, in: ownerWindow)
+            model.workbenchApp.localTabs[sessionID]?.requestClosePane(nil, in: ownerWindow?.window)
         } else {
             model.requestCloseWorkbenchRemoteTab(sessionID, in: ownerWindow)
         }

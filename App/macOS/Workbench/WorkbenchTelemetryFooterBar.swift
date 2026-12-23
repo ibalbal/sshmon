@@ -32,11 +32,11 @@ struct WorkbenchTelemetryFooterBar: View {
     var onTapTelemetryDrawer: (() -> Void)? = nil
 
     private var focusedRemotePane: SSHTerminalSession? {
-        activeRemoteTerminal?.splitContainer.activeSession(fallback: activeRemoteTerminal!)
+        activeRemoteTerminal?.splitContainer.displaySession
     }
 
     private var splitPaneCount: Int {
-        activeRemoteTerminal?.splitContainer.paneCount ?? 1
+        activeRemoteTerminal?.splitContainer.paneCount ?? activeLocalPTY?.tab?.paneCount ?? 1
     }
 
     private var isBroadcastActive: Bool {

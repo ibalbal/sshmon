@@ -2,9 +2,9 @@ import Foundation
 import SwiftUI
 import SSHMonCore
 
-struct TerminalSplitTreeView: View {
+struct SSHSplitTreeView: View {
     let node: TerminalSplitTree.Node
-    let splitContainer: TerminalSplitContainer
+    let splitContainer: TerminalSplitContainer<SSHTerminalSession>
     let isDark: Bool
     let primaryText: Color
     let secondary: Color
@@ -14,147 +14,9 @@ struct TerminalSplitTreeView: View {
     let reduceMotion: Bool
     let connectPane: (SSHTerminalSession) -> Void
 
-    @State private var dragStartRatio: Double?
-
-    private func beginInteractiveSplitResize(initialRatio: Double) {
-        dragStartRatio = initialRatio
-        for pane in splitContainer.panes {
-            pane.terminal.isInteractiveDividerResizing = true
-        }
-    }
-
-    private func endInteractiveSplitResize() {
-        dragStartRatio = nil
-        for pane in splitContainer.panes {
-            pane.terminal.isInteractiveDividerResizing = false
-            pane.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
-            pane.refreshDimensions()
-        }
-    }
-
-    private func resetSplitRatio(splitID: UUID) {
-        dragStartRatio = nil
-        for pane in splitContainer.panes {
-            pane.terminal.isInteractiveDividerResizing = false
-        }
-        splitContainer.resetRatio(splitID: splitID)
-        for pane in splitContainer.panes {
-            pane.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
-            pane.refreshDimensions()
-        }
-    }
-
     var body: some View {
-        switch node {
-        case .leaf(let sessionID):
-            if let paneSession = splitContainer.session(for: sessionID) {
-                leafView(for: paneSession)
-            }
-
-        case .split(let splitID, let axis, let first, let second, let ratio):
-            GeometryReader { geo in
-                let availableSpan = max(0, (axis == .horizontal ? geo.size.width : geo.size.height) - 1)
-                let dragSpan = max(1, availableSpan)
-                let firstSpan = max(0, floor(availableSpan * CGFloat(ratio)))
-                let secondSpan = max(0, availableSpan - firstSpan)
-
-                if axis == .horizontal {
-                    HStack(spacing: 0) {
-                        TerminalSplitTreeView(
-                            node: first,
-                            splitContainer: splitContainer,
-                            isDark: isDark,
-                            primaryText: primaryText,
-                            secondary: secondary,
-                            mint: mint,
-                            pillBackground: pillBackground,
-                            lineSeparator: lineSeparator,
-                            reduceMotion: reduceMotion,
-                            connectPane: connectPane
-                        )
-                        .frame(width: firstSpan, height: geo.size.height)
-
-                        TerminalSplitDividerView(
-                            axis: .horizontal,
-                            mint: mint,
-                            lineSeparator: lineSeparator,
-                            onDragStart: { beginInteractiveSplitResize(initialRatio: ratio) },
-                            onDragDelta: { delta in
-                                let base = dragStartRatio ?? ratio
-                                var tx = Transaction(); tx.disablesAnimations = true
-                                withTransaction(tx) {
-                                    splitContainer.updateRatio(splitID: splitID, ratio: base + Double(delta / dragSpan))
-                                }
-                            },
-                            onDragEnd: endInteractiveSplitResize,
-                            onDoubleClickReset: { resetSplitRatio(splitID: splitID) }
-                        )
-                        .zIndex(4)
-
-                        TerminalSplitTreeView(
-                            node: second,
-                            splitContainer: splitContainer,
-                            isDark: isDark,
-                            primaryText: primaryText,
-                            secondary: secondary,
-                            mint: mint,
-                            pillBackground: pillBackground,
-                            lineSeparator: lineSeparator,
-                            reduceMotion: reduceMotion,
-                            connectPane: connectPane
-                        )
-                        .frame(width: secondSpan, height: geo.size.height)
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        TerminalSplitTreeView(
-                            node: first,
-                            splitContainer: splitContainer,
-                            isDark: isDark,
-                            primaryText: primaryText,
-                            secondary: secondary,
-                            mint: mint,
-                            pillBackground: pillBackground,
-                            lineSeparator: lineSeparator,
-                            reduceMotion: reduceMotion,
-                            connectPane: connectPane
-                        )
-                        .frame(width: geo.size.width, height: firstSpan)
-
-                        TerminalSplitDividerView(
-                            axis: .vertical,
-                            mint: mint,
-                            lineSeparator: lineSeparator,
-                            onDragStart: { beginInteractiveSplitResize(initialRatio: ratio) },
-                            onDragDelta: { delta in
-                                let base = dragStartRatio ?? ratio
-                                var tx = Transaction(); tx.disablesAnimations = true
-                                withTransaction(tx) {
-                                    splitContainer.updateRatio(splitID: splitID, ratio: base + Double(delta / dragSpan))
-                                }
-                            },
-                            onDragEnd: endInteractiveSplitResize,
-                            onDoubleClickReset: { resetSplitRatio(splitID: splitID) }
-                        )
-                        .zIndex(4)
-
-                        TerminalSplitTreeView(
-                            node: second,
-                            splitContainer: splitContainer,
-                            isDark: isDark,
-                            primaryText: primaryText,
-                            secondary: secondary,
-                            mint: mint,
-                            pillBackground: pillBackground,
-                            lineSeparator: lineSeparator,
-                            reduceMotion: reduceMotion,
-                            connectPane: connectPane
-                        )
-                        .frame(width: geo.size.width, height: secondSpan)
-                    }
-                }
-            }
-        }
+        TerminalSplitTreeView(node: node, splitContainer: splitContainer,
+                              mint: mint, lineSeparator: lineSeparator, leafView: leafView)
     }
 
     @ViewBuilder
@@ -278,4 +140,116 @@ struct TerminalSplitTreeView: View {
         }
         .clipped()
     }
+}
+
+struct TerminalSplitTreeView<Pane: TerminalSplitPane, Content: View>: View {
+    let node: TerminalSplitTree.Node
+    let splitContainer: TerminalSplitContainer<Pane>
+    let mint: Color
+    let lineSeparator: Color
+    let leafView: (Pane) -> Content
+
+    @State private var dragStartRatio: Double?
+
+    private func beginInteractiveSplitResize(initialRatio: Double) {
+        dragStartRatio = initialRatio
+        for pane in splitContainer.panes {
+            pane.terminal.isInteractiveDividerResizing = true
+        }
+    }
+
+    private func endInteractiveSplitResize() {
+        dragStartRatio = nil
+        for pane in splitContainer.panes {
+            pane.terminal.isInteractiveDividerResizing = false
+            pane.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
+            pane.refreshDimensions()
+        }
+    }
+
+    private func resetSplitRatio(splitID: UUID) {
+        dragStartRatio = nil
+        for pane in splitContainer.panes {
+            pane.terminal.isInteractiveDividerResizing = false
+        }
+        splitContainer.resetRatio(splitID: splitID)
+        for pane in splitContainer.panes {
+            pane.terminal.recomputeLayoutAndCommitIfNeeded(force: true)
+            pane.refreshDimensions()
+        }
+    }
+
+    var body: some View {
+        switch node {
+        case .leaf(let sessionID):
+            if let paneSession = splitContainer.session(for: sessionID) {
+                leafView(paneSession)
+            }
+
+        case .split(let splitID, let axis, let first, let second, let ratio):
+            GeometryReader { geo in
+                let availableSpan = max(0, (axis == .horizontal ? geo.size.width : geo.size.height) - 1)
+                let dragSpan = max(1, availableSpan)
+                let firstSpan = max(0, floor(availableSpan * CGFloat(ratio)))
+                let secondSpan = max(0, availableSpan - firstSpan)
+
+                if axis == .horizontal {
+                    HStack(spacing: 0) {
+                        TerminalSplitTreeView(node: first, splitContainer: splitContainer,
+                                              mint: mint, lineSeparator: lineSeparator, leafView: leafView)
+                        .frame(width: firstSpan, height: geo.size.height)
+
+                        TerminalSplitDividerView(
+                            axis: .horizontal,
+                            mint: mint,
+                            lineSeparator: lineSeparator,
+                            onDragStart: { beginInteractiveSplitResize(initialRatio: ratio) },
+                            onDragDelta: { delta in
+                                let base = dragStartRatio ?? ratio
+                                var tx = Transaction(); tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    splitContainer.updateRatio(splitID: splitID, ratio: base + Double(delta / dragSpan))
+                                }
+                            },
+                            onDragEnd: endInteractiveSplitResize,
+                            onDoubleClickReset: { resetSplitRatio(splitID: splitID) }
+                        )
+                        .zIndex(4)
+
+                        TerminalSplitTreeView(node: second, splitContainer: splitContainer,
+                                              mint: mint, lineSeparator: lineSeparator, leafView: leafView)
+                        .frame(width: secondSpan, height: geo.size.height)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        TerminalSplitTreeView(node: first, splitContainer: splitContainer,
+                                              mint: mint, lineSeparator: lineSeparator, leafView: leafView)
+                        .frame(width: geo.size.width, height: firstSpan)
+
+                        TerminalSplitDividerView(
+                            axis: .vertical,
+                            mint: mint,
+                            lineSeparator: lineSeparator,
+                            onDragStart: { beginInteractiveSplitResize(initialRatio: ratio) },
+                            onDragDelta: { delta in
+                                let base = dragStartRatio ?? ratio
+                                var tx = Transaction(); tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    splitContainer.updateRatio(splitID: splitID, ratio: base + Double(delta / dragSpan))
+                                }
+                            },
+                            onDragEnd: endInteractiveSplitResize,
+                            onDoubleClickReset: { resetSplitRatio(splitID: splitID) }
+                        )
+                        .zIndex(4)
+
+                        TerminalSplitTreeView(node: second, splitContainer: splitContainer,
+                                              mint: mint, lineSeparator: lineSeparator, leafView: leafView)
+                        .frame(width: geo.size.width, height: secondSpan)
+                    }
+                }
+            }
+        }
+    }
+
 }

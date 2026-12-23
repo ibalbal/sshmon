@@ -58,41 +58,7 @@ extension SSHTerminalSession {
             self?.terminal.browserOpener(url)
         }
         terminal.openCommandPaletteRequested = onOpenCommandPalette
-        terminal.toggleBroadcastInputRequested = { [weak self] in
-            guard let self else { return }
-            (self.owningSplitContainer ?? self.splitContainer).toggleBroadcastInput()
-        }
-        terminal.isBroadcastInputActiveProvider = { [weak self] in
-            guard let self else { return false }
-            return (self.owningSplitContainer ?? self.splitContainer).isBroadcastInputEnabled
-        }
-        terminal.broadcastTargetsProvider = { [weak self] in
-            guard let self else { return [] }
-            return (self.owningSplitContainer ?? self._splitContainer)?.broadcastSiblingShells(excluding: self.id) ?? []
-        }
-        terminal.splitRightRequested = { [weak self] in
-            guard let self else { return }
-            _ = self.splitContainer.split(axis: .horizontal, from: self.id)
-        }
-        terminal.splitDownRequested = { [weak self] in
-            guard let self else { return }
-            _ = self.splitContainer.split(axis: .vertical, from: self.id)
-        }
-        terminal.closeSplitPaneRequested = { [weak self] in
-            guard let self else { return }
-            self.requestCloseSplitPane(self.id)
-        }
-        terminal.focusNextPaneRequested = { [weak self] in self?.splitContainer.focusNextPane() }
-        terminal.focusPreviousPaneRequested = { [weak self] in self?.splitContainer.focusPreviousPane() }
-        terminal.canSplitProvider = { [weak self] in self?.splitContainer.canSplit ?? true }
-        terminal.hasSplitsProvider = { [weak self] in self?.splitContainer.hasSplits ?? false }
         terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
-        terminal.closeTabRequested = { [weak self] in
-            guard let self else { return }
-            self.closeSplitOrTab(targetSessionID: self.id)
-        }
-
-
         terminal.requestControlRequested = { [weak self] in
             guard let self else { return }
             Task { @MainActor [weak self] in _ = await self?.requestControl() }
@@ -175,6 +141,7 @@ extension SSHTerminalSession {
 
     func wireCompanionSplitSession(_ companion: SSHTerminalSession) {
         let container = splitContainer
+        companion._splitContainer = nil
         companion.owningSplitContainer = container
         companion.isPresented = isPresented
         companion.onOpenCommandPalette = onOpenCommandPalette
@@ -200,36 +167,7 @@ extension SSHTerminalSession {
             if companion.ephemeralPortForwarder == nil { companion.ephemeralPortForwarder = ephemeralPortForwarder }
             if companion.existingBoundLocalPortProvider == nil { companion.existingBoundLocalPortProvider = existingBoundLocalPortProvider }
         }
-        companion.terminal.didBecomeFirstResponder = { [weak self, weak companion] in
-            guard let self, let companion else { return }
-            self.splitContainer.focus(companion.id, makeFirstResponder: false)
-        }
-        companion.terminal.splitRightRequested = { [weak self, weak companion] in
-            guard let self, let companion else { return }
-            _ = self.splitContainer.split(axis: .horizontal, from: companion.id)
-        }
-        companion.terminal.splitDownRequested = { [weak self, weak companion] in
-            guard let self, let companion else { return }
-            _ = self.splitContainer.split(axis: .vertical, from: companion.id)
-        }
-        companion.terminal.closeSplitPaneRequested = { [weak self, weak companion] in
-            guard let self, let companion else { return }
-            self.requestCloseSplitPane(companion.id)
-        }
-        companion.terminal.closeTabRequested = { [weak self, weak companion] in
-            guard let self, let companion else { return }
-            self.closeSplitOrTab(targetSessionID: companion.id)
-        }
-        companion.terminal.focusNextPaneRequested = { [weak self] in self?.splitContainer.focusNextPane() }
-        companion.terminal.focusPreviousPaneRequested = { [weak self] in self?.splitContainer.focusPreviousPane() }
-        companion.terminal.canSplitProvider = { [weak self] in self?.splitContainer.canSplit ?? false }
-        companion.terminal.hasSplitsProvider = { [weak self] in self?.splitContainer.hasSplits ?? false }
-        companion.terminal.toggleBroadcastInputRequested = { [weak self] in self?.splitContainer.toggleBroadcastInput() }
-        companion.terminal.isBroadcastInputActiveProvider = { [weak self] in self?.splitContainer.isBroadcastInputEnabled ?? false }
-        companion.terminal.broadcastTargetsProvider = { [weak self, weak companion] in
-            guard let self, let companion else { return [] }
-            return self.splitContainer.broadcastSiblingShells(excluding: companion.id)
-        }
+        container.bindBroadcast(companion)
         companion.terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
         companion.terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onTabShortcut?(.stepTab(delta)) }
         companion.terminal.selectTabIndexRequested = { [weak self] idx in self?.onTabShortcut?(.selectIndex(idx)) }
@@ -294,41 +232,5 @@ extension SSHTerminalSession {
     @discardableResult
     func splitDown(server targetServer: ServerDefinition? = nil) -> SSHTerminalSession? {
         splitContainer.split(axis: .vertical, server: targetServer)
-    }
-
-    func requestCloseSplitPane(_ paneID: UUID, in preferredWindow: NSWindow? = nil) {
-        guard splitContainer.hasSplits, let pane = splitContainer.session(for: paneID) else {
-            onTabShortcut?(.closeCurrentTab)
-            return
-        }
-        if pane.isDemo || pane.core == nil {
-            _ = splitContainer.removeUnstartedOrDemoPane(paneID)
-            return
-        }
-        if let identity = pane.currentAttachmentIdentity {
-            closeConfirmation.confirmCloseSplitPane(
-                title: pane.tabServerTitle,
-                paneID: paneID,
-                identity: identity,
-                in: preferredWindow ?? pane.terminal.window ?? terminal.window
-            ) { [weak self] confirmation in
-                Task { @MainActor [weak self] in
-                    _ = await self?.splitContainer.closePaneConfirmed(paneID, confirmation: confirmation)
-                }
-            }
-            return
-        }
-        Task { @MainActor [weak self] in
-            _ = await self?.splitContainer.closeUnattachedPane(paneID)
-        }
-    }
-
-    func closeSplitOrTab(targetSessionID: UUID? = nil) {
-        let paneID = targetSessionID ?? splitContainer.focusedSessionID
-        if splitContainer.hasSplits && splitContainer.contains(paneID) {
-            requestCloseSplitPane(paneID)
-            return
-        }
-        onTabShortcut?(.closeCurrentTab)
     }
 }

@@ -81,7 +81,7 @@ struct WorkbenchRootView: View {
     }
 
     var activeLocalPTYSession: LocalPTYSession? {
-        stageContent.localSessionID.flatMap { model.localPTYSession(for: $0) }
+        stageContent.localSessionID.flatMap { model.workbenchApp.localTabs[$0]?.displaySession }
     }
 
     var activePendingApproval: WorkbenchPendingApproval? {

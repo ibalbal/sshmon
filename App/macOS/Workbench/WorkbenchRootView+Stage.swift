@@ -279,13 +279,8 @@ extension WorkbenchRootView {
             }
 
         case .local(let sessionID):
-            if let localPTY = model.localPTYSession(for: sessionID) {
-                WorkbenchLocalTerminalPane(
-                    activeSession: localPTY,
-                    onRestartSession: { model.restartLocalPTYSession(localPTY.id, in: ownerWindow) }
-                )
-                .equatable()
-                .accessibilityIdentifier(WorkbenchStageAccessibility.terminalIdentifier(for: sessionID))
+            if let tab = model.workbenchApp.localTabs[sessionID] {
+                WorkbenchLocalTerminalStage(tab: tab) { model.restartLocalPTYSession($0, in: ownerWindow) }
             }
         }
     }

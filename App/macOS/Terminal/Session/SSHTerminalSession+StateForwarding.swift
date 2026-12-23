@@ -180,8 +180,8 @@ extension SSHTerminalSession {
 
     // MARK: - Derived Labels & Split Container
 
-    var splitContainer: TerminalSplitContainer {
-        if let existing = _splitContainer { return existing }
+    var splitContainer: TerminalSplitContainer<SSHTerminalSession> {
+        if let existing = owningSplitContainer ?? _splitContainer { return existing }
         let created = TerminalSplitContainer(primarySession: self)
         _splitContainer = created
         return created

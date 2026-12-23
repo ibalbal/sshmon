@@ -106,7 +106,11 @@ extension MacTerminalSurfaceView {
         }
         let safeScale = max(1.0, backingScale.isFinite ? backingScale : 2.0)
         let effectiveFont = font ?? presentationState.layout.font
-        let effectiveInsets = overrideInsets ?? contentInsets
+        var effectiveInsets = overrideInsets ?? contentInsets
+        if let bar = findBarView, !bar.isHidden {
+            // Both the Metal transform and parser grid use this top-down point inset.
+            effectiveInsets.top = max(effectiveInsets.top, ceil(bar.frame.maxY) + 6)
+        }
         let metrics = Self.computeCellMetrics(for: effectiveFont, backingScale: safeScale)
         let drawableSize = TerminalPixelSize(
             width: max(1, Int((boundsSize.width * safeScale).rounded())),
