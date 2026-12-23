@@ -87,8 +87,8 @@ struct DiffUnifiedLineRowView: View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             DiffGutterCell(number: line.oldLineNumber)
             DiffGutterCell(number: line.newLineNumber)
-            DiffCommentTrigger(visible: hovering && DiffReviewStore.anchor(for: line) != nil) {
-                guard let anchor = DiffReviewStore.anchor(for: line) else { return }
+            DiffCommentTrigger(visible: hovering && DiffReviewPanelState.anchor(for: line) != nil) {
+                guard let anchor = DiffReviewPanelState.anchor(for: line) else { return }
                 onComment(DiffCommentAnchor(filePath: filePath, side: anchor.side, line: anchor.line, anchorText: line.text))
             }
             Text(verbatim: DiffRowStyle.sign(for: line.kind))
@@ -106,7 +106,7 @@ struct DiffUnifiedLineRowView: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu {
-            if let anchor = DiffReviewStore.anchor(for: line) {
+            if let anchor = DiffReviewPanelState.anchor(for: line) {
                 Button {
                     onComment(DiffCommentAnchor(filePath: filePath, side: anchor.side, line: anchor.line, anchorText: line.text))
                 } label: {

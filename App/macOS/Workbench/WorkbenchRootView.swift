@@ -30,7 +30,6 @@ struct WorkbenchRootView: View {
     }
 
     var nodes: [WorkbenchNodeItem] { model.workbenchNodes }
-    var sharedState: WorkbenchState { model.workbenchState }
     var botStore: WorkbenchBotStore { model.workbenchBotStore }
     var quotaCoordinator: WorkbenchQuotaCoordinator { model.workbenchQuotaCoordinator }
 
@@ -76,9 +75,9 @@ struct WorkbenchRootView: View {
     }
 
     var activeLocalSession: WorkbenchSessionItem? {
-        _ = sharedState.localPTYRevision
+        _ = state.app.localPTYRevision
         guard let id = stageContent.localSessionID else { return nil }
-        return sharedState.localSessions.first(where: { $0.id == id })
+        return state.app.localSessions.first(where: { $0.id == id })
     }
 
     var activeLocalPTYSession: LocalPTYSession? {
@@ -174,7 +173,7 @@ struct WorkbenchRootView: View {
     var body: some View {
         let allApprovals = model.allWorkbenchPendingApprovals
         let hasTierC = allApprovals.contains { $0.riskTier == .tierC }
-        let orchStore = model.orchestrationStore(for: state)
+        let orchStore = model.orchestrationPanel(for: state)
         let stage = stageContent
         let currentBot = stage.botID.flatMap { botStore.bot(id: $0) }
         let displayedTabID = stage.displayedTabID
@@ -231,15 +230,13 @@ struct WorkbenchRootView: View {
                     onNewWindow: { _ = model.workbenchRouter.openNewWorkbenchWindow(selecting: activeNode.id, focus: true) },
                     onOpenQuickLauncher: { model.presentWorkbenchQuickLauncher(for: activeNode.id, in: ownerWindow) },
                     onOpenCommandPalette: {
-                        model.presentCommandPalette(
-                            preferredSession: activeRemoteTerminal?.splitContainer.displaySession ?? activeRemoteTerminal
-                        )
+                        model.presentCommandPalette(in: ownerWindow)
                     },
                     onToggleCommandBar: { model.toggleWorkbenchCommandBar(in: ownerWindow) },
                     onOpenWorktrees: { state.worktreeSheetPresented = true },
                     onOpenOrchestration: { model.openWorkbenchOrchestration(.dagCanvas, in: ownerWindow) },
-                    onOpenSandboxPlanner: { model.openWorkbenchSandboxPlanner() },
-                    onOpenTeamGovernance: { model.openWorkbenchTeamGovernance(.members) },
+                    onOpenSandboxPlanner: { model.openWorkbenchSandboxPlanner(in: ownerWindow) },
+                    onOpenTeamGovernance: { model.openWorkbenchTeamGovernance(.members, in: ownerWindow) },
                     onOpenAuditSheet: { model.presentWorkbenchAuditSheet(in: ownerWindow) }
                 )
 

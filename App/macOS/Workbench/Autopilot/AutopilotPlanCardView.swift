@@ -4,7 +4,7 @@ import SwiftUI
 /// target node tier badges (`This Mac` / `T1 SSH` / `T2 SMLD` / `T3 Mesh`), retry cap,
 /// and `[1 键启动]` / `[编辑]` / `[取消]` controls.
 struct AutopilotPlanCardView: View {
-    @Bindable var store: AutopilotWorkbenchStore
+    @Bindable var store: AutopilotPanelState
     let plan: AutopilotPlanDraft
 
     private var isRunning: Bool { store.phase == .running }

@@ -43,18 +43,16 @@ extension WorkbenchRootView {
             onChangeBotSprite: { botID, sprite in botStore.updateSprite(sprite, for: botID) },
             onDetachBotSession: { botID in
                 if let bot = botStore.bot(id: botID),
-                   let sid = bot.activeSessionID ?? bot.sessionIDs.first {
-                    _ = botStore.detachSessionToStandalone(sid, from: botID)
+                   let sid = bot.sessionForDisplay(selected: state.selectedSessionID) ?? bot.sessionIDs.first {
+                    model.promoteBotSession(sid, from: botID, in: ownerWindow)
                 }
             },
             onRenameBot: { botID in state.botRenameTargetID = botID },
             onArchiveBot: { botID in
                 botStore.archiveBot(botID)
-                if state.selectedBotID == botID { state.selectedBotID = nil }
             },
             onDeleteBot: { botID in
                 botStore.deleteBot(botID)
-                if state.selectedBotID == botID { state.selectedBotID = nil }
             },
             onSelectSession: { nodeID, sessionID in
                 model.selectWorkbenchSession(nodeID: nodeID, sessionID: sessionID, in: ownerWindow)
@@ -96,12 +94,12 @@ extension WorkbenchRootView {
     }
 
     func foregroundCommand(for bot: WorkbenchBot) -> String? {
-        guard let sid = bot.activeSessionID ?? bot.sessionIDs.first else { return nil }
+        guard let sid = bot.sessionForDisplay(selected: state.selectedSessionID) ?? bot.sessionIDs.first else { return nil }
         if let remote = model.session(byTabID: sid) {
             let cmd = remote.splitContainer.displaySession.activeCommand.trimmingCharacters(in: .whitespacesAndNewlines)
             return cmd.isEmpty ? nil : cmd
         }
-        if let local = sharedState.localSessions.first(where: { $0.id == sid }) {
+        if let local = state.app.localSessions.first(where: { $0.id == sid }) {
             let cmd = local.launchCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return cmd.isEmpty ? nil : cmd
         }

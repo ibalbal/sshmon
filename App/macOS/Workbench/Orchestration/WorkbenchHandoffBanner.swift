@@ -6,7 +6,7 @@ import SSHMonCore
 /// 2) 30s sustained node resource pressure advisories (`sleep_idle_worktree` / `pause_next_dag_wave`)
 /// Strictly NEVER auto-dismisses on a timer (`accessibility.md › Cognitive`).
 struct WorkbenchHandoffBanner: View {
-    @Bindable var store: OrchestrationWorkbenchStore
+    @Bindable var store: OrchestrationPanelState
     var activeNodeName: String? = nil
     var isLocalNode: Bool = false
 

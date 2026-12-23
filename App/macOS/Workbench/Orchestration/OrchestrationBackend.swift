@@ -46,7 +46,7 @@ struct PendingAIOpsFixApproval: Identifiable, Equatable, Sendable {
     var boundWriteTarget: TerminalWriteTarget? = nil
 }
 
-/// Injectable async transport adapter backing `OrchestrationWorkbenchStore`.
+/// Injectable async transport adapter backing `OrchestrationPanelState`.
 struct OrchestrationBackend: Sendable {
     var isDemo: Bool
     var isMASBuild: Bool

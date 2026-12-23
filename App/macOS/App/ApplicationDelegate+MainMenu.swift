@@ -8,7 +8,7 @@ extension ApplicationDelegate {
     }
 
     var effectiveKeyWindow: NSWindow? {
-        testingKeyWindow ?? NSApp.keyWindow
+        keyWindowProvider()
     }
 
     func keyWorkbenchController() -> WorkbenchWindowController? {
@@ -23,7 +23,7 @@ extension ApplicationDelegate {
 
     func fallbackMenuHostID() -> UUID? {
         guard let model else { return nil }
-        if let wb = model.workbenchWindowController {
+        if let wb = keyWorkbenchController() {
             return wb.state.selectedNodeID
         }
         if let ws = model.primaryWorkspaceWindow {
@@ -36,7 +36,7 @@ extension ApplicationDelegate {
 
     @objc func newWorkbenchWindow(_ sender: Any?) {
         guard let model, !model.isUpdatingServers else { return }
-        let preferredNode = keyWorkbenchController()?.state.selectedNodeID ?? model.workbenchState.selectedNodeID
+        let preferredNode = keyWorkbenchController()?.state.selectedNodeID
         _ = model.workbenchRouter.openNewWorkbenchWindow(selecting: preferredNode, focus: true)
     }
 
@@ -61,13 +61,13 @@ extension ApplicationDelegate {
 
     @objc func createNewWorkbenchBot(_ sender: Any?) {
         guard let model, !model.isUpdatingServers else { return }
-        let target = keyWorkbenchController() ?? model.openPrimaryWorkbenchWindow(focus: true)
+        let target = keyWorkbenchController() ?? model.workbenchRouter.ensureWindow()
         model.workbenchRouter.openCreateBotSheet(for: target.state.selectedNodeID, in: target)
     }
 
     @objc func toggleWorkbenchCommandBar(_ sender: Any?) {
         guard let model, !model.isUpdatingServers else { return }
-        let target = keyWorkbenchController() ?? model.openPrimaryWorkbenchWindow(focus: true)
+        let target = keyWorkbenchController() ?? model.workbenchRouter.ensureWindow()
         model.toggleWorkbenchCommandBar(in: target)
     }
 
@@ -151,13 +151,13 @@ extension ApplicationDelegate {
 
     @objc func toggleWorkbenchAutopilot(_ sender: Any?) {
         guard let model else { return }
-        let target = keyWorkbenchController() ?? model.openPrimaryWorkbenchWindow(focus: true)
+        let target = keyWorkbenchController() ?? model.workbenchRouter.ensureWindow()
         target.state.autopilotVisible.toggle()
     }
 
     @objc func openWorkbenchWorktrees(_ sender: Any?) {
         guard let model else { return }
-        let target = keyWorkbenchController() ?? model.openPrimaryWorkbenchWindow(focus: true)
+        let target = keyWorkbenchController() ?? model.workbenchRouter.ensureWindow()
         target.state.worktreeSheetPresented = true
     }
 
@@ -166,15 +166,15 @@ extension ApplicationDelegate {
     }
 
     @objc func openWorkbenchTranscriptTimeline(_ sender: Any?) {
-        model?.openWorkbenchTranscriptTimeline()
+        model?.openWorkbenchTranscriptTimeline(in: keyWorkbenchController())
     }
 
     @objc func openWorkbenchSandboxPlanner(_ sender: Any?) {
-        model?.openWorkbenchSandboxPlanner()
+        model?.openWorkbenchSandboxPlanner(in: keyWorkbenchController())
     }
 
     @objc func openWorkbenchTeamGovernance(_ sender: Any?) {
-        model?.openWorkbenchTeamGovernance(.members)
+        model?.openWorkbenchTeamGovernance(.members, in: keyWorkbenchController())
     }
 
     @objc func openWorkbenchAuditLog(_ sender: Any?) {
@@ -208,24 +208,10 @@ extension ApplicationDelegate {
     @objc func openCommandPalette(_ sender: Any?) {
         guard let model else { return }
         if let workspace = keyWorkspaceController() {
-            model.presentCommandPalette(
-                preferredSession: workspace.terminalSession?.splitContainer.displaySession ?? workspace.terminalSession,
-                activeWorkspace: workspace
-            )
+            model.presentCommandPalette(activeWorkspace: workspace)
             return
         }
-        let wb = keyWorkbenchController() ?? model.workbenchWindowController
-        let preferredPane: SSHTerminalSession? = wb.flatMap { controller in
-            guard case .remote(let tabID, let paneID) = model.resolveWorkbenchStage(in: controller.state).terminal,
-                  let remote = model.session(byTabID: tabID) else {
-                return nil
-            }
-            return remote.splitContainer.session(for: paneID) ?? remote
-        }
-        model.presentCommandPalette(
-            preferredSession: preferredPane,
-            activeWorkspace: nil
-        )
+        model.presentCommandPalette(in: keyWorkbenchController())
     }
 
     @objc func quitAndStopBackgroundDaemon(_ sender: Any?) {
@@ -254,31 +240,31 @@ extension ApplicationDelegate {
             return model.map { !$0.isUpdatingServers } ?? false
         case #selector(newTerminalTabInCurrentDirectory(_:)):
             if let workspace = keyWorkspaceController() { return workspace.terminalSession != nil }
-            guard let model, let wb = keyWorkbenchController() ?? model.workbenchWindowController else { return false }
+            guard let model, let wb = keyWorkbenchController() else { return false }
             return model.workbenchRouter.hasActiveSessionToClose(in: wb.state)
         case #selector(smartCloseTabOrWindow(_:)):
             return validateSmartCloseMenuItem(menuItem)
         case #selector(toggleWorkspaceSFTPColumn(_:)):
             if keyWorkspaceController() != nil { return true }
-            guard let wb = keyWorkbenchController() ?? model?.workbenchWindowController else { return false }
+            guard let wb = keyWorkbenchController() else { return false }
             return wb.state.selectedNodeID != WorkbenchNodeItem.localMacNodeID
         case #selector(toggleWorkspaceMonitorColumn(_:)):
             if let workspace = keyWorkspaceController() {
                 return workspace.terminalSession != nil || workspace.sftpSession != nil
             }
-            guard let wb = keyWorkbenchController() ?? model?.workbenchWindowController else { return false }
+            guard let wb = keyWorkbenchController() else { return false }
             return wb.state.selectedNodeID != WorkbenchNodeItem.localMacNodeID
         case #selector(toggleWorkbenchSidebar(_:)):
-            let shown = (keyWorkbenchController()?.state ?? model?.workbenchState)?.sidebarVisible ?? true
+            guard let shown = keyWorkbenchController()?.state.sidebarVisible else { return false }
             menuItem.title = shown ? "隐藏侧边栏" : "显示侧边栏"
             return model != nil
         case #selector(toggleWorkbenchCompanionDrawer(_:)):
-            let shown = (keyWorkbenchController()?.state ?? model?.workbenchState)?.companionVisible ?? false
+            guard let shown = keyWorkbenchController()?.state.companionVisible else { return false }
             menuItem.title = shown ? "隐藏右侧检查器" : "显示右侧检查器"
             return model != nil
         case #selector(selectWorkbenchInspectorTabByNumber(_:)):
-            let state = keyWorkbenchController()?.state ?? model?.workbenchState
-            let isLocal = (state?.selectedNodeID ?? WorkbenchNodeItem.localMacNodeID) == WorkbenchNodeItem.localMacNodeID
+            guard let state = keyWorkbenchController()?.state else { return false }
+            let isLocal = state.selectedNodeID == WorkbenchNodeItem.localMacNodeID
             if let tab = WorkbenchCompanionTab.tab(forShortcutDigit: menuItem.tag, isLocal: isLocal) {
                 menuItem.title = "检查器：\(tab.title)"
                 return true
@@ -286,19 +272,17 @@ extension ApplicationDelegate {
             menuItem.title = "检查器标签 \(menuItem.tag)"
             return false
         case #selector(focusPreviousSplitPane(_:)), #selector(focusNextSplitPane(_:)):
-            guard let model, let wb = keyWorkbenchController() ?? model.workbenchWindowController,
+            guard let model, let wb = keyWorkbenchController(),
                   let remoteID = model.resolveWorkbenchStage(in: wb.state).remoteTabID,
                   let remote = model.session(byTabID: remoteID) else { return false }
             return remote.splitContainer.hasSplits
         case #selector(selectPreviousWorkspaceTab(_:)), #selector(selectNextWorkspaceTab(_:)):
             if let workspace = keyWorkspaceController() { return workspace.openTabs.count > 1 }
-            guard let model else { return false }
-            let state = keyWorkbenchController()?.state ?? model.workbenchState
+            guard let model, let state = keyWorkbenchController()?.state else { return false }
             return model.workbenchRouter.orderedSessions(for: state).count > 1
         case #selector(selectWorkspaceTabByNumber(_:)):
             if let workspace = keyWorkspaceController() { return !workspace.openTabs.isEmpty }
-            guard let model else { return false }
-            let state = keyWorkbenchController()?.state ?? model.workbenchState
+            guard let model, let state = keyWorkbenchController()?.state else { return false }
             return !model.workbenchRouter.orderedSessions(for: state).isEmpty
         default:
             return model != nil

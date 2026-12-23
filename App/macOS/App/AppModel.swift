@@ -91,6 +91,8 @@ final class AppModel {
     let idleSleepController: IdleSleepAssertionController
     var states: [UUID: HostState] = [:]
     @ObservationIgnored var connections: [UUID: ConnectionController] = [:]
+    let workbenchApp = WorkbenchAppState()
+    @ObservationIgnored var workbenchWindows: [WorkbenchWindowController] = []
     var workspaceWindows: [WorkspaceWindowController] = []
     var terminalSessions: [SSHTerminalSession] = []
     var sftpSessions: [SFTPSessionKey: SSHSFTPSession] = [:]

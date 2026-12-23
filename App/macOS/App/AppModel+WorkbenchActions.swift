@@ -5,84 +5,27 @@ import SSHMonCore
 extension AppModel {
     // MARK: - Window Lifecycle & Multi-Window Registry
 
-    func registerWorkbenchWindow(_ controller: WorkbenchWindowController) {
-        let wb = workbenchState
-        if !wb.windowControllers.contains(where: { $0 === controller }) {
-            wb.windowControllers.append(controller)
-        }
-        if controller.isPrimaryWindow || wb.windowController == nil {
-            wb.windowController = controller
-        }
-    }
-
-    func unregisterWorkbenchWindow(_ controller: WorkbenchWindowController) {
-        let wb = workbenchState
-        wb.windowControllers.removeAll { $0 === controller }
-        if wb.windowController === controller {
-            wb.windowController = wb.windowControllers.first(where: \.isPrimaryWindow)
-                ?? wb.windowControllers.last
-        }
-    }
-
-    @discardableResult
-    func openPrimaryWorkbenchWindow(selecting hostID: UUID? = nil, focus: Bool = true) -> WorkbenchWindowController {
-        let wb = workbenchState
-        wb.loadPersistedLayoutIfNeeded(from: defaults, isDemo: isDemo)
-        if let hostID, states[hostID] != nil {
-            let switchedNode = (wb.selectedNodeID != hostID)
-            wb.selectedNodeID = hostID
-            wb.expandedNodeIDs.insert(hostID)
-            wb.reconcileCompanionTab(isLocal: false)
-            selectedID = hostID
-            if switchedNode {
-                wb.selectedSessionID = latestStandaloneSessionID(for: hostID)
-            }
-        } else if hostID == WorkbenchNodeItem.localMacNodeID {
-            let switchedNode = (wb.selectedNodeID != WorkbenchNodeItem.localMacNodeID)
-            wb.selectedNodeID = WorkbenchNodeItem.localMacNodeID
-            wb.expandedNodeIDs.insert(WorkbenchNodeItem.localMacNodeID)
-            wb.reconcileCompanionTab(isLocal: true)
-            if switchedNode {
-                wb.selectedSessionID = latestStandaloneSessionID(for: WorkbenchNodeItem.localMacNodeID)
-            }
-        }
-        let controller: WorkbenchWindowController
-        if let existing = wb.windowControllers.first(where: \.isPrimaryWindow) ?? wb.windowController {
-            controller = existing
-        } else {
-            let created = WorkbenchWindowController(model: self, state: wb)
-            registerWorkbenchWindow(created)
-            controller = created
-        }
-        controller.present(focus: focus)
+    func makeWorkbenchWindow() -> WorkbenchWindowController {
+        let offset = CGFloat(workbenchWindows.count % 6) * 26
+        let controller = WorkbenchWindowController(model: self, cascadeOffset: offset)
+        workbenchWindows.append(controller)
         return controller
     }
 
-    /// Creates a secondary independent `WorkbenchWindow` (`⌘N` / "在新窗口打开").
+    func unregisterWorkbenchWindow(_ controller: WorkbenchWindowController) {
+        workbenchWindows.removeAll { $0 === controller }
+    }
+
     @discardableResult
     func createAdditionalWorkbenchWindow(selecting hostID: UUID? = nil, focus: Bool = true) -> WorkbenchWindowController {
-        let wb = workbenchState
-        if wb.windowControllers.isEmpty && wb.windowController == nil {
-            return openPrimaryWorkbenchWindow(selecting: hostID, focus: focus)
-        }
-        let windowState = WorkbenchState()
-        windowState.loadPersistedLayoutIfNeeded(from: defaults, isDemo: isDemo)
-        windowState.sessionSortMode = wb.sessionSortMode
-        let resolvedNode = hostID ?? wb.selectedNodeID
-        if resolvedNode != WorkbenchNodeItem.localMacNodeID, states[resolvedNode] != nil {
-            windowState.selectedNodeID = resolvedNode
-            windowState.selectedSessionID = latestStandaloneSessionID(for: resolvedNode)
-            windowState.reconcileCompanionTab(isLocal: false)
-        } else {
-            windowState.selectedNodeID = WorkbenchNodeItem.localMacNodeID
-            windowState.selectedSessionID = latestStandaloneSessionID(for: WorkbenchNodeItem.localMacNodeID)
-            windowState.reconcileCompanionTab(isLocal: true)
-        }
-        let offset = CGFloat((wb.windowControllers.count) % 6) * 26
-        let created = WorkbenchWindowController(model: self, state: windowState, cascadeOffset: offset)
-        registerWorkbenchWindow(created)
-        created.present(focus: focus)
-        return created
+        let source = workbenchWindow(for: NSApp.keyWindow)
+        let controller = makeWorkbenchWindow()
+        let wb = controller.state
+        if let source { wb.sessionSortMode = source.state.sessionSortMode }
+        let node = hostID ?? source?.state.selectedNodeID ?? WorkbenchNodeItem.localMacNodeID
+        workbenchRouter.applyNodeSelection(node, in: wb)
+        controller.present(focus: focus)
+        return controller
     }
 
     // MARK: - Session Presentation Tracking
@@ -99,7 +42,7 @@ extension AppModel {
         excludingWorkbench excludedWorkbench: WorkbenchWindowController? = nil,
         excludingWorkspace excludedWorkspace: WorkspaceWindowController? = nil
     ) -> Bool {
-        if workbenchState.windowControllers.contains(where: { controller in
+        if workbenchWindows.contains(where: { controller in
             guard controller !== excludedWorkbench && controller.isOpenInDock else { return false }
             if controller.state.presentedRemoteSessionID == sessionID
                 || resolveWorkbenchStage(in: controller.state).displayedTabID == sessionID {
@@ -132,7 +75,7 @@ extension AppModel {
         hostID: UUID,
         excluding excludedController: WorkbenchWindowController? = nil
     ) -> Bool {
-        if workbenchState.windowControllers.contains(where: {
+        if workbenchWindows.contains(where: {
             $0 !== excludedController && $0.isOpenInDock && $0.state.presentedSFTPHostID == hostID
         }) {
             return true
@@ -154,7 +97,7 @@ extension AppModel {
         activateIn window: NSWindow? = nil,
         focus: Bool = false
     ) {
-        let owner = workbenchState.windowControllers.first(where: { $0.state === state })
+        let owner = workbenchWindow(for: state)
         let previousID = state.presentedRemoteSessionID
         var changed = (previousID != nextSessionID)
         if let previousID, previousID != nextSessionID,
@@ -180,7 +123,7 @@ extension AppModel {
     }
 
     func syncWorkbenchPresentedSFTP(for nextHostID: UUID?, in state: WorkbenchState) {
-        let owner = workbenchState.windowControllers.first(where: { $0.state === state })
+        let owner = workbenchWindow(for: state)
         let previousHostID = state.presentedSFTPHostID
         if let previousHostID, previousHostID != nextHostID,
            let previous = existingSFTPSession(for: previousHostID),
@@ -205,20 +148,6 @@ extension AppModel {
 
     // MARK: - Node & Session Selection
 
-    func selectLocalWorkbenchNode(openWindow: Bool = false) {
-        let wb = workbenchState
-        wb.selectedBotID = nil
-        wb.selectedNodeID = WorkbenchNodeItem.localMacNodeID
-        wb.expandedNodeIDs.insert(WorkbenchNodeItem.localMacNodeID)
-        wb.reconcileCompanionTab(isLocal: true)
-        wb.selectedSessionID = latestStandaloneSessionID(for: WorkbenchNodeItem.localMacNodeID)
-        syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
-        syncWorkbenchPresentedSFTP(for: nil, in: wb)
-        if openWindow {
-            _ = openPrimaryWorkbenchWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: true)
-        }
-    }
-
     /// Single-click Node behavior (ZERO "choose terminal vs AI" gate):
     /// switches directly to the node's latest standalone terminal, OR immediately creates & connects
     /// a pure terminal `Session` when `connectIfEmpty == true`.
@@ -227,9 +156,9 @@ extension AppModel {
         in controller: WorkbenchWindowController? = nil,
         connectIfEmpty: Bool = true
     ) {
-        let resolvedController = controller ?? workbenchWindowController
-        let wb = resolvedController?.state ?? workbenchState
-        let visibleWin = (resolvedController?.window.isVisible == true) ? resolvedController?.window : nil
+        let resolvedController = controller ?? workbenchRouter.ensureWindow()
+        let wb = resolvedController.state
+        let visibleWin = resolvedController.window.isVisible ? resolvedController.window : nil
 
         wb.selectedBotID = nil
         wb.selectedNodeID = nodeID
@@ -277,18 +206,18 @@ extension AppModel {
                 syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
             }
         }
-        resolvedController?.updateWindowTitle()
+        resolvedController.updateWindowTitle()
         refreshDetailVisibility()
     }
 
     func selectWorkbenchSession(nodeID: UUID, sessionID: UUID, in controller: WorkbenchWindowController? = nil) {
-        let resolvedController = controller ?? workbenchWindowController
-        let wb = resolvedController?.state ?? workbenchState
-        let visibleWin = (resolvedController?.window.isVisible == true) ? resolvedController?.window : nil
+        let resolvedController = controller ?? workbenchRouter.ensureWindow()
+        let wb = resolvedController.state
+        let visibleWin = resolvedController.window.isVisible ? resolvedController.window : nil
 
         // Selecting a Bot-owned session focuses that Bot; selecting a standalone session enters pure terminal mode.
         if let owningBot = workbenchBotStore.bot(owningSession: sessionID) {
-            workbenchBotStore.selectBotSession(sessionID, in: owningBot.id)
+            wb.selectedSessionID = sessionID
             selectWorkbenchBot(owningBot.id, in: resolvedController)
             return
         }
@@ -300,8 +229,8 @@ extension AppModel {
             wb.selectedSessionID = sessionID
             syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
             syncWorkbenchPresentedSFTP(for: nil, in: wb)
-            if let idx = workbenchState.localSessions.firstIndex(where: { $0.id == sessionID }) {
-                workbenchState.localSessions[idx].hasCompletedUnreadTask = false
+            if let idx = workbenchApp.localSessions.firstIndex(where: { $0.id == sessionID }) {
+                workbenchApp.localSessions[idx].hasCompletedUnreadTask = false
             }
             localPTYSession(for: sessionID)?.focus(in: visibleWin)
         } else if states[nodeID] != nil {
@@ -324,25 +253,25 @@ extension AppModel {
                 focus: true
             )
         }
-        resolvedController?.updateWindowTitle()
+        resolvedController.updateWindowTitle()
         refreshDetailVisibility()
     }
 
     // MARK: - Closing Sessions
 
     func requestCloseWorkbenchRemoteTab(_ tabID: UUID, in controller: WorkbenchWindowController? = nil) {
-        let window = controller?.window ?? session(byTabID: tabID)?.terminal.window ?? workbenchWindowController?.window
+        let window = controller?.window ?? session(byTabID: tabID)?.terminal.window ?? NSApp.keyWindow
         requestCloseRemoteTab(tabID, in: window)
     }
 
     func presentWorkbenchQuickLauncher(for nodeID: UUID? = nil, in controller: WorkbenchWindowController? = nil) {
-        let wb = (controller ?? workbenchWindowController)?.state ?? workbenchState
+        let wb = (controller ?? workbenchRouter.ensureWindow()).state
         wb.quickLauncherNodeID = nodeID ?? wb.selectedNodeID
         wb.quickLauncherPresented = true
     }
 
     func presentWorkbenchAuditSheet(in controller: WorkbenchWindowController? = nil) {
-        let wb = (controller ?? workbenchWindowController)?.state ?? workbenchState
+        let wb = (controller ?? workbenchRouter.ensureWindow()).state
         wb.auditSheetPresented = true
         guard !isDemo else { return }
         Task { @MainActor [weak self] in

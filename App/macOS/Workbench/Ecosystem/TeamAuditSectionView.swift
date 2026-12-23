@@ -4,7 +4,7 @@ import SSHMonCore
 /// Tamper-evident team audit log viewer with action/actor filtering and one-click dual
 /// local SHA-256 (`AuditChainLocalVerifier`) + server (`/audit/verify`) integrity check.
 struct TeamAuditSectionView: View {
-    @Bindable var store: EcosystemWorkbenchStore
+    @Bindable var store: EcosystemPanelState
     @State private var copiedHeadHash = false
 
     var body: some View {
@@ -213,7 +213,7 @@ struct TeamAuditSectionView: View {
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
-                Text(verbatim: EcosystemPalette.relativeTime(fromUnixMs: entry.createdAtUnixMs, nowMs: store.nowMs()))
+                Text(verbatim: EcosystemPalette.relativeTime(fromUnixMs: entry.createdAtUnixMs, nowMs: store.data.nowMs()))
                     .font(.system(size: 10)).monospacedDigit().foregroundStyle(SettingsPalette.tertiaryText)
             }
             if !safeSummary.isEmpty {

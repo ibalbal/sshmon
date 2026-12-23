@@ -36,9 +36,9 @@ extension TerminalCommandPaletteController {
                 icon: "point.3.connected.trianglepath.dotted",
                 shortcutHint: "⌥⌘G",
                 searchKeywords: "dag orchestration handoff aiops bot gate 编排 触发 交接 巡检",
-                perform: { [weak self, weak model] _ in
+                perform: { [weak self, weak model, weak owner = context.workbench] _ in
                     self?.dismiss()
-                    model?.openWorkbenchOrchestration(.dagCanvas)
+                    model?.openWorkbenchOrchestration(.dagCanvas, in: owner)
                 }
             ))
             appendEcosystemActionItems(for: model, into: &items)
@@ -82,10 +82,11 @@ extension TerminalCommandPaletteController {
                         perform: { [weak self] _ in
                             guard let self else { return }
                             let model = self.context.model
+                            let workbench = self.context.workbench
                             let selectTab = self.context.selectTab
                             self.dismiss()
                             if let model {
-                                model.focusTerminalTarget(hostID: pane.server.id, tabID: tab.id, paneID: pane.id)
+                                model.focusTerminalTarget(hostID: pane.server.id, tabID: tab.id, paneID: pane.id, in: workbench)
                             } else {
                                 tab.splitContainer.focus(pane.id, makeFirstResponder: true)
                                 selectTab?(tab.id)
@@ -147,7 +148,6 @@ extension TerminalCommandPaletteController {
                     perform: { [weak self] shouldExecute in
                         guard let self else { return }
                         let cmd = snippet.render()
-                        self.dismiss()
                         self.dispatchCommandToTerminal(cmd, execute: shouldExecute)
                     }
                 )
@@ -454,9 +454,9 @@ extension TerminalCommandPaletteController {
                     title: "新建 Bot 并派发任务", subtitle: "创建跨机智能 Bot 并用一句话下发任务",
                     icon: "sparkles", shortcutHint: "⇧⌘B",
                     searchKeywords: "bot new agent ai autopilot 新建 智能 派发 任务",
-                    perform: { [weak self, weak model] _ in
+                    perform: { [weak self, weak model, weak owner = context.workbench] _ in
                         self?.dismiss()
-                        model?.workbenchRouter.openCreateBotSheet()
+                        model?.workbenchRouter.openCreateBotSheet(in: owner)
                     }
                 )
             )
@@ -466,9 +466,9 @@ extension TerminalCommandPaletteController {
                     title: "打开 DAG 步骤图与编排画布…", subtitle: "查看多步骤执行图与触发条件",
                     icon: "point.3.connected.trianglepath.dotted", shortcutHint: "⌥⌘G",
                     searchKeywords: "dag orchestration graph workflow 编排 步骤图 触发",
-                    perform: { [weak self, weak model] _ in
+                    perform: { [weak self, weak model, weak owner = context.workbench] _ in
                         self?.dismiss()
-                        model?.openWorkbenchOrchestration(.dagCanvas)
+                        model?.openWorkbenchOrchestration(.dagCanvas, in: owner)
                     }
                 )
             )

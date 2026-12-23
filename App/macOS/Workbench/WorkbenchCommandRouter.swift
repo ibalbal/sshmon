@@ -19,16 +19,9 @@ struct WorkbenchCommandRouter {
 
     // MARK: - Window Resolution
 
-    func resolveTargetWindow(
-        preferred: WorkbenchWindowController? = nil,
-        keyWindow: NSWindow? = nil
-    ) -> WorkbenchWindowController? {
-        if let preferred { return preferred }
-        if let key = keyWindow ?? NSApp.keyWindow,
-           let matched = model.workbenchWindow(for: key) {
-            return matched
-        }
-        return model.workbenchWindowController
+    // Non-opening commands (e.g. split, close, navigation) require their own window.
+    private func commandWindow(_ preferred: WorkbenchWindowController?) -> WorkbenchWindowController? {
+        preferred ?? model.workbenchWindow(for: NSApp.keyWindow)
     }
 
     @discardableResult
@@ -41,14 +34,16 @@ struct WorkbenchCommandRouter {
         if inNewWindow {
             return openNewWorkbenchWindow(selecting: nodeID, focus: focus)
         }
-        if let target = resolveTargetWindow(preferred: preferred) {
+        let target = commandWindow(preferred)
+            ?? NSApp.orderedWindows.lazy.compactMap { model.workbenchWindow(for: $0) }.first
+        if let target {
             if let nodeID {
                 applyNodeSelection(nodeID, in: target.state)
             }
             target.present(focus: focus)
             return target
         }
-        return model.openPrimaryWorkbenchWindow(selecting: nodeID, focus: focus)
+        return model.createAdditionalWorkbenchWindow(selecting: nodeID, focus: focus)
     }
 
     @discardableResult
@@ -78,11 +73,11 @@ struct WorkbenchCommandRouter {
         guard !model.isUpdatingServers, !model.isShuttingDown else { return nil }
         if hostID == WorkbenchNodeItem.localMacNodeID {
             let controller = ensureWindow(selecting: hostID, preferred: preferred, inNewWindow: inNewWindow, focus: focus)
-            let owned = model.workbenchState.botStore?.ownedSessionIDs ?? []
+            let owned = model.workbenchApp.botStore?.ownedSessionIDs ?? []
             let selectedStandaloneLocal: UUID? = {
                 guard let selected = controller.state.selectedSessionID,
                       WorkbenchStageResolution.isStandaloneSession(selected, botOwnedSessionIDs: owned),
-                      model.workbenchState.localSessions.contains(where: { $0.id == selected }) else {
+                      model.workbenchApp.localSessions.contains(where: { $0.id == selected }) else {
                     return nil
                 }
                 return selected
@@ -133,7 +128,7 @@ struct WorkbenchCommandRouter {
         model.strip?.closePreview()
 
         if toggleIfAlreadyShowing, !inNewWindow,
-           let existing = resolveTargetWindow(preferred: preferred),
+           let existing = commandWindow(preferred),
            existing.window.isVisible,
            existing.state.selectedNodeID == hostID,
            existing.state.companionVisible,
@@ -162,7 +157,7 @@ struct WorkbenchCommandRouter {
               let session = model.session(byTabID: tabID) else {
             return
         }
-        let targetPane = session.splitContainer.session(for: paneID) ?? session.splitContainer.displaySession
+        guard let targetPane = session.splitContainer.session(for: paneID) else { return }
         targetPane.sendShellCommand(command, execute: execute)
     }
 
@@ -173,10 +168,8 @@ struct WorkbenchCommandRouter {
         in preferred: WorkbenchWindowController? = nil,
         directory: String = "~"
     ) {
-        let controller = resolveTargetWindow(preferred: preferred)
-        let targetNodeID = nodeID
-            ?? controller?.state.selectedNodeID
-            ?? model.workbenchState.selectedNodeID
+        let controller = ensureWindow(preferred: preferred)
+        let targetNodeID = nodeID ?? controller.state.selectedNodeID
         let request = WorkbenchLaunchRequest(
             nodeID: targetNodeID,
             directory: directory,
@@ -209,8 +202,8 @@ struct WorkbenchCommandRouter {
         in preferred: WorkbenchWindowController? = nil,
         fromSessionID: UUID? = nil
     ) {
-        let controller = resolveTargetWindow(preferred: preferred)
-        let state = controller?.state ?? model.workbenchState
+        let controller = ensureWindow(preferred: preferred)
+        let state = controller.state
 
         if let sourceID = fromSessionID, let sourceRemote = model.session(byTabID: sourceID) {
             let dir = sourceRemote.currentWorkingDirectoryForNewTab ?? "~"
@@ -227,7 +220,7 @@ struct WorkbenchCommandRouter {
         switch model.resolveWorkbenchStage(in: state).terminal {
         case .local(let localID):
             let localDir = model.localPTYSession(for: localID)?.directory
-                ?? model.workbenchState.localSessions.first(where: { $0.id == localID })?.directory
+                ?? model.workbenchApp.localSessions.first(where: { $0.id == localID })?.directory
                 ?? "~"
             openInstantShell(on: WorkbenchNodeItem.localMacNodeID, in: controller, directory: localDir)
 
@@ -253,8 +246,7 @@ struct WorkbenchCommandRouter {
     // MARK: - Sidebar, Inspector & Contextual Tabs (`⌘\`, `⌥⌘]`, `⇧⌘E`, `⌃⌘S`, `⌥⌘1..4`)
 
     func toggleSidebar(in preferred: WorkbenchWindowController? = nil) {
-        guard let controller = resolveTargetWindow(preferred: preferred) else {
-            model.workbenchState.setSidebarVisible(!model.workbenchState.sidebarVisible)
+        guard let controller = commandWindow(preferred) else {
             return
         }
         controller.state.setSidebarVisible(
@@ -264,11 +256,11 @@ struct WorkbenchCommandRouter {
     }
 
     func toggleInspector(in preferred: WorkbenchWindowController? = nil) {
-        let controller = resolveTargetWindow(preferred: preferred)
-        let state = controller?.state ?? model.workbenchState
+        guard let controller = commandWindow(preferred) else { return }
+        let state = controller.state
         let isLocal = (state.selectedNodeID == WorkbenchNodeItem.localMacNodeID)
         state.reconcileCompanionTab(isLocal: isLocal)
-        state.setCompanionVisible(!state.companionVisible, windowWidth: controller?.window.frame.width)
+        state.setCompanionVisible(!state.companionVisible, windowWidth: controller.window.frame.width)
     }
 
     /// Fixes `toggleMonitorCollapsed` bug: if inspector is open on a different tab (e.g. `.files`),
@@ -277,19 +269,19 @@ struct WorkbenchCommandRouter {
         _ tab: WorkbenchCompanionTab,
         in preferred: WorkbenchWindowController? = nil
     ) {
-        let controller = resolveTargetWindow(preferred: preferred)
-        let state = controller?.state ?? model.workbenchState
+        guard let controller = commandWindow(preferred) else { return }
+        let state = controller.state
         let isLocal = (state.selectedNodeID == WorkbenchNodeItem.localMacNodeID)
         let allowed = WorkbenchCompanionTab.visibleTabs(isLocal: isLocal)
         guard allowed.contains(tab) else { return }
         if state.companionVisible && state.companionTab == tab {
-            state.setCompanionVisible(false, windowWidth: controller?.window.frame.width)
+            state.setCompanionVisible(false, windowWidth: controller.window.frame.width)
             if tab == .files {
                 model.syncWorkbenchPresentedSFTP(for: nil, in: state)
             }
         } else {
             state.companionTab = tab
-            state.setCompanionVisible(true, windowWidth: controller?.window.frame.width)
+            state.setCompanionVisible(true, windowWidth: controller.window.frame.width)
             if tab == .files, !isLocal, model.states[state.selectedNodeID] != nil {
                 model.ensureWorkbenchSFTPSessionPresented(for: state.selectedNodeID, in: state)
             } else if tab != .files {
@@ -303,12 +295,12 @@ struct WorkbenchCommandRouter {
         atShortcutDigit digit: Int,
         in preferred: WorkbenchWindowController? = nil
     ) {
-        let controller = resolveTargetWindow(preferred: preferred)
-        let state = controller?.state ?? model.workbenchState
+        guard let controller = commandWindow(preferred) else { return }
+        let state = controller.state
         let isLocal = (state.selectedNodeID == WorkbenchNodeItem.localMacNodeID)
         guard let target = WorkbenchCompanionTab.tab(forShortcutDigit: digit, isLocal: isLocal) else { return }
         state.companionTab = target
-        state.setCompanionVisible(true, windowWidth: controller?.window.frame.width)
+        state.setCompanionVisible(true, windowWidth: controller.window.frame.width)
         if target == .files, !isLocal, model.states[state.selectedNodeID] != nil {
             model.ensureWorkbenchSFTPSessionPresented(for: state.selectedNodeID, in: state)
         } else {
@@ -328,8 +320,8 @@ struct WorkbenchCommandRouter {
     }
 
     func stepActiveSession(by delta: Int, in preferred: WorkbenchWindowController? = nil) {
-        let controller = resolveTargetWindow(preferred: preferred)
-        let state = controller?.state ?? model.workbenchState
+        guard let controller = commandWindow(preferred) else { return }
+        let state = controller.state
         let entries = orderedSessions(for: state)
         guard entries.count > 1 else { return }
         let currentID = currentActiveSessionID(in: state)
@@ -341,8 +333,8 @@ struct WorkbenchCommandRouter {
 
     func selectSession(atShortcutIndex oneBased: Int, in preferred: WorkbenchWindowController? = nil) {
         guard (1...9).contains(oneBased) else { return }
-        let controller = resolveTargetWindow(preferred: preferred)
-        let state = controller?.state ?? model.workbenchState
+        guard let controller = commandWindow(preferred) else { return }
+        let state = controller.state
         let entries = orderedSessions(for: state)
         guard !entries.isEmpty else { return }
         let targetIdx = oneBased == 9 ? (entries.count - 1) : (oneBased - 1)
@@ -392,8 +384,8 @@ struct WorkbenchCommandRouter {
     // MARK: - Split & Focus Helpers (`⌘D`, `⇧⌘D`, `⌥⌘I`, `⌥⌘←`, `⌥⌘→`)
 
     func splitActiveRemotePane(axis: TerminalSplitTree.Axis, in preferred: WorkbenchWindowController? = nil) {
-        let controller = resolveTargetWindow(preferred: preferred)
-        let state = controller?.state ?? model.workbenchState
+        guard let controller = commandWindow(preferred) else { return }
+        let state = controller.state
         guard case .remote(let remoteID, let paneID) = model.resolveWorkbenchStage(in: state).terminal,
               let remote = model.session(byTabID: remoteID),
               remote.splitContainer.canSplit else { return }
@@ -401,8 +393,8 @@ struct WorkbenchCommandRouter {
     }
 
     func toggleBroadcastInput(in preferred: WorkbenchWindowController? = nil) {
-        let controller = resolveTargetWindow(preferred: preferred)
-        let state = controller?.state ?? model.workbenchState
+        guard let controller = commandWindow(preferred) else { return }
+        let state = controller.state
         guard let remoteID = model.resolveWorkbenchStage(in: state).remoteTabID,
               let remote = model.session(byTabID: remoteID),
               remote.splitContainer.hasSplits else { return }
@@ -410,8 +402,8 @@ struct WorkbenchCommandRouter {
     }
 
     func focusAdjacentPane(delta: Int, in preferred: WorkbenchWindowController? = nil) {
-        let controller = resolveTargetWindow(preferred: preferred)
-        let state = controller?.state ?? model.workbenchState
+        guard let controller = commandWindow(preferred) else { return }
+        let state = controller.state
         guard let remoteID = model.resolveWorkbenchStage(in: state).remoteTabID,
               let remote = model.session(byTabID: remoteID),
               remote.splitContainer.hasSplits else { return }
@@ -424,22 +416,16 @@ struct WorkbenchCommandRouter {
 
     // MARK: - Internal Helpers
 
-    private func applyNodeSelection(_ nodeID: UUID, in state: WorkbenchState) {
-        if nodeID == WorkbenchNodeItem.localMacNodeID {
-            let switched = (state.selectedNodeID != nodeID)
+    func applyNodeSelection(_ nodeID: UUID, in state: WorkbenchState) {
+        let isLocal = nodeID == WorkbenchNodeItem.localMacNodeID
+        guard isLocal || model.states[nodeID] != nil else { return }
+        if state.selectedNodeID != nodeID || (state.selectedSessionID == nil && state.selectedBotID == nil) {
+            state.selectedBotID = nil
             state.selectedNodeID = nodeID
-            state.reconcileCompanionTab(isLocal: true)
-            if switched {
-                state.selectedSessionID = model.latestStandaloneSessionID(for: nodeID)
-            }
-        } else if model.states[nodeID] != nil {
-            let switched = (state.selectedNodeID != nodeID)
-            state.selectedNodeID = nodeID
-            state.reconcileCompanionTab(isLocal: false)
-            model.selectedID = nodeID
-            if switched {
-                state.selectedSessionID = model.latestStandaloneSessionID(for: nodeID)
-            }
+            state.selectedSessionID = model.latestStandaloneSessionID(for: nodeID)
         }
+        state.expandedNodeIDs.insert(nodeID)
+        state.reconcileCompanionTab(isLocal: isLocal)
+        if !isLocal { model.selectedID = nodeID }
     }
 }

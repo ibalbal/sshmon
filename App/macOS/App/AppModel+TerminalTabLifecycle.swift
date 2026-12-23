@@ -165,9 +165,8 @@ extension AppModel {
 
     func removeSettledRemoteTab(_ tabID: UUID) {
         let hostID = session(byTabID: tabID)?.server.id
-        let allStates = ([workbenchState] + workbenchState.windowControllers.map(\.state))
-        var visited = Set<ObjectIdentifier>()
-        for state in allStates where visited.insert(ObjectIdentifier(state)).inserted {
+        for controller in workbenchWindows {
+            let state = controller.state
             if state.presentedRemoteSessionID == tabID {
                 syncWorkbenchPresentedRemoteSession(to: nil, in: state)
             }
@@ -182,10 +181,10 @@ extension AppModel {
         if let hostID, activeTerminalByHost[hostID] == tabID {
             activeTerminalByHost[hostID] = standaloneSessions(for: hostID).last?.id
         }
-        workbenchState.botStore?.removeClosedSession(tabID)
-        let owned = workbenchState.botStore?.ownedSessionIDs ?? []
-        visited.removeAll()
-        for state in allStates where visited.insert(ObjectIdentifier(state)).inserted {
+        workbenchApp.botStore?.removeClosedSession(tabID)
+        let owned = workbenchApp.botStore?.ownedSessionIDs ?? []
+        for owner in workbenchWindows {
+            let state = owner.state
             if state.selectedSessionID == tabID {
                 let fallbackID = hostID.flatMap {
                     WorkbenchStageResolution.fallbackStandaloneSessionID(
@@ -194,8 +193,7 @@ extension AppModel {
                     )
                 }
                 state.selectedSessionID = fallbackID
-                let owner = workbenchState.windowControllers.first(where: { $0.state === state })
-                let visibleWin = (owner?.window.isVisible == true) ? owner?.window : nil
+                let visibleWin = owner.window.isVisible ? owner.window : nil
                 syncWorkbenchPresentedRemoteSession(
                     to: visibleWin != nil ? fallbackID : nil,
                     in: state,

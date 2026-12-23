@@ -34,13 +34,13 @@ extension AppModel {
     var connectSelected: (() -> Void)? { { [weak self] in self?.startSelected() } }
     var resetPosition: (() -> Void)? { { [weak self] in
         guard let self, let id = selectedID else { return }
-        openPrimaryWorkbenchWindow(selecting: id, focus: true)
+        workbenchRouter.ensureWindow(selecting: id, focus: true)
     } }
     var forgetCredentials: ((ServerDefinition) -> Void)? { { [weak self] in self?.forget(for: $0) } }
 
     func showInitialPanels() {
         // Fresh installs keep the optional edge strip hidden (`stripVisible = false`)
-        // and open the primary `.regular` WorkbenchWindow with `This Mac` pinned first.
+        // and open a `.regular` WorkbenchWindow with `This Mac` pinned first.
         if defaults.object(forKey: "strip.visible.v1") == nil {
             stripVisible = false
         }
@@ -48,7 +48,7 @@ extension AppModel {
             detachedHostIDs.removeAll()
             persistDetachedPanels()
         }
-        openPrimaryWorkbenchWindow(selecting: selectedID, focus: true)
+        workbenchRouter.ensureWindow(selecting: selectedID, focus: true)
         if stripVisible { showStrip() }
         refreshDetailVisibility()
         if !isDemo {
@@ -95,7 +95,7 @@ extension AppModel {
     func addOrSelectPeerSelfServer(_ node: MeshNodeInfo) {
         if meshController.isSelfOrStaleLocalNode(node) {
             // `This Mac` is always pinned first as a first-class execution node in the Workbench.
-            selectLocalWorkbenchNode(openWindow: true)
+            selectWorkbenchNode(WorkbenchNodeItem.localMacNodeID, in: workbenchRouter.ensureWindow(), connectIfEmpty: false)
             meshController.setBanner("已定位到本机一等节点「This Mac」。", isError: false, source: .operation)
             return
         }
@@ -218,7 +218,7 @@ extension AppModel {
     func showPanel(for id: UUID) {
         guard states[id] != nil else { return }
         selectedID = id
-        openPrimaryWorkbenchWindow(selecting: id, focus: true)
+        workbenchRouter.ensureWindow(selecting: id, focus: true)
         refreshDetailVisibility()
     }
 
@@ -241,7 +241,7 @@ extension AppModel {
         if !visible.isEmpty {
             for wb in visible { wb.detachAndClose() }
         } else {
-            openPrimaryWorkbenchWindow(selecting: selectedID, focus: true)
+            workbenchRouter.ensureWindow(selecting: selectedID, focus: true)
         }
     }
 
@@ -258,7 +258,7 @@ extension AppModel {
             strip?.resetPreviewPosition()
             strip?.resetPosition()
         }
-        workbenchWindowController?.window.center()
+        workbenchWindow(for: NSApp.keyWindow)?.window.center()
     }
 
     func toggleStrip() {
@@ -311,7 +311,7 @@ extension AppModel {
         case .system: isDark = AppAppearanceStore.shared.resolvedIsDark()
         }
         for session in terminalSessions { session.refreshAppearance(isDark: isDark) }
-        for localSession in workbenchState.localPTYSessions.values { localSession.refreshAppearance(isDark: isDark) }
+        for localSession in workbenchApp.localPTYSessions.values { localSession.refreshAppearance(isDark: isDark) }
         appearanceDidChange?(value)
         if !isDemo {
             defaults.set(value.rawValue, forKey: "app.appearance.v1")
@@ -362,7 +362,7 @@ extension AppModel {
     }
 
     func writeSelectedSnapshotAsync(to url: URL) async throws {
-        guard let contentView = workbenchWindowController?.window.contentView ?? primaryWorkspaceWindow?.window.contentView else {
+        guard let contentView = workbenchWindow(for: NSApp.keyWindow)?.window.contentView ?? primaryWorkspaceWindow?.window.contentView else {
             return
         }
         contentView.layoutSubtreeIfNeeded()

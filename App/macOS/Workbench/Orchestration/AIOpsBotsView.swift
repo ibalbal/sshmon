@@ -5,7 +5,7 @@ import SSHMonCore
 /// Enforces dual gate: `NodeSelfPolicy.AllowReadOnlyTriageAgent` + `AIOpsReadOnlyCommandValidator`.
 /// Displays flat `SOUL.md` / `MEMORY.md` viewer/editor and structured `AIOpsDiagnosticCardView` feed.
 struct AIOpsBotsView: View {
-    @Bindable var store: OrchestrationWorkbenchStore
+    @Bindable var store: OrchestrationPanelState
     var focusTriggersOnly = false
 
     @State private var targetNodeID = "staging-arm-03"

@@ -6,7 +6,7 @@ import SSHMonCore
 /// (`!accessibilityReduceMotion`), solid `DAGNodeCardView` nodes (zero glass-on-glass),
 /// trackpad pan/zoom + floating Liquid Glass control capsule, and arrow-key wave traversal.
 struct DAGCanvasView: View {
-    @Bindable var store: OrchestrationWorkbenchStore
+    @Bindable var store: OrchestrationPanelState
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scale: CGFloat = 1.0
@@ -49,7 +49,7 @@ struct DAGCanvasView: View {
                     node: node,
                     run: run,
                     gate: store.gate(for: node, in: run),
-                    isResolvingGate: store.gate(for: node, in: run).map { store.resolvingGateIDs.contains($0.id) } ?? false,
+                    isResolvingGate: store.gate(for: node, in: run).map { store.data.resolvingGateIDs.contains($0.id) } ?? false,
                     onResolveGate: { gate, allow, option, reason in
                         Task { _ = await store.resolveGate(gate, allow: allow, selectedOption: option, reason: reason) }
                     },

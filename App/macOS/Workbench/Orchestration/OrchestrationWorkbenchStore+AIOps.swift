@@ -2,8 +2,8 @@ import Foundation
 import SSHMonCore
 import SSHMonSSHMac
 
-/// Hot Handoff preparation and fail-closed read-only AIOps triage operations for `OrchestrationWorkbenchStore`.
-extension OrchestrationWorkbenchStore {
+/// Hot Handoff preparation and fail-closed read-only AIOps triage operations for `OrchestrationPanelState`.
+extension OrchestrationPanelState {
     static let handoffBranchPrefix = "airtty/handoff-"
 
     /// Validates an optional user-supplied handoff branch name matching Go `mesh/dispatch/handoff.go`:
@@ -117,7 +117,7 @@ extension OrchestrationWorkbenchStore {
             activeMinutes: activeRunMinutes
         )
         do {
-            let pkg = try await backend.prepareHandoff(request)
+            let pkg = try await data.backend.prepareHandoff(request)
             lastHandoffPackage = pkg
             statusNotice = "已准备热交接包 \(pkg.id) → \(pkg.targetNode)（分支 \(pkg.tempBranch)，仅含 \(pkg.envHints.count) 个白名单变量名）。"
             return pkg
@@ -132,13 +132,13 @@ extension OrchestrationWorkbenchStore {
             lastError = "Mac App Store 沙盒版不支持修改守护进程 AIOps Bot。"
             return
         }
-        guard !savingBotIDs.contains(botID),
+        guard !data.savingBotIDs.contains(botID),
               var updated = bots.first(where: { $0.id == botID }) else { return }
         updated.autoTriggerEnabled = enabled
-        savingBotIDs.insert(botID)
-        defer { savingBotIDs.remove(botID) }
+        data.savingBotIDs.insert(botID)
+        defer { data.savingBotIDs.remove(botID) }
         do {
-            let saved = try await backend.saveAIOpsBot(updated)
+            let saved = try await data.backend.saveAIOpsBot(updated)
             // Re-lookup by ID after await so concurrent refreshAll() mutations never cause OOB or overwrite.
             if let freshIdx = bots.firstIndex(where: { $0.id == botID }) {
                 bots[freshIdx] = saved
@@ -199,7 +199,7 @@ extension OrchestrationWorkbenchStore {
                 allowReadOnlyTriageAgent: allowReadOnlyTriageAgent,
                 policySigned: policySigned
             )
-            let res = try await backend.triggerAIOpsTriage(req)
+            let res = try await data.backend.triggerAIOpsTriage(req)
             if res.deduplicated {
                 statusNotice = "处于 30 分钟冷却去重窗口内，已复用最近一次巡检结果。"
             } else if let incident = res.incident {
@@ -236,7 +236,7 @@ extension OrchestrationWorkbenchStore {
             lastError = "安全策略拦截：修复命令为空或包含换行、控制字符或双向覆盖字符。"
             return
         }
-        let now = nowMs()
+        let now = data.nowMs()
         guard now > 0 else {
             lastError = "签名载荷校验失败：系统时间戳无效。"
             return
@@ -275,7 +275,7 @@ extension OrchestrationWorkbenchStore {
         pendingFixApproval = nil
         defer { isConfirmingFixApproval = false }
         do {
-            let (_, signature) = try await backend.signPayload(Data(draft.canonicalPayload.utf8))
+            let (_, signature) = try await data.backend.signPayload(Data(draft.canonicalPayload.utf8))
             draft.signature = signature
             guard let boundTarget = draft.boundWriteTarget,
                   let pasteToBound = onPasteFixToBoundTarget else {

@@ -3,17 +3,47 @@ import Observation
 import SSHMonCore
 import SSHMonSSHMac
 
+/// Shared dependencies. Each window owns its repository selection, drafts and pending confirmations.
+@MainActor
+final class SourceControlStore {
+    fileprivate let git: any GitSourceControlRunning
+    private var indexes: [URL: RepositoryIndex] = [:]
+    let github: any GitHubCLIRunning
+    let sleeper: @Sendable (TimeInterval) async throws -> Void
+
+    init(
+        git: any GitSourceControlRunning = SourceControlRunnerFactory.makeGitRunner(),
+        github: any GitHubCLIRunning = SourceControlRunnerFactory.makeGitHubRunner(),
+        sleeper: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    ) {
+        self.git = git
+        self.github = github
+        self.sleeper = sleeper
+    }
+
+    fileprivate func index(for url: URL) -> RepositoryIndex {
+        let key = url.standardizedFileURL.resolvingSymlinksInPath()
+        if let existing = indexes[key] { return existing }
+        let index = RepositoryIndex(url: key, runner: git)
+        indexes[key] = index
+        return index
+    }
+
+    func makePanel() -> SourceControlPanelState { SourceControlPanelState(data: self) }
+}
+
 /// Pure `@Observable` lightweight Source Control coordinator: status, stage / unstage, commit,
 /// explicitly confirmed push, `gh pr status`, confirmed `gh pr create`, and a visibility-aware
 /// `ChecksPanel` poller (`15s → 30s → 60s → 120s`, paused while hidden).
 @MainActor
 @Observable
-final class SourceControlStore {
+final class SourceControlPanelState {
     private(set) var repoPath: String?
-    private(set) var status: GitRepositoryStatus?
-    private(set) var isRefreshing = false
-    private(set) var isMutatingIndex = false
-    private(set) var isCommitting = false
+    private var index: RepositoryIndex?
+    var status: GitRepositoryStatus? { index?.status }
+    var isRefreshing: Bool { index?.isRefreshing ?? false }
+    var isMutatingIndex: Bool { index?.isMutatingIndex ?? false }
+    var isCommitting: Bool { index?.isCommitting ?? false }
     private(set) var isPushing = false
     private(set) var isCreatingPR = false
     var commitMessage = ""
@@ -38,22 +68,13 @@ final class SourceControlStore {
 
     @ObservationIgnored var captureActiveWriteTarget: (@MainActor () -> TerminalWriteTarget?)?
     @ObservationIgnored var sendToBoundTarget: (@MainActor (String, TerminalWriteTarget) async -> TerminalDeliveryResult)?
-    @ObservationIgnored private let git: any GitSourceControlRunning
-    @ObservationIgnored private let github: any GitHubCLIRunning
-    @ObservationIgnored private let sleeper: @Sendable (TimeInterval) async throws -> Void
     @ObservationIgnored private var generation: UInt64 = 0
-    @ObservationIgnored private var statusRevision: UInt64 = 0
-    @ObservationIgnored private var statusRefreshQueued = false
     @ObservationIgnored private let pollBox = ChecksPollTaskBox()
 
-    init(
-        git: any GitSourceControlRunning = SourceControlRunnerFactory.makeGitRunner(),
-        github: any GitHubCLIRunning = SourceControlRunnerFactory.makeGitHubRunner(),
-        sleeper: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
-    ) {
-        self.git = git
-        self.github = github
-        self.sleeper = sleeper
+    let data: SourceControlStore
+
+    init(data: SourceControlStore) {
+        self.data = data
     }
 
     deinit { pollBox.cancel() }
@@ -75,11 +96,9 @@ final class SourceControlStore {
     func configure(repoPath: String?) {
         guard repoPath != self.repoPath else { return }
         generation &+= 1
-        statusRevision &+= 1
-        statusRefreshQueued = false
         pollBox.cancel()
         self.repoPath = repoPath
-        status = nil
+        index = repoURL.map(data.index(for:))
         commitMessage = ""
         lastError = nil
         statusNotice = nil
@@ -90,38 +109,20 @@ final class SourceControlStore {
         checks = []
         ghAvailability = .unknown
         lastChecksRefreshAt = nil
-        isRefreshing = false; isMutatingIndex = false; isCommitting = false
         isPushing = false; isCreatingPR = false; isRefreshingChecks = false
         checksBackoff.reset()
         if isChecksPanelVisible { startPollingIfNeeded() }
     }
 
     func refreshStatus(force: Bool = true) async {
-        guard let repoURL else { return }
-        if isRefreshing { statusRefreshQueued = true; return }
+        guard let index else { return }
         let gen = generation
-        isRefreshing = true
-        var nextForce = force
-        repeat {
-            statusRefreshQueued = false
-            let revision = statusRevision
-            let forceRefresh = nextForce
-            nextForce = true
-            do {
-                let next = try await git.status(in: repoURL, forceRefresh: forceRefresh)
-                guard gen == generation else { return }
-                if revision == statusRevision { status = next; lastError = nil }
-            } catch {
-                guard gen == generation else { return }
-                if revision == statusRevision { lastError = SourceControlErrorFormatter.message(for: error) }
-            }
-        } while statusRefreshQueued
-        if gen == generation { isRefreshing = false }
-    }
-
-    private func invalidateStatus() {
-        statusRevision &+= 1
-        if isRefreshing { statusRefreshQueued = true }
+        do {
+            try await index.refresh(force: force)
+            if gen == generation { lastError = nil }
+        } catch {
+            if gen == generation { lastError = SourceControlErrorFormatter.message(for: error) }
+        }
     }
 
     func stage(_ change: GitFileChange) async { await mutateIndex(paths: [change.path], stage: true) }
@@ -137,28 +138,29 @@ final class SourceControlStore {
     }
 
     private func mutateIndex(paths: [String], stage: Bool) async {
-        guard let repoURL, !paths.isEmpty, !isMutatingIndex else { return }
+        guard let index else { return }
         let gen = generation
-        invalidateStatus()
-        isMutatingIndex = true
-        defer { if gen == generation { isMutatingIndex = false } }
         do {
-            if stage { try await git.stage(paths: paths, in: repoURL) } else { try await git.unstage(paths: paths, in: repoURL) }
-            guard gen == generation else { return }
-            lastError = nil
+            try await index.mutate(paths: paths, stage: stage)
+            if gen == generation { lastError = nil }
         } catch {
-            guard gen == generation else { return }
-            lastError = SourceControlErrorFormatter.message(for: error)
+            await refreshAfterIndexFailure(error, index: index, generation: gen)
         }
-        guard gen == generation else { return }
-        isMutatingIndex = false
-        invalidateStatus()
-        await refreshStatus()
+    }
+
+    private func refreshAfterIndexFailure(_ error: Error, index: RepositoryIndex, generation gen: UInt64) async {
+        var message = SourceControlErrorFormatter.message(for: error)
+        do {
+            try await index.refresh(force: true)
+        } catch {
+            message += " " + SourceControlErrorFormatter.message(for: error)
+        }
+        if gen == generation { lastError = message }
     }
 
     @discardableResult
     func commit() async -> Bool {
-        guard let repoURL, !isCommitting else { return false }
+        guard let index, !isCommitting else { return false }
         let message = trimmedCommitMessage
         guard !message.isEmpty else {
             lastError = "提交说明不能为空。"
@@ -169,24 +171,31 @@ final class SourceControlStore {
             return false
         }
         let gen = generation
-        invalidateStatus()
-        isCommitting = true
-        defer { if gen == generation { isCommitting = false } }
         do {
-            let sha = try await git.commit(message: message, in: repoURL)
-            guard gen == generation else { return false }
-            commitMessage = ""
-            lastError = nil
-            statusNotice = sha.isEmpty ? "已提交。" : "已提交 \(sha)。"
+            let result = try await index.commit(message: message)
+            switch result {
+            case .committed(let sha):
+                if gen == generation {
+                    if trimmedCommitMessage == message { commitMessage = "" }
+                    lastError = nil
+                    statusNotice = sha.isEmpty ? "已提交。" : "已提交 \(sha)。"
+                }
+                do {
+                    try await index.refresh(force: true)
+                } catch {
+                    if gen == generation { lastError = SourceControlErrorFormatter.message(for: error) }
+                }
+                return true
+            case .indexChanged:
+                if gen == generation { lastError = "暂存区已变化，请核对后重新提交。" }
+                return false
+            case .busy:
+                return false
+            }
         } catch {
-            guard gen == generation else { return false }
-            lastError = SourceControlErrorFormatter.message(for: error)
+            await refreshAfterIndexFailure(error, index: index, generation: gen)
             return false
         }
-        isCommitting = false
-        invalidateStatus()
-        await refreshStatus()
-        return true
     }
 
     // MARK: - Confirmed Push
@@ -209,7 +218,7 @@ final class SourceControlStore {
         isPushing = true
         defer { if gen == generation { isPushing = false } }
         do {
-            let output = try await git.push(in: repoURL, remote: "origin", branch: branch, setUpstream: needsUpstream, confirmed: true)
+            let output = try await data.git.push(in: repoURL, remote: "origin", branch: branch, setUpstream: needsUpstream, confirmed: true)
             guard gen == generation else { return false }
             lastError = nil
             statusNotice = output.isEmpty ? "推送完成。" : String(output.suffix(240))
@@ -219,7 +228,6 @@ final class SourceControlStore {
             return false
         }
         isPushing = false
-        invalidateStatus()
         await refreshStatus()
         return true
     }
@@ -257,7 +265,7 @@ final class SourceControlStore {
         isCreatingPR = true
         defer { if gen == generation { isCreatingPR = false } }
         do {
-            let url = try await github.createPR(
+            let url = try await data.github.createPR(
                 in: repoURL, title: draft.trimmedTitle, body: draft.body,
                 base: draft.trimmedBase, draft: draft.isDraft, confirmed: true
             )
@@ -292,7 +300,7 @@ final class SourceControlStore {
     private func startPollingIfNeeded() {
         guard isChecksPanelVisible, repoPath != nil, !pollBox.isActive else { return }
         let token = pollBox.nextToken()
-        let sleeper = self.sleeper
+        let sleeper = data.sleeper
         let task = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 // Strong reference only lives for the duration of one poll, never across the sleep.
@@ -321,10 +329,10 @@ final class SourceControlStore {
         isRefreshingChecks = true
         defer { if gen == generation { isRefreshingChecks = false } }
         do {
-            let pr = try await github.prStatus(in: repoURL)
+            let pr = try await data.github.prStatus(in: repoURL)
             guard gen == generation else { return }
             prSummary = pr
-            let items = try await github.prChecks(in: repoURL, prNumber: pr.number)
+            let items = try await data.github.prChecks(in: repoURL, prNumber: pr.number)
             guard gen == generation else { return }
             checks = items
             ghAvailability = .ready

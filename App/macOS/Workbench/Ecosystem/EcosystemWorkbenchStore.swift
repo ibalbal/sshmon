@@ -62,13 +62,30 @@ enum DualAuditChainStatus: Equatable, Sendable {
     case broken(seq: Int64, detail: String)
 }
 
+@MainActor
+final class EcosystemWorkbenchStore {
+    let backend: any EcosystemBackendProviding
+    let nowMs: () -> Int64
+
+    init(
+        backend: any EcosystemBackendProviding,
+        nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+    ) {
+        self.backend = backend
+        self.nowMs = nowMs
+    }
+
+    func makePanel() -> EcosystemPanelState {
+        EcosystemPanelState(data: self)
+    }
+}
+
 /// Pure `@MainActor @Observable` store coordinating M5 macOS optional read-only Structured Timeline,
 /// Hardened Sandbox dry-run planner, and Team Governance / Audit Chain / Relays / Share Collab UI.
 @MainActor
 @Observable
-final class EcosystemWorkbenchStore {
-    let backend: any EcosystemBackendProviding
-    let nowMs: () -> Int64
+final class EcosystemPanelState {
+    let data: EcosystemWorkbenchStore
 
     @ObservationIgnored var transcriptGen: UInt64 = 0
     @ObservationIgnored var sandboxGen: UInt64 = 0
@@ -81,8 +98,6 @@ final class EcosystemWorkbenchStore {
     @ObservationIgnored private(set) var currentAccountKey: String = ""
 
     // Sheet presentation
-    var sandboxSheetPresented = false
-    var governanceSheetPresented = false
     var activeGovernanceSection: TeamGovernanceSection = .members
 
     // Read-Only Structured Transcript (D4)
@@ -142,16 +157,12 @@ final class EcosystemWorkbenchStore {
     var governanceError: String?
     var governanceNotice: String?
 
-    var isDemo: Bool { backend.isDemo }
-    var isMASBuild: Bool { backend.isMASBuild }
+    var isDemo: Bool { data.backend.isDemo }
+    var isMASBuild: Bool { data.backend.isMASBuild }
 
-    init(
-        backend: any EcosystemBackendProviding,
-        nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
-    ) {
-        self.backend = backend
-        self.nowMs = nowMs
-        if backend.isDemo { seedDemoState(now: nowMs()) }
+    init(data: EcosystemWorkbenchStore) {
+        self.data = data
+        if data.backend.isDemo { seedDemoState(now: data.nowMs()) }
     }
 
     private func seedDemoState(now: Int64) {
@@ -223,12 +234,17 @@ final class EcosystemWorkbenchStore {
     func refreshTranscript(sessionId: String, limit: Int = EcosystemControlPath.defaultTranscriptLimit) async {
         transcriptGen &+= 1
         let gen = transcriptGen
+        if activeSessionId != sessionId {
+            transcriptEntries = []
+            transcriptTruncated = false
+            transcriptNextSeq = 0
+        }
         activeSessionId = sessionId
         transcriptError = nil
         isLoadingTranscript = true
         defer { if gen == transcriptGen { isLoadingTranscript = false } }
         do {
-            let transports = try await backend.listAgentTransports()
+            let transports = try await data.backend.listAgentTransports()
             guard gen == transcriptGen, !Task.isCancelled else { return }
             transportsResponse = transports
             let cleanSession = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -239,7 +255,7 @@ final class EcosystemWorkbenchStore {
                 transcriptTransport = transports.defaultMode
                 return
             }
-            let response = try await backend.fetchSessionTranscript(cleanSession, 0, limit)
+            let response = try await data.backend.fetchSessionTranscript(cleanSession, 0, limit)
             guard gen == transcriptGen, !Task.isCancelled else { return }
             transcriptTransport = response.transport.isEmpty ? transports.defaultMode : response.transport
             transcriptNextSeq = response.nextSeq
@@ -258,7 +274,6 @@ final class EcosystemWorkbenchStore {
         if !isDemo { isRemoteLinuxPath = isRemoteNode }
         sandboxValidationError = nil
         sandboxError = nil
-        sandboxSheetPresented = true
     }
 
     func buildSandboxPlanRequest() -> SandboxPlanRequest {
@@ -296,9 +311,9 @@ final class EcosystemWorkbenchStore {
             }
         }
         do {
-            let probed = try await backend.listSandboxBackends()
+            let probed = try await data.backend.listSandboxBackends()
             guard gen == sandboxGen, !Task.isCancelled else { return }
-            let instances = try await backend.listSandboxInstances()
+            let instances = try await data.backend.listSandboxInstances()
             guard gen == sandboxGen, !Task.isCancelled else { return }
             sandboxBackends = probed
             sandboxInstances = instances
@@ -329,7 +344,7 @@ final class EcosystemWorkbenchStore {
         let resolveSymlinks = !isRemoteLinuxPath
         defer { isPlanningSandbox = false }
         do {
-            let report = try await backend.planSandbox(validatedRequest, resolveSymlinks)
+            let report = try await data.backend.planSandbox(validatedRequest, resolveSymlinks)
             guard !Task.isCancelled else { return false }
             lastSandboxPlan = report
             return true

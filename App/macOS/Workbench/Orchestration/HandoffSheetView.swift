@@ -4,7 +4,7 @@ import SSHMonCore
 /// Ranked `NodeDispatchScore` selector (`--gpu` weight toggle, weighted bar breakdown,
 /// hard-gate rejection badges) and safe allowlisted Hot Handoff bundler (`envHintKeys` only).
 struct HandoffSheetView: View {
-    @Bindable var store: OrchestrationWorkbenchStore
+    @Bindable var store: OrchestrationPanelState
     var defaultRepoRoot: String
     var defaultBranch: String? = nil
     var embeddedInWorkspace = false

@@ -282,7 +282,7 @@ extension AppModel {
             isUpdatingServers = false
             meshController.notifyServerStateChanged()
             if connect { start(server.id, reveal: false) }
-            if openTerminal { _ = openPrimaryWorkbenchWindow(selecting: server.id, focus: true) }
+            if openTerminal { _ = workbenchRouter.ensureWindow(selecting: server.id, focus: true) }
         }
     }
 

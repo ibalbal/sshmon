@@ -124,10 +124,67 @@ enum WorkbenchBotStageMode: Equatable, Hashable, Sendable {
     }
 }
 
-/// Pure `@Observable` state container for the unified macOS `Sidebar | MainStage | Inspector` shell.
+/// Shared across all workbench windows for the lifetime of one AppModel.
+@MainActor
+@Observable
+final class WorkbenchAppState {
+    /// Cached once without calling blocking `Host.current()` mDNS resolution on `@MainActor`.
+    static let cachedLocalHostSubtitle: String = {
+        let hostName = ProcessInfo.processInfo.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return hostName.isEmpty ? "localhost" : hostName
+    }()
+
+    var activeQuotaSnapshot: AgentQuotaSnapshot?
+    var autoApprovedCount = 0
+    var auditEntries: [CanonicalApprovalEnvelope] = []
+    var isBrokerAuthoritative = false
+    var brokerConnected = false
+    var brokerLastError: String?
+    var localPTYRevision = 0
+    var pendingApprovals: [WorkbenchPendingApproval] = []
+    var localSessions: [WorkbenchSessionItem] = []
+    var workspaceAllowedRules: Set<String> = []
+
+    @ObservationIgnored var localPTYSessions: [UUID: LocalPTYSession] = [:]
+    @ObservationIgnored var brokerCoordinator: WorkbenchBrokerCoordinator?
+    @ObservationIgnored var diffReviewStore: DiffReviewStore?
+    let sourceControlStore = SourceControlStore()
+    let autopilotStore = AutopilotWorkbenchStore()
+    @ObservationIgnored var worktreeStore: WorktreeWorkbenchStore?
+    @ObservationIgnored var orchestrationStore: OrchestrationWorkbenchStore?
+    @ObservationIgnored var ecosystemStore: EcosystemWorkbenchStore?
+    @ObservationIgnored var botStore: WorkbenchBotStore?
+    @ObservationIgnored var quotaCoordinator: WorkbenchQuotaCoordinator?
+    @ObservationIgnored var defaultHooksInstalled = false
+    /// Optional plug-in point to spawn a local `This Mac` PTY session.
+    @ObservationIgnored var onSpawnLocalPTYSession: ((WorkbenchLaunchRequest) -> UUID?)?
+    /// Optional plug-in point to forward approval resolution to the loopback Approval Broker.
+    @ObservationIgnored var onResolveApproval: ((WorkbenchPendingApproval, WorkbenchApprovalDecision) -> Void)?
+
+    func register(_ session: LocalPTYSession) {
+        localPTYSessions[session.id] = session
+        localSessions.append(session.toSessionItem())
+        localPTYRevision &+= 1
+    }
+}
+
+/// Selection, presentation and layout belong to a single window.
 @MainActor
 @Observable
 final class WorkbenchState {
+    let app: WorkbenchAppState
+
+    init(app: WorkbenchAppState) {
+        self.app = app
+    }
+
+    @ObservationIgnored var autopilotPanel: AutopilotPanelState?
+    @ObservationIgnored var ecosystemPanel: EcosystemPanelState?
+    @ObservationIgnored var worktreePanel: WorktreePanelState?
+    @ObservationIgnored var diffReviewPanel: DiffReviewPanelState?
+    @ObservationIgnored var sourceControlPanel: SourceControlPanelState?
+    @ObservationIgnored var orchestrationPanel: OrchestrationPanelState?
+
     var selectedBotID: UUID?
     var botStageMode: WorkbenchBotStageMode = .conversation
     var botSplitTerminalVisible = false
@@ -162,43 +219,18 @@ final class WorkbenchState {
     var auditSheetPresented = false
     var autopilotVisible = false
     var worktreeSheetPresented = false
+    var sandboxSheetPresented = false
+    var governanceSheetPresented = false
     var pendingTrustConfigDraft: AirttyConfigTrustDraft?
-    var activeQuotaSnapshot: AgentQuotaSnapshot?
-    var autoApprovedCount = 0
-    var auditEntries: [CanonicalApprovalEnvelope] = []
-    var isBrokerAuthoritative = false
-    var brokerConnected = false
-    var brokerLastError: String?
-    var localPTYRevision = 0
-    var pendingApprovals: [WorkbenchPendingApproval] = []
-    var localSessions: [WorkbenchSessionItem] = []
-    var workspaceAllowedRules: Set<String> = []
     var lastLaunchNotice: String?
 
     @ObservationIgnored var lastWindowWidth: CGFloat = 1180
-    @ObservationIgnored var windowControllers: [WorkbenchWindowController] = []
-    @ObservationIgnored var windowController: WorkbenchWindowController?
-    @ObservationIgnored var localPTYSessions: [UUID: LocalPTYSession] = [:]
-    @ObservationIgnored var brokerCoordinator: WorkbenchBrokerCoordinator?
-    @ObservationIgnored var diffReviewStore: DiffReviewStore?
-    @ObservationIgnored var sourceControlStore: SourceControlStore?
-    @ObservationIgnored var autopilotStore: AutopilotWorkbenchStore?
-    @ObservationIgnored var worktreeStore: WorktreeWorkbenchStore?
-    @ObservationIgnored var orchestrationStore: OrchestrationWorkbenchStore?
-    @ObservationIgnored var ecosystemStore: EcosystemWorkbenchStore?
-    @ObservationIgnored var botStore: WorkbenchBotStore?
-    @ObservationIgnored var quotaCoordinator: WorkbenchQuotaCoordinator?
-    @ObservationIgnored var defaultHooksInstalled = false
     @ObservationIgnored var layoutLoaded = false
     /// Tracks the remote `SSHTerminalSession.id` currently presented inside this window
     /// so `isPresented` transitions stay atomic on session switch, close, and reopen.
     @ObservationIgnored var presentedRemoteSessionID: UUID?
     /// Tracks the server ID whose `SSHSFTPSession` is currently presented inside the inspector.
     @ObservationIgnored var presentedSFTPHostID: UUID?
-    /// Optional plug-in point to spawn a local `This Mac` PTY session.
-    @ObservationIgnored var onSpawnLocalPTYSession: ((WorkbenchLaunchRequest) -> UUID?)?
-    /// Optional plug-in point to forward approval resolution to the loopback Approval Broker.
-    @ObservationIgnored var onResolveApproval: ((WorkbenchPendingApproval, WorkbenchApprovalDecision) -> Void)?
 
     var preferredInspectorWidth: CGFloat {
         companionTab == .diff ? inspectorDiffWidth : inspectorWidth

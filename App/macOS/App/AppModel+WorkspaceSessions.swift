@@ -12,7 +12,7 @@ extension AppModel {
     /// Standalone remote terminal sessions for `id` (excluding Bot-owned sessions via the
     /// single shared `WorkbenchStageResolution.isStandaloneSession` predicate).
     func standaloneSessions(for id: UUID) -> [SSHTerminalSession] {
-        let owned = workbenchState.botStore?.ownedSessionIDs ?? []
+        let owned = workbenchApp.botStore?.ownedSessionIDs ?? []
         return terminalSessions.filter {
             $0.server.id == id
                 && WorkbenchStageResolution.isStandaloneSession($0.id, botOwnedSessionIDs: owned)
@@ -45,14 +45,13 @@ extension AppModel {
     }
 
     func openTabInCurrentDirectory(from sourceTabID: UUID) {
-        guard session(byTabID: sourceTabID) != nil else { return }
+        guard let source = session(byTabID: sourceTabID) else { return }
         if let ownerWorkspace = workspaceWindows.first(where: { $0.hasOpenTab(sourceTabID) }) {
             ownerWorkspace.openTabInCurrentDirectory(from: sourceTabID)
             return
         }
-        if let ownerWorkbench = workbenchWindows.first(where: {
-            $0.state.presentedRemoteSessionID == sourceTabID || $0.state.selectedSessionID == sourceTabID
-        }) ?? workbenchWindowController {
+        if let ownerWorkbench = workbenchWindow(for: source.splitContainer.displaySession.terminal.window)
+            ?? workbenchWindow(for: NSApp.keyWindow) {
             workbenchRouter.openTabInCurrentDirectory(in: ownerWorkbench, fromSessionID: sourceTabID)
             return
         }
@@ -86,7 +85,7 @@ extension AppModel {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        openPrimaryWorkbenchWindow(selecting: hostID, focus: true)
+        workbenchRouter.ensureWindow(selecting: hostID, focus: true)
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -209,7 +208,7 @@ extension AppModel {
         }
         session.onForgetRequested = { [weak self, weak session] in
             guard let self, let session else { return }
-            let win = session.terminal.window ?? self.workbenchWindowController?.window ?? self.primaryWorkspaceWindow?.window
+            let win = session.terminal.window ?? NSApp.keyWindow ?? self.primaryWorkspaceWindow?.window
             self.requestForgetRemoteTab(session.id, in: win)
         }
         session.onLayoutChanged = { [weak self] in
@@ -406,7 +405,7 @@ extension AppModel {
             refreshDetailVisibility()
             return
         }
-        openPrimaryWorkbenchWindow(selecting: id, focus: true)
+        workbenchRouter.ensureWindow(selecting: id, focus: true)
         refreshDetailVisibility()
     }
 

@@ -6,7 +6,7 @@ import SSHMonCore
 /// - `collab_approve` may opt-in to Tier A / Tier B only; raw PTY input stays disabled, and
 ///   Tier C (`allowApprovalTierC`) is visibly locked disabled (`不可开放 · N8`).
 struct ShareCollabPolicyCardView: View {
-    @Bindable var store: EcosystemWorkbenchStore
+    @Bindable var store: EcosystemPanelState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var trimmedShareId: String {
@@ -189,7 +189,7 @@ struct ShareCollabPolicyCardView: View {
 
             HStack {
                 if policy.updatedAtUnixMs > 0 {
-                    Text(verbatim: "上次更新：\(EcosystemPalette.relativeTime(fromUnixMs: policy.updatedAtUnixMs, nowMs: store.nowMs()))")
+                    Text(verbatim: "上次更新：\(EcosystemPalette.relativeTime(fromUnixMs: policy.updatedAtUnixMs, nowMs: store.data.nowMs()))")
                         .font(.system(size: 10.5)).monospacedDigit().foregroundStyle(SettingsPalette.tertiaryText)
                 }
                 Spacer()

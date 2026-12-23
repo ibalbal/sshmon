@@ -1,6 +1,6 @@
 import Foundation
 
-extension AutopilotWorkbenchStore {
+extension AutopilotPanelState {
     func buildHeuristicPlan(
         goal: String,
         target: AutopilotTargetSelection,

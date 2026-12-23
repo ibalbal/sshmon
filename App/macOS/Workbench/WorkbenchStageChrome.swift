@@ -5,7 +5,9 @@ import SSHMonCore
 /// Strictly bounded by `maxHeight` (`min(260, stageHeight * 0.38)`) inside a vertical `ScrollView`
 /// so the live terminal canvas always keeps at least 62% of available vertical height.
 struct WorkbenchAutopilotOverlayStrip: View {
-    @Bindable var store: AutopilotWorkbenchStore
+    @Bindable var store: AutopilotPanelState
+    let model: AppModel
+    let state: WorkbenchState
     let nodes: [WorkbenchNodeItem]
     var maxHeight: CGFloat = 240
 
@@ -41,9 +43,30 @@ struct WorkbenchAutopilotOverlayStrip: View {
                     AutopilotAcceptanceCardView(
                         report: report,
                         isMergingOrOpeningPR: store.isMergingOrOpeningPR,
-                        onOpenDiff: { store.openDiff() },
-                        onDrillTerminal: { store.drillTerminal() },
-                        onMergeOrPR: { Task { @MainActor in await store.mergeOrCreatePR() } },
+                        onOpenDiff: {
+                            store.openDiff { _ in
+                                guard let owner = model.workbenchWindow(for: state) else { return }
+                                model.openWorkbenchCompanionTab(.diff, in: owner)
+                            }
+                        },
+                        onDrillTerminal: {
+                            store.drillTerminal { sessionID in
+                                guard let owner = model.workbenchWindow(for: state) else { return }
+                                if let sessionID {
+                                    model.selectWorkbenchSession(nodeID: state.selectedNodeID, sessionID: sessionID, in: owner)
+                                }
+                                state.autopilotVisible = false
+                            }
+                        },
+                        onMergeOrPR: {
+                            Task { @MainActor in
+                                await store.mergeOrCreatePR { _ in
+                                    guard let owner = model.workbenchWindow(for: state) else { throw CancellationError() }
+                                    model.openWorkbenchCompanionTab(.sourceControl, in: owner)
+                                    model.sourceControlPanel(for: state).presentPRSheet()
+                                }
+                            }
+                        },
                         onDismiss: { store.acceptanceReport = nil }
                     )
                 }

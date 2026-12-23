@@ -151,8 +151,8 @@ struct PanelView: View {
                             Image(systemName: "macwindow")
                                 .frame(width: 18, height: 22)
                                 .foregroundStyle(MonitorColor.secondary)
-                        }.help("在主工作台中打开")
-                            .accessibilityLabel("在主工作台中打开")
+                        }.help("在工作台中打开")
+                            .accessibilityLabel("在工作台中打开")
                     }
                     Menu {
                         if visibleColumns.count >= 2 {

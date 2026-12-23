@@ -4,7 +4,7 @@ import SSHMonCore
 /// Optional compact `.popover(arrowEdge: .bottom)` (`348×416pt`) displayed in `WorkbenchTopBar`
 /// when `OrchestrationEntryPlacement == .topbarPopover` (automatic Liquid Glass on macOS 26).
 struct OrchestrationTopbarPopoverView: View {
-    @Bindable var store: OrchestrationWorkbenchStore
+    @Bindable var store: OrchestrationPanelState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

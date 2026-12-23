@@ -5,7 +5,7 @@ import SSHMonSSHMac
 /// Compact Git panel: staged / unstaged / untracked sections with 1-click stage / unstage,
 /// commit editor, explicitly confirmed `[推送…]`, and `[创建 PR…]` sheet.
 struct SourceControlPanelView: View {
-    @Bindable var store: SourceControlStore
+    @Bindable var store: SourceControlPanelState
     var emptyHint: String = "当前节点没有可用的本地 Git 仓库。"
 
     private var pushAlertBinding: Binding<Bool> {

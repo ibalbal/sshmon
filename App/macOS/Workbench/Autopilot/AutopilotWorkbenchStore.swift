@@ -1,11 +1,19 @@
 import Foundation
 import Observation
 
+@MainActor
+final class AutopilotWorkbenchStore {
+    var planProvider: (@MainActor (_ goal: String, _ target: AutopilotTargetSelection, _ maxRetries: Int) async throws -> AutopilotPlanDraft)?
+    var startRunHandler: (@MainActor (_ approvedPlan: AutopilotPlanDraft) async throws -> String?)?
+    var cancelRunHandler: (@MainActor (_ runID: String?) async -> Void)?
+    var launchRaceHandler: (@MainActor (_ config: RaceFanoutConfig) async throws -> Void)?
+}
+
 /// Pure `@Observable` coordinator for the macOS `Autopilot Lite` goal bar, compact plan card,
 /// bounded self-heal retry state, Race 2-4 fan-out, and unified acceptance summary card.
 @MainActor
 @Observable
-final class AutopilotWorkbenchStore {
+final class AutopilotPanelState {
     var goalDraft = ""
     var mode: AutopilotLaunchMode = .plan
     var targetSelection: AutopilotTargetSelection = .auto
@@ -28,14 +36,7 @@ final class AutopilotWorkbenchStore {
     var lastError: String?
     var statusNotice: String?
 
-    @ObservationIgnored var planProvider: (@MainActor (_ goal: String, _ target: AutopilotTargetSelection, _ maxRetries: Int) async throws -> AutopilotPlanDraft)?
-    @ObservationIgnored var startRunHandler: (@MainActor (_ approvedPlan: AutopilotPlanDraft) async throws -> String?)?
-    @ObservationIgnored var cancelRunHandler: (@MainActor (_ runID: String?) async -> Void)?
-    @ObservationIgnored var openDiffHandler: (@MainActor (_ report: AutopilotAcceptanceReport) -> Void)?
-    @ObservationIgnored var drillTerminalHandler: (@MainActor (_ sessionID: UUID?, _ report: AutopilotAcceptanceReport?) -> Void)?
-    @ObservationIgnored var mergeOrPRHandler: (@MainActor (_ report: AutopilotAcceptanceReport) async throws -> Void)?
-    @ObservationIgnored var launchRaceHandler: (@MainActor (_ config: RaceFanoutConfig) async throws -> Void)?
-
+    let data: AutopilotWorkbenchStore
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var inFlightPlanTask: Task<AutopilotPlanDraft, Error>?
     @ObservationIgnored private var inFlightStartTask: Task<String?, Error>?
@@ -43,10 +44,12 @@ final class AutopilotWorkbenchStore {
     @ObservationIgnored private var inFlightMergeTask: Task<Void, Error>?
 
     init(
+        data: AutopilotWorkbenchStore = AutopilotWorkbenchStore(),
         defaultAgent: WorkbenchAgentKind = .claude,
         maxRetries: Int = 3,
         initialNodes: [WorkbenchNodeItem] = []
     ) {
+        self.data = data
         self.defaultAgent = defaultAgent
         self.maxRetries = Self.clampedRetries(maxRetries)
         self.raceSlots = RaceFanoutConfig.defaultPresets(count: 2, nodes: initialNodes)
@@ -153,7 +156,7 @@ final class AutopilotWorkbenchStore {
 
         do {
             let built: AutopilotPlanDraft
-            if let provider = planProvider {
+            if let provider = data.planProvider {
                 let target = targetSelection
                 let retries = maxRetries
                 let task = Task { @MainActor in try await provider(goal, target, retries) }
@@ -232,7 +235,7 @@ final class AutopilotWorkbenchStore {
         planDraft = draft
         phase = .running
 
-        guard let handler = startRunHandler else {
+        guard let handler = data.startRunHandler else {
             isStartingRun = false
             activeRunID = "local-\(draft.id.uuidString.prefix(8).lowercased())"
             statusNotice = "已批准计划（本地预览模式）。"
@@ -254,7 +257,7 @@ final class AutopilotWorkbenchStore {
             guard generation == activeGeneration, !Task.isCancelled else {
                 // Prevent orphaned backend runs when cancelRun()/reset() ran while startRunHandler was suspended.
                 if let returnedRunID, !returnedRunID.isEmpty {
-                    await cancelRunHandler?(returnedRunID)
+                    await data.cancelRunHandler?(returnedRunID)
                 }
                 return false
             }
@@ -324,7 +327,7 @@ final class AutopilotWorkbenchStore {
         }
         phase = .cancelled
         statusNotice = "已取消当前 Autopilot 运行。"
-        if let cancelRunHandler {
+        if let cancelRunHandler = data.cancelRunHandler {
             await cancelRunHandler(runID)
         }
     }
@@ -364,7 +367,7 @@ final class AutopilotWorkbenchStore {
         let sanitized = RaceFanoutConfig(
             goal: config.normalizedGoal, slots: config.slots, broadcastInputEnabled: config.broadcastInputEnabled
         )
-        guard let handler = launchRaceHandler else {
+        guard let handler = data.launchRaceHandler else {
             statusNotice = "已就绪 \(sanitized.slots.count) 窗格同题竞赛。"
             return true
         }
@@ -394,27 +397,20 @@ final class AutopilotWorkbenchStore {
         }
     }
 
-    func openDiff() {
-        guard let acceptanceReport else { return }
-        openDiffHandler?(acceptanceReport)
+    func openDiff(using action: (AutopilotAcceptanceReport) -> Void) {
+        if let acceptanceReport { action(acceptanceReport) }
     }
 
-    func drillTerminal(sessionID: UUID? = nil) {
-        let targetSessionID = sessionID ?? acceptanceReport?.primarySessionID
-        drillTerminalHandler?(targetSessionID, acceptanceReport)
+    func drillTerminal(using action: (UUID?) -> Void) {
+        action(acceptanceReport?.primarySessionID)
     }
 
     @discardableResult
-    func mergeOrCreatePR() async -> Bool {
+    func mergeOrCreatePR(using handler: @escaping @MainActor (AutopilotAcceptanceReport) async throws -> Void) async -> Bool {
         guard let report = acceptanceReport, !isMergingOrOpeningPR else { return false }
         let activeGeneration = generation
         isMergingOrOpeningPR = true
         lastError = nil
-        guard let handler = mergeOrPRHandler else {
-            isMergingOrOpeningPR = false
-            statusNotice = "已触发合并 / 开 PR 流程。"
-            return true
-        }
         let task = Task { @MainActor in try await handler(report) }
         inFlightMergeTask = task
         defer {

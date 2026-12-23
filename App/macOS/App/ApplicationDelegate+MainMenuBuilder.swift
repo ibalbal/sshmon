@@ -139,7 +139,7 @@ extension ApplicationDelegate {
     }
 
     @objc private func reviewConnectionRequests() {
-        if NSApp.keyWindow == nil { _ = model?.openPrimaryWorkbenchWindow() }
+        if NSApp.keyWindow == nil { _ = model?.workbenchRouter.ensureWindow() }
         AirTTYConnectionPresentation.shared.openRequests()
     }
 

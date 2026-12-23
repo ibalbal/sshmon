@@ -20,7 +20,7 @@ enum DiffReviewScope: Equatable, Hashable, Sendable {
     }
 }
 
-/// One load request issued by `DiffReviewStore` to its injectable `DiffDocumentLoader`.
+/// One load request issued by `DiffReviewPanelState` to its injectable `DiffDocumentLoader`.
 struct DiffReviewLoadRequest: Equatable, Sendable {
     let repoPath: String
     let scope: DiffReviewScope

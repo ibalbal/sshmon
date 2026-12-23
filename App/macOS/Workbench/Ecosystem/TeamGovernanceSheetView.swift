@@ -4,7 +4,7 @@ import SSHMonCore
 /// Resizable macOS sheet hosting Team Governance & 5-role RBAC, SHA-256 tamper-evident audit chain,
 /// Multi-Region Relays & read-only Slack/Linear connectors, and Share Collab Policy (N8 Tier C guard).
 struct TeamGovernanceSheetView: View {
-    @Bindable var store: EcosystemWorkbenchStore
+    @Bindable var store: EcosystemPanelState
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -256,7 +256,7 @@ struct TeamGovernanceSheetView: View {
                         Text(verbatim: "不可审批门控").font(.system(size: 10)).foregroundStyle(SettingsPalette.tertiaryText)
                     }
                 }
-                Text(verbatim: "加入于 \(EcosystemPalette.relativeTime(fromUnixMs: member.createdAtUnixMs, nowMs: store.nowMs())) · ID \(member.userId)")
+                Text(verbatim: "加入于 \(EcosystemPalette.relativeTime(fromUnixMs: member.createdAtUnixMs, nowMs: store.data.nowMs())) · ID \(member.userId)")
                     .font(.system(size: 10, design: .monospaced)).monospacedDigit().foregroundStyle(SettingsPalette.tertiaryText)
             }
             Spacer(minLength: 6)

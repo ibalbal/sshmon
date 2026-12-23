@@ -3,72 +3,24 @@ import Foundation
 import SSHMonCore
 import SSHMonSSHMac
 
-@MainActor
-enum AppModelWorkbenchStorage {
-    static let states = NSMapTable<AppModel, WorkbenchState>.weakToStrongObjects()
-
-    /// Cached once without calling blocking `Host.current()` mDNS resolution on `@MainActor`.
-    static let cachedLocalHostSubtitle: String = {
-        let hostName = ProcessInfo.processInfo.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return hostName.isEmpty ? "localhost" : hostName
-    }()
-
-    static func state(for model: AppModel) -> WorkbenchState {
-        if let existing = states.object(forKey: model) {
-            return existing
-        }
-        let created = WorkbenchState()
-        states.setObject(created, forKey: model)
-        return created
-    }
-}
-
 extension AppModel {
-    // MARK: - Unified Workbench State, Multi-Window Lookup & Node Tree
-
-    var workbenchState: WorkbenchState {
-        AppModelWorkbenchStorage.state(for: self)
-    }
-
     var workbenchRouter: WorkbenchCommandRouter {
         WorkbenchCommandRouter(model: self)
     }
 
-    var workbenchWindows: [WorkbenchWindowController] {
-        workbenchState.windowControllers
-    }
-
-    var workbenchWindowController: WorkbenchWindowController? {
-        let wb = workbenchState
-        if let primary = wb.windowController, wb.windowControllers.contains(where: { $0 === primary }) {
-            return primary
-        }
-        return wb.windowControllers.last(where: \.isOpenInDock) ?? wb.windowControllers.last ?? wb.windowController
-    }
-
     func workbenchWindow(for window: NSWindow?) -> WorkbenchWindowController? {
         guard let window else { return nil }
-        if let match = workbenchState.windowControllers.first(where: { $0.window === window }) {
-            return match
-        }
-        if let primary = workbenchState.windowController, primary.window === window {
-            return primary
-        }
+        for controller in workbenchWindows where controller.window === window { return controller }
         return nil
     }
 
     func workbenchWindow(for state: WorkbenchState) -> WorkbenchWindowController? {
-        if let match = workbenchState.windowControllers.first(where: { $0.state === state }) {
-            return match
-        }
-        if let primary = workbenchState.windowController, primary.state === state {
-            return primary
-        }
+        for controller in workbenchWindows where controller.state === state { return controller }
         return nil
     }
 
     var workbenchBrokerCoordinator: WorkbenchBrokerCoordinator {
-        let wb = workbenchState
+        let wb = workbenchApp
         if let existing = wb.brokerCoordinator {
             return existing
         }
@@ -82,6 +34,9 @@ extension AppModel {
             client: ipcClient,
             state: wb,
             isDemo: isDemo,
+            isAuditPresented: { [weak self] in
+                self?.workbenchWindows.contains { $0.state.auditSheetPresented } == true
+            },
             nodeResolver: { [weak self] rawNodeID in
                 guard let self else {
                     return .init(id: WorkbenchNodeItem.localMacNodeID, title: "This Mac")
@@ -100,7 +55,7 @@ extension AppModel {
     }
 
     func localPTYSession(for id: UUID) -> LocalPTYSession? {
-        workbenchState.localPTYSessions[id]
+        workbenchApp.localPTYSessions[id]
     }
 
     var resolvedWorkbenchIsDark: Bool {
@@ -113,14 +68,8 @@ extension AppModel {
 
     var activeWorkbenchVisibleHostIDs: Set<UUID> {
         var ids = Set<UUID>()
-        for controller in workbenchState.windowControllers where controller.isOpenInDock {
+        for controller in workbenchWindows where controller.isOpenInDock {
             let selected = controller.state.selectedNodeID
-            if states[selected] != nil {
-                ids.insert(selected)
-            }
-        }
-        if let primary = workbenchState.windowController, primary.isOpenInDock {
-            let selected = primary.state.selectedNodeID
             if states[selected] != nil {
                 ids.insert(selected)
             }
@@ -128,23 +77,24 @@ extension AppModel {
         return ids
     }
 
-    var activeWorkbenchVisibleHostID: UUID? {
-        guard let controller = workbenchWindowController, controller.isOpenInDock else {
-            return nil
-        }
-        let selected = controller.state.selectedNodeID
-        return states[selected] != nil ? selected : nil
+    /// Single source of truth for what the Workbench main stage currently displays in `state`.
+    func updateWorkbenchStageWidth(_ width: CGFloat, in state: WorkbenchState) {
+        state.updateStageWidth(width)
+        reconcileStagePresentation(in: state)
     }
 
-    /// Single source of truth for what the Workbench main stage currently displays in `state`.
+    func reconcileStagePresentation(in state: WorkbenchState) {
+        let remoteID = resolveWorkbenchStage(in: state).remoteTabID
+        if remoteID != state.presentedRemoteSessionID {
+            syncWorkbenchPresentedRemoteSession(to: remoteID, in: state)
+        }
+    }
+
     func resolveWorkbenchStage(in state: WorkbenchState) -> WorkbenchStageContent {
         _ = workspaceRevision
-        _ = workbenchState.localPTYRevision
         return WorkbenchStageResolution.resolve(
             state: state,
             bots: workbenchBotStore,
-            localSessions: workbenchState.localSessions,
-            localPTYSessions: workbenchState.localPTYSessions,
             remoteTabs: terminalSessions,
             validRemoteHostIDs: Set(states.keys)
         )
@@ -167,7 +117,7 @@ extension AppModel {
     var workbenchNodes: [WorkbenchNodeItem] {
         _ = workspaceRevision
         _ = statusRevision
-        let wb = workbenchState
+        let wb = workbenchApp
         _ = wb.localPTYRevision
         let approvalsBySession = Dictionary(grouping: allWorkbenchPendingApprovals, by: \.sessionID)
 
@@ -196,7 +146,7 @@ extension AppModel {
             id: WorkbenchNodeItem.localMacNodeID,
             serverID: nil,
             name: "This Mac",
-            subtitle: AppModelWorkbenchStorage.cachedLocalHostSubtitle,
+            subtitle: WorkbenchAppState.cachedLocalHostSubtitle,
             isLocal: true,
             isOnline: true,
             cpuPercent: nil,
@@ -274,7 +224,7 @@ extension AppModel {
 
     /// Combines structured broker approvals with terminal screen-probe `TerminalApprovalRegistry` entries.
     var allWorkbenchPendingApprovals: [WorkbenchPendingApproval] {
-        var combined = workbenchState.pendingApprovals
+        var combined = workbenchApp.pendingApprovals
         let coveredSessions = Set(combined.map(\.sessionID))
         for entry in TerminalApprovalRegistry.shared.entries where !coveredSessions.contains(entry.paneID) {
             combined.append(
