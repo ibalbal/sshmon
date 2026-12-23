@@ -197,3 +197,8 @@
 ### P2 · 没有窗口时按 ⌘T，可能连到第一台远程服务器（P2-05D-1 收尾时 Claude 发现）
 - `ApplicationDelegate+MainMenu.swift:24-33` 的 `fallbackMenuHostID()`：没有任何 key 窗口时，依次取全局 `selectedID`、`orderedDockServers.first`。结果是 ⌘T 新开的终端可能连到第一台远程服务器，而不是本机。不会执行任何命令，但不符合预期（Terminal / iTerm 的习惯是新开本机 shell）。
 - 修法：没有窗口时，⌘T 固定打开「这台 Mac」，删掉这条回退链。与「等待路由」那条 P1 一起并入 05D-2。
+
+### P2 · NETD-single-instance 只读审查留下的三项（Claude 2026-12-23 分级）
+- **读不到进程内存映射时，旧构建会被一直复用**（`NetdImageIdentity.swift:31-34`、`MeshDaemonController+HotUpgrade.swift:64-73`）：同一用户下的进程一般都能读到映射，但在 MAS 沙箱里可能读不到。做 MAS 发布时，需要改用 hello 里的构建身份字段（netd 启动时计算 `executableSHA256`），或者另找判定依据。
+- **锁最后释放，但没有证明所有状态写入都已结束**（`daemon.go:401-406,441-442`、`daemon_startup.go:246-257`）：启动同步用的 goroutine 没有纳入 `wg`，HTTP Shutdown 超时也被忽略，存在跨代写入的窗口。修法：所有写状态的 goroutine 都由 Daemon 的 wg 持有，Close 等它们全部退出之后再释放锁。
+- **不同 `--state-dir` 可以争抢同一个默认 socket**（`main.go:129-149`、`control_unix.go:74-79`）：控制 socket 应该从 state-dir 派生出来，或者也受同一把锁保护。目前只有开发场景会这样用。
