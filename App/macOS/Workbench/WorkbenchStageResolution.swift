@@ -11,29 +11,25 @@ extension WorkbenchBot {
 }
 
 /// Terminal rendered on the Workbench main stage.
-/// For remote tabs (which may contain a split tree), `paneID` identifies the exact
-/// displayed/focused split pane (`splitContainer.displaySession.id`) so rendering and
-/// write-target capture always resolve down to the same pane.
+/// A tab may contain a split tree, so `paneID` identifies the exact displayed/focused
+/// split pane (`displaySession.id`) and rendering and write-target capture always
+/// resolve down to the same pane. A tab's identity never names one of its panes.
 enum WorkbenchStageTerminal: Equatable, Hashable, Sendable {
-    case local(sessionID: UUID)
+    case local(tabID: UUID, paneID: UUID)
     case remote(tabID: UUID, paneID: UUID)
 
     /// Exact terminal session / pane ID that receives writes and focus.
     var terminalSessionID: UUID {
         switch self {
-        case .local(let sessionID):
-            return sessionID
-        case .remote(_, let paneID):
+        case .local(_, let paneID), .remote(_, let paneID):
             return paneID
         }
     }
 
-    /// Owning root tab ID (equals `sessionID` for local sessions and `tabID` for remote tabs).
+    /// Owning root tab ID.
     var tabID: UUID {
         switch self {
-        case .local(let sessionID):
-            return sessionID
-        case .remote(let tabID, _):
+        case .local(let tabID, _), .remote(let tabID, _):
             return tabID
         }
     }
@@ -52,7 +48,7 @@ enum WorkbenchStageContent: Equatable, Hashable, Sendable {
     case botConversation(botID: UUID)
     case botSplit(botID: UUID, terminal: WorkbenchStageTerminal)
     case botTerminal(botID: UUID, terminal: WorkbenchStageTerminal)
-    case localTerminal(sessionID: UUID)
+    case localTerminal(tabID: UUID, paneID: UUID)
     case remoteTerminal(tabID: UUID, paneID: UUID)
 
     /// The displayed terminal on stage, or `nil` when no terminal is shown.
@@ -62,8 +58,8 @@ enum WorkbenchStageContent: Equatable, Hashable, Sendable {
             return nil
         case .botSplit(_, let terminal), .botTerminal(_, let terminal):
             return terminal
-        case .localTerminal(let sessionID):
-            return .local(sessionID: sessionID)
+        case .localTerminal(let tabID, let paneID):
+            return .local(tabID: tabID, paneID: paneID)
         case .remoteTerminal(let tabID, let paneID):
             return .remote(tabID: tabID, paneID: paneID)
         }
@@ -89,10 +85,10 @@ enum WorkbenchStageContent: Equatable, Hashable, Sendable {
         }
     }
 
-    /// Local terminal session ID when the stage currently displays a local terminal.
-    var localSessionID: UUID? {
-        guard case .local(let sessionID) = terminal else { return nil }
-        return sessionID
+    /// Local tab ID when the stage currently displays a local terminal.
+    var localTabID: UUID? {
+        guard case .local(let tabID, _) = terminal else { return nil }
+        return tabID
     }
 
     /// Remote root tab ID when the stage currently displays a remote terminal.
@@ -141,6 +137,7 @@ enum WorkbenchStageAccessibility {
 
 /// Pure, side-effect-free resolver computing the single authoritative `WorkbenchStageContent`
 /// from window state, Bot registry, live local/remote terminal registries, and stage width.
+/// `localTabs` maps each live local tab to the pane it displays.
 enum WorkbenchStageResolution {
     static let minimumBotSplitStageWidth: CGFloat = 860
 
@@ -226,7 +223,7 @@ enum WorkbenchStageResolution {
         selectedSessionID: UUID?,
         stageWidth: CGFloat,
         bots: [WorkbenchBot],
-        localSessionIDs: Set<UUID>,
+        localTabs: [UUID: UUID],
         remoteTabs: [RemoteTabDescriptor],
         validRemoteHostIDs: Set<UUID>
     ) -> WorkbenchStageContent {
@@ -244,7 +241,7 @@ enum WorkbenchStageResolution {
                    bot.sessionIDs.contains(splitSessionID),
                    let terminal = resolveTerminal(
                        for: splitSessionID,
-                       localSessionIDs: localSessionIDs,
+                       localTabs: localTabs,
                        remoteTabs: displayableRemoteTabs
                    ) {
                     return .botSplit(botID: bot.id, terminal: terminal)
@@ -255,7 +252,7 @@ enum WorkbenchStageResolution {
                 if bot.sessionIDs.contains(sessionID),
                    let terminal = resolveTerminal(
                        for: sessionID,
-                       localSessionIDs: localSessionIDs,
+                       localTabs: localTabs,
                        remoteTabs: displayableRemoteTabs
                    ) {
                     return .botTerminal(botID: bot.id, terminal: terminal)
@@ -273,7 +270,7 @@ enum WorkbenchStageResolution {
         }
 
         if selectedNodeID == WorkbenchNodeItem.localMacNodeID {
-            return localSessionIDs.contains(selectedID) ? .localTerminal(sessionID: selectedID) : .empty
+            return localTabs[selectedID].map { .localTerminal(tabID: selectedID, paneID: $0) } ?? .empty
         }
 
         guard validRemoteHostIDs.contains(selectedNodeID),
@@ -296,7 +293,10 @@ enum WorkbenchStageResolution {
         validRemoteHostIDs: Set<UUID>
     ) -> WorkbenchStageContent {
         _ = state.app.localPTYRevision
-        let liveLocalIDs = Set(state.app.localSessions.map(\.id)).intersection(state.app.localTabs.keys)
+        var liveLocalTabs = [UUID: UUID]()
+        for item in state.app.localSessions {
+            liveLocalTabs[item.id] = state.app.localTabs[item.id]?.displaySession.id
+        }
         let descriptors = remoteTabs.compactMap { tab -> RemoteTabDescriptor? in
             guard validRemoteHostIDs.contains(tab.server.id) else { return nil }
             return RemoteTabDescriptor(session: tab)
@@ -309,7 +309,7 @@ enum WorkbenchStageResolution {
             selectedSessionID: state.selectedSessionID,
             stageWidth: state.stageWidth,
             bots: bots.bots,
-            localSessionIDs: liveLocalIDs,
+            localTabs: liveLocalTabs,
             remoteTabs: descriptors,
             validRemoteHostIDs: validRemoteHostIDs
         )
@@ -317,14 +317,14 @@ enum WorkbenchStageResolution {
 
     private static func resolveTerminal(
         for sessionID: UUID,
-        localSessionIDs: Set<UUID>,
+        localTabs: [UUID: UUID],
         remoteTabs: [RemoteTabDescriptor]
     ) -> WorkbenchStageTerminal? {
         if let tab = remoteTabs.first(where: { $0.tabID == sessionID || $0.paneIDs.contains(sessionID) }) {
             return .remote(tabID: tab.tabID, paneID: tab.displayedPaneID)
         }
-        if localSessionIDs.contains(sessionID) {
-            return .local(sessionID: sessionID)
+        if let paneID = localTabs[sessionID] {
+            return .local(tabID: sessionID, paneID: paneID)
         }
         return nil
     }

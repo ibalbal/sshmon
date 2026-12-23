@@ -256,6 +256,17 @@ extension AppModel {
         return pane.activeCommand.isEmpty ? pane.core?.state.title : pane.activeCommand
     }
 
+    /// The workbench tab showing a Directory display, and whether the display is that tab's focused pane.
+    /// A local ref names its pane; the tab has its own identity.
+    func directoryTab(_ ref: TerminalOpenTabRef) -> (id: UUID, focused: Bool)? {
+        if ref.paneID == nil {
+            guard let tab = workbenchApp.localTab(containing: ref.tabID) else { return nil }
+            return (tab.id, tab.focusedSessionID == ref.tabID)
+        }
+        guard let tab = session(byTabID: ref.tabID) else { return nil }
+        return (tab.id, tab.splitContainer.focusedSession?.sessionID == ref.paneID)
+    }
+
     func directoryWorkingDirectory(_ ref: TerminalOpenTabRef) -> String? {
         if let local = workbenchApp.localPTYSessions[ref.tabID] {
             return (local.workingDirectory as NSString).abbreviatingWithTildeInPath

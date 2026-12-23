@@ -54,8 +54,9 @@ extension AppModel {
         return coordinator
     }
 
+    /// The pane with this ID, or the pane a local tab with this ID shows.
     func localPTYSession(for id: UUID) -> LocalPTYSession? {
-        workbenchApp.localPTYSessions[id]
+        workbenchApp.localPTYSessions[id] ?? workbenchApp.localTabs[id]?.displaySession
     }
 
     var resolvedWorkbenchIsDark: Bool {
@@ -109,7 +110,7 @@ extension AppModel {
     /// Resolves the local `This Mac` session ID currently displayed on stage in `state`
     /// via `WorkbenchStageResolution`.
     func activeWorkbenchLocalSessionID(in state: WorkbenchState) -> UUID? {
-        resolveWorkbenchStage(in: state).localSessionID
+        resolveWorkbenchStage(in: state).localTabID
     }
 
     /// Unified execution-node directory with **`This Mac`** always pinned first (`.local`),
@@ -169,26 +170,28 @@ extension AppModel {
             let mappedSessions = sessions(for: server.id).map { term -> WorkbenchSessionItem in
                 let ownedInVisibleWindow = term.isPresented
                     || workspaceWindows.contains(where: { $0.isOpenInDock && $0.hasOpenTab(term.id) })
-                let isAlive = term.status == .connected || term.status == .connecting || term.status == .preview
+                // The tab reports the pane it shows; its anchor pane may have been replaced in place.
+                let shown = term.splitContainer.displaySession
+                let isAlive = shown.status == .connected || shown.status == .connecting || shown.status == .preview
                 let pending = approvalsBySession[term.id]?.first
-                let inferredAgent = Self.inferAgentKind(from: term.activeCommand)
+                let inferredAgent = Self.inferAgentKind(from: shown.activeCommand)
                 let completedUnread = term.splitContainer.anyCompletedUnreadTask
                 let turnState = Self.mapTurnState(
                     term.tabActivityState,
                     hasPendingApproval: pending != nil,
                     hasCompletedUnreadTask: completedUnread
                 )
-                let isOffline = !term.isDemo && (term.status == .failed || (term.canvasState.hasStarted && term.status == .ended))
+                let isOffline = !shown.isDemo && (shown.status == .failed || (shown.canvasState.hasStarted && shown.status == .ended))
                 return WorkbenchSessionItem(
                     id: term.id,
                     nodeID: server.id,
                     title: term.splitContainer.displaySession.tabInlineContext ?? cleanLabel(server.displayName),
                     directory: term.splitContainer.displaySession.remoteDirectory,
-                    statusText: term.statusText,
-                    isConnected: term.status == .connected || term.status == .preview,
+                    statusText: shown.statusText,
+                    isConnected: shown.status == .connected || shown.status == .preview,
                     isDetached: isAlive && !ownedInVisibleWindow,
                     hasUnreadOutput: term.splitContainer.anyUnreadOutput || completedUnread,
-                    launchCommand: term.activeCommand.isEmpty ? nil : term.activeCommand,
+                    launchCommand: shown.activeCommand.isEmpty ? nil : shown.activeCommand,
                     agentKind: inferredAgent,
                     turnState: turnState,
                     pendingApproval: pending,

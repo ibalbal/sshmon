@@ -94,12 +94,11 @@ extension AppModel {
         controller.present(focus: false)
     }
 
+    /// A local tab is persisted by its first leaf; selection resolves to the tab rebuilt around it.
     private func existingRestoredWorkbenchTabID(_ tabID: UUID?) -> UUID? {
         guard let tabID else { return nil }
-        if workbenchApp.localPTYSessions[tabID] != nil || session(byTabID: tabID) != nil {
-            return tabID
-        }
-        return nil
+        if let local = workbenchApp.localTab(containing: tabID) { return local.id }
+        return session(byTabID: tabID) != nil ? tabID : nil
     }
 
     private func restoreWorkspaceWindow(
@@ -148,12 +147,12 @@ extension AppModel {
         guard let first = plan.leaves.first(where: { $0.sessionID == plan.tabID }),
               plan.leaves.allSatisfy({ $0.isLocal && workbenchApp.localPTYSessions[$0.sessionID] == nil }) else { return }
         let primary = restoredLocalPane(first, trigger: .selection)
-        registerLocalPTYSession(primary)
+        let tabID = registerLocalPTYSession(primary)
         let others = plan.leaves.filter { $0.sessionID != first.sessionID }.map {
             restoredLocalPane($0, trigger: .selection)
         }
-        primary.tab?.restoreSplitLayout(tree: plan.splitTree, companions: others)
-        refreshLocalTab(primary.id)
+        workbenchApp.localTabs[tabID]?.restoreSplitLayout(tree: plan.splitTree, companions: others)
+        refreshLocalTab(tabID)
     }
 
     func restoreLocalLeaf(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) {

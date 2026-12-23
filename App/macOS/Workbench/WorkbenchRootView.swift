@@ -76,12 +76,12 @@ struct WorkbenchRootView: View {
 
     var activeLocalSession: WorkbenchSessionItem? {
         _ = state.app.localPTYRevision
-        guard let id = stageContent.localSessionID else { return nil }
+        guard let id = stageContent.localTabID else { return nil }
         return state.app.localSessions.first(where: { $0.id == id })
     }
 
     var activeLocalPTYSession: LocalPTYSession? {
-        stageContent.localSessionID.flatMap { model.workbenchApp.localTabs[$0]?.displaySession }
+        stageContent.localTabID.flatMap { model.workbenchApp.localTabs[$0]?.displaySession }
     }
 
     var activePendingApproval: WorkbenchPendingApproval? {

@@ -32,7 +32,7 @@ final class TerminalApprovalRegistry {
 
     func sync(session: SSHTerminalSession) {
         if session.tabActivityState == .waitingApproval {
-            let rootTabID = session.owningSplitContainer?.primarySessionID ?? session.id
+            let rootTabID = session.owningSplitContainer?.id ?? session.id
             let next = Entry(
                 paneID: session.id,
                 rootTabID: rootTabID,

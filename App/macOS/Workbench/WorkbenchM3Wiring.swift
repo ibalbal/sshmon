@@ -284,7 +284,7 @@ extension AppModel {
     /// Resolves a local repository path for the displayed local session in `state`, or `nil` for remote nodes.
     func activeWorkbenchLocalRepoPath(for node: WorkbenchNodeItem, in state: WorkbenchState) -> String? {
         guard node.isLocal else { return nil }
-        let session = resolveWorkbenchStage(in: state).localSessionID.flatMap { id in
+        let session = resolveWorkbenchStage(in: state).localTabID.flatMap { id in
             workbenchApp.localSessions.first(where: { $0.id == id })
         }
         let rawDir = session?.directory ?? FileManager.default.currentDirectoryPath
@@ -335,7 +335,7 @@ extension AppModel {
         mountedIn initiatingWindow: NSWindow
     ) -> TerminalSessionCore? {
         switch terminalTarget {
-        case .local(let sessionID):
+        case .local(let sessionID, _):
             guard let pty = workbenchApp.localTabs[sessionID]?.displaySession,
                   pty.isRunning,
                   pty.isConnected,

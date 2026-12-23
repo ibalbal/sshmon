@@ -115,10 +115,11 @@ extension AppModel {
     func focusDisplayedWorkbenchTerminal(tabID: UUID?, paneID: UUID?) -> Bool {
         guard let id = tabID ?? paneID else { return false }
         let root = terminalSessions.first { $0.id == id || $0.splitContainer.contains(id) }
-        let mounted = root?.splitContainer.displaySession.terminal.window ?? localPTYSession(for: id)?.terminal.window
+        let local = workbenchApp.localTab(containing: id)
+        let mounted = root?.splitContainer.displaySession.terminal.window ?? local?.displaySession.terminal.window
         let candidates = workbenchWindows.filter { window in
             let stage = resolveWorkbenchStage(in: window.state)
-            return stage.displayedTabID == (root?.id ?? id) || stage.terminalSessionID == id
+            return stage.displayedTabID == (root?.id ?? local?.id ?? id) || stage.terminalSessionID == id
         }
         guard let owner = candidates.first(where: { $0.window === mounted })
                 ?? NSApp.orderedWindows.lazy.compactMap({ window in candidates.first { $0.window === window } }).first
@@ -130,8 +131,9 @@ extension AppModel {
             split.focus(target, makeFirstResponder: true)
             split.displaySession.markRead()
             owner.window.makeFirstResponder(split.displaySession.terminal)
-        } else {
-            localPTYSession(for: id)?.focus(in: owner.window)
+        } else if let local {
+            if local.contains(id) { local.focus(id, makeFirstResponder: false) }
+            local.displaySession.focus(in: owner.window)
         }
         NSApp.activate(ignoringOtherApps: true)
         return true

@@ -9,8 +9,8 @@ struct WorkbenchSessionLine: View {
     let content: WorkbenchSessionRowContent
     let selected: Bool
     let busy: Bool
+    /// Every action, closing included, comes from the Directory and targets this row's own display.
     let commands: [MacSessionCommand]
-    let close: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorSchemeContrast) private var contrast
@@ -46,7 +46,7 @@ struct WorkbenchSessionLine: View {
         .onTapGesture { if (NSApp.currentEvent?.clickCount ?? 1) <= 1 { activate() } }
         .onHover { hovering = $0 }
         .help(helpText)
-        .contextMenu { WorkbenchSessionActions(commands: commands, close: close) }
+        .contextMenu { MacSessionMenu(commands: commands) }
         .accessibilityElement(children: .contain)
     }
 
@@ -87,7 +87,6 @@ struct WorkbenchSessionLine: View {
             ForEach(commands.filter { $0 !== primary }, id: \.action) { command in
                 Button(LocalizedStringKey(command.title), action: command.perform)
             }
-            if let close { Button("关闭标签页", action: close) }
         }
     }
 
@@ -101,8 +100,8 @@ struct WorkbenchSessionLine: View {
                     Button("重试", action: retry.perform).controlSize(.small)
                         .accessibilityLabel("重试删除 \(content.title)")
                 }
-                if !commands.isEmpty || close != nil {
-                    Menu { WorkbenchSessionActions(commands: commands, close: close) } label: {
+                if !commands.isEmpty {
+                    Menu { MacSessionMenu(commands: commands) } label: {
                         WorkbenchMenuSymbol(systemName: "ellipsis", label: "更多操作", pointSize: large ? 15 : 12)
                             .foregroundStyle(.secondary)
                             .frame(width: 24, height: 28)
@@ -159,19 +158,5 @@ struct WorkbenchSessionStatusMark: View {
             .foregroundStyle(glyph.tint)
             .frame(width: large ? 16 : 12)
             .accessibilityHidden(true)
-    }
-}
-
-/// The row's context menu and "…" menu share one list, straight from the Directory commands.
-struct WorkbenchSessionActions: View {
-    let commands: [MacSessionCommand]
-    let close: (() -> Void)?
-
-    var body: some View {
-        MacSessionMenu(commands: commands)
-        if let close {
-            Divider()
-            Button("关闭标签页", action: close)
-        }
     }
 }

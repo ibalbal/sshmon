@@ -125,7 +125,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
             )
             window.contentView?.layoutSubtreeIfNeeded()
             model.session(byTabID: remoteID)?.refreshDimensions()
-        case .local(let localID):
+        case .local(let localID, _):
             if let tab = model.workbenchApp.localTabs[localID] {
                 for pane in tab.panes {
                     pane.rebindPresentedSurfaceIfNeeded()
@@ -364,7 +364,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
                     }
                     remote.splitContainer.refreshAllPaneDimensions()
                 }
-            case .local(let localID):
+            case .local(let localID, _):
                 model.workbenchApp.localTabs[localID]?.panes.forEach { $0.refreshDimensions() }
             case nil:
                 break

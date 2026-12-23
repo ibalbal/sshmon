@@ -71,7 +71,7 @@ extension SSHTerminalSession {
     }
 
     func emitTerminalNotification(kind: TerminalNotificationPayload.Kind, title: String, body: String) {
-        let rootTabID = owningSplitContainer?.primarySessionID ?? id
+        let rootTabID = owningSplitContainer?.id ?? id
         let payload = TerminalNotificationPayload(
             kind: kind,
             hostID: server.id,

@@ -227,7 +227,7 @@ extension AppModel {
         if nodeID == WorkbenchNodeItem.localMacNodeID {
             wb.reconcileCompanionTab(isLocal: true)
             let tab = workbenchApp.localTab(containing: sessionID)
-            let tabID = tab?.primarySessionID ?? sessionID
+            let tabID = tab?.id ?? sessionID
             wb.selectedSessionID = tabID
             syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
             syncWorkbenchPresentedSFTP(for: nil, in: wb)

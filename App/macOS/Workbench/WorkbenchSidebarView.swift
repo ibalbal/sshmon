@@ -31,7 +31,6 @@ struct WorkbenchSidebarView: View {
     let onArchiveBot: (UUID) -> Void
     let onDeleteBot: (UUID) -> Void
 
-    let onCloseSession: (UUID, UUID) -> Void
     let onToggleSortMode: () -> Void
 
     let onSelectNode: (UUID) -> Void

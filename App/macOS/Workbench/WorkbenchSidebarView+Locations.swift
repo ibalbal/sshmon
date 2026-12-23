@@ -5,8 +5,8 @@ extension WorkbenchSidebarView {
     @ViewBuilder var locations: some View {
         let catalog = model.sessionCatalog
         let rows = model.managedRows.filter { row in
-            if let tab = row.openTab { return !ownedSessionIDs.contains(tab.tabID) }
-            return true
+            guard let tab = row.openTab.flatMap(model.directoryTab) else { return true }
+            return !ownedSessionIDs.contains(tab.id)
         }
         let locations = Set(nodes.map(\.id))
         let grouped = Dictionary(grouping: rows) { row in
@@ -86,10 +86,9 @@ extension WorkbenchSidebarView {
     }
 
     private func sessionLine(_ row: TerminalSessionRow, items: [UUID: WorkbenchSessionItem]) -> WorkbenchSessionLine {
-        let tab = row.openTab?.tabID
-        let item = tab.flatMap { items[$0] }
+        let tab = row.openTab.flatMap(model.directoryTab)
+        let item = tab.flatMap { items[$0.id] }
         let core = row.openTab.flatMap(model.directoryCore)
-        let focused = tab.flatMap { model.session(byTabID: $0)?.splitContainer.focusedSession?.sessionID }
         var display: WorkbenchSessionRowContent.Display?
         if let ref = row.openTab {
             let role: AirTTYPTYControlState.Role? = core?.currentAttachmentIdentity == nil ? nil : core?.state.controlState?.role
@@ -98,9 +97,8 @@ extension WorkbenchSidebarView {
         }
         let content = WorkbenchSessionRowContent(row: row, display: display)
         return WorkbenchSessionLine(content: content,
-            selected: selectedBotID == nil && tab != nil && selectedSessionID == tab && row.openTab?.paneID == focused,
-            busy: model.sessionCatalog.running.contains(row.id), commands: model.commands(for: row, in: owner?.window),
-            close: item.map { session in { onCloseSession(session.nodeID, session.id) } })
+            selected: selectedBotID == nil && tab.map { $0.focused && selectedSessionID == $0.id } == true,
+            busy: model.sessionCatalog.running.contains(row.id), commands: model.commands(for: row, in: owner?.window))
     }
 
     /// Agent attention only. Connection and control state come from the Directory row.

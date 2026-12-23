@@ -4,6 +4,7 @@ import SSHMonCore
 extension TerminalSplitContainer where Pane == SSHTerminalSession {
     convenience init(primarySession primary: SSHTerminalSession) {
         self.init(
+            id: primary.id,
             root: primary,
             make: { [weak primary] source, slot in
                 primary?.newSplitPane(from: source, on: source.server, slot: slot)
@@ -130,7 +131,7 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
 
     func stopAllCompanionsAndReset() {
         let currentCompanions = Array(ownedPanes.values)
-        resetToPrimary()
+        restoreSplitLayout(tree: TerminalSplitTree(leaf: id), companions: [])
         for companion in currentCompanions {
             companion.isPresented = false
             companion.inputFocused = false

@@ -29,14 +29,19 @@ extension AppModel {
     func spawnLocalPTYSession(_ request: WorkbenchLaunchRequest) -> UUID? {
         guard !isDemo else { return nil }
         let session = makeLocalPane(request)
-        registerLocalPTYSession(session)
+        let tabID = registerLocalPTYSession(session)
         launchOrRestartLocalPTY(session, restart: false)
-        return session.id
+        return tabID
     }
 
-    func registerLocalPTYSession(_ session: LocalPTYSession) {
-        let tabID = session.id
+    /// A local tab gets its own identity, never a pane's: a pane's ID is also its archive
+    /// identity and can come back as a new tab after it was replaced in this one. Tab and
+    /// pane IDs therefore never overlap, so a lookup by either is unambiguous.
+    @discardableResult
+    func registerLocalPTYSession(_ session: LocalPTYSession) -> UUID {
+        let tabID = UUID()
         let tab = TerminalSplitContainer(
+            id: tabID,
             root: session,
             make: { [weak self] source, _ in
                 self?.makeLocalPane(.init(nodeID: WorkbenchNodeItem.localMacNodeID,
@@ -58,6 +63,7 @@ extension AppModel {
         bindLocalPane(session, tabID: tabID)
         workbenchApp.localSessions.append(session.toSessionItem())
         workbenchApp.localPTYRevision &+= 1
+        return tabID
     }
 
     func refreshLocalTab(_ tabID: UUID) {
@@ -102,7 +108,7 @@ extension AppModel {
         }
         session.onOutputChunk = { [weak self, weak session] text in
             guard let self, let session else { return }
-            let botEngine = self.workbenchApp.botStore?.bot(owningSession: sessionID)?.canonicalAgentKind
+            let botEngine = self.workbenchApp.botStore?.bot(owningSession: tabID)?.canonicalAgentKind
             let kind = botEngine ?? session.agentKind?.canonicalKind ?? .claude
             self.workbenchQuotaCoordinator.ingestTerminalText(
                 text,
@@ -197,8 +203,8 @@ extension AppModel {
                 tab.removeSettledPane(sessionID)
                 return
             }
-            workbenchApp.localTabs.removeValue(forKey: tab.primarySessionID)
-            removeLocalPTYTabMetadata(tab.primarySessionID)
+            workbenchApp.localTabs.removeValue(forKey: tab.id)
+            removeLocalPTYTabMetadata(tab.id)
             persistWorkspaceLayoutManifest()
         } else {
             workbenchApp.localPTYRevision &+= 1
@@ -230,9 +236,7 @@ extension AppModel {
     }
 
     /// Unified launch entry point for both **`This Mac`** and remote SSH / Direct nodes.
-    /// Returns the new tab, or nil when nothing could be launched.
-    @discardableResult
-    func launchWorkbenchSession(_ request: WorkbenchLaunchRequest, in controller: WorkbenchWindowController? = nil) -> UUID? {
+    func launchWorkbenchSession(_ request: WorkbenchLaunchRequest, in controller: WorkbenchWindowController? = nil) {
         installDefaultWorkbenchHooksIfNeeded()
         let resolvedController = controller ?? workbenchRouter.ensureWindow()
         let targetState = resolvedController.state
@@ -247,21 +251,21 @@ extension AppModel {
             guard let spawnedID = workbenchApp.onSpawnLocalPTYSession?(request) ?? spawnDemoSession(request) else {
                 targetState.lastLaunchNotice = "无法启动本地终端：本地后台服务未就绪或当前策略不允许。"
                 resolvedController.updateWindowTitle()
-                return nil
+                return
             }
             targetState.selectedSessionID = spawnedID
             targetState.lastLaunchNotice = nil
             if resolvedController.window.isVisible {
-                localPTYSession(for: spawnedID)?.focus(in: resolvedController.window)
+                workbenchApp.localTabs[spawnedID]?.displaySession.focus(in: resolvedController.window)
             }
             resolvedController.updateWindowTitle()
             persistWorkspaceLayoutManifest()
-            return spawnedID
+            return
         }
 
         guard states[request.nodeID] != nil,
               let created = createAdditionalTerminalSession(for: request.nodeID) else {
-            return nil
+            return
         }
         let dir = request.normalizedDirectory
         if !dir.isEmpty && dir != "~" {
@@ -281,15 +285,14 @@ extension AppModel {
         resolvedController.updateWindowTitle()
         persistWorkspaceLayoutManifest()
         notifyWorkspaceSessionsChanged()
-        return created.id
     }
 
     private func spawnDemoSession(_ request: WorkbenchLaunchRequest) -> UUID? {
         guard isDemo else { return nil }
         let session = makeLocalPane(request)
-        registerLocalPTYSession(session)
+        let tabID = registerLocalPTYSession(session)
         session.start()
-        return session.id
+        return tabID
     }
 
     // MARK: - Approvals

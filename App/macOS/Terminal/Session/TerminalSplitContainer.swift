@@ -30,13 +30,15 @@ protocol TerminalSplitCommands: AnyObject {
     func requestClosePane(_ sessionID: UUID?, in window: NSWindow?)
 }
 
-/// One tab, one layout. Workbench owns local tabs directly. An SSH tab is retained by
-/// its original session, so only that anchor must be weak to avoid a cycle.
+/// One tab, one layout. `id` is the tab's own identity: it never names a pane, so
+/// replacing any leaf (including the first one) leaves the tab, its registry key and
+/// its persisted record unaffected. Workbench owns local tabs directly. An SSH tab is
+/// retained by its original session, so only that anchor must be weak to avoid a cycle.
 @MainActor
 @Observable
 final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitCommands {
     @ObservationIgnored weak var primarySession: Pane?
-    let primarySessionID: UUID
+    let id: UUID
     var ownedPanes: [UUID: Pane]
     private var tree: TerminalSplitTree
     var isBroadcastInputEnabled = false
@@ -47,11 +49,11 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
     private let closeTab: (UUID, NSWindow?) -> Void
     private let changed: () -> Void
 
-    init(root: Pane, make: @escaping (Pane, Int) -> Pane?,
+    init(id: UUID, root: Pane, make: @escaping (Pane, Int) -> Pane?,
          install: @escaping (Pane) -> Void, launch: @escaping (Pane, Pane) -> Void,
          confirmation: MacTerminalCloseConfirmation,
          closeTab: @escaping (UUID, NSWindow?) -> Void, changed: @escaping () -> Void) {
-        primarySessionID = root.id
+        self.id = id
         ownedPanes = [root.id: root]
         tree = TerminalSplitTree(leaf: root.id)
         self.make = make
@@ -77,15 +79,12 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
         shell.hasSplitsProvider = { [weak self] in self?.hasSplits == true }
     }
 
-    func resetToPrimary() {
-        ownedPanes = ownedPanes.filter { $0.key == primarySessionID }
-        tree = TerminalSplitTree(leaf: primarySessionID)
-        isBroadcastInputEnabled = false
-    }
-
+    /// Keeps the owned panes that stay leaves of `restoredTree`, then installs `companions`.
     func restoreSplitLayout(tree restoredTree: TerminalSplitTree, companions: [Pane]) {
-        resetToPrimary()
-        for companion in companions where companion.id != primarySessionID {
+        let incoming = Set(companions.map(\.id))
+        ownedPanes = ownedPanes.filter { restoredTree.leaves.contains($0.key) && !incoming.contains($0.key) }
+        isBroadcastInputEnabled = false
+        for companion in companions where companion !== primarySession {
             ownedPanes[companion.id] = companion
             bind(companion)
             install(companion)
@@ -97,7 +96,7 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
     var splitTree: TerminalSplitTree { tree }
     var rootNode: TerminalSplitTree.Node? { tree.root }
     var leafIDs: [UUID] { tree.leaves }
-    var focusedSessionID: UUID { tree.focused ?? tree.leaves.first ?? primarySessionID }
+    var focusedSessionID: UUID { tree.focused ?? tree.leaves.first ?? id }
     var paneCount: Int { tree.leaves.count }
     var hasSplits: Bool { tree.leaves.count > 1 }
     var canSplit: Bool { tree.leaves.count < TerminalSplitTree.maxLeaves }
@@ -107,16 +106,16 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
     }
 
     var companions: [Pane] {
-        panes.filter { $0.id != primarySessionID }
+        panes.filter { $0 !== primarySession }
     }
 
     func contains(_ sessionID: UUID) -> Bool {
         tree.leaves.contains(sessionID) && session(for: sessionID) != nil
     }
 
-    func session(for id: UUID) -> Pane? {
-        if id == primarySessionID, let primarySession { return primarySession }
-        return ownedPanes[id]
+    func session(for paneID: UUID) -> Pane? {
+        if let primarySession, primarySession.id == paneID { return primarySession }
+        return ownedPanes[paneID]
     }
 
     var focusedSession: Pane? {
@@ -145,7 +144,7 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
         let targetID = sourceSessionID ?? focusedSessionID
         guard canSplit, contains(targetID), let focused = session(for: targetID),
               let companion = make(focused, paneCount),
-              companion.id != primarySessionID, ownedPanes[companion.id] == nil else { return nil }
+              session(for: companion.id) == nil else { return nil }
 
         let previousCount = tree.leaves.count
         var updatedTree = tree
@@ -165,6 +164,27 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
     }
 
     func splitFocused(_ axis: TerminalSplitTree.Axis) { split(axis: axis) }
+
+    /// Starts a new pane in `oldID`'s slot. The layout, pane count and tab identity are
+    /// unchanged, so a full tab can replace any of its panes.
+    @discardableResult
+    func replaceLeaf(_ oldID: UUID) -> Pane? {
+        guard contains(oldID), let old = session(for: oldID),
+              let slot = tree.leaves.firstIndex(of: oldID),
+              let pane = make(old, slot), session(for: pane.id) == nil else { return nil }
+        var updatedTree = tree
+        guard updatedTree.replaceLeaf(oldID, with: pane.id) else { return nil }
+        tree = updatedTree
+        ownedPanes.removeValue(forKey: oldID)
+        ownedPanes[pane.id] = pane
+        old.didLeaveSplit()
+        bind(pane)
+        install(pane)
+        syncFocusFlags()
+        launch(pane, old)
+        changed()
+        return pane
+    }
 
     func focus(_ sessionID: UUID, makeFirstResponder: Bool = true) {
         guard contains(sessionID) else { return }

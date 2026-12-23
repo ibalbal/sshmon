@@ -380,7 +380,7 @@ final class LocalPTYSession: Identifiable {
 
     func toSessionItem(pendingApproval: WorkbenchPendingApproval? = nil) -> WorkbenchSessionItem {
         WorkbenchSessionItem(
-            id: tab?.primarySessionID ?? id,
+            id: tab?.id ?? id,
             nodeID: WorkbenchNodeItem.localMacNodeID,
             title: title,
             directory: workingDirectory,

@@ -218,7 +218,7 @@ struct WorkbenchCommandRouter {
         }
 
         switch model.resolveWorkbenchStage(in: state).terminal {
-        case .local(let localID):
+        case .local(let localID, _):
             let localDir = model.workbenchApp.localTabs[localID]?.displaySession.workingDirectory
                 ?? model.workbenchApp.localSessions.first(where: { $0.id == localID })?.directory
                 ?? "~"
@@ -364,7 +364,7 @@ struct WorkbenchCommandRouter {
             return .closedSplitPane
         }
         switch model.resolveWorkbenchStage(in: state).terminal {
-        case .local(let id):
+        case .local(let id, _):
             model.workbenchApp.localTabs[id]?.requestClosePane(nil, in: controller.window)
             return .closedSessionTab(id)
         case .remote(let id, _):
@@ -380,7 +380,7 @@ struct WorkbenchCommandRouter {
 
     func splitCommands(in state: WorkbenchState) -> (any TerminalSplitCommands)? {
         switch model.resolveWorkbenchStage(in: state).terminal {
-        case .local(let id): return model.workbenchApp.localTabs[id]
+        case .local(let id, _): return model.workbenchApp.localTabs[id]
         case .remote(let id, _): return model.session(byTabID: id)?.splitContainer
         case nil: return nil
         }

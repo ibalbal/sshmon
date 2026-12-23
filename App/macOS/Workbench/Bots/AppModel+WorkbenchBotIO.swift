@@ -27,7 +27,7 @@ extension AppModel {
         let shared = workbenchApp
         if nodeID == WorkbenchNodeItem.localMacNodeID {
             if let spawnedID = shared.onSpawnLocalPTYSession?(request) {
-                if let pty = shared.localPTYSessions[spawnedID] {
+                if let pty = shared.localTabs[spawnedID]?.displaySession {
                     attachBotCommandSyncHook(toLocal: pty)
                 }
                 persistWorkspaceLayoutManifest()
