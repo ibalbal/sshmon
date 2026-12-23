@@ -447,10 +447,10 @@ final class MacTerminalSurfaceHostTests: XCTestCase {
     // MARK: - 5. Idle Static & Hidden Pane Produce Zero GPU Submissions
 
     func testIdleStaticAndHiddenPaneProduceZeroGPUSubmissions() throws {
-        let device = try requireDevice()
+        _ = try requireDevice()
         let clock = TestTerminalRenderClock()
-        let renderer = try TerminalMetalRenderer(device: device, maxInFlightFrames: 3, clock: clock)
-        let thread = TerminalWindowRenderThread(name: "test.surface.idle", clock: clock, gpuBackend: renderer)
+        // This window never reaches the screen, so real Metal reports every frame as dropped and B6 retries it.
+        let thread = TerminalWindowRenderThread(name: "test.surface.idle", clock: clock, gpuBackend: FakeTerminalGPUBackend(clock: clock))
         defer { thread.invalidate() }
         installFakeCadenceClock(on: thread)
 

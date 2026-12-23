@@ -59,6 +59,10 @@ public final class TerminalFrameScheduler {
     public let erasePolicy: TerminalEraseCoalescingPolicy
     public let activeWindowDuration: Duration
     public let burstDetectionWindow: Duration
+    /// How long a presentation receipt may lag the GPU completion of its frame before the
+    /// receipt counts as lost. After completion the drawable still waits in the compositor
+    /// queue for several refresh periods, longer under load, so a late receipt is not a drop.
+    /// It bounds only the recovery of a lost receipt: newer content never waits for it.
     public let presentationWatchdogTimeout: Duration
 
     private var blinkController: TerminalCursorBlinkController
@@ -90,7 +94,7 @@ public final class TerminalFrameScheduler {
         retryBaseDelay: Duration = .milliseconds(8),
         retryMaxDelay: Duration = .milliseconds(250),
         burstDetectionWindow: Duration = .milliseconds(150),
-        presentationWatchdogTimeout: Duration = .milliseconds(50)
+        presentationWatchdogTimeout: Duration = .milliseconds(500)
     ) {
         self.clock = clock; self.erasePolicy = erasePolicy
         self.activeWindowDuration = activeWindowDuration; self.burstDetectionWindow = burstDetectionWindow
@@ -270,13 +274,14 @@ public final class TerminalFrameScheduler {
     public func resetSubmissionPacingForNewSurface() { lastSubmittedInstant = nil; lastCadenceTickInstant = nil; presentationWatchdogDeadline = nil }
     /// Clears per-period throttle and presentation watchdog once the latest submission achieves real display scanout.
     public func noteLatestSubmissionPresented() { lastSubmittedInstant = nil; presentationWatchdogDeadline = nil; dropBackoff.reset() }
-    public func armPresentationWatchdog(at instant: ContinuousClock.Instant? = nil) {
-        presentationWatchdogDeadline = (instant ?? clock.now).advanced(by: presentationWatchdogTimeout)
-    }
-    public func consumeExpiredPresentationWatchdog(at instant: ContinuousClock.Instant? = nil) -> Bool {
-        let now = instant ?? clock.now
+    /// True once the latest submission's receipt is a full timeout past its GPU completion.
+    /// Until the GPU finishes, or while the compositor may still report, the watchdog moves
+    /// its deadline to that point instead of declaring a drop.
+    func consumeOverduePresentationReceipt(gpuCompletedAt: ContinuousClock.Instant?, at now: ContinuousClock.Instant) -> Bool {
         guard let dl = presentationWatchdogDeadline, now >= dl else { return false }
-        presentationWatchdogDeadline = nil; return true
+        let overdueAt = (gpuCompletedAt ?? now).advanced(by: presentationWatchdogTimeout)
+        guard gpuCompletedAt == nil || now < overdueAt else { presentationWatchdogDeadline = nil; return true }
+        presentationWatchdogDeadline = overdueAt; return false
     }
     /// True when actively paced by the per-window `CADisplayLink` in continuous mode (skips redundant
     /// intermediate pre-prepares during high-rate output floods).

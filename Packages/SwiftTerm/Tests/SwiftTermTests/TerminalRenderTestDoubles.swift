@@ -173,6 +173,7 @@ final class FakeTerminalGPUBackend: TerminalGPUBackend {
     private(set) var invalidatedSessionIDs: [UInt64] = []
     private(set) var offscreenCaptureRevisions: [UInt64] = []
     private var pendingBySubmissionID: [UInt64: PendingCallbacks] = [:]
+    private var awaitingReceiptBySubmissionID: [UInt64: PendingCallbacks] = [:]
 
     init(
         clock: any TerminalRenderClock = TestTerminalRenderClock(),
@@ -344,17 +345,25 @@ final class FakeTerminalGPUBackend: TerminalGPUBackend {
         return true
     }
 
-    /// Fires `onComplete` WITHOUT ever invoking `onPresented` or `onNonScreenComplete` (simulating
-    /// a QuartzCore silent missing `MTLDrawable.addPresentedHandler` callback on cold start, B6).
+    /// Fires only `onComplete`. The receipt stays missing (B6) unless `finishPresentationOnly` delivers it late.
     @discardableResult
     func finishCompletionOnly(submissionID: UInt64, succeeded: Bool = true) -> Bool {
         guard let pending = pendingBySubmissionID.removeValue(forKey: submissionID) else { return false }
-        inFlightCount = max(0, inFlightCount - 1)
+        inFlightCount = max(0, inFlightCount - 1); awaitingReceiptBySubmissionID[submissionID] = pending
         pending.onComplete(TerminalGPUCompletionEvent(
             token: pending.submission.token, succeeded: succeeded,
             errorDescription: succeeded ? nil : asyncCommandBufferErrorDescription,
             submittedTime: pending.submission.correlation.submittedTime, completedTime: clock.now
         ))
+        return true
+    }
+
+    /// Delivers the compositor receipt of a frame whose GPU work `finishCompletionOnly` already finished.
+    @discardableResult
+    func finishPresentationOnly(submissionID: UInt64, presentedTime: CFTimeInterval) -> Bool {
+        guard let pending = awaitingReceiptBySubmissionID.removeValue(forKey: submissionID) else { return false }
+        var corr = pending.submission.correlation; corr.presentedTime = presentedTime
+        pending.onPresented(TerminalGPUPresentedEvent(token: pending.submission.token, presentedTime: presentedTime, callbackInvokedTime: clock.now, correlation: corr))
         return true
     }
 
