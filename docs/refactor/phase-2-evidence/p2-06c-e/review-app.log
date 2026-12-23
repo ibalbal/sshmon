@@ -1,0 +1,204 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'airtty06ce-app.qnjqvj': failed storing manifest for 'airtty06ce-app.qnjqvj' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+Building for debugging...
+[0/9] /private/tmp/airtty06ce-app.qnJqVj/.build/arm64-apple-macosx/debug/AppTerminalTestsPackageTests.derived/runner.swift
+[1/9] Write sources
+[3/9] Copying LICENSE
+[4/9] Copying Shaders.metal
+[5/9] Write sources
+[6/9] Write swift-version--58304C5D6DBC2206.txt
+[8/134] Compiling SwiftTerm TerminalStateGuard+Semantics.swift
+[9/134] Compiling SwiftTerm TerminalStateGuard+Session.swift
+[10/134] Compiling SwiftTerm TerminalStateGuard.swift
+[11/134] Compiling SwiftTerm TerminalViewport+Search.swift
+[12/134] Compiling SwiftTerm TerminalViewport.swift
+[13/134] Compiling SwiftTerm EscapeSequenceParser.swift
+[14/134] Compiling SwiftTerm EscapeSequences.swift
+[15/134] Compiling SwiftTerm ExtensionsTerminal.swift
+[16/134] Compiling SwiftTerm File.swift
+[17/134] Compiling SwiftTerm KittyGraphics.swift
+[18/134] Compiling SwiftTerm KittyKeyboardEncoder.swift
+[19/145] Compiling SwiftTerm TerminalGuardImageInsertion.swift
+[20/145] Compiling SwiftTerm TerminalGuardImageRelayout.swift
+[21/145] Compiling SwiftTerm TerminalGuardImages.swift
+[22/145] Compiling SwiftTerm TerminalGuardPalette.swift
+[23/145] Compiling SwiftTerm TerminalGuardResize.swift
+[24/145] Compiling SwiftTerm TerminalKittyPayloadDecoder.swift
+[25/145] Compiling SwiftTerm TerminalRenderAccess.swift
+[26/145] Compiling SwiftTerm TerminalRenderFrameTypes.swift
+[27/145] Compiling SwiftTerm TerminalRenderInvalidation.swift
+[28/145] Compiling SwiftTerm TerminalRenderSource.swift
+[29/145] Compiling SwiftTerm TerminalSearchCommitTypes.swift
+[30/145] Compiling SwiftTerm TerminalRowGeometry.swift
+[31/145] Compiling SwiftTerm TerminalRowMaterializer.swift
+[32/145] Compiling SwiftTerm TerminalRowModel.swift
+[33/145] Compiling SwiftTerm TerminalRowModelTransform.swift
+[34/145] Compiling SwiftTerm TerminalRowShaper.swift
+[35/145] Compiling SwiftTerm TerminalBlinkAndEraseController.swift
+[36/145] Compiling SwiftTerm TerminalFrameScheduler.swift
+[37/145] Compiling SwiftTerm TerminalMetalLayerSwapDriver.swift
+[38/145] Compiling SwiftTerm TerminalRenderDiagnostics.swift
+[39/145] Compiling SwiftTerm TerminalRenderSurface.swift
+[40/145] Compiling SwiftTerm TerminalRenderSurfaceMailbox.swift
+[41/145] Compiling SwiftTerm Position.swift
+[42/145] Compiling SwiftTerm SearchEngine.swift
+[43/145] Compiling SwiftTerm SearchLineCache.swift
+[44/145] Compiling SwiftTerm SearchOptions.swift
+[45/145] Compiling SwiftTerm SearchService.swift
+[46/145] Compiling SwiftTerm SearchState.swift
+[47/145] Compiling SwiftTerm SelectionService.swift
+[48/145] Compiling SwiftTerm SemanticCommandBlock.swift
+[49/145] Compiling SwiftTerm SemanticLinkHit.swift
+[50/145] Compiling SwiftTerm SemanticShellIntegration.swift
+[51/145] Compiling SwiftTerm SixelDcsHandler.swift
+[52/145] Compiling SwiftTerm TerminalMetalBufferPool.swift
+[53/145] Compiling SwiftTerm TerminalMetalOffscreenCapture.swift
+[54/145] Compiling SwiftTerm TerminalMetalRenderer.swift
+[55/145] Compiling SwiftTerm TerminalMetalSceneEncoder.swift
+[56/145] Compiling SwiftTerm TerminalColorResolver.swift
+[57/145] Compiling SwiftTerm TerminalCoreTextShaper.swift
+[58/145] Compiling SwiftTerm TerminalFontCache.swift
+[59/145] Compiling SwiftTerm TerminalIMEGeometryBuilder.swift
+[60/145] Compiling SwiftTerm TerminalImagePlacementBuilder.swift
+[61/145] Compiling SwiftTerm TerminalOverlayBuilder.swift
+[62/145] Compiling SwiftTerm TerminalPresentedSnapshotBuilder.swift
+[63/145] Compiling SwiftTerm TerminalRowCache.swift
+[64/145] Compiling SwiftTerm MobileTerminalHostContracts.swift
+[65/145] Compiling SwiftTerm MobileTerminalTypes.swift
+[66/145] Compiling SwiftTerm MobileTerminalView+Accessibility.swift
+[67/145] Compiling SwiftTerm MobileTerminalView+HardwareKeyboard.swift
+[68/145] Compiling SwiftTerm MobileTerminalView+ScrollPhysics.swift
+[69/145] Compiling SwiftTerm MobileTerminalView+SearchAndText.swift
+[70/145] Compiling SwiftTerm MobileTerminalView+SelectionAndSearch.swift
+[71/145] Compiling SwiftTerm MobileTerminalView+TextInput.swift
+[72/145] Compiling SwiftTerm MobileTerminalView.swift
+[73/145] Compiling SwiftTerm MobileTerminalWindowRenderRegistry.swift
+[74/145] Compiling SwiftTerm resource_bundle_accessor.swift
+[75/145] Compiling SwiftTerm TerminalGPUShaderABI.swift
+[76/145] Compiling SwiftTerm TerminalLayoutContracts.swift
+[77/145] Compiling SwiftTerm TerminalPreeditAndHitTestContracts.swift
+[78/145] Compiling SwiftTerm TerminalPresentationContracts.swift
+[79/145] Compiling SwiftTerm TerminalPresentedSnapshot.swift
+[80/145] Compiling SwiftTerm TerminalRenderPolicyAndDiagnostics.swift
+[81/145] Compiling SwiftTerm TerminalRenderSceneContracts.swift
+[82/145] Compiling SwiftTerm TerminalDisplayCadenceClock.swift
+[83/145] Compiling SwiftTerm TerminalGlyphAtlasManager.swift
+[84/145] Compiling SwiftTerm TerminalGlyphPlacementGeometry.swift
+[85/145] Compiling SwiftTerm TerminalImagePayloadDecoder.swift
+[86/145] Compiling SwiftTerm TerminalImageTextureCache.swift
+[87/145] Compiling SwiftTerm CheckpointLines.swift
+[88/145] Compiling SwiftTerm CheckpointMetadata.swift
+[89/145] Compiling SwiftTerm CheckpointScreen.swift
+[90/145] Compiling SwiftTerm TerminalCheckpoint.swift
+[91/145] Compiling SwiftTerm TerminalPayloads.swift
+[92/145] Compiling SwiftTerm CircularList.swift
+[93/145] Compiling SwiftTerm Colors.swift
+[94/145] Compiling SwiftTerm TerminalAnchoredSelectionTypes.swift
+[95/145] Compiling SwiftTerm TerminalEventCollector.swift
+[96/145] Compiling SwiftTerm TerminalFrameLineBuilder.swift
+[97/145] Compiling SwiftTerm TerminalGuardImageAttachment.swift
+[98/145] Compiling SwiftTerm Terminal+KeyEncoding.swift
+[99/145] Compiling SwiftTerm Terminal+MouseEncoding.swift
+[100/145] Compiling SwiftTerm Terminal.swift
+[101/145] Compiling SwiftTerm TerminalKeyEvent.swift
+[102/145] Compiling SwiftTerm TerminalMouseEvent.swift
+[103/145] Compiling SwiftTerm TerminalOptions.swift
+[104/145] Compiling SwiftTerm TerminalSearchTypes.swift
+[105/145] Compiling SwiftTerm UnicodeWidthData.swift
+[106/145] Compiling SwiftTerm Utilities.swift
+[107/145] Compiling SwiftTerm MobileTerminalAccessoryToolbar+Menus.swift
+[108/145] Compiling SwiftTerm MobileTerminalAccessoryToolbar.swift
+[109/145] Compiling SwiftTerm BlockElementRenderer.swift
+[110/145] Compiling SwiftTerm BoxDrawingRenderer.swift
+[111/145] Compiling SwiftTerm Extensions.swift
+[112/145] Compiling SwiftTerm CoreTextGlyphRasterizer.swift
+[113/145] Compiling SwiftTerm GlyphAtlas.swift
+[114/145] Compiling SwiftTerm MetalColorSpace.swift
+[115/145] Compiling SwiftTerm MetalError.swift
+[116/145] Compiling SwiftTerm MetalPipelineLibrary.swift
+[117/145] Compiling SwiftTerm ProceduralGeometricAndSextantRenderer.swift
+[118/145] Compiling SwiftTerm ProceduralGlyphCanvas.swift
+[119/145] Compiling SwiftTerm ProceduralGlyphRenderer.swift
+[120/145] Compiling SwiftTerm TerminalGPUBackendContracts.swift
+[121/145] Compiling SwiftTerm TerminalRenderSurfaceTypes.swift
+[122/145] Compiling SwiftTerm TerminalSessionIsolation.swift
+[123/145] Compiling SwiftTerm TerminalSurfaceRenderAccess.swift
+[124/145] Compiling SwiftTerm TerminalSurfaceSubmitter.swift
+[125/145] Compiling SwiftTerm TerminalWindowRenderThread.swift
+[126/145] Compiling SwiftTerm TerminalWindowRunLoopRuntime.swift
+[127/145] Compiling SwiftTerm Buffer.swift
+[128/145] Compiling SwiftTerm BufferLine.swift
+[129/145] Compiling SwiftTerm BufferSet.swift
+[130/145] Compiling SwiftTerm CharData.swift
+[131/145] Compiling SwiftTerm CharSets.swift
+[132/145] Emitting module SwiftTerm
+[133/145] Compiling SwiftTerm KittyKeyboardProtocol.swift
+[134/145] Compiling SwiftTerm KittyPlaceholder.swift
+[135/145] Compiling SwiftTerm Line.swift
+[136/145] Compiling SwiftTerm MacExtensions.swift
+[137/145] Compiling SwiftTerm MacFindBarView.swift
+[138/145] Compiling SwiftTerm MacTerminalAccessibilityAdapter.swift
+[139/145] Compiling SwiftTerm MacTerminalHostContracts.swift
+[140/145] Compiling SwiftTerm MacTerminalSurfaceHostSupport.swift
+[141/145] Compiling SwiftTerm MacTerminalSurfaceView+Layout.swift
+[142/145] Compiling SwiftTerm MacTerminalSurfaceView+Search.swift
+[143/145] Compiling SwiftTerm MacTerminalSurfaceView.swift
+[144/150] Compiling AppTerminalTests MacTerminalFluidReflowTests.swift
+[145/150] Emitting module AppTerminalTests
+[146/150] Compiling AppTerminalTests TerminalSubagentAndReflowTests.swift
+[147/150] Compiling AppTerminalTests TerminalRowCacheIdentityTests.swift
+[148/150] Compiling AppTerminalTests Feed.swift
+[149/152] Emitting module AppTerminalTestsPackageTests
+[150/152] Compiling AppTerminalTestsPackageTests runner.swift
+[150/152] Write Objects.LinkFileList
+[151/152] Linking AppTerminalTestsPackageTests
+Build complete! (13.18s)
+Test Suite 'All tests' started at 2026-12-23 09:35:02.917.
+Test Suite 'AppTerminalTestsPackageTests.xctest' started at 2026-12-23 09:35:02.918.
+Test Suite 'MacTerminalFluidReflowTests' started at 2026-12-23 09:35:02.918.
+Test Case '-[AppTerminalTests.MacTerminalFluidReflowTests testBidirectionalFluidReflowPullsScrollbackDownWithoutBottomGap]' started.
+Test Case '-[AppTerminalTests.MacTerminalFluidReflowTests testBidirectionalFluidReflowPullsScrollbackDownWithoutBottomGap]' passed (0.005 seconds).
+Test Case '-[AppTerminalTests.MacTerminalFluidReflowTests testCJKWideCharacterBidirectionalReflowAcrossOddAndEvenColumns]' started.
+Test Case '-[AppTerminalTests.MacTerminalFluidReflowTests testCJKWideCharacterBidirectionalReflowAcrossOddAndEvenColumns]' passed (0.005 seconds).
+Test Case '-[AppTerminalTests.MacTerminalFluidReflowTests testZshPromptSpacesAndClearedScreenDoNotCreatePhantomBlankRowsOrJumpPrompt]' started.
+Test Case '-[AppTerminalTests.MacTerminalFluidReflowTests testZshPromptSpacesAndClearedScreenDoNotCreatePhantomBlankRowsOrJumpPrompt]' passed (0.004 seconds).
+Test Suite 'MacTerminalFluidReflowTests' passed at 2026-12-23 09:35:02.932.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.014 (0.014) seconds
+Test Suite 'TerminalRowCacheIdentityTests' started at 2026-12-23 09:35:02.932.
+Test Case '-[AppTerminalTests.TerminalRowCacheIdentityTests testCopyAndClearAllocateFreshIdentity]' started.
+Test Case '-[AppTerminalTests.TerminalRowCacheIdentityTests testCopyAndClearAllocateFreshIdentity]' passed (0.000 seconds).
+Test Case '-[AppTerminalTests.TerminalRowCacheIdentityTests testReflowWiderPreservesWrappedScrollbackLines]' started.
+Test Case '-[AppTerminalTests.TerminalRowCacheIdentityTests testReflowWiderPreservesWrappedScrollbackLines]' passed (0.004 seconds).
+Test Case '-[AppTerminalTests.TerminalRowCacheIdentityTests testScrolledLinesHaveDistinctCacheKeys]' started.
+Test Case '-[AppTerminalTests.TerminalRowCacheIdentityTests testScrolledLinesHaveDistinctCacheKeys]' passed (0.005 seconds).
+Test Case '-[AppTerminalTests.TerminalRowCacheIdentityTests testScrolledUpDEC2026PreservesCacheIdentityAndNarrowDirtyRange]' started.
+Test Case '-[AppTerminalTests.TerminalRowCacheIdentityTests testScrolledUpDEC2026PreservesCacheIdentityAndNarrowDirtyRange]' passed (0.007 seconds).
+Test Suite 'TerminalRowCacheIdentityTests' passed at 2026-12-23 09:35:02.949.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.016 (0.016) seconds
+Test Suite 'TerminalSubagentAndReflowTests' started at 2026-12-23 09:35:02.949.
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testCircularBufferWrapUpdatesLinesTopAndNeverDisplaysStaleBottomSubagentRows]' started.
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testCircularBufferWrapUpdatesLinesTopAndNeverDisplaysStaleBottomSubagentRows]' passed (0.033 seconds).
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testFluidWidthShrinkAndEnlargeReflowPreservesHistoryAndActiveCursorLine]' started.
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testFluidWidthShrinkAndEnlargeReflowPreservesHistoryAndActiveCursorLine]' passed (0.002 seconds).
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testResizeWiderFromDefault80To120ExpandsMarginRightAndScrollsLongLines]' started.
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testResizeWiderFromDefault80To120ExpandsMarginRightAndScrollsLongLines]' passed (0.003 seconds).
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testSubagentStatusFooterBelowCursorSurvivesHeightShrinkAndEnlarge]' started.
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testSubagentStatusFooterBelowCursorSurvivesHeightShrinkAndEnlarge]' passed (0.002 seconds).
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testTmuxDECLRMMBottomLeftSubagentPaneScrollsFullWidthLinesWithoutDisappearing]' started.
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testTmuxDECLRMMBottomLeftSubagentPaneScrollsFullWidthLinesWithoutDisappearing]' passed (0.025 seconds).
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testWideCJKBoundaryOverwriteCleansOrphanHalfCellsInSplitPane]' started.
+Test Case '-[AppTerminalTests.TerminalSubagentAndReflowTests testWideCJKBoundaryOverwriteCleansOrphanHalfCellsInSplitPane]' passed (0.001 seconds).
+Test Suite 'TerminalSubagentAndReflowTests' passed at 2026-12-23 09:35:03.017.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.068 (0.069) seconds
+Test Suite 'AppTerminalTestsPackageTests.xctest' passed at 2026-12-23 09:35:03.018.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.098 (0.100) seconds
+Test Suite 'All tests' passed at 2026-12-23 09:35:03.018.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.098 (0.100) seconds
+◇ Test run started.
+↳ Testing Library Version: 2403
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.

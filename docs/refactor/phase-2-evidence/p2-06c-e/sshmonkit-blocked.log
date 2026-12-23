@@ -1,0 +1,121 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+[0/1] Planning build
+Test Suite 'Selected tests' started at 2026-12-23 09:16:30.359.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-23 09:16:30.360.
+Test Suite 'AirTTYLocalPTYLaunchClientTests' started at 2026-12-23 09:16:30.360.
+Test Case '-[SSHMonSSHMacTests.AirTTYLocalPTYLaunchClientTests testRealNetdCreateLocalPTYAttachWriteDetachReattachAndTerminate]' started.
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/AirTTYLocalPTYLaunchClientTests.swift:692: error: -[SSHMonSSHMacTests.AirTTYLocalPTYLaunchClientTests testRealNetdCreateLocalPTYAttachWriteDetachReattachAndTerminate] : failed: caught error: "Error Domain=RealNetdLocalPTYFixture Code=1 "netd failed to start:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+" UserInfo={NSLocalizedDescription=netd failed to start:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+}"
+Test Case '-[SSHMonSSHMacTests.AirTTYLocalPTYLaunchClientTests testRealNetdCreateLocalPTYAttachWriteDetachReattachAndTerminate]' failed (0.390 seconds).
+Test Case '-[SSHMonSSHMacTests.AirTTYLocalPTYLaunchClientTests testRealNetdWorkspaceRootRestartKeepsHookUUIDReconcilesExitedAndEmitsQuotaChunk]' started.
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/AirTTYLocalPTYLaunchClientTests.swift:692: error: -[SSHMonSSHMacTests.AirTTYLocalPTYLaunchClientTests testRealNetdWorkspaceRootRestartKeepsHookUUIDReconcilesExitedAndEmitsQuotaChunk] : failed: caught error: "Error Domain=RealNetdLocalPTYFixture Code=1 "netd failed to start:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+" UserInfo={NSLocalizedDescription=netd failed to start:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+}"
+Test Case '-[SSHMonSSHMacTests.AirTTYLocalPTYLaunchClientTests testRealNetdWorkspaceRootRestartKeepsHookUUIDReconcilesExitedAndEmitsQuotaChunk]' failed (0.035 seconds).
+Test Suite 'AirTTYLocalPTYLaunchClientTests' failed at 2026-12-23 09:16:30.785.
+	 Executed 2 tests, with 2 failures (2 unexpected) in 0.425 (0.426) seconds
+Test Suite 'ConnectionNetdIntegrationTests' started at 2026-12-23 09:16:30.785.
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' started.
+Real netd +2.5875e-05 seconds: building loopback SSH fixture
+Real netd +0.411356208 seconds: loopback SSH fixture built; building netd
+Real netd +2.254536583 seconds: netd built; starting loopback SSH fixture
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionNetdIntegrationTests.swift:25: error: -[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd] : failed - Real netd: Error Domain=ConnectionNetdIntegrationTests Code=1 "ssh failed: 2026/12/23 09:16:33 listen tcp4 127.0.0.1:0: bind: operation not permitted
+" UserInfo={NSLocalizedDescription=ssh failed: 2026/12/23 09:16:33 listen tcp4 127.0.0.1:0: bind: operation not permitted
+}; test cancelled=false
+2026/12/23 09:16:33 listen tcp4 127.0.0.1:0: bind: operation not permitted
+
+
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' failed (2.637 seconds).
+Test Suite 'ConnectionNetdIntegrationTests' failed at 2026-12-23 09:16:33.422.
+	 Executed 1 test, with 1 failure (0 unexpected) in 2.637 (2.637) seconds
+Test Suite 'TerminalCheckpointNetdIntegrationTests' started at 2026-12-23 09:16:33.422.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdDetachedReplayGapResumesAtAdvertisedOffset]' started.
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdIntegrationTests.swift:286: error: -[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdDetachedReplayGapResumesAtAdvertisedOffset] : failed - R2 failed: Error Domain=TerminalCheckpointNetdFixture Code=1 "netd failed:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+" UserInfo={NSLocalizedDescription=netd failed:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+}
+=== netd.log ===
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+
+=== build-netd.log ===
+
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdDetachedReplayGapResumesAtAdvertisedOffset]' failed (2.580 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdObserverOverflowCrashAndColdRestore]' started.
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdIntegrationTests.swift:389: error: -[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdObserverOverflowCrashAndColdRestore] : failed - R3 failed: Error Domain=TerminalCheckpointNetdFixture Code=1 "netd failed:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+" UserInfo={NSLocalizedDescription=netd failed:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+}
+=== netd.log ===
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdObserverOverflowCrashAndColdRestore]' failed (0.038 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdTwoColdRestoresKeepSameHostedPTY]' started.
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdIntegrationTests.swift:153: error: -[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdTwoColdRestoresKeepSameHostedPTY] : failed - R1 failed: Error Domain=TerminalCheckpointNetdFixture Code=1 "netd failed:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+" UserInfo={NSLocalizedDescription=netd failed:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+}
+=== netd.log ===
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+
+Test Case '-[SSHMonCoreTests.TerminalCheckpointNetdIntegrationTests testRealNetdTwoColdRestoresKeepSameHostedPTY]' failed (0.029 seconds).
+Test Suite 'TerminalCheckpointNetdIntegrationTests' failed at 2026-12-23 09:16:36.069.
+	 Executed 3 tests, with 3 failures (0 unexpected) in 2.646 (2.647) seconds
+Test Suite 'TerminalCheckpointStartRevocationTests' started at 2026-12-23 09:16:36.070.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testR5B07B08BeforeOpeningAndLateHandle]' started.
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdFixture.swift:463: error: -[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testR5B07B08BeforeOpeningAndLateHandle] : failed: caught error: "Error Domain=TerminalCheckpointNetdFixture Code=1 "netd failed:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+" UserInfo={NSLocalizedDescription=netd failed:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+}"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStartRevocationTests testR5B07B08BeforeOpeningAndLateHandle]' failed (0.030 seconds).
+Test Suite 'TerminalCheckpointStartRevocationTests' failed at 2026-12-23 09:16:36.099.
+	 Executed 1 test, with 1 failure (1 unexpected) in 0.030 (0.030) seconds
+Test Suite 'TerminalCheckpointStoreTests' started at 2026-12-23 09:16:36.099.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion]' started.
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreTests.swift:455: error: -[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreTests.swift:460: error: -[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion]' failed (0.008 seconds).
+Test Suite 'TerminalCheckpointStoreTests' failed at 2026-12-23 09:16:36.108.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'TerminalCheckpointTransactionCrashTests' started at 2026-12-23 09:16:36.108.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionCrashTests testR4InterruptedCommitAndRecovery]' started.
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdFixture.swift:463: error: -[SSHMonCoreTests.TerminalCheckpointTransactionCrashTests testR4InterruptedCommitAndRecovery] : failed: caught error: "Error Domain=TerminalCheckpointNetdFixture Code=1 "netd failed:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+" UserInfo={NSLocalizedDescription=netd failed:
+sshmon-netd daemon: listen udp port 0: listen udp :0: bind: operation not permitted
+}"
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionCrashTests testR4InterruptedCommitAndRecovery]' failed (0.028 seconds).
+Test Suite 'TerminalCheckpointTransactionCrashTests' failed at 2026-12-23 09:16:36.136.
+	 Executed 1 test, with 1 failure (1 unexpected) in 0.028 (0.028) seconds
+Test Suite 'TerminalCheckpointTransactionTests' started at 2026-12-23 09:16:36.136.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation]' started.
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation]' failed (0.022 seconds).
+Test Suite 'TerminalCheckpointTransactionTests' failed at 2026-12-23 09:16:36.158.
+	 Executed 1 test, with 8 failures (0 unexpected) in 0.022 (0.022) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' failed at 2026-12-23 09:16:36.158.
+	 Executed 10 tests, with 18 failures (4 unexpected) in 5.796 (5.798) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 09:16:36.158.
+	 Executed 10 tests, with 18 failures (4 unexpected) in 5.796 (5.799) seconds
+Note: Some test targets reported failures:
+  - SSHMonKitPackageTests (XCTest)
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.

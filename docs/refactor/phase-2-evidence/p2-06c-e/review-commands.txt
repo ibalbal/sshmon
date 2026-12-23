@@ -1,0 +1,58 @@
+# 从工作区根目录执行。所有权探针在旧版构建后成功，在新版构建后预期编译失败。
+
+T=Packages/SwiftTerm/Tests/SwiftTermTests
+mkdir -p /private/tmp/airtty-06ce-ownership
+
+env CLANG_MODULE_CACHE_PATH=/private/tmp/airtty-06ce-clang SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/airtty-06ce-spm swift test --disable-sandbox --build-system native --package-path Packages/SwiftTerm
+
+cat > /private/tmp/p206ce-ownership.swift <<'SWIFT'
+import SwiftTerm
+func bypass(_ terminal: Terminal, delegate: TerminalDelegate) throws {
+    _ = Terminal(delegate: delegate)
+    _ = try terminal.serializeState()
+    try terminal.restoreState([])
+    _ = TerminalStateGuard(terminal: terminal)
+}
+SWIFT
+sed -i '' '1i\
+import Foundation
+s/restoreState(\[\])/restoreState(Data())/' /private/tmp/p206ce-ownership.swift
+swiftc -typecheck -swift-version 5 -target arm64-apple-macosx15.0 -module-cache-path /private/tmp/airtty-06ce-clang -I Packages/SwiftTerm/.build/debug/Modules /private/tmp/p206ce-ownership.swift
+
+base=$(mktemp -d /private/tmp/airtty06ce-app.XXXXXX)
+mkdir -p "$base/Tests"
+cat > "$base/Package.swift" <<EOF
+// swift-tools-version:5.9
+import PackageDescription
+let package = Package(name: "AppTerminalTests", platforms: [.macOS("15.0")],
+    dependencies: [.package(path: "$PWD/Packages/SwiftTerm")],
+    targets: [.testTarget(name: "AppTerminalTests", dependencies: ["SwiftTerm"], path: "Tests")])
+EOF
+a=App/Tests/SSHMonAppTests
+for file in TerminalSubagentAndReflowTests TerminalRowCacheIdentityTests MacTerminalFluidReflowTests; do
+    sed -E '/import SSHMon/d; /MARK: - 4. Continuous Live Resize/,$d' "$a/$file.swift" > "$base/Tests/$file.swift"
+done
+echo '}' >> "$base/Tests/MacTerminalFluidReflowTests.swift"
+{ echo 'import SwiftTerm'; sed -n '/^func feedIntoStateGuard/,/^}/p' "$a/AirTTYTerminalTestSupport.swift"; } > "$base/Tests/Feed.swift"
+env CLANG_MODULE_CACHE_PATH=/private/tmp/airtty-06ce-clang SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/airtty-06ce-spm swift test --disable-sandbox --build-system native --package-path "$base"
+
+AIRTTY_P204_BENCH=1 env CLANG_MODULE_CACHE_PATH=/private/tmp/airtty-06ce-clang SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/airtty-06ce-spm swift test --disable-sandbox --build-system native --package-path Packages/SwiftTerm -c release --filter 'testLockAndFrameCorporaAllSeven|testKittyCrop|testStreamingKitty|testLargeInvisibleImageTable|testKittySameID'
+
+# CPU part of release C7. No GPU preparation or presentation.
+d=/private/tmp/airtty-06ce-ownership; b=Packages/SwiftTerm/.build/release; f=$(xcode-select -p)/Platforms/MacOSX.platform/Developer/Library/Frameworks
+rg '/SwiftTerm(Tests)?.build/' "$b/SwiftTermPackageTests.product/Objects.LinkFileList" > "$d/release-objects"
+{ echo 'import Foundation
+import os
+import SwiftTerm
+@testable import SwiftTermTests
+@main struct CPU {
+    @MainActor static func main() async throws {'
+sed -n '146,232p;243,254p' "$T/TerminalRenderIntegrationLockConcurrentBenchmarks.swift" | sed 's/Self.measureCopy/TerminalRenderIntegrationLockBenchmarks.measureCopy/g'
+echo '        print("visible placements", finalFrame.images.visiblePlacements.count, "relayout ns", relayoutNs)
+        precondition(finalFrame.images.visiblePlacements.count >= 2)
+        precondition(copyHoldStats.maxMs <= 0.5 && scrollHoldStats.maxMs <= 0.5 && parseStats.maxMs <= 2)
+    }
+}'
+} > "$d/c7.swift"
+swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macosx15.0 -module-cache-path /private/tmp/airtty-06ce-clang -I "$b/Modules" -F "$f" -L "$f/../../usr/lib" -Xlinker -rpath -Xlinker "$f/../../usr/lib" -Xlinker -rpath -Xlinker "$f" "$d/c7.swift" @"$d/release-objects" -o "$d/c7" && "$d/c7"
+

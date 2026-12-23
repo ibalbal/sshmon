@@ -1,0 +1,5 @@
+rg exit=1
+rg exit=1
+rg exit=1
+PASS: All non-allowlisted optional hooks are wired (145 scanned, 132 wired, 13 allowlisted across 756 files).
+swiftc parse exit=0

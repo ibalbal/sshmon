@@ -1,0 +1,6 @@
+Diagnostic excerpt
+/private/tmp/airtty06ce-kit.2387lQ/SSHMonKit/Tests/SSHMonCoreTests/ConnectionScriptPrimitives.swift:319: error: -[SSHMonCoreTests.AirTTYCheckpoint3Tests testNoBackgroundRetryWithoutSilentMaterial] : XCTUnwrap failed: threw error "Error Domain=NSCocoaErrorDomain Code=260 "未能打开文件“events.snapshot.json”，因为它不存在。" UserInfo={NSFilePath=/private/tmp/mesh/conn/testdata/contract/q38/events.snapshot.json, NSURL=file:///private/tmp/mesh/conn/testdata/contract/q38/events.snapshot.json, NSUnderlyingError=0x7108104e0 {Error Domain=NSPOSIXErrorDomain Code=2 "No such file or directory"}}"
+	 Executed 1178 tests, with 2 tests skipped and 352 failures (313 unexpected) in 84.809 (84.982) seconds
+Note: Some test targets reported failures:
+  - SSHMonKitPackageTests (XCTest)
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.

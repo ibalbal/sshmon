@@ -1,0 +1,1561 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+[0/1] Planning build
+Building for debugging...
+[0/2] Write sources
+[1/2] Write swift-version--58304C5D6DBC2206.txt
+[3/127] Compiling SwiftTerm Position.swift
+[4/127] Compiling SwiftTerm SearchEngine.swift
+[5/127] Compiling SwiftTerm SearchLineCache.swift
+[6/127] Compiling SwiftTerm SearchOptions.swift
+[7/127] Compiling SwiftTerm SearchService.swift
+[8/127] Compiling SwiftTerm SearchState.swift
+[9/127] Compiling SwiftTerm SelectionService.swift
+[10/127] Compiling SwiftTerm SemanticCommandBlock.swift
+[11/127] Compiling SwiftTerm SemanticLinkHit.swift
+[12/127] Compiling SwiftTerm SemanticShellIntegration.swift
+[13/127] Compiling SwiftTerm SixelDcsHandler.swift
+[14/127] Compiling SwiftTerm TerminalMetalBufferPool.swift
+[15/127] Compiling SwiftTerm TerminalMetalOffscreenCapture.swift
+[16/127] Compiling SwiftTerm TerminalMetalRenderer.swift
+[17/127] Compiling SwiftTerm TerminalMetalSceneEncoder.swift
+[18/127] Compiling SwiftTerm TerminalColorResolver.swift
+[19/127] Compiling SwiftTerm TerminalCoreTextShaper.swift
+[20/127] Compiling SwiftTerm TerminalFontCache.swift
+[21/127] Compiling SwiftTerm TerminalIMEGeometryBuilder.swift
+[22/127] Compiling SwiftTerm TerminalImagePlacementBuilder.swift
+[23/127] Compiling SwiftTerm TerminalOverlayBuilder.swift
+[24/127] Compiling SwiftTerm TerminalPresentedSnapshotBuilder.swift
+[25/127] Compiling SwiftTerm TerminalRowCache.swift
+[26/127] Emitting module SwiftTerm
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[27/127] Compiling SwiftTerm TerminalRenderSurfaceTypes.swift
+[28/127] Compiling SwiftTerm TerminalSessionIsolation.swift
+[29/127] Compiling SwiftTerm TerminalSurfaceRenderAccess.swift
+[30/127] Compiling SwiftTerm TerminalSurfaceSubmitter.swift
+[31/127] Compiling SwiftTerm TerminalWindowRenderThread.swift
+[32/127] Compiling SwiftTerm TerminalWindowRunLoopRuntime.swift
+[33/127] Compiling SwiftTerm Buffer.swift
+[34/127] Compiling SwiftTerm BufferLine.swift
+[35/127] Compiling SwiftTerm BufferSet.swift
+[36/127] Compiling SwiftTerm CharData.swift
+[37/127] Compiling SwiftTerm CharSets.swift
+[38/127] Compiling SwiftTerm TerminalRowGeometry.swift
+[39/127] Compiling SwiftTerm TerminalRowMaterializer.swift
+[40/127] Compiling SwiftTerm TerminalRowModel.swift
+[41/127] Compiling SwiftTerm TerminalRowModelTransform.swift
+[42/127] Compiling SwiftTerm TerminalRowShaper.swift
+[43/127] Compiling SwiftTerm TerminalBlinkAndEraseController.swift
+[44/127] Compiling SwiftTerm TerminalFrameScheduler.swift
+[45/127] Compiling SwiftTerm TerminalMetalLayerSwapDriver.swift
+[46/127] Compiling SwiftTerm TerminalRenderDiagnostics.swift
+[47/127] Compiling SwiftTerm TerminalRenderSurface.swift
+[48/127] Compiling SwiftTerm TerminalRenderSurfaceMailbox.swift
+[49/127] Compiling SwiftTerm CheckpointLines.swift
+[50/127] Compiling SwiftTerm CheckpointMetadata.swift
+[51/127] Compiling SwiftTerm CheckpointScreen.swift
+[52/127] Compiling SwiftTerm TerminalCheckpoint.swift
+[53/127] Compiling SwiftTerm TerminalPayloads.swift
+[54/127] Compiling SwiftTerm CircularList.swift
+[55/127] Compiling SwiftTerm Colors.swift
+[56/127] Compiling SwiftTerm TerminalAnchoredSelectionTypes.swift
+[57/127] Compiling SwiftTerm TerminalEventCollector.swift
+[58/127] Compiling SwiftTerm TerminalFrameLineBuilder.swift
+[59/127] Compiling SwiftTerm TerminalGuardImageAttachment.swift
+[60/127] Compiling SwiftTerm BlockElementRenderer.swift
+[61/127] Compiling SwiftTerm BoxDrawingRenderer.swift
+[62/127] Compiling SwiftTerm Extensions.swift
+[63/127] Compiling SwiftTerm CoreTextGlyphRasterizer.swift
+[64/127] Compiling SwiftTerm GlyphAtlas.swift
+[65/127] Compiling SwiftTerm MetalColorSpace.swift
+[66/127] Compiling SwiftTerm MetalError.swift
+[67/127] Compiling SwiftTerm MetalPipelineLibrary.swift
+[68/127] Compiling SwiftTerm ProceduralGeometricAndSextantRenderer.swift
+[69/127] Compiling SwiftTerm ProceduralGlyphCanvas.swift
+[70/127] Compiling SwiftTerm ProceduralGlyphRenderer.swift
+[71/127] Compiling SwiftTerm TerminalGPUBackendContracts.swift
+[72/127] Compiling SwiftTerm TerminalGuardImageInsertion.swift
+[73/127] Compiling SwiftTerm TerminalGuardImageRelayout.swift
+[74/127] Compiling SwiftTerm TerminalGuardImages.swift
+[75/127] Compiling SwiftTerm TerminalGuardPalette.swift
+[76/127] Compiling SwiftTerm TerminalGuardResize.swift
+[77/127] Compiling SwiftTerm TerminalKittyPayloadDecoder.swift
+[78/127] Compiling SwiftTerm TerminalRenderAccess.swift
+[79/127] Compiling SwiftTerm TerminalRenderFrameTypes.swift
+[80/127] Compiling SwiftTerm TerminalRenderInvalidation.swift
+[81/127] Compiling SwiftTerm TerminalRenderSource.swift
+[82/127] Compiling SwiftTerm TerminalSearchCommitTypes.swift
+[83/127] Compiling SwiftTerm TerminalStateGuard+Semantics.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[84/127] Compiling SwiftTerm TerminalStateGuard+Session.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[85/127] Compiling SwiftTerm TerminalStateGuard.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[86/127] Compiling SwiftTerm TerminalViewport+Search.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[87/127] Compiling SwiftTerm TerminalViewport.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[88/127] Compiling SwiftTerm EscapeSequenceParser.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[89/127] Compiling SwiftTerm EscapeSequences.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[90/127] Compiling SwiftTerm ExtensionsTerminal.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[91/127] Compiling SwiftTerm File.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[92/127] Compiling SwiftTerm KittyGraphics.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[93/127] Compiling SwiftTerm KittyKeyboardEncoder.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:86:17: warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 84 |     // The guard must exist before its parser can take an unowned reference back to it.
+ 85 |     // Initialized once, before this guard is published.
+ 86 |     private var storage: Owner!
+    |                 `- warning: stored property 'storage' of 'Sendable'-conforming class 'TerminalStateGuard' is mutable; this is an error in the Swift 6 language mode
+ 87 |     var owner: Owner { storage }
+ 88 | 
+[94/127] Compiling SwiftTerm KittyKeyboardProtocol.swift
+[95/127] Compiling SwiftTerm KittyPlaceholder.swift
+[96/127] Compiling SwiftTerm Line.swift
+[97/127] Compiling SwiftTerm MacExtensions.swift
+[98/127] Compiling SwiftTerm MacFindBarView.swift
+[99/127] Compiling SwiftTerm MacTerminalAccessibilityAdapter.swift
+[100/127] Compiling SwiftTerm MacTerminalHostContracts.swift
+[101/127] Compiling SwiftTerm MacTerminalSurfaceHostSupport.swift
+[102/127] Compiling SwiftTerm MacTerminalSurfaceView+Layout.swift
+[103/127] Compiling SwiftTerm MacTerminalSurfaceView+Search.swift
+[104/127] Compiling SwiftTerm MacTerminalSurfaceView.swift
+[105/138] Compiling SwiftTerm Terminal+KeyEncoding.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3462:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3460 |         switch pars {
+3461 |         case [1]:
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3464:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3466:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3468:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3470:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3472:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3474:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3476:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3478:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3480:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3482:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3484:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3486:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3488:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3490:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3491 |         case [14]:
+3492 |             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[106/138] Compiling SwiftTerm Terminal+MouseEncoding.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3462:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3460 |         switch pars {
+3461 |         case [1]:
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3464:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3466:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3468:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3470:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3472:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3474:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3476:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3478:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3480:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3482:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3484:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3486:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3488:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3490:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3491 |         case [14]:
+3492 |             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[107/138] Compiling SwiftTerm Terminal.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3462:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3460 |         switch pars {
+3461 |         case [1]:
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3464:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3466:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3468:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3470:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3472:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3474:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3476:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3478:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3480:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3482:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3484:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3486:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3488:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3490:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3491 |         case [14]:
+3492 |             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[108/138] Compiling SwiftTerm TerminalKeyEvent.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3462:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3460 |         switch pars {
+3461 |         case [1]:
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3464:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3466:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3468:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3470:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3472:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3474:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3476:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3478:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3480:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3482:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3484:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3486:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3488:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3490:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3491 |         case [14]:
+3492 |             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[109/138] Compiling SwiftTerm TerminalMouseEvent.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3462:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3460 |         switch pars {
+3461 |         case [1]:
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3464:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3466:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3468:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3470:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3472:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3474:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3476:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3478:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3480:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3482:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3484:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3486:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3488:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3490:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3491 |         case [14]:
+3492 |             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[110/138] Compiling SwiftTerm TerminalOptions.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3462:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3460 |         switch pars {
+3461 |         case [1]:
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3464:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3466:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3468:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3470:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3472:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3474:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3476:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3478:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3480:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3482:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3484:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3486:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3488:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3490:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3491 |         case [14]:
+3492 |             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[111/138] Compiling SwiftTerm TerminalSearchTypes.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3462:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3460 |         switch pars {
+3461 |         case [1]:
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3464:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3466:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3468:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3470:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3472:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3474:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3476:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3478:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3480:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3482:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3484:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3486:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3488:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3490:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3491 |         case [14]:
+3492 |             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[112/138] Compiling SwiftTerm UnicodeWidthData.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3462:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3460 |         switch pars {
+3461 |         case [1]:
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3464:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3466:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3468:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3470:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3472:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3474:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3476:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3478:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3480:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3482:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3484:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3486:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3488:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3490:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3491 |         case [14]:
+3492 |             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[113/138] Compiling SwiftTerm Utilities.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3462:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3460 |         switch pars {
+3461 |         case [1]:
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3464:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3466:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3468:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3470:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3472:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3474:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3476:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3478:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3480:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3482:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3484:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3486:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3488:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3490:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3491 |         case [14]:
+3492 |             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[114/138] Compiling SwiftTerm MobileTerminalAccessoryToolbar+Menus.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3462:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3460 |         switch pars {
+3461 |         case [1]:
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3464:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3466:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3468:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3470:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3472:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3474:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3476:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3478:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3480:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3482:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3484:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3486:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3488:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3490:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3491 |         case [14]:
+3492 |             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[115/138] Compiling SwiftTerm MobileTerminalAccessoryToolbar.swift
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3462:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3460 |         switch pars {
+3461 |         case [1]:
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3464:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3462 |             tdel.windowCommand(source: self, command: .deiconifyWindow)
+3463 |         case [2]:
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3466:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3464 |             tdel.windowCommand(source: self, command: .iconifyWindow)
+3465 |         case _ where pars.count == 3 && pars.first == 3:
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3468:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3466 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3467 |         case _ where pars.count == 3 && pars.first == 4:
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3470:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3468 |             tdel.windowCommand(source: self, command: .moveWindowTo(x: pars [1], y: pars[2]))
+3469 |         case [5]:
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3472:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3470 |             tdel.windowCommand(source: self, command: .bringToFront)
+3471 |         case [6]:
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3474:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3472 |             tdel.windowCommand(source: self, command: .sendToBack)
+3473 |         case [7]:
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3476:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3474 |             tdel.windowCommand(source: self, command: .refreshWindow)
+3475 |         case _ where pars.count == 3 && pars.first == 8:
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3478:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3476 |             tdel.windowCommand(source: self, command: .resizeTerminal(cols: pars [1], rows: pars [2]))
+3477 |         case [9, 0]:
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3480:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3478 |             tdel.windowCommand(source: self, command: .restoreMaximizedWindow)
+3479 |         case [9, 1]:
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3482:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3480 |             tdel.windowCommand(source: self, command: .maximizeWindow)
+3481 |         case [9, 2]:
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3484:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3482 |             tdel.windowCommand(source: self, command: .maximizeWindowVertically)
+3483 |         case [9, 3]:
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3486:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3484 |             tdel.windowCommand(source: self, command: .maximizeWindowHorizontally)
+3485 |         case [10, 0]:
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3488:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3486 |             tdel.windowCommand(source: self, command: .undoFullScreen)
+3487 |         case [10, 1]:
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:3490:18: warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3488 |             tdel.windowCommand(source: self, command: .switchToFullScreen)
+3489 |         case [10, 2]:
+3490 |             tdel.windowCommand(source: self, command: .toggleFullScreen)
+     |                  `- warning: result of call to 'windowCommand(source:command:)' is unused [#NoUsage]
+3491 |         case [14]:
+3492 |             if let r = tdel.windowCommand(source: self, command: .reportTextAreaPixelDimension) {
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[116/138] Compiling SwiftTerm TerminalGPUShaderABI.swift
+[117/138] Compiling SwiftTerm TerminalLayoutContracts.swift
+[118/138] Compiling SwiftTerm TerminalPreeditAndHitTestContracts.swift
+[119/138] Compiling SwiftTerm TerminalPresentationContracts.swift
+[120/138] Compiling SwiftTerm TerminalPresentedSnapshot.swift
+[121/138] Compiling SwiftTerm TerminalRenderPolicyAndDiagnostics.swift
+[122/138] Compiling SwiftTerm TerminalRenderSceneContracts.swift
+[123/138] Compiling SwiftTerm TerminalDisplayCadenceClock.swift
+[124/138] Compiling SwiftTerm TerminalGlyphAtlasManager.swift
+[125/138] Compiling SwiftTerm TerminalGlyphPlacementGeometry.swift
+[126/138] Compiling SwiftTerm TerminalImagePayloadDecoder.swift
+[127/138] Compiling SwiftTerm TerminalImageTextureCache.swift
+[128/138] Compiling SwiftTerm MobileTerminalHostContracts.swift
+[129/138] Compiling SwiftTerm MobileTerminalTypes.swift
+[130/138] Compiling SwiftTerm MobileTerminalView+Accessibility.swift
+[131/138] Compiling SwiftTerm MobileTerminalView+HardwareKeyboard.swift
+[132/138] Compiling SwiftTerm MobileTerminalView+ScrollPhysics.swift
+[133/138] Compiling SwiftTerm MobileTerminalView+SearchAndText.swift
+[134/138] Compiling SwiftTerm MobileTerminalView+SelectionAndSearch.swift
+[135/138] Compiling SwiftTerm MobileTerminalView+TextInput.swift
+[136/138] Compiling SwiftTerm MobileTerminalView.swift
+[137/138] Compiling SwiftTerm MobileTerminalWindowRenderRegistry.swift
+[138/138] Compiling SwiftTerm resource_bundle_accessor.swift
+Build complete! (3.50s)
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.

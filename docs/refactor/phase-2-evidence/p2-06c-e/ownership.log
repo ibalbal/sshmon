@@ -1,0 +1,5 @@
+roundtrip 0 ['exclusive and guard round trips OK']
+kitty 0 ['Kitty direct and cached put RGBA OK']
+serialize -5 ['SwiftTerm/TerminalCheckpoint.swift:251: Precondition failed: Use TerminalStateGuard.serializeState()']
+restore -5 ['SwiftTerm/TerminalCheckpoint.swift:257: Precondition failed: Use TerminalStateGuard.restoreState(_:)']
+duplicate -5 ['SwiftTerm/TerminalStateGuard.swift:106: Precondition failed: Terminal already has an owner']
