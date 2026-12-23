@@ -225,3 +225,7 @@
 - **P2 · RENDER-cadence 复审遗留**（Codex 12-23）：
   - 刷新率降到 30 Hz 后，期限计时器仍沿用上次实测的 120 Hz 周期（`TerminalFrameScheduler.swift:150-156,349-365`）。
   - GPU 暂时失败时的退避最长 250 ms，故障恢复阶段做不到「2 个刷新周期 + 50ms」。
+
+### BOT-sync 遗留（2026-12-23）
+- **P1 · 命令输出读取过期即丢**：`syncCompletedBlockFromCore`（`AppModel+WorkbenchBotIO.swift`）在主线程跳转后才调 `core.commandOutput(blockID:revision:)`；期间只要有新输出（例如下一条命令或提示符重绘），`TerminalStateGuard.extractCommandOutput` 就抛 `.stale`，`catch { return }` 静默丢弃这次同步。用户连续快速跑命令时 Bot 会漏记。结构性修法：由 core 在发出完成事件时（解析队列内、同一 revision）一并取出输出，完成事件直接携带摘要，删除 App 侧的二次读取与吞错。涉及 `SSHMonCore` 的 `TerminalCommandCompletion` 契约，需 Claude 接口卡。
+- **P2 · 远端分屏窗格的审批归属**：`WorkbenchAppState.paneIDs(boundTo:)` / `boundSessionID(forPane:)` 对远端只认标签主会话 ID，远端分屏窗格发出的审批不会归到 Bot（命令同步已按标签归属，不受影响）。
