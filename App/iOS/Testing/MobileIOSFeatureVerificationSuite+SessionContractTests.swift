@@ -36,7 +36,7 @@ extension MobileIOSFeatureVerificationSuite {
         let credentialSource: (any AirTTYCredentialSource)? = nil
         var hosting: TerminalHosting
         var ptySessionID: String?
-        var canReconnectAsNew = true
+        var directoryActions: Set<TerminalSessionAction> = [.reconnectNew]
 
         var state: TerminalSessionState
         var isRequestingControl = false
@@ -223,75 +223,6 @@ extension MobileIOSFeatureVerificationSuite {
         func resetFontSize() { effectiveFontSize -= temporaryFontSizeOffset; temporaryFontSizeOffset = 0; fontHUDRevision &+= 1 }
     }
 
-    @MainActor
-    private final class FakeMobileTerminalRecoveryController: MobileTerminalRecoveryControlling {
-        var recoverySnapshot: MobileTerminalRecoverySnapshot
-        var openSessionIDs: Set<UUID>
-        var nextForgetOutcome: TerminalForgetOutcome = .forgotten
-        private(set) var forgottenActiveHistoryIDs: [UUID] = []
-        private(set) var forgottenUnopenedHistoryIDs: [UUID] = []
-        private(set) var terminatedRemotePTYIDs: [String] = []
-
-        init(snapshot: MobileTerminalRecoverySnapshot, openSessionIDs: Set<UUID> = []) {
-            self.recoverySnapshot = snapshot; self.openSessionIDs = openSessionIDs
-        }
-
-        func refreshRecoveryEntries() async {}
-        func attachActiveEntry(_ entry: MobileTerminalActiveEntry, presentWorkspace: Bool) async -> UUID? {
-            _ = presentWorkspace; guard !entry.isShareGuest else { return nil }; return entry.openSessionID ?? UUID()
-        }
-        func openHistoryEntry(_ entry: MobileTerminalHistoryEntry, presentWorkspace: Bool) async -> UUID? {
-            _ = presentWorkspace; openSessionIDs.insert(entry.id); return entry.id
-        }
-        func reconnectAsNewSession(from sessionID: UUID) async -> Result<UUID, AirTTYConnError> {
-            _ = sessionID; let id = UUID(); openSessionIDs.insert(id); return .success(id)
-        }
-        func currentAttachmentIdentity(for sessionID: UUID) -> TerminalAttachmentIdentity? {
-            _ = sessionID; return nil
-        }
-        @discardableResult
-        func detachSession(id: UUID) async -> Bool { openSessionIDs.remove(id); return true }
-        @discardableResult
-        func forgetSession(id: UUID, mode: TerminalForgetMode) async -> TerminalForgetOutcome {
-            _ = mode; if nextForgetOutcome == .forgotten { openSessionIDs.remove(id) }; return nextForgetOutcome
-        }
-        @discardableResult
-        func forgetUnopenedHistoryEntry(_ entry: MobileTerminalHistoryEntry) async -> TerminalForgetOutcome {
-            forgottenUnopenedHistoryIDs.append(entry.id)
-            if nextForgetOutcome == .forgotten { recoverySnapshot.historyEntries.removeAll { $0.id == entry.id } }
-            return nextForgetOutcome
-        }
-        @discardableResult
-        func forgetHistoryOnlyForUnopenedActiveEntry(_ entry: MobileTerminalActiveEntry) async -> TerminalForgetOutcome {
-            guard entry.openSessionID == nil, let checkpointID = entry.checkpointSessionID else {
-                return .removalFailed(hostExitConfirmed: false)
-            }
-            forgottenActiveHistoryIDs.append(checkpointID)
-            if nextForgetOutcome == .forgotten,
-               let idx = recoverySnapshot.activeEntries.firstIndex(where: { $0.id == entry.id }) {
-                let old = recoverySnapshot.activeEntries[idx]
-                recoverySnapshot.activeEntries[idx] = MobileTerminalActiveEntry(
-                    id: old.id, openSessionID: old.openSessionID, checkpointSessionID: nil,
-                    hostNodeID: old.hostNodeID, ptySessionID: old.ptySessionID, title: old.title,
-                    terminalTitle: old.terminalTitle, subtitle: old.subtitle, hosting: old.hosting,
-                    routeSource: old.routeSource, controlRole: old.controlRole, canWrite: old.canWrite,
-                    isShareGuest: old.isShareGuest, shareExpiresAt: old.shareExpiresAt,
-                    isPeerOffline: old.isPeerOffline, startedAt: old.startedAt, activity: old.activity
-                )
-            }
-            return nextForgetOutcome
-        }
-        @discardableResult
-        func terminateRemoteActiveEntry(_ entry: MobileTerminalActiveEntry) async -> Result<Void, AirTTYConnError> {
-            guard let ptyID = entry.ptySessionID, !ptyID.isEmpty else {
-                return .failure(AirTTYConnError(code: .invalidRequest, message: "missing ptySessionID"))
-            }
-            terminatedRemotePTYIDs.append(ptyID)
-            recoverySnapshot.activeEntries.removeAll { $0.id == entry.id }
-            return .success(())
-        }
-    }
-
     static func runSessionContractChecks(
         checkAsync: (String, @MainActor () async throws -> Void) async -> Void
     ) async {
@@ -414,39 +345,7 @@ extension MobileIOSFeatureVerificationSuite {
                 throw TestFailure("toggleScrollbackLock while locked must scrollToBottom")
             }
 
-            // Item 8: Unopened managed active session with checkpoint -> delete history only, keep process running.
-            let activeCheckpointID = UUID()
-            let unopenedManagedWithCheckpoint = MobileTerminalActiveEntry(
-                id: "peer-mac|pty-live-cp", openSessionID: nil, checkpointSessionID: activeCheckpointID,
-                hostNodeID: "peer-mac", ptySessionID: "pty-live-cp", title: "build",
-                terminalTitle: nil, subtitle: "Mac Studio", hosting: .peerDaemon(nodeID: "peer-mac"),
-                routeSource: .session(nil), controlRole: nil, canWrite: false, isShareGuest: false,
-                shareExpiresAt: nil, isPeerOffline: false, startedAt: Date(), activity: .runningCommand
-            )
-            let historyEntry = MobileTerminalHistoryEntry(
-                id: UUID(), hostNodeID: "self-ios", ptySessionID: nil, title: "direct-ssh",
-                subtitle: "deploy@192.0.2.10:22", savedAt: Date(), hosting: .inProcess,
-                isHostExitConfirmed: false, canReconnectAsNew: true
-            )
-            let recovery = FakeMobileTerminalRecoveryController(
-                snapshot: MobileTerminalRecoverySnapshot(
-                    activeEntries: [unopenedManagedWithCheckpoint], historyEntries: [historyEntry],
-                    isLoadingRemoteSessions: false, offlinePeerNodeIDs: [], lastErrorMessage: nil
-                ),
-                openSessionIDs: [driver.id]
-            )
-            guard unopenedManagedWithCheckpoint.hasLocalCheckpoint else {
-                throw TestFailure("Unopened active entry with checkpointSessionID must report hasLocalCheckpoint")
-            }
-            let histOnlyResult = await recovery.forgetHistoryOnlyForUnopenedActiveEntry(unopenedManagedWithCheckpoint)
-            guard histOnlyResult == .forgotten,
-                  recovery.forgottenActiveHistoryIDs == [activeCheckpointID],
-                  recovery.terminatedRemotePTYIDs.isEmpty,
-                  recovery.recoverySnapshot.activeEntries.count == 1,
-                  recovery.recoverySnapshot.activeEntries[0].checkpointSessionID == nil else {
-                throw TestFailure("History-only forget on unopened managed active entry must clear checkpoint while preserving running process")
-            }
-
+            // Unopened checkpoint deletion is exercised with real stores in DirectoryTests.
             guard driver.currentAttachmentIdentity == nil else {
                 throw TestFailure("Fake driver without attached identity should report nil currentAttachmentIdentity")
             }
