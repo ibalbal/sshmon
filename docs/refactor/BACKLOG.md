@@ -210,7 +210,8 @@
 - `P209ProviderLifetimeTests.testMonitorUntilClose`：脚本 socket 报 `unavailable`，随后抛出 `CancellationError`（mas 20261223-171732-92416，P2-05D-2 门禁；本卡没有改 Connection 相关代码，direct 同一提交通过）。
 - `TerminalRenderIntegrationDiagnosticsAndAccessibilityTests.testDiagnosticsModeSeparationPrivacyAndVisibleDebugHUDScreenshot`：报错 `"11" != "8"`（Debug HUD 不得延长空闲窗口或触发 GPU 提交）。失败出现在 direct 20261223-203857-73344（DATA-isolation 门禁），当时机器上还有另外 3 个代理在并发跑测试。RENDER-cadence 合入后的门禁曾经通过这条用例；它靠计数和计时来判断，需要纳入 GATE-determinism。
 - `sshmon-netd TestReplacedExecutableExitsWithBinaryReplaced`：失败信息为 `daemon exit after SIGTERM: signal: terminated`，说明等待自升级检测超时，退出方式不是 exit 76（mas 20261223-222414-86929，RENDER-idle 门禁）。
-- `SSHMonCoreTests.TerminalCheckpointTransactionCrashTests/testR4InterruptedCommitAndRecovery`：报告「started without a result: crash or interrupted run」，DATA-isolation direct 门禁两次、RENDER-idle mas 门禁一次都出现了，共 3 次，是复发最多的一条。
+- `SSHMonCoreTests.TerminalCheckpointTransactionCrashTests/testR4InterruptedCommitAndRecovery`：报告「started without a result: crash or interrupted run」，DATA-isolation direct 门禁两次、RENDER-idle mas 门禁一次都出现了，共 3 次，是复发最多的一条。**已查明（12-23 22:45）**：用例其实已经通过。测试打印的 stdout 末尾没有换行，XCTest 的结果行接在了同一行上；解析脚本只认行首的结果标记，于是把这条用例误报成「崩溃」。已在主线修复解析器（search）。
+- `ConnectionPTYSessionsTests.testHandoffBarrierPreservesFIFOWithL2FullAndConcurrentWrites`：等待 5 秒超时（mas 20261223-223220-10323）。当时机器负载约 20（12 核），有 3 个代理同时在跑测试。
 - **处理方式（Claude 2026-12-23）**：三例都是测试用时长或调度顺序代替确定事件。开一张「门禁确定性」卡（P2-08 之前做），统一审查 SSHMonKit 和 App 中基于时长等待的用例（`waitForCondition`、`AirTTYTestWait` 固定秒数），改为等待所有者发出的事件，或者使用受控时钟。同时给门禁增加「失败用例单独重跑三次」的诊断输出，只用于定位，不作为放行依据。
 
 ### 体验发现 12-23 晚（详见 phase-2-evidence/handson-20261223/FINDINGS.md）
