@@ -1,0 +1,55 @@
+387 App/macOS/App/AppModel+MeshServerSync.swift
+468 App/macOS/App/AppModel+ServerManagement.swift
+268 App/macOS/App/AppModel+SessionDirectory.swift
+309 App/macOS/App/AppModel+SessionManagement.swift
+404 App/macOS/App/AppModel+TerminalColdRestore.swift
+ 54 App/macOS/App/AppModel+TerminalHostRemoval.swift
+144 App/macOS/App/AppModel+TerminalTabLifecycle.swift
+320 App/macOS/App/AppModel+Workbench.swift
+395 App/macOS/App/AppModel+WorkbenchSessions.swift
+457 App/macOS/App/AppModel+WorkspaceSessions.swift
+489 App/macOS/App/AppModel.swift
+330 App/macOS/App/ApplicationDelegate+MainMenu.swift
+199 App/macOS/App/ApplicationDelegate+MainMenuBuilder.swift
+455 App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController+Items.swift
+246 App/macOS/Terminal/Session/AppModel+TerminalFeatures.swift
+119 App/macOS/Terminal/Session/MacSessionCommands.swift
+189 App/macOS/Terminal/Session/MacTerminalCloseConfirmation.swift
+207 App/macOS/Terminal/Session/MacTrustedIdentityProvider.swift
+468 App/macOS/Terminal/Session/SSHTerminalSession+Connection.swift
+345 App/macOS/Terminal/Session/SSHTerminalSession+Lifecycle.swift
+336 App/macOS/Terminal/Session/SSHTerminalSession+SplitPanes.swift
+225 App/macOS/Terminal/Session/SSHTerminalSession+StateForwarding.swift
+265 App/macOS/Terminal/Session/SSHTerminalSession.swift
+410 App/macOS/Terminal/Session/TerminalSplitContainer.swift
+199 App/macOS/Terminal/TerminalView/SSHShellView+ContextMenu.swift
+290 App/macOS/Terminal/TerminalView/SSHShellView+ResponderActions.swift
+456 App/macOS/Terminal/TerminalView/SSHShellView.swift
+230 App/macOS/Terminal/Views/TerminalAppearanceMenuButton.swift
+ 69 App/macOS/Terminal/Views/TerminalConnectionActionButton.swift
+166 App/macOS/Terminal/Views/TerminalFloatingOverlayPills.swift
+301 App/macOS/Terminal/Views/TerminalSessionStatusBanner.swift
+319 App/macOS/Terminal/Views/TerminalTabChip.swift
+259 App/macOS/Terminal/Views/TerminalTopToolbar.swift
+481 App/macOS/Workbench/LocalPTYSession.swift
+349 App/macOS/Workbench/WorkbenchLocalTerminalPane.swift
+108 App/macOS/Workbench/WorkbenchRootView+Sidebar.swift
+319 App/macOS/Workbench/WorkbenchRootView.swift
+187 App/macOS/Workbench/WorkbenchSessionList.swift
+168 App/macOS/Workbench/WorkbenchSidebarRows.swift
+127 App/macOS/Workbench/WorkbenchSidebarView+Locations.swift
+216 App/macOS/Workbench/WorkbenchSidebarView.swift
+283 App/macOS/Workbench/WorkbenchTopBar+Menus.swift
+342 App/macOS/Workbench/WorkbenchTopBar.swift
+429 App/Tests/SSHMonAppTests/AirTTYTerminalConnectionTests.swift
+467 App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests.swift
+437 App/Tests/SSHMonAppTests/MacP205CDFix1RegressionTests.swift
+496 App/Tests/SSHMonAppTests/MacP205CDFix2RegressionTests.swift
+421 App/Tests/SSHMonAppTests/MacP205CDFix3RegressionTests.swift
+ 73 App/Tests/SSHMonAppTests/MacSessionDirectoryScreenshots.swift
+343 App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift
+388 App/Tests/SSHMonAppTests/TerminalAIActivityStateTests+Sessions.swift
+250 App/Tests/SSHMonAppTests/TerminalCopyAndWorkspaceTests.swift
+ 87 App/Tests/SSHMonAppTests/TerminalSplitAndPasteSanitizationTests+MenuAndMetal.swift
+161 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionDirectory.swift
+225 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift

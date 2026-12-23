@@ -1,0 +1,23 @@
+Test Suite 'Selected tests' started at 2026-12-23 15:38:59.427.
+Test Suite 'Subset.xctest' started at 2026-12-23 15:38:59.428.
+Test Suite 'MacColdRestoreAndLifecycleTests' started at 2026-12-23 15:38:59.428.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testColdRestoreFiveTenThousandLineSessionsDeferredBackgroundHostNodeVerificationCorruptAndHistoryOnly]' started.
+2026-12-23 15:38:59.506 xctest[52279:95300221] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 15:38:59.601 xctest[52279:95300221] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 15:38:59.629 xctest[52279:95300221] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 15:38:59.654 xctest[52279:95300221] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 15:38:59.681 xctest[52279:95300221] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 15:39:03.075 xctest[52279:95300221] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 15:39:03.076 xctest[52279:95300221] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 15:39:03.080 xctest[52279:95300221] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 15:39:03.082 xctest[52279:95300221] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 15:39:03.343 xctest[52279:95300221] IOSurfaceSharedEventAddEventListener failed: 10000003
+/Users/y/data/ios/sshmon-wt/p2-05d-2/App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests.swift:272: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testColdRestoreFiveTenThousandLineSessionsDeferredBackgroundHostNodeVerificationCorruptAndHistoryOnly] : XCTAssertEqual failed: ("重新连接（新建 Shell）") is not equal to ("新建 Shell")
+2026-12-23 15:39:04.239 xctest[52279:95300221] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testColdRestoreFiveTenThousandLineSessionsDeferredBackgroundHostNodeVerificationCorruptAndHistoryOnly]' failed (5.473 seconds).
+Test Suite 'MacColdRestoreAndLifecycleTests' failed at 2026-12-23 15:39:04.900.
+	 Executed 1 test, with 1 failure (0 unexpected) in 5.473 (5.473) seconds
+Test Suite 'Subset.xctest' failed at 2026-12-23 15:39:04.900.
+	 Executed 1 test, with 1 failure (0 unexpected) in 5.473 (5.473) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 15:39:04.900.
+	 Executed 1 test, with 1 failure (0 unexpected) in 5.473 (5.474) seconds

@@ -1,0 +1,53 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+[0/1] Planning build
+Test Suite 'Selected tests' started at 2026-12-23 13:18:26.528.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-23 13:18:26.528.
+Test Suite 'TerminalCheckpointServerTests' started at 2026-12-23 13:18:26.528.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testCommittedFilesWithoutActiveBindingsAndServerProvenance]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testCommittedFilesWithoutActiveBindingsAndServerProvenance]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testDiskFailureKeepsBatchRetryableAndWritersRevoked]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testDiskFailureKeepsBatchRetryableAndWritersRevoked]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testLegacyV2WithoutServerField]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testLegacyV2WithoutServerField]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testPeriodicAndExplicitSavesCannotRecreateRemovedArchive]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testPeriodicAndExplicitSavesCannotRecreateRemovedArchive]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testRemovalWhileWriteIsStaged]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testRemovalWhileWriteIsStaged]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testScopedRemovalRevokesEvenUncommittedBindingsAcrossStores]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testScopedRemovalRevokesEvenUncommittedBindingsAcrossStores]' passed (0.015 seconds).
+Test Suite 'TerminalCheckpointServerTests' passed at 2026-12-23 13:18:26.589.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.060 (0.060) seconds
+Test Suite 'TerminalSessionDirectoryTests' started at 2026-12-23 13:18:26.589.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectAndHostedDoNotMergeOnLocalFileID]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectAndHostedDoNotMergeOnLocalFileID]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectMatrix]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectMatrix]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testEquivalentPanesHaveStableFocusTarget]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testEquivalentPanesHaveStableFocusTarget]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testExitWinsOverFailedPaneInBothOrdersDespiteLiveHostList]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testExitWinsOverFailedPaneInBothOrdersDespiteLiveHostList]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testGuestScopeAndUnverifiedHosts]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testGuestScopeAndUnverifiedHosts]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testHostedMatrix]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testHostedMatrix]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testIdentityAndMetadata]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testIdentityAndMetadata]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testMissingHostKeepsOnlyAccountBoundRemoval]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testMissingHostKeepsOnlyAccountBoundRemoval]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testOwnerManagingVisitorCannotReadEvenWithLocalCollision]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testOwnerManagingVisitorCannotReadEvenWithLocalCollision]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testRemovalRwarning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+etrySurvivesLossOfSourcesAndNeverTerminatesAgain]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testRemovalRetrySurvivesLossOfSourcesAndNeverTerminatesAgain]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testVisitorExitDoesNotExposeLocalHistoryOrOfferAnotherTermination]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testVisitorExitDoesNotExposeLocalHistoryOrOfferAnotherTermination]' passed (0.000 seconds).
+Test Suite 'TerminalSessionDirectoryTests' passed at 2026-12-23 13:18:26.593.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.003 (0.005) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' passed at 2026-12-23 13:18:26.593.
+	 Executed 17 tests, with 0 failures (0 unexpected) in 0.063 (0.065) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 13:18:26.593.
+	 Executed 17 tests, with 0 failures (0 unexpected) in 0.063 (0.066) seconds

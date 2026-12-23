@@ -1,0 +1,20 @@
+#!/bin/bash
+set -eu
+E=docs/refactor/phase-2-evidence/P2-05D-2
+mkdir -p .build/home
+export CFFIXED_USER_HOME="$PWD/.build/home" HOME="$PWD/.build/home" DYLD_LIBRARY_PATH="$PWD/.build" AIRTTY_CAPTURE_P205D2_DIR="$PWD/$E"
+tests=(
+MacColdRestoreAndLifecycleTests
+TerminalSplitAndPasteSanitizationTests/testResponderChainSelectorsContextMenuAlignmentAndRemovalOfMetalToggle
+TerminalCopyAndWorkspaceTests/testRightClickContextMenuAvailableInMouseModeWithLinkAndLifecycleActions
+AirTTYTerminalConnectionTests/testOnlyIdleInitialConnectionStartsWithoutDirectoryPermission
+MacP205CDFix1RegressionTests/testC_RetryForgetOnFailedSplitPanePreservesSiblingPaneHistory
+MacP205CDFix2RegressionTests/test3_CloseTabSettlesEachPaneIndependentlyAndRemovesTabAfterRetry
+MacP205CDFix3RegressionTests/test2_ClosingLocalTabNeverFallsBackToBotOwnedSessionAndKeepsStageDeliveryConsistent
+AirTTYLocalPTYLaunchClientTests/testWorkbenchLocalTerminalPaneSurfacesReconciledExitWithoutRetryAndUnconfirmedClose
+WorkbenchWave2RedesignTests/testDualGroupSidebarSortsByStatusAndSwitchesToByNodeWithSpritePoses
+WorkbenchV3RedesignTests/testBotOwnedSessionsAreHiddenFromStandaloneTerminalsAndCanBePromoted
+WorkbenchShellTests/testInlineApprovalDoesNotLeakAcrossSiblingSessionsOnSameNode
+)
+printf -v selection 'SSHMonAppTests.%s,' "${tests[@]}"
+xcrun xctest -XCTest "${selection%,}" .build/Mac.xctest

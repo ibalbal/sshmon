@@ -1,0 +1,145 @@
+Test Suite 'Selected tests' started at 2026-12-23 13:52:48.039.
+Test Suite 'Mac.xctest' started at 2026-12-23 13:52:48.040.
+Test Suite 'AirTTYLocalPTYLaunchClientTests' started at 2026-12-23 13:52:48.040.
+Test Case '-[SSHMonAppTests.AirTTYLocalPTYLaunchClientTests testWorkbenchLocalTerminalPaneSurfacesReconciledExitWithoutRetryAndUnconfirmedClose]' started.
+2026-12-23 13:52:48.111 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.AirTTYLocalPTYLaunchClientTests testWorkbenchLocalTerminalPaneSurfacesReconciledExitWithoutRetryAndUnconfirmedClose]' passed (0.082 seconds).
+Test Suite 'AirTTYLocalPTYLaunchClientTests' passed at 2026-12-23 13:52:48.122.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.082 (0.082) seconds
+Test Suite 'AirTTYTerminalConnectionTests' started at 2026-12-23 13:52:48.122.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testOnlyIdleInitialConnectionStartsWithoutDirectoryPermission]' started.
+2026-12-23 13:52:48.125 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:48.134 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:48.136 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testOnlyIdleInitialConnectionStartsWithoutDirectoryPermission]' passed (0.015 seconds).
+Test Suite 'AirTTYTerminalConnectionTests' passed at 2026-12-23 13:52:48.137.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.015 (0.015) seconds
+Test Suite 'MacColdRestoreAndLifecycleTests' started at 2026-12-23 13:52:48.137.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAccountLogoutAndSwitchSynchronouslySealRenderAccessAndPurgeCheckpointsAndLayout]' started.
+2026-12-23 13:52:48.143 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:48.209 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAccountLogoutAndSwitchSynchronouslySealRenderAccessAndPurgeCheckpointsAndLayout]' passed (0.103 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testBotCommandFinishedSyncAndDiffBoundTargetPreventsMisdeliveryAfterFocusSwitch]' started.
+2026-12-23 13:52:48.245 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:48.274 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testBotCommandFinishedSyncAndDiffBoundTargetPreventsMisdeliveryAfterFocusSwitch]' passed (0.416 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCancelForgetAndRejectReplacedHostTarget]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCancelForgetAndRejectReplacedHostTarget]' passed (0.043 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCheckpointFailurePersistentBannerClearsOnSuccessAndPolicyNotesDoNotMasqueradeAsFailure]' started.
+2026-12-23 13:52:48.704 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:48.795 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:48.837 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:48.867 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCheckpointFailurePersistentBannerClearsOnSuccessAndPolicyNotesDoNotMasqueradeAsFailure]' passed (0.196 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCloseDetachForgetStateMachineAndConfirmTargetBinding]' started.
+2026-12-23 13:52:48.906 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:48.964 xctest[15151:94410452] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:48.988 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:49.065 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:49.100 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:49.134 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:49.173 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCloseDetachForgetStateMachineAndConfirmTargetBinding]' passed (0.373 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testColdRestoreFiveTenThousandLineSessionsDeferredBackgroundHostNodeVerificationCorruptAndHistoryOnly]' started.
+2026-12-23 13:52:49.274 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:49.296 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:49.318 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:49.344 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:49.364 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:52.835 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:52.835 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:52.839 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:52.842 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:52.941 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:53.774 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testColdRestoreFiveTenThousandLineSessionsDeferredBackgroundHostNodeVerificationCorruptAndHistoryOnly]' passed (5.163 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testDirectoryAttachRenameAndTerminateOnlyOnPeer]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testDirectoryAttachRenameAndTerminateOnlyOnPeer]' passed (0.017 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testHostRemovalDetachesSplitLeafAndRevokesSavedHistory]' started.
+2026-12-23 13:52:54.452 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:54.479 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testHostRemovalDetachesSplitLeafAndRevokesSavedHistory]' passed (0.128 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testNoKeyWindowNewTabAlwaysLocal]' started.
+2026-12-23 13:52:54.584 xctest[15151:94410034] Failure on line 688 in function id scheduleApplicationNotification(LSNotificationCode, NSWorkspaceNotificationCenter *): noErr == _LSModifyNotification(notificationID, 1, &code, 0, NULL, NULL, NULL)
+2026-12-23 13:52:54.638 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testNoKeyWindowNewTabAlwaysLocal]' passed (0.072 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOfflineHistoryReusesCoreAndForgetsWithoutClosingHost]' started.
+2026-12-23 13:52:54.652 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:54.686 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOfflineHistoryReusesCoreAndForgetsWithoutClosingHost]' passed (0.351 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOwnerVisitorCommandsAndLocalUpdates]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOwnerVisitorCommandsAndLocalUpdates]' passed (0.015 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testPaneFocusAndCloseDisplayStayOnRequestedLeaf]' started.
+2026-12-23 13:52:55.021 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:55.047 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:55.543 xctest[15151:94411661] Connection Invalid error for service com.apple.hiservices-xpcservice.
+2026-12-23 13:52:55.543 xctest[15151:94410034] Error received in message reply handler: Connection invalid
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testPaneFocusAndCloseDisplayStayOnRequestedLeaf]' passed (0.534 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testRemovingRootHostPromotesOtherServerWithoutClosingIt]' started.
+2026-12-23 13:52:55.564 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:55.593 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testRemovingRootHostPromotesOtherServerWithoutClosingIt]' passed (0.165 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testSessionListScreenshots]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testSessionListScreenshots]' passed (0.212 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testUnconfirmedSplitAndExitedSiblingBothKeepHistory]' started.
+2026-12-23 13:52:55.931 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:55.960 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testUnconfirmedSplitAndExitedSiblingBothKeepHistory]' passed (0.117 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testUnopenedArchiveForgetNeverStartsOrTerminatesShell]' started.
+2026-12-23 13:52:56.050 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testUnopenedArchiveForgetNeverStartsOrTerminatesShell]' passed (0.053 seconds).
+Test Suite 'MacColdRestoreAndLifecycleTests' passed at 2026-12-23 13:52:56.097.
+	 Executed 16 tests, with 0 failures (0 unexpected) in 7.957 (7.960) seconds
+Test Suite 'MacP205CDFix1RegressionTests' started at 2026-12-23 13:52:56.097.
+Test Case '-[SSHMonAppTests.MacP205CDFix1RegressionTests testC_RetryForgetOnFailedSplitPanePreservesSiblingPaneHistory]' started.
+2026-12-23 13:52:56.107 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:56.134 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacP205CDFix1RegressionTests testC_RetryForgetOnFailedSplitPanePreservesSiblingPaneHistory]' passed (0.114 seconds).
+Test Suite 'MacP205CDFix1RegressionTests' passed at 2026-12-23 13:52:56.211.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.114 (0.114) seconds
+Test Suite 'MacP205CDFix2RegressionTests' started at 2026-12-23 13:52:56.211.
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests test3_CloseTabSettlesEachPaneIndependentlyAndRemovesTabAfterRetry]' started.
+2026-12-23 13:52:56.221 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:56.249 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests test3_CloseTabSettlesEachPaneIndependentlyAndRemovesTabAfterRetry]' passed (0.104 seconds).
+Test Suite 'MacP205CDFix2RegressionTests' passed at 2026-12-23 13:52:56.315.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.104 (0.104) seconds
+Test Suite 'MacP205CDFix3RegressionTests' started at 2026-12-23 13:52:56.315.
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test2_ClosingLocalTabNeverFallsBackToBotOwnedSessionAndKeepsStageDeliveryConsistent]' started.
+2026-12-23 13:52:56.320 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:56.364 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:56.414 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test2_ClosingLocalTabNeverFallsBackToBotOwnedSessionAndKeepsStageDeliveryConsistent]' passed (0.362 seconds).
+Test Suite 'MacP205CDFix3RegressionTests' passed at 2026-12-23 13:52:56.677.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.362 (0.362) seconds
+Test Suite 'TerminalCopyAndWorkspaceTests' started at 2026-12-23 13:52:56.677.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testRightClickContextMenuAvailableInMouseModeWithLinkAndLifecycleActions]' started.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testRightClickContextMenuAvailableInMouseModeWithLinkAndLifecycleActions]' passed (0.007 seconds).
+Test Suite 'TerminalCopyAndWorkspaceTests' passed at 2026-12-23 13:52:56.683.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'TerminalSplitAndPasteSanitizationTests' started at 2026-12-23 13:52:56.683.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testResponderChainSelectorsContextMenuAlignmentAndRemovalOfMetalToggle]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testResponderChainSelectorsContextMenuAlignmentAndRemovalOfMetalToggle]' passed (0.003 seconds).
+Test Suite 'TerminalSplitAndPasteSanitizationTests' passed at 2026-12-23 13:52:56.687.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'WorkbenchShellTests' started at 2026-12-23 13:52:56.687.
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testInlineApprovalDoesNotLeakAcrossSiblingSessionsOnSameNode]' started.
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testInlineApprovalDoesNotLeakAcrossSiblingSessionsOnSameNode]' passed (0.000 seconds).
+Test Suite 'WorkbenchShellTests' passed at 2026-12-23 13:52:56.687.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'WorkbenchV3RedesignTests' started at 2026-12-23 13:52:56.687.
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testBotOwnedSessionsAreHiddenFromStandaloneTerminalsAndCanBePromoted]' started.
+2026-12-23 13:52:56.690 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:52:56.691 xctest[15151:94410034] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testBotOwnedSessionsAreHiddenFromStandaloneTerminalsAndCanBePromoted]' passed (0.005 seconds).
+Test Suite 'WorkbenchV3RedesignTests' passed at 2026-12-23 13:52:56.692.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.005 (0.005) seconds
+Test Suite 'WorkbenchWave2RedesignTests' started at 2026-12-23 13:52:56.692.
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testDualGroupSidebarSortsByStatusAndSwitchesToByNodeWithSpritePoses]' started.
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testDualGroupSidebarSortsByStatusAndSwitchesToByNodeWithSpritePoses]' passed (0.000 seconds).
+Test Suite 'WorkbenchWave2RedesignTests' passed at 2026-12-23 13:52:56.693.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Mac.xctest' passed at 2026-12-23 13:52:56.693.
+	 Executed 26 tests, with 0 failures (0 unexpected) in 8.649 (8.653) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 13:52:56.693.
+	 Executed 26 tests, with 0 failures (0 unexpected) in 8.649 (8.654) seconds

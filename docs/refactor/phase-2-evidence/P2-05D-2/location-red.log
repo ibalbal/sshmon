@@ -1,0 +1,2 @@
+App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift:246:34: error: value of type 'AppModel' has no member 'sessionLocation'
+App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift:248:34: error: value of type 'AppModel' has no member 'sessionLocation'

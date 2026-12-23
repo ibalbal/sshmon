@@ -1,0 +1,17 @@
+Test Suite 'Selected tests' started at 2026-12-23 13:42:14.001.
+Test Suite 'Subset.xctest' started at 2026-12-23 13:42:14.001.
+Test Suite 'MacColdRestoreAndLifecycleTests' started at 2026-12-23 13:42:14.001.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCancelForgetAndRejectReplacedHostTarget]' started.
+/Users/y/data/ios/sshmon-wt/p2-05d-2/App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift:184: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCancelForgetAndRejectReplacedHostTarget] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(2)")
+/Users/y/data/ios/sshmon-wt/p2-05d-2/App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift:185: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCancelForgetAndRejectReplacedHostTarget] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("会话已变化，未执行。")")
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCancelForgetAndRejectReplacedHostTarget]' failed (0.213 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testUnconfirmedSplitAndExitedSiblingBothKeepHistory]' started.
+2026-12-23 13:42:14.229 xctest[1810:94305001] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:42:14.306 xctest[1810:94305001] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testUnconfirmedSplitAndExitedSiblingBothKeepHistory]' passed (0.155 seconds).
+Test Suite 'MacColdRestoreAndLifecycleTests' failed at 2026-12-23 13:42:14.370.
+	 Executed 2 tests, with 2 failures (0 unexpected) in 0.368 (0.368) seconds
+Test Suite 'Subset.xctest' failed at 2026-12-23 13:42:14.370.
+	 Executed 2 tests, with 2 failures (0 unexpected) in 0.368 (0.368) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 13:42:14.370.
+	 Executed 2 tests, with 2 failures (0 unexpected) in 0.368 (0.369) seconds

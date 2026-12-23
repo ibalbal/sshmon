@@ -1,0 +1,56 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+[0/1] Planning build
+Test Suite 'Selected tests' started at 2026-12-23 15:36:12.077.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-23 15:36:12.078.
+Test Suite 'TerminalSessionDirectoryTests' started at 2026-12-23 15:36:12.078.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectAndHostedDoNotMergeOnLocalFileID]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectAndHostedDoNotMergeOnLocalFileID]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectHistoryNeedsOriginalServerToLaunchANewShell]' started.
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:255: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectHistoryNeedsOriginalServerToLaunchANewShell] : XCTAssertEqual failed: ("true") is not equal to ("false")
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectHistoryNeedsOriginalServerToLaunchANewShell]' failed (0.340 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectMatrix]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectMatrix]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testEquivalentPanesHaveStableFocusTarget]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testEquivalentPanesHaveStableFocusTarget]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testExitWinsOverFailedPaneInBothOrdersDespiteLiveHostList]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testExitWinsOverFailedPaneInBothOrdersDespiteLiveHostList]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testGuestScopeAndUnverifiedHosts]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testGuestScopeAndUnverifiedHosts]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testHostedMatrix]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testHostedMatrix]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testIdentityAndMetadata]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testIdentityAndMetadata]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testMissingHostKeepsOnlyAccountBoundRemoval]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testMissingHostKeepsOnlyAccountBoundRemoval]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testOwnerManagingVisitorCannotReadEvenWithLocalCollision]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testOwnerManagingVisitorCannotReadEvenWithLocalCollision]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testRemovalRetrySurvivesLossOfSourcesAndNeverTerminatesAgain]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testRemovalRetrySurvivesLossOfSourcesAndNeverTerminatesAgain]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testSuccessfulButStaleListCannotEndAnAttachedPane]' started.
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:234: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testSuccessfulButStaleListCannotEndAnAttachedPane] : XCTAssertEqual failed: ("ended(exitCode: nil)") is not equal to ("live")
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:235: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testSuccessfulButStaleListCannotEndAnAttachedPane] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:236: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testSuccessfulButStaleListCannotEndAnAttachedPane] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:234: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testSuccessfulButStaleListCannotEndAnAttachedPane] : XCTAssertEqual failed: ("unknownOffline") is not equal to ("live")
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:234: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testSuccessfulButStaleListCannotEndAnAttachedPane] : XCTAssertEqual failed: ("ended(exitCode: nil)") is not equal to ("live")
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:235: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testSuccessfulButStaleListCannotEndAnAttachedPane] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:236: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testSuccessfulButStaleListCannotEndAnAttachedPane] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:234: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testSuccessfulButStaleListCannotEndAnAttachedPane] : XCTAssertEqual failed: ("unknownOffline") is not equal to ("live")
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testSuccessfulButStaleListCannotEndAnAttachedPane]' failed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testUnattributedMissingHostFailureIsNotOwnerManagement]' started.
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:244: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testUnattributedMissingHostFailureIsNotOwnerManagement] : XCTAssertFalse failed
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testUnattributedMissingHostFailureIsNotOwnerManagement]' failed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testVisitorExitDoesNotExposeLocalHistoryOrOfferAnotherTermination]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testVisitorExitDoesNotExposeLocalHistoryOrOfferAnotherTermination]' passed (0.000 seconds).
+Test Suite 'TerminalSessionDirectoryTests' failed at 2026-12-23 15:36:12.426.
+	 Executed 14 tests, with 10 failures (0 unexpected) in 0.347 (0.349) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' failed at 2026-12-23 15:36:12.426.
+	 Executed 14 tests, with 10 failures (0 unexpected) in 0.347 (0.349) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 15:36:12.426.
+	 Executed 14 tests, with 10 failures (0 unexpected) in 0.347 (0.350) seconds
+Note: Some test targets reported failures:
+  - SSHMonKitPackageTests (XCTest)

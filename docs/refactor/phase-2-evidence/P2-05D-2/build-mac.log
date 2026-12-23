@@ -1,0 +1,126 @@
+App/Tests/SSHMonAppTests/ObservationAndActivitySnapshotTests.swift:182:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+180 |         session.markRead()
+181 |         pty.emitOutput("\u{1b}[2J\u{1b}[Hdeploy@activity-snap:~$ claude")
+182 |         try await waitForAirTTYTerminalOutput(session, containing: "claude")
+    |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+183 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+184 |         try await waitForAirTTYTerminalState("interactive CLI entered") { session.tabActivityState == .interactiveIdle }
+
+App/Tests/SSHMonAppTests/TerminalTrailingProbeTests.swift:31:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+29 |         // Enter interactive CLI and submit a turn via real core parser + input path.
+30 |         pty.emitOutput("\u{1b}[2J\u{1b}[Hdeploy@trailing-probe:~/repo$ claude")
+31 |         try await waitForAirTTYTerminalOutput(session, containing: "claude")
+   |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+32 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+33 |         try await waitForAirTTYTerminalState("interactive CLI entered") {
+
+App/Tests/SSHMonAppTests/TerminalTrailingProbeTests.swift:38:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+36 | 
+37 |         pty.emitOutput("\u{1b}[2J\u{1b}[H\u{1b}[?25l\u{1b}[>1u❯ run streaming task")
+38 |         try await waitForAirTTYTerminalOutput(session, containing: "run streaming task")
+   |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+39 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+40 |         pty.emitOutput("\u{1b}[2J\u{1b}[H\u{1b}[?25h" + String(repeating: "streaming chunk ", count: 35) + "\r\n")
+
+App/Tests/SSHMonAppTests/MacOSOptimizationRegressionTests+SettingsAndMenu.swift:162:24: warning: 'injectedWindow' mutated after capture by sendable closure
+ 89 |         _ = NSApplication.shared
+ 90 |         let model = AppModel(isDemo: true)
+ 91 |         var injectedWindow: NSWindow?
+    |             `- note: variable defined here
+ 92 |         let delegate = ApplicationDelegate(keyWindowProvider: { injectedWindow })
+    |                                                               | `- note: capturing use
+    |                                                               `- note: variable captured by sendable closure
+ 93 |         delegate.configureForTesting(model: model)
+ 94 | 
+    :
+160 |         XCTAssertEqual(workspace.openTabs.count, 1)
+161 | 
+162 |         injectedWindow = nil
+    |                        `- warning: 'injectedWindow' mutated after capture by sendable closure
+163 |         workspace.forceCloseAndDisconnect()
+164 |         await model.shutdown()
+
+App/Tests/SSHMonAppTests/WorkbenchWave2RedesignTests.swift:284:24: warning: 'injectedWindow' mutated after capture by sendable closure
+207 |         _ = NSApplication.shared
+208 |         let model = AppModel(isDemo: true)
+209 |         var injectedWindow: NSWindow?
+    |             `- note: variable defined here
+210 |         let delegate = ApplicationDelegate(keyWindowProvider: { injectedWindow })
+    |                                                               | `- note: capturing use
+    |                                                               `- note: variable captured by sendable closure
+211 |         delegate.configureForTesting(model: model)
+212 | 
+    :
+282 | 
+283 |         // Clean teardown.
+284 |         injectedWindow = nil
+    |                        `- warning: 'injectedWindow' mutated after capture by sendable closure
+285 |         win2.detachAndClose()
+286 |         win1.detachAndClose()
+
+App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests.swift:345:27: warning: 'autoConfirmAlerts' mutated after capture by sendable closure
+295 | 
+296 |         var pendingAlertCompletion: (@MainActor (NSApplication.ModalResponse) -> Void)?
+297 |         var autoConfirmAlerts = false
+    |             `- note: variable defined here
+298 |         let confirmation = MacTerminalCloseConfirmation(
+299 |             presentSheet: { _, _, completion in
+    |                           `- note: variable captured by sendable closure
+300 |                 if autoConfirmAlerts {
+    |                    `- note: capturing use
+301 |                     completion(.alertFirstButtonReturn)
+302 |                 } else {
+    :
+343 | 
+344 |         // 2B. Host `.denied` (observer tries to close): keeps tab, attachment, and checkpoint.
+345 |         autoConfirmAlerts = true
+    |                           `- warning: 'autoConfirmAlerts' mutated after capture by sendable closure
+346 |         let tabObserver = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
+347 |         tabObserver.shellIntegrationAutoInject = false
+
+App/Tests/SSHMonAppTests/MacP205CDFix1RegressionTests.swift:107:27: warning: 'nextAlertResponse' mutated after capture by sendable closure
+ 31 | 
+ 32 |         var presentedAlerts: [NSAlert] = []
+ 33 |         var nextAlertResponse: NSApplication.ModalResponse = .alertSecondButtonReturn // Cancel by default
+    |             `- note: variable defined here
+ 34 |         var fallbackWindow: NSWindow?
+ 35 |         let confirmation = MacTerminalCloseConfirmation(
+ 36 |             presentSheet: { alert, _, completion in
+    |                           `- note: variable captured by sendable closure
+ 37 |                 presentedAlerts.append(alert)
+ 38 |                 completion(nextAlertResponse)
+    |                            `- note: capturing use
+ 39 |             },
+ 40 |             fallbackWindowProvider: { fallbackWindow }
+    :
+105 |         XCTAssertTrue(tabInvisible.splitContainer.contains(splitPane.id))
+106 | 
+107 |         nextAlertResponse = .alertFirstButtonReturn // Confirm destructive close
+    |                           `- warning: 'nextAlertResponse' mutated after capture by sendable closure
+108 |         tabInvisible.requestCloseSplitPane(splitPane.id)
+109 |         try await waitForAirTTYTerminalState("confirmed split close settles") {
+
+App/Tests/SSHMonAppTests/MacP205CDFix1RegressionTests.swift:96:24: warning: 'fallbackWindow' mutated after capture by sendable closure
+ 32 |         var presentedAlerts: [NSAlert] = []
+ 33 |         var nextAlertResponse: NSApplication.ModalResponse = .alertSecondButtonReturn // Cancel by default
+ 34 |         var fallbackWindow: NSWindow?
+    |             `- note: variable defined here
+ 35 |         let confirmation = MacTerminalCloseConfirmation(
+ 36 |             presentSheet: { alert, _, completion in
+    :
+ 38 |                 completion(nextAlertResponse)
+ 39 |             },
+ 40 |             fallbackWindowProvider: { fallbackWindow }
+    |                                     | `- note: capturing use
+    |                                     `- note: variable captured by sendable closure
+ 41 |         )
+ 42 | 
+    :
+ 94 |         let visibleWindow = makeVisibleTestWindow()
+ 95 |         defer { visibleWindow.close() }
+ 96 |         fallbackWindow = visibleWindow
+    |                        `- warning: 'fallbackWindow' mutated after capture by sendable closure
+ 97 | 
+ 98 |         nextAlertResponse = .alertSecondButtonReturn // Cancel
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>

@@ -1,0 +1,4 @@
+rg -n 'detachRemoteTab|detachLocalPTYSession|restoreLocalTab|let standaloneSessionCount:|private var standaloneSessions:|private func standaloneCount|fallbackMenuHostID|WorkbenchSidebarSessionRow|emptyTerminalsHintRow|terminalsHeader|ForgetDecision|confirmForget(RemoteTab|LocalSession)|forgetRemoteTab(History|Terminating)|forgetLocalPTYSession(Terminating|History)|requestForget(RemoteTab|LocalPTYSession)|onForgetRequested|onDetachRequested|sshmon(Forget|Detach)Session|forgetSessionRequested|detachSessionRequested|reconnectDisconnectedPanes|reconnectTab:|retryForgetFailedPane|onRetryForgetRequested' App/macOS App/Tests/SSHMonAppTests -g *.swift -g !**/Mesh/**
+0 matches
+rg -n '结束进程并删除|结束进程并忘记' App/macOS -g *.swift -g !**/Mesh/**
+0 matches
