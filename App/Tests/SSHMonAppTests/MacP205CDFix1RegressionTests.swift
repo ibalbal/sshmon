@@ -299,10 +299,10 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         XCTAssertEqual(handleB.closeRequestCount, 1)
         XCTAssertTrue(paneA.splitContainer.contains(paneB.id), "Pane B stays visible for retry until checkpoint delete succeeds")
         XCTAssertTrue(FileManager.default.fileExists(atPath: cpA.path), "Pane A checkpoint must remain intact")
-        XCTAssertNotNil(paneB.onRetryForgetRequested, "Companion split pane must wire its own per-pane onRetryForgetRequested")
 
         // Click retry on pane B -> ONLY pane B's Core retries forget(.historyOnly); pane A's history stays intact!
-        paneB.onRetryForgetRequested?()
+        let retry = try XCTUnwrap(paneB.terminal.sessionCommands().first { $0.action == .retryRemoval })
+        retry.perform()
         try await waitForAirTTYTerminalState("pane B settled and removed after retry") {
             !paneA.splitContainer.contains(paneB.id)
         }

@@ -33,6 +33,25 @@ final class TerminalSessionDirectoryTests: XCTestCase {
             denials: denials, openTabs: tabs, checkpoints: archives, pendingRemovals: failures))
     }
 
+    func testMissingHostKeepsOnlyAccountBoundRemoval() throws {
+        for confirmed in [true, false] {
+            let failure = TerminalRemovalFailure(hostExitConfirmed: confirmed)
+            for (account, node, count) in [("a", "peer", 1), ("a", "", 0), ("b", "peer", 0)] {
+                let id = key(node)
+                let result = rows([:], tabs: [.init(key: id, ref: ref, state: .history)],
+                                  archives: [archive(id)], account: account, failures: [id: failure])
+                XCTAssertEqual(result.values.flatMap { $0 }.count, count)
+                if count == 1, let row = result[confirmed ? .lastScreen : .active]?.first {
+                    XCTAssertEqual(row.actions, [.retryRemoval])
+                    XCTAssertEqual(row.removalFailure, failure)
+                    XCTAssertNil(row.checkpoint)
+                    XCTAssertNil(row.openTab)
+                    XCTAssertEqual(row.liveness, confirmed ? .ended(exitCode: nil) : .unknownOffline)
+                } else if count == 1 { XCTFail("Missing retry") }
+            }
+        }
+    }
+
     func testHostedMatrix() throws {
         typealias Case = (TerminalHostListResult, TerminalOpenTab.State?, Bool,
                           TerminalSessionLiveness, TerminalSessionGroup, Actions)
@@ -110,7 +129,7 @@ final class TerminalSessionDirectoryTests: XCTestCase {
             let id = key(node)
             let host: [String: TerminalHostListResult] = node == "unverified" ? [:] : [node: .listed(.owner, [info()])]
             let result = rows(host, tabs: [.init(key: id, ref: ref, state: .attached)], archives: [archive(id)],
-                              failures: [id: .init(hostExitConfirmed: false)])
+                              failures: node == "unverified" ? [:] : [id: .init(hostExitConfirmed: false)])
             XCTAssertTrue(result.values.joined().isEmpty)
         }
         let other = rows(["peer": .listed(.guest, [info()])])
@@ -202,5 +221,36 @@ final class TerminalSessionDirectoryTests: XCTestCase {
         let first = TerminalOpenTab(key: key(), ref: ref, state: .attached)
         let second = TerminalOpenTab(key: key(), ref: other, state: .attached)
         XCTAssertEqual(rows(hosts, tabs: [first, second]), rows(hosts, tabs: [second, first]))
+    }
+}
+
+extension TerminalSessionDirectoryTests {
+    func testSuccessfulButStaleListCannotEndAnAttachedPane() throws {
+        for host in ["mac", "peer"] {
+            for role in [TerminalSessionCallerRole.owner, .guest] {
+                let tab = TerminalOpenTab(key: key(host), ref: ref, state: .attached)
+                let result = rows([host: .listed(role, [])], tabs: [tab], archives: [archive(key(host))])
+                let row = try XCTUnwrap(result.values.flatMap { $0 }.first)
+                XCTAssertEqual(row.liveness, .live)
+                XCTAssertFalse(row.actions.contains(.reconnectNew))
+                XCTAssertTrue(row.actions.contains(.detach))
+                XCTAssertTrue(row.actions.contains(.focus))
+                XCTAssertTrue(row.actions.isDisjoint(with: [.terminate, .rename]))
+            }
+        }
+    }
+}
+
+extension TerminalSessionDirectoryTests {
+    func testDirectHistoryNeedsOriginalServerToLaunchANewShell() throws {
+        let id = UUID()
+        for server in [nil, "original"] as [String?] {
+            let cp = TerminalCheckpointRef(key: .direct(sessionID: id), sessionID: id,
+                                           serverID: server, title: "old", savedAt: date)
+            let row = try XCTUnwrap(rows([:], archives: [cp])[.lastScreen]?.first)
+            XCTAssertEqual(row.actions.contains(.reconnectNew), server != nil)
+            XCTAssertTrue(row.actions.contains(.viewHistory))
+            XCTAssertTrue(row.actions.contains(.forgetHistory))
+        }
     }
 }

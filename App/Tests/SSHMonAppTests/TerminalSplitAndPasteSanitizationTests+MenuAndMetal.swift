@@ -28,13 +28,13 @@ extension TerminalSplitAndPasteSanitizationTests {
         shell.splitDownRequested = { actionsFired.append("splitDown") }
         shell.closeSplitPaneRequested = { actionsFired.append("closeSplit") }
         shell.closeTabRequested = { actionsFired.append("closeTab") }
-        shell.detachSessionRequested = { actionsFired.append("detach") }
-        shell.forgetSessionRequested = { actionsFired.append("forget") }
+        shell.sessionCommands = {
+            [MacSessionCommand(.detach) { actionsFired.append("detach") },
+             MacSessionCommand(.forgetHistory) { actionsFired.append("forget") }]
+        }
         shell.clearRequested = { actionsFired.append("clear") }
         shell.fontAdjustment = { actionsFired.append("zoom:\(Int($0))") }
         shell.resetFontRequested = { actionsFired.append("zoomReset") }
-        shell.reconnectRequested = { actionsFired.append("reconnect") }
-        shell.canReconnectProvider = { true }
         shell.canSplitProvider = { true }
         shell.hasSplitsProvider = { true }
 
@@ -44,9 +44,14 @@ extension TerminalSplitAndPasteSanitizationTests {
         XCTAssertTrue(shell.validateUserInterfaceItem(MockMenuItem(action: #selector(SSHShellView.sshmonZoomIn(_:)))))
         XCTAssertTrue(shell.validateUserInterfaceItem(MockMenuItem(action: #selector(SSHShellView.sshmonZoomOut(_:)))))
         XCTAssertTrue(shell.validateUserInterfaceItem(MockMenuItem(action: #selector(SSHShellView.sshmonZoomReset(_:)))))
-        XCTAssertTrue(shell.validateUserInterfaceItem(MockMenuItem(action: #selector(SSHShellView.sshmonReconnectSession(_:)))))
-        XCTAssertTrue(shell.validateUserInterfaceItem(MockMenuItem(action: #selector(SSHShellView.sshmonDetachSession(_:)))))
-        XCTAssertTrue(shell.validateUserInterfaceItem(MockMenuItem(action: #selector(SSHShellView.sshmonForgetSession(_:)))))
+        let reconnect = NSMenuItem(title: "接回", action: #selector(SSHShellView.sshmonReconnectSession(_:)), keyEquivalent: "r")
+        XCTAssertFalse(shell.validateUserInterfaceItem(reconnect))
+        let lifecycle = shell.sessionCommands
+        shell.sessionCommands = { [MacSessionCommand(.reconnectNew) { actionsFired.append("new") }] }
+        XCTAssertTrue(shell.validateUserInterfaceItem(reconnect))
+        XCTAssertEqual(reconnect.title, AppLanguageStore.shared.tr("新建 Shell"))
+        shell.sshmonReconnectSession(reconnect)
+        shell.sessionCommands = lifecycle
         XCTAssertTrue(shell.validateUserInterfaceItem(MockMenuItem(action: #selector(SSHShellView.sshmonRequestControl(_:)))))
 
         shell.sshmonZoomIn(nil)
@@ -54,12 +59,14 @@ extension TerminalSplitAndPasteSanitizationTests {
         shell.sshmonZoomReset(nil)
         shell.sshmonSplitRight(nil)
         shell.sshmonSplitDown(nil)
-        shell.sshmonDetachSession(nil)
-        shell.sshmonForgetSession(nil)
+        for command in shell.sessionCommands() {
+            let item = command.item()
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        }
         shell.sshmonRequestControl(nil)
 
         try await waitUntilMainActor("requestControl invoked on driver") { driver.requestControlCount == 1 }
-        XCTAssertEqual(actionsFired, ["zoom:1", "zoom:-1", "zoomReset", "splitRight", "splitDown", "detach", "forget"])
+        XCTAssertEqual(actionsFired, ["new", "zoom:1", "zoom:-1", "zoomReset", "splitRight", "splitDown", "detach", "forget"])
 
         let click = try XCTUnwrap(NSEvent.mouseEvent(
             with: .rightMouseDown,

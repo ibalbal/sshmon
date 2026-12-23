@@ -212,8 +212,7 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         let shell = SSHShellView(frame: NSRect(x: 0, y: 0, width: 720, height: 360))
         shell.clipboard = TestInMemoryClipboard()
         shell.openSFTPRequested = {}
-        shell.detachSessionRequested = {}
-        shell.forgetSessionRequested = {}
+        shell.sessionCommands = { [MacSessionCommand(.detach) {}, MacSessionCommand(.forgetHistory) {}] }
         shell.bind(driver: driver, surfaceHost: host)
 
         let window = NSWindow(contentRect: shell.frame, styleMask: [.titled], backing: .buffered, defer: false)

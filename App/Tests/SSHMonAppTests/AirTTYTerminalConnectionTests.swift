@@ -20,7 +20,7 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         try await waitForAirTTYTerminalState("session route received") { session.connectionRoute == self.route }
         XCTAssertEqual(session.status, .connected)
         XCTAssertFalse(session.isAutoReconnecting)
-        XCTAssertNil(session.reconnectAction)
+        XCTAssertNil(session.terminal.resumeCommand)
         await service.emitStateUpdate(.connected, forSession: handle.sessionID)
         try await waitForAirTTYTerminalState("connected after route") { session.connectionLifecycle?.phase == .connected }
 
@@ -39,9 +39,9 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         #endif
         XCTAssertEqual(session.latencyMilliseconds, 8)
         XCTAssertTrue(session.terminal.acceptsShellInput)
-        XCTAssertNil(session.reconnectAction)
-        XCTAssertEqual(session.terminal.canReconnectProvider?(), false)
-        session.reconnect()
+        XCTAssertNil(session.terminal.resumeCommand)
+        XCTAssertFalse(session.terminal.sessionCommands().contains { $0.action == .reconnectNew })
+        session.terminal.sshmonReconnectSession(nil)
 
         handle.emitOutput("from-managed-PTY\r\n")
         _ = try await waitForAirTTYTerminalOutput(session, containing: "from-managed-PTY")
@@ -178,21 +178,25 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         XCTAssertEqual(replacement.writtenData, [hook, command])
     }
 
-    func testDisconnectedStatesStartNewPTYAndFirstConnectionCannotReconnect() async throws {
+    func testOnlyIdleInitialConnectionStartsWithoutDirectoryPermission() async throws {
         let statuses: [SSHTerminalSession.Status] = [.idle, .ended, .failed]
         for status in statuses {
             let service = FakeConnectionService(defaultRoute: route)
             let session = makeTerminal(service)
             defer { session.stop() }
             session.status = status
-            XCTAssertEqual(session.reconnectAction, .start, "\(status)")
-            XCTAssertEqual(session.terminal.canReconnectProvider?(), true)
-
-            session.reconnect()
+            if status != .idle {
+                XCTAssertNil(session.terminal.resumeCommand)
+                session.terminal.sshmonReconnectSession(nil)
+                XCTAssertTrue(service.openedPTYRequests.isEmpty)
+                continue
+            }
+            XCTAssertNil(session.terminal.resumeCommand)
+            session.start()
             XCTAssertEqual(session.status, .connecting)
-            XCTAssertNil(session.reconnectAction)
-            XCTAssertEqual(session.terminal.canReconnectProvider?(), false)
-            session.reconnect()
+            XCTAssertNil(session.terminal.resumeCommand)
+            XCTAssertFalse(session.terminal.sessionCommands().contains { $0.action == .reconnectNew })
+            session.terminal.sshmonReconnectSession(nil)
 
             _ = try await nextAirTTYTestEvent(service.openedPTYHandles, "new PTY from \(status)")
             XCTAssertTrue(service.recordedReconnectSessionIDs.isEmpty)
@@ -253,11 +257,11 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         XCTAssertEqual(session.connectionError?.detail, error.detail)
         XCTAssertFalse(session.terminal.acceptsShellInput)
         XCTAssertFalse(session.canStartConnection)
-        XCTAssertNil(session.reconnectAction)
+        XCTAssertNil(session.terminal.resumeCommand)
         let retainedScreen = await terminalText(of: session)
         XCTAssertTrue(retainedScreen.contains("retained-output"))
         session.core?.send(.bytes(Data("never sent".utf8)))
-        session.reconnect()
+        session.terminal.sshmonReconnectSession(nil)
         XCTAssertTrue(handle.writtenData.isEmpty)
         XCTAssertEqual(service.openedPTYRequests.count, 1)
     }
@@ -336,14 +340,14 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         let handle = try await openAirTTYTestTerminal(session, using: service, route: route)
         await service.emitStateUpdate(.reconnecting(attempt: 1), forSession: handle.sessionID)
         try await waitForAirTTYTerminalState("SSHCore reconnecting") { session.isAutoReconnecting }
-        XCTAssertEqual(session.reconnectAction, .reconnectNow)
-        XCTAssertEqual(session.terminal.canReconnectProvider?(), true)
+        XCTAssertNil(session.terminal.resumeCommand)
+        let retry = try XCTUnwrap(session.terminal.connectionMenuAction?())
         service.enqueueError(
             AirTTYConnError(code: .unreachable, message: "Reconnect command failed"),
             for: .reconnectNow
         )
 
-        session.reconnect()
+        retry.action()
         try await waitForAirTTYTerminalState("reconnect error displayed") {
             session.overlayState.statusToastMessage?.contains("Reconnect command failed") == true
         }
@@ -366,11 +370,11 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         // Script a higher detach offset to prove running resume trusts L2 delivered offsets, not detach().
         old.scriptDetachOffset(expectedOffset + 500)
         try await beginDaemonOutage(session, using: service, handle: old)
-        XCTAssertEqual(session.reconnectAction, .reconnectNow)
-        XCTAssertEqual(session.terminal.canReconnectProvider?(), true)
+        XCTAssertNil(session.terminal.resumeCommand)
+        let retry = try XCTUnwrap(session.terminal.connectionMenuAction?())
         XCTAssertEqual(service.openedPTYRequests.count, 1)
 
-        session.reconnect()
+        retry.action()
         let replacement = try await nextAirTTYTestEvent(service.openedPTYHandles, "immediate PTY resume")
         XCTAssertTrue(replacement.resumed)
         XCTAssertEqual(service.openedPTYRequests.count, 2)

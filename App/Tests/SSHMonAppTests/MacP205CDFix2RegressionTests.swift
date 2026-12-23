@@ -251,7 +251,8 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: cpDir.appendingPathComponent("\(paneA.id.uuidString).checkpoint").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: cpDir.appendingPathComponent("\(paneB.id.uuidString).checkpoint").path))
 
-        paneB.onRetryForgetRequested?()
+        let retry = try XCTUnwrap(paneB.terminal.sessionCommands().first { $0.action == .retryRemoval })
+        retry.perform()
         try await waitForAirTTYTerminalState("tab removed after retrying last pane B") {
             model.session(byTabID: paneA.id) == nil
         }
