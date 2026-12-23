@@ -130,7 +130,7 @@ extension AppModel {
         case .reconnectNew:
             guard let server = serverID(for: current), server == WorkbenchNodeItem.localMacNodeID || states[server] != nil
             else { throw MacSessionError.unavailable }
-            workbenchRouter.openInstantShell(on: server, in: preferred)
+            try startShellReplacing(current.openTab, on: server, in: preferred)
         case .detach, .closeDisplay:
             guard let ref = row.openTab, let core = target.core else { throw MacSessionError.changed }
             if let pane = directoryPane(ref) {

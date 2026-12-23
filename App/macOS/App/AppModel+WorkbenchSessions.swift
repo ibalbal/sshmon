@@ -230,7 +230,9 @@ extension AppModel {
     }
 
     /// Unified launch entry point for both **`This Mac`** and remote SSH / Direct nodes.
-    func launchWorkbenchSession(_ request: WorkbenchLaunchRequest, in controller: WorkbenchWindowController? = nil) {
+    /// Returns the new tab, or nil when nothing could be launched.
+    @discardableResult
+    func launchWorkbenchSession(_ request: WorkbenchLaunchRequest, in controller: WorkbenchWindowController? = nil) -> UUID? {
         installDefaultWorkbenchHooksIfNeeded()
         let resolvedController = controller ?? workbenchRouter.ensureWindow()
         let targetState = resolvedController.state
@@ -245,7 +247,7 @@ extension AppModel {
             guard let spawnedID = workbenchApp.onSpawnLocalPTYSession?(request) ?? spawnDemoSession(request) else {
                 targetState.lastLaunchNotice = "无法启动本地终端：本地后台服务未就绪或当前策略不允许。"
                 resolvedController.updateWindowTitle()
-                return
+                return nil
             }
             targetState.selectedSessionID = spawnedID
             targetState.lastLaunchNotice = nil
@@ -254,12 +256,12 @@ extension AppModel {
             }
             resolvedController.updateWindowTitle()
             persistWorkspaceLayoutManifest()
-            return
+            return spawnedID
         }
 
         guard states[request.nodeID] != nil,
               let created = createAdditionalTerminalSession(for: request.nodeID) else {
-            return
+            return nil
         }
         let dir = request.normalizedDirectory
         if !dir.isEmpty && dir != "~" {
@@ -279,6 +281,7 @@ extension AppModel {
         resolvedController.updateWindowTitle()
         persistWorkspaceLayoutManifest()
         notifyWorkspaceSessionsChanged()
+        return created.id
     }
 
     private func spawnDemoSession(_ request: WorkbenchLaunchRequest) -> UUID? {

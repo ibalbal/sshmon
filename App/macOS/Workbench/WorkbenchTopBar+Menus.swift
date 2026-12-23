@@ -50,37 +50,10 @@ extension WorkbenchTopBar {
                 .frame(width: 1, height: 12)
                 .padding(.horizontal, 1)
 
-            Menu {
-                Button(action: onInstantNewShell) {
-                    Label("新建终端  ⌘T", systemImage: "terminal")
-                }
-                Button(action: onNewTabInCurrentDirectory) {
-                    Label("在当前路径新建标签页  ⇧⌘T", systemImage: "plus.rectangle.on.folder")
-                }
-                .disabled(activeRemoteTerminal == nil && activeLocalPTY == nil)
-                Divider()
-                Button(action: onCreateNewBot) {
-                    Label("新建 Bot  ⇧⌘B", systemImage: "sparkles")
-                }
-                Button(action: onOpenQuickLauncher) {
-                    Label("自定义目录与命令…  ⌥⌘T", systemImage: "slider.horizontal.below.rectangle")
-                }
-                Divider()
-                Button(action: onNewWindow) {
-                    Label("新窗口  ⌘N", systemImage: "macwindow.badge.plus")
-                }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .frame(width: 20, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("新建终端 / 新建 Bot / 新窗口")
-            .accessibilityLabel("更多新建选项")
+            WorkbenchNewSessionMenu(
+                canOpenInCurrentDirectory: activeRemoteTerminal != nil || activeLocalPTY != nil,
+                onInstantNewShell: onInstantNewShell, onNewTabInCurrentDirectory: onNewTabInCurrentDirectory,
+                onCreateNewBot: onCreateNewBot, onOpenQuickLauncher: onOpenQuickLauncher, onNewWindow: onNewWindow)
         }
         .padding(.trailing, 2)
     }
@@ -144,8 +117,10 @@ extension WorkbenchTopBar {
                     }
                 }
             } label: {
-                Image(systemName: activeRemoteTerminal?.splitContainer.isBroadcastInputEnabled == true ? "dot.radiowaves.left.and.right" : "rectangle.split.2x1")
-                    .font(.system(size: 12.5, weight: .regular))
+                WorkbenchMenuSymbol(
+                    systemName: activeRemoteTerminal?.splitContainer.isBroadcastInputEnabled == true
+                        ? "dot.radiowaves.left.and.right" : "rectangle.split.2x1",
+                    label: "分屏菜单", pointSize: 12.5)
                     .foregroundStyle(splitContainer.hasSplits ? MonitorColor.text : MonitorColor.secondary)
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
@@ -193,8 +168,7 @@ extension WorkbenchTopBar {
             Divider()
             terminalThemeAndFontMenu
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .regular))
+            WorkbenchMenuSymbol(systemName: "ellipsis", label: "更多操作", pointSize: 13)
                 .foregroundStyle(MonitorColor.secondary)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
@@ -275,5 +249,49 @@ extension WorkbenchTopBar {
         }
         Divider()
         Button("清屏  ⌥⌘K", action: onClear)
+    }
+}
+
+/// The chevron beside "+" in the toolbar. Its accessible name comes from the label
+/// itself, so the borderless pop-up button carries it instead of the symbol's name.
+struct WorkbenchNewSessionMenu: View {
+    let canOpenInCurrentDirectory: Bool
+    let onInstantNewShell: () -> Void
+    let onNewTabInCurrentDirectory: () -> Void
+    let onCreateNewBot: () -> Void
+    let onOpenQuickLauncher: () -> Void
+    let onNewWindow: () -> Void
+
+    var body: some View {
+        Menu {
+            Button(action: onInstantNewShell) {
+                Label("新建终端  ⌘T", systemImage: "terminal")
+            }
+            Button(action: onNewTabInCurrentDirectory) {
+                Label("在当前路径新建标签页  ⇧⌘T", systemImage: "plus.rectangle.on.folder")
+            }
+            .disabled(!canOpenInCurrentDirectory)
+            Divider()
+            Button(action: onCreateNewBot) {
+                Label("新建 Bot  ⇧⌘B", systemImage: "sparkles")
+            }
+            Button(action: onOpenQuickLauncher) {
+                Label("自定义目录与命令…  ⌥⌘T", systemImage: "slider.horizontal.below.rectangle")
+            }
+            Divider()
+            Button(action: onNewWindow) {
+                Label("新窗口  ⌘N", systemImage: "macwindow.badge.plus")
+            }
+        } label: {
+            WorkbenchMenuSymbol(systemName: "chevron.down", label: "更多新建选项", pointSize: 10, weight: .medium)
+                .foregroundStyle(MonitorColor.secondary)
+                .frame(width: 20, height: 28)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("新建终端 / 新建 Bot / 新窗口")
+        .accessibilityLabel("更多新建选项")
     }
 }

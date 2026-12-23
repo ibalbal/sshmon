@@ -14,7 +14,7 @@ final class MacSessionCommand: NSObject {
 
     var title: String {
         switch action {
-        case .focus: "聚焦标签"
+        case .focus: "显示标签页"
         case .attach: "接回"
         case .viewHistory: "查看上次画面"
         case .rename: "重命名…"

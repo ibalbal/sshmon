@@ -246,13 +246,21 @@ extension AppModel {
     }
 
     func sessionName(_ row: TerminalSessionRow) -> String {
-        if let name = row.hostInfo?.name, !name.isEmpty { return name }
-        if let ref = row.openTab {
-            if let local = workbenchApp.localPTYSessions[ref.tabID] { return local.title }
-            if let pane = directoryPane(ref) { return pane.tabInlineContext ?? pane.tabServerTitle }
+        WorkbenchSessionRowContent.title(for: row, displayTitle: row.openTab.flatMap(directoryDisplayTitle))
+    }
+
+    /// The shell or foreground command the open display shows, as its tab does.
+    func directoryDisplayTitle(_ ref: TerminalOpenTabRef) -> String? {
+        if let local = workbenchApp.localPTYSessions[ref.tabID] { return local.title }
+        guard let pane = directoryPane(ref) else { return nil }
+        return pane.activeCommand.isEmpty ? pane.core?.state.title : pane.activeCommand
+    }
+
+    func directoryWorkingDirectory(_ ref: TerminalOpenTabRef) -> String? {
+        if let local = workbenchApp.localPTYSessions[ref.tabID] {
+            return (local.workingDirectory as NSString).abbreviatingWithTildeInPath
         }
-        if let title = row.checkpoint?.title, !title.isEmpty { return title }
-        return row.removalFailure == nil ? "终端" : "本地历史"
+        return directoryPane(ref)?.compactDirectoryLabel
     }
 }
 

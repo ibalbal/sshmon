@@ -90,25 +90,27 @@ extension WorkbenchSidebarView {
         let item = tab.flatMap { items[$0] }
         let core = row.openTab.flatMap(model.directoryCore)
         let focused = tab.flatMap { model.session(byTabID: $0)?.splitContainer.focusedSession?.sessionID }
-        return WorkbenchSessionLine(row: row, name: model.sessionName(row),
-            subtitle: core?.state.title.isEmpty == false ? core?.state.title : item?.directory,
-            activity: activityLabel(for: item, core: core),
+        var display: WorkbenchSessionRowContent.Display?
+        if let ref = row.openTab {
+            let role: AirTTYPTYControlState.Role? = core?.currentAttachmentIdentity == nil ? nil : core?.state.controlState?.role
+            display = .init(title: model.directoryDisplayTitle(ref), directory: model.directoryWorkingDirectory(ref),
+                            role: role, activity: activityLabel(for: item))
+        }
+        let content = WorkbenchSessionRowContent(row: row, display: display)
+        return WorkbenchSessionLine(content: content,
             selected: selectedBotID == nil && tab != nil && selectedSessionID == tab && row.openTab?.paneID == focused,
             busy: model.sessionCatalog.running.contains(row.id), commands: model.commands(for: row, in: owner?.window),
             close: item.map { session in { onCloseSession(session.nodeID, session.id) } })
     }
 
-    private func activityLabel(for item: WorkbenchSessionItem?, core: TerminalSessionCore?) -> String? {
+    /// Agent attention only. Connection and control state come from the Directory row.
+    private func activityLabel(for item: WorkbenchSessionItem?) -> String? {
+        guard let item else { return nil }
         var labels = [String]()
-        if let core, core.currentAttachmentIdentity != nil, let role = core.state.controlState?.role {
-            labels.append(role == .controller ? "本机控制" : "旁观")
+        if item.isWaitingApproval || item.turnState == .working || item.isCompletedUnread {
+            labels.append(item.localizedStatusLabel)
         }
-        if let item {
-            if item.isWaitingApproval || item.turnState == .working || item.isCompletedUnread {
-                labels.append(item.localizedStatusLabel)
-            }
-            if item.hasUnreadOutput { labels.append("有未读输出") }
-        }
+        if item.hasUnreadOutput { labels.append("有未读输出") }
         return labels.isEmpty ? nil : labels.joined(separator: " · ")
     }
 
