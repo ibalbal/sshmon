@@ -150,6 +150,8 @@ final class SSHShellView: NSView, FloatingDragExcluding {
 
     var markedTextStorage: NSAttributedString?
     var markedSelectedRange = NSRange(location: NSNotFound, length: 0)
+    enum KeyPressRoute { case local, terminal }
+    var keyPressRoutes: [UInt16: KeyPressRoute] = [:]
     var pendingKeyDownEvent: NSEvent?
     var didEmitFromInterpretKeyEvents = false
     var pendingOrderedInputTail: Task<Void, Never>?
@@ -340,6 +342,7 @@ final class SSHShellView: NSView, FloatingDragExcluding {
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         if resigned {
+            keyPressRoutes.removeAll()
             clearIMEComposition()
             reportFocusChange(false)
         }

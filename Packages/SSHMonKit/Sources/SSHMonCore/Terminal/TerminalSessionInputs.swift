@@ -29,18 +29,17 @@ enum TerminalSessionPendingInput: Sendable {
 }
 
 private extension TerminalKeyEvent {
-    // Kitty report-all can send a modifier even while the IME is composing.
+    // Kitty can report these keys to the PTY without implying an input-follow intent.
+    static let modifierKeys: Set<TerminalFunctionalKey> = [
+        .leftShift, .rightShift, .leftControl, .rightControl, .leftAlt, .rightAlt,
+        .leftSuper, .rightSuper, .leftHyper, .rightHyper, .leftMeta, .rightMeta,
+        .isoLevel3Shift, .isoLevel5Shift, .capsLock, .numLock, .scrollLock
+    ]
+
     var requestsFollow: Bool {
-        guard !isComposing else { return false }
+        guard eventType == .press || eventType == .repeatPress, !isComposing else { return false }
         guard case .functional(let key) = key else { return true }
-        switch key {
-        case .leftShift, .rightShift, .leftControl, .rightControl, .leftAlt, .rightAlt,
-             .leftSuper, .rightSuper, .leftHyper, .rightHyper, .leftMeta, .rightMeta,
-             .isoLevel3Shift, .isoLevel5Shift:
-            return false
-        default:
-            return true
-        }
+        return !Self.modifierKeys.contains(key)
     }
 }
 
