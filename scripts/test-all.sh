@@ -357,4 +357,11 @@ else
 fi
 "${TA_REPORT[@]}" snapshot "$ROOT" >"$RUN_DIR/source-start.txt"
 
+# Window render-cadence tests need an unlocked console session: a locked screen occludes every
+# window, so they would time out deterministically. Refuse up front instead of spending a run.
+if ta_is_selected macos-app && ioreg -n Root -d1 -a 2>/dev/null | plutil -extract IOConsoleUsers.0.CGSSessionScreenIsLocked raw - 2>/dev/null | grep -qx true; then
+  echo "error: the screen is locked; macOS App window tests cannot render. Unlock the Mac and rerun." >&2
+  exit 2
+fi
+
 ta_run_plan
