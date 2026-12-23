@@ -187,3 +187,9 @@
 - 同一主机下的不同终端共用一个 `.host(id)` SFTP 会话，目录跟着全局「当前活动终端」走（`AppModel+WorkspaceSessions.swift:319-320,364-369`、`WorkbenchCompanionDrawerView.swift:174-176`）。B 窗口切换目录，A 窗口的文件面板也会跟着变。
 - 编辑中的文档、草稿、上传冲突也是共享的（`SSHSFTPPane+InlinePromptsAndEditor.swift:300-301`、`SSHSFTPSession.swift:55-56`）。A 窗口关掉之后，B 窗口还能看到 A 的编辑状态。
 - 需要单独开一张卡，先确定 SFTP 会话的所有者：连接按主机共享；浏览位置和编辑状态应该归展示它的窗口或面板。
+
+### P2 · RENDER-freeze 只读审查留下的三项（Claude 2026-12-23 分级）
+- **同步重入 bind 绕过物理图层隔离**（`TerminalSurfaceRenderAccess.swift:68-71,167-194`、`TerminalRenderSurface.swift:80-85`）：从会话 A 切到 B 时，邮箱先更新身份、再通知观察者。如果观察者同步重入调用 `bind(B)`，内层会当作同一会话直接复用 A 的图层，已经提交的 A 帧就可能显示到 B 上。这条路径早就存在，还没有确认 App 会这样重入。需要核实所有观察者；如果确实存在重入，就在所有者处把「通知观察者」移到绑定完成之后。
+- **迟到的真实上屏留下旧快照**（`TerminalSubmissionRecordRing.swift:47-55`、`TerminalRenderSurfaceMailbox.swift:298-325`）：watchdog 超时后会重提这一帧，原来那帧随后才真实上屏，而重提的那帧又被丢弃。如果之后没有任何新输出，屏幕和快照就对不上。只在很窄的窗口里出现。
+- **`TerminalRenderSurfaceTypes.swift:56-59` 的公开 `update` 在锁内执行调用方传入的闭包**：这违反 AGY-CODE-RULES 第 3 条，早就存在。新增的 `advanceBinding` 已经避开了这个问题，旧调用方应该逐步迁移过去，最后删除 `update`。
+- **实机验收补一项**：在台前调度里，窗口被遮挡时运行 `seq 1 200000`，切回前台后画面应显示到最后一行，并且后续输入能正常刷新；遮挡期间渲染线程不应出现连续 1 秒的阻塞。
