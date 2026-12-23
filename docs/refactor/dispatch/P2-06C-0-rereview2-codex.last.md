@@ -1,0 +1,2 @@
+**REJECT — 1 个 P1。** 上轮延迟附着误判已关闭，合并窗测试覆盖有效。
+- P1 `TerminalSessionEventHandler.swift:407–414`：托管 PTY A 被替换后，若新附着为 `.inProcess`、`.unknown` 或无有效 PTY ID，仍保留 A，导致恢复列表错误去重。应在确认替换时按新托管身份赋值，无有效身份则置 `nil`，并补换代回归测试。

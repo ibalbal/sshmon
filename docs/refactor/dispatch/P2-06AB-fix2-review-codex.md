@@ -1,0 +1,4 @@
+# 06A+B fix2 微修复审（续接你的会话）
+你上轮 REJECT 的唯一阻断（搜索栏关闭绕过焦点所有者）与微修清单已由 agy 按 `docs/refactor/dispatch/P2-06AB-fix2-agy.md` 修改；worktree `/Users/y/data/ios/sshmon-wt/p2-06b`，报告 `docs/refactor/phase-2-evidence/p2-06ab-fix.md`「fix2」节。
+Claude 已读：`MobileFullScreenTerminalView.swift:1–80` 协调器新增 `activate(_:)`（先 `focusSession` 再 claim/defer）、`toggleKeyboard()`、`resignAndCancel()`；`TerminalSessionPage.swift:57,372–376` 搜索关闭改调 `activate`；协调器参数改必需；`makeIsolated` 包装唯一 throwing `makeIsolatedDefaults`；`wireSession` 私有；`waitUntilConnected` 加超时。终端目录 `becomeFirstResponder/resignFirstResponder` 只剩协调器 4 处。RED 46/1（A5-SearchClose），双模拟器 GREEN 47/0。我的裁定：APPROVE。
+只核对：阻断是否真正闭合（含 `activate` 在 `focusSession` 失败、工作区未展示、目标未挂载时的行为）；`toggleKeyboard` / `resignAndCancel` 有无新的焦点与输入目标分离；有无新 P0/P1。结论 APPROVE / REJECT。只读、不运行 git、只读改动片段、半页、中文、省额度。

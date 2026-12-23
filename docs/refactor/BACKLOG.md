@@ -160,11 +160,7 @@
 
 - ~~P1 · netd 没有单实例保护~~ → ✅ NETD-single-instance 合入 0ce4315e（launchd 托管 + state-dir 锁 + netd 自管升级）。
 
-### P1 · Mac「This Mac」节点和本机终端状态栏一直显示「等待路由」（2026-12-23 体验发现）
-- 现象：本机终端运行正常，但侧栏 This Mac 节点和底部状态栏一直显示「等待路由」，用户以为连接出了问题。
-- 根因：`App/macOS/App/AppModel+Workbench.swift:204` 给每个运行中的本机 PTY 传入 `nil` 快照（`localPTYSessions.values.filter(\.isRunning).map { _ in nil }`）。`AirTTYRouteBadgeSource.host` 把 `nil` 当作「首个事件未到」，于是落到 `.observing` 且 route 为空，显示「等待路由」，并且永远不会变。
-- 修法方向：本机会话不走路由，路由状态应由会话所有者给出：本机会话直接给 `.local` 路由，或者不显示路由徽标。不要在显示层对「This Mac」加特判。并入 05D-2（Mac「这台 Mac」列表）一起做。
-
+### ~~P1 · Mac「This Mac」一直显示「等待路由」~~ → ✅ P2-05D-2 合入 c16da7c9（删除本机 nil 快照路由来源）
 
 ### P2 · 本机终端右侧提示符位置不对（2026-12-23 体验发现）
 - 新开本机终端时，zsh 的右侧提示符只显示了 `at HH:MM:SS`，而且位置在第 60 列附近，不在行尾。可能是首次尺寸协商前 shell 拿到的列数不对，或者渲染宽度和 PTY 列数不一致。并入 RENDER-freeze 之后的渲染体验检查。

@@ -1,0 +1,2 @@
+# B2a 复审 3（续接你的审查会话）
+你上轮 P1（镜像同步推进 revision 误取消跟随）已按裁定修复（卡 `docs/refactor/cards/P2-02b2-B2a-S-fix1c.md`，报告「fix1c」节）：`scrollRevision` 只在受理滚动意图时推进（`TerminalSessionCore.swift:320` 用户滚动、`TerminalSessionSearch.swift:245` search 受理、`:261` 当前代次 moveSearch 受理），`finalizeSearchOutcome` 只同步镜像不推进。只回答：1) 该 P1 是否闭合；2) 是否引入新 P0/P1（例如：用户键入后才受理的旧搜索定位在 parser 队列上晚于跟随执行时，最终视口归属是否符合「最后受理的意图获胜」；输入跟随受理是否也推进 revision）；3) 是否残留补丁式写法。APPROVE / REJECT。只读、不运行 git、只读改动片段、半页内、中文。
