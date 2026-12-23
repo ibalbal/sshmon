@@ -27,9 +27,6 @@ extension AppModel {
         let shared = workbenchApp
         if nodeID == WorkbenchNodeItem.localMacNodeID {
             if let spawnedID = shared.onSpawnLocalPTYSession?(request) {
-                if let pty = shared.localTabs[spawnedID]?.displaySession {
-                    attachBotCommandSyncHook(toLocal: pty)
-                }
                 persistWorkspaceLayoutManifest()
                 return spawnedID
             }
@@ -55,45 +52,18 @@ extension AppModel {
         if let cmd = trimmedCmd, !cmd.isEmpty, !isDemo {
             created.sendShellCommand(cmd, execute: true)
         }
-        attachBotCommandSyncHook(toRemote: created)
         if isDemo { created.showPreview() }
         notifyWorkspaceSessionsChanged()
         return created.id
     }
 
-    /// Bots are bound to tabs, so a completion in a local pane is reported for the tab holding it.
-    func attachBotCommandSyncHook(toLocal session: LocalPTYSession) {
-        let existing = session.onCommandFinished
-        let paneID = session.id
-        var lastSyncedBlockID: UInt64 = 0
-        session.onCommandFinished = { [weak self, weak session] completion in
-            existing?(completion)
-            guard let self, let session, let core = session.core,
-                  !core.state.modes.alternateScreen,
-                  completion.blockID != lastSyncedBlockID else { return }
-            lastSyncedBlockID = completion.blockID
-            Task { @MainActor [weak self, weak core] in
-                guard let self, let core, let tab = self.workbenchApp.localTab(containingPane: paneID) else { return }
-                await self.syncCompletedBlockFromCore(core, completion: completion, sessionID: tab.id)
-            }
-        }
-    }
-
-    func attachBotCommandSyncHook(toRemote session: SSHTerminalSession) {
-        let pane = session.splitContainer.displaySession
-        let existing = pane.onCommandFinished
-        let sessionID = session.id
-        var lastSyncedBlockID: UInt64 = 0
-        pane.onCommandFinished = { [weak self, weak pane] completion in
-            existing?(completion)
-            guard let self, let pane, let core = pane.core,
-                  !core.state.modes.alternateScreen,
-                  completion.blockID != lastSyncedBlockID else { return }
-            lastSyncedBlockID = completion.blockID
-            Task { @MainActor [weak self, weak core] in
-                guard let self, let core else { return }
-                await self.syncCompletedBlockFromCore(core, completion: completion, sessionID: sessionID)
-            }
+    /// Bots are bound to tabs. Every tab, local or remote, reports its panes' finished
+    /// commands here; the bot bound to the tab, if any, records them.
+    func syncBotCommandCompletion(_ event: TerminalTabCommandCompletion) {
+        guard workbenchBotStore.bot(owningSession: event.tabID) != nil else { return }
+        Task { @MainActor [weak self, weak core = event.core] in
+            guard let self, let core else { return }
+            await self.syncCompletedBlockFromCore(core, completion: event.completion, sessionID: event.tabID)
         }
     }
 

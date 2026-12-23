@@ -204,6 +204,7 @@ extension AppModel {
 
     func registerRemoteTab(_ session: SSHTerminalSession) {
         let id = session.server.id
+        session.splitContainer.onPaneCommandFinished = { [weak self] in self?.syncBotCommandCompletion($0) }
         session.onOpenTabInCurrentDirectory = { [weak self, weak session] in
             guard let self, let session else { return }
             self.openTabInCurrentDirectory(from: session.id)

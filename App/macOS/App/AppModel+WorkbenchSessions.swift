@@ -59,6 +59,7 @@ extension AppModel {
                 self?.persistWorkspaceLayoutManifest()
             }
         )
+        tab.onPaneCommandFinished = { [weak self] in self?.syncBotCommandCompletion($0) }
         workbenchApp.localTabs[tabID] = tab
         bindLocalPane(session, tabID: tabID)
         workbenchApp.localSessions.append(session.toSessionItem())

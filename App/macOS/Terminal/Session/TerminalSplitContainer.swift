@@ -7,6 +7,9 @@ import SSHMonCore
 protocol TerminalSplitPane: AnyObject {
     var id: UUID { get }
     var terminal: SSHShellView { get }
+    var core: TerminalSessionCore? { get }
+    /// Set only by the tab holding the pane (`TerminalSplitContainer.bind`).
+    var onCommandFinished: (@MainActor (TerminalCommandCompletion) -> Void)? { get set }
     var currentAttachmentIdentity: TerminalAttachmentIdentity? { get }
     var isAwaitingDeferredAttach: Bool { get }
     func attachIfDeferred()
@@ -30,6 +33,13 @@ protocol TerminalSplitCommands: AnyObject {
     func requestClosePane(_ sessionID: UUID?, in window: NSWindow?)
 }
 
+/// A command that finished in one of a tab's panes, named by the tab that holds it.
+struct TerminalTabCommandCompletion {
+    let tabID: UUID
+    let core: TerminalSessionCore
+    let completion: TerminalCommandCompletion
+}
+
 /// One tab, one layout. `id` is the tab's own identity: it never names a pane, so
 /// replacing any leaf (including the first one) leaves the tab, its registry key and
 /// its persisted record unaffected. Workbench owns local tabs directly. An SSH tab is
@@ -42,6 +52,8 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
     var ownedPanes: [UUID: Pane]
     private var tree: TerminalSplitTree
     var isBroadcastInputEnabled = false
+    /// The one subscriber to the finished commands of every pane this tab holds.
+    @ObservationIgnored var onPaneCommandFinished: (@MainActor (TerminalTabCommandCompletion) -> Void)?
     private let make: (Pane, Int) -> Pane?
     private let install: (Pane) -> Void
     private let launch: (Pane, Pane) -> Void
@@ -77,6 +89,19 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
         shell.focusPreviousPaneRequested = { [weak self] in self?.focusPreviousPane() }
         shell.canSplitProvider = { [weak self] in self?.canSplit == true }
         shell.hasSplitsProvider = { [weak self] in self?.hasSplits == true }
+        reportCommands(of: pane)
+    }
+
+    /// Every pane joins a tab through `bind`, so this is the one place a pane's finished
+    /// commands leave it, named by this tab while the pane is one of its leaves. The
+    /// core reports each block once and none from the alternate screen (SwiftTerm
+    /// ignores OSC 133 there), so the tab passes completions on as they come.
+    private func reportCommands(of pane: Pane) {
+        let id = pane.id
+        pane.onCommandFinished = { [weak self, weak pane] completion in
+            guard let self, let pane, self.contains(id), let core = pane.core else { return }
+            self.onPaneCommandFinished?(.init(tabID: self.id, core: core, completion: completion))
+        }
     }
 
     /// Keeps the owned panes that stay leaves of `restoredTree`, then installs `companions`.
