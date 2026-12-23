@@ -108,11 +108,9 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         }
         let targetLine = max(1, Int(Double(core.state.scroll.bottomLine) * 0.4))
         core.scroll(.toLine(targetLine))
-        terminal.notifyViewport()
-        try await waitForAirTTYTerminalState("scrolled back") { session.historyOffset > 0 }
+        XCTAssertEqual(core.historyOutputCount, 0)
         let previousOffset = terminal.scrollbackDistance
         XCTAssertGreaterThan(previousOffset, 0)
-        XCTAssertEqual(session.historyOffset, previousOffset)
 
         pty.emitOutput((1...8).map { "new output \($0)\r\n" }.joined())
         _ = try await waitForAirTTYTerminalOutput(session, containing: "new output 8")
@@ -121,9 +119,10 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         }
         XCTAssertEqual(terminal.scrollbackDistance, previousOffset + 8, "New logs must not steal the inspected viewport")
 
+        XCTAssertEqual(core.historyOutputCount, 8)
         session.returnToLatest()
         XCTAssertEqual(terminal.scrollbackDistance, 0)
-        XCTAssertFalse(session.hasNewOutput)
+        XCTAssertNil(core.historyOutputCount)
         pty.emitOutput("following again\r\n")
         _ = try await waitForAirTTYTerminalOutput(session, containing: "following again")
         XCTAssertEqual(terminal.scrollbackDistance, 0)

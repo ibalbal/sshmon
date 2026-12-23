@@ -281,19 +281,17 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
 
     // MARK: - 5. ViewportOverlayState Isolation
 
-    func testViewportOverlayStateIsolatesScrollPillsFromPerLineScrollOffsetUpdates() {
-        let session = makeSession(name: "obs-overlay", isDemo: true)
+    func testViewportOverlayStateIsolatesScrollPillsFromPerLineScrollOffsetUpdates() async throws {
+        let (session, pty, core) = try await makeLiveSession(name: "obs-overlay")
         defer { session.stop() }
-        session.showPreview()
-
-        // First enter scrolled-back state
-        session.updateViewport(offset: 1, newOutput: false)
-        XCTAssertTrue(session.overlayState.isScrolledBack)
+        pty.emitOutput((1...120).map { "row-\($0)\r\n" }.joined())
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "row-120")
+        core.scroll(.lines(-1))
+        XCTAssertEqual(core.historyOutputCount, 0)
 
         let pillsInvalidations = CounterBox()
         withObservationTracking {
-            _ = session.overlayState.isScrolledBack
-            _ = session.overlayState.hasNewOutput
+            _ = core.historyOutputCount
             _ = session.overlayState.copiedBannerVisible
             _ = session.overlayState.isAutoReconnecting
         } onChange: {
@@ -302,22 +300,21 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
 
         let offsetInvalidations = CounterBox()
         withObservationTracking {
-            _ = session.overlayState.historyOffset
+            _ = session.terminal.scrollbackDistance
         } onChange: {
             offsetInvalidations.count += 1
         }
 
         // Scroll across 40 lines while already scrolled back: status bar readout updates,
         // while floating overlay pills receive ZERO invalidations!
-        for line in 2...40 {
-            session.updateViewport(offset: line, newOutput: false)
+        for _ in 2...40 {
+            core.scroll(.lines(-1))
         }
         XCTAssertEqual(offsetInvalidations.count, 1)
         XCTAssertEqual(pillsInvalidations.count, 0, "Per-line scroll offset changes must not invalidate floating overlay pills")
 
-        // Returning to latest flips isScrolledBack -> true to false -> notifies overlay pills once
-        session.updateViewport(offset: 0, newOutput: false)
-        XCTAssertFalse(session.overlayState.isScrolledBack)
+        session.returnToLatest()
+        XCTAssertNil(core.historyOutputCount)
         XCTAssertEqual(pillsInvalidations.count, 1)
     }
 }
