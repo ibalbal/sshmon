@@ -35,25 +35,6 @@ final class MeshDaemonController {
         var deviceName: String
     }
 
-    struct PendingDaemonUpgrade: Equatable, Sendable {
-        enum Reason: String, Equatable, Sendable {
-            case incompatibleVersion
-            case binaryMismatch
-            case bridgeUpgradeRequested
-        }
-
-        var activePTYCount: Int
-        var runningPID: Int
-        var runningVersion: String
-        var reason: Reason
-        var deferredUntilIdle: Bool = false
-    }
-
-    enum DaemonUpgradeAction: Equatable, Sendable {
-        case restartNow
-        case deferUntilIdle
-    }
-
     enum BannerSource: Equatable, Sendable {
         case daemonLifecycle
         case operation
@@ -130,7 +111,11 @@ final class MeshDaemonController {
     /// Latest `GET /v1/host-ssh/probe` result for this Mac's own Remote Login (`sshd`).
     var hostSSHProbe: MeshHostSSHProbeResult?
     var isProbingHostSSH = false
-    var pendingDaemonUpgrade: PendingDaemonUpgrade?
+    /// What the App tells the user about netd's lifecycle (P2-11 patch F.1);
+    /// `netdNotice` adds the restart netd reports in its status.
+    var lifecycleNotice: NetdNotice?
+    /// How the latest ensure runs netd; nil before the first one.
+    var runMode: NetdRunMode?
     let launchAgentController: DaemonLaunchAgentController
 
     @ObservationIgnored var snapshotCollector: (@MainActor () -> [MeshScalarHostSnapshot])? {
@@ -159,19 +144,23 @@ final class MeshDaemonController {
     @ObservationIgnored let usesInProcessEngine: Bool
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored let autoLaunchDaemon: Bool
-    @ObservationIgnored let usesDefaultDaemonPaths: Bool
-    @ObservationIgnored let allowUpgradeCheckWithInjectedClient: Bool
     @ObservationIgnored let netdURLProvider: (@Sendable () -> URL?)?
+    /// How long a launched or kickstarted netd has to answer.
+    @ObservationIgnored let startupTimeout: Duration
+    /// The wait between recovery attempts; tests record it instead of waiting.
+    @ObservationIgnored let recoveryDelay: @Sendable (Duration) async throws -> Void
     @ObservationIgnored let snapshotDebounceDuration: Duration
     @ObservationIgnored let syncSleepHandler: (@Sendable (Int) async throws -> Void)?
     @ObservationIgnored var ownerAuthenticator: @Sendable (String) async throws -> Bool
-    @ObservationIgnored var spawnedDaemon: SpawnedDaemonHandle?
-    @ObservationIgnored var launchedBinarySHA256: String?
-    @ObservationIgnored var isPerformingDeferredUpgrade = false
+    /// The App's own netd child ("with App" mode).
+    var spawnedDaemon: SpawnedDaemonHandle?
+    /// Whether `spawnedDaemon` has answered at least once.
+    @ObservationIgnored var spawnedDaemonServed = false
+    /// The one recovery loop while netd is unreachable (observable, so tests
+    /// and UI can see when recovery ends).
+    var daemonRecoveryTask: Task<Void, Never>?
     @ObservationIgnored var inFlightLifecycleTask: Task<Bool, Never>?
     @ObservationIgnored var inFlightLifecycleTaskID: UUID?
-    @ObservationIgnored var upgradeCompletionGeneration: Int = 0
-    @ObservationIgnored var lastUpgradeSucceeded: Bool = false
     @ObservationIgnored private(set) var daemonLinkTask: Task<Void, Never>?
     @ObservationIgnored private var statusRefreshTask: Task<Bool, Never>?
     @ObservationIgnored private var pendingStatusRefresh: StatusRefresh?
@@ -196,20 +185,21 @@ final class MeshDaemonController {
          ownerAuthenticator: (@Sendable (String) async throws -> Bool)? = nil,
          netdURLProvider: (@Sendable () -> URL?)? = nil,
          launchAgentController: DaemonLaunchAgentController? = nil,
-         allowUpgradeCheckWithInjectedClient: Bool = false) {
+         startupTimeout: Duration = .seconds(10),
+         recoveryDelay: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.isDemo = isDemo
         self.autoLaunchDaemon = autoLaunchDaemon
-        self.usesDefaultDaemonPaths = (customSocketPath == nil && customStateDirectory == nil && netdURLProvider == nil)
-        self.allowUpgradeCheckWithInjectedClient = allowUpgradeCheckWithInjectedClient
         self.netdURLProvider = netdURLProvider
+        self.startupTimeout = startupTimeout
+        self.recoveryDelay = recoveryDelay
         self.launchAgentController = launchAgentController ?? DaemonLaunchAgentController()
         self.defaults = defaults
         self.snapshotDebounceDuration = snapshotDebounceDuration
         self.syncSleepHandler = syncSleepHandler
 
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Application Support", isDirectory: true)
-        let resolvedSocketPath = customSocketPath ?? DaemonSocketPathResolver.resolvePath()
+        let defaultPaths = AirTTYDataPaths.current()
+        let resolvedSocketPath = customSocketPath ?? defaultPaths.controlSocketPath
+        let resolvedStateDirectory = customStateDirectory ?? defaultPaths.stateDirectory
         self.controlSocketPath = resolvedSocketPath
 
         let resolvedInjected: Bool
@@ -226,19 +216,13 @@ final class MeshDaemonController {
         } else {
             resolvedInjected = false
             resolvedInProcess = false
-            resolvedClient = MeshIPCClient(socketPath: resolvedSocketPath)
+            resolvedClient = MeshIPCClient(socketPath: resolvedSocketPath, stateDirectory: resolvedStateDirectory.path)
         }
         self.usesInjectedIPCClient = resolvedInjected
         self.usesInProcessEngine = resolvedInProcess
         self.client = resolvedClient
 
-        if let customStateDirectory {
-            self.stateDirectory = customStateDirectory
-        } else {
-            self.stateDirectory = appSupport
-                .appendingPathComponent(BrandConstants.appSupportDirName, isDirectory: true)
-                .appendingPathComponent("mesh", isDirectory: true)
-        }
+        self.stateDirectory = resolvedStateDirectory
 
         let savedURL = isDemo ? nil : defaults.string(forKey: "mesh.server-url.v1")?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let savedURL, !savedURL.isEmpty, savedURL.caseInsensitiveCompare(Self.legacyDefaultServerURL) != .orderedSame {
@@ -276,7 +260,6 @@ final class MeshDaemonController {
         } else {
             self.status = MeshDaemonStatus()
         }
-        if resolvedInProcess { self.launchAgentController.recordLaunchMode(.inProcess) }
     }
 
     deinit {
@@ -329,8 +312,11 @@ final class MeshDaemonController {
                 previousStatusRevision = revision
                 switch state.link {
                 case .down where linkChanged && !self.usesInProcessEngine:
-                    await self.ensureDaemonRunningIfNeeded(silent: false)
+                    if !(await self.ensureDaemonRunningIfNeeded(silent: false)) {
+                        self.scheduleDaemonRecovery(from: 1)
+                    }
                 case .up(let epoch) where linkChanged:
+                    self.cancelDaemonRecovery()
                     let bootstrap = epoch != bootstrappedEpoch
                     bootstrappedEpoch = epoch
                     self.requestStatusRefresh(afterLinkUp: true, bootstrap: bootstrap)
@@ -452,7 +438,6 @@ final class MeshDaemonController {
             serverURLInput = sanitized.serverUrl
         }
         if !sanitized.loggedIn { resetServerSyncState() }
-        reconcilePendingDaemonUpgrade(with: sanitized)
         updateSleepAssertion()
         updateSnapshotSyncLoop()
 

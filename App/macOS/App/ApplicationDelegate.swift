@@ -93,8 +93,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     func applicationDidFinishLaunching(_ notification: Notification) {
         // D4 Clean Reboot: always launch as a standard `.regular` macOS application (Dock + Cmd-Tab).
         NSApp.setActivationPolicy(.regular)
-        let env = ProcessInfo.processInfo.environment
-        if env["XCTestBundlePath"] != nil || env["XCTestConfigurationFilePath"] != nil {
+        if AirTTYProcessKind.isXCTestHost {
             return
         }
         installPreferencesAppleEventHandler()
@@ -220,12 +219,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     #if SSHMON_MAS
     static func inProcessStateDirectory() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-                .appendingPathComponent("Library/Application Support", isDirectory: true)
-        return appSupport
-            .appendingPathComponent(BrandConstants.appSupportDirName, isDirectory: true)
-            .appendingPathComponent("mesh-inproc", isDirectory: true)
+        AirTTYDataPaths.current().inProcessStateDirectory
     }
     #endif
 

@@ -8,9 +8,8 @@ import SSHMonSSHMac
 extension MeshDaemonController {
     // MARK: - Serialized Lifecycle Coordination
 
-    /// Serializes all daemon start, stop, and hot-upgrade sequences across `await`
-    /// suspension points so concurrent callers cannot race `stopExistingDaemonForUpgrade`
-    /// against `DetachedDaemonSpawner.spawn` or unlink a freshly bound `c.sock`.
+    /// Serializes every netd ensure and restart across `await` suspension
+    /// points, so two of them never launch, kickstart or restart at once.
     func runExclusiveLifecycleOperation(
         coalesceWithExisting: Bool = false,
         _ operation: @escaping @MainActor () async -> Bool
@@ -44,158 +43,6 @@ extension MeshDaemonController {
             await performEnsureDaemonRunningIfNeeded(silent: silent)
         }
     }
-
-    @discardableResult
-    func performEnsureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
-        guard !isDemo, !isShuttingDown else { return isDemo }
-        if usesInProcessEngine {
-            switch await probeDaemonStatus(timeout: 2) {
-            case .success(let reachable):
-                applyStatus(reachable)
-                return true
-            case .failure(let error):
-                if !silent {
-                    setBanner(cleanLabel(error.localizedDescription), isError: true, source: .daemonLifecycle)
-                }
-                return false
-            }
-        }
-        let probe = await probeDaemonStatus(timeout: 1.2)
-        if case .success(let reachable) = probe {
-            guard !isShuttingDown else { return false }
-            let expectedNetdURL = netdURLProvider?() ?? SSHAppSupport.netdURL()
-            let detectedReason = await evaluateUpgradeReason(for: reachable, expectedNetdURL: expectedNetdURL)
-            guard !isShuttingDown else { return false }
-            let upgradeReason = detectedReason ?? preservedBridgeUpgradeReason(for: reachable)
-            if let upgradeReason {
-                if reachable.activePTYCount > 0 {
-                    recordPendingDaemonUpgrade(
-                        activePTYCount: reachable.activePTYCount,
-                        runningPID: reachable.pid,
-                        runningVersion: reachable.version,
-                        reason: upgradeReason,
-                        silent: silent
-                    )
-                    if spawnedDaemon == nil { launchAgentController.recordLaunchMode(.reattachedExisting) }
-                    applyStatus(reachable)
-                    return true
-                }
-                pendingDaemonUpgrade = nil
-                guard await stopExistingDaemonForUpgrade(reportedPID: reachable.pid) else { return false }
-            } else {
-                pendingDaemonUpgrade = nil
-                if spawnedDaemon == nil { launchAgentController.recordLaunchMode(.reattachedExisting) }
-                applyStatus(reachable)
-                return true
-            }
-        }
-        guard !isShuttingDown else { return false }
-        guard autoLaunchDaemon else {
-            if !silent, case .failure(let error) = probe {
-                setBanner(cleanLabel(error.localizedDescription), isError: true, source: .daemonLifecycle)
-            }
-            return false
-        }
-        #if SSHMON_MAS
-        if !silent {
-            setBanner(AppLanguageStore.shared.tr("连接服务不可用"), isError: true, source: .daemonLifecycle)
-        }
-        return false
-        #else
-        return await startOrRecoverDaemon(silent: silent)
-        #endif
-    }
-
-    func probeDaemonStatus(timeout: TimeInterval) async -> Result<MeshDaemonStatus, any Error> {
-        do {
-            return .success(try await client.status(timeout: timeout))
-        } catch {
-            return .failure(error)
-        }
-    }
-
-    #if !SSHMON_MAS
-    private func startOrRecoverDaemon(silent: Bool) async -> Bool {
-        let deadline = ContinuousClock.now + Self.daemonStartupTimeout
-        var logStartOffset: UInt64?
-        do {
-            if let handle = spawnedDaemon, handle.isRunning {
-                do {
-                    let ready = try await waitForDaemonReadiness(observing: handle, until: deadline)
-                    return finishDaemonStartup(ready)
-                } catch AirTTYDaemonStartupError.exited {
-                    // A down link can precede process exit. Replace only the old
-                    // owned process in this operation, even without another down.
-                }
-            }
-
-            guard !isShuttingDown else { return false }
-            try prepareDirectories()
-            let previousSocket = AirTTYControlSocketIdentity(path: controlSocketPath)
-            if usesDefaultDaemonPaths, !usesInjectedIPCClient, launchAgentController.isPlistBundled {
-                do {
-                    let ready = try await waitForDaemonReadiness(
-                        observing: nil, replacing: previousSocket, starting: launchAgentController, until: deadline
-                    )
-                    launchAgentController.recordLaunchMode(.launchAgent)
-                    return finishDaemonStartup(ready)
-                } catch AirTTYDaemonStartupError.launchAgentUnavailable {
-                    // Registration or kickstart was declined. Detached startup
-                    // still uses the same absolute deadline.
-                }
-            }
-            guard let netdURL = netdURLProvider?() ?? SSHAppSupport.netdURL() else {
-                if !silent {
-                    setBanner("未找到组网组件 sshmon-netd，请通过 scripts/build-app.sh 编译完整应用包。", isError: true, source: .daemonLifecycle)
-                }
-                return false
-            }
-            let binaryHash = await Self.cachedBinarySHA256(at: netdURL)
-            guard !isShuttingDown else { return false }
-            do {
-                let (logHandle, startOffset) = try openDaemonLogFileHandle()
-                defer { try? logHandle.close() }
-                logStartOffset = startOffset
-                spawnedDaemon = try spawnDaemon(netdURL, logHandle: logHandle)
-            } catch {
-                if !silent {
-                    setBanner("无法启动本地组网守护进程：\(cleanLabel(error.localizedDescription))", isError: true, source: .daemonLifecycle)
-                }
-                return false
-            }
-            launchedBinarySHA256 = binaryHash
-            launchAgentController.recordLaunchMode(.detachedSetsid)
-            let ready = try await waitForDaemonReadiness(observing: spawnedDaemon, replacing: previousSocket, until: deadline)
-            return finishDaemonStartup(ready)
-        } catch {
-            guard !isShuttingDown, !silent else { return false }
-            var detail = cleanLabel(error.localizedDescription)
-            if let logStartOffset, let log = readDaemonLogSnippet(fromOffset: logStartOffset, maxBytes: 512), !log.isEmpty {
-                detail += " · " + log
-            }
-            setBanner("本地组网守护进程启动失败（\(detail)）", isError: true, source: .daemonLifecycle)
-            return false
-        }
-    }
-
-    private func spawnDaemon(_ url: URL, logHandle: FileHandle) throws -> SpawnedDaemonHandle {
-        var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("LC_") }
-        if environment["LANG"] == nil { environment["LANG"] = "en_US.UTF-8" }
-        return try DetachedDaemonSpawner.spawn(
-            executableURL: url,
-            arguments: ["daemon", "--state-dir", stateDirectory.path, "--control-socket", controlSocketPath],
-            environment: environment,
-            stderrFileDescriptor: logHandle.fileDescriptor
-        )
-    }
-
-    private func finishDaemonStartup(_ status: MeshDaemonStatus) -> Bool {
-        guard !isShuttingDown else { return false }
-        pendingDaemonUpgrade = nil
-        applyStatus(status)
-        return true
-    }
-    #endif
 
     // MARK: - Daemon Log Files
 
@@ -270,90 +117,7 @@ extension MeshDaemonController {
         return decoded.isEmpty ? nil : decoded
     }
 
-    // MARK: - Stop, Upgrade & Directories
-
-    @discardableResult
-    func restartDaemonForBridgeUpgrade(force: Bool = false) async -> Bool {
-        guard !isDemo, !isShuttingDown else { return isDemo }
-        return await runExclusiveLifecycleOperation { [self] in
-            guard !isShuttingDown else { return false }
-            if usesInProcessEngine {
-                return await performEnsureDaemonRunningIfNeeded(silent: true)
-            }
-            if !force, case .success(let latest) = await probeDaemonStatus(timeout: 1.2), latest.activePTYCount > 0 {
-                recordPendingDaemonUpgrade(
-                    activePTYCount: latest.activePTYCount,
-                    runningPID: latest.pid,
-                    runningVersion: latest.version,
-                    reason: .bridgeUpgradeRequested,
-                    silent: false
-                )
-                applyStatus(latest)
-                return false
-            }
-            pendingDaemonUpgrade = nil
-            guard await stopExistingDaemonForUpgrade(reportedPID: status.pid) else { return false }
-            let succeeded = await performEnsureDaemonRunningIfNeeded(silent: true)
-            lastUpgradeSucceeded = succeeded
-            upgradeCompletionGeneration &+= 1
-            return succeeded
-        }
-    }
-
-    @discardableResult
-    func stopExistingDaemonForUpgrade(reportedPID: Int) async -> Bool {
-        guard !usesInProcessEngine else { return true }
-        let owned = spawnedDaemon
-        let target = daemonStopTarget(reportedPID: reportedPID)
-        let launchAgentManaged = isDaemonManagedByLaunchAgent(matchingHandle: target === owned ? owned : nil)
-
-        let stopped: Bool
-        if let target {
-            if let owned, owned !== target {
-                async let ownedStopped = owned.stop(forceOnTimeout: true)
-                let targetStopped = await target.stop(forceOnTimeout: !launchAgentManaged)
-                stopped = await ownedStopped && targetStopped
-            } else {
-                stopped = await target.stop(forceOnTimeout: !launchAgentManaged)
-            }
-        } else {
-            // The HTTP endpoint can stop an older daemon that has no reliably
-            // identifiable PID. Recheck reachability in the serialized startup.
-            do {
-                try await client.shutdown(timeout: 0.6)
-            } catch {
-                if Task.isCancelled { return false }
-            }
-            stopped = true
-        }
-
-        guard stopped, !isShuttingDown else {
-            if !isShuttingDown {
-                setBanner("后台守护进程未在停止期限内退出。", isError: true, source: .daemonLifecycle)
-            }
-            return false
-        }
-        spawnedDaemon = nil
-        launchedBinarySHA256 = nil
-        return true
-    }
-
-    private func daemonStopTarget(reportedPID: Int) -> SpawnedDaemonHandle? {
-        if !usesInjectedIPCClient,
-           let listening = MeshIPCClient.resolveListeningDaemonPID(socketPath: controlSocketPath) {
-            if let owned = spawnedDaemon, owned.pid == listening { return owned }
-            return SpawnedDaemonHandle.observingExternal(pid: listening)
-        }
-        if let owned = spawnedDaemon, owned.isRunning { return owned }
-        guard let reported = pid_t(exactly: reportedPID),
-              MeshIPCClient.isSSHMonNetdProcess(pid: reported) else { return nil }
-        return SpawnedDaemonHandle.observingExternal(pid: reported)
-    }
-
-    func isDaemonManagedByLaunchAgent(matchingHandle: SpawnedDaemonHandle?) -> Bool {
-        matchingHandle == nil && (launchAgentController.lastLaunchMode == .launchAgent
-            || (usesDefaultDaemonPaths && launchAgentController.status == .enabled))
-    }
+    // MARK: - Directories
 
     func prepareDirectories() throws {
         let fm = FileManager.default
@@ -373,29 +137,6 @@ extension MeshDaemonController {
             try fm.createDirectory(at: socketDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: socketDir.path)
         }
-    }
-
-    /// Detaches UI observers and assertions by default (`stopBackgroundDaemon == false`) so
-    /// `airtty-netd` and managed PTYs survive GUI quit. Pass `true` (e.g. `⌥⌘Q`) to
-    /// send `SIGTERM` to the background daemon.
-    func shutdown(stopBackgroundDaemon: Bool = false) async {
-        guard !isShuttingDown else { return }
-        isShuttingDown = true
-        stopObservingDaemonLink()
-        cancelTOTPChallenge()
-        inFlightLifecycleTask?.cancel()
-        cancelSnapshotSyncTasks()
-        releaseSleepAssertion()
-
-        let owned = spawnedDaemon
-        let target = stopBackgroundDaemon && !isDemo && !usesInProcessEngine
-            ? daemonStopTarget(reportedPID: status.pid) : nil
-        spawnedDaemon = nil
-        guard let target else { return }
-        // A LaunchAgent receives only SIGTERM. A signal exit would be treated
-        // as a crash by launchd and could restart it as this App quits.
-        let launchAgentManaged = isDaemonManagedByLaunchAgent(matchingHandle: target === owned ? owned : nil)
-        await target.stop(forceOnTimeout: !launchAgentManaged)
     }
 
     // MARK: - Idle Sleep Prevention (IOPMAssertion)

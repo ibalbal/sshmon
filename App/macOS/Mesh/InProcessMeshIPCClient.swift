@@ -16,6 +16,10 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
         try await request(method: "GET", path: "/v1/status", body: Optional<EmptyBody>.none, timeout: timeout)
     }
 
+    func renegotiateControl(timeout: TimeInterval) async throws {
+        // In-process calls do not go through control negotiation.
+    }
+
     func shutdown(timeout: TimeInterval = 2) async throws {
         // In-process embedded Mesh daemon shares the app lifecycle; never terminate the host app.
     }

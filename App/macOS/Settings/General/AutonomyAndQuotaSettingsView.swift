@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SSHMonCore
 import SSHMonSSHMac
+import SSHMonShared
 import SwiftUI
 
 enum AutonomySyncState: Equatable, Sendable {
@@ -70,8 +71,8 @@ final class AutonomyDefaultsStore {
         self.syncState = isDemo ? .demo : .idle
     }
 
-    static func makeLive(socketPath: String, isDemo: Bool) -> AutonomyDefaultsStore {
-        let client = MeshIPCClient(socketPath: socketPath)
+    static func makeLive(socketPath: String, stateDirectory: String, isDemo: Bool) -> AutonomyDefaultsStore {
+        let client = MeshIPCClient(socketPath: socketPath, stateDirectory: stateDirectory)
         return AutonomyDefaultsStore(storage: .standard, ipcClient: client, quotaLoader: { force in
             if let resp = try? await client.fetchAgentQuotas(refresh: force, timeout: 3) { return resp.quotas }
             return await Task.detached(priority: .utility) { LocalCodexQuotaReader.readLatest().map { [$0] } ?? [] }.value
@@ -110,7 +111,7 @@ final class AutonomyDefaultsStore {
     static func claudeSetupCommand(socketPath: String) -> String {
         let trimmed = socketPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let unsafe = trimmed.isEmpty || trimmed.contains("\0") || trimmed.contains("\n") || trimmed.contains("\r")
-        let safeSock = (unsafe ? MeshIPCClient.defaultSocketPath() : trimmed).replacingOccurrences(of: "'", with: "'\\''")
+        let safeSock = (unsafe ? AirTTYDataPaths.current().controlSocketPath : trimmed).replacingOccurrences(of: "'", with: "'\\''")
         let protocolVersion = AirTTYProtocolHandshake.local.protocolVersion.replacingOccurrences(of: "'", with: "'\\''")
         return """
         mkdir -p "$HOME/.config/airtty" "$HOME/.claude" && cat <<'AIRTTY_EOF' > "$HOME/.config/airtty/claude-quota-hook.sh"
@@ -197,7 +198,7 @@ struct AutonomyAndQuotaSettingsView: View {
 
     init(model: AppModel, meshController: MeshDaemonController, store: AutonomyDefaultsStore? = nil) {
         self.model = model; self.meshController = meshController
-        let resolved = store ?? AutonomyDefaultsStore.makeLive(socketPath: meshController.controlSocketPath, isDemo: model.isDemo)
+        let resolved = store ?? AutonomyDefaultsStore.makeLive(socketPath: meshController.controlSocketPath, stateDirectory: meshController.stateDirectory.path, isDemo: model.isDemo)
         _store = State(initialValue: resolved); _backoffText = State(initialValue: "\(resolved.backoffMinutesValue)")
     }
 

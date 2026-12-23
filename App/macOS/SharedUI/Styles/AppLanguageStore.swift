@@ -20,7 +20,7 @@ final class AppLanguageStore {
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard, persists: Bool? = nil) {
-        let isTest = L10n.isRunningUnderXCTest
+        let isTest = AirTTYProcessKind.isXCTestHost
         self.defaults = defaults
         let shouldPersist = persists ?? (!SSHMonMacApp.demoMode && !CommandLine.arguments.contains("--render-settings") && !isTest)
         self.persists = shouldPersist
