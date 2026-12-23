@@ -207,6 +207,10 @@ step_macos_app() {
   export SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/xcode-module-cache"
   export CFFIXED_USER_HOME="$ROOT/.build/xcode-user"
   export SSHMON_SKIP_PREACTION_SYNC=1
+  # The App test host's only data root (AirTTYDataPaths); without it the host stops.
+  # Under /tmp so <root>/run/c.sock fits sockaddr_un from any checkout path.
+  export TEST_RUNNER_AIRTTY_DATA_ROOT="$(mktemp -d /tmp/airtty-app.XXXXXX)"
+  echo "App test data root: $TEST_RUNNER_AIRTTY_DATA_ROOT"
   mkdir -p "$CLANG_MODULE_CACHE_PATH" "$CFFIXED_USER_HOME"
   xcodebuild -project SSHMon.xcodeproj -scheme SSHMon \
     -configuration "$XCODE_CONFIGURATION" \

@@ -32,8 +32,8 @@ mesh/diff/comments.go 677
 mesh/diff/diff.go 996
 mesh/dispatch/dag.go 1818
 mesh/netd/agent_broker_control.go 813
-mesh/netd/control.go 651
-mesh/netd/daemon.go 3628
+mesh/netd/control.go 628
+mesh/netd/daemon.go 3614
 mesh/netd/magicsock.go 3480
 mesh/netd/magicsock_regions.go 604
 mesh/netd/metrics.go 2210
