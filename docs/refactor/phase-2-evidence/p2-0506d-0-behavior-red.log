@@ -1,0 +1,45 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+[0/1] Planning build
+Test Suite 'Selected tests' started at 2026-12-23 11:13:09.406.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-23 11:13:09.407.
+Test Suite 'TerminalCheckpointServerTests' started at 2026-12-23 11:13:09.407.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testDiskFailureKeepsBatchRetryableAndWritersRevoked]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testDiskFailureKeepsBatchRetryableAndWritersRevoked]' passed (0.019 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testLegacyV2WithoutServerField]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testLegacyV2WithoutServerField]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testPeriodicAndExplicitSavesCannotRecreateRemovedArchive]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testPeriodicAndExplicitSavesCannotRecreateRemovedArchive]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testRemovalWhileWriteIsStaged]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testRemovalWhileWriteIsStaged]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testScopedRemovalRevokesEvenUncommittedBindingsAcrossStores]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointServerTests testScopedRemovalRevokesEvenUncommittedBindingsAcrossStores]' passed (0.017 seconds).
+Test Suite 'TerminalCheckpointServerTests' passed at 2026-12-23 11:13:09.464.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.056 (0.057) seconds
+Test Suite 'TerminalSessionDirectoryTests' started at 2026-12-23 11:13:09.464.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectMatrix]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testDirectMatrix]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testGuestScopeAndUnverifiedHosts]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testGuestScopeAndUnverifiedHosts]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testHostedMatrix]' started.
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:78: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testHostedMatrix] : XCTAssertEqual failed: ("[SSHMonCore.TerminalSessionAction.forgetHistory, SSHMonCore.TerminalSessionAction.focus, SSHMonCore.TerminalSessionAction.reconnectNew, SSHMonCore.TerminalSessionAction.closeDisplay]") is not equal to ("[SSHMonCore.TerminalSessionAction.closeDisplay, SSHMonCore.TerminalSessionAction.focus, SSHMonCore.TerminalSessionAction.forgetHistory]") - mac case 7
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:78: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testHostedMatrix] : XCTAssertEqual failed: ("[SSHMonCore.TerminalSessionAction.forgetHistory, SSHMonCore.TerminalSessionAction.focus, SSHMonCore.TerminalSessionAction.reconnectNew, SSHMonCore.TerminalSessionAction.closeDisplay]") is not equal to ("[SSHMonCore.TerminalSessionAction.closeDisplay, SSHMonCore.TerminalSessionAction.focus, SSHMonCore.TerminalSessionAction.forgetHistory]") - peer case 7
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testHostedMatrix]' failed (0.350 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testIdentityAndMetadata]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testIdentityAndMetadata]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testOwnerManagingVisitorCannotReadEvenWithLocalCollision]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testOwnerManagingVisitorCannotReadEvenWithLocalCollision]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testRemovalRetrySurvivesLossOfSourcesAndNeverTerminatesAgain]' started.
+Test Case '-[SSHMonCoreTests.TerminalSwarning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+essionDirectoryTests testRemovalRetrySurvivesLossOfSourcesAndNeverTerminatesAgain]' passed (0.000 seconds).
+Test Suite 'TerminalSessionDirectoryTests' failed at 2026-12-23 11:13:09.817.
+	 Executed 6 tests, with 2 failures (0 unexpected) in 0.352 (0.353) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' failed at 2026-12-23 11:13:09.817.
+	 Executed 11 tests, with 2 failures (0 unexpected) in 0.409 (0.410) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 11:13:09.817.
+	 Executed 11 tests, with 2 failures (0 unexpected) in 0.409 (0.411) seconds
+Note: Some test targets reported failures:
+  - SSHMonKitPackageTests (XCTest)
