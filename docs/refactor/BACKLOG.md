@@ -233,3 +233,7 @@
   - App 里其余只有图标的无边框菜单按钮，可能有同样的 VoiceOver 朗读问题（读成图标名），需要全面扫一遍。
   - 已结束的会话很多时（最坏情况下 40 个），列表很长。可以考虑把「已结束」默认折叠，或只显示最近 N 个。
 - **P2 · 窗口不在屏幕上却仍被判为可渲染时，空闲状态下仍会重试（RENDER-idle 遗留，12-23）**：在锁屏、或窗口被 order out 但遮挡状态没有及时更新时，Metal 每一帧都回报 `presentedTime == 0`（确认丢帧）。B6 于是以最长 500ms 的退避间隔无限重试同一帧，每个窗格空闲时约每秒提交 2 次，违反「空闲零提交」。应由 `MacWindowRenderHost` 这个可见性所有者把窗口状态判为不可见；需要先实测锁屏和 order out 时遮挡通知能不能到达。
+- **P1 · Bot 命令完成同步只在新建 Bot 终端时安装（原有问题，SESSION-list 终审时发现，12-23）**：`attachBotCommandSyncHook(toLocal:/toRemote:)`（`App/macOS/Workbench/Bots/AppModel+WorkbenchBotIO.swift:64-97`）只在新建 Bot 终端的调用点挂接，而且是链式包裹现有闭包 `onCommandFinished`。冷恢复、分屏新窗格、原位替换后的窗格都没有挂接，命令完成后不会同步进 Bot 对话。主线上就是这样，不是 SESSION-list 引入的。
+  - 结构修法：由 Bot 绑定的所有者在窗格加入已绑定的标签时统一订阅，按「窗格 → 标签 → Bot」换算，删除各调用点的挂接和闭包链。
+  - 测试 `WorkbenchTabIdentityTests.swift:67` 目前是手动挂接，修好后改为验证真实路径。
+  - 安排在 P2-08 之前，单独开一张小卡。
