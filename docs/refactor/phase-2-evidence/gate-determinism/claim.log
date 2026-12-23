@@ -1,0 +1,14 @@
+Build complete! (3.96秒)
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Case '-[SSHMonCoreTests.AirTTYGenerationAdmissionTests testCloseInvalidatesParkedClaimBeforeWireWrite]' started.
+Test Case '-[SSHMonCoreTests.AirTTYGenerationAdmissionTests testCloseInvalidatesParkedClaimBeforeWireWrite]' passed (0.007 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds

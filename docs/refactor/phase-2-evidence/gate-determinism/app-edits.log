@@ -1,0 +1,10 @@
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testExternalEditorInPlaceAndAtomicRenameAutoReuploadDebouncingAndStopCleanup]' started.
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testExternalEditorInPlaceAndAtomicRenameAutoReuploadDebouncingAndStopCleanup]' passed (1.117 seconds).
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testQuickLookSelectionSwitchingMultiWatchStopAndSymlinkSwapDefense]' started.
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testQuickLookSelectionSwitchingMultiWatchStopAndSymlinkSwapDefense]' passed (0.279 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 1.396 (1.398) seconds
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testQuickLookAndExternalEditStampOwnerRecordAndPreserveOwnerAcrossSlotPruning]' started.
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testQuickLookAndExternalEditStampOwnerRecordAndPreserveOwnerAcrossSlotPruning]' passed (0.046 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 1.442 (1.446) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 1.442 (1.446) seconds
+** TEST SUCCEEDED **

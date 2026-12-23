@@ -1,0 +1,56 @@
+20:51:41 swift test --parallel --num-workers 6
+20:51:47 load passed
+20:51:47 swift test --parallel --num-workers 6
+20:51:50 load passed
+20:51:50 swift test --parallel --num-workers 6
+20:51:53 load passed
+20:51:53 swift test --parallel --num-workers 6
+20:51:57 load passed
+20:51:57 swift test --parallel --num-workers 6
+20:52:00 load passed
+20:52:00 swift test --parallel --num-workers 6
+20:52:03 load passed
+20:52:03 swift test --parallel --num-workers 6
+20:52:07 load passed
+20:52:07 swift test --parallel --num-workers 6
+20:52:10 load passed
+20:52:10 swift test --parallel --num-workers 6
+20:52:13 load passed
+20:52:13 swift test --parallel --num-workers 6
+20:52:17 load passed
+20:52:17 swift test --parallel --num-workers 6
+20:52:20 load passed
+20:52:20 swift test --parallel --num-workers 6
+20:52:23 load passed
+20:52:23 swift test --parallel --num-workers 6
+20:52:27 load passed
+20:52:27 swift test --parallel --num-workers 6
+20:52:30 load passed
+20:52:30 swift test --parallel --num-workers 6
+20:52:33 load passed
+20:52:33 swift test --parallel --num-workers 6
+20:52:37 load passed
+20:52:37 swift test --parallel --num-workers 6
+20:52:41 load passed
+20:52:41 swift test --parallel --num-workers 6
+20:52:44 load passed
+20:52:44 swift test --parallel --num-workers 6
+20:52:47 load passed
+20:52:47 swift test --parallel --num-workers 6
+20:52:51 load passed
+20:52:51 swift test --parallel --num-workers 6
+20:52:54 load passed
+20:52:54 swift test --parallel --num-workers 6
+20:52:57 load passed
+20:52:57 swift test --parallel --num-workers 6
+20:53:01 load passed
+20:53:01 swift test --parallel --num-workers 6
+20:53:05 load passed
+20:53:05 swift test --parallel --num-workers 6
+20:53:08 load passed
+20:53:08 swift test --parallel --num-workers 6
+20:53:11 load passed
+20:53:11 swift test --parallel --num-workers 6
+20:53:14 load passed
+20:53:14 swift test --parallel --num-workers 6
+20:53:17 load passed

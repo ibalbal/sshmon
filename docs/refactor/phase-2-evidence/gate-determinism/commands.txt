@@ -1,0 +1,213 @@
+运行记录摘录。均从工作区根目录启动。.build 为临时隔离工程、工具和本机缓存，以下不是全量门禁入口。
+
+# .build/env.sh
+export ROOT="$PWD" E="$PWD/docs/refactor/phase-2-evidence/gate-determinism"
+export AIRTTY_DATA_ROOT="$(mktemp -d /tmp/gd.XXXXXX)"
+export TMPDIR="$AIRTTY_DATA_ROOT" CFFIXED_USER_HOME="$AIRTTY_DATA_ROOT" 
+export CLANG_MODULE_CACHE_PATH="$ROOT/.build/modules" SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/modules"
+export EXTERNAL_TOOLCHAINS_DIR="$(dirname /private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.Metal*/Metal.xctoolchain)"
+export GOPROXY=off GOFLAGS=-buildvcs=false GOTOOLCHAIN=local
+kit() { swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path "$ROOT/.build/kit" "$@"; }
+
+# .build/green-build.sh
+set -e
+source .build/env.sh
+source scripts/lib/go-toolchain.sh
+sshmon_use_go_toolchain "$ROOT"
+export GOMODCACHE="$HOME/data/ios/sshmon/.build/gopath/pkg/mod" GOCACHE="$PWD/.build/gocache" GOSUMDB=off
+mkdir -p .build/green-fixture
+cd mesh
+go build -mod=readonly -o "$ROOT/.build/green-fixture/sshmon-netd" ./netd/cmd/sshmon-netd
+go build -mod=readonly -o "$ROOT/.build/green-fixture/connection-ssh" ../Packages/SSHMonKit/Tests/Fixtures/connection-ssh.go
+
+# .build/redbot.sh
+source .build/env.sh
+kit --filter 'BotCLIRunnerTests/testLocalTurnStreamsEventsPrependsPATHAndRedactsSecrets' >.build/bot-red.log 2>&1
+rc=$?
+grep -E 'Test Case|error:|Build complete' .build/bot-red.log | cut -c1-320 | tee "$E/bot-red.log"
+exit $rc
+
+# .build/selected.sh
+source .build/env.sh
+kit --filter 'BotCLIRunnerTests/testLocalTurnStreamsEvents|BotCLIRunnerTests/testRemoteTurnBuffered|AirTTYGenerationAdmissionTests/testCloseInvalidates|ConnectionTestDeadlineTests|P209ProviderLifetimeTests|AirTTYLocalPTYLaunchTypesTests|AirTTYTerminalAttachmentClosingTests/testControllerCloseBareEOF|P209Closure1CoreTests/testR5|TerminalCheckpointReworkGroupATests/testB3Deinit|TerminalCheckpointReworkGroupBTests/testB5Deallocating' >.build/selected.log 2>&1
+rc=$?
+grep -E 'Test Case|Executed .*tests|error:|Build complete' .build/selected.log | cut -c1-500 >"$E/selected.log"
+tail -8 "$E/selected.log"
+exit $rc
+
+# .build/green.sh
+set -e
+source .build/env.sh
+export TEST_RUNNER_AIRTTY_DATA_ROOT="$AIRTTY_DATA_ROOT" TEST_RUNNER_CFFIXED_USER_HOME="$AIRTTY_DATA_ROOT" TEST_RUNNER_TMPDIR="$AIRTTY_DATA_ROOT" TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="$PWD/.build/green-fixture"
+export SSHMON_SKIP_PREACTION_SYNC=1
+export CFFIXED_USER_HOME="$ROOT/.build/xcode-user"
+mkdir -p "$CFFIXED_USER_HOME"
+xcodebuild -project .build/host/SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$ROOT/.build/dd" -disableAutomaticPackageResolution -skipPackageUpdates -IDEPackageSupportDisableManifestSandbox=YES -parallel-testing-enabled NO AIRTTY_MAC_BUNDLE_ID=com.airtty.isolation-host CODE_SIGNING_ALLOWED=NO ENABLE_USER_SCRIPT_SANDBOXING=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 GOFLAGS=-buildvcs=false GOPROXY=off "CLANG_MODULE_CACHE_PATH=$ROOT/.build/xmodules" "-only-testing:SSHMonAppTests/AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce" "$@"
+
+# .build/appselected.sh
+set -e
+cases=(
+AirTTYLocalPTYLaunchClientTests/testWorkbenchLocalTerminalPaneSurfacesPlainShellLinkFailureWithRetryBanner
+AirTTYLocalPTYLaunchClientTests/testLocalPTYSessionDemoModeRunsThroughTerminalSessionCoreWithoutSpawningProcess
+M2Wave2WorkbenchSecurityTests/testAutopilotStorePreventsDoubleStartCleansUpOrphanedRunAndCancelsTasks
+M4OrchestrationSecurityTests/testToggleBotAutoTriggerSafelyRelooksUpAfterConcurrentShrink
+MeshAppTests/testPlanAAdaptiveSyncLoopAdjustsInterval15sTo3sAndPersistsToggle
+MeshAppTests/testAppModelPrivacyRedactionAndImmediateDebouncedPushOnStateChange
+MeshAppTests/testOneClickPeerSelfAndSubnetChannelAndDeepLinkAndArchiveRoundTrip
+MacOSAuthAndTwoFactorUXTests/testSidebarAccountModalSheetPresentsTwoFactorModalAndAutoSubmitsOnPaste
+ObservationAndActivitySnapshotTests/testEdgeDockHoverRevealsAndRetractsWithoutClosingPinnedDetail
+ObservationAndActivitySnapshotTests/testSidebarRowHoverPreviewsAndAllowsMovingIntoMonitoring
+SFTPWorkspaceAppTests/testFollowTerminalLongPathAutoFollowAndDemoFileOperations
+SFTPWorkspaceAppTests/testDetachingThreeColumnWorkspaceHandsOffBothTerminalAndSFTPAndPreservesCustomColumnOrder
+SFTPWorkspaceAppTests/testMacClientOptimizationsTabShortcutsMultilinePasteRecursiveFolderDragAndOpsBridge
+SFTPStagingAndAutoReconnectTests/testQuickLookAndExternalEditStampOwnerRecordAndPreserveOwnerAcrossSlotPruning
+SFTPQuickLookAndExternalEditTests/testSystemSleepPreventionDuringQueuedRunningCancelledCompletedAndStoppedTransfers
+SFTPQuickLookAndExternalEditTests/testExternalEditorInPlaceAndAtomicRenameAutoReuploadDebouncingAndStopCleanup
+SFTPQuickLookAndExternalEditTests/testQuickLookSelectionSwitchingMultiWatchStopAndSymlinkSwapDefense
+SettingsTokensAndSafeSaveTests/testSettingsWindowButtonsDynamicTitleAndLastPaneRestoration
+TerminalArchitectureUpgradeTests/testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward
+WorkbenchV31BotConversationTests/testConversationTurnStreamsAssistantAndSubtaskCards
+WorkbenchV31BotConversationTests/testQuotaLimitStreamEventAndManualCancel
+WorkbenchV31BotConversationTests/testDemoFixturesSeedRichMultiTurnMessagesAndSimulateStreaming
+WorkbenchWave2RedesignTests/testFooterHasZeroSyncFileSystemCallAndLocalSamplerUpdatesAsync
+ServerSpritePersistenceTests/testSavingDisplayNamePreservesLiveSSHAndSFTPSessions
+)
+args=()
+for t in "${cases[@]}"; do args+=("-only-testing:SSHMonAppTests/$t"); done
+rc=0
+bash .build/green.sh "${args[@]}" test >.build/appselected.log 2>&1 || rc=$?
+grep -E 'Test Case|swift:[0-9]+:[0-9]+: error:|Executed [0-9]+ tests|TEST (FAILED|SUCCEEDED)' .build/appselected.log | cut -c1-430 >docs/refactor/phase-2-evidence/gate-determinism/app-selected.log
+tail -8 docs/refactor/phase-2-evidence/gate-determinism/app-selected.log
+exit $rc
+
+# .build/extra.sh
+set -e
+source .build/env.sh
+export TEST_RUNNER_AIRTTY_DATA_ROOT="$AIRTTY_DATA_ROOT" TEST_RUNNER_CFFIXED_USER_HOME="$AIRTTY_DATA_ROOT" TEST_RUNNER_TMPDIR="$AIRTTY_DATA_ROOT" TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="$PWD/.build/green-fixture"
+export SSHMON_SKIP_PREACTION_SYNC=1
+export CFFIXED_USER_HOME="$ROOT/.build/xcode-user"
+mkdir -p "$CFFIXED_USER_HOME"
+xcodebuild -project .build/host/SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$ROOT/.build/dd" -disableAutomaticPackageResolution -skipPackageUpdates -IDEPackageSupportDisableManifestSandbox=YES -parallel-testing-enabled NO AIRTTY_MAC_BUNDLE_ID=com.airtty.isolation-host CODE_SIGNING_ALLOWED=NO ENABLE_USER_SCRIPT_SANDBOXING=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 GOFLAGS=-buildvcs=false GOPROXY=off "CLANG_MODULE_CACHE_PATH=$ROOT/.build/xmodules" "$@"
+
+# .build/runextra.sh
+rc=0
+bash .build/extra.sh -only-testing:SSHMonAppTests/TerminalAIActivityStateTests/testEndToEndCodexAndClaudeSessionsStayOscillationFreeAcrossStatusBarAndTabChip -only-testing:SSHMonAppTests/TerminalAIActivityStateTests/testEndToEndClaudeCodeAndGeminiCLILiveTurnsToolPausesAndAliasedLaunch -only-testing:SSHMonAppTests/WorkbenchShellTests/testWorkbenchAndWorkspaceSharingSessionStayStableAcrossLayoutPasses -only-testing:SSHMonAppTests/TerminalArchitectureUpgradeTests/testMetalDefaultFallbackLigaturesScrollbackOSC52PolicyAndVisualBell test >.build/extra.log 2>&1 || rc=$?
+grep -E 'Test Case|swift:[0-9]+:[0-9]+: error:|Executed [0-9]+ tests|TEST (FAILED|SUCCEEDED)' .build/extra.log | cut -c1-430 >docs/refactor/phase-2-evidence/gate-determinism/app-extra.log
+tail -10 docs/refactor/phase-2-evidence/gate-determinism/app-extra.log
+exit $rc
+
+# .build/edits.sh
+rc=0
+bash .build/extra.sh -only-testing:SSHMonAppTests/SFTPQuickLookAndExternalEditTests/testExternalEditorInPlaceAndAtomicRenameAutoReuploadDebouncingAndStopCleanup -only-testing:SSHMonAppTests/SFTPQuickLookAndExternalEditTests/testQuickLookSelectionSwitchingMultiWatchStopAndSymlinkSwapDefense -only-testing:SSHMonAppTests/SFTPStagingAndAutoReconnectTests/testQuickLookAndExternalEditStampOwnerRecordAndPreserveOwnerAcrossSlotPruning test >.build/edits.log 2>&1 || rc=$?
+grep -E 'Test Case|swift:[0-9]+:[0-9]+: error:|Executed [0-9]+ tests|TEST (FAILED|SUCCEEDED)' .build/edits.log | cut -c1-430 >docs/refactor/phase-2-evidence/gate-determinism/app-edits.log
+tail -10 docs/refactor/phase-2-evidence/gate-determinism/app-edits.log
+exit $rc
+
+# .build/appfinal.sh
+rc=0
+bash .build/extra.sh -only-testing:SSHMonAppTests/WorkbenchV31BotConversationTests/testSwitchingConversationChildCLITabsAndSplitToggle test >.build/appfinal.log 2>&1 || rc=$?
+grep -E 'Test Case|swift:[0-9]+:[0-9]+: error:|Executed [0-9]+ tests|TEST (FAILED|SUCCEEDED)' .build/appfinal.log | cut -c1-430 >docs/refactor/phase-2-evidence/gate-determinism/app-appfinal.log
+tail -10 docs/refactor/phase-2-evidence/gate-determinism/app-appfinal.log
+exit $rc
+
+# .build/kit-final.sh
+source .build/env.sh
+kit --filter 'BotCLIRunnerTests/testCancelSendsSIGINTAndEscalatesToSIGTERMWhenIgnored' >.build/kit-final.log 2>&1
+rc=$?
+grep -E 'Test Case|error:|Build complete|Executed .*test' .build/kit-final.log | cut -c1-300 >"$E/kit-final.log"
+tail -6 "$E/kit-final.log"
+exit $rc
+
+# .build/claim.sh
+source .build/env.sh
+kit --filter 'AirTTYGenerationAdmissionTests/testCloseInvalidates' >.build/claim.log 2>&1
+rc=$?
+grep -E 'Test Case|error:|Build complete|Executed .*test' .build/claim.log | cut -c1-300 >"$E/claim.log"
+tail -6 "$E/claim.log"
+exit $rc
+
+# .build/term.sh
+source .build/env.sh
+swift test --disable-sandbox --package-path Packages/SwiftTerm --scratch-path .build/term --filter 'TerminalRenderAccessTests/testTicketReadsCompleteDuringHandoff' >.build/term.log 2>&1
+rc=$?
+grep -E 'Test Case|error:|Build complete|Executed .*test' .build/term.log | cut -c1-300 >"$E/term.log"
+tail -9 "$E/term.log"
+exit $rc
+
+# .build/term-final.sh
+source .build/env.sh
+swift test --disable-sandbox --package-path Packages/SwiftTerm --scratch-path .build/term --filter 'TerminalRenderAccessTests/testSceneSubmissionAllowsConcurrentAccessReads' >.build/term-final.log 2>&1
+rc=$?
+grep -E 'Test Case|error:|Build complete|Executed .*test' .build/term-final.log | cut -c1-300 >"$E/term-final.log"
+tail -9 "$E/term-final.log"
+exit $rc
+
+# .build/stress.sh
+set -eu
+source .build/env.sh
+tag="$1"
+export PATH="/opt/homebrew/opt/go@1.25/bin:$PATH"
+out="$E/$tag-20.log"
+finished="$ROOT/.build/done-$tag-$$"
+(
+  while [[ ! -e "$finished" ]]; do
+    echo "$(date +%T) swift test --parallel --num-workers 6"
+    root="$(mktemp -d /tmp/gd-load.XXXXXX)"
+    AIRTTY_DATA_ROOT="$root" TMPDIR="$root" CFFIXED_USER_HOME="$root" kit --skip-build --parallel --num-workers 6 --filter 'TerminalSessionThroughputTests/testThroughputSanitySmallCorpus|AirTTYLocalPTYLaunchTypesTests|TerminalCheckpointReworkGroupATests/testB3Deinit|TerminalCheckpointReworkGroupBTests/testB5Deallocating' >.build/load-$tag.log 2>&1 || { tail -8 .build/load-$tag.log; exit 1; }
+    echo "$(date +%T) load passed"
+  done
+) >"$E/load-$tag.log" 2>&1 &
+loader=$!
+trap 'touch "$finished"' EXIT
+: >"$out"
+for ((i=1;i<=20;i++)); do
+  kill -0 "$loader"
+  echo "Round $i $(date +%T) $(uptime)" >>"$out"
+  if [[ "$tag" == app ]]; then
+    log=".build/repeat-app-$i.log"
+    bash .build/green.sh test-without-building >"$log" 2>&1 || { tail -22 "$log" | cut -c1-200; exit 1; }
+    grep -E 'C.1 cancel=|Test Case .* passed|TEST SUCCEEDED' "$log" >>"$out"
+    grep -q 'Test Case .*testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce.* passed' "$log"
+  else
+    for name in AirTTYLocalPTYLaunchTypesTests/testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing P209ProviderLifetimeTests/testMonitorUntilClose; do
+      root="$(mktemp -d /tmp/gd-case.XXXXXX)"
+      log=".build/$i-${name##*/}.log"
+      AIRTTY_DATA_ROOT="$root" TMPDIR="$root" CFFIXED_USER_HOME="$root" xcrun xctest -XCTest "SSHMonCoreTests.$name" .build/kit/out/Products/Debug/SSHMonCoreTests.xctest >"$log" 2>&1 || { tail -12 "$log"; exit 1; }
+      grep 'Test Case .* passed' "$log" >>"$out"
+      grep -q 'Executed 1 test, with 0 failures' "$log"
+    done
+  fi
+done
+touch "$finished"
+wait "$loader"
+grep -c 'Test Case .* passed' "$out"
+
+# .build/diag-real.sh
+set -eu
+source .build/env.sh
+source scripts/lib/go-toolchain.sh
+sshmon_use_go_toolchain "$ROOT"
+export GOMODCACHE="$HOME/data/ios/sshmon/.build/gopath/pkg/mod" GOCACHE="$PWD/.build/gocache" GOSUMDB=off
+run="$(mktemp -d "$PWD/.build/diagnostics.XXXXXX")"
+mkdir -p "$run/results"
+printf 'swift-sshmonkit\tSSHMonCoreTests.P209ProviderLifetimeTests/testMonitorUntilClose\tfailed\t\tsynthetic\n' >"$run/results/swift-sshmonkit.tsv"
+printf 'go-test\tsshmon/mesh/sshcore/TestScopeParticipants\tfailed\t\tsynthetic\n' >"$run/results/go-test.tsv"
+printf 'macos-app\tSSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce\tfailed\t\tsynthetic\n' >"$run/results/macos-app.tsv"
+echo "$run"
+python3 -B scripts/lib/test_all_diagnostics.py "$run" swift-sshmonkit swift test --disable-sandbox --package-path "$PWD/Packages/SSHMonKit" --scratch-path "$PWD/.build/kit" --skip-build
+(cd mesh && python3 -B ../scripts/lib/test_all_diagnostics.py "$run" go-test go test -count=1 -json)
+export TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="$PWD/.build/green-fixture" SSHMON_SKIP_PREACTION_SYNC=1 CFFIXED_USER_HOME="$ROOT/.build/xcode-user"
+python3 -B scripts/lib/test_all_diagnostics.py "$run" macos-app xcodebuild -project .build/host/SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$ROOT/.build/dd" -disableAutomaticPackageResolution -skipPackageUpdates -IDEPackageSupportDisableManifestSandbox=YES -parallel-testing-enabled NO AIRTTY_MAC_BUNDLE_ID=com.airtty.isolation-host CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 GOFLAGS=-buildvcs=false GOPROXY=off "CLANG_MODULE_CACHE_PATH=$ROOT/.build/xmodules"
+cat "$run"/diagnostics/*/summary.txt
+
+# 检查和 iOS 语法
+bash -n scripts/test-all.sh
+python3 -B scripts/lib/test_gate_diagnostics.py -v
+swiftc -frontend -parse -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios17.0-simulator -D DEBUG App/iOS/Testing/Mobile{IOSFeatureVerificationSuite,IOSFeatureVerificationSuite+SFTPQueueTests,TerminalSessionControllerTests}.swift Packages/SwiftTerm/Tests/SwiftTermTests/{MobileTerminalMetalHostTests,MobileDisplayFrameWait}.swift
+bash scripts/check-go-file-size.sh
+bash .build/standards-apple-novcs.sh
+bash scripts/check-unwired-hooks.sh
+bash scripts/check-data-isolation.sh
+# Apple 临时副本的两行替换
+if true; then
+    ip_matches="$(rg --no-ignore --no-require-git --hidden -g '!**/.git/**' -g '!**/.build/**' -g '!scripts/check-apple-standards.sh' -g '!**/.swiftpm/**' -g '!**/Local.xcconfig' -c '139\.224\.[0-9]+\.[0-9]+|139, *224, *[0-9]+, *[0-9]+' -- App Config Packages SSHMon.xcodeproj assets deploy docs mesh scripts windows *.md || [[ $? -eq 1 ]])"

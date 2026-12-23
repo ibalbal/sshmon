@@ -1,0 +1,10 @@
+Build complete! (11.33秒)
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' started.
+/Users/y/data/ios/sshmon-wt/gate-determinism/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/AirTTYLocalPTYLaunchTypesTests+Lifecycle.swift:141: error: -[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing] : failed - Bare EOF after a host close must report the missing verdict, got terminationUnconfirmed(error: nil)
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' failed (0.997 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' started.
+/Users/y/data/ios/sshmon-wt/gate-determinism/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209ProviderLifetimeTests.swift:32: error: -[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose] : failed - Unexpected ConnectionSocketScript error: unavailable
+/Users/y/data/ios/sshmon-wt/gate-determinism/Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionEventStore.swift:46: error: -[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose] : failed: caught error: "CancellationError()"
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' failed (0.009 seconds).
+	 Executed 2 tests, with 3 failures (1 unexpected) in 1.006 (1.007) seconds
+	 Executed 2 tests, with 3 failures (1 unexpected) in 1.006 (1.008) seconds

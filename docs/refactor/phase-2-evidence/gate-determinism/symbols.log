@@ -1,0 +1,14 @@
++ absent 'isClosingForTest|SleepIntervalRecorder|waitForSidebarCondition|func waitForCondition\(' App/Tests Packages/SSHMonKit/Tests/SSHMonCoreTests Packages/SwiftTerm/Tests
++ rg -n 'isClosingForTest|SleepIntervalRecorder|waitForSidebarCondition|func waitForCondition\(' App/Tests Packages/SSHMonKit/Tests/SSHMonCoreTests Packages/SwiftTerm/Tests
++ [[ 1 == 1 ]]
++ absent 'func waitUntil\(' App/Tests/SSHMonAppTests/SFTPQuickLookAndExternalEditTests.swift App/Tests/SSHMonAppTests/WorkbenchV31BotConversationTests.swift App/iOS/Testing/MobileIOSFeatureVerificationSuite+SFTPQueueTests.swift
++ rg -n 'func waitUntil\(' App/Tests/SSHMonAppTests/SFTPQuickLookAndExternalEditTests.swift App/Tests/SSHMonAppTests/WorkbenchV31BotConversationTests.swift App/iOS/Testing/MobileIOSFeatureVerificationSuite+SFTPQueueTests.swift
++ [[ 1 == 1 ]]
++ absent 'func tailText\(maxLines|func (waitForSentinel|attachAndWaitReady).*timeoutSeconds|MobileTerminalSessionControllerTests.runAll\(\)|ensureForegroundKeyWindowAsync\(maxAttempts' App/Tests App/iOS/Testing Packages/SwiftTerm/Tests
++ rg -n 'func tailText\(maxLines|func (waitForSentinel|attachAndWaitReady).*timeoutSeconds|MobileTerminalSessionControllerTests.runAll\(\)|ensureForegroundKeyWindowAsync\(maxAttempts' App/Tests App/iOS/Testing Packages/SwiftTerm/Tests
++ [[ 1 == 1 ]]
++ absent '^\s*[^/[:space:]].*(Task\.yield\(|\.asyncAfter\()|^\s*Task\.yield\(' App/Tests App/iOS/Testing Packages/SSHMonKit/Tests Packages/SwiftTerm/Tests Packages/SSHMonKit/Sources/SSHMonTestSupport -g '*.swift'
++ rg -n '^\s*[^/[:space:]].*(Task\.yield\(|\.asyncAfter\()|^\s*Task\.yield\(' App/Tests App/iOS/Testing Packages/SSHMonKit/Tests Packages/SwiftTerm/Tests Packages/SSHMonKit/Sources/SSHMonTestSupport -g '*.swift'
++ [[ 1 == 1 ]]
++ echo PASS
+PASS

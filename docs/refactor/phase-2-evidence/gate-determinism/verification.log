@@ -1,0 +1,15 @@
+kit testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing 20 / 20 PASS
+kit testMonitorUntilClose 20 / 20 PASS
+swift test parallel loads 2
+app testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce 20 / 20 PASS
+swift test parallel loads 28
+selected 29 PASS
+app-selected 25 PASS
+app-extra 4 PASS
+app-edits 3 PASS
+app-appfinal 1 PASS
+term 1 PASS
+term-final 1 PASS
+kit-final 1 PASS
+claim 1 PASS
+swift max lines 495
