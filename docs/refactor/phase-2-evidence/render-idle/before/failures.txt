@@ -1,0 +1,14 @@
+XCTAssertEqual failed: ("5") is not equal to ("1") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("10") is not equal to ("2") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("4") is not equal to ("1") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("7") is not equal to ("1") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("2") is not equal to ("1") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("2") is not equal to ("1") - Hidden pane must submit 0 GPU frames
+XCTAssertEqual failed: ("8") is not equal to ("1") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("6") is not equal to ("1") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("2") is not equal to ("1") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("4") is not equal to ("1") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("5") is not equal to ("1") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("9") is not equal to ("2") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("2") is not equal to ("1") - Idle static pane must submit 0 frames
+XCTAssertEqual failed: ("2") is not equal to ("1") - Idle static pane must submit 0 frames

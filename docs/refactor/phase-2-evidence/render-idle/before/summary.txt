@@ -1,0 +1,3 @@
+testDiagnosticsModeSeparationPrivacyAndVisibleDebugHUDScreenshot pass=20 fail=0
+testIdleStaticAndHiddenPaneProduceZeroGPUSubmissions pass=6 fail=14
+done

@@ -27,6 +27,7 @@ final class TerminalSurfaceMailbox: Sendable {
         var inFlightGPUSignposts: [UInt64: SendableSignpostState] = [:]
         var activeSubmissionIDs: Set<UInt64> = []
         var lastCompletedSuccessSubmissionID: UInt64 = 0
+        var lastCompletedSuccessTime: ContinuousClock.Instant?
         var lastPresentedSubmissionID: UInt64 = 0
         var lastInputEventMediaTime: CFTimeInterval?
         var submissionRecords = TerminalSubmissionRecordRing(capacity: 128)
@@ -39,6 +40,7 @@ final class TerminalSurfaceMailbox: Sendable {
         let deviceGeneration: UInt64?
         let asyncFailureID: UInt64
         let completedSuccessID: UInt64
+        let completedSuccessTime: ContinuousClock.Instant?
         let droppedID: UInt64
         let acknowledgedID: UInt64
     }
@@ -81,7 +83,6 @@ final class TerminalSurfaceMailbox: Sendable {
     var lastInputEventMediaTime: CFTimeInterval? { storage.withLock { $0.lastInputEventMediaTime } }
     var lastPresentedSubmissionID: UInt64 { storage.withLock { $0.lastPresentedSubmissionID } }
     var lastAcknowledgedID: UInt64 { storage.withLock { max($0.lastPresentedSubmissionID, $0.lastNonScreenSuccessID) } }
-    var hasActiveGPUWork: Bool { storage.withLock { !$0.activeSubmissionIDs.isEmpty } }
     var surfaceInFlightCount: Int { storage.withLock { $0.activeSubmissionIDs.count } }
     var recentSubmissionRecords: [TerminalSubmissionCorrelationRecord] { storage.withLock { $0.submissionRecords.allRecords } }
 
@@ -149,6 +150,7 @@ final class TerminalSurfaceMailbox: Sendable {
                 rebind: rebind, policy: box.policy, deviceGeneration: devGen,
                 asyncFailureID: box.pendingAsyncFailureSubmissionID,
                 completedSuccessID: box.lastCompletedSuccessSubmissionID,
+                completedSuccessTime: box.lastCompletedSuccessTime,
                 droppedID: box.lastDroppedSubmissionID,
                 acknowledgedID: max(box.lastPresentedSubmissionID, box.lastNonScreenSuccessID)
             )
@@ -216,7 +218,9 @@ final class TerminalSurfaceMailbox: Sendable {
             }
             var failPresSp: SendableSignpostState?
             if event.succeeded {
-                box.lastCompletedSuccessSubmissionID = max(box.lastCompletedSuccessSubmissionID, id)
+                if id > box.lastCompletedSuccessSubmissionID {
+                    box.lastCompletedSuccessSubmissionID = id; box.lastCompletedSuccessTime = event.completedTime
+                }
             } else {
                 failPresSp = box.submissionRecords.finishPresentation(id)
                 box.pendingAsyncFailureSubmissionID = max(box.pendingAsyncFailureSubmissionID, id)

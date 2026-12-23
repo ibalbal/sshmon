@@ -208,6 +208,10 @@
 - `AirTTYNetdKillTests.testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce`：报错「leader cancellation reaches both followers」，3 秒超时（direct 20261223-163450-4557）。当时机器上还在并发跑另一张卡的模拟器和测试，空闲时重跑通过。3 秒等待在高负载下偏紧，需要改成等待事件，而不是等待时长。
 - `AirTTYLocalPTYLaunchTypesTests.testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing`（`:749`）：脚本触发的 EOF 和 `forget(.terminating)` 之间存在竞态，偶尔返回 `terminationUnconfirmed(error: daemonUnavailable "PTY stream ended before close verdict")`，与期望的 `error: nil` 不一致（direct 20261223-165120-41247）。需要先确定产品语义：流在拿到判定之前结束，算哪一种结果。再在所有者处统一修正，或者让测试先确定性地等 EOF 处理完。门禁偶发会浪费整轮时间。
 - `P209ProviderLifetimeTests.testMonitorUntilClose`：脚本 socket 报 `unavailable`，随后抛出 `CancellationError`（mas 20261223-171732-92416，P2-05D-2 门禁；本卡没有改 Connection 相关代码，direct 同一提交通过）。
+- `TerminalRenderIntegrationDiagnosticsAndAccessibilityTests.testDiagnosticsModeSeparationPrivacyAndVisibleDebugHUDScreenshot`：报错 `"11" != "8"`（Debug HUD 不得延长空闲窗口或触发 GPU 提交）。失败出现在 direct 20261223-203857-73344（DATA-isolation 门禁），当时机器上还有另外 3 个代理在并发跑测试。RENDER-cadence 合入后的门禁曾经通过这条用例；它靠计数和计时来判断，需要纳入 GATE-determinism。
+- `sshmon-netd TestReplacedExecutableExitsWithBinaryReplaced`：失败信息为 `daemon exit after SIGTERM: signal: terminated`，说明等待自升级检测超时，退出方式不是 exit 76（mas 20261223-222414-86929，RENDER-idle 门禁）。
+- `SSHMonCoreTests.TerminalCheckpointTransactionCrashTests/testR4InterruptedCommitAndRecovery`：报告「started without a result: crash or interrupted run」，DATA-isolation direct 门禁两次、RENDER-idle mas 门禁一次都出现了，共 3 次，是复发最多的一条。**已查明（12-23 22:45）**：用例其实已经通过。测试打印的 stdout 末尾没有换行，XCTest 的结果行接在了同一行上；解析脚本只认行首的结果标记，于是把这条用例误报成「崩溃」。已在主线修复解析器（search）。
+- `ConnectionPTYSessionsTests.testHandoffBarrierPreservesFIFOWithL2FullAndConcurrentWrites`：等待 5 秒超时（mas 20261223-223220-10323）。当时机器负载约 20（12 核），有 3 个代理同时在跑测试。
 - **处理方式（Claude 2026-12-23）**：三例都是测试用时长或调度顺序代替确定事件。开一张「门禁确定性」卡（P2-08 之前做），统一审查 SSHMonKit 和 App 中基于时长等待的用例（`waitForCondition`、`AirTTYTestWait` 固定秒数），改为等待所有者发出的事件，或者使用受控时钟。同时给门禁增加「失败用例单独重跑三次」的诊断输出，只用于定位，不作为放行依据。
 
 ### 体验发现 12-23 晚（详见 phase-2-evidence/handson-20261223/FINDINGS.md）
@@ -225,3 +229,14 @@
 - **P2 · RENDER-cadence 复审遗留**（Codex 12-23）：
   - 刷新率降到 30 Hz 后，期限计时器仍沿用上次实测的 120 Hz 周期（`TerminalFrameScheduler.swift:150-156,349-365`）。
   - GPU 暂时失败时的退避最长 250 ms，故障恢复阶段做不到「2 个刷新周期 + 50ms」。
+- **P2 · netd 子进程继承 HOME**（DATA-isolation 复审，12-23）：`MeshDaemonController+NetdLifecycle.swift:314-329` 已显式传入状态目录和 socket，但子进程仍会继承 HOME，其他基于用户目录的路径没有从结构上隔离。可以考虑在覆盖根下同时设置 HOME，或者让 netd 拒绝读取任何未显式传入的用户目录。
+- **P2 · 会话列表（SESSION-list 遗留，12-23）**：
+  - 会话只在宿主上运行、本机没有打开标签时，标题只能显示「终端」。要显示前台命令名，需要 netd 在 PTY 会话信息里提供 foregroundCommand 字段（Go 契约）。
+  - 会话列表的文案缺英文本地化（原有缺口）。
+  - App 里其余只有图标的无边框菜单按钮，可能有同样的 VoiceOver 朗读问题（读成图标名），需要全面扫一遍。
+  - 已结束的会话很多时（最坏情况下 40 个），列表很长。可以考虑把「已结束」默认折叠，或只显示最近 N 个。
+- **P2 · 窗口不在屏幕上却仍被判为可渲染时，空闲状态下仍会重试（RENDER-idle 遗留，12-23）**：在锁屏、或窗口被 order out 但遮挡状态没有及时更新时，Metal 每一帧都回报 `presentedTime == 0`（确认丢帧）。B6 于是以最长 500ms 的退避间隔无限重试同一帧，每个窗格空闲时约每秒提交 2 次，违反「空闲零提交」。应由 `MacWindowRenderHost` 这个可见性所有者把窗口状态判为不可见；需要先实测锁屏和 order out 时遮挡通知能不能到达。
+- **P1 · Bot 命令完成同步只在新建 Bot 终端时安装（原有问题，SESSION-list 终审时发现，12-23）**：`attachBotCommandSyncHook(toLocal:/toRemote:)`（`App/macOS/Workbench/Bots/AppModel+WorkbenchBotIO.swift:64-97`）只在新建 Bot 终端的调用点挂接，而且是链式包裹现有闭包 `onCommandFinished`。冷恢复、分屏新窗格、原位替换后的窗格都没有挂接，命令完成后不会同步进 Bot 对话。主线上就是这样，不是 SESSION-list 引入的。
+  - 结构修法：由 Bot 绑定的所有者在窗格加入已绑定的标签时统一订阅，按「窗格 → 标签 → Bot」换算，删除各调用点的挂接和闭包链。
+  - 测试 `WorkbenchTabIdentityTests.swift:67` 目前是手动挂接，修好后改为验证真实路径。
+  - 安排在 P2-08 之前，单独开一张小卡。
