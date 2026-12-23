@@ -80,8 +80,8 @@ extension MacP205CDFix2RegressionTests {
         model.workbenchBotStore.attachNode(local, sessionID: second, to: bot.id)
         model.openOrFocusBotChildCLI(botID: bot.id, preferredSessionID: first, openInSplit: true, in: left)
         model.openOrFocusBotChildCLI(botID: bot.id, preferredSessionID: second, openInSplit: true, in: right)
-        XCTAssertEqual(model.resolveWorkbenchStage(in: left.state).localSessionID, first)
-        XCTAssertEqual(model.resolveWorkbenchStage(in: right.state).localSessionID, second)
+        XCTAssertEqual(model.resolveWorkbenchStage(in: left.state).localTabID, first)
+        XCTAssertEqual(model.resolveWorkbenchStage(in: right.state).localTabID, second)
         await model.shutdown()
     }
 }

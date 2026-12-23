@@ -134,7 +134,7 @@ extension MacColdRestoreAndLifecycleTests {
             let capture = rows.first { $0.row.id == row.id }
             return WorkbenchSessionLine(content: .init(row: row, display: capture?.display),
                 selected: capture?.selected == true, busy: false,
-                commands: row.actions.map { MacSessionCommand($0) {} }, close: nil)
+                commands: row.actions.map { MacSessionCommand($0) {} })
         }
     }
 }

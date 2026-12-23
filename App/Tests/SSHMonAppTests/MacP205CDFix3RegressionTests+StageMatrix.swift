@@ -23,7 +23,7 @@ extension MacP205CDFix3RegressionTests {
         let service = harness.service
 
         // Standalone local & remote (with split) terminals.
-        let (standaloneLocal, localTransport) = try await makeConnectedLocalPTY(in: model, title: "standalone-local")
+        let (standaloneLocal, localTransport, standaloneLocalTab) = try await makeConnectedLocalPTY(in: model, title: "standalone-local")
         let standaloneRemotePane1 = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
         standaloneRemotePane1.shellIntegrationAutoInject = false
         _ = try await openAirTTYTestTerminal(standaloneRemotePane1, using: service, route: testRoute)
@@ -37,7 +37,7 @@ extension MacP205CDFix3RegressionTests {
         }
 
         // Bot-owned local & remote (with split) terminals.
-        let (botLocal, _) = try await makeConnectedLocalPTY(in: model, title: "bot-local")
+        let (botLocal, _, botLocalTab) = try await makeConnectedLocalPTY(in: model, title: "bot-local")
         let botRemotePane1 = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
         botRemotePane1.shellIntegrationAutoInject = false
         _ = try await openAirTTYTestTerminal(botRemotePane1, using: service, route: testRoute)
@@ -56,7 +56,7 @@ extension MacP205CDFix3RegressionTests {
             primaryNodeID: WorkbenchNodeItem.localMacNodeID,
             workingDirectory: "~",
             engine: "claude",
-            initialSessionID: botLocal.id
+            initialSessionID: botLocalTab
         )
         let remoteBot = model.workbenchBotStore.createBot(
             name: "RemoteBot",
@@ -92,7 +92,7 @@ extension MacP205CDFix3RegressionTests {
         unlaidState.updateStageWidth(WorkbenchStageResolution.minimumBotSplitStageWidth)
         XCTAssertEqual(
             model.resolveWorkbenchStage(in: unlaidState),
-            .botSplit(botID: localBot.id, terminal: .local(sessionID: botLocal.id))
+            .botSplit(botID: localBot.id, terminal: .local(tabID: botLocalTab, paneID: botLocal.id))
         )
 
         // Mount a real WorkbenchWindowController and drive every `WorkbenchStageContent` case in a table.
@@ -136,7 +136,7 @@ extension MacP205CDFix3RegressionTests {
                 setup: {
                     controller.state.selectedBotID = nil
                     controller.state.selectedNodeID = WorkbenchNodeItem.localMacNodeID
-                    controller.state.selectedSessionID = botLocal.id
+                    controller.state.selectedSessionID = botLocalTab
                 },
                 expected: .empty
             ),
@@ -188,7 +188,7 @@ extension MacP205CDFix3RegressionTests {
                     controller.state.botStageMode = .conversation
                     controller.state.botSplitTerminalVisible = true
                 },
-                expected: .botSplit(botID: localBot.id, terminal: .local(sessionID: botLocal.id))
+                expected: .botSplit(botID: localBot.id, terminal: .local(tabID: botLocalTab, paneID: botLocal.id))
             ),
             MatrixCase(
                 label: "botSplit-remote-split-pane2",
@@ -209,10 +209,10 @@ extension MacP205CDFix3RegressionTests {
                 windowWidth: 780,
                 setup: {
                     controller.state.selectedBotID = localBot.id
-                    controller.state.botStageMode = .terminal(botLocal.id)
+                    controller.state.botStageMode = .terminal(botLocalTab)
                     controller.state.botSplitTerminalVisible = false
                 },
-                expected: .botTerminal(botID: localBot.id, terminal: .local(sessionID: botLocal.id))
+                expected: .botTerminal(botID: localBot.id, terminal: .local(tabID: botLocalTab, paneID: botLocal.id))
             ),
             MatrixCase(
                 label: "botTerminal-remote-split-pane2",
@@ -234,9 +234,9 @@ extension MacP205CDFix3RegressionTests {
                 setup: {
                     controller.state.selectedBotID = nil
                     controller.state.selectedNodeID = WorkbenchNodeItem.localMacNodeID
-                    controller.state.selectedSessionID = standaloneLocal.id
+                    controller.state.selectedSessionID = standaloneLocalTab
                 },
-                expected: .localTerminal(sessionID: standaloneLocal.id)
+                expected: .localTerminal(tabID: standaloneLocalTab, paneID: standaloneLocal.id)
             ),
             MatrixCase(
                 label: "remoteTerminal-standalone-pane1",
@@ -299,7 +299,7 @@ extension MacP205CDFix3RegressionTests {
         }
 
         let peer = model.createAdditionalWorkbenchWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
-        model.selectWorkbenchSession(nodeID: WorkbenchNodeItem.localMacNodeID, sessionID: standaloneLocal.id, in: peer)
+        model.selectWorkbenchSession(nodeID: WorkbenchNodeItem.localMacNodeID, sessionID: standaloneLocalTab, in: peer)
         try await waitForAirTTYTerminalState("local palette target") {
             model.captureActiveWorkbenchWriteTarget(in: peer.state, window: peer.window)?.sessionID == standaloneLocal.id
         }
@@ -429,7 +429,7 @@ extension MacP205CDFix3RegressionTests {
     func makeConnectedLocalPTY(
         in model: AppModel,
         title: String
-    ) async throws -> (LocalPTYSession, ControlledTerminalPTYTransport) {
+    ) async throws -> (LocalPTYSession, ControlledTerminalPTYTransport, tab: UUID) {
         let request = WorkbenchLaunchRequest(
             nodeID: WorkbenchNodeItem.localMacNodeID,
             directory: "~",
@@ -454,7 +454,7 @@ extension MacP205CDFix3RegressionTests {
             hostingResolver: DemoTerminalHostingResolver(),
             size: TerminalSize(cols: 80, rows: 24)
         )
-        model.registerLocalPTYSession(session)
+        let tab = model.registerLocalPTYSession(session)
         try await waitForAirTTYTerminalState("local PTY \(title) attached") {
             session.isRunning && session.isConnected && session.core?.writeTarget != nil
         }
@@ -462,6 +462,6 @@ extension MacP205CDFix3RegressionTests {
         try await waitForAirTTYTerminalState("local PTY \(title) bracketed paste ready") {
             session.core?.state.modes.bracketedPasteMode == true
         }
-        return (session, transport)
+        return (session, transport, tab)
     }
 }

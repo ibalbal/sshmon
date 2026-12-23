@@ -106,7 +106,7 @@ extension MacColdRestoreAndLifecycleTests {
             let commands = h.model.commands(for: row, in: nil)
             XCTAssertEqual(Set(commands.map(\.action)), row.actions, item.name)
             let line = WorkbenchSessionLine(content: .init(row: row, display: item.display), selected: false,
-                                            busy: false, commands: commands, close: nil)
+                                            busy: false, commands: commands)
             XCTAssertEqual(line.primary?.action, item.primary, item.name)
         }
         XCTAssertEqual(MacSessionCommand(.focus) {}.title, "显示标签页")
@@ -133,10 +133,11 @@ extension MacColdRestoreAndLifecycleTests {
 
         try await model.manage(.reconnectNew, target: model.managementTarget(row))
 
-        let ids = model.terminalSessions.map(\.id)
-        XCTAssertEqual(ids.count, 2, "The ended tab is replaced, not joined by a second tab")
-        XCTAssertFalse(ids.contains(ended.id))
-        XCTAssertEqual(ids.last, neighbor.id, "The new shell takes the ended tab's position")
+        XCTAssertEqual(model.terminalSessions.map(\.id), [ended.id, neighbor.id],
+                       "The ended tab keeps its identity and position, not joined by a second tab")
+        let panes = ended.splitContainer.panes
+        XCTAssertEqual(panes.count, 1)
+        XCTAssertFalse(panes.contains { $0 === ended }, "The new shell took the ended pane's slot")
         _ = try await nextAirTTYTestEvent(h.service.openedPTYHandles, "replacement shell PTY")
         XCTAssertEqual(h.service.openedPTYRequests.filter { $0.resume == nil }.count, fresh + 1)
         await model.shutdown()

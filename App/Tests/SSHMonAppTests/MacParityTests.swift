@@ -149,13 +149,13 @@ final class MacParityTests: XCTestCase {
         try await Self.snapshotSplit(tab, model: model, controller: controller)
         try pressD(second.terminal, modifiers: [.command, .shift])
         let third = tab.displaySession
-        XCTAssertEqual(tab.leafIDs, [id, second.id, third.id])
+        XCTAssertEqual(tab.leafIDs, [first.id, second.id, third.id])
         model.workbenchRouter.focusAdjacentPane(delta: -1, in: controller)
         XCTAssertTrue(tab.displaySession === second)
         XCTAssertEqual(model.workbenchRouter.closeActiveTabOrWindow(in: controller), .closedSplitPane)
         try await waitUntilMainActor("close focused pane") { tab.paneCount == 2 }
-        XCTAssertEqual(tab.leafIDs, [id, third.id])
-        tab.focus(id)
+        XCTAssertEqual(tab.leafIDs, [first.id, third.id])
+        tab.focus(first.id)
         first.terminal.sshmonCloseSplitOrTab(nil)
         try await waitUntilMainActor("close original pane") { tab.paneCount == 1 }
         XCTAssertTrue(tab.displaySession === third)
@@ -298,10 +298,10 @@ extension MacColdRestoreAndLifecycleTests {
                                           isForeground: true, splitTree: tree, leaves: leaves))
         let win = writer.model.makeWorkbenchWindow()
         win.state.selectedNodeID = node
-        win.state.selectedSessionID = ids[0]
+        win.state.selectedSessionID = writer.model.workbenchApp.localTab(containing: ids[0])?.id
         try writer.model.saveSessionLayout()
         let account = try XCTUnwrap(writer.model.trustedIdentityProvider.activeAccountID)
-        XCTAssertEqual(writer.model.workbenchApp.localTabs[ids[0]]?.splitTree, tree)
+        XCTAssertEqual(writer.model.workbenchApp.localTab(containing: ids[0])?.splitTree, tree)
         let saved = try XCTUnwrap(writer.model.workspaceLayoutStore.load(forAccountID: account))
         XCTAssertEqual(saved.workbenchTabs.first?.splitTree, tree)
         XCTAssertEqual(saved.windows.first?.selectedTabID, ids[0])
@@ -323,11 +323,11 @@ extension MacColdRestoreAndLifecycleTests {
         await cold.value
         let readPlan = await reader.model.coldRestoreCoordinator.buildRestorePlan(knownServerIDs: [], peerNodeIDByServerID: [:])
         XCTAssertEqual(readPlan?.workbenchTabs.first?.splitTree, tree)
-        let restored = try XCTUnwrap(reader.model.workbenchApp.localTabs[ids[0]])
+        let restored = try XCTUnwrap(reader.model.workbenchApp.localTab(containing: ids[0]))
         XCTAssertEqual(restored.splitTree, tree)
         XCTAssertEqual(restored.panes.map(\.workingDirectory), leaves.compactMap(\.localDirectory))
         XCTAssertEqual(reader.model.workbenchApp.localSessions.count, 1)
-        XCTAssertEqual(reader.model.workbenchWindows.first?.state.selectedSessionID, ids[0])
+        XCTAssertEqual(reader.model.workbenchWindows.first?.state.selectedSessionID, restored.id)
         for _ in ids {
             _ = try await nextAirTTYTestEvent(service.openedPTYHandles, "local pane restored")
         }

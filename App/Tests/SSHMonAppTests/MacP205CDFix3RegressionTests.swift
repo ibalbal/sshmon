@@ -103,9 +103,9 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         defer { cleanupHarness(harness) }
         let model = harness.model
 
-        let (standaloneKeep, _) = try await makeConnectedLocalPTY(in: model, title: "standalone-keep")
-        let (botLocal, botTransport) = try await makeConnectedLocalPTY(in: model, title: "bot-local")
-        let (standaloneClose, _) = try await makeConnectedLocalPTY(in: model, title: "standalone-close")
+        let (standaloneKeep, _, keepTab) = try await makeConnectedLocalPTY(in: model, title: "standalone-keep")
+        let (_, botTransport, botTab) = try await makeConnectedLocalPTY(in: model, title: "bot-local")
+        let (standaloneClose, _, closeTab) = try await makeConnectedLocalPTY(in: model, title: "standalone-close")
 
         _ = model.workbenchBotStore.createBot(
             name: "LocalOwnerBot",
@@ -113,14 +113,14 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
             primaryNodeID: WorkbenchNodeItem.localMacNodeID,
             workingDirectory: "~",
             engine: "claude",
-            initialSessionID: botLocal.id
+            initialSessionID: botTab
         )
 
         let controller = model.workbenchRouter.ensureWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
         defer { controller.detachAndClose() }
         controller.state.selectedBotID = nil
         controller.state.selectedNodeID = WorkbenchNodeItem.localMacNodeID
-        controller.state.selectedSessionID = standaloneClose.id
+        controller.state.selectedSessionID = closeTab
         controller.window.contentView?.layoutSubtreeIfNeeded()
 
         // Closing `standaloneClose` (when `botLocal` is the last item before it) MUST skip `botLocal`
@@ -130,10 +130,10 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         XCTAssertNil(model.localPTYSession(for: standaloneClose.id))
         XCTAssertEqual(
             controller.state.selectedSessionID,
-            standaloneKeep.id,
+            keepTab,
             "Closing a standalone local tab must skip Bot-owned local sessions and pick the remaining standalone local session"
         )
-        XCTAssertEqual(model.resolveWorkbenchStage(in: controller.state), .localTerminal(sessionID: standaloneKeep.id))
+        XCTAssertEqual(model.resolveWorkbenchStage(in: controller.state), .localTerminal(tabID: keepTab, paneID: standaloneKeep.id))
 
         // Close the final standalone local tab -> fallback MUST NOT select `botLocal.id` (must be nil)!
         let outcome = try XCTUnwrap(model.directoryRows.first { $0.openTab?.tabID == standaloneKeep.id })
@@ -143,12 +143,12 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
             controller.state.selectedSessionID,
             "Closing the last standalone local tab must set selectedSessionID to nil, never fall back to a Bot-owned local session"
         )
-        XCTAssertTrue(model.workbenchWindows.allSatisfy { $0.state.selectedSessionID != botLocal.id })
+        XCTAssertTrue(model.workbenchWindows.allSatisfy { $0.state.selectedSessionID != botTab })
         XCTAssertEqual(model.resolveWorkbenchStage(in: controller.state), .empty)
         XCTAssertNil(model.captureActiveWorkbenchWriteTarget(in: controller.state, window: controller.window))
 
         // Even if selectedSessionID were forcibly pointed at the Bot-owned local session, resolve & delivery both reject.
-        controller.state.selectedSessionID = botLocal.id
+        controller.state.selectedSessionID = botTab
         XCTAssertEqual(model.resolveWorkbenchStage(in: controller.state), .empty)
         XCTAssertNil(model.captureActiveWorkbenchWriteTarget(in: controller.state, window: controller.window))
         controller.state.selectedSessionID = nil
