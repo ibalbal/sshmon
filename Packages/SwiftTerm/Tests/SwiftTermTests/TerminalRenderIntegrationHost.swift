@@ -32,7 +32,7 @@ enum RenderTestOneShotTimer {
                 active?.cancel()
                 if active != nil { continuation.resume() }
             }
-            timer.resume()
+            timer.activate()
         }
     }
 }
@@ -79,35 +79,33 @@ final class RenderTestAsyncSignal: @unchecked Sendable {
     func wait(timeout: TimeInterval, until predicate: @escaping @Sendable () -> Bool) async -> Bool {
         if predicate() { return true }
         return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInteractive))
-            let waiterID: UInt64? = state.withLock { s in
-                if predicate() { return nil }
+            state.withLock { s in
+                if predicate() {
+                    continuation.resume(returning: true)
+                    return
+                }
                 s.nextID &+= 1
                 let id = s.nextID
+                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInteractive))
+                let timeoutNs = Int(min(Double(Int.max), max(1_000_000.0, timeout * 1_000_000_000.0)))
+                timer.schedule(deadline: .now() + .nanoseconds(timeoutNs), leeway: .milliseconds(1))
+                timer.setEventHandler { [weak self] in self?.expire(id) }
+                // Both expiry and signal take this lock and can only remove active timers.
+                timer.activate()
                 s.waiters.append(Waiter(id: id, predicate: predicate, continuation: continuation, timer: timer))
-                return id
             }
-            guard let id = waiterID else {
-                timer.cancel()
-                continuation.resume(returning: true)
-                return
-            }
-            let timeoutNs = Int(min(Double(Int.max), max(1_000_000.0, timeout * 1_000_000_000.0)))
-            timer.schedule(deadline: .now() + .nanoseconds(timeoutNs), leeway: .milliseconds(1))
-            timer.setEventHandler { [weak self] in
-                guard let self else { return }
-                let expired: Waiter? = self.state.withLock { s in
-                    guard let idx = s.waiters.firstIndex(where: { $0.id == id }) else { return nil }
-                    return s.waiters.remove(at: idx)
-                }
-                if let w = expired {
-                    w.timer.setEventHandler(handler: nil)
-                    w.timer.cancel()
-                    w.continuation.resume(returning: w.predicate())
-                }
-            }
-            timer.resume()
         }
+    }
+
+    private func expire(_ id: UInt64) {
+        let expired: Waiter? = state.withLock { s in
+            guard let idx = s.waiters.firstIndex(where: { $0.id == id }) else { return nil }
+            return s.waiters.remove(at: idx)
+        }
+        guard let waiter = expired else { return }
+        waiter.timer.setEventHandler(handler: nil)
+        waiter.timer.cancel()
+        waiter.continuation.resume(returning: waiter.predicate())
     }
 }
 

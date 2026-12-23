@@ -289,6 +289,7 @@ selected_count=0
 for flag in "${TA_SELECTED[@]}"; do selected_count=$((selected_count + flag)); done
 
 ta_init_run
+python3 -B "$ROOT/scripts/lib/test_all_retention.py" "${RUN_DIR%/*}"
 FIXTURE_BUILT_DIR="$RUN_DIR/netd-fixture"
 fixture_env=""
 fixture_used="$FIXTURE_BUILT_DIR"
