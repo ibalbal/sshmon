@@ -46,7 +46,8 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         dock.openTerminal(for: a)
         XCTAssertFalse(dock.preview.isVisible)
         XCTAssertTrue(model.workspaceWindows.isEmpty)
-        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        let workbench = try XCTUnwrap(model.workbenchWindows.last)
         defer { workbench.detachAndClose() }
         let first = try XCTUnwrap(model.existingTerminalSession(for: a))
         try await waitForAirTTYTerminalState("first demo session ready") { first.writeTarget != nil }
@@ -147,7 +148,8 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
 
         // Opening Terminal opens unified standard WorkbenchWindow that stays visible when switching apps.
         dock.openTerminal(for: id)
-        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        let workbench = try XCTUnwrap(model.workbenchWindows.last)
         let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
         try await waitForAirTTYTerminalState("shell ready") { shell.writeTarget != nil }
         shell.core?.send(.text("retained-after-app-switch\r"))
@@ -179,7 +181,8 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
 
         // Opening terminal on A shows green terminal badge in Monitor Dock via model.workspaceTerminalOpenHostIDs.
         dock.openTerminal(for: a)
-        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        let workbench = try XCTUnwrap(model.workbenchWindows.last)
         XCTAssertTrue(model.workspaceTerminalOpenHostIDs.contains(a))
         XCTAssertFalse(dock.preview.isVisible)
 
@@ -328,7 +331,8 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         dock.revealDrawer(focus: false, animated: false)
         let id = model.servers[0].id
         dock.openTerminal(for: id)
-        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        let workbench = try XCTUnwrap(model.workbenchWindows.last)
         defer { workbench.detachAndClose() }
         let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
         try await waitForAirTTYTerminalState("pinned shell ready") { shell.writeTarget != nil }
@@ -382,7 +386,8 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
 
         // Open terminal in unified WorkbenchWindow; columns/rows must already match final geometry BEFORE process start.
         dock.openTerminal(for: id)
-        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        let workbench = try XCTUnwrap(model.workbenchWindows.last)
         defer { workbench.detachAndClose() }
         let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
         let preSettleCols = shell.columns

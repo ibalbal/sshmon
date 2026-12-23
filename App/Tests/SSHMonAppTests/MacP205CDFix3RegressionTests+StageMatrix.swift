@@ -22,7 +22,7 @@ extension MacP205CDFix3RegressionTests {
         let service = harness.service
 
         // Standalone local & remote (with split) terminals.
-        let (standaloneLocal, _) = try await makeConnectedLocalPTY(in: model, title: "standalone-local")
+        let (standaloneLocal, localTransport) = try await makeConnectedLocalPTY(in: model, title: "standalone-local")
         let standaloneRemotePane1 = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
         standaloneRemotePane1.shellIntegrationAutoInject = false
         _ = try await openAirTTYTestTerminal(standaloneRemotePane1, using: service, route: testRoute)
@@ -75,7 +75,7 @@ extension MacP205CDFix3RegressionTests {
         model.workbenchBotStore.archiveBot(archivedBot.id)
 
         // Pure width==0 & threshold unit checks (before mounting any window).
-        let unlaidState = WorkbenchState()
+        let unlaidState = WorkbenchState(app: model.workbenchApp)
         unlaidState.selectedBotID = localBot.id
         unlaidState.botStageMode = .conversation
         unlaidState.botSplitTerminalVisible = true
@@ -95,7 +95,7 @@ extension MacP205CDFix3RegressionTests {
         )
 
         // Mount a real WorkbenchWindowController and drive every `WorkbenchStageContent` case in a table.
-        let controller = model.openPrimaryWorkbenchWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
+        let controller = model.workbenchRouter.ensureWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
         defer { controller.detachAndClose() }
         controller.state.sidebarVisible = false
         controller.state.companionVisible = false
@@ -297,6 +297,24 @@ extension MacP205CDFix3RegressionTests {
             )
         }
 
+        let peer = model.createAdditionalWorkbenchWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
+        model.selectWorkbenchSession(nodeID: WorkbenchNodeItem.localMacNodeID, sessionID: standaloneLocal.id, in: peer)
+        try await waitForAirTTYTerminalState("local palette target") {
+            model.captureActiveWorkbenchWriteTarget(in: peer.state, window: peer.window)?.sessionID == standaloneLocal.id
+        }
+        let palette = TerminalCommandPaletteController()
+        palette.present(model: model, in: peer, showPanel: false)
+        palette.dispatchCommandToTerminal("echo local", execute: true)
+        try await waitForAirTTYTerminalState("local command") {
+            localTransport.writtenPayloads.contains(Data("echo local\r".utf8))
+        }
+        XCTAssertTrue(ptySplit2.writtenData.isEmpty)
+        palette.present(model: model, in: controller, showPanel: false)
+        palette.dispatchCommandToTerminal("echo remote", execute: true)
+        try await waitForAirTTYTerminalState("remote split command") {
+            ptySplit2.writtenData.contains(Data("echo remote\r".utf8))
+        }
+
         await model.shutdown()
     }
 
@@ -436,10 +454,7 @@ extension MacP205CDFix3RegressionTests {
             hostingResolver: DemoTerminalHostingResolver(),
             size: TerminalSize(cols: 80, rows: 24)
         )
-        model.wireLocalPTYSessionCallbacks(session)
-        model.workbenchState.localPTYSessions[session.id] = session
-        model.workbenchState.localSessions.append(session.toSessionItem())
-        model.workbenchState.localPTYRevision &+= 1
+        model.registerLocalPTYSession(session)
         try await waitForAirTTYTerminalState("local PTY \(title) attached") {
             session.isRunning && session.isConnected && session.core?.writeTarget != nil
         }

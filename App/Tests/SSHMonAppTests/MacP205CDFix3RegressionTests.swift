@@ -45,7 +45,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
             initialSessionID: childSession.id
         )
 
-        let controller = model.openPrimaryWorkbenchWindow(selecting: server.id, focus: false)
+        let controller = model.workbenchRouter.ensureWindow(selecting: server.id, focus: false)
         defer { controller.detachAndClose() }
         controller.state.sidebarVisible = false
         controller.state.companionVisible = false
@@ -81,7 +81,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
             "captureActiveWorkbenchWriteTarget must immediately return nil once stage narrows"
         )
 
-        let diffStore = model.diffReviewStore(for: controller.state)
+        let diffStore = model.diffReviewPanel(for: controller.state)
         diffStore.configure(repoPath: "/tmp/airtty-fix3-narrow", workspaceID: "ws-fix3-narrow")
         diffStore.beginComment(at: DiffCommentAnchor(filePath: "Stage.swift", side: .new, line: 12, anchorText: "let x = 1"))
         let added = await diffStore.submitComment(body: "Must be rejected when stage is too narrow for Bot split")
@@ -116,7 +116,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
             initialSessionID: botLocal.id
         )
 
-        let controller = model.openPrimaryWorkbenchWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
+        let controller = model.workbenchRouter.ensureWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
         defer { controller.detachAndClose() }
         controller.state.selectedBotID = nil
         controller.state.selectedNodeID = WorkbenchNodeItem.localMacNodeID
@@ -141,10 +141,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
             controller.state.selectedSessionID,
             "Closing the last standalone local tab must set selectedSessionID to nil, never fall back to a Bot-owned local session"
         )
-        XCTAssertNil(
-            model.workbenchState.selectedSessionID,
-            "Shared WorkbenchState selectedSessionID must also never fall back to a Bot-owned local session"
-        )
+        XCTAssertTrue(model.workbenchWindows.allSatisfy { $0.state.selectedSessionID != botLocal.id })
         XCTAssertEqual(model.resolveWorkbenchStage(in: controller.state), .empty)
         XCTAssertNil(model.captureActiveWorkbenchWriteTarget(in: controller.state, window: controller.window))
 
@@ -154,7 +151,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         XCTAssertNil(model.captureActiveWorkbenchWriteTarget(in: controller.state, window: controller.window))
         controller.state.selectedSessionID = nil
 
-        let diffStore = model.diffReviewStore(for: controller.state)
+        let diffStore = model.diffReviewPanel(for: controller.state)
         diffStore.configure(repoPath: "/tmp/airtty-fix3-local-close", workspaceID: "ws-fix3-local-close")
         diffStore.beginComment(at: DiffCommentAnchor(filePath: "Local.swift", side: .new, line: 8, anchorText: "let y = 2"))
         let added = await diffStore.submitComment(body: "Must never leak to Bot-owned local session")
@@ -187,7 +184,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
             sharedSession.core?.state.modes.bracketedPasteMode == true
         }
 
-        let winA = model.openPrimaryWorkbenchWindow(selecting: server.id, focus: false)
+        let winA = model.workbenchRouter.ensureWindow(selecting: server.id, focus: false)
         let winB = model.createAdditionalWorkbenchWindow(selecting: server.id, focus: false)
         defer {
             winB.detachAndClose()
@@ -216,7 +213,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
             "Window that does not mount the terminal view must return nil writeTarget"
         )
 
-        let diffStore = model.diffReviewStore(for: unmountedController.state)
+        let diffStore = model.diffReviewPanel(for: unmountedController.state)
         diffStore.configure(repoPath: "/tmp/airtty-fix3-contest", workspaceID: "ws-fix3-contest")
         diffStore.beginComment(at: DiffCommentAnchor(filePath: "Contest.swift", side: .new, line: 5, anchorText: "return"))
         let added = await diffStore.submitComment(body: "Unmounted window must not deliver")
@@ -259,7 +256,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
                 && pane2.core?.state.modes.bracketedPasteMode == true
         }
 
-        let controller = model.openPrimaryWorkbenchWindow(selecting: server.id, focus: false)
+        let controller = model.workbenchRouter.ensureWindow(selecting: server.id, focus: false)
         defer { controller.detachAndClose() }
         controller.state.selectedNodeID = server.id
         controller.state.selectedSessionID = pane1.id
@@ -282,7 +279,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         defer { pane2Receipt.finish() }
         pty2.setWriteAction { pane2Receipt.yield($0) }
 
-        let diffStore = model.diffReviewStore(for: controller.state)
+        let diffStore = model.diffReviewPanel(for: controller.state)
         diffStore.configure(repoPath: "/tmp/airtty-fix3-split", workspaceID: "ws-fix3-split")
         diffStore.beginComment(at: DiffCommentAnchor(filePath: "Split.swift", side: .new, line: 20, anchorText: "func run()"))
         let added = await diffStore.submitComment(body: "Deliver strictly to focused split pane 2")
@@ -335,7 +332,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         }
 
         // Open Workbench window hosting the split tab with broadcast enabled.
-        let win1 = model.openPrimaryWorkbenchWindow(selecting: server.id, focus: false)
+        let win1 = model.workbenchRouter.ensureWindow(selecting: server.id, focus: false)
         win1.state.selectedNodeID = server.id
         win1.state.selectedSessionID = paneA.id
         model.syncWorkbenchPresentedRemoteSession(to: paneA.id, in: win1.state, activateIn: win1.window, focus: false)
@@ -363,7 +360,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
             await saveTask.value
         }
 
-        let win2 = model.openPrimaryWorkbenchWindow(selecting: server.id, focus: false)
+        let win2 = model.workbenchRouter.ensureWindow(selecting: server.id, focus: false)
         defer { win2.detachAndClose() }
         win2.state.selectedNodeID = server.id
         win2.state.selectedSessionID = paneA.id

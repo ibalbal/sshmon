@@ -30,7 +30,7 @@ final class WorkbenchWave2ScreenshotTests: XCTestCase {
 
         let localWorkingID = UUID()
         let localIdleID = UUID()
-        model.workbenchState.localSessions = [
+        model.workbenchApp.localSessions = [
             WorkbenchSessionItem(
                 id: localWorkingID, nodeID: WorkbenchNodeItem.localMacNodeID,
                 title: "claude", directory: "~/ios/sshmon", statusText: "运行中",
@@ -66,7 +66,7 @@ final class WorkbenchWave2ScreenshotTests: XCTestCase {
         dbSession.tabState.hasCompletedUnreadTask = true
 
         // 1. Dark mode remote terminal + Telemetry inspector (0 pending approvals -> Inbox hidden!)
-        let state = model.workbenchState
+        let state = WorkbenchState(app: model.workbenchApp)
         state.selectedNodeID = servers[0].id
         state.selectedSessionID = prodSession.id
         state.sidebarVisible = true
@@ -103,7 +103,7 @@ final class WorkbenchWave2ScreenshotTests: XCTestCase {
             commandPreview: "xcodebuild test -scheme SSHMon -only-testing:SSHMonAppTests",
             targetPath: "~/ios/sshmon", riskTier: .tierB, createdAt: now, expiresAt: now.addingTimeInterval(240)
         )
-        state.pendingApprovals = [approval]
+        state.app.pendingApprovals = [approval]
         state.inboxExpanded = true
         state.selectedNodeID = WorkbenchNodeItem.localMacNodeID
         state.selectedSessionID = localWorkingID
@@ -116,7 +116,7 @@ final class WorkbenchWave2ScreenshotTests: XCTestCase {
         )
 
         // 5. Dark mode collapsed sidebar -> compact TopBar Tab Strip (sprites + ×, zero ms)
-        state.pendingApprovals = []
+        state.app.pendingApprovals = []
         state.selectedNodeID = servers[0].id
         state.selectedSessionID = prodSession.id
         state.sidebarVisible = false

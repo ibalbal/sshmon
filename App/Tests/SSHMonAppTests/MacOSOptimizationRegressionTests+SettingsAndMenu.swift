@@ -88,7 +88,8 @@ extension MacOSOptimizationRegressionTests {
     func testMainMenuShortcutsAndSmartWorkspaceRouting() async throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
-        let delegate = ApplicationDelegate()
+        var injectedWindow: NSWindow?
+        let delegate = ApplicationDelegate(keyWindowProvider: { injectedWindow })
         delegate.configureForTesting(model: model)
 
         let mainMenu = try XCTUnwrap(NSApp.mainMenu)
@@ -112,7 +113,7 @@ extension MacOSOptimizationRegressionTests {
 
         let hostID = model.servers[0].id
         let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostID))
-        delegate.testingKeyWindow = workspace.window
+        injectedWindow = workspace.window
         workspace.window.makeFirstResponder(nil)
 
         delegate.newTerminalTab(nil)
@@ -158,7 +159,7 @@ extension MacOSOptimizationRegressionTests {
         XCTAssertNil(workspace.sftpSession)
         XCTAssertEqual(workspace.openTabs.count, 1)
 
-        delegate.testingKeyWindow = nil
+        injectedWindow = nil
         workspace.forceCloseAndDisconnect()
         await model.shutdown()
     }

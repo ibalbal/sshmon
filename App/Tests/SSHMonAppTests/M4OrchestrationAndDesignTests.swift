@@ -26,7 +26,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
             backend: .demo(nowProvider: { Self.fixedNowMs }),
             defaults: defaults,
             nowMs: { Self.fixedNowMs }
-        )
+        ).makePanel()
         XCTAssertEqual(store.entryPlacement, .sidebarBottomCollapsed)
         XCTAssertFalse(store.sidebarSectionExpanded, "N4 requires collapsed sidebar section by default")
         XCTAssertFalse(store.topbarPopoverPresented)
@@ -34,7 +34,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
         store.toggleEntryPlacement()
         XCTAssertEqual(store.entryPlacement, .topbarPopover)
         XCTAssertEqual(
-            defaults.string(forKey: OrchestrationWorkbenchStore.entryPlacementDefaultsKey),
+            defaults.string(forKey: OrchestrationPanelState.entryPlacementDefaultsKey),
             OrchestrationEntryPlacement.topbarPopover.rawValue
         )
 
@@ -42,7 +42,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
             backend: .demo(nowProvider: { Self.fixedNowMs }),
             defaults: defaults,
             nowMs: { Self.fixedNowMs }
-        )
+        ).makePanel()
         XCTAssertEqual(reloaded.entryPlacement, .topbarPopover)
 
         reloaded.topbarPopoverPresented = true
@@ -59,7 +59,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
             backend: .demo(nowProvider: { Self.fixedNowMs }),
             defaults: nil,
             nowMs: { Self.fixedNowMs }
-        )
+        ).makePanel()
         let run = try XCTUnwrap(store.selectedRun)
         XCTAssertEqual(run.nodes.count, 5)
 
@@ -111,7 +111,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
             )
         }
 
-        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs })
+        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
         let gate = try XCTUnwrap(store.pendingGates.first)
 
         // Control character / newline framing injection is caught cleanly via throwing canonicalSigningPayload.
@@ -139,7 +139,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
         backend409.resolveDecisionGate = { _ in
             throw MeshIPCError.apiError(statusCode: 409, message: "already decided")
         }
-        let store409 = OrchestrationWorkbenchStore(backend: backend409, defaults: nil, nowMs: { Self.fixedNowMs })
+        let store409 = OrchestrationWorkbenchStore(backend: backend409, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
         let gate409 = try XCTUnwrap(store409.pendingGates.first)
         let ok409 = await store409.resolveGate(gate409, allow: true, selectedOption: "并发建索引 (推荐)")
         XCTAssertFalse(ok409)
@@ -151,7 +151,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
         backend410.resolveDecisionGate = { _ in
             throw MeshIPCError.apiError(statusCode: 410, message: "expired")
         }
-        let store410 = OrchestrationWorkbenchStore(backend: backend410, defaults: nil, nowMs: { Self.fixedNowMs })
+        let store410 = OrchestrationWorkbenchStore(backend: backend410, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
         let gate410 = try XCTUnwrap(store410.pendingGates.first)
         let ok410 = await store410.resolveGate(gate410, allow: true, selectedOption: "并发建索引 (推荐)")
         XCTAssertFalse(ok410)
@@ -161,12 +161,12 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
         // Double-submit guard rejects re-entrant submission for an in-flight gate ID.
         var backendClean = OrchestrationBackend.demo(nowProvider: { Self.fixedNowMs })
         backendClean.isMASBuild = false
-        let storeDup = OrchestrationWorkbenchStore(backend: backendClean, defaults: nil, nowMs: { Self.fixedNowMs })
+        let storeDup = OrchestrationWorkbenchStore(backend: backendClean, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
         let gateDup = try XCTUnwrap(storeDup.pendingGates.first)
-        storeDup.resolvingGateIDs.insert(gateDup.id)
+        storeDup.data.resolvingGateIDs.insert(gateDup.id)
         let dupResult = await storeDup.resolveGate(gateDup, allow: true)
         XCTAssertFalse(dupResult)
-        storeDup.resolvingGateIDs.remove(gateDup.id)
+        storeDup.data.resolvingGateIDs.remove(gateDup.id)
 
         // Local expiry gate fails before hitting network.
         let expiredGate = DecisionGateRecord(
@@ -185,7 +185,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
     func testNodeDispatchScoreRankingWithGpuToggleAndPressureWarning() async throws {
         var backend = OrchestrationBackend.demo(nowProvider: { Self.fixedNowMs })
         backend.isMASBuild = false
-        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs })
+        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
 
         // Default weights rank eligible nodes by CPU/RAM/Disk/GPU/RTT; low-disk archive node rejected.
         let lowDisk = try XCTUnwrap(store.rankedScores.first { $0.nodeId == "archive-edge-04" })
@@ -215,7 +215,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
     func testHandoffSuggestionBatteryAndLongTaskAndEnvHintFiltering() async throws {
         var backend = OrchestrationBackend.demo(nowProvider: { Self.fixedNowMs })
         backend.isMASBuild = false
-        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs })
+        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
 
         // Plugged in at 15% and < 30m -> no suggestion.
         store.batteryPercent = 15
@@ -250,7 +250,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
     func testAIOpsDualGateBlocksPolicyOffAndUnsafeCommands() async {
         var backend = OrchestrationBackend.demo(nowProvider: { Self.fixedNowMs })
         backend.isMASBuild = false
-        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs })
+        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
 
         // Default allowReadOnlyTriageAgent is false (fail-closed 403).
         XCTAssertFalse(store.allowReadOnlyTriageAgent)
@@ -286,7 +286,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
         let target = try XCTUnwrap(core.writeTarget)
         var backend = OrchestrationBackend.demo(nowProvider: { Self.fixedNowMs })
         backend.isMASBuild = false
-        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs })
+        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
         var pastedCommands: [String] = []
         store.captureActiveWriteTarget = { target }
         store.onPasteFixToBoundTarget = { cmd, boundTarget in
@@ -322,7 +322,7 @@ final class M4OrchestrationAndDesignTests: XCTestCase {
             backend: .masSandbox(),
             defaults: nil,
             nowMs: { Self.fixedNowMs }
-        )
+        ).makePanel()
         XCTAssertTrue(store.isMASBuild)
         store.allowReadOnlyTriageAgent = true
         store.batteryPercent = 10

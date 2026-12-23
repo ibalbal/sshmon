@@ -112,7 +112,7 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         }
 
         // Opening inspector on a narrow window collapses sidebar; opening sidebar collapses inspector.
-        let state = WorkbenchState()
+        let state = WorkbenchState(app: WorkbenchAppState())
         state.sidebarVisible = true
         state.companionVisible = false
         state.setCompanionVisible(true, windowWidth: 820)
@@ -156,7 +156,7 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         XCTAssertEqual(WorkbenchCompanionTab.tab(forShortcutDigit: 3, isLocal: true), .checks)
         XCTAssertEqual(WorkbenchCompanionTab.tab(forShortcutDigit: 4, isLocal: true), .timeline)
 
-        let controller = model.openPrimaryWorkbenchWindow(selecting: hostID, focus: false)
+        let controller = model.workbenchRouter.ensureWindow(selecting: hostID, focus: false)
         defer { controller.detachAndClose() }
         XCTAssertEqual(controller.state.companionTab, .files)
 
@@ -206,7 +206,8 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
     func testInstantShellCloseTabFirstAndSingleWindowRouting() async throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
-        let delegate = ApplicationDelegate()
+        var injectedWindow: NSWindow?
+        let delegate = ApplicationDelegate(keyWindowProvider: { injectedWindow })
         delegate.configureForTesting(model: model)
 
         // Brand unified to AirTTY in Main Menu.
@@ -218,11 +219,12 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         // openTerminal / openSFTP / MonitorDockSession ALL route into WorkbenchWindow (zero legacy WorkspaceWindow!).
         model.openTerminal(for: hostA)
         XCTAssertTrue(model.workspaceWindows.isEmpty, "openTerminal must not spawn legacy WorkspaceWindowController")
-        let wb = try XCTUnwrap(model.workbenchWindowController)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        let wb = try XCTUnwrap(model.workbenchWindows.last)
         XCTAssertEqual(wb.state.selectedNodeID, hostA)
         XCTAssertEqual(model.sessions(for: hostA).count, 1)
 
-        delegate.testingKeyWindow = wb.window
+        injectedWindow = wb.window
         wb.window.makeFirstResponder(nil) // Simulate sidebar / topbar focus.
 
         // ⌘T opens an instant second shell WITHOUT presenting Quick Launcher sheet.
@@ -263,10 +265,10 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         XCTAssertFalse(wb.window.isVisible)
 
         // Multi-window ⌘N creates independent secondary WorkbenchWindow.
-        let win1 = model.openPrimaryWorkbenchWindow(selecting: hostA, focus: false)
+        let win1 = model.workbenchRouter.ensureWindow(selecting: hostA, focus: false)
         let win2 = model.workbenchRouter.openNewWorkbenchWindow(selecting: hostB, focus: false)
         XCTAssertEqual(model.workbenchWindows.count, 2)
-        delegate.testingKeyWindow = win2.window
+        injectedWindow = win2.window
         XCTAssertTrue(delegate.keyWorkbenchController() === win2)
         XCTAssertEqual(win1.state.selectedNodeID, hostA)
         XCTAssertEqual(win2.state.selectedNodeID, hostB)
@@ -279,7 +281,7 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         XCTAssertEqual(model.settingsPresentation.addServerRequestRevision, prevRev + 1)
 
         // Clean teardown.
-        delegate.testingKeyWindow = nil
+        injectedWindow = nil
         win2.detachAndClose()
         win1.detachAndClose()
         XCTAssertTrue(model.workbenchWindows.isEmpty)

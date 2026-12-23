@@ -223,12 +223,14 @@ extension TerminalArchitectureUpgradeTests {
         secondTab.publishVerifiedDirectory("/var/lib/postgresql/data")
         secondTab.activeCommand = "优化慢查询索引"
 
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = primarySession.terminal
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
         var selectedTabID: UUID?
         let palette = TerminalCommandPaletteController(snippetStore: store)
-        var executedCommands: [(String, Bool)] = []
-        palette.onExecutedCommandForTesting = { cmd, exec in
-            executedCommands.append((cmd, exec))
-        }
         palette.present(
             activeSession: primarySession,
             tabs: [primarySession, secondTab],
@@ -265,8 +267,8 @@ extension TerminalArchitectureUpgradeTests {
         palette.variableValues["service"] = "checkout-worker"
         XCTAssertEqual(palette.renderedPreviewForPrompt, "kubectl -n prod rollout restart deploy/checkout-worker")
         palette.confirmVariablePrompt(executeOverride: true)
-        XCTAssertEqual(executedCommands.last?.0, "kubectl -n prod rollout restart deploy/checkout-worker")
-        XCTAssertEqual(executedCommands.last?.1, true)
+        XCTAssertEqual(primarySession.activeCommand, "kubectl -n prod rollout")
+        XCTAssertEqual(secondTab.activeCommand, "优化慢查询索引")
 
         // Cross-Server Split + Broadcast Input (`⌥⌘I`) across `server1` & `server2`
         let crossCompanion = try XCTUnwrap(

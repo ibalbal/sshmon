@@ -42,7 +42,7 @@ final class MacTerminalP205CDScreenshotTests: XCTestCase {
         termSession.core?.send(.text("\u{1b}[32mtest\u{1b}[0m terminal::confirm_target::bound_forget ... \u{1b}[32mok\u{1b}[0m\r\n"))
         _ = termSession.splitRight()
 
-        let state = demoModel.workbenchState
+        let state = WorkbenchState(app: demoModel.workbenchApp)
         state.sidebarVisible = true
         state.companionVisible = false
         state.selectedNodeID = servers[0].id

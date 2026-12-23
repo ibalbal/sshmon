@@ -35,12 +35,12 @@ final class M2Wave2WorkbenchSecurityTests: XCTestCase {
         XCTAssertFalse(planA.isApprovalDigestCurrent)
 
         // Provider cannot pre-approve digest, exceed retry clamp, or hijack multi-wave auto-start.
-        let store = AutopilotWorkbenchStore()
+        let store = AutopilotPanelState()
         store.autoStartMulti = false
         store.mode = .plan
         var startInvocations = 0
-        store.startRunHandler = { _ in startInvocations += 1; return "run-hijack" }
-        store.planProvider = { goal, _, _ in
+        store.data.startRunHandler = { _ in startInvocations += 1; return "run-hijack" }
+        store.data.planProvider = { goal, _, _ in
             AutopilotPlanDraft(
                 goal: goal,
                 subtasks: [
@@ -96,7 +96,7 @@ final class M2Wave2WorkbenchSecurityTests: XCTestCase {
 
     @MainActor
     func testAutopilotStorePreventsDoubleStartCleansUpOrphanedRunAndCancelsTasks() async {
-        let store = AutopilotWorkbenchStore(maxRetries: 3)
+        let store = AutopilotPanelState(maxRetries: 3)
         _ = await store.generatePlan(for: "更新后端并且更新前端")
 
         var startedCount = 0
@@ -104,8 +104,8 @@ final class M2Wave2WorkbenchSecurityTests: XCTestCase {
         let cancelledFlag = OSAllocatedUnfairLock(initialState: false)
         var startCont: CheckedContinuation<String?, Error>?
 
-        store.cancelRunHandler = { cancelledIDs.append($0) }
-        store.startRunHandler = { _ in
+        store.data.cancelRunHandler = { cancelledIDs.append($0) }
+        store.data.startRunHandler = { _ in
             startedCount += 1
             return try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { cont in
@@ -139,7 +139,7 @@ final class M2Wave2WorkbenchSecurityTests: XCTestCase {
             targetNodeLabel: "This Mac",
             maxRetries: 3
         )
-        store.startRunHandler = nil
+        store.data.startRunHandler = nil
         _ = await store.approveAndStart()
         XCTAssertTrue(store.recordRetry(forSubtaskID: "st-1"))
         XCTAssertFalse(store.recordRetry(forSubtaskID: "st-1"))
@@ -267,9 +267,10 @@ final class M2Wave2WorkbenchSecurityTests: XCTestCase {
         let entryB = WorktreeEntry(branch: "feat/b", path: "/tmp/b", state: .dirty, isDirty: true)
 
         let store = WorktreeWorkbenchStore(entries: [entryA, entryB])
-        _ = await store.requestClose(entryA)
-        store.forceConfirmDelete = true
-        store.pendingDeleteEntry = entryB
-        XCTAssertFalse(store.forceConfirmDelete, "Switching pendingDeleteEntry must clear forceConfirmDelete")
+        let panel = WorktreePanelState(data: store)
+        _ = await panel.requestClose(entryA)
+        panel.forceConfirmDelete = true
+        _ = await panel.requestClose(entryB)
+        XCTAssertFalse(panel.forceConfirmDelete, "Switching pendingDeleteEntry must clear forceConfirmDelete")
     }
 }

@@ -137,7 +137,7 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "prod-api-01", host: "203.0.113.20", username: "ops")
         let model = AppModel(isDemo: true, initialServers: [server])
-        let controller = model.openPrimaryWorkbenchWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
+        let controller = model.workbenchRouter.ensureWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
         defer {
             controller.detachAndClose()
             Task { await model.shutdown() }

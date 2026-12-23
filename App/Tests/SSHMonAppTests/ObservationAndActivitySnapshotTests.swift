@@ -301,13 +301,13 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
         model.showInitialPanels()
         defer {
             model.strip?.shutdown()
-            model.workbenchWindowController?.detachAndClose()
+            model.workbenchWindows.forEach { $0.detachAndClose() }
         }
 
         // Fresh install defaults stripVisible = false, clears retired detachedHostIDs, and opens WorkbenchWindow.
         XCTAssertFalse(model.stripVisible)
         XCTAssertTrue(model.detachedHostIDs.isEmpty)
-        XCTAssertNotNil(model.workbenchWindowController)
+        XCTAssertFalse(model.workbenchWindows.isEmpty)
 
         model.toggleServerSidebar()
         let strip = try XCTUnwrap(model.strip)

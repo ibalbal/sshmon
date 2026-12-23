@@ -316,7 +316,7 @@ extension MacColdRestoreAndLifecycleTests {
         }
 
         // Focus A inside a visible Workbench window, capture writeTarget, then switch Workbench focus to B and close A.
-        let workbenchWin = model.openPrimaryWorkbenchWindow(selecting: serverA.id, focus: false)
+        let workbenchWin = model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         defer { workbenchWin.detachAndClose() }
         workbenchWin.state.selectedNodeID = serverA.id
         workbenchWin.state.selectedSessionID = botSession.id
@@ -333,7 +333,7 @@ extension MacColdRestoreAndLifecycleTests {
         model.setActiveTerminalTab(sessionB.id)
         workbenchWin.window.contentView?.layoutSubtreeIfNeeded()
 
-        let diffStore = model.diffReviewStore(for: model.workbenchState)
+        let diffStore = model.diffReviewPanel(for: workbenchWin.state)
         diffStore.configure(repoPath: "/tmp/airtty-diff-test", workspaceID: "ws-bound-test")
         diffStore.beginComment(at: DiffCommentAnchor(filePath: "App.swift", side: .new, line: 12, anchorText: "let x = 1"))
         let added1 = await diffStore.submitComment(body: "Check nil guard")

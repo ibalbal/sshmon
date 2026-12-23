@@ -32,7 +32,7 @@ final class M5EcosystemAndGovernanceTests: XCTestCase {
         let store = EcosystemWorkbenchStore(
             backend: EcosystemBackend.demo(nowProvider: { Self.fixedNowMs }),
             nowMs: { Self.fixedNowMs }
-        )
+        ).makePanel()
 
         for teamID in [EcosystemDemoFixtures.coreTeamID, EcosystemDemoFixtures.stagingTeamID] {
             let entries = EcosystemDemoFixtures.makeAuditEntries(teamId: teamID, nowMs: Self.fixedNowMs)
@@ -67,7 +67,7 @@ final class M5EcosystemAndGovernanceTests: XCTestCase {
             entries[2].prevHash = String(repeating: "f", count: 64)
             return TeamAuditResponse(entries: entries.reversed(), nextBeforeSeq: 0)
         }
-        let tamperedStore = EcosystemWorkbenchStore(backend: tamperedBackend, nowMs: { Self.fixedNowMs })
+        let tamperedStore = EcosystemWorkbenchStore(backend: tamperedBackend, nowMs: { Self.fixedNowMs }).makePanel()
         await tamperedStore.verifyAuditChain()
         if case let .broken(seq, _) = tamperedStore.dualAuditStatus {
             XCTAssertEqual(seq, 3)
@@ -106,7 +106,7 @@ final class M5EcosystemAndGovernanceTests: XCTestCase {
             )
         }
 
-        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs })
+        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs }).makePanel()
         await store.refreshTranscript(sessionId: "sess-acp-1")
 
         XCTAssertTrue(store.transcriptTruncated)
@@ -150,7 +150,7 @@ final class M5EcosystemAndGovernanceTests: XCTestCase {
             return EcosystemDemoFixtures.makeSandboxPlan(for: valid)
         }
 
-        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs })
+        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs }).makePanel()
         store.selectedBackend = .docker
 
         for badPath in ["", "relative/repo", "/etc/passwd", "/Users/dev/.ssh", "/var/run/docker.sock", "/Users/dev/../etc"] {
@@ -199,7 +199,7 @@ final class M5EcosystemAndGovernanceTests: XCTestCase {
         let store = EcosystemWorkbenchStore(
             backend: EcosystemBackend.demo(nowProvider: { Self.fixedNowMs }),
             nowMs: { Self.fixedNowMs }
-        )
+        ).makePanel()
         store.selectedShareId = "share-demo-staging"
         store.setCollabMode(.collabApprove)
         store.setCollabTierA(true)
@@ -248,7 +248,7 @@ final class M5EcosystemAndGovernanceTests: XCTestCase {
         let store = EcosystemWorkbenchStore(
             backend: EcosystemBackend.demo(nowProvider: { Self.fixedNowMs }),
             nowMs: { Self.fixedNowMs }
-        )
+        ).makePanel()
         let soleOwner = try XCTUnwrap(store.members.first { $0.role == .owner })
         XCTAssertEqual(store.ownerCount, 1)
         XCTAssertFalse(store.canChangeRole(for: soleOwner, to: .admin))
@@ -289,7 +289,7 @@ final class M5EcosystemAndGovernanceTests: XCTestCase {
             }
         }
 
-        let store = EcosystemWorkbenchStore(backend: masBackend, nowMs: { Self.fixedNowMs })
+        let store = EcosystemWorkbenchStore(backend: masBackend, nowMs: { Self.fixedNowMs }).makePanel()
         store.workspacePathInput = "/Users/dev/workspace/app"
         let ran = await store.runSandboxPlan()
         XCTAssertFalse(ran)
@@ -318,7 +318,7 @@ final class M5EcosystemAndGovernanceTests: XCTestCase {
             throw EcosystemError.mapHTTPStatus(402, rawMessage: "team license required for additional seats")
         }
 
-        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs })
+        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs }).makePanel()
         store.teams = EcosystemDemoFixtures.makeTeams(nowMs: Self.fixedNowMs)
 
         let slowTaskA = Task { @MainActor in await store.selectTeam(teamA) }
@@ -364,15 +364,15 @@ final class M5EcosystemAndGovernanceTests: XCTestCase {
         XCTAssertEqual(sorted.map(\.regionCode), ["ap-northeast-1", "us-west-2", "eu-central-1"])
 
         // Fail-closed share collab helper matrix (nil, readonly_spectate, collab_approve, Tier C always false).
-        XCTAssertFalse(EcosystemWorkbenchStore.canSendPTYInput(for: nil))
-        XCTAssertFalse(EcosystemWorkbenchStore.canApprove(for: nil, tier: .tierA))
+        XCTAssertFalse(EcosystemPanelState.canSendPTYInput(for: nil))
+        XCTAssertFalse(EcosystemPanelState.canApprove(for: nil, tier: .tierA))
         let roPolicy = ShareCollabPolicy(shareId: "s-1", mode: .readonlySpectate, allowApprovalTierA: true)
-        XCTAssertFalse(EcosystemWorkbenchStore.canApprove(for: roPolicy, tier: .tierA))
+        XCTAssertFalse(EcosystemPanelState.canApprove(for: roPolicy, tier: .tierA))
         let caPolicy = ShareCollabPolicy(shareId: "s-1", mode: .collabApprove, allowApprovalTierA: true, allowApprovalTierB: false, allowApprovalTierC: true)
-        XCTAssertFalse(EcosystemWorkbenchStore.canSendPTYInput(for: caPolicy))
-        XCTAssertTrue(EcosystemWorkbenchStore.canApprove(for: caPolicy, tier: .tierA))
-        XCTAssertFalse(EcosystemWorkbenchStore.canApprove(for: caPolicy, tier: .tierB))
-        XCTAssertFalse(EcosystemWorkbenchStore.canApprove(for: caPolicy, tier: .tierC))
+        XCTAssertFalse(EcosystemPanelState.canSendPTYInput(for: caPolicy))
+        XCTAssertTrue(EcosystemPanelState.canApprove(for: caPolicy, tier: .tierA))
+        XCTAssertFalse(EcosystemPanelState.canApprove(for: caPolicy, tier: .tierB))
+        XCTAssertFalse(EcosystemPanelState.canApprove(for: caPolicy, tier: .tierC))
 
         // HTTP client wire check: exact PUT collab fields (Tier C false), 401/402/404 mapping, and 204 DELETE.
         final class ReqBox: @unchecked Sendable { var lastBody: Data?; var lastAuth: String? }

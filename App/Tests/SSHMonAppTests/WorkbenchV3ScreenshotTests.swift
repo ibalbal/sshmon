@@ -49,7 +49,7 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
         standaloneRemote.core?.send(.text("\u{1b}[36mops@prod-api-01\u{1b}[0m:\u{1b}[34m/srv/airtty-api\u{1b}[0m$ "))
 
         let localStandaloneID = UUID()
-        model.workbenchState.localSessions = [
+        model.workbenchApp.localSessions = [
             WorkbenchSessionItem(
                 id: localStandaloneID,
                 nodeID: WorkbenchNodeItem.localMacNodeID,
@@ -79,16 +79,17 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
             term.core?.send(.text("\u{1b}[33mRUN \u{1b}[0m  mesh/netd   TestQuotaDualWindowRemainingPercent...\r\n"))
         }
 
-        let state = model.workbenchState
+        let controller = model.makeWorkbenchWindow()
+        let state = controller.state
         state.sidebarWidth = WorkbenchLayoutMetrics.sidebarDefaultWidth
         state.sidebarVisible = true
         state.companionVisible = false
-        state.pendingApprovals = []
+        state.app.pendingApprovals = []
         state.botComposerVisible = true
         state.terminalCmdKBarVisible = false
 
         // 1. Dark: Bot stage (3-section sidebar, 3-part Bot rows, multi-node pills, live terminal, 36pt instruction bar, 26pt quota footer).
-        model.selectWorkbenchBot(workingBot.id)
+        model.selectWorkbenchBot(workingBot.id, in: controller)
         try await renderView(
             WorkbenchRootView(model: model, state: state)
                 .ignoresSafeArea(.container, edges: .top)
@@ -143,7 +144,7 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
         )
 
         // 2. Dark: Pure standalone `终端` selected (ZERO Bot header, ZERO AI input bar clutter, clean 64pt chrome).
-        model.selectWorkbenchSession(nodeID: servers[0].id, sessionID: standaloneRemote.id)
+        model.selectWorkbenchSession(nodeID: servers[0].id, sessionID: standaloneRemote.id, in: controller)
         state.terminalCmdKBarVisible = false
         state.pinTerminalAIBar = false
         try await renderView(
@@ -219,9 +220,9 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
             createdAt: fixedNow,
             expiresAt: fixedNow.addingTimeInterval(240)
         )
-        state.pendingApprovals = [tierBApproval]
+        state.app.pendingApprovals = [tierBApproval]
         state.inboxExpanded = true
-        model.selectWorkbenchBot(pausedBot.id)
+        model.selectWorkbenchBot(pausedBot.id, in: controller)
         try await renderView(
             WorkbenchRootView(model: model, state: state)
                 .ignoresSafeArea(.container, edges: .top)
@@ -233,10 +234,10 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
         )
 
         // 6. Narrow 760×480 dark window (<960pt mutex, >=420pt terminal floor, compact `5h 62% · 周 78%` fold).
-        state.pendingApprovals = []
+        state.app.pendingApprovals = []
         model.meshController.status.loggedIn = true
         model.meshController.status.user = MeshUserInfo(id: "u-demo", username: "alex.ops")
-        model.selectWorkbenchBot(workingBot.id)
+        model.selectWorkbenchBot(workingBot.id, in: controller)
         state.sidebarVisible = true
         state.companionVisible = true // Must auto-collapse below 960pt!
         state.sidebarWidth = 256
