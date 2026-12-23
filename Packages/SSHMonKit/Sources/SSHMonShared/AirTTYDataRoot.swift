@@ -40,7 +40,24 @@ public struct AirTTYDataRoot: Sendable {
         mobileDirectory.appendingPathComponent(BrandConstants.iosMobileMeshDirName, isDirectory: true)
     }
 
-    public var allowsAppGroup: Bool { persistenceDirectory != nil && !paths.isOverridden }
+    private var isProduction: Bool { persistenceDirectory != nil && !paths.isOverridden }
+    public var allowsAppGroup: Bool { isProduction }
+
+    public var snapshots: (directory: URL?, shared: Bool) {
+        if allowsAppGroup, let group = WidgetSnapshotContract.sharedDirectory() {
+            return (group, true)
+        }
+        return (persistenceDirectory?.appendingPathComponent(WidgetSnapshotContract.directoryName, isDirectory: true), false)
+    }
+
+    public var macCredentialService: String { service(BrandConstants.macBundleID + ".credentials") }
+    public var iosSecretService: String { service(BrandConstants.iosBundleID + ".secrets") }
+
+    private func service(_ name: String) -> String {
+        guard !isProduction else { return name }
+        let identifier = Data(paths.directory.path.utf8).base64EncodedString()
+        return "\(name).isolated.\(identifier)"
+    }
 
     public static func systemPreference(_ key: String) -> Any? {
         CFPreferencesCopyValue(key as CFString, kCFPreferencesAnyApplication,

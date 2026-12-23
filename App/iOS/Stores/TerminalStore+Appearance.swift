@@ -7,36 +7,14 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
-public enum IsolatedTerminalAppearanceDefaultsError: Error, Equatable {
-    case invalidSuiteName(String)
-}
-
+#if DEBUG
 extension TerminalAppearanceStore {
-    /// Single throwing implementation that creates an isolated in-memory suite.
-    public static func makeIsolatedDefaults(
-        suiteName: String = "com.airtty.ios.ephemeral.terminalAppearance.\(UUID().uuidString)"
-    ) throws -> AirTTYPreferences {
-        guard !suiteName.isEmpty, suiteName != "NSGlobalDomain" else {
-            throw IsolatedTerminalAppearanceDefaultsError.invalidSuiteName(suiteName)
-        }
-        return AirTTYPreferences()
-    }
-
-    #if DEBUG
-    /// Preview / Demo convenience entry delegating to `makeIsolatedDefaults(suiteName:)`
-    /// with explicit failure handling (never silently swallows errors).
     @MainActor
-    public static func makeIsolated(
-        suiteName: String = "com.airtty.ios.ephemeral.terminalAppearance.\(UUID().uuidString)"
-    ) -> TerminalAppearanceStore {
-        do {
-            return TerminalAppearanceStore(defaults: try makeIsolatedDefaults(suiteName: suiteName))
-        } catch {
-            preconditionFailure("Invalid isolated preference suite '\(suiteName)': \(error)")
-        }
+    public static func makeIsolated() -> TerminalAppearanceStore {
+        TerminalAppearanceStore(defaults: AirTTYPreferences())
     }
-    #endif
 }
+#endif
 
 /// Centralized iOS platform appearance policy: base font bounds (11–22 pt, User Ruling F),
 /// Dynamic Type scaling, half-point quantization, value-typed Metal presentation/palette

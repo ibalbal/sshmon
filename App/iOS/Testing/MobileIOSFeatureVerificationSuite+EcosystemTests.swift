@@ -160,7 +160,7 @@ extension MobileIOSFeatureVerificationSuite {
             }
 
             // Controller PTY lock + MobileDiffTerminalBridge.deliver fail-closed (0 bytes written) + APNs quick-action check.
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.eco.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-eco-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }

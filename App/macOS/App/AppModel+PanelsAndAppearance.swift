@@ -279,11 +279,7 @@ extension AppModel {
     }
 
     func updateAppAppearance(_ value: PanelAppearance) {
-        appAppearance = value
-        stripAppearance = value
-        if defaults === AirTTYDataRoot.process.defaults {
-            AppAppearanceStore.shared.set(value)
-        }
+        appearanceStore.set(value)
         var didMutatePreferences = false
         if defaultPanelPreferences.appearance != value {
             panelPreferences.updateDefaults { $0.appearance = value }
@@ -302,6 +298,7 @@ extension AppModel {
         if didMutatePreferences {
             panelPreferencesRevision &+= 1
         }
+        appearanceDidChange?(value)
         strip?.setAppearance(value)
         for wb in workbenchWindows { wb.applyAppearance(value) }
         for workspace in workspaceWindows { workspace.applyAppearance(value) }
@@ -309,15 +306,10 @@ extension AppModel {
         switch value {
         case .dark: isDark = true
         case .light: isDark = false
-        case .system: isDark = AppAppearanceStore.shared.resolvedIsDark()
+        case .system: isDark = appearanceStore.resolvedIsDark()
         }
         for session in terminalSessions { session.refreshAppearance(isDark: isDark) }
         for localSession in workbenchApp.localPTYSessions.values { localSession.refreshAppearance(isDark: isDark) }
-        appearanceDidChange?(value)
-        if !isDemo {
-            defaults.set(value.rawValue, forKey: "app.appearance.v1")
-            defaults.set(value.rawValue, forKey: "strip.appearance.v1")
-        }
     }
 
     /// Shuts down UI clients and local streams. By default (`stopBackgroundDaemon == false`,

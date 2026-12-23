@@ -18,6 +18,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from test_all_results import ReportError, print_counts, write_rows
 
@@ -126,13 +127,18 @@ def run_on_simulator(
     console_log = os.path.join(run_dir, f"ios-tests-{label}.console.log")
     print(f"ios-tests: [{label}] launching MobileIOSFeatureVerificationSuite...")
     try:
-        with open(console_log, "w", encoding="utf-8") as log_handle:
+        # simctl launches an application without XCTest. Give process-scoped
+        # stores (including the Keychain service) a unique, short root too.
+        with tempfile.TemporaryDirectory(prefix="airtty-ios-", dir="/tmp") as root, open(
+            console_log, "w", encoding="utf-8"
+        ) as log_handle:
             launch = subprocess.run(
                 [
                     "xcrun", "simctl", "launch", "--terminate-running-process", "--console-pty",
                     udid, bundle_id,
                     "--run-ios-unit-tests", f"--test-report={device_report}",
                 ],
+                env={**os.environ, "SIMCTL_CHILD_AIRTTY_DATA_ROOT": root},
                 stdin=subprocess.DEVNULL,
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,

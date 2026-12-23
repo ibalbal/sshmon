@@ -1,3 +1,4 @@
+import SSHMonShared
 #if os(macOS)
 import CryptoKit
 import Foundation
@@ -196,7 +197,7 @@ public final class SecureEnclaveKeyManager: @unchecked Sendable {
         keyURI: String,
         comment: String,
         requireBiometry: Bool = true,
-        credentialStore: any CredentialsStoring = CredentialsStore()
+        credentialStore: any CredentialsStoring = CredentialsStore(service: AirTTYDataRoot.process.macCredentialService)
     ) throws -> SecureEnclaveSSHKeyMaterial {
         let cleanURI = keyURI.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let activeProvider = lock.withLock { provider }
@@ -215,7 +216,7 @@ public final class SecureEnclaveKeyManager: @unchecked Sendable {
         )
     }
 
-    public func deleteKey(keyURI: String, credentialStore: any CredentialsStoring = CredentialsStore()) throws {
+    public func deleteKey(keyURI: String, credentialStore: any CredentialsStoring = CredentialsStore(service: AirTTYDataRoot.process.macCredentialService)) throws {
         let cleanURI = keyURI.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         try credentialStore.delete(reference: Self.tokenReference(forKeyURI: cleanURI))
         try credentialStore.delete(reference: Self.publicKeyReference(forKeyURI: cleanURI))
@@ -256,7 +257,7 @@ public final class SecureEnclaveKeyManager: @unchecked Sendable {
         credentialStore: (any CredentialsStoring)?
     ) throws -> Data {
         let cleanURI = keyURI.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let store = credentialStore ?? CredentialsStore(allowInteraction: allowUserInteraction)
+        let store = credentialStore ?? CredentialsStore(service: AirTTYDataRoot.process.macCredentialService, allowInteraction: allowUserInteraction)
         guard let tokenBase64 = try store.read(reference: Self.tokenReference(forKeyURI: cleanURI)),
               let tokenData = Data(base64Encoded: tokenBase64.trimmingCharacters(in: .whitespacesAndNewlines)),
               !tokenData.isEmpty else {

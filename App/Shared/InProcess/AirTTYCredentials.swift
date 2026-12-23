@@ -1,3 +1,4 @@
+import SSHMonShared
 import SSHMonCore
 #if os(macOS)
 import SSHMonSSHMac
@@ -5,7 +6,7 @@ import SSHMonSSHMac
 
 enum AirTTYCredentials {
     #if os(macOS)
-    static let store = CredentialsStore()
+    static let store = CredentialsStore(service: AirTTYDataRoot.process.macCredentialService)
     static var presentationStore: (any AirTTYCredentialStore)? { store }
     #else
     /// iOS has no fixed-key password store: confirmed passwords commit a revision through `FleetStore`.

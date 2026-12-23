@@ -11,7 +11,7 @@ extension MobileIOSFeatureVerificationSuite {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let service = FakeConnectionService(defaultRoute: .init(kind: .lan, engine: .netd, rttMs: 4, peerService: .peer, observedAt: Date()))
         let registry = MobileTerminalWindowRenderRegistry()
-        let appearance = TerminalAppearanceStore.makeIsolated(suiteName: UUID().uuidString)
+        let appearance = TerminalAppearanceStore.makeIsolated()
         let trust: MobileTerminalTrustContext
         let checkpoints: TerminalCheckpointStore
         var peers = [MeshPeerRuntimeStatus]()

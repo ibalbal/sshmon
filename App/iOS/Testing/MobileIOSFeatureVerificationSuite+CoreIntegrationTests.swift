@@ -40,6 +40,7 @@ extension MobileIOSFeatureVerificationSuite {
     }
 
     static func runCoreIntegrationChecks(
+        backend: IsolatedMemoryKeychainBackend,
         check: (String, () throws -> Void) -> Void,
         checkAsync: (String, @MainActor () async throws -> Void) async -> Void
     ) async {
@@ -55,7 +56,7 @@ extension MobileIOSFeatureVerificationSuite {
             let cp = TerminalCheckpointStore(directory: dir)
             let isolatedAuth = AuthStore.makeIsolated(
                 service: "com.airtty.ios.test.auth.p0.\(UUID().uuidString)",
-                account: "mesh.auth.bundle.p0.\(UUID().uuidString)"
+                account: "mesh.auth.bundle.p0.\(UUID().uuidString)", backend: backend
             )
             defer { isolatedAuth.cleanup() }
             let auth = isolatedAuth.store
@@ -82,7 +83,7 @@ extension MobileIOSFeatureVerificationSuite {
             let layoutDir = baseDir.appendingPathComponent("layout", isDirectory: true)
             let cpStore = TerminalCheckpointStore(directory: cpDir)
             let layoutStore = TerminalWorkspaceLayoutStore(directoryURL: layoutDir)
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.cold.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
             let (trustA, _, _) = try makeVerifiedTrust(accountUserID: "acct-cold", checkpoints: cpStore)
 
@@ -217,7 +218,7 @@ extension MobileIOSFeatureVerificationSuite {
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(baseDir) }
             let cpStore = TerminalCheckpointStore(directory: baseDir.appendingPathComponent("cp", isDirectory: true))
             let layoutStore = TerminalWorkspaceLayoutStore(directoryURL: baseDir.appendingPathComponent("layout", isDirectory: true))
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.logout.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
             let service = FakeConnectionService(defaultRoute: AirTTYRoute(kind: .lan, engine: .netd, rttMs: 5, peerService: .peer, observedAt: Date()))
             let (trustA, _, _) = try makeVerifiedTrust(accountUserID: "user-A", checkpoints: cpStore)
@@ -274,7 +275,7 @@ extension MobileIOSFeatureVerificationSuite {
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(baseDir) }
             let cpStore = TerminalCheckpointStore(directory: baseDir.appendingPathComponent("cp", isDirectory: true))
             let layoutStore = TerminalWorkspaceLayoutStore(directoryURL: baseDir.appendingPathComponent("layout", isDirectory: true))
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.confirm.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
             let (trust, _, _) = try makeVerifiedTrust(accountUserID: "user-confirm", checkpoints: cpStore)
 

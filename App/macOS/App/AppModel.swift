@@ -62,8 +62,9 @@ final class AppModel {
     var isUpdatingServers = false
     var stripVisible = false
     var stripOpacity: Double = 0.96
-    var stripAppearance: PanelAppearance = .dark
-    var appAppearance: PanelAppearance = .dark
+    let appearanceStore: AppAppearanceStore
+    var stripAppearance: PanelAppearance { appearanceStore.value }
+    var appAppearance: PanelAppearance { appearanceStore.value }
     var globalHotKeyEnabled = true
     var backupMessage = ""
     var dockPreferences = MonitorDockPreferences()
@@ -145,18 +146,18 @@ final class AppModel {
     }
 
     init(isDemo: Bool,
-         sharedDirectory: URL? = nil,
          autoLaunchMeshDaemon: Bool = true,
-         dataRoot: AirTTYDataRoot = .memory(),
+         storage: MacAppStorage = .memory(),
          customMeshController: MeshDaemonController? = nil,
          customIdleSleepController: IdleSleepAssertionController? = nil,
          initialServers: [ServerDefinition]? = nil,
          connectionService: (any ConnectionService)? = nil,
          terminalAppearanceStore: TerminalAppearanceStore? = nil,
          terminalCloseConfirmation: MacTerminalCloseConfirmation = MacTerminalCloseConfirmation(),
-         terminalCheckpointStore: TerminalCheckpointStore? = nil,
-         sshMaterialStorage: SSHMaterialStorage = .init()) {
-        self.sshMaterialStorage = sshMaterialStorage
+         terminalCheckpointStore: TerminalCheckpointStore? = nil) {
+        let dataRoot = storage.root
+        self.sshMaterialStorage = storage.materials
+        self.appearanceStore = storage.appearance
         self.isDemo = isDemo
         self.dataRoot = dataRoot
         let defaults = dataRoot.defaults
@@ -164,7 +165,7 @@ final class AppModel {
         self.connectionService = connectionService ?? (isDemo ? FakeConnectionService() : nil)
         panelPreferences = PanelPreferencesStore(defaults: isDemo ? nil : defaults)
         defaultPanelPreferences = panelPreferences.defaultPreferences
-        services = MonitoringServices(isDemo: isDemo, dataRoot: dataRoot, sharedDirectory: sharedDirectory)
+        services = MonitoringServices(isDemo: isDemo, dataRoot: dataRoot)
         meshController = customMeshController ?? MeshDaemonController(
             isDemo: isDemo,
             autoLaunchDaemon: autoLaunchMeshDaemon,
@@ -238,17 +239,11 @@ final class AppModel {
         // After the identity profiles: a record's wire username can come from its profile.
         credentialBindingRegistry.syncSnapshot(servers: servers, jumps: jumpChannels)
         stripOpacity = defaults.object(forKey: "strip.opacity.v1") as? Double ?? 0.96
-        let savedAppAppearance = defaults.string(forKey: "app.appearance.v1").flatMap(PanelAppearance.init(rawValue:))
-            ?? defaults.string(forKey: "strip.appearance.v1").flatMap(PanelAppearance.init(rawValue:))
-            ?? defaultPanelPreferences.appearance
-        appAppearance = savedAppAppearance
-        stripAppearance = savedAppAppearance
+        appearanceStore.inheritPanelAppearance(defaultPanelPreferences.appearance)
+        let savedAppAppearance = appearanceStore.value
         if defaultPanelPreferences.appearance != savedAppAppearance {
             panelPreferences.updateDefaults { $0.appearance = savedAppAppearance }
             defaultPanelPreferences = panelPreferences.defaultPreferences
-        }
-        if !isDemo, defaults === AirTTYDataRoot.process.defaults {
-            AppAppearanceStore.shared.set(savedAppAppearance)
         }
         globalHotKeyEnabled = isDemo ? false : (defaults.object(forKey: "shortcut.toggle-workspace.enabled.v1") as? Bool ?? true)
         selectedID = servers.first?.id

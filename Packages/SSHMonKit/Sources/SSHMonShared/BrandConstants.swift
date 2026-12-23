@@ -23,8 +23,6 @@ public enum BrandConstants {
     public static let macDemoBundleID = "\(macBundleID).demo"
     public static let iosBundleID = "\(bundleIDPrefix).ios"
     public static let iosAppGroup = "group.\(iosBundleID)"
-    public static let macCredentialsKeychainService = "\(macBundleID).credentials"
-    public static let iosSecretsKeychainService = "\(iosBundleID).secrets"
     public static let iosKeychainAccessGroupSuffix = "\(iosBundleID).shared"
 
     /// Builds a deep-link share URL string (e.g. `airtty://share/AT-8K2P-9X4A?server=...`).

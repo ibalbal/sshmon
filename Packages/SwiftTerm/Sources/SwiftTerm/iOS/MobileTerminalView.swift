@@ -189,10 +189,6 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
         clipsToBounds = true
         isAccessibilityElement = false
 
-        let toolbar = MobileTerminalAccessoryToolbar(frame: CGRect(x: 0, y: 0, width: 390, height: 48))
-        toolbar.attach(to: self)
-        _accessoryToolbar = toolbar
-
         registerForTraitChanges([UITraitDisplayScale.self]) { (self: MobileTerminalView, _) in
             self.syncActiveMetalLayerGeometry()
             self.notifyVisibilityIfNeeded()

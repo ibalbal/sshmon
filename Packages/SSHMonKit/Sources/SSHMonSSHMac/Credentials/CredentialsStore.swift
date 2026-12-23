@@ -22,7 +22,7 @@ public protocol CredentialsPublicKeyMetadataProviding: Sendable {
 public final class CredentialsStore: CredentialsStoring, CredentialsPublicKeyMetadataProviding, AirTTYCredentialStore, @unchecked Sendable {
     private let service: String
     private let allowInteraction: Bool
-    public init(service: String = BrandConstants.macCredentialsKeychainService, allowInteraction: Bool = true) {
+    public init(service: String, allowInteraction: Bool = true) {
         self.service = service; self.allowInteraction = allowInteraction
     }
 

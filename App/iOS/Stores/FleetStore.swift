@@ -21,7 +21,7 @@ public final class FleetStore {
     public var localServers: [ServerDefinition] { configuration.localServers }
     public var jumpChannels: [SSHJumpChannel] { configuration.jumpChannels }
     public var credentialBindingRegistry: AirTTYCredentialBindingRegistry { configuration.credentialBindingRegistry }
-    public var isDemoMode: Bool = false {
+    public var isDemoMode: Bool {
         didSet {
             dataRoot.defaults.set(isDemoMode, forKey: "ios.demo.mode.v1")
             onCatalogChanged?()
@@ -120,8 +120,13 @@ public final class FleetStore {
 
     let dataRoot: AirTTYDataRoot
 
-    public init(dataRoot: AirTTYDataRoot, keychainStore: MobileKeychainStore = .shared) {
+    public convenience init(dataRoot: AirTTYDataRoot) {
+        self.init(dataRoot: dataRoot, keychainStore: MobileKeychainStore(service: dataRoot.iosSecretService))
+    }
+
+    public init(dataRoot: AirTTYDataRoot, keychainStore: MobileKeychainStore) {
         self.dataRoot = dataRoot
+        self.isDemoMode = dataRoot.defaults.bool(forKey: "ios.demo.mode.v1")
         configuration = FleetConfigurationStore(
             directory: dataRoot.mobileDirectory.appendingPathComponent("SSHMonIOSConfigs", isDirectory: true),
             keychain: keychainStore
@@ -135,7 +140,6 @@ public final class FleetStore {
             setPollError(error.localizedDescription)
         }
         loadLocalConfigurations()
-        isDemoMode = dataRoot.defaults.bool(forKey: "ios.demo.mode.v1")
     }
 
     public func restoreCachedCloudHosts(hasAuth: Bool) {

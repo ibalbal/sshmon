@@ -96,17 +96,11 @@ struct SSHMonIOSApp: App {
         let opts = DebugLaunchOptions.parse()
         self.debugOptions = opts
         if ProcessInfo.processInfo.arguments.contains("--run-ios-unit-tests") {
-            let isolated = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.root")
-            let isolatedAuthKeychain = MobileKeychainStore(service: "com.airtty.ios.test.root.auth")
             _model = State(initialValue: MobileAppModel(
-                autoBootstrap: false,
-                terminalAppearanceStore: isolated,
-                authKeychainStore: isolatedAuthKeychain
+                autoBootstrap: false, terminalAppearanceStore: .makeIsolated()
             ))
         } else if opts.isDemo || opts.screen != nil {
-            let demoAppearanceStore = TerminalAppearanceStore.makeIsolated(
-                suiteName: "com.airtty.ios.demo.terminalAppearance"
-            )
+            let demoAppearanceStore = TerminalAppearanceStore.makeIsolated()
             let demoModel = MobileAppModel(
                 autoBootstrap: false,
                 terminalAppearanceStore: demoAppearanceStore,

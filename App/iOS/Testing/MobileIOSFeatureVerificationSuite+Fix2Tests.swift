@@ -29,7 +29,7 @@ extension MobileIOSFeatureVerificationSuite {
 
             let cpStore = TerminalCheckpointStore(directory: cpDir)
             let layoutStore = TerminalWorkspaceLayoutStore(directoryURL: layoutDir)
-            let appearance = TerminalAppearanceStore.makeIsolated(suiteName: "com.airtty.ios.test.fix2.retry.\(UUID().uuidString)")
+            let appearance = TerminalAppearanceStore.makeIsolated()
             let registry = MobileTerminalWindowRenderRegistry()
 
             let user = MeshUserInfo(id: "u-fix2", username: "fix2", role: "admin", maxNodes: 10, relayKbpsCap: 4096)

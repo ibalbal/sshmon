@@ -11,9 +11,11 @@ actor PersistenceBackend {
     private var snapshots: AtomicSnapshotStore?
     private var lastMaintenance: Date?
 
-    init(directory: URL?, sharedDirectory: URL?) {
-        self.directory = directory
-        snapshotDirectory = sharedDirectory ?? directory?.appendingPathComponent("Snapshots", isDirectory: true)
+    nonisolated let widgetSharingEnabled: Bool
+
+    init(dataRoot: AirTTYDataRoot) {
+        directory = dataRoot.persistenceDirectory
+        (snapshotDirectory, widgetSharingEnabled) = dataRoot.snapshots
     }
 
     private func prepareHistory() async throws {

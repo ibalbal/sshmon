@@ -93,7 +93,7 @@ extension MobileIOSFeatureVerificationSuite {
         check: (String, () throws -> Void) -> Void,
         checkAsync: (String, @MainActor () async throws -> Void) async -> Void
     ) async {
-        check("P2-06B B1: Single composition root ownership, invalid suite throws, and zero extra preference keys") {
+        check("P2-06B B1: Single composition root ownership and zero extra preference keys") {
             let defaults = AirTTYPreferences()
             let cpDir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-b1-\(UUID().uuidString)", isDirectory: true)
             defer { MobileTerminalSessionControllerTests.removeTempDirectory(cpDir) }
@@ -109,17 +109,12 @@ extension MobileIOSFeatureVerificationSuite {
                 throw TestFailure("MobileAppModel and TerminalStore must share injected appearanceStore and single windowRenderRegistry")
             }
 
-            let (s1, _) = makeAppearanceSession(title: "b1-1", host: "198.51.100.1", appearance: shared, registry: model.windowRenderRegistry, checkpoints: model.terminalCheckpointStore)
+            let (s1, firstView) = makeAppearanceSession(title: "b1-1", host: "198.51.100.1", appearance: shared, registry: model.windowRenderRegistry, checkpoints: model.terminalCheckpointStore)
             let (s2, _) = makeAppearanceSession(title: "b1-2", host: "198.51.100.1", appearance: shared, registry: model.windowRenderRegistry, checkpoints: model.terminalCheckpointStore)
             model.terminalStore.registerSessions([s1, s2], selecting: s1.id)
             guard s1.appearanceStore === shared, s2.appearanceStore === shared else {
                 throw TestFailure("Registered sessions must share the exact injected Store")
             }
-
-            do {
-                _ = try TerminalAppearanceStore.makeIsolatedDefaults(suiteName: "NSGlobalDomain")
-                throw TestFailure("Expected makeIsolatedDefaults(suiteName: globalDomain) to throw")
-            } catch IsolatedTerminalAppearanceDefaultsError.invalidSuiteName {}
 
             s1.adjustFontSize(by: 1.5); s1.resetFontSize()
             guard defaults.isolatedValues.isEmpty else {
@@ -129,6 +124,16 @@ extension MobileIOSFeatureVerificationSuite {
             let writtenKeys = Array(defaults.isolatedValues.keys)
             guard writtenKeys.count == 1, TerminalAppearanceStore(defaults: defaults).fontSize == 16.0 else {
                 throw TestFailure("Expected strictly one Store-owned key written, got \(writtenKeys)")
+            }
+
+            guard let toolbar = firstView.accessoryToolbar else { throw TestFailure("Missing toolbar") }
+            let slots = Array(toolbar.activeSlots.reversed())
+            toolbar.updateSlots(slots)
+            let (_, restored) = makeAppearanceSession(title: "restored", host: "198.51.100.1", appearance: shared,
+                                                      registry: model.windowRenderRegistry, checkpoints: model.terminalCheckpointStore)
+            guard restored.accessoryToolbar?.activeSlots == slots,
+                  defaults.stringArray(forKey: MobileTerminalAccessoryToolbar.slotsDefaultsKey) == slots.map(\.rawValue) else {
+                throw TestFailure("Toolbar edits must survive recreation within the injected store")
             }
         }
 

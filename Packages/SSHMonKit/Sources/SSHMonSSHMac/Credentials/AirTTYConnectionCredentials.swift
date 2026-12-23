@@ -1,3 +1,4 @@
+import SSHMonShared
 #if os(macOS)
 import Foundation
 import SSHMonCore
@@ -211,7 +212,7 @@ public enum AirTTYMacCredentials {
         credentialStore: (any CredentialsStoring)? = nil
     ) -> AirTTYEndpointCredentials? {
         guard !local, directPeerID == nil else { return nil }
-        let store = credentialStore ?? CredentialsStore(allowInteraction: configuration.allowsAuthenticationInteraction)
+        let store = credentialStore ?? CredentialsStore(service: AirTTYDataRoot.process.macCredentialService, allowInteraction: configuration.allowsAuthenticationInteraction)
         guard let hopID else { return resolveEndpointCredentials(for: configuration, credentialStore: store) }
         guard let hop = configuration.jumpChain.first(where: { $0.id.uuidString.lowercased() == hopID }) else { return nil }
         let config = hop.configuration(useSavedCredentials: configuration.jumpUsesSavedCredentials ?? configuration.useSavedCredentials)
@@ -251,7 +252,7 @@ public enum AirTTYMacCredentials {
         }
         guard !prompt.need.contains(.password) || config.useSavedCredentials else { return nil }
         try Task.checkCancellation()
-        return try readEndpoint(config, store: credentialStore ?? CredentialsStore(allowInteraction: false),
+        return try readEndpoint(config, store: credentialStore ?? CredentialsStore(service: AirTTYDataRoot.process.macCredentialService, allowInteraction: false),
                                 needs: Set(prompt.need), declaration: declaration, bookmarks: bookmarks)
     }
 
@@ -313,7 +314,7 @@ public enum AirTTYMacCredentials {
         }
         let sanitizedConfig = clean
         let pinned = clean.revisionStore(
-            credentialStore ?? CredentialsStore(allowInteraction: false), includingJumps: true
+            credentialStore ?? CredentialsStore(service: AirTTYDataRoot.process.macCredentialService, allowInteraction: false), includingJumps: true
         )
         let registered = aliasSnapshot ?? snapshot
         // After one-shot input is consumed, never fall through to a different saved

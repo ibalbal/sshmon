@@ -69,7 +69,20 @@ public final class MobileAppModel {
 
     public convenience init(dataRoot: AirTTYDataRoot) {
         self.init(autoBootstrap: true, dataRoot: dataRoot,
-                  terminalAppearanceStore: TerminalAppearanceStore(defaults: dataRoot.defaults))
+                  terminalAppearanceStore: TerminalAppearanceStore(defaults: dataRoot.defaults),
+                  authKeychainStore: MobileKeychainStore(service: dataRoot.iosSecretService))
+    }
+
+    public convenience init(
+        autoBootstrap: Bool,
+        terminalAppearanceStore: TerminalAppearanceStore,
+        terminalCheckpointStore: TerminalCheckpointStore? = nil,
+        terminalLayoutStore: TerminalWorkspaceLayoutStore? = nil
+    ) {
+        let root = AirTTYDataRoot.memory(defaults: terminalAppearanceStore.defaults)
+        self.init(autoBootstrap: autoBootstrap, dataRoot: root, terminalAppearanceStore: terminalAppearanceStore,
+                  terminalCheckpointStore: terminalCheckpointStore, terminalLayoutStore: terminalLayoutStore,
+                  authKeychainStore: MobileKeychainStore(service: root.iosSecretService))
     }
 
     public convenience init(
@@ -77,7 +90,7 @@ public final class MobileAppModel {
         terminalAppearanceStore: TerminalAppearanceStore,
         terminalCheckpointStore: TerminalCheckpointStore? = nil,
         terminalLayoutStore: TerminalWorkspaceLayoutStore? = nil,
-        authKeychainStore: MobileKeychainStore = .shared,
+        authKeychainStore: MobileKeychainStore,
         authBundleAccount: String = MobileKeychainStore.defaultAuthSessionAccount
     ) {
         self.init(autoBootstrap: autoBootstrap, dataRoot: .memory(defaults: terminalAppearanceStore.defaults),
@@ -92,7 +105,7 @@ public final class MobileAppModel {
         terminalAppearanceStore: TerminalAppearanceStore,
         terminalCheckpointStore: TerminalCheckpointStore? = nil,
         terminalLayoutStore: TerminalWorkspaceLayoutStore? = nil,
-        authKeychainStore: MobileKeychainStore = .shared,
+        authKeychainStore: MobileKeychainStore,
         authBundleAccount: String = MobileKeychainStore.defaultAuthSessionAccount
     ) {
         let auth = AuthStore(keychainStore: authKeychainStore, authBundleAccount: authBundleAccount)
