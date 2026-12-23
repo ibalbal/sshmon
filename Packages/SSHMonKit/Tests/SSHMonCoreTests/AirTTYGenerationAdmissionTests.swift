@@ -61,7 +61,8 @@ final class AirTTYGenerationAdmissionTests: XCTestCase {
                 if type == AirTTYPTYFrame.control && String(decoding: payload, as: UTF8.self).contains("claim_control") {
                     if attempts.increment() == 1 {
                         parked.release()
-                        try? await release.wait("claim release", timeout: .seconds(5))
+                        do { try await release.wait("claim release", timeout: airTTYTestHangLimit) }
+                    catch { XCTFail("Parked claim: \(error)") }
                     } else {
                         ready.release()
                         try? await send.wait("send", timeout: .seconds(5))
@@ -127,7 +128,8 @@ final class AirTTYGenerationAdmissionTests: XCTestCase {
             client.setPTYReadHooks(.init(onBeforeWireWrite: { type, _ in
                 if type == AirTTYPTYFrame.control {
                     parked.release()
-                    try? await release.wait("claim release", timeout: .seconds(5))
+                    do { try await release.wait("claim release", timeout: airTTYTestHangLimit) }
+                    catch { XCTFail("Parked claim: \(error)") }
                 }
             }))
             let attachment = AirTTYTerminalAttachment(
@@ -140,14 +142,11 @@ final class AirTTYGenerationAdmissionTests: XCTestCase {
             let wire = try await server.request(path, timeout: .seconds(5))
             let claim = Task { try await attachment.claimControl(forSessionID: "end", expectedGeneration: 1, size: connectionTestSize) }
             try await parked.wait("claim parked", timeout: .seconds(5))
-            let close = Task { await attachment.close() }
             try await withAirTTYTestDeadline("close admitted", unblock: { release.release() }) {
-                while await !attachment.isClosingForTest { try Task.checkCancellation(); await Task.yield() }
+                await attachment.closeReleasingClaim(release)
             }
-            release.release()
             let sent = try await claim.value
             XCTAssertFalse(sent)
-            await close.value
             let first = try await wire.readFrame(timeout: .seconds(5))
             XCTAssertEqual(first.0, AirTTYPTYFrame.close)
             try await wire.write(try AttachmentWireFixture.exitControlFrame(0))
@@ -157,7 +156,16 @@ final class AirTTYGenerationAdmissionTests: XCTestCase {
 }
 
 private extension AirTTYTerminalAttachment {
-    var isClosingForTest: Bool { pendingClose != nil }
+    // requestClose invalidates claims in this actor turn before its first
+    // suspension. The queued actor job can release the writer only after that.
+    func closeReleasingClaim(_ gate: ConnectionScriptGate) async {
+        let release = Task { self.releaseClaimWriter(gate) }
+        await requestClose()
+        await release.value
+    }
+
+    private func releaseClaimWriter(_ gate: ConnectionScriptGate) { gate.release() }
+
 
     // Release inside the actor turn, so the first claimant cannot finish cleanup before the join.
     func joinThenRelease(_ release: ConnectionScriptGate, size: TerminalSize) async throws -> Bool {

@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import SSHMonShared
 import AppKit
 import Foundation
@@ -27,7 +28,9 @@ extension MeshAppTests {
             ),
             scriptedIntervals: [15, 3, 1, 120]
         )
-        let sleepRecorder = SleepIntervalRecorder()
+        let intervals = AsyncStream<Int>.makeStream()
+        let ticks = AsyncStream<Void>.makeStream()
+        defer { ticks.continuation.finish(); intervals.continuation.finish() }
 
         let controller = MeshDaemonController(
             isDemo: false,
@@ -39,8 +42,9 @@ extension MeshAppTests {
             defaults: testDefaults,
             snapshotDebounceDuration: .milliseconds(20),
             syncSleepHandler: { seconds in
-                sleepRecorder.record(seconds)
-                try await Task.sleep(for: .milliseconds(25))
+                intervals.continuation.yield(seconds)
+                for await _ in ticks.stream { return }
+                try Task.checkCancellation()
             }
         )
         addTeardownBlock { @MainActor in await controller.shutdown() }
@@ -63,24 +67,24 @@ extension MeshAppTests {
 
         await controller.refreshStatusSilently()
 
-        for _ in 0..<80 {
-            if sleepRecorder.values.count >= 4 { break }
-            try await Task.sleep(for: .milliseconds(20))
+        for index in 0..<4 {
+            let interval = try await nextAirTTYTestEvent(intervals.stream, "snapshot interval \(index)")
+            XCTAssertEqual(interval, [15, 3, 2, 60][index])
+            if index < 3 { ticks.continuation.yield(()) }
         }
-
-        XCTAssertGreaterThanOrEqual(mockIPC.reports.count, 4)
-        XCTAssertEqual(Array(sleepRecorder.values.prefix(4)), [15, 3, 2, 60])
+        XCTAssertEqual(mockIPC.reports.count, 4)
+        let syncLoop = try XCTUnwrap(controller.snapshotSyncTask)
         XCTAssertEqual(controller.syncedHostCount, 1)
         XCTAssertNotNil(controller.lastSnapshotSyncAt)
         XCTAssertEqual(controller.snapshotSyncError, "")
         XCTAssertEqual(mockIPC.reports.first?.sourceNodeId, "node-mac-plan-a")
         XCTAssertEqual(mockIPC.reports.first?.hosts.first?.hostID, sampleHostID)
 
+        let countAfterDisable = mockIPC.reports.count
         controller.cloudSnapshotSyncEnabled = false
         XCTAssertEqual(testDefaults.object(forKey: "mesh.sync-snapshots.v1") as? Bool, false)
         XCTAssertFalse(controller.isSnapshotSyncActive)
-        let countAfterDisable = mockIPC.reports.count
-        try await Task.sleep(for: .milliseconds(80))
+        await syncLoop.value
         XCTAssertEqual(mockIPC.reports.count, countAfterDisable)
     }
 
@@ -134,10 +138,7 @@ extension MeshAppTests {
         )
 
         await controller.refreshStatusSilently()
-        for _ in 0..<60 {
-            if mockIPC.reports.count >= 1 { break }
-            try await Task.sleep(for: .milliseconds(15))
-        }
+        try await nextAirTTYTestEvent(mockIPC.submissions.stream, "snapshot report") { $0 >= 1 }
         XCTAssertGreaterThanOrEqual(mockIPC.reports.count, 1)
 
         let sampledDate = Date(timeIntervalSince1970: 1_731_945_600.0)
@@ -181,10 +182,7 @@ extension MeshAppTests {
 
         let countBeforeConnect = mockIPC.reports.count
         state.apply(richSnapshot)
-        for _ in 0..<60 {
-            if mockIPC.reports.count > countBeforeConnect { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await nextAirTTYTestEvent(mockIPC.submissions.stream, "snapshot report") { $0 > countBeforeConnect }
         XCTAssertGreaterThan(mockIPC.reports.count, countBeforeConnect)
         XCTAssertEqual(controller.currentSnapshotSyncIntervalSeconds, 3)
 
@@ -214,10 +212,7 @@ extension MeshAppTests {
 
         let countBeforeDisconnect = mockIPC.reports.count
         state.invalidateConnection()
-        for _ in 0..<60 {
-            if mockIPC.reports.count > countBeforeDisconnect { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await nextAirTTYTestEvent(mockIPC.submissions.stream, "snapshot report") { $0 > countBeforeDisconnect }
         XCTAssertGreaterThan(mockIPC.reports.count, countBeforeDisconnect)
         let disconnectedReport = try XCTUnwrap(mockIPC.reports.last)
         let afterDisconnect = try XCTUnwrap(disconnectedReport.hosts.first { $0.hostID == sshServer.id.uuidString })
@@ -227,17 +222,11 @@ extension MeshAppTests {
     }
 }
 
-private final class SleepIntervalRecorder: @unchecked Sendable {
-    private let lock = NSLock()
-    private var recorded: [Int] = []
-    var values: [Int] { lock.withLock { recorded } }
-    func record(_ seconds: Int) { lock.withLock { recorded.append(seconds) } }
-}
-
 private final class MockSnapshotMeshIPCClient: MeshIPCClientProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private var currentStatus: MeshDaemonStatus
     private var intervals: [Int]
+    let submissions = AsyncStream<Int>.makeStream()
     private var storedReports: [MeshSnapshotReportRequest] = []
 
     init(statusToReturn: MeshDaemonStatus, scriptedIntervals: [Int]) {
@@ -274,7 +263,11 @@ private final class MockSnapshotMeshIPCClient: MeshIPCClientProtocol, @unchecked
     }
     func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func reportSnapshots(_ request: MeshSnapshotReportRequest, timeout: TimeInterval) async throws -> MeshSnapshotReportResponse {
-        let next = lock.withLock { () -> Int in storedReports.append(request); return intervals.isEmpty ? 15 : intervals.removeFirst() }
+        let (next, count) = lock.withLock {
+            storedReports.append(request)
+            return (intervals.isEmpty ? 15 : intervals.removeFirst(), storedReports.count)
+        }
+        submissions.continuation.yield(count)
         return MeshSnapshotReportResponse(ok: true, nextIntervalSeconds: next)
     }
     func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse {

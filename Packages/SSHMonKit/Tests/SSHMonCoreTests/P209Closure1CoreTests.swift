@@ -51,8 +51,7 @@ final class P209Closure1CoreTests: XCTestCase {
                 )
             }
             try await headersSent.wait("ticket 200 OK headers flushed", timeout: .seconds(5))
-            // Allow client socket reader to consume the 200 response head before cancelling.
-            try await Task.sleep(for: .milliseconds(50))
+            // The server flushed the prefix and cannot finish the body until cancellation.
             openTask.cancel()
             releaseBody.release()
 
@@ -120,7 +119,7 @@ final class P209Closure1CoreTests: XCTestCase {
                 )
             }
             try await firstHalfSent.wait("ticket partial body flushed", timeout: .seconds(5))
-            try await Task.sleep(for: .milliseconds(50))
+            // The server flushed the prefix and cannot finish the body until cancellation.
             openTask.cancel()
             releaseSecondHalf.release()
 

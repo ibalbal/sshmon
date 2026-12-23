@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import SSHMonShared
 import AppKit
 import Observation

@@ -193,7 +193,7 @@ private final class NetdIntegrationFixture {
     private let root: URL
     private let scratch: URL
     private let go: URL
-    private var processes: [Process] = []
+    private var processes: [(Process, DispatchSemaphore)] = []
 
     init() throws {
         let env = ProcessInfo.processInfo.environment
@@ -265,11 +265,12 @@ private final class NetdIntegrationFixture {
     }
 
     func stop() {
-        for process in processes.reversed() where process.isRunning {
+        for (process, exited) in processes.reversed() where process.isRunning {
             process.terminate()
-            let deadline = Date().addingTimeInterval(2)
-            while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            if exited.wait(timeout: .now() + .seconds(90)) == .timedOut, process.isRunning {
+                XCTFail("Fixture PID \(process.processIdentifier) still running after TERM in \(scratch.path)")
+                kill(process.processIdentifier, SIGKILL)
+            }
             process.waitUntilExit()
         }
         try? FileManager.default.removeItem(at: scratch)
@@ -312,9 +313,13 @@ private final class NetdIntegrationFixture {
         process.environment = environment
         process.standardOutput = output
         process.standardError = output
-        process.terminationHandler = onExit
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { child in
+            exited.signal()
+            onExit?(child)
+        }
         try process.run()
-        processes.append(process)
+        processes.append((process, exited))
         return process
     }
 

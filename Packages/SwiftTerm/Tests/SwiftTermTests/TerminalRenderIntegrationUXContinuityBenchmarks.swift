@@ -451,7 +451,6 @@ final class TerminalRenderIntegrationUXContinuityBenchmarks: XCTestCase {
         surface.updatePolicy(idlePolicy)
         host.setVisible(false)
         windowThread.drainWakeupsSync()
-        await RenderTestOneShotTimer.wait(duration: .milliseconds(100))
 
         let submitsHidStart = backend.submissions.count
         let wakeupsHidStart = surface.diagnostics.snapshot().displayLinkWakeups

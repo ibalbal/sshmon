@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import SSHMonShared
 import AppKit
 import Foundation
@@ -213,7 +214,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
         }
 
         mesh.setBanner("陈旧报错应在打开弹窗时清除", isError: true, source: .operation)
-        var didCloseSheet = false
+        let dismissal = AsyncStream<Void>.makeStream()
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 620, height: 560),
@@ -228,7 +229,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
             rootView: SidebarAccountModalSheet(
                 model: model,
                 mesh: mesh,
-                onClose: { didCloseSheet = true }
+                onClose: { dismissal.continuation.yield(()) }
             )
         )
         hosting.frame = window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 620, height: 560)
@@ -264,16 +265,11 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
         }
         otpField.pasteCode(nil)
 
-        for _ in 0..<50 {
-            if mesh.status.loggedIn { break }
-            try await Task.sleep(for: .milliseconds(15))
-        }
+        try await waitForAirTTYTerminalState("2FA login") { mesh.status.loggedIn }
         hosting.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(25))
-
+        try await nextAirTTYTestEvent(dismissal.stream, "sheet dismissed on login")
         XCTAssertTrue(mesh.status.loggedIn)
         XCTAssertFalse(mesh.isTOTPModalPresented)
-        XCTAssertTrue(didCloseSheet, "SidebarAccountModalSheet must auto-dismiss once 2FA verification completes login")
     }
 
     @MainActor

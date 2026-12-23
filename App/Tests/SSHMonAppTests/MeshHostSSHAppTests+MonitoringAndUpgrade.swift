@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import SSHMonShared
 import AppKit
 import Foundation
@@ -305,9 +306,7 @@ extension MeshHostSSHAppTests {
 
         // 3. Explicitly adding a secondary HOST_SSH entry later allocates a fresh UUID without clobbering the upgraded peerSelf entry
         model.addOrSelectPeerHostSSHServer(directNode)
-        for _ in 0..<50 where model.isUpdatingServers {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitForAirTTYTerminalState("server update finishes") { !model.isUpdatingServers }
         model.reconcileMeshPeerServers()
 
         let dualEntries = model.servers.filter { $0.peerNodeID == "node-upgrading-mac" }

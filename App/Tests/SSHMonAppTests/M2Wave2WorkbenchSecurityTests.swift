@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import Foundation
 import os
@@ -95,21 +96,21 @@ final class M2Wave2WorkbenchSecurityTests: XCTestCase {
     // MARK: - 3. AutopilotStore Concurrency, Orphan Cleanup, Task Cancellation & Retry Bounds
 
     @MainActor
-    func testAutopilotStorePreventsDoubleStartCleansUpOrphanedRunAndCancelsTasks() async {
+    func testAutopilotStorePreventsDoubleStartCleansUpOrphanedRunAndCancelsTasks() async throws {
         let store = AutopilotPanelState(maxRetries: 3)
         _ = await store.generatePlan(for: "更新后端并且更新前端")
 
         var startedCount = 0
         var cancelledIDs: [String?] = []
         let cancelledFlag = OSAllocatedUnfairLock(initialState: false)
-        var startCont: CheckedContinuation<String?, Error>?
+        let starts = AsyncStream<CheckedContinuation<String?, Error>>.makeStream()
 
         store.data.cancelRunHandler = { cancelledIDs.append($0) }
         store.data.startRunHandler = { _ in
             startedCount += 1
             return try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { cont in
-                    startCont = cont
+                    starts.continuation.yield(cont)
                 }
             } onCancel: {
                 cancelledFlag.withLock { $0 = true }
@@ -117,14 +118,14 @@ final class M2Wave2WorkbenchSecurityTests: XCTestCase {
         }
 
         let firstStart = Task { @MainActor in await store.approveAndStart() }
-        while startCont == nil { await Task.yield() }
+        let startCont = try await nextAirTTYTestEvent(starts.stream, "startRunHandler suspended")
         let secondStart = await store.approveAndStart()
         XCTAssertFalse(secondStart, "Concurrent approveAndStart must be rejected while starting")
         XCTAssertEqual(startedCount, 1)
 
         // Cancel while startRunHandler is suspended; late runID must be forwarded to cancelRunHandler.
         await store.cancelRun()
-        startCont?.resume(returning: "run-orphan-123")
+        startCont.resume(returning: "run-orphan-123")
         let firstOutcome = await firstStart.value
         XCTAssertFalse(firstOutcome)
         XCTAssertTrue(cancelledFlag.withLock { $0 })
