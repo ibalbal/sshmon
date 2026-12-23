@@ -182,3 +182,8 @@
 - **迟到绑定重新拿到写入许可**：如果访问权在删除主机之前就已拿到，删除之后才 `bind`，登录仍然有效，就能再拿到保存许可（`TerminalCheckpointStore.swift:147-155`、`TerminalCheckpointPermits.swift:206-212`）。结构化的修法是：删除时让 authority 记下这个 serverID 已作废，以后它的绑定一律拒绝。这样「键不同即不复用」，而不是逐个时间窗口去检查。目前还没有找到平台上能触发这个路径的情形。
 - **访客「结束」没有表达「Go 允许时」**：06D 接真实 terminate 时核实 Go 对访客自己开的会话是否允许结束。如果不允许，目录就要根据 info 字段去掉这个操作。
 - **节点从 hostLists 消失后，删除失败的「重试」入口也随之消失**：存档没有丢，只是重试入口暂时看不到。05D-2 / 06D 接入时决定未验证节点上的 `pendingRemovals` 放在哪里显示。
+
+### P1 · 同一主机的 SFTP 会话跨工作台窗口共享（P2-05D-1 只读审查，2026-12-23）
+- 同一主机下的不同终端共用一个 `.host(id)` SFTP 会话，目录跟着全局「当前活动终端」走（`AppModel+WorkspaceSessions.swift:319-320,364-369`、`WorkbenchCompanionDrawerView.swift:174-176`）。B 窗口切换目录，A 窗口的文件面板也会跟着变。
+- 编辑中的文档、草稿、上传冲突也是共享的（`SSHSFTPPane+InlinePromptsAndEditor.swift:300-301`、`SSHSFTPSession.swift:55-56`）。A 窗口关掉之后，B 窗口还能看到 A 的编辑状态。
+- 需要单独开一张卡，先确定 SFTP 会话的所有者：连接按主机共享；浏览位置和编辑状态应该归展示它的窗口或面板。
