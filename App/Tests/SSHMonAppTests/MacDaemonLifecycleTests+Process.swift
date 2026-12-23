@@ -149,45 +149,106 @@ extension MacDaemonLifecycleTests {
 
         XCTAssertFalse(started)
         XCTAssertEqual(controller.lifecycleNotice, .lockedByAnotherProcess)
-        XCTAssertTrue(controller.netdNotice?.message.contains("活动监视器") ?? false)
-        XCTAssertNil(controller.netdNoticeAction, "the App offers no way to stop a process it does not own")
+        XCTAssertTrue(controller.netdNotices.first?.message.contains("活动监视器") ?? false)
+        XCTAssertNil(controller.action(for: .lockedByAnotherProcess), "the App offers no way to stop a process it does not own")
         XCTAssertTrue(outsider.isRunning, "the lock holder was left alone")
         XCTAssertEqual(try netd.launchArguments().count, 1)
     }
 
-    /// F.2 in "with App" mode: after the user confirms, the App closes its
-    /// child's pipe, waits for its exit and launches a new one. A
-    /// confirmation for a notice that has since changed does nothing.
+    /// F.3 in "with App" mode: the confirmation names the child's sessions
+    /// and the child restarts (76) only if they are still its live ones; the
+    /// App then launches it again. A changed set restarts nothing.
     @MainActor
-    func testConfirmedRestartClosesTheChildPipeAndRelaunches() async throws {
+    func testConfirmedRestartRestartsTheChildOnlyForTheConfirmedSessions() async throws {
         let netd = try AirTTYFakeNetd()
         addTeardownBlock { try netd.remove() }
         let controller = netd.controller()
         addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
         let first = try await startChild(netd, controller)
-        let pending = MeshDaemonStatus(running: true, activePTYCount: 2, pendingRestart: MeshPendingRestart(liveSessions: 2))
-        netd.report(pending)
+        netd.report(MeshDaemonStatus(running: true, activePTYCount: 2, pendingRestart: MeshPendingRestart(sessions: ["s1", "s2"])))
         await controller.refreshStatusSilently()
-        let notice = try XCTUnwrap(controller.netdNotice)
-        XCTAssertEqual(controller.netdNoticeAction, .restartNetd(title: "立即重启…", confirmation: "将结束 2 个本机会话。"))
+        let notice = try XCTUnwrap(controller.netdNotices.first)
+        XCTAssertEqual(controller.action(for: notice), .restartNetd(title: "立即重启…", confirmation: "将结束 2 个本机会话。"))
         XCTAssertTrue(first.isRunning, "nothing happens before the confirmation")
 
-        // netd restarted by itself while the dialog was open.
-        netd.report(MeshDaemonStatus(running: true))
-        await controller.refreshStatusSilently()
+        // One session ended and another began while the dialog was open.
+        netd.report(MeshDaemonStatus(running: true, activePTYCount: 2, pendingRestart: MeshPendingRestart(sessions: ["s1", "s3"])))
         let stale = await controller.restartNetd(confirmed: notice)
         XCTAssertFalse(stale)
+        XCTAssertEqual(controller.bannerMessage, "本机会话已变化，未执行重启。")
         XCTAssertTrue(first.isRunning)
-        XCTAssertTrue(controller.bannerMessage.contains("已变化，未执行"), controller.bannerMessage)
 
-        netd.report(pending)
-        await controller.refreshStatusSilently()
+        netd.report(MeshDaemonStatus(running: true, activePTYCount: 2, pendingRestart: MeshPendingRestart(sessions: ["s1", "s2"])))
         let confirmed = await controller.restartNetd(confirmed: notice)
         XCTAssertTrue(confirmed, controller.bannerMessage)
+        let exit = try await nextAirTTYTestEvent(first.exitEvents(), "first child exit", timeout: airTTYRealProcessTestHangLimit)
+        XCTAssertEqual(exit, .binaryReplaced)
+        try await waitForAirTTYTerminalState("replacement child answered", timeout: airTTYRealProcessTestHangLimit) {
+            controller.spawnedDaemon.map { $0 !== first && controller.daemonRecoveryTask == nil } ?? false
+        }
+        XCTAssertEqual(try netd.launchArguments().count, 2)
+    }
+
+    /// F.3 fallback in "with App" mode: a child that does not answer cannot
+    /// check sessions, so the confirmation said "unknown"; the App closes its
+    /// pipe, waits for its exit and launches a new one.
+    @MainActor
+    func testUnresponsiveChildRestartClosesThePipeAndRelaunches() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let controller = netd.controller()
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+        let first = try await startChild(netd, controller)
+        controller.lifecycleNotice = .unresponsive
+        XCTAssertEqual(
+            controller.action(for: .unresponsive),
+            .restartNetd(title: "重启后台服务…", confirmation: "将结束全部本机会话（数量未知）。")
+        )
+
+        let restarted = await controller.restartNetd(confirmed: .unresponsive)
+        XCTAssertTrue(restarted, controller.bannerMessage)
         let exit = try await nextAirTTYTestEvent(first.exitEvents(), "first child exit")
         XCTAssertEqual(exit, .status(0))
         XCTAssertNotNil(controller.spawnedDaemon.map { $0 !== first })
         XCTAssertEqual(try netd.launchArguments().count, 2)
+    }
+
+    /// F.3 #3: the user approves background running while the App's child
+    /// has sessions. The child keeps them (and quitting would end them) until
+    /// it is idle; then it exits and launchd's netd takes the state directory.
+    @MainActor
+    func testChildWithSessionsStaysUntilIdleThenLaunchdTakesOver() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let agent = AirTTYMockLaunchAgentService(bundled: true, status: .requiresApproval)
+        let ipc = netd.client(launchdStartsNetdFor: agent)
+        let controller = netd.controller(client: ipc, launchAgent: agent)
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+        let child = try await startChild(netd, controller)
+        netd.report(MeshDaemonStatus(running: true, activePTYCount: 2))
+        await controller.refreshStatusSilently()
+        XCTAssertEqual(controller.sessionsEndingOnQuit, 2, "quitting asks first")
+
+        agent.setStatus(.enabled)
+        let ready = await controller.ensureDaemonRunningIfNeeded()
+        XCTAssertTrue(ready, controller.bannerMessage)
+        XCTAssertEqual(controller.runMode, .withApp, "a child with sessions is kept")
+        XCTAssertTrue(controller.spawnedDaemon === child)
+        XCTAssertTrue(child.isRunning)
+        XCTAssertEqual(ipc.restarts, [[]])
+        XCTAssertEqual(agent.kickstarts, [])
+
+        netd.report(MeshDaemonStatus(running: true, activePTYCount: 0))
+        await controller.refreshStatusSilently()
+        let exit = try await nextAirTTYTestEvent(child.exitEvents(), "idle child exit", timeout: airTTYRealProcessTestHangLimit)
+        XCTAssertEqual(exit, .binaryReplaced)
+        try await waitForAirTTYTerminalState("launchd took over", timeout: airTTYRealProcessTestHangLimit) {
+            controller.runMode == .managed && !agent.kickstarts.isEmpty
+        }
+        XCTAssertNil(controller.spawnedDaemon)
+        XCTAssertEqual(controller.sessionsEndingOnQuit, 0, "launchd's netd outlives the App")
+        XCTAssertTrue(try netd.lockIsFree(), "the child released the state directory")
+        XCTAssertEqual(try netd.launchArguments().count, 1, "the App launched no second child")
     }
 
     /// A launched netd whose socket appears but whose status fails is reported once.

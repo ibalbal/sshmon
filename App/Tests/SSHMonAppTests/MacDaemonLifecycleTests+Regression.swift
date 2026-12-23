@@ -74,6 +74,25 @@ extension MacDaemonLifecycleTests {
             }
         }
 
+        private var restartRequests: [[String]] = []
+        private var restartOutcome: (@Sendable ([String]) throws -> Void)?
+        /// The `confirmedSessions` of every `restart`.
+        var restarts: [[String]] { lock.withLock { restartRequests } }
+
+        /// What netd does with a confirmed restart; by default no netd answers.
+        func answerRestart(_ outcome: @escaping @Sendable ([String]) throws -> Void) {
+            lock.withLock { restartOutcome = outcome }
+        }
+
+        func restart(confirmedSessions: [String], timeout: TimeInterval) async throws {
+            let outcome = lock.withLock {
+                restartRequests.append(confirmedSessions)
+                return restartOutcome
+            }
+            guard let outcome else { throw MeshIPCError.daemonUnavailable }
+            try outcome(confirmedSessions)
+        }
+
         func shutdown(timeout: TimeInterval) async throws {
             lock.withLock {
                 shutdownCalls += 1

@@ -42,14 +42,17 @@ final class MacDaemonLifecycleTests: XCTestCase {
 
     #if !SSHMON_MAS
     @MainActor
-    func testLaunchAgentControllerRegistrationStates() async {
-        let unbundled = DaemonLaunchAgentController(service: AirTTYMockLaunchAgentService(bundled: false, status: .notFound))
-        XCTAssertEqual(unbundled.ensureRegisteredIfBundled(), .notFound)
-        XCTAssertFalse(unbundled.canManage(controlSocketPath: "/tmp/x.sock", stateDirectory: URL(fileURLWithPath: "/tmp")))
+    func testLaunchAgentControllerRegistrationStates() async throws {
+        let unbundledService = AirTTYMockLaunchAgentService(bundled: false, status: .notFound)
+        let unbundled = DaemonLaunchAgentController(service: unbundledService)
+        XCTAssertEqual(unbundled.status, .unknown, "creating the controller asks launchd nothing")
+        XCTAssertEqual(unbundledService.serviceCalls, 0)
+        XCTAssertEqual(try unbundled.ensureRegistered(), .notFound)
+        XCTAssertFalse(unbundled.isPlistBundled)
 
         let pendingApprovalService = AirTTYMockLaunchAgentService(bundled: true, status: .notRegistered, statusAfterRegister: .requiresApproval)
         let pendingApproval = DaemonLaunchAgentController(service: pendingApprovalService)
-        XCTAssertEqual(pendingApproval.ensureRegisteredIfBundled(), .requiresApproval)
+        XCTAssertEqual(try pendingApproval.ensureRegistered(), .requiresApproval)
         XCTAssertEqual(pendingApprovalService.registerCalls, 1)
 
         let failingService = AirTTYMockLaunchAgentService(
@@ -57,36 +60,18 @@ final class MacDaemonLifecycleTests: XCTestCase {
             registerError: NSError(domain: "SMAppService", code: 1, userInfo: [NSLocalizedDescriptionKey: "ad-hoc signature"])
         )
         let failing = DaemonLaunchAgentController(service: failingService)
-        XCTAssertEqual(failing.ensureRegisteredIfBundled(), .notRegistered)
-        XCTAssertNotNil(failing.lastError)
+        XCTAssertThrowsError(try failing.ensureRegistered(), "a failed registration is not reported as a status")
+        XCTAssertEqual(failing.lastError, "ad-hoc signature")
 
         let enabledService = AirTTYMockLaunchAgentService(bundled: true, status: .notRegistered, statusAfterRegister: .enabled)
         let enabled = DaemonLaunchAgentController(service: enabledService)
-        XCTAssertEqual(enabled.ensureRegisteredIfBundled(), .enabled)
-        XCTAssertEqual(enabled.ensureRegisteredIfBundled(), .enabled)
+        XCTAssertEqual(try enabled.ensureRegistered(), .enabled)
+        XCTAssertEqual(try enabled.ensureRegistered(), .enabled)
         XCTAssertEqual(enabledService.registerCalls, 1, "an enabled agent is not registered again")
         XCTAssertNil(enabled.lastError)
         await enabled.unregister()
         XCTAssertEqual(enabledService.unregisterCalls, 1)
         XCTAssertEqual(enabled.status, .notRegistered)
-    }
-
-    /// The system service serves only the default paths, so a controller with
-    /// any other paths never hands its netd to launchd.
-    func testSystemLaunchAgentServesOnlyTheDefaultPaths() {
-        let service = SystemDaemonLaunchAgentService()
-        XCTAssertTrue(service.serves(
-            controlSocketPath: AirTTYDataPaths.current().controlSocketPath,
-            stateDirectory: AirTTYDataPaths.current().stateDirectory
-        ))
-        XCTAssertFalse(service.serves(
-            controlSocketPath: "/tmp/airtty-other.sock",
-            stateDirectory: AirTTYDataPaths.current().stateDirectory
-        ))
-        XCTAssertFalse(service.serves(
-            controlSocketPath: AirTTYDataPaths.current().controlSocketPath,
-            stateDirectory: URL(fileURLWithPath: "/tmp/airtty-other-state", isDirectory: true)
-        ))
     }
 
     @MainActor

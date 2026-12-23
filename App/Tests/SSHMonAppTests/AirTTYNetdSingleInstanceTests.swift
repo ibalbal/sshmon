@@ -130,9 +130,9 @@ final class AirTTYNetdSingleInstanceTests: XCTestCase {
         XCTAssertTrue(outsider.isRunning, "the lock holder was left alone")
     }
 
-    /// F.2 end to end: the executable is replaced while netd is idle; netd
-    /// exits 76 within one check interval and the App launches the new file
-    /// at once.
+    /// F.2/F.3 end to end: the executable is replaced while netd is idle;
+    /// once two checks five seconds apart see the same runnable file, netd
+    /// exits 76 and the App launches the new file at once.
     func testReplacedNetdRestartsItselfAndTheAppRelaunchesIt() async throws {
         let fixture = try fixtureNetd()
         let scratch = try makeScratch()

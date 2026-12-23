@@ -1,12 +1,13 @@
 #if !SSHMON_MAS
 import Foundation
+import os
 import SSHMonTestSupport
 import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore
 @testable import SSHMonSSHMac
 
-/// Run modes, notices and recovery (P2-11 patches F.1 and F.2), with launchd
+/// Run modes, notices and recovery (P2-11 patches F.1–F.3), with launchd
 /// replaced by `AirTTYMockLaunchAgentService` and netd by `AirTTYFakeNetd`.
 extension MacDaemonLifecycleTests {
     private static func upgradeRequired(_ target: AirTTYUpgrade.Target) -> AirTTYConnError {
@@ -57,7 +58,78 @@ extension MacDaemonLifecycleTests {
         XCTAssertEqual(controller.status.pid, 7)
         XCTAssertNil(controller.spawnedDaemon)
         XCTAssertEqual(try netd.launchArguments(), [])
-        XCTAssertNil(controller.netdNotice)
+        XCTAssertEqual(controller.netdNotices, [])
+    }
+
+    /// F.3 P0: a data root moved by `AIRTTY_DATA_ROOT` (every test host has
+    /// one) always runs netd with the App, even with the plist bundled and the
+    /// agent enabled, and never asks SMAppService or launchctl anything.
+    @MainActor
+    func testOverriddenDataRootRunsWithTheAppAndNeverAsksLaunchd() async throws {
+        let netd = try AirTTYFakeNetd(overridingDataRoot: true)
+        addTeardownBlock { try netd.remove() }
+        XCTAssertTrue(netd.dataRoot.isOverridden)
+        let agent = AirTTYMockLaunchAgentService(bundled: true, status: .enabled)
+        let controller = netd.controller(launchAgent: agent)
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+
+        let ready = await controller.ensureDaemonRunningIfNeeded()
+        XCTAssertTrue(ready, controller.bannerMessage)
+        XCTAssertEqual(controller.runMode, .withApp)
+        XCTAssertNotNil(controller.spawnedDaemon)
+        XCTAssertEqual(agent.serviceCalls, 0, "no SMAppService or launchctl call")
+        XCTAssertEqual(controller.netdNotices, [])
+    }
+
+    /// F.3 #7: a failed registration is shown with its reason and a retry
+    /// that registers again; netd runs with the App meanwhile.
+    @MainActor
+    func testRegistrationFailureShowsTheReasonAndRetryRegistersAgain() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let agent = AirTTYMockLaunchAgentService(
+            bundled: true, status: .notRegistered, statusAfterRegister: .enabled,
+            registerError: NSError(domain: "SMAppService", code: 1, userInfo: [NSLocalizedDescriptionKey: "签名无效"])
+        )
+        let controller = netd.controller(client: netd.client(launchdStartsNetdFor: agent), launchAgent: agent)
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+
+        let ready = await controller.ensureDaemonRunningIfNeeded()
+        XCTAssertTrue(ready, controller.bannerMessage)
+        XCTAssertEqual(controller.runMode, .withApp)
+        XCTAssertEqual(controller.netdNotices, [.backgroundUnavailable(reason: "签名无效")])
+        XCTAssertEqual(controller.netdNotices.first?.message, "无法启用后台运行：签名无效")
+        let notice = try XCTUnwrap(controller.netdNotices.first)
+        XCTAssertEqual(controller.action(for: notice), .retryBackgroundRegistration)
+        XCTAssertEqual(controller.action(for: notice)?.title, "重试")
+
+        agent.setRegisterError(nil)
+        let retried = await controller.retryBackgroundRegistration()
+        XCTAssertTrue(retried, controller.bannerMessage)
+        XCTAssertEqual(agent.registerCalls, 2)
+        XCTAssertEqual(controller.runMode, .managed, "the idle child made way for launchd's netd")
+        XCTAssertNil(controller.spawnedDaemon)
+        XCTAssertEqual(controller.netdNotices, [])
+    }
+
+    /// F.3 #8: a restart waiting on sessions stays visible, first, while
+    /// background running awaits approval; each notice keeps its action.
+    @MainActor
+    func testApprovalDoesNotHideAPendingRestart() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let agent = AirTTYMockLaunchAgentService(bundled: true, status: .requiresApproval)
+        let controller = netd.controller(launchAgent: agent)
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+        netd.report(MeshDaemonStatus(running: true, activePTYCount: 1, pendingRestart: MeshPendingRestart(sessions: ["s1"])))
+
+        let ready = await controller.ensureDaemonRunningIfNeeded()
+        XCTAssertTrue(ready, controller.bannerMessage)
+        await controller.refreshStatusSilently()
+        let restart = NetdNotice.restartPending(sessions: ["s1"], featuresLimited: false)
+        XCTAssertEqual(controller.netdNotices, [restart, .needsBackgroundApproval])
+        XCTAssertEqual(controller.action(for: restart), .restartNetd(title: "立即重启…", confirmation: "将结束 1 个本机会话。"))
+        XCTAssertEqual(controller.action(for: .needsBackgroundApproval), .openLoginItemsSettings)
     }
 
     /// F.1 #2: an agent waiting for approval shows the notice with a working
@@ -76,10 +148,10 @@ extension MacDaemonLifecycleTests {
         XCTAssertEqual(agent.registerCalls, 1)
         XCTAssertEqual(agent.kickstarts, [])
         XCTAssertNotNil(controller.spawnedDaemon)
-        XCTAssertEqual(controller.netdNotice, .needsBackgroundApproval)
-        XCTAssertEqual(controller.netdNotice?.message, "允许 AirTTY 在后台运行，关闭窗口后会话才能保留。")
-        XCTAssertEqual(controller.netdNoticeAction, .openLoginItemsSettings)
-        XCTAssertEqual(controller.netdNoticeAction?.title, "打开登录项设置")
+        XCTAssertEqual(controller.netdNotices, [.needsBackgroundApproval])
+        XCTAssertEqual(controller.netdNotices.first?.message, "允许 AirTTY 在后台运行，关闭窗口后会话才能保留。")
+        XCTAssertEqual(controller.action(for: .needsBackgroundApproval), .openLoginItemsSettings)
+        XCTAssertEqual(controller.action(for: .needsBackgroundApproval)?.title, "打开登录项设置")
         controller.openLoginItemsSettings()
         XCTAssertEqual(agent.loginItemSettingsOpens, 1)
     }
@@ -98,13 +170,13 @@ extension MacDaemonLifecycleTests {
 
         let ready = await controller.ensureDaemonRunningIfNeeded()
         XCTAssertFalse(ready)
-        XCTAssertEqual(controller.netdNotice, .unresponsive)
-        XCTAssertEqual(controller.netdNotice?.message, "后台服务无响应。")
-        guard case .restartNetd(let title, let confirmation) = controller.netdNoticeAction else {
-            return XCTFail("no restart action: \(String(describing: controller.netdNoticeAction))")
-        }
-        XCTAssertEqual(title, "重启后台服务…")
-        XCTAssertFalse(confirmation.isEmpty)
+        XCTAssertEqual(controller.netdNotices, [.unresponsive])
+        XCTAssertEqual(controller.netdNotices.first?.message, "后台服务无响应。")
+        XCTAssertEqual(
+            controller.action(for: .unresponsive),
+            .restartNetd(title: "重启后台服务…", confirmation: "将结束全部本机会话（数量未知）。"),
+            "netd does not answer, so the confirmation cannot name the sessions"
+        )
         XCTAssertEqual(agent.kickstarts, [false], "nothing was restarted before the confirmation")
 
         let stale = await controller.restartNetd(confirmed: .appUpdateRequired)
@@ -116,41 +188,44 @@ extension MacDaemonLifecycleTests {
         XCTAssertEqual(try netd.launchArguments(), [])
     }
 
-    /// F.2: netd waits for its sessions to end. The notice shows the count,
-    /// and only the confirmation restarts it through launchd.
+    /// F.2/F.3: netd waits for its sessions to end. The notice shows the
+    /// count; the confirmation names the sessions, and netd restarts only if
+    /// they are still the live ones. launchd is not asked to kill anything.
     @MainActor
-    func testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation() async throws {
+    func testPendingRestartRestartsThroughNetdOnlyForTheConfirmedSessions() async throws {
         let netd = try AirTTYFakeNetd()
         addTeardownBlock { try netd.remove() }
         let agent = AirTTYMockLaunchAgentService(bundled: true, status: .enabled)
         let ipc = SequencedUpgradeIPCClient(statuses: [
-            MeshDaemonStatus(running: true, activePTYCount: 3, pendingRestart: MeshPendingRestart(liveSessions: 3)),
+            MeshDaemonStatus(running: true, activePTYCount: 3, pendingRestart: MeshPendingRestart(sessions: ["a", "b", "c"])),
         ])
+        let live = OSAllocatedUnfairLock(initialState: ["a", "b", "c"])
+        ipc.answerRestart { confirmed in
+            guard confirmed == live.withLock({ $0 }) else { throw MeshIPCError.sessionsChanged }
+        }
         let controller = netd.controller(client: ipc, launchAgent: agent)
         addTeardownBlock { @MainActor in await controller.shutdown() }
 
         let ready = await controller.ensureDaemonRunningIfNeeded()
         XCTAssertTrue(ready, controller.bannerMessage)
-        let notice = try XCTUnwrap(controller.netdNotice)
-        XCTAssertEqual(notice, .restartPending(liveSessions: 3, featuresLimited: false))
+        let notice = try XCTUnwrap(controller.netdNotices.first)
+        XCTAssertEqual(notice, .restartPending(sessions: ["a", "b", "c"], featuresLimited: false))
         XCTAssertEqual(notice.message, "AirTTY 后台服务已更新，将在 3 个本机会话结束后自动重启。")
-        XCTAssertEqual(controller.netdNoticeAction, .restartNetd(title: "立即重启…", confirmation: "将结束 3 个本机会话。"))
-        XCTAssertEqual(agent.kickstarts, [false], "nothing was restarted before the confirmation")
+        XCTAssertEqual(controller.action(for: notice), .restartNetd(title: "立即重启…", confirmation: "将结束 3 个本机会话。"))
+        XCTAssertEqual(ipc.restarts, [], "nothing was restarted before the confirmation")
 
-        // One session ended while the dialog was open: the confirmation named 3.
-        ipc.setFallback(MeshDaemonStatus(running: true, activePTYCount: 2, pendingRestart: MeshPendingRestart(liveSessions: 2)))
-        await controller.refreshStatusSilently()
+        // A session ended and another began while the dialog was open.
+        live.withLock { $0 = ["a", "b", "d"] }
         let stale = await controller.restartNetd(confirmed: notice)
         XCTAssertFalse(stale)
-        XCTAssertTrue(controller.bannerMessage.contains("已变化，未执行"), controller.bannerMessage)
-        XCTAssertEqual(agent.kickstarts, [false])
+        XCTAssertEqual(controller.bannerMessage, "本机会话已变化，未执行重启。")
+        XCTAssertEqual(ipc.restarts, [["a", "b", "c"]])
 
-        ipc.setFallback(MeshDaemonStatus(running: true))
-        let current = try XCTUnwrap(controller.netdNotice)
-        let restarted = await controller.restartNetd(confirmed: current)
+        live.withLock { $0 = ["a", "b", "c"] }
+        let restarted = await controller.restartNetd(confirmed: notice)
         XCTAssertTrue(restarted, controller.bannerMessage)
-        XCTAssertEqual(agent.kickstarts, [false, true, false])
-        XCTAssertNil(controller.netdNotice)
+        XCTAssertEqual(ipc.restarts, [["a", "b", "c"], ["a", "b", "c"]])
+        XCTAssertEqual(agent.kickstarts, [false], "netd restarted itself; launchd killed nothing")
     }
 
     /// F.2: `target=app` asks for an App update and leaves netd alone.
@@ -165,9 +240,9 @@ extension MacDaemonLifecycleTests {
 
         let ready = await controller.ensureDaemonRunningIfNeeded()
         XCTAssertFalse(ready)
-        XCTAssertEqual(controller.netdNotice, .appUpdateRequired)
-        XCTAssertEqual(controller.netdNotice?.message, "请更新 AirTTY。")
-        XCTAssertNil(controller.netdNoticeAction)
+        XCTAssertEqual(controller.netdNotices, [.appUpdateRequired])
+        XCTAssertEqual(controller.netdNotices.first?.message, "请更新 AirTTY。")
+        XCTAssertNil(controller.action(for: .appUpdateRequired))
         XCTAssertEqual(agent.kickstarts, [false], "netd was not restarted")
         XCTAssertEqual(ipc.renegotiateCalls, 0)
         XCTAssertEqual(try netd.launchArguments(), [])
@@ -188,11 +263,17 @@ extension MacDaemonLifecycleTests {
 
         let ready = await controller.ensureDaemonRunningIfNeeded()
         XCTAssertFalse(ready)
-        XCTAssertEqual(controller.netdNotice, .restartPending(liveSessions: nil, featuresLimited: true))
-        XCTAssertEqual(controller.netdNotice?.message, "AirTTY 后台服务已更新，将在本机会话结束后自动重启。重启前部分功能不可用。")
-        XCTAssertEqual(controller.netdNoticeAction, .restartNetd(title: "立即重启…", confirmation: "将结束全部本机会话。"))
+        let notice = NetdNotice.restartPending(sessions: nil, featuresLimited: true)
+        XCTAssertEqual(controller.netdNotices, [notice])
+        XCTAssertEqual(notice.message, "AirTTY 后台服务已更新，将在本机会话结束后自动重启。重启前部分功能不可用。")
+        XCTAssertEqual(controller.action(for: notice), .restartNetd(title: "立即重启…", confirmation: "将结束全部本机会话（数量未知）。"))
         XCTAssertEqual(ipc.renegotiateCalls, 1, "a cached upgradeRequired is checked with one new hello")
         XCTAssertEqual(agent.kickstarts, [false])
+
+        // The older netd cannot check sessions: launchd restarts it, as confirmed.
+        _ = await controller.restartNetd(confirmed: notice)
+        XCTAssertTrue(ipc.restarts.isEmpty, "an older netd has no /v1/restart")
+        XCTAssertEqual(Array(agent.kickstarts.prefix(2)), [false, true], controller.bannerMessage)
         XCTAssertEqual(try netd.launchArguments(), [])
     }
 
@@ -204,7 +285,7 @@ extension MacDaemonLifecycleTests {
         addTeardownBlock { try netd.remove() }
         let agent = AirTTYMockLaunchAgentService(bundled: true, status: .enabled)
         let ipc = SequencedUpgradeIPCClient(statuses: [
-            MeshDaemonStatus(running: true, pendingRestart: MeshPendingRestart(liveSessions: 1)),
+            MeshDaemonStatus(running: true, pendingRestart: MeshPendingRestart(sessions: ["one"])),
         ])
         ipc.failNextStatus(with: .daemonUnavailable)
         let controller = MeshDaemonController(
@@ -220,8 +301,9 @@ extension MacDaemonLifecycleTests {
         XCTAssertEqual(controller.runMode, .attachOnly)
         let attached = await controller.ensureDaemonRunningIfNeeded()
         XCTAssertTrue(attached)
-        XCTAssertEqual(controller.netdNotice, .restartPending(liveSessions: 1, featuresLimited: false))
-        XCTAssertNil(controller.netdNoticeAction, "attach-only shows the text only")
+        let notice = NetdNotice.restartPending(sessions: ["one"], featuresLimited: false)
+        XCTAssertEqual(controller.netdNotices, [notice])
+        XCTAssertNil(controller.action(for: notice), "attach-only shows the text only")
         XCTAssertEqual(agent.kickstarts, [])
         XCTAssertEqual(agent.registerCalls, 0)
         XCTAssertNil(controller.spawnedDaemon)

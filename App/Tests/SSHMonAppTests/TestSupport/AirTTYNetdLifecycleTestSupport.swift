@@ -7,21 +7,22 @@ import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore
 @testable import SSHMonSSHMac
+import SSHMonShared
 
-/// launchd as the tests see it: records registration and kickstarts, and
-/// serves whatever paths the controller uses.
+/// launchd as the tests see it: records every call, registration and kickstarts.
 final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked Sendable {
     let plistName: String = DaemonLaunchAgentController.defaultPlistName
     private let lock = NSLock()
     private let bundled: Bool
     private var status: DaemonLaunchAgentStatus
     private let statusAfterRegister: DaemonLaunchAgentStatus
-    private let registerError: (any Error)?
+    private var registerError: (any Error)?
     private let kickstartError: (any Error)?
     private var registrations = 0
     private var kickstartRequests: [Bool] = []
     private var loginItemOpens = 0
     private var unregistrations = 0
+    private var calls = 0
 
     init(
         bundled: Bool,
@@ -42,13 +43,31 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
     var kickstarts: [Bool] { lock.withLock { kickstartRequests } }
     var loginItemSettingsOpens: Int { lock.withLock { loginItemOpens } }
     var unregisterCalls: Int { lock.withLock { unregistrations } }
+    /// Calls that would reach SMAppService or launchctl: status, register,
+    /// kickstart, Login Items and unregister.
+    var serviceCalls: Int { lock.withLock { calls } }
+
+    /// The user approved (or revoked) the agent in Login Items.
+    func setStatus(_ next: DaemonLaunchAgentStatus) {
+        lock.withLock { status = next }
+    }
+
+    /// What the next `register` meets: an error, or nil to succeed.
+    func setRegisterError(_ error: (any Error)?) {
+        lock.withLock { registerError = error }
+    }
 
     var isPlistBundled: Bool { bundled }
-    func serves(controlSocketPath: String, stateDirectory: URL) -> Bool { bundled }
-    func currentStatus() -> DaemonLaunchAgentStatus { lock.withLock { status } }
+    func currentStatus() -> DaemonLaunchAgentStatus {
+        lock.withLock {
+            calls += 1
+            return status
+        }
+    }
 
     func register() throws {
         try lock.withLock {
+            calls += 1
             registrations += 1
             if let registerError { throw registerError }
             status = statusAfterRegister
@@ -57,17 +76,22 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
 
     func kickstart(restarting: Bool) async throws {
         try lock.withLock {
+            calls += 1
             kickstartRequests.append(restarting)
             if let kickstartError { throw kickstartError }
         }
     }
 
     func openLoginItemsSettings() {
-        lock.withLock { loginItemOpens += 1 }
+        lock.withLock {
+            calls += 1
+            loginItemOpens += 1
+        }
     }
 
     func unregister() async throws {
         lock.withLock {
+            calls += 1
             unregistrations += 1
             status = .notRegistered
         }
@@ -105,8 +129,14 @@ final class AirTTYRecoveryPauses: Sendable {
 /// like netd (a held lock exits 75), listens on the control socket, and exits
 /// 0 at stdin EOF (`--exit-with-parent`) or with the code a test writes to
 /// its control FIFO. Status requests succeed while the socket accepts.
+///
+/// `root` is a scratch home: `dataRoot` is the default data root for it, not
+/// moved by `AIRTTY_DATA_ROOT`, so with a mock launchd its controller may run
+/// netd in managed mode while every path stays in scratch. With
+/// `overridingDataRoot`, `AIRTTY_DATA_ROOT` points into scratch instead.
 struct AirTTYFakeNetd {
     let root: URL
+    let dataRoot: AirTTYDataPaths.Root
     let executable: URL
     let socketDirectory: URL
     let socket: URL
@@ -115,12 +145,16 @@ struct AirTTYFakeNetd {
     private let control: URL
     private let reported = OSAllocatedUnfairLock(initialState: MeshDaemonStatus(running: true))
 
-    init(exitOnLaunch: [Int: Int32] = [:], preamble: String = "") throws {
+    init(exitOnLaunch: [Int: Int32] = [:], preamble: String = "", overridingDataRoot: Bool = false) throws {
         root = URL(fileURLWithPath: "/tmp/at-netd-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let environment = overridingDataRoot ? [AirTTYDataPaths.rootOverrideKey: root.appendingPathComponent("data").path] : [:]
+        dataRoot = try AirTTYDataPaths.resolve(
+            environment: environment, isXCTestHost: false, homeDirectory: root.path, uid: AirTTYDataPaths.currentUID()
+        )
         executable = root.appendingPathComponent("sshmon-netd")
-        socketDirectory = root.appendingPathComponent("run", isDirectory: true)
-        socket = socketDirectory.appendingPathComponent("c.sock")
-        stateDirectory = root.appendingPathComponent("state", isDirectory: true)
+        socket = URL(fileURLWithPath: dataRoot.controlSocketPath)
+        socketDirectory = socket.deletingLastPathComponent()
+        stateDirectory = dataRoot.stateDirectory
         arguments = root.appendingPathComponent("launches")
         control = root.appendingPathComponent("control")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -177,12 +211,39 @@ struct AirTTYFakeNetd {
         guard Darwin.write(fd, line, line.count) == line.count else { throw POSIXError(.EIO) }
     }
 
+    /// A client of the fake: status is the reported one while the socket
+    /// accepts; `restart` behaves like netd's `POST /v1/restart`, exiting 76
+    /// only when the confirmed sessions are the live ones.
     var client: MacDaemonLifecycleTests.SequencedUpgradeIPCClient {
+        client(launchdStartsNetdFor: nil)
+    }
+
+    /// The same client, where launchd's netd also answers once `agent` was
+    /// kickstarted: the fake's child exits, launchd's netd takes over.
+    func client(launchdStartsNetdFor agent: AirTTYMockLaunchAgentService?) -> MacDaemonLifecycleTests.SequencedUpgradeIPCClient {
         let socket = socket.path
         let reported = reported
-        return MacDaemonLifecycleTests.SequencedUpgradeIPCClient(statuses: []) {
-            guard airTTYUnixSocketAccepts(socket) else { throw MeshIPCError.daemonUnavailable }
+        let fake = self
+        let client = MacDaemonLifecycleTests.SequencedUpgradeIPCClient(statuses: []) {
+            let launchdStarted = agent.map { !$0.kickstarts.isEmpty } ?? false
+            guard airTTYUnixSocketAccepts(socket) || launchdStarted else { throw MeshIPCError.daemonUnavailable }
             return reported.withLock { $0 }
+        }
+        client.answerRestart { confirmed in
+            guard airTTYUnixSocketAccepts(socket) else { throw MeshIPCError.daemonUnavailable }
+            guard Set(confirmed) == Set(fake.liveSessions), confirmed.count == fake.liveSessions.count else {
+                throw MeshIPCError.sessionsChanged
+            }
+            try fake.exit(with: AirTTYDaemonExit.binaryReplaced.code)
+        }
+        return client
+    }
+
+    /// The live sessions the fake reports: those of its pending restart, or
+    /// `s1`…`sN` for its active count.
+    var liveSessions: [String] {
+        reported.withLock { status in
+            status.pendingRestart?.sessions ?? (0..<status.activePTYCount).map { "s\($0 + 1)" }
         }
     }
 
@@ -195,8 +256,7 @@ struct AirTTYFakeNetd {
     ) -> MeshDaemonController {
         MeshDaemonController(
             isDemo: false,
-            customSocketPath: socket.path,
-            customStateDirectory: stateDirectory,
+            dataRoot: dataRoot,
             ipcClient: client ?? self.client,
             netdURLProvider: { executable },
             launchAgentController: DaemonLaunchAgentController(
