@@ -1,0 +1,8 @@
+PASS P2-07 full scrollback, subrow, counter and jump
+PASS P2-07 controller bridge and inertia
+FAILED 0
+com.airtty.p207wire: 52457
+PASS P2-07 full scrollback, subrow, counter and jump
+PASS P2-07 controller bridge and inertia
+FAILED 0
+com.airtty.p207wire: 52481

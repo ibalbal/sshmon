@@ -1,0 +1,43 @@
+Test Suite 'Selected tests' started at 2026-12-23 23:36:41.655.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-23 23:36:41.656.
+Test Suite 'TerminalScrollPublicationTests' started at 2026-12-23 23:36:41.656.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testContinuousOutputPublishesFourCountsPerSecond]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testContinuousOutputPublishesFourCountsPerSecond]' passed (0.016 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testFullBufferTranslationAlternateAndFinallyTrimmedAnchor]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testFullBufferTranslationAlternateAndFinallyTrimmedAnchor]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testLeadingAndTrailingCountNeverDelayPositionOrResurrectHint]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testLeadingAndTrailingCountNeverDelayPositionOrResurrectHint]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testOnlyAdmittedTypingAndPasteFollowLivePreference]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testOnlyAdmittedTypingAndPasteFollowLivePreference]' passed (0.004 seconds).
+Test Suite 'TerminalScrollPublicationTests' passed at 2026-12-23 23:36:41.697.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.041 (0.041) seconds
+Test Suite 'TerminalSessionB1bTests' started at 2026-12-23 23:36:41.697.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9AppearanceAndFollow]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9AppearanceAndFollow]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9DeniedAndAlternateScreenPreserveHistory]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9DeniedAndAlternateScreenPreserveHistory]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9KittyReportsModifiersWithoutFollowing]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9KittyReportsModifiersWithoutFollowing]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9Q40FollowsIntentOnceRegardlessOfTransportFeedback]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9Q40FollowsIntentOnceRegardlessOfTransportFeedback]' passed (0.004 seconds).
+Test Suite 'TerminalSessionB1bTests' passed at 2026-12-23 23:36:41.714.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.016 (0.017) seconds
+Test Suite 'TerminalSessionFocusReportingTests' started at 2026-12-23 23:36:41.714.
+Test Case '-[SSHMonCoreTests.TerminalSessionFocusReportingTests testCoreFocusInputEncodesWhenDEC1004EnabledAndSkipsWhenDisabledWithoutInputFollow]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionFocusReportingTests testCoreFocusInputEncodesWhenDEC1004EnabledAndSkipsWhenDisabledWithoutInputFollow]' passed (0.118 seconds).
+Test Suite 'TerminalSessionFocusReportingTests' passed at 2026-12-23 23:36:41.832.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.118 (0.118) seconds
+Test Suite 'TerminalSessionSearchNavigationTests' started at 2026-12-23 23:36:41.832.
+Test Case '-[SSHMonCoreTests.TerminalSessionSearchNavigationTests testFullBufferTrimReflowAltScreenRoundTripAndRecycledRows]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionSearchNavigationTests testFullBufferTrimReflowAltScreenRoundTripAndRecycledRows]' passed (0.039 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionSearchNavigationTests testMinimalScrollInputFollowPrecedenceAndSelectionPreservation]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionSearchNavigationTests testMinimalScrollInputFollowPrecedenceAndSelectionPreservation]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionSearchNavigationTests testQueryModesInvalidRegexClearAndNoMatchesPreserveViewport]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionSearchNavigationTests testQueryModesInvalidRegexClearAndNoMatchesPreserveViewport]' passed (0.005 warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+seconds).
+Test Suite 'TerminalSessionSearchNavigationTests' passed at 2026-12-23 23:36:41.881.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.048 (0.049) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' passed at 2026-12-23 23:36:41.881.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.223 (0.225) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 23:36:41.881.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.223 (0.226) seconds
