@@ -7,6 +7,7 @@ public struct TerminalCheckpointContext: Sendable, Equatable {
     let login: CheckpointLogin
     public var accountID: String { login.account }
     public let hostNodeID: String
+    public let serverID: String?
     public let policy: Policy
 
     public enum Policy: Sendable, Equatable {
@@ -20,9 +21,10 @@ public struct TerminalCheckpointContext: Sendable, Equatable {
         }
     }
 
-    public init(login: CheckpointLogin, hostNodeID: String, policy: Policy) {
+    public init(login: CheckpointLogin, hostNodeID: String, serverID: String? = nil, policy: Policy) {
         self.login = login
         self.hostNodeID = hostNodeID
+        self.serverID = serverID
         self.policy = policy
     }
 

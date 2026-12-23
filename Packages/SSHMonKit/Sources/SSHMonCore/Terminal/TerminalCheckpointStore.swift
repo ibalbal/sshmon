@@ -84,7 +84,8 @@ public actor TerminalCheckpointStore {
 
     public func save(_ checkpoint: TerminalCheckpoint, using permit: AirTTYCheckpointSavePermit) async throws {
         let key = permit.grant.binding.identity
-        guard authority.isCurrent(permit), key.session == checkpoint.sessionID,
+        guard authority.permitsSave(permit, serverID: checkpoint.serverID),
+              key.session == checkpoint.sessionID,
               key.account == checkpoint.accountID, key.node == checkpoint.hostNodeID else {
             throw TerminalCheckpointStoreError.staleWrite
         }
@@ -134,6 +135,44 @@ public actor TerminalCheckpointStore {
 
     public func removeAll(for login: CheckpointLogin) async throws {
         try coordinator.removeAll(for: login, io: io)
+    }
+
+    /// Local history only. The platform detaches its connections without killing the host PTY.
+    public func removeAll(accountID: String, serverID: String) async throws {
+        guard !serverID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let login = authority.lock.withLock({ authority.accounts[accountID] }) else {
+            throw TerminalCheckpointStoreError.staleWrite
+        }
+        // Close registration to late attachments before retiring the existing bindings.
+        coordinator.lock.withLock {
+            for (id, controller) in coordinator.controllers
+                where controller.access?.login == login && controller.access?.context.serverID == serverID {
+                coordinator.controllers[id]?.forgotten = true
+            }
+        }
+        try authority.revokeWrites(for: login, serverID: serverID)
+
+        try coordinator.view(io: io) { transaction in
+            guard authority.isCurrent(login) else { throw TerminalCheckpointStoreError.staleWrite }
+            var plan: [CheckpointEviction] = []
+            for entry in coordinator.catalog.values where entry.file.identity.account == accountID {
+                guard let metadata = try TerminalCheckpoint.decodeMetadataSummary(
+                    fromFileAt: coordinator.fileURL(for: entry.id), sessionID: entry.id, fileSize: entry.bytes
+                ) else { throw TerminalCheckpointStoreError.invalidCheckpoint }
+                guard metadata.serverID == serverID else { continue }
+                guard let permit = authority.eviction(entry.file) else { throw TerminalCheckpointStoreError.staleWrite }
+                plan.append(permit)
+            }
+            guard !plan.isEmpty else { return }
+            let ids = plan.map { $0.file.identity.session }
+            try coordinator.verify(ids)
+            // Reuse the catalog's atomic eviction commit. Only the prepared marker rename
+            // crosses the final authority check, so a stale version rolls back the whole batch.
+            try transaction.apply(victims: ids) { marker in
+                try authority.commitEvictions(plan, marker: marker)
+            }
+            for id in ids { coordinator.catalog[id] = nil }
+        }
     }
 
     public func load(sessionID: UUID, using access: AirTTYCheckpointAccess) async throws -> AirTTYCheckpointRead? {

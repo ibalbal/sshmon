@@ -190,3 +190,25 @@ public struct AirTTYTerminalStartPermit: Sendable {
 public enum AirTTYTerminalStartResult: Sendable, Equatable {
     case started, alreadyStarted, revoked
 }
+
+extension TerminalCheckpointAuthority {
+    /// Server ownership comes from the verified binding, never from caller-supplied bytes.
+    func permitsSave(_ permit: AirTTYCheckpointSavePermit, serverID: String?) -> Bool {
+        lock.withLock {
+            let grant = permit.grant
+            return grant.operation == .save && validLocked(grant)
+                && sessions[grant.binding.serial]?.context.serverID == serverID
+        }
+    }
+
+    /// End the bindings themselves, including those that have not saved for the first time.
+    /// Existing grants, dirty periods and future requests all depend on sessionLocked.
+    func revokeWrites(for login: CheckpointLogin, serverID: String) throws {
+        try lock.withLock {
+            guard liveLocked(login), let order = nextLocked() else { throw TerminalCheckpointStoreError.staleWrite }
+            for session in sessions.values where session.binding.login == login && session.context.serverID == serverID {
+                endLocked(session.binding, at: order)
+            }
+        }
+    }
+}

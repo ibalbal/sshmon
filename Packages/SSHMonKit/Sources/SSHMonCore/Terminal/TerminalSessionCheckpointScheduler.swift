@@ -60,6 +60,7 @@ extension TerminalSessionCheckpointController {
             shellGeneration: shellGen,
             accountID: context.accountID,
             hostNodeID: context.hostNodeID,
+            serverID: context.serverID,
             cols: inputs.size.cols,
             rows: inputs.size.rows,
             state: opaqueState,
