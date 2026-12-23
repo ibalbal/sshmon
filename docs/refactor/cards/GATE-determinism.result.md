@@ -576,3 +576,35 @@ App 的所有额外 -only-testing 选择器、构建参数、循环、诊断输�
 - `TerminalRenderSurfaceTests.swift`　C 51,61,69,114,130,165,231,261,351
 - `TerminalSessionIsolationTests.swift`　E 185
 - `TerminalWindowRenderThreadTests.swift`　C 87,174,197,233 · E 40,61,98,114,135,136
+
+## 2026-12-24 补项 · 账号吊销与立即退出
+
+**现场**　direct 20261224-071451-63967 的 testAccountLogoutAndSwitchSynchronouslySealRenderAccessAndPurgeCheckpointsAndLayout 在删除临时目录时遇到 EPERM，诊断重跑 3 次都通过。切号封存后，旧实现把检查点和布局删除交给无人持有的 Task。shutdown 不等它，目录在测试收尾中仍可能被打开或重建，真实退出也可能留下旧账号数据。
+
+**新增反例**　状态写入和 Observation 回调之间还有一个窗口。若在同一主线程执行段内 applyStatus 后立即 shutdown，旧实现的 isShuttingDown 会使排队的回调直接返回，甚至没有清理任务可以等待。先在原实现运行新测试，确认退出后旧布局仍在、一个 .checkpoint 仍在、旧登录仍能读取，共 3 个断言失败，退出码 65。见 [red.log](../phase-2-evidence/gate-determinism/revocation/red.log)。该反例稳定暴露未清理的数据，没有依赖复现 EPERM。
+
+### 改动和所有权
+
+- `App/macOS/App/AppModel.swift:87、280–307` 增加唯一的 revocationPurge 任务尾。状态观察和退出复用 synchronizeMeshAccount 取得同一身份所有者的转换结果。注销继续等待本次吊销完成，切号同步提交同一入口。
+- `App/macOS/App/AppModel+TerminalColdRestore.swift:355、387–405` 收窄同步封存为私有，先解绑渲染、清空会话，再把已捕获的旧 login、accountID 和两个存储交给新任务，先等上一项，再清检查点和布局。任务无需弱引用回取 AppModel 或重读当前账号。检查点删除失败仍记录错误并继续清布局。
+- `App/macOS/App/AppModel+PanelsAndAppearance.swift:318–359` 退出前对仍有账号的模型同步最新状态。若发生吊销，不把退出中的布局写给新账号，也不启动新账号恢复。正常退出仍保存布局。meshController 关闭后、services.shutdown() 前等待清理链。
+- `App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests+RevocationAndWiring.swift:20–158` 原用例增加 B 的真实存盘和退出后磁盘断言，复用原临时目录回收方法。新增 testImmediateShutdownAfterAccountSwitchFinishesRevocation，先确认确有一个检查点和布局，再切号并立即退出。返回时检查旧布局消失、目录为空或不存在。移除空目录后跨存储 actor 用旧登录读取，必须得到 staleWrite，目录仍不存在。两条路径均无按时长等待。
+- `docs/refactor/BACKLOG.md` 记录 P2，现场估算 airtty-cp-test 约 5.7 万个、TemporaryDirectory 约 2.5 万个。未枚举或删除历史目录。另更新本报告并新增 [revocation 证据](../phase-2-evidence/gate-determinism/revocation/)。
+- 删除独立的 purgeRevokedAccountStorage 和切号时无人持有的 Task。执行 `rg -n 'purgeRevokedAccountStorage' App` 零命中，退出码 1。调用方和行数见 symbols.log，四份 Swift 文件最大 479 行。
+
+### 验证
+
+[commands.txt](../phase-2-evidence/gate-determinism/revocation/commands.txt) 记录完整参数及选择器。三次 xcodebuild 均先执行 `export TEST_RUNNER_AIRTTY_DATA_ROOT="$(mktemp -d /tmp/airtty-app.XXXXXX)"`，同轮测试的 TMPDIR 和 CFFIXED_USER_HOME 指向该隔离根，沿用前项无 Git 操作的临时宿主。
+
+|命令或范围|结果与日志|
+|---|---|
+|xcodebuild test，仅新增反例，修复前|1 项 3 处失败，red.log|
+|xcodebuild test，MacColdRestoreAndLifecycleTests 全类及 AirTTYTerminalConnectionTests 两个 shutdown 用例|23 + 2 项，0 失败，19.590s，green.log。主机移除用例在前一类的扩展中，已计入 23 项|
+|xcodebuild test-without-building -test-iterations 20，仅原用例和新用例|各 20/20，合计 40 项 0 失败，18.574s，repeat.log|
+|bash scripts/check-go-file-size.sh|PASS，394 文件，69 个既有例外，go-file-size.log|
+|bash .build/standards-apple-novcs.sh|PASS，28 条提示。沿用前项临时副本，以 rg 扫描明确目录代替 Git 枚举，IP 模式 0 命中，非精确跟踪文件集合。见 apple-standards.log|
+|bash scripts/check-unwired-hooks.sh、bash scripts/check-data-isolation.sh|均 PASS，135 个检查点，123 已接线、12 已允许，见 unwired-hooks.log、data-isolation.log|
+
+**自查**　未新增或修改锁体。未引入关联对象、单例、全局表、反射、扩展挂状态或 swizzle。无场景标志、环境分支、生产测试特例、didSet 对账、可选依赖回退、并存旧路径、吞错、暂态游标或靠 sleep/yield 证明顺序。断言针对真实磁盘、登录失效和会话封存。未改确认目标或迁移产品文件。
+
+**边界**　未跑全量门禁。等待覆盖正常 shutdown，不承诺强制结束进程或磁盘 I/O 本身失败时一定删除成功。临时目录批量回收按要求留在 P2，本补项无其他待裁定事项。

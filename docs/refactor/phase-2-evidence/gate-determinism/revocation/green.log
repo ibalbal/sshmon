@@ -1,0 +1,56 @@
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShutdownCancelsWaitingForDaemonReady]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShutdownCancelsWaitingForDaemonReady]' passed (0.191 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShutdownDetachesManagedPTYBeforeReturning]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShutdownDetachesManagedPTYBeforeReturning]' passed (0.023 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.214 (0.215) seconds
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAccountLogoutAndSwitchSynchronouslySealRenderAccessAndPurgeCheckpointsAndLayout]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAccountLogoutAndSwitchSynchronouslySealRenderAccessAndPurgeCheckpointsAndLayout]' passed (0.453 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAllMenuActionsMatchDirectory]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAllMenuActionsMatchDirectory]' passed (0.464 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAttachFocusedLeafDoesNotLaunchSibling]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAttachFocusedLeafDoesNotLaunchSibling]' passed (1.339 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testBotCommandFinishedSyncAndDiffBoundTargetPreventsMisdeliveryAfterFocusSwitch]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testBotCommandFinishedSyncAndDiffBoundTargetPreventsMisdeliveryAfterFocusSwitch]' passed (0.721 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCancelForgetAndRejectReplacedHostTarget]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCancelForgetAndRejectReplacedHostTarget]' passed (0.443 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCheckpointFailurePersistentBannerClearsOnSuccessAndPolicyNotesDoNotMasqueradeAsFailure]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCheckpointFailurePersistentBannerClearsOnSuccessAndPolicyNotesDoNotMasqueradeAsFailure]' passed (0.110 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCloseDetachForgetStateMachineAndConfirmTargetBinding]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCloseDetachForgetStateMachineAndConfirmTargetBinding]' passed (0.723 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testColdRestoreFiveTenThousandLineSessionsDeferredBackgroundHostNodeVerificationCorruptAndHistoryOnly]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testColdRestoreFiveTenThousandLineSessionsDeferredBackgroundHostNodeVerificationCorruptAndHistoryOnly]' passed (6.588 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testDetachedPrimaryReturnsIndependently]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testDetachedPrimaryReturnsIndependently]' passed (1.329 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testDirectoryAttachRenameAndTerminateOnlyOnPeer]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testDirectoryAttachRenameAndTerminateOnlyOnPeer]' passed (0.468 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testHostedHistoryOnlyCanResumeSameCore]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testHostedHistoryOnlyCanResumeSameCore]' passed (0.657 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testHostRemovalDetachesSplitLeafAndRevokesSavedHistory]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testHostRemovalDetachesSplitLeafAndRevokesSavedHistory]' passed (0.531 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testImmediateShutdownAfterAccountSwitchFinishesRevocation]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testImmediateShutdownAfterAccountSwitchFinishesRevocation]' passed (0.415 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute]' passed (1.146 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testNoKeyWindowNewTabAlwaysLocal]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testNoKeyWindowNewTabAlwaysLocal]' passed (0.109 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOfflineHistoryReusesCoreAndForgetsWithoutClosingHost]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOfflineHistoryReusesCoreAndForgetsWithoutClosingHost]' passed (0.944 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOnlyPeerListRequestedAfterAttachmentCanEndPane]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOnlyPeerListRequestedAfterAttachmentCanEndPane]' passed (0.453 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOwnerVisitorCommandsAndLocalUpdates]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testOwnerVisitorCommandsAndLocalUpdates]' passed (0.400 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testPaneFocusAndCloseDisplayStayOnRequestedLeaf]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testPaneFocusAndCloseDisplayStayOnRequestedLeaf]' passed (0.695 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testRemovingRootHostPromotesOtherServerWithoutClosingIt]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testRemovingRootHostPromotesOtherServerWithoutClosingIt]' passed (0.480 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testSessionListScreenshots]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testSessionListScreenshots]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testUnconfirmedSplitAndExitedSiblingBothKeepHistory]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testUnconfirmedSplitAndExitedSiblingBothKeepHistory]' passed (0.498 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testUnopenedArchiveForgetNeverStartsOrTerminatesShell]' started.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testUnopenedArchiveForgetNeverStartsOrTerminatesShell]' passed (0.408 seconds).
+	 Executed 23 tests, with 0 failures (0 unexpected) in 19.376 (19.382) seconds
+	 Executed 25 tests, with 0 failures (0 unexpected) in 19.590 (19.597) seconds
+	 Executed 25 tests, with 0 failures (0 unexpected) in 19.590 (19.598) seconds
+** TEST SUCCEEDED **
+exit=0

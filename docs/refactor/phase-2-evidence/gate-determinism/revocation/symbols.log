@@ -1,0 +1,20 @@
+rg -n 'purgeRevokedAccountStorage' App
+exit=1
+rg -n 'revocationPurge|revokeAccountCheckpointsAndSessions|synchronizeMeshAccount|sealAndClearRevokedAccountSessionsSynchronously' App/macOS/App
+App/macOS/App/AppModel+TerminalColdRestore.swift:355:    private func sealAndClearRevokedAccountSessionsSynchronously() {
+App/macOS/App/AppModel+TerminalColdRestore.swift:389:    func revokeAccountCheckpointsAndSessions(
+App/macOS/App/AppModel+TerminalColdRestore.swift:393:        sealAndClearRevokedAccountSessionsSynchronously()
+App/macOS/App/AppModel+TerminalColdRestore.swift:394:        let purge = Task { [previous = revocationPurge, terminalCheckpointStore, workspaceLayoutStore] in
+App/macOS/App/AppModel+TerminalColdRestore.swift:403:        revocationPurge = purge
+App/macOS/App/AppModel.swift:87:    @ObservationIgnored var revocationPurge: Task<Void, Never>?
+App/macOS/App/AppModel.swift:283:                await self.revokeAccountCheckpointsAndSessions(login: revoked.login, accountID: revoked.accountID).value
+App/macOS/App/AppModel.swift:296:    func synchronizeMeshAccount(_ status: MeshDaemonStatus) -> MacTrustedIdentityProvider.Transition {
+App/macOS/App/AppModel.swift:299:            revokeAccountCheckpointsAndSessions(login: login, accountID: accountID)
+App/macOS/App/AppModel.swift:307:        let transition = synchronizeMeshAccount(status)
+App/macOS/App/AppModel+PanelsAndAppearance.swift:324:            let transition = synchronizeMeshAccount(meshController.status)
+App/macOS/App/AppModel+PanelsAndAppearance.swift:358:        await revocationPurge?.value
+     475 App/macOS/App/AppModel.swift
+     471 App/macOS/App/AppModel+PanelsAndAppearance.swift
+     416 App/macOS/App/AppModel+TerminalColdRestore.swift
+     479 App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests+RevocationAndWiring.swift
+    1841 total
