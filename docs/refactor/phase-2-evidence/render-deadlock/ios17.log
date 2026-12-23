@@ -1,0 +1,35 @@
+Sources/SwiftTerm/iOS/MobileTerminalView+SearchAndText.swift:57:31: warning: conformance of 'MobileTerminalView' to protocol 'UIEditMenuInteractionDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+ 55 | // MARK: - Selection Handle Dragging, Edit Menu & Link Detection (Strictly from TerminalPresentedSnapshot)
+ 56 | 
+ 57 | extension MobileTerminalView: UIEditMenuInteractionDelegate {
+    |                               |- warning: conformance of 'MobileTerminalView' to protocol 'UIEditMenuInteractionDelegate' crosses into main actor-isolated code and can cause data races; this is an error in the Swift 6 language mode [#ConformanceIsolation]
+    |                               |- note: isolate this conformance to the main actor with '@MainActor'
+    |                               `- note: turn data races into runtime errors with '@preconcurrency'
+ 58 |     func setupSelectionHandlesAndInteractions() {
+ 59 |         addSubview(startSelectionHandle)
+    :
+181 |     }
+182 | 
+183 |     public func editMenuInteraction(
+    |                 |- note: main actor-isolated instance method 'editMenuInteraction(_:menuFor:suggestedActions:)' cannot satisfy nonisolated requirement
+    |                 `- note: mark instance method 'editMenuInteraction(_:menuFor:suggestedActions:)' 'nonisolated'
+184 |         _ interaction: UIEditMenuInteraction,
+185 |         menuFor configuration: UIEditMenuConfiguration,
+
+[#ConformanceIsolation]: <https://docs.swift.org/compiler/documentation/diagnostics/conformance-isolation>
+Sources/SwiftTerm/iOS/MobileTerminalWindowRenderRegistry.swift:89:33: warning: main actor-isolated property 'windowScene' can not be referenced from a nonisolated context
+ 87 |         init(window: UIWindow, thread: TerminalWindowRenderThread) {
+ 88 |             self.window = window
+ 89 |             self.scene = window.windowScene
+    |                                 `- warning: main actor-isolated property 'windowScene' can not be referenced from a nonisolated context
+ 90 |             self.thread = thread
+ 91 |         }
+
+/Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.2.sdk/System/Library/Frameworks/UIKit.framework/Headers/UIWindow.h:32:53: note: property declared here
+ 30 | // If nil, window will not appear on any screen.
+ 31 | // changing the UIWindowScene may be an expensive operation and should not be done in performance-sensitive code
+ 32 | @property(nullable, nonatomic, weak) UIWindowScene *windowScene API_AVAILABLE(ios(13.0)) API_UNAVAILABLE(watchos);
+    |                                                     `- note: property declared here
+ 33 | 
+ 34 | // Indicates whether content should drive the size of arbitrarily resizable windows (which are currently present only on macOS).
+exit=0

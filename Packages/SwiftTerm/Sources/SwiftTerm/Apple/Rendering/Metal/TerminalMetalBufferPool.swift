@@ -63,7 +63,7 @@ public final class TerminalMetalBufferPool: @unchecked Sendable {
                 } else {
                     storage.available[alignedLength] = bucket
                 }
-                storage.cachedBytes = max(0, storage.cachedBytes - reused.length)
+                storage.cachedBytes -= alignedLength
                 return (reused, storage.device, storage.deviceGeneration)
             }
             return (nil, storage.device, storage.deviceGeneration)
@@ -82,10 +82,10 @@ public final class TerminalMetalBufferPool: @unchecked Sendable {
     /// Recycles `buffers` upon GPU command buffer completion, ignoring stale device generations.
     public func recycle(_ buffers: [MTLBuffer], deviceGeneration: UInt64) {
         guard !buffers.isEmpty else { return }
+        let lengths = buffers.map(\.length)
         lock.withLockUnchecked {
             guard storage.deviceGeneration == deviceGeneration else { return }
-            for buffer in buffers {
-                let length = buffer.length
+            for (buffer, length) in zip(buffers, lengths) {
                 guard storage.cachedBytes + length <= maxTotalCachedBytes else { continue }
                 var bucket = storage.available[length, default: []]
                 guard bucket.count < maxBuffersPerBucket else { continue }
@@ -98,12 +98,12 @@ public final class TerminalMetalBufferPool: @unchecked Sendable {
 
     /// Invalidates all pooled buffers and switches to `newDevice` on device rebuild.
     public func invalidate(newDevice: MTLDevice, deviceGeneration: UInt64) {
-        lock.withLockUnchecked {
-            storage.device = newDevice
-            storage.deviceGeneration = deviceGeneration
-            storage.available.removeAll(keepingCapacity: false)
-            storage.cachedBytes = 0
+        let retired = lock.withLockUnchecked {
+            let previous = storage
+            storage = State(device: newDevice, deviceGeneration: deviceGeneration)
+            return previous
         }
+        withExtendedLifetime(retired) {}
     }
 }
 #endif

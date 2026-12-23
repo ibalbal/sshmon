@@ -8,8 +8,7 @@ struct TerminalRenderAccessTicket: Sendable {
     var isVisible: Bool { owner.snapshot.displays(generation) }
     var isCurrent: Bool { owner.snapshot.permits(generation) }
 
-    /// Only the final handoff (frame swap or commandBuffer.commit) belongs here.
-    /// No encoding, GPU waits, parser locks or client callbacks.
+    /// Final frame swap or Metal submission only. No encoding, GPU waits or client callbacks.
     func commit(_ handoff: () -> Void) -> Bool {
         owner.commit(generation, handoff)
     }
@@ -25,7 +24,6 @@ final class TerminalRenderAccess: Sendable {
     struct Snapshot: Sendable {
         var mode: Mode = .allowed
         var generation: UInt64 = 1
-
         var paused = false
 
         func permits(_ expected: UInt64) -> Bool { !paused && displays(expected) }
@@ -38,52 +36,56 @@ final class TerminalRenderAccess: Sendable {
     private struct Observer: Sendable {
         weak var value: (any TerminalRenderAccessObserver)?
     }
-    private struct State: Sendable {
-        var snapshot = Snapshot()
-        var observers: [Observer] = []
-    }
 
-    private let storage = OSAllocatedUnfairLock(initialState: State())
-    var snapshot: Snapshot { storage.withLock { $0.snapshot } }
+    // Lock order is gate -> published. CA callbacks only take published. It is a
+    // leaf lock: copy values only, never call out, wait or acquire another lock.
+    private let gate = OSAllocatedUnfairLock(initialState: [Observer]())
+    private let published = OSAllocatedUnfairLock(initialState: Snapshot())
+    var snapshot: Snapshot { published.withLock { $0 } }
 
     fileprivate func commit(_ generation: UInt64, _ handoff: () -> Void) -> Bool {
-        storage.withLockUnchecked { state in
-            guard state.snapshot.permits(generation) else { return false }
+        gate.withLockUnchecked { _ in
+            guard snapshot.permits(generation) else { return false }
+            // gate is the revocation barrier. Keep the final handoff (addPresentedHandler,
+            // present and commit) inside it so revoke cannot return between authorization
+            // and submission. CA callbacks read only published and never wait for gate.
             handoff()
             return true
         }
     }
 
     func observe(_ observer: any TerminalRenderAccessObserver) -> Snapshot {
-        storage.withLock { state in
-            state.observers.removeAll { $0.value == nil || $0.value === observer }
-            state.observers.append(Observer(value: observer))
-            return state.snapshot
+        gate.withLock { observers in
+            observers.removeAll { $0.value == nil || $0.value === observer }
+            observers.append(Observer(value: observer))
+            return snapshot
         }
     }
 
     func remove(_ observer: any TerminalRenderAccessObserver) {
-        storage.withLock { state in
-            state.observers.removeAll { $0.value == nil || $0.value === observer }
+        gate.withLock { observers in
+            observers.removeAll { $0.value == nil || $0.value === observer }
         }
     }
 
     // Connectivity gates reads and commits without changing the physical binding generation.
     func pause() {
-        storage.withLock { $0.snapshot.paused = true }
+        gate.withLock { _ in published.withLock { $0.paused = true } }
     }
 
     func transition(to mode: Mode) -> Bool {
-        let (changed, observers) = storage.withLock { state -> (Bool, [any TerminalRenderAccessObserver]) in
-            let resuming = state.snapshot.paused && mode == .allowed
-            state.snapshot.paused = false
-            let changed = state.snapshot.mode != .revoked && state.snapshot.mode != mode
+        let (changed, observers) = gate.withLock { observers -> (Bool, [any TerminalRenderAccessObserver]) in
+            var next = snapshot
+            let resuming = next.paused && mode == .allowed
+            next.paused = false
+            let changed = next.mode != .revoked && next.mode != mode
             if changed {
-                state.snapshot.generation += 1
-                state.snapshot.mode = mode
+                next.generation += 1
+                next.mode = mode
             }
+            published.withLock { [next] in $0 = next }
             // Concurrent revokers must also finish synchronous layer isolation.
-            return (changed || resuming, changed || mode == .revoked ? state.observers.compactMap(\.value) : [])
+            return (changed || resuming, changed || mode == .revoked ? observers.compactMap(\.value) : [])
         }
         for observer in observers { observer.renderAccessChanged(self) }
         return changed

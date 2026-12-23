@@ -248,14 +248,15 @@ public final class TerminalImageTextureCache: @unchecked Sendable {
     /// Immediately invalidates all active textures across all sessions on Metal device rebuild.
     public func invalidateForDeviceRebuild(newDevice: MTLDevice, deviceGeneration: UInt64) {
         let deviceBox = SendableDeviceBox(device: newDevice)
-        let dropped: DroppedTexturesBox = state.withLock { s in
+        let dropped = state.withLock { s in
             var box = DroppedTexturesBox()
+            let previous = SendableDeviceBox(device: s.device)
             s.invalidateMatching(predicate: { _ in true }, dropped: &box.textures)
             s.activeKeyBySlot.removeAll(keepingCapacity: false)
             s.retiredMaxRevisionBySlot.removeAll(keepingCapacity: false)
             s.device = deviceBox.device
             s.deviceGeneration = deviceGeneration
-            return box
+            return (box, previous)
         }
         withExtendedLifetime(dropped) {}
     }

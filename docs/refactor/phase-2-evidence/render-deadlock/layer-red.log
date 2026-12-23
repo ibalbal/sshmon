@@ -1,0 +1,38 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+[0/1] Planning build
+Building for debugging...
+[0/3] Write sources
+[1/3] Write swift-version--58304C5D6DBC2206.txt
+[3/5] Emitting module SwiftTermTests
+[4/5] Compiling SwiftTermTests TerminalRenderAccessTests.swift
+[4/6] Write Objects.LinkFileList
+[5/6] Linking SwiftTermPackageTests
+Build complete! (1.73s)
+Test Suite 'Selected tests' started at 2026-12-23 08:35:47.935.
+Test Suite 'SwiftTermPackageTests.xctest' started at 2026-12-23 08:35:47.936.
+Test Suite 'TerminalRenderAccessTests' started at 2026-12-23 08:35:47.936.
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testConcurrentCommitsCannotHandoffAfterRevokeReturns]' started.
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testConcurrentCommitsCannotHandoffAfterRevokeReturns]' passed (0.004 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testSceneSubmissionAllowsConcurrentObserverRegistration]' started.
+/Users/y/data/ios/sshmon-wt/p2-render-deadlock/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderAccessTests.swift:44: error: -[SwiftTermTests.TerminalRenderAccessTests testSceneSubmissionAllowsConcurrentObserverRegistration] : XCTAssertEqual failed: ("timedOut") is not equal to ("success")
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testSceneSubmissionAllowsConcurrentObserverRegistration]' failed (3.133 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testTicketReadsCompleteDuringHandoff]' started.
+Test Case '-[SwiftTermTests.TerminalRenderAccessTests testTicketReadsCompleteDuringHandoff]' passed (0.000 seconds).
+Test Suite 'TerminalRenderAccessTests' failed at 2026-12-23 08:35:51.073.
+	 Executed 3 tests, with 1 failure (0 unexpected) in 3.137 (3.138) seconds
+Test Suite 'TerminalSessionIsolationTests' started at 2026-12-23 08:35:51.073.
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testLayerSwapAllowsDriverReadsDuringParentLookup]' started.
+/Users/y/data/ios/sshmon-wt/p2-render-deadlock/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalSessionIsolationTests.swift:185: error: -[SwiftTermTests.TerminalSessionIsolationTests testLayerSwapAllowsDriverReadsDuringParentLookup] : XCTAssertEqual failed: ("timedOut") is not equal to ("success") - parent lookup blocks driver reads
+Test Case '-[SwiftTermTests.TerminalSessionIsolationTests testLayerSwapAllowsDriverReadsDuringParentLookup]' failed (3.030 seconds).
+Test Suite 'TerminalSessionIsolationTests' failed at 2026-12-23 08:35:54.104.
+	 Executed 1 test, with 1 failure (0 unexpected) in 3.030 (3.031) seconds
+Test Suite 'SwiftTermPackageTests.xctest' failed at 2026-12-23 08:35:54.104.
+	 Executed 4 tests, with 2 failures (0 unexpected) in 6.167 (6.168) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 08:35:54.104.
+	 Executed 4 tests, with 2 failures (0 unexpected) in 6.167 (6.169) seconds
+Note: Some test targets reported failures:
+  - SwiftTermPackageTests (XCTest)
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
