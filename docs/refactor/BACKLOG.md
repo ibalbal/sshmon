@@ -225,3 +225,4 @@
 - **P2 · RENDER-cadence 复审遗留**（Codex 12-23）：
   - 刷新率降到 30 Hz 后，期限计时器仍沿用上次实测的 120 Hz 周期（`TerminalFrameScheduler.swift:150-156,349-365`）。
   - GPU 暂时失败时的退避最长 250 ms，故障恢复阶段做不到「2 个刷新周期 + 50ms」。
+- **P2 · netd 子进程继承 HOME**（DATA-isolation 复审，12-23）：`MeshDaemonController+NetdLifecycle.swift:314-329` 已显式传入状态目录和 socket，但子进程仍会继承 HOME，其他基于用户目录的路径没有从结构上隔离。可以考虑在覆盖根下同时设置 HOME，或者让 netd 拒绝读取任何未显式传入的用户目录。
