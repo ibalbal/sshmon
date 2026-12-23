@@ -1,0 +1,32 @@
+Test Suite 'Selected tests' started at 2026-12-24 07:17:34.916.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-24 07:17:34.917.
+Test Suite 'TerminalScrollPublicationTests' started at 2026-12-24 07:17:34.917.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testContinuousOutputPublishesFourCountsPerSecond]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testContinuousOutputPublishesFourCountsPerSecond]' passed (0.023 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testFullBufferTranslationAlternateAndFinallyTrimmedAnchor]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testFullBufferTranslationAlternateAndFinallyTrimmedAnchor]' passed (0.017 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReleaseDoesNotFollowButPressAndRepeatDo]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReleaseDoesNotFollowButPressAndRepeatDo]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReportAllLockKeysLeaveHistoryInPlace]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReportAllLockKeysLeaveHistoryInPlace]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testLeadingAndTrailingCountNeverDelayPositionOrResurrectHint]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testLeadingAndTrailingCountNeverDelayPositionOrResurrectHint]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testOnlyAdmittedTypingAndPasteFollowLivePreference]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testOnlyAdmittedTypingAndPasteFollowLivePreference]' passed (0.006 seconds).
+Test Suite 'TerminalScrollPublicationTests' passed at 2026-12-24 07:17:34.992.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.075 (0.076) seconds
+Test Suite 'TerminalSessionB1bTests' started at 2026-12-24 07:17:34.992.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9AppearanceAndFollow]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9AppearanceAndFollow]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9DeniedAndAlternateScreenPreserveHistory]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9DeniedAndAlternateScreenPreserveHistory]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9KittyReportsModifiersWithoutFollowing]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9KittyReportsModifiersWithoutFollowing]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9Q40FollowsIntentOnceRegardlessOfTransportFeedback]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9Q40FollowsIntentOnceRegardlessOfTransportFeedback]' passed (0.005 seconds).
+Test Suite 'TerminalSessionB1bTests' passed at 2026-12-24 07:17:35.016.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.023 (0.024) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' passed at 2026-12-24 07:17:35.016.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.098 (0.100) seconds
+Test Suite 'Selected tests' passed at 2026-12-24 07:17:35.016.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.098 (0.101) seconds

@@ -1,0 +1,39 @@
+Test Suite 'Selected tests' started at 2026-12-23 23:48:13.612.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-23 23:48:13.613.
+Test Suite 'TerminalScrollPublicationTests' started at 2026-12-23 23:48:13.613.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testContinuousOutputPublishesFourCountsPerSecond]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testContinuousOutputPublishesFourCountsPerSecond]' passed (0.048 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testFullBufferTranslationAlternateAndFinallyTrimmedAnchor]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testFullBufferTranslationAlternateAndFinallyTrimmedAnchor]' passed (0.039 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReleaseDoesNotFollowButPressAndRepeatDo]' started.
+/private/tmp/airtty07.IvksG3/pkgs/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalScrollPublicationTests.swift:70: error: -[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReleaseDoesNotFollowButPressAndRepeatDo] : XCTAssertEqual failed: ("TerminalScrollState(topLine: 8, bottomLine: 8, isUserScrolling: false, unseenLinesBelow: 0, scrollbackLimit: 1000)") is not equal to ("TerminalScrollState(topLine: 4, bottomLine: 8, isUserScrolling: true, unseenLinesBelow: 0, scrollbackLimit: 1000)")
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReleaseDoesNotFollowButPressAndRepeatDo]' failed (0.568 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReportAllLockKeysLeaveHistoryInPlace]' started.
+/private/tmp/airtty07.IvksG3/pkgs/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalScrollPublicationTests.swift:54: error: -[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReportAllLockKeysLeaveHistoryInPlace] : XCTAssertEqual failed: ("TerminalScrollState(topLine: 8, bottomLine: 8, isUserScrolling: false, unseenLinesBelow: 0, scrollbackLimit: 1000)") is not equal to ("TerminalScrollState(topLine: 4, bottomLine: 8, isUserScrolling: true, unseenLinesBelow: 0, scrollbackLimit: 1000)") - capsLock
+/private/tmp/airtty07.IvksG3/pkgs/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalScrollPublicationTests.swift:54: error: -[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReportAllLockKeysLeaveHistoryInPlace] : XCTAssertEqual failed: ("TerminalScrollState(topLine: 8, bottomLine: 8, isUserScrolling: false, unseenLinesBelow: 0, scrollbackLimit: 1000)") is not equal to ("TerminalScrollState(topLine: 4, bottomLine: 8, isUserScrolling: true, unseenLinesBelow: 0, scrollbackLimit: 1000)") - numLock
+/private/tmp/airtty07.IvksG3/pkgs/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalScrollPublicationTests.swift:54: error: -[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReportAllLockKeysLeaveHistoryInPlace] : XCTAssertEqual failed: ("TerminalScrollState(topLine: 8, bottomLine: 8, isUserScrolling: false, unseenLinesBelow: 0, scrollbackLimit: 1000)") is not equal to ("TerminalScrollState(topLine: 4, bottomLine: 8, isUserScrolling: true, unseenLinesBelow: 0, scrollbackLimit: 1000)") - scrollLock
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testKittyReportAllLockKeysLeaveHistoryInPlace]' failed (0.107 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testLeadingAndTrailingCountNeverDelayPositionOrResurrectHint]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testLeadingAndTrailingCountNeverDelayPositionOrResurrectHint]' passed (0.038 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testOnlyAdmittedTypingAndPasteFollowLivePreference]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testOnlyAdmittedTypingAndPasteFollowLivePreference]' passed (0.017 seconds).
+Test Suite 'TerminalScrollPublicationTests' failed at 2026-12-23 23:48:14.430.
+	 Executed 6 tests, with 4 failures (0 unexpected) in 0.816 (0.817) seconds
+Test Suite 'TerminalSessionB1bTests' started at 2026-12-23 23:48:14.430.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTestwarning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+s testR9AppearanceAndFollow]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9AppearanceAndFollow]' passed (0.026 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9DeniedAndAlternateScreenPreserveHistory]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9DeniedAndAlternateScreenPreserveHistory]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9KittyReportsModifiersWithoutFollowing]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9KittyReportsModifiersWithoutFollowing]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9Q40FollowsIntentOnceRegardlessOfTransportFeedback]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9Q40FollowsIntentOnceRegardlessOfTransportFeedback]' passed (0.023 seconds).
+Test Suite 'TerminalSessionB1bTests' passed at 2026-12-23 23:48:14.506.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.075 (0.076) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' failed at 2026-12-23 23:48:14.506.
+	 Executed 10 tests, with 4 failures (0 unexpected) in 0.891 (0.893) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 23:48:14.506.
+	 Executed 10 tests, with 4 failures (0 unexpected) in 0.891 (0.895) seconds
+Note: Some test targets reported failures:
+  - SSHMonKitPackageTests (XCTest)
