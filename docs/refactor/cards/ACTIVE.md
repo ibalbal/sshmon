@@ -25,5 +25,5 @@
 
 | NETD-single-instance | Claude 子代理 | `sshmon-wt/netd-single-instance`：mesh/netd、mesh/connsvc、App/macOS/Mesh、SSHMonCore/Connection、plist | 重新设计：launchd 管 netd（契约补丁 F/F.1，用户已批准） | 2026-12-23 |
 | RENDER-freeze | — | — | ✅ 合入 000916d3（direct 20261223-114203-42676 / mas 20261223-115240-72455 PASS） | 2026-12-23 |
-| P2-05D-2 Mac 会话列表与管理 | Codex | `sshmon-wt/p2-05d-2`：App/macOS（Workbench 侧栏、标签菜单、命令面板、MainMenu），可在 TerminalSessionDirectory 内做局部改动；不碰 App/macOS/Mesh | 执行中 | 2026-12-23 |
-| P2-06D iOS 会话管理补全 | Codex | `sshmon-wt/p2-06d`：App/iOS、TerminalRecoveryPolicyModels；不改 TerminalSessionDirectory* | 执行中 | 2026-12-23 |
+| P2-05D-2 Mac 会话列表与管理 | Codex | `sshmon-wt/p2-05d-2` | 返工 1 轮，Codex 复审 APPROVE；双轨门禁中 | 2026-12-23 |
+| P2-06D iOS 会话管理补全 | — | — | ✅ 合入 a949b6e5（direct 20261223-154348-56404 / mas 20261223-155418-86012 PASS；返工 1 轮，Codex 复审 APPROVE） | 2026-12-23 |
