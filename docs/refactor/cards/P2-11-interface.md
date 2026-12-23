@@ -1150,3 +1150,22 @@ B.10.8 的 SSE 补发完成边界、B.10.9 的冷启动与 iOS 能力
   - `NetdImageIdentity`；
   - App 侧任何构建比对；
   - 补丁 F 写了一半的 shutdown 扩展、`CloseIfIdle`（改名并收敛为 `SealIfIdle`）、版本豁免、hello build，以及它们的测试和错误码。
+
+### 补丁 F.3 · 确认后由 netd 原子重启，托管模式只用默认根目录（Claude 2026-12-23，Codex 终审 REJECT 后的裁定；在 F、F.1、F.2 基础上追加，未提到的条款继续有效）
+- **`POST /v1/restart`**（新增，仅本机控制监听器）：即「立即重启」。
+  - 请求体：`{"confirmedSessions":[ptySessionId…]}`，内容是确认框打开时绑定的会话集合，取自 `pendingRestart.sessions`。
+  - netd 由 `ptyhost.SealIfSessionsAre(confirmed)` 一步完成判断：没有启动中的会话、当前会话集合正好等于确认集合（与顺序无关，不能重复），才封住新建入口。
+    - 相等：返回 200 `{"ok":true}`，执行 Close，以 **76** 退出。托管模式由 launchd 拉起；随 App 模式由 App 立即重新拉起。
+    - 不相等：返回 **409** `{"error":"本机会话已变化","code":"sessionsChanged"}`，不做任何动作。App 显示「会话已变化，未执行」。不可重试，App 不自动重放。
+    - 其他错误：方法不对返回 405，请求体不合法返回 400。
+  - netd 不应答时（包括 `upgradeRequired target=localNetd` 的旧 netd）走兜底：托管模式执行 `kickstart -k`，随 App 模式关闭子进程管道。确认框必须写明「将结束全部本机会话（数量未知）」。
+- **`pendingRestart`**：新增 `sessions`，内容是会话 ID，已排序。`liveSessions` 等于 `sessions` 的个数。`SealIfIdle` 并入 `SealIfSessionsAre(nil)`。
+- **替换检测**：
+  - 程序文件的指纹在进程开始时、**等锁之前**记录（`ExecutableImage`）。
+  - 同一个新文件要在连续两次检查（间隔 5 秒）中指纹相同，并且是可执行的普通文件，才判定为替换。文件缺失、仍在变化或不可执行，都视为安装中途。
+- **会话数变化**：除了注册会话数变化，任何启动结束都要触发，包括启动失败释放预约、授权失效。由 ptyhost 这一个所有者发出，所以 `pendingRestart` 能在最后一个启动放弃后推进。
+- **运行模式**：只有「默认根目录（`AirTTYDataPaths` 没有被 `AIRTTY_DATA_ROOT` 覆盖，且 controller 没有使用自定义路径）**并且**打包了 plist」时才可能进入托管模式，这条判定只写在模式判定一处。删除 `serves()` / `canManage`。
+- **批准时已有随 App 会话**：随 App 的子进程还有会话时，继续用随 App 模式。子进程空闲后，用 `POST /v1/restart {"confirmedSessions":[]}` 原子地让它退出，再交给 launchd。不新增交接协议。在随 App 模式下有会话时退出 App，使用标准的退出确认「退出将结束 N 个本机会话」。
+- **注册失败**：`SMAppService.register()` 抛错时，显示横幅「无法启用后台运行：<原因>」，带「重试」，重试会再次执行注册。不再静默降级。
+- **横幅**：只有一个所有者（`netdNotices`），按优先级排列：重启和升级提示在前，待批准等在后，同时存在时都显示。
+- **删除**：`--watch-ppid` 和父进程 PID 看门狗。父进程的生命周期只剩 stdin EOF 一种机制。`go test` 下没有给出 `--state-dir` 和 `--control-socket` 时，daemon 命令拒绝运行，测试因此碰不到用户的默认路径。
