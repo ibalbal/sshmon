@@ -371,10 +371,10 @@ final class ConnectionInvariantTests: XCTestCase {
             "authRequired", "authFailed", "hostKeyUnknown", "hostKeyChanged", "hostKeyRevoked",
             "cancelled", "timedOut", "unreachable", "routeUnavailable", "upgradeRequired", "policyDenied",
             "maxSessions", "opensshRequired", "opensshUnsupported", "outputLimitExceeded",
-            "scriptTooLarge", "sessionNotFound", "sessionTerminated", "trustReadOnly", "invalidRequest", "internal",
+            "scriptTooLarge", "sessionNotFound", "sessionTerminated", "trustReadOnly", "invalidRequest", "helloRequired", "internal",
             "daemonUnavailable", "daemonRejected",
         ]
-        XCTAssertEqual(AirTTYConnectionErrorCode.allCases.count, 23)
+        XCTAssertEqual(AirTTYConnectionErrorCode.allCases.count, 24)
         XCTAssertEqual(AirTTYConnectionErrorCode.allCases.map(\.rawValue), expectedCodes)
         XCTAssertEqual(AirTTYConnectionErrorStage.allCases.map(\.rawValue), ["route", "tcp", "handshake", "hostIdentity", "auth", "channel", "peer"])
 
@@ -385,10 +385,10 @@ final class ConnectionInvariantTests: XCTestCase {
             .upgradeRequired, .daemonRejected,
         ]
         let retryable: Set<AirTTYConnectionErrorCode> = [
-            .timedOut, .unreachable, .routeUnavailable, .maxSessions, .internal, .daemonUnavailable,
+            .timedOut, .unreachable, .routeUnavailable, .maxSessions, .helloRequired, .internal, .daemonUnavailable,
         ]
         XCTAssertEqual(nonRetryable.count, 17)
-        XCTAssertEqual(retryable.count, 6)
+        XCTAssertEqual(retryable.count, 7)
         XCTAssertTrue(nonRetryable.isDisjoint(with: retryable))
         XCTAssertEqual(nonRetryable.union(retryable), Set(AirTTYConnectionErrorCode.allCases))
         for code in nonRetryable { XCTAssertFalse(code.isRetryableByDefault, "\(code) should not be retryable") }

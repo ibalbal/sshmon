@@ -1,0 +1,73 @@
+# go vet ./...
+# go test ./...
+ok  	sshmon/mesh	4.754s
+ok  	sshmon/mesh/agent	8.653s
+ok  	sshmon/mesh/agent/adapters	0.273s
+ok  	sshmon/mesh/agent/adapters/agy	2.080s
+ok  	sshmon/mesh/agent/adapters/claude	0.533s
+ok  	sshmon/mesh/agent/adapters/codex	0.772s
+ok  	sshmon/mesh/agent/adapters/gemini	3.031s
+ok  	sshmon/mesh/agent/adapters/opencode	2.244s
+ok  	sshmon/mesh/agent/transport	2.658s
+ok  	sshmon/mesh/aiops	2.744s
+ok  	sshmon/mesh/autopilot	3.358s
+ok  	sshmon/mesh/cmd/airtty	2.457s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	3.525s
+ok  	sshmon/mesh/conn	6.376s
+ok  	sshmon/mesh/conn/bypass	3.502s
+ok  	sshmon/mesh/conn/sockopt	2.291s
+ok  	sshmon/mesh/connectors	2.592s
+ok  	sshmon/mesh/connsvc	29.907s
+ok  	sshmon/mesh/connsvc/openssh	6.018s
+ok  	sshmon/mesh/diff	4.216s
+ok  	sshmon/mesh/dispatch	3.499s
+ok  	sshmon/mesh/frame	2.892s
+ok  	sshmon/mesh/internal/testkit/e2e	2.717s
+ok  	sshmon/mesh/mobile	4.285s
+ok  	sshmon/mesh/netd	46.899s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	7.979s
+ok  	sshmon/mesh/proto	0.947s
+ok  	sshmon/mesh/ptyhost	1.502s
+ok  	sshmon/mesh/sandbox	2.042s
+ok  	sshmon/mesh/server	6.535s
+ok  	sshmon/mesh/sshcore	7.461s
+ok  	sshmon/mesh/worktree	2.533s
+# go test -race ./...
+ok  	sshmon/mesh	10.159s
+ok  	sshmon/mesh/agent	7.270s
+ok  	sshmon/mesh/agent/adapters	3.547s
+ok  	sshmon/mesh/agent/adapters/agy	3.758s
+ok  	sshmon/mesh/agent/adapters/claude	2.309s
+ok  	sshmon/mesh/agent/adapters/codex	4.103s
+ok  	sshmon/mesh/agent/adapters/gemini	4.623s
+ok  	sshmon/mesh/agent/adapters/opencode	2.550s
+ok  	sshmon/mesh/agent/transport	2.281s
+ok  	sshmon/mesh/aiops	2.807s
+ok  	sshmon/mesh/autopilot	2.580s
+ok  	sshmon/mesh/cmd/airtty	2.989s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	3.218s
+ok  	sshmon/mesh/conn	3.708s
+ok  	sshmon/mesh/conn/bypass	11.251s
+ok  	sshmon/mesh/conn/sockopt	2.465s
+ok  	sshmon/mesh/connectors	3.011s
+ok  	sshmon/mesh/connsvc	38.497s
+ok  	sshmon/mesh/connsvc/openssh	6.593s
+ok  	sshmon/mesh/diff	3.871s
+ok  	sshmon/mesh/dispatch	3.685s
+ok  	sshmon/mesh/frame	4.250s
+ok  	sshmon/mesh/internal/testkit/e2e	4.817s
+ok  	sshmon/mesh/mobile	12.015s
+ok  	sshmon/mesh/netd	50.316s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	16.987s
+ok  	sshmon/mesh/proto	2.070s
+ok  	sshmon/mesh/ptyhost	3.218s
+ok  	sshmon/mesh/sandbox	4.065s
+ok  	sshmon/mesh/server	24.312s
+ok  	sshmon/mesh/sshcore	16.963s
+ok  	sshmon/mesh/worktree	4.141s
+# GOOS=windows go build ./...
+ok
+# gofmt -l (pre-existing hits only)
+connsvc/p2_09_scanner_test.go
+connsvc/stream_openssh_test.go
+netd/daemon_restart_test.go

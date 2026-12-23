@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SSHMonCore
 import SSHMonSSHMac
+import SSHMonShared
 import SwiftUI
 
 /// Native macOS `.popover` opened from the `26pt` bottom status-bar quota readout.
@@ -403,7 +404,7 @@ struct QuotaPopoverView: View {
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(
-                AutonomyDefaultsStore.claudeSetupCommand(socketPath: MeshIPCClient.defaultSocketPath()),
+                AutonomyDefaultsStore.claudeSetupCommand(socketPath: AirTTYDataPaths.current().controlSocketPath),
                 forType: .string
             )
         }

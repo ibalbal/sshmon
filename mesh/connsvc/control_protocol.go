@@ -110,8 +110,13 @@ func (s *Service) ControlMiddleware(next http.Handler) http.Handler {
 		}
 		if r.URL.EscapedPath() != proto.ControlHelloPath {
 			instance := strings.TrimSpace(r.Header.Get(proto.ControlInstanceHeader))
-			if len(r.Header.Values(proto.ControlInstanceHeader)) > 1 || (instance != "" && s.reuseDomain(instance) == "") {
-				writeError(w, invalidRequest("unknown or ambiguous client instance"))
+			if len(r.Header.Values(proto.ControlInstanceHeader)) > 1 {
+				writeError(w, invalidRequest("ambiguous client instance"))
+				return
+			}
+			if instance != "" && s.reuseDomain(instance) == "" {
+				// The handler has not run: the client may hello again and replay.
+				writeError(w, conn.APIError{Code: conn.ErrCodeHelloRequired, Stage: conn.StageChannel, Message: "unknown client instance; send hello first"})
 				return
 			}
 		}

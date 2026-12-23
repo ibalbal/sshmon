@@ -13,6 +13,8 @@ public enum MeshIPCError: Error, LocalizedError, Equatable, Sendable {
     case apiError(statusCode: Int, message: String)
     case totpRequired(statusCode: Int, message: String)
     case decodingFailed(String)
+    /// `POST /v1/restart` refused: the live sessions are not the confirmed ones.
+    case sessionsChanged
 
     public var isTOTPRequired: Bool {
         if case .totpRequired = self {
@@ -41,6 +43,8 @@ public enum MeshIPCError: Error, LocalizedError, Equatable, Sendable {
             return message
         case .decodingFailed(let detail):
             return "无法解析组网数据：\(detail)"
+        case .sessionsChanged:
+            return "本机会话已变化，未执行重启。"
         }
     }
 }
@@ -48,6 +52,12 @@ public enum MeshIPCError: Error, LocalizedError, Equatable, Sendable {
 public protocol MeshIPCClientProtocol: Sendable {
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus
     func shutdown(timeout: TimeInterval) async throws
+    /// "Restart now" (P2-11 patch F.3): netd restarts only if its live PTY
+    /// sessions are exactly `confirmedSessions`, else throws `.sessionsChanged`.
+    func restart(confirmedSessions: [String], timeout: TimeInterval) async throws
+    /// Leaves a cached `upgradeRequired(localNetd)` and sends one hello (P2-11 A,
+    /// `renegotiate()`). Called only after the App replaced the incompatible netd.
+    func renegotiateControl(timeout: TimeInterval) async throws
     func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func loginWithTOTP(serverURL: String, username: String, password: String, totpCode: String?, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus

@@ -1,0 +1,68 @@
+//go:build !windows
+
+package main
+
+import (
+	"context"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"sshmon/mesh/internal/testkit"
+)
+
+func TestRedChild(t *testing.T) {
+	raw := os.Getenv("RED_CHILD_ARGS")
+	if raw == "" {
+		t.Skip()
+	}
+	os.Args = append([]string{os.Args[0], "daemon"}, strings.Split(raw, "\n")...)
+	main()
+}
+
+func TestRedSecondDaemonExitsAndKeepsRunningSocket(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	state := t.TempDir()
+	sock := filepath.Join(testkit.ShortSocketTempDir(t), "c.sock")
+	start := func() *exec.Cmd {
+		c := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRedChild$")
+		c.Env = append(os.Environ(), "RED_CHILD_ARGS=--state-dir\n"+state+"\n--control-socket\n"+sock, "AIRTTY_HELPER_TOKEN=")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	waitSock := func() os.FileInfo {
+		for ctx.Err() == nil {
+			if c, err := net.Dial("unix", sock); err == nil {
+				c.Close()
+				fi, _ := os.Lstat(sock)
+				return fi
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("socket never ready")
+		return nil
+	}
+	first := start()
+	defer func() { _ = first.Process.Signal(syscall.SIGTERM); _ = first.Wait() }()
+	published := waitSock()
+	second := start()
+	done := make(chan error, 1)
+	go func() { done <- second.Wait() }()
+	select {
+	case err := <-done:
+		t.Logf("second exited: %v", err)
+	case <-time.After(3 * time.Second):
+		cur, _ := os.Lstat(sock)
+		_ = second.Process.Signal(syscall.SIGTERM)
+		<-done
+		t.Fatalf("second netd for the same state dir is still running after 3s; socket replaced=%v", cur != nil && !os.SameFile(cur, published))
+	}
+}

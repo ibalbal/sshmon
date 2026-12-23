@@ -1,0 +1,11 @@
+--- FAIL: TestRedSecondDaemonForStateDirIsRejected (0.04s)
+    red_single_instance_test.go:26: second daemon was created for a state directory another daemon owns
+--- FAIL: TestRedExitingDaemonKeepsSuccessorSocket (0.00s)
+    red_single_instance_test.go:45: exiting replaced daemon deleted the successor's control socket
+FAIL
+FAIL	sshmon/mesh/netd	0.590s
+--- FAIL: TestRedSecondDaemonExitsAndKeepsRunningSocket (3.05s)
+    red_test.go:66: second netd for the same state dir is still running after 3s; socket replaced=true
+FAIL
+FAIL	sshmon/mesh/netd/cmd/sshmon-netd	4.112s
+FAIL

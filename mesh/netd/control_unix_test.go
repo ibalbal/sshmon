@@ -82,12 +82,8 @@ func TestListenControlPublishesReadySocket(t *testing.T) {
 				t.Fatal(err)
 			}
 			entries, err := os.ReadDir(dir)
-			if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(path) {
-				t.Fatalf("after listener close, directory entries = %v, error = %v, want only published socket", entries, err)
-			}
-			cleanupControlSocket(path)
-			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("after cleanup, Lstat error = %v, want socket removed", err)
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("after listener close, directory entries = %v, error = %v, want the published socket removed", entries, err)
 			}
 		})
 	}
@@ -187,10 +183,7 @@ func TestListenControlSecuresPublicationDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = ln.Close()
-		cleanupControlSocket(path)
-	})
+	t.Cleanup(func() { _ = ln.Close() })
 	info, err := os.Stat(publicationDir)
 	if err != nil {
 		t.Fatal(err)
@@ -203,4 +196,37 @@ func TestListenControlSecuresPublicationDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = conn.Close()
+}
+
+// A closing listener must not delete a path that now names another socket.
+// Within one state directory the lock makes this unreachable (see
+// TestSecondDaemonForStateDirFailsBeforeBindingSocket); the listener still
+// owns only its own entry.
+func TestClosingReplacedControlListenerKeepsSuccessorSocket(t *testing.T) {
+	dir := testkit.ShortSocketTempDir(t)
+	path := filepath.Join(dir, "c.sock")
+	first, _, err := listenControl(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := listenControl(path)
+	if err != nil {
+		_ = first.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = second.Close() })
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatalf("successor socket unreachable after the replaced listener closed: %v", err)
+	}
+	_ = conn.Close()
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("after the successor closed, Lstat error = %v, want its socket removed", err)
+	}
 }

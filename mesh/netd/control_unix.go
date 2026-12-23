@@ -53,6 +53,10 @@ func listenControl(controlSocket string) (net.Listener, bool, error) {
 	return ln, false, err
 }
 
+// publishControlSocket binds a temporary name, secures it, and renames it onto
+// socketPath, so the public path appears only once it is listening with 0600.
+// The rename also replaces a socket file left by a holder that was killed.
+// The state directory lock keeps a live netd from ever being replaced here.
 func publishControlSocket(tempPath, socketPath string) (net.Listener, error) {
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: tempPath, Net: "unix"})
 	if err != nil {
@@ -62,17 +66,24 @@ func publishControlSocket(tempPath, socketPath string) (net.Listener, error) {
 		_ = ln.Close()
 		return nil, fmt.Errorf("chmod 0600 %s: %w", tempPath, err)
 	}
+	published, err := os.Lstat(tempPath)
+	if err != nil {
+		_ = ln.Close()
+		return nil, fmt.Errorf("stat control socket %s: %w", tempPath, err)
+	}
 	if err := os.Rename(tempPath, socketPath); err != nil {
 		_ = ln.Close()
 		return nil, fmt.Errorf("publish control socket %s: %w", socketPath, err)
 	}
 	ln.SetUnlinkOnClose(false)
-	return &publishedControlListener{UnixListener: ln, path: socketPath}, nil
+	return &publishedControlListener{UnixListener: ln, path: socketPath, published: published}, nil
 }
 
+// publishedControlListener owns the directory entry it published and nothing else.
 type publishedControlListener struct {
 	*net.UnixListener
-	path string
+	path      string
+	published os.FileInfo
 }
 
 // The kernel's socket address still names the original temporary path.
@@ -80,8 +91,12 @@ func (l *publishedControlListener) Addr() net.Addr {
 	return &net.UnixAddr{Name: l.path, Net: "unix"}
 }
 
-func cleanupControlSocket(controlSocket string) {
-	if controlSocket != "" {
-		_ = os.Remove(ExpandPath(controlSocket))
+// Close stops listening and removes the public path only while it still names
+// the socket this listener published.
+func (l *publishedControlListener) Close() error {
+	err := l.UnixListener.Close()
+	if current, statErr := os.Lstat(l.path); statErr == nil && os.SameFile(current, l.published) {
+		_ = os.Remove(l.path)
 	}
+	return err
 }

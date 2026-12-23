@@ -99,12 +99,9 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
         try FileManager.default.createDirectory(at: inprocDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: tempRoot) }
 
-        // 1. The MAS runtime state directory follows the central brand directory.
+        // 1. The MAS runtime state directory comes from the single data root.
         #if SSHMON_MAS
-        XCTAssertTrue(
-            ApplicationDelegate.inProcessStateDirectory().path
-                .hasSuffix("/\(BrandConstants.appSupportDirName)/mesh-inproc")
-        )
+        XCTAssertEqual(ApplicationDelegate.inProcessStateDirectory(), AirTTYDataPaths.current().inProcessStateDirectory)
         #endif
 
         // 2. Self-node exclusion + silent remote peer sync without starting monitoring

@@ -67,9 +67,7 @@ func (m *Host) GetOrCreate(
 	released := false
 	defer func() {
 		if !released {
-			m.mu.Lock()
-			m.releasePendingLocked(res)
-			m.mu.Unlock()
+			m.updateSessions(func() { m.releasePendingLocked(res) })
 		}
 	}()
 
@@ -188,6 +186,10 @@ func (m *Host) reserveSlot(sessionID string, caller Caller, requestedRing int, l
 	var live *Session
 	var err error
 	m.updateSessions(func() {
+		if m.sealed {
+			err = ErrHostSealed
+			return
+		}
 		if existing := m.sessions[sessionID]; existing != nil {
 			if !existing.isClosed() {
 				live = existing

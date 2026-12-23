@@ -1,0 +1,4 @@
+# swift test SSHMonKit full (2026-12-23), rc=0
+	 Executed 1028 tests, with 1 test skipped and 0 failures (0 unexpected) in 81.141 (81.276) seconds
+Test Case '-[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent]' skipped (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionThroughputTests testBenchmarkFiftyMiBThroughputAndMainThreadHeartbeat]' skipped (0.001 seconds).

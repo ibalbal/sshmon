@@ -7,117 +7,282 @@ import XCTest
 @testable import SSHMonCore
 @testable import SSHMonSSHMac
 
+/// "With App" mode (P2-11 patch F.1): netd is the App's child, reached
+/// through its stdin pipe and its exit event; the App sends it no signal.
 extension MacDaemonLifecycleTests {
     @MainActor
-    func testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown() async throws {
-        let fixture = try AirTTYDaemonProcessFixture()
-        addTeardownBlock { fixture.remove() }
+    private func startChild(_ netd: AirTTYFakeNetd, _ controller: MeshDaemonController) async throws -> SpawnedDaemonHandle {
+        let started = await controller.ensureDaemonRunningIfNeeded()
+        XCTAssertTrue(started, controller.bannerMessage)
+        XCTAssertEqual(controller.runMode, .withApp)
+        return try XCTUnwrap(controller.spawnedDaemon)
+    }
+
+    /// F.1 #3: a netd that answers is used; nothing is launched.
+    @MainActor
+    func testWithAppUsesAnAnsweringNetdWithoutLaunching() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let answering = SequencedUpgradeIPCClient(statuses: [MeshDaemonStatus(running: true, pid: 4242)])
+        let controller = netd.controller(client: answering)
+        addTeardownBlock { @MainActor in await controller.shutdown() }
+
+        let ready = await controller.ensureDaemonRunningIfNeeded()
+        XCTAssertTrue(ready, controller.bannerMessage)
+        XCTAssertEqual(controller.runMode, .withApp)
+        XCTAssertEqual(controller.status.pid, 4242)
+        XCTAssertNil(controller.spawnedDaemon)
+        XCTAssertEqual(try netd.launchArguments(), [])
+    }
+
+    /// The child gets the pipe flag and a lock wait shorter than the App's
+    /// startup deadline, in its own session.
+    @MainActor
+    func testWithAppLaunchesTheChildWithExitWithParentAndABoundedLockWait() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let controller = netd.controller(startupTimeout: .seconds(4))
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+
+        let child = try await startChild(netd, controller)
+        let arguments = try XCTUnwrap(netd.launchArguments().first)
+        XCTAssertEqual(
+            String(arguments),
+            "daemon --state-dir \(netd.stateDirectory.path) --control-socket \(netd.socket.path) --lock-wait 2000ms --exit-with-parent"
+        )
+        XCTAssertEqual(getsid(child.pid), child.pid, "netd runs in its own POSIX session")
+        var directoryStatus = stat()
+        XCTAssertEqual(lstat(netd.socketDirectory.path, &directoryStatus), 0)
+        XCTAssertEqual(directoryStatus.st_mode & 0o777, mode_t(0o700))
+    }
+
+    /// F.1 #4: a child that served and then died is launched again after the
+    /// first backoff step, and the App recovers.
+    @MainActor
+    func testWithAppRelaunchesAChildThatDiedAfterTheFirstBackoffStep() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let pauses = AirTTYRecoveryPauses()
+        let controller = netd.controller(recovery: pauses)
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+        let first = try await startChild(netd, controller)
+
+        // The test, not the App, kills the child.
+        XCTAssertEqual(Darwin.kill(first.pid, SIGKILL), 0)
+        try await waitForAirTTYTerminalState("replacement child answered", timeout: airTTYRealProcessTestHangLimit) {
+            controller.spawnedDaemon.map { $0 !== first && controller.daemonRecoveryTask == nil } ?? false
+        }
+        XCTAssertEqual(pauses.pauses, [.seconds(1)])
+        XCTAssertEqual(try netd.launchArguments().count, 2)
+        XCTAssertTrue(controller.status.running)
+        XCTAssertNil(controller.lifecycleNotice)
+    }
+
+    /// F.2: a child that restarted for a replaced executable (76) is launched
+    /// again at once, without a backoff wait.
+    @MainActor
+    func testWithAppRelaunchesAChildThatExited76AtOnce() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let pauses = AirTTYRecoveryPauses()
+        let controller = netd.controller(recovery: pauses)
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+        let first = try await startChild(netd, controller)
+
+        try netd.exit(with: AirTTYDaemonExit.binaryReplaced.code)
+        let exit = try await nextAirTTYTestEvent(first.exitEvents(), "first child exit", timeout: airTTYRealProcessTestHangLimit)
+        XCTAssertEqual(exit, .binaryReplaced)
+        try await waitForAirTTYTerminalState("replacement child answered", timeout: airTTYRealProcessTestHangLimit) {
+            controller.spawnedDaemon.map { $0 !== first && controller.daemonRecoveryTask == nil } ?? false
+        }
+        XCTAssertEqual(pauses.pauses, [], "76 waits for no backoff step")
+        XCTAssertEqual(try netd.launchArguments().count, 2)
+        XCTAssertTrue(controller.status.running)
+    }
+
+    /// F.1 #5: quitting the App closes the pipe; the child exits on its own
+    /// and releases the state directory lock.
+    @MainActor
+    func testAppQuitClosesThePipeAndTheChildReleasesTheLock() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let controller = netd.controller()
+        let child = try await startChild(netd, controller)
+        XCTAssertFalse(try netd.lockIsFree())
+
+        await controller.shutdown()
+        let exit = try await nextAirTTYTestEvent(child.exitEvents(), "child exit at stdin EOF", timeout: airTTYRealProcessTestHangLimit)
+        XCTAssertEqual(exit, .status(0), "the child exited by itself, not by a signal")
+        XCTAssertTrue(try netd.lockIsFree())
+        XCTAssertNil(controller.spawnedDaemon)
+        XCTAssertEqual(try netd.launchArguments().count, 1, "quitting launches nothing")
+    }
+
+    /// F.1 #11: another process holds the state directory lock and does not
+    /// answer. The launched child exits 75, the App says so, and the other
+    /// process is left alone.
+    @MainActor
+    func testUnresponsiveLockHolderIsReportedAndLeftRunning() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        try FileManager.default.createDirectory(at: netd.stateDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let outsider = Process()
+        outsider.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        outsider.arguments = [
+            "-e", "use Fcntl qw(:flock); open(my $l, '>>', $ARGV[0]) or exit 70; flock($l, LOCK_EX) or exit 71; $| = 1; print \"held\\n\"; <STDIN>;",
+            netd.stateDirectory.appendingPathComponent("netd.lock").path,
+        ]
+        let (outsiderInput, outsiderOutput) = (Pipe(), Pipe())
+        outsider.standardInput = outsiderInput
+        outsider.standardOutput = outsiderOutput
+        try outsider.run()
+        addTeardownBlock {
+            try outsiderInput.fileHandleForWriting.close()
+            outsider.waitUntilExit()
+        }
+        // The outsider prints once it holds the lock.
+        XCTAssertEqual(String(decoding: outsiderOutput.fileHandleForReading.availableData, as: UTF8.self), "held\n")
+
+        let controller = netd.controller()
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+        let started = await controller.ensureDaemonRunningIfNeeded()
+
+        XCTAssertFalse(started)
+        XCTAssertEqual(controller.lifecycleNotice, .lockedByAnotherProcess)
+        XCTAssertTrue(controller.netdNotices.first?.message.contains("活动监视器") ?? false)
+        XCTAssertNil(controller.action(for: .lockedByAnotherProcess), "the App offers no way to stop a process it does not own")
+        XCTAssertTrue(outsider.isRunning, "the lock holder was left alone")
+        XCTAssertEqual(try netd.launchArguments().count, 1)
+    }
+
+    /// F.3 in "with App" mode: the confirmation names the child's sessions
+    /// and the child restarts (76) only if they are still its live ones; the
+    /// App then launches it again. A changed set restarts nothing.
+    @MainActor
+    func testConfirmedRestartRestartsTheChildOnlyForTheConfirmedSessions() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let controller = netd.controller()
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+        let first = try await startChild(netd, controller)
+        netd.report(MeshDaemonStatus(running: true, activePTYCount: 2, pendingRestart: MeshPendingRestart(sessions: ["s1", "s2"])))
+        await controller.refreshStatusSilently()
+        let notice = try XCTUnwrap(controller.netdNotices.first)
+        XCTAssertEqual(controller.action(for: notice), .restartNetd(title: "立即重启…", confirmation: "将结束 2 个本机会话。"))
+        XCTAssertTrue(first.isRunning, "nothing happens before the confirmation")
+
+        // One session ended and another began while the dialog was open.
+        netd.report(MeshDaemonStatus(running: true, activePTYCount: 2, pendingRestart: MeshPendingRestart(sessions: ["s1", "s3"])))
+        let stale = await controller.restartNetd(confirmed: notice)
+        XCTAssertFalse(stale)
+        XCTAssertEqual(controller.bannerMessage, "本机会话已变化，未执行重启。")
+        XCTAssertTrue(first.isRunning)
+
+        netd.report(MeshDaemonStatus(running: true, activePTYCount: 2, pendingRestart: MeshPendingRestart(sessions: ["s1", "s2"])))
+        let confirmed = await controller.restartNetd(confirmed: notice)
+        XCTAssertTrue(confirmed, controller.bannerMessage)
+        let exit = try await nextAirTTYTestEvent(first.exitEvents(), "first child exit", timeout: airTTYRealProcessTestHangLimit)
+        XCTAssertEqual(exit, .binaryReplaced)
+        try await waitForAirTTYTerminalState("replacement child answered", timeout: airTTYRealProcessTestHangLimit) {
+            controller.spawnedDaemon.map { $0 !== first && controller.daemonRecoveryTask == nil } ?? false
+        }
+        XCTAssertEqual(try netd.launchArguments().count, 2)
+    }
+
+    /// F.3 fallback in "with App" mode: a child that does not answer cannot
+    /// check sessions, so the confirmation said "unknown"; the App closes its
+    /// pipe, waits for its exit and launches a new one.
+    @MainActor
+    func testUnresponsiveChildRestartClosesThePipeAndRelaunches() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let controller = netd.controller()
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+        let first = try await startChild(netd, controller)
+        controller.lifecycleNotice = .unresponsive
+        XCTAssertEqual(
+            controller.action(for: .unresponsive),
+            .restartNetd(title: "重启后台服务…", confirmation: "将结束全部本机会话（数量未知）。")
+        )
+
+        let restarted = await controller.restartNetd(confirmed: .unresponsive)
+        XCTAssertTrue(restarted, controller.bannerMessage)
+        let exit = try await nextAirTTYTestEvent(first.exitEvents(), "first child exit")
+        XCTAssertEqual(exit, .status(0))
+        XCTAssertNotNil(controller.spawnedDaemon.map { $0 !== first })
+        XCTAssertEqual(try netd.launchArguments().count, 2)
+    }
+
+    /// F.3 #3: the user approves background running while the App's child
+    /// has sessions. The child keeps them (and quitting would end them) until
+    /// it is idle; then it exits and launchd's netd takes the state directory.
+    @MainActor
+    func testChildWithSessionsStaysUntilIdleThenLaunchdTakesOver() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let agent = AirTTYMockLaunchAgentService(bundled: true, status: .requiresApproval)
+        let ipc = netd.client(launchdStartsNetdFor: agent)
+        let controller = netd.controller(client: ipc, launchAgent: agent)
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+        let child = try await startChild(netd, controller)
+        netd.report(MeshDaemonStatus(running: true, activePTYCount: 2))
+        await controller.refreshStatusSilently()
+        XCTAssertEqual(controller.sessionsEndingOnQuit, 2, "quitting asks first")
+
+        agent.setStatus(.enabled)
+        let ready = await controller.ensureDaemonRunningIfNeeded()
+        XCTAssertTrue(ready, controller.bannerMessage)
+        XCTAssertEqual(controller.runMode, .withApp, "a child with sessions is kept")
+        XCTAssertTrue(controller.spawnedDaemon === child)
+        XCTAssertTrue(child.isRunning)
+        XCTAssertEqual(ipc.restarts, [[]])
+        XCTAssertEqual(agent.kickstarts, [])
+
+        netd.report(MeshDaemonStatus(running: true, activePTYCount: 0))
+        await controller.refreshStatusSilently()
+        let exit = try await nextAirTTYTestEvent(child.exitEvents(), "idle child exit", timeout: airTTYRealProcessTestHangLimit)
+        XCTAssertEqual(exit, .binaryReplaced)
+        try await waitForAirTTYTerminalState("launchd took over", timeout: airTTYRealProcessTestHangLimit) {
+            controller.runMode == .managed && !agent.kickstarts.isEmpty
+        }
+        XCTAssertNil(controller.spawnedDaemon)
+        XCTAssertEqual(controller.sessionsEndingOnQuit, 0, "launchd's netd outlives the App")
+        XCTAssertTrue(try netd.lockIsFree(), "the child released the state directory")
+        XCTAssertEqual(try netd.launchArguments().count, 1, "the App launched no second child")
+    }
+
+    /// A launched netd whose socket appears but whose status fails is reported once.
+    @MainActor
+    func testNewDaemonSocketStatusFailureIsReportedOnce() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
         let requests = AirTTYDaemonStatusRequests()
         let ipc = SequencedUpgradeIPCClient(statuses: [], statusOverride: requests.status)
-        let controller = fixture.controller(client: ipc)
+        let controller = netd.controller(client: ipc)
         addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
 
         let startup = Task { await controller.ensureDaemonRunningIfNeeded() }
-        let absent = try await requests.next("initial daemon status probe")
-        absent.respond(.failure(.daemonUnavailable))
-        let ready = try await requests.next("initial socket status confirmation")
-        let old = try XCTUnwrap(controller.spawnedDaemon)
-        ready.respond(.success(MeshDaemonStatus(running: true, pid: Int(old.pid))))
-        let started = await startup.value
-        XCTAssertTrue(started)
-        XCTAssertEqual(controller.status.pid, Int(old.pid))
-
-        let (states, events) = AsyncStream<ConnectionEventState>.makeStream()
-        controller.startObservingDaemonLink { states }
-        let observer = try XCTUnwrap(controller.daemonLinkTask)
-        events.yield(ConnectionEventState(link: .down))
-        events.finish()
-
-        let disconnected = try await requests.next("status probe after the only SSE down")
-        XCTAssertTrue(old.isRunning)
-        disconnected.respond(.failure(.daemonUnavailable))
-
-        // Leave the old socket's confirmation pending so process exit must win.
-        let pending = try await requests.next("readiness confirmation for the old socket")
-        defer { pending.respond(.failure(.daemonUnavailable)) }
-        XCTAssertEqual(Darwin.kill(old.pid, SIGKILL), 0)
-        let oldExit = try await nextAirTTYTestEvent(
-            old.exitEvents(), "old process exit", timeout: airTTYRealProcessTestHangLimit
-        )
-        XCTAssertEqual(oldExit, .status(128 + SIGKILL))
-
-        let replacementReady = try await requests.next("replacement socket status confirmation")
-        let replacement = try XCTUnwrap(controller.spawnedDaemon)
-        XCTAssertNotEqual(replacement.pid, old.pid)
-        replacementReady.respond(.success(MeshDaemonStatus(running: true, pid: Int(replacement.pid))))
-        try await waitForAirTTYTerminalState("replacement daemon accepts the first status confirmation") {
-            controller.status.running && controller.status.pid == Int(replacement.pid)
-        }
-        await observer.value
-        XCTAssertTrue(controller.status.running)
-        XCTAssertEqual(controller.status.pid, Int(replacement.pid))
-        XCTAssertEqual(try fixture.launchArguments().count, 2)
-    }
-
-    @MainActor
-    func testNewDaemonSocketStatusFailureReturnsWhileProcessIsRunning() async throws {
-        try await assertStartupStatusFailure()
-    }
-
-    @MainActor
-    func testDaemonExitDuringReadinessConfirmationReportsExitCode() async throws {
-        try await assertStartupStatusFailure(exiting: SIGKILL)
-    }
-
-    @MainActor
-    private func assertStartupStatusFailure(exiting signal: Int32? = nil) async throws {
-        let fixture = try AirTTYDaemonProcessFixture()
-        addTeardownBlock { fixture.remove() }
-        let requests = AirTTYDaemonStatusRequests()
-        let ipc = SequencedUpgradeIPCClient(statuses: [], statusOverride: requests.status)
-        let controller = fixture.controller(client: ipc)
-        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
-
-        XCTAssertNil(AirTTYControlSocketIdentity(path: fixture.socket.path))
-        let (completions, completed) = AsyncStream<Bool>.makeStream()
-        let startup = Task {
-            completed.yield(await controller.ensureDaemonRunningIfNeeded())
-            completed.finish()
-        }
-        defer { startup.cancel() }
-        let probe = try await requests.next("initial probe before spawning the daemon")
-        probe.respond(.failure(.daemonUnavailable))
-        let confirmation = try await requests.next("only status confirmation on the new socket")
-        XCTAssertNotNil(AirTTYControlSocketIdentity(path: fixture.socket.path))
+        try await requests.next("probe before launching").respond(.failure(.daemonUnavailable))
+        let confirmation = try await requests.next("status confirmation on the new socket")
+        XCTAssertNotNil(AirTTYControlSocketIdentity(path: netd.socket.path))
         let child = try XCTUnwrap(controller.spawnedDaemon)
+        confirmation.respond(.failure(.socketPermissionDenied))
 
-        let statusError = MeshIPCError.socketPermissionDenied
-        if let signal {
-            XCTAssertEqual(Darwin.kill(child.pid, signal), 0)
-            let exit = try await nextAirTTYTestEvent(child.exitEvents(), "child exit while status is pending")
-            XCTAssertEqual(exit, .status(128 + signal))
-        }
-        confirmation.respond(.failure(statusError))
-
-        // The test deadline is shorter than the startup deadline. An error
-        // that waits for the live process or the startup deadline fails here.
-        let started = try await nextAirTTYTestEvent(completions, "startup returns after its one status failure")
+        let started = await startup.value
         XCTAssertFalse(started)
-        XCTAssertTrue(controller.bannerIsError)
         XCTAssertEqual(controller.bannerSource, .daemonLifecycle)
-        XCTAssertFalse(controller.status.running)
-        let expectedDetail = signal.map { String(128 + $0) } ?? statusError.localizedDescription
-        XCTAssertTrue(controller.bannerMessage.contains(expectedDetail), controller.bannerMessage)
-        XCTAssertEqual(child.isRunning, signal == nil)
-        XCTAssertEqual(ipc.recordedStatusTimeouts.count, 2, "One initial probe and one readiness confirmation")
-        XCTAssertEqual(try fixture.launchArguments().count, 1)
+        XCTAssertTrue(controller.bannerMessage.contains(MeshIPCError.socketPermissionDenied.localizedDescription), controller.bannerMessage)
+        XCTAssertTrue(child.isRunning)
+        XCTAssertEqual(ipc.recordedStatusTimeouts.count, 2)
+        XCTAssertEqual(try netd.launchArguments().count, 1)
     }
 
     @MainActor
     func testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching() async throws {
-        let fixture = try AirTTYDaemonProcessFixture(exitBeforeReadiness: 23)
-        addTeardownBlock { fixture.remove() }
-        let controller = fixture.controller()
+        let netd = try AirTTYFakeNetd(exitOnLaunch: [1: 23])
+        addTeardownBlock { try netd.remove() }
+        let pauses = AirTTYRecoveryPauses()
+        let controller = netd.controller(recovery: pauses)
         addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
 
         let started = await controller.ensureDaemonRunningIfNeeded()
@@ -126,127 +291,20 @@ extension MacDaemonLifecycleTests {
         XCTAssertEqual(controller.bannerSource, .daemonLifecycle)
         XCTAssertTrue(controller.bannerMessage.contains("23"), controller.bannerMessage)
         XCTAssertFalse(controller.status.running)
-        XCTAssertEqual(try fixture.launchArguments().count, 1)
-    }
-
-    @MainActor
-    func testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown() async throws {
-        let fixture = try AirTTYDaemonProcessFixture()
-        addTeardownBlock { fixture.remove() }
-        let controller = fixture.controller()
-        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
-        let started = await controller.ensureDaemonRunningIfNeeded()
-        XCTAssertTrue(started)
-        let child = try XCTUnwrap(controller.spawnedDaemon)
-        XCTAssertEqual(controller.launchAgentController.lastLaunchMode, .detachedSetsid)
-
-        var directoryStatus = stat()
-        XCTAssertEqual(lstat(fixture.socketDirectory.path, &directoryStatus), 0)
-        XCTAssertEqual(directoryStatus.st_mode & 0o777, mode_t(0o700))
-        let arguments = try XCTUnwrap(fixture.launchArguments().first)
-        XCTAssertFalse(arguments.contains("--watch-ppid"), String(arguments))
-        XCTAssertTrue(arguments.contains("--control-socket \(fixture.socket.path)"), String(arguments))
-        XCTAssertEqual(getsid(child.pid), child.pid, "Detached daemon must run in its own POSIX session")
-
-        await controller.shutdown()
-        XCTAssertTrue(child.isRunning, "Default shutdown must leave the detached daemon running")
-
-        let stopController = fixture.controller()
-        stopController.spawnedDaemon = child
-        try await assertShutdown(stopController, child: child, expectedSignal: SIGTERM)
-    }
-
-    @MainActor
-    func testShutdownEscalatesAfterTerminationGracePeriod() async throws {
-        let fixture = try AirTTYDaemonProcessFixture(ignoresTermination: true)
-        addTeardownBlock { fixture.remove() }
-        let controller = fixture.controller()
-        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
-        let started = await controller.ensureDaemonRunningIfNeeded()
-        XCTAssertTrue(started)
-        let child = try XCTUnwrap(controller.spawnedDaemon)
-
-        let clock = ContinuousClock()
-        let start = clock.now
-        try await assertShutdown(controller, child: child, expectedSignal: SIGKILL)
-        XCTAssertGreaterThanOrEqual(start.duration(to: clock.now), SpawnedDaemonHandle.stopGracePeriod)
-    }
-
-    @MainActor
-    private func assertShutdown(
-        _ controller: MeshDaemonController,
-        child: SpawnedDaemonHandle,
-        expectedSignal: Int32
-    ) async throws {
-        addTeardownBlock {
-            if child.isRunning { await child.stop(forceOnTimeout: true) }
-        }
-        await controller.shutdown(stopBackgroundDaemon: true)
-        XCTAssertFalse(child.isRunning, "Async shutdown returns after the child exits")
-        let exit = try await nextAirTTYTestEvent(
-            child.exitEvents(), "process exit after explicit shutdown", timeout: airTTYRealProcessTestHangLimit
-        )
-        XCTAssertEqual(exit, .status(128 + expectedSignal))
+        XCTAssertEqual(try netd.launchArguments().count, 1)
+        XCTAssertEqual(pauses.pauses, [])
     }
 }
 
-private struct AirTTYDaemonProcessFixture {
-    let root: URL
-    let executable: URL
-    let socketDirectory: URL
-    let socket: URL
-    let arguments: URL
-
-    init(ignoresTermination: Bool = false, exitBeforeReadiness: Int32? = nil) throws {
-        root = URL(fileURLWithPath: "/tmp/at-lifecycle-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        executable = root.appendingPathComponent("sshmon-netd")
-        socketDirectory = root.appendingPathComponent("run", isDirectory: true)
-        socket = socketDirectory.appendingPathComponent("c.sock")
-        arguments = root.appendingPathComponent("launches")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        let launch = """
-        #!/bin/sh
-        printf '%s\\n' "$*" >> "\(arguments.path)"
-        """
-        let stayOpen = """
-        \(ignoresTermination ? "trap '' TERM" : "")
-        umask 0177
-        /bin/rm -f "$5"
-        exec /usr/bin/nc -d -lU "$5"
-        """
-        let body = exitBeforeReadiness.map { "exit \($0)" } ?? stayOpen
-        try (launch + "\n" + body + "\n").write(to: executable, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-    }
-
-    @MainActor
-    func controller(client: (any MeshIPCClientProtocol)? = nil) -> MeshDaemonController {
-        let fallback = MacDaemonLifecycleTests.SequencedUpgradeIPCClient(statuses: []) {
-            var info = stat()
-            guard lstat(socket.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK else {
-                throw MeshIPCError.daemonUnavailable
-            }
-            return MeshDaemonStatus(running: true)
+extension AirTTYDaemonExit {
+    var code: Int32 {
+        switch self {
+        case .status(let code): code
         }
-        return MeshDaemonController(
-            isDemo: false,
-            customSocketPath: socket.path,
-            customStateDirectory: root.appendingPathComponent("state", isDirectory: true),
-            ipcClient: client ?? fallback,
-            netdURLProvider: { executable }
-        )
-    }
-
-    func launchArguments() throws -> [Substring] {
-        try String(contentsOf: arguments, encoding: .utf8).split(separator: "\n")
-    }
-
-    func remove() {
-        try? FileManager.default.removeItem(at: root)
     }
 }
 
-private final class AirTTYDaemonStatusRequests: Sendable {
+final class AirTTYDaemonStatusRequests: Sendable {
     struct Request: Sendable {
         let reply: AsyncStream<Result<MeshDaemonStatus, MeshIPCError>>.Continuation
 

@@ -58,6 +58,41 @@ extension MacDaemonLifecycleTests {
 
         var recordedStatusTimeouts: [TimeInterval] { lock.withLock { statusTimeouts } }
 
+        private var renegotiations = 0
+        private var renegotiationError: any Error = MeshIPCError.daemonUnavailable
+        var renegotiateCalls: Int { lock.withLock { renegotiations } }
+
+        /// What the new hello of `renegotiateControl` meets; by default no netd.
+        func failRenegotiation(with error: any Error) {
+            lock.withLock { renegotiationError = error }
+        }
+
+        func renegotiateControl(timeout: TimeInterval) async throws {
+            throw lock.withLock {
+                renegotiations += 1
+                return renegotiationError
+            }
+        }
+
+        private var restartRequests: [[String]] = []
+        private var restartOutcome: (@Sendable ([String]) throws -> Void)?
+        /// The `confirmedSessions` of every `restart`.
+        var restarts: [[String]] { lock.withLock { restartRequests } }
+
+        /// What netd does with a confirmed restart; by default no netd answers.
+        func answerRestart(_ outcome: @escaping @Sendable ([String]) throws -> Void) {
+            lock.withLock { restartOutcome = outcome }
+        }
+
+        func restart(confirmedSessions: [String], timeout: TimeInterval) async throws {
+            let outcome = lock.withLock {
+                restartRequests.append(confirmedSessions)
+                return restartOutcome
+            }
+            guard let outcome else { throw MeshIPCError.daemonUnavailable }
+            try outcome(confirmedSessions)
+        }
+
         func shutdown(timeout: TimeInterval) async throws {
             lock.withLock {
                 shutdownCalls += 1
@@ -69,7 +104,6 @@ extension MacDaemonLifecycleTests {
             if let shutdownOverride { await shutdownOverride() }
             lock.withLock {
                 activeShutdowns -= 1
-                fallbackStatus.version = MeshDaemonStatus.minimumRequiredDaemonVersion
                 fallbackStatus.activePTYCount = 0
             }
         }
@@ -141,24 +175,26 @@ extension MacDaemonLifecycleTests {
 
     #if !SSHMON_MAS
     @MainActor
-    func testDaemonLinkReportsEnsureFailureThenRetriesOnNextDown() async throws {
+    func testDaemonLinkReportsEnsureFailureThenRecoversOnLinkUp() async throws {
         let running = MeshDaemonStatus(running: true, pid: 101)
         let restarted = MeshDaemonStatus(running: true, pid: 102)
         let ipc = SequencedUpgradeIPCClient(statuses: [running, restarted])
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("at-missing-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: tempDir) }
         let missingNetd = tempDir.appendingPathComponent("sshmon-netd")
         let suiteName = "com.airtty.tests.daemon-link-ensure-failure.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
+        let pauses = AirTTYRecoveryPauses(holding: true)
         let controller = MeshDaemonController(
             isDemo: false,
             customSocketPath: tempDir.appendingPathComponent("c.sock").path,
             customStateDirectory: tempDir,
             ipcClient: ipc,
             defaults: defaults,
-            netdURLProvider: { missingNetd }
+            netdURLProvider: { missingNetd },
+            recoveryDelay: pauses.wait
         )
         addTeardownBlock { @MainActor in await controller.shutdown() }
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
@@ -167,6 +203,7 @@ extension MacDaemonLifecycleTests {
 
         continuation.yield(ConnectionEventState(link: .up(epoch: "initial")))
         try await waitForAirTTYTerminalState("initial daemon status") { controller.status.pid == running.pid }
+        // The down's probe fails, so the missing netd is launched.
         ipc.failNextStatus(with: .daemonUnavailable)
         continuation.yield(ConnectionEventState(link: .down))
         try await waitForAirTTYTerminalState("daemon ensure failure banner") { controller.bannerIsError }
@@ -174,25 +211,18 @@ extension MacDaemonLifecycleTests {
         XCTAssertEqual(controller.bannerMessage, "无法启动本地组网守护进程：\(missingBinary)")
         XCTAssertEqual(controller.bannerSource, .daemonLifecycle)
         XCTAssertEqual(controller.status, running)
-
-        continuation.yield(ConnectionEventState(link: .down))
-        ipc.failNextStatus(with: .daemonUnavailable)
-        continuation.yield(ConnectionEventState(link: .up(epoch: "unreachable")))
-        try await waitForAirTTYTerminalState("unsuccessful restart status refresh") { !controller.status.running }
-        XCTAssertTrue(controller.bannerIsError)
-        XCTAssertEqual(controller.bannerSource, .daemonLifecycle)
+        try await waitForAirTTYTerminalState("one recovery waits") { controller.daemonRecoveryTask != nil }
 
         continuation.yield(ConnectionEventState(link: .up(epoch: "restarted")))
         try await waitForAirTTYTerminalState("successful restart status refresh") {
             controller.status == restarted && !controller.bannerIsError
         }
-        continuation.yield(ConnectionEventState(link: .down))
         continuation.finish()
         await observer.value
 
-        XCTAssertEqual(ipc.recordedStatusTimeouts, [3, 1.2, 3, 3, 1.2])
-        XCTAssertEqual(controller.status, restarted)
-        XCTAssertFalse(controller.bannerIsError)
+        XCTAssertNil(controller.daemonRecoveryTask, "link up ended the recovery")
+        XCTAssertEqual(pauses.pauses, [.seconds(1)])
+        XCTAssertEqual(ipc.recordedStatusTimeouts, [3, 1.2, 3])
         XCTAssertTrue(controller.bannerMessage.isEmpty)
         XCTAssertNil(controller.bannerSource)
     }
@@ -255,178 +285,5 @@ extension MacDaemonLifecycleTests {
         XCTAssertTrue(controller.isShuttingDown)
         XCTAssertNil(controller.daemonLinkTask)
         XCTAssertTrue(ipc.recordedStatusTimeouts.isEmpty)
-    }
-
-    @MainActor
-    func testConcurrentRestartNowAndEnsureDaemonAreSerializedWithoutDoubleShutdown() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("at-serial-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let fakeBinary = tempDir.appendingPathComponent("sshmon-netd")
-        try Data("#!/bin/sh\n".utf8).write(to: fakeBinary)
-
-        let ipc = SequencedUpgradeIPCClient(statuses: [
-            MeshDaemonStatus(running: true, version: "0.7.0", pid: 88881, activePTYCount: 2)
-        ])
-        let (shutdowns, shutdownStarted) = AsyncStream<Void>.makeStream()
-        let (releases, releaseShutdown) = AsyncStream<Void>.makeStream()
-        defer { releaseShutdown.finish() }
-        ipc.shutdownOverride = {
-            shutdownStarted.yield(())
-            for await _ in releases {}
-        }
-
-        let suiteName = "com.airtty.tests.serial.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let controller = MeshDaemonController(
-            isDemo: false,
-            autoLaunchDaemon: true,
-            customSocketPath: tempDir.appendingPathComponent("c.sock").path,
-            customStateDirectory: tempDir.appendingPathComponent("mesh", isDirectory: true),
-            ipcClient: ipc,
-            defaults: defaults,
-            netdURLProvider: { fakeBinary },
-            allowUpgradeCheckWithInjectedClient: true
-        )
-        addTeardownBlock { @MainActor in await controller.shutdown() }
-
-        _ = await controller.ensureDaemonRunningIfNeeded(silent: true)
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.activePTYCount, 2)
-
-        let firstRestart = Task { await controller.handlePendingDaemonUpgrade(.restartNow) }
-        try await nextAirTTYTestEvent(shutdowns, "first restart enters shutdown")
-        XCTAssertNil(controller.pendingDaemonUpgrade)
-
-        let (callers, entered) = AsyncStream<Void>.makeStream()
-        let secondRestart = Task { @MainActor in
-            entered.yield(())
-            return await controller.handlePendingDaemonUpgrade(.restartNow)
-        }
-        let concurrentEnsure = Task { @MainActor in
-            entered.yield(())
-            return await controller.ensureDaemonRunningIfNeeded(silent: true)
-        }
-        try await nextAirTTYTestEvent(callers, "one concurrent lifecycle caller enters")
-        try await nextAirTTYTestEvent(callers, "both concurrent lifecycle callers enter")
-        releaseShutdown.finish()
-        let results = await [firstRestart.value, secondRestart.value, concurrentEnsure.value]
-        XCTAssertEqual(results, [true, true, true])
-        XCTAssertEqual(ipc.shutdownCalls, 1, "Duplicate restartNow + concurrent ensure must coalesce to 1 upgrade restart")
-        XCTAssertEqual(ipc.maxConcurrentShutdowns, 1)
-        XCTAssertNil(controller.pendingDaemonUpgrade)
-    }
-
-    @MainActor
-    func testDeferredUpgradeAbortsWhenFreshStatusShowsActivePTY() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("at-recheck-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let fakeBinary = tempDir.appendingPathComponent("sshmon-netd")
-        try Data("#!/bin/sh\n".utf8).write(to: fakeBinary)
-
-        // 1st status: 2 PTYs (records pending); 2nd status (poll): stale 0 PTYs; 3rd status (fresh pre-stop check): 1 PTY!
-        let ipc = SequencedUpgradeIPCClient(statuses: [
-            MeshDaemonStatus(running: true, version: "0.7.0", pid: 88882, activePTYCount: 2),
-            MeshDaemonStatus(running: true, version: "0.7.0", pid: 88882, activePTYCount: 0),
-            MeshDaemonStatus(running: true, version: "0.7.0", pid: 88882, activePTYCount: 1)
-        ])
-
-        let suiteName = "com.airtty.tests.recheck.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let controller = MeshDaemonController(
-            isDemo: false,
-            autoLaunchDaemon: true,
-            customSocketPath: tempDir.appendingPathComponent("c.sock").path,
-            customStateDirectory: tempDir.appendingPathComponent("mesh", isDirectory: true),
-            ipcClient: ipc,
-            defaults: defaults,
-            netdURLProvider: { fakeBinary },
-            allowUpgradeCheckWithInjectedClient: true
-        )
-        addTeardownBlock { @MainActor in await controller.shutdown() }
-
-        _ = await controller.ensureDaemonRunningIfNeeded(silent: true)
-        await controller.handlePendingDaemonUpgrade(.deferUntilIdle)
-        await controller.refreshStatusSilently()
-
-        for _ in 0..<25 {
-            if !controller.isPerformingDeferredUpgrade && controller.pendingDaemonUpgrade?.activePTYCount == 1 {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertEqual(ipc.shutdownCalls, 0, "Deferred upgrade must abort when fresh status shows activePTYCount > 0")
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.activePTYCount, 1)
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.deferredUntilIdle, true)
-    }
-
-    @MainActor
-    func testBridgeUpgradePendingSurvivesRoutineEnsureAndUpdatesZeroCountWhenNotDeferred() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("at-bridge-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let fakeBinary = tempDir.appendingPathComponent("sshmon-netd")
-        try Data("#!/bin/sh\nv1\n".utf8).write(to: fakeBinary)
-
-        let ipc = SequencedUpgradeIPCClient(statuses: [
-            MeshDaemonStatus(running: true, version: MeshDaemonStatus.minimumRequiredDaemonVersion, pid: 88883, activePTYCount: 2)
-        ])
-
-        let suiteName = "com.airtty.tests.bridge.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let controller = MeshDaemonController(
-            isDemo: false,
-            autoLaunchDaemon: true,
-            customSocketPath: tempDir.appendingPathComponent("c.sock").path,
-            customStateDirectory: tempDir.appendingPathComponent("mesh", isDirectory: true),
-            ipcClient: ipc,
-            defaults: defaults,
-            netdURLProvider: { fakeBinary },
-            allowUpgradeCheckWithInjectedClient: true
-        )
-        addTeardownBlock { @MainActor in await controller.shutdown() }
-
-        let restarted = await controller.restartDaemonForBridgeUpgrade()
-        XCTAssertFalse(restarted)
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.reason, .bridgeUpgradeRequested)
-
-        // Routine ensure while same PID still has active PTYs must NOT wipe pendingDaemonUpgrade.
-        let ensured = await controller.ensureDaemonRunningIfNeeded(silent: true)
-        XCTAssertTrue(ensured)
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.reason, .bridgeUpgradeRequested)
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.activePTYCount, 2)
-
-        // When NOT deferred and activePTYCount drops to 0 on poll, displayed count updates to 0 (no stale 2).
-        ipc.setFallback(MeshDaemonStatus(running: true, version: MeshDaemonStatus.minimumRequiredDaemonVersion, pid: 88883, activePTYCount: 0))
-        await controller.refreshStatusSilently()
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.activePTYCount, 0)
-        XCTAssertEqual(ipc.shutdownCalls, 0)
-
-        // Cached SHA-256 hits identically on unchanged file and invalidates when content/size changes.
-        let hash1 = await MeshDaemonController.cachedBinarySHA256(at: fakeBinary)
-        let hash2 = await MeshDaemonController.cachedBinarySHA256(at: fakeBinary)
-        XCTAssertNotNil(hash1)
-        XCTAssertEqual(hash1, hash2)
-        try Data("#!/bin/sh\nversion-two-updated\n".utf8).write(to: fakeBinary)
-        let hash3 = await MeshDaemonController.cachedBinarySHA256(at: fakeBinary)
-        XCTAssertNotEqual(hash1, hash3)
-
-        // LaunchAgent detection avoids SIGKILL escalation on LaunchAgent-managed daemons.
-        controller.launchAgentController.recordLaunchMode(.launchAgent)
-        XCTAssertTrue(controller.isDaemonManagedByLaunchAgent(matchingHandle: nil))
-        controller.launchAgentController.recordLaunchMode(.detachedSetsid)
-        XCTAssertFalse(controller.isDaemonManagedByLaunchAgent(matchingHandle: nil))
     }
 }

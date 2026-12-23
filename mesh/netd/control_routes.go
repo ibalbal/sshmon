@@ -18,6 +18,7 @@ func (d *Daemon) registerControlRoutes(router *http.ServeMux) {
 
 	mux.HandleFunc("/v1/status", d.handleControlStatus)
 	mux.HandleFunc("/v1/shutdown", d.handleControlShutdown)
+	mux.HandleFunc("/v1/restart", d.handleControlRestart)
 	mux.HandleFunc("/v1/auth/login", d.handleControlLogin)
 	mux.HandleFunc("/v1/auth/register", d.handleControlRegister)
 	mux.HandleFunc("/v1/auth/logout", d.handleControlLogout)

@@ -1,0 +1,4 @@
+    daemon_restart_unix_test.go:29: a file this process may not execute counted as a replacement
+FAIL
+FAIL	sshmon/mesh/netd	0.648s
+FAIL

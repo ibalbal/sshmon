@@ -28,7 +28,7 @@ extension AppModel {
         if let conforming = meshController.client as? any AgentBrokerIPCClientProtocol {
             ipcClient = conforming
         } else {
-            ipcClient = MeshIPCClient(socketPath: meshController.controlSocketPath)
+            ipcClient = MeshIPCClient(socketPath: meshController.controlSocketPath, stateDirectory: meshController.stateDirectory.path)
         }
         let coordinator = WorkbenchBrokerCoordinator(
             client: ipcClient,

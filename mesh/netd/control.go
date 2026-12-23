@@ -93,29 +93,6 @@ func decodeControlBody(r *http.Request, dst any) error {
 	return json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(dst)
 }
 
-type controlStatusResponse struct {
-	proto.DaemonStatus
-	ActivePTYCount int `json:"activePTYCount"`
-}
-
-func (d *Daemon) activePTYCount() int {
-	if d == nil || d.ptyManager == nil {
-		return 0
-	}
-	return d.ptyManager.ActiveCount()
-}
-
-func (d *Daemon) withActivePTYCount(st proto.DaemonStatus) controlStatusResponse {
-	return controlStatusResponse{
-		DaemonStatus:   st,
-		ActivePTYCount: d.activePTYCount(),
-	}
-}
-
-func (d *Daemon) buildControlStatus() controlStatusResponse {
-	return d.withActivePTYCount(d.BuildStatus())
-}
-
 func (d *Daemon) handleControlStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))

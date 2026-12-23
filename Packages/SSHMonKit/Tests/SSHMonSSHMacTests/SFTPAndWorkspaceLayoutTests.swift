@@ -130,18 +130,6 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
         let winCrumbs = SFTPPath.breadcrumbs(for: "/C:/Users/Alice")
         XCTAssertEqual(winCrumbs.map(\.title), ["/", "C:", "Users", "Alice"])
         XCTAssertEqual(winCrumbs.map(\.path), ["/", "/C:", "/C:/Users", "/C:/Users/Alice"])
-
-        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible(""))
-        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.6.1"))
-        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.0"))
-        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.1"))
-        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.2"))
-        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.3"))
-        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.4"))
-        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.5"))
-        XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.8"))
-        XCTAssertTrue(MeshDaemonStatus.isVersionCompatible("0.7.9"))
-        XCTAssertTrue(MeshDaemonStatus.isVersionCompatible("1.0.0"))
     }
 
     func testRealOpenSSHSFTPServerRoundTripOverLocalSocketPair() async throws {

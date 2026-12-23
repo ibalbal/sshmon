@@ -1,0 +1,7 @@
+--- PASS: TestReplacementWaitsForAStableExecutableFile (0.02s)
+--- PASS: TestImageRecordedBeforeTheLockWaitSeesAReplacementDuringTheWait (0.01s)
+--- PASS: TestReleasedLaunchReservationRestartsAPendingDaemon (0.01s)
+--- PASS: TestConfirmedRestartRequiresTheConfirmedSessions (0.02s)
+--- PASS: TestConfirmedRestartRejectsOtherMethodsAndMalformedBodies (0.02s)
+--- PASS: TestReplacementNeedsAFileThisProcessMayExecute (0.01s)
+ok  	sshmon/mesh/netd	0.693s

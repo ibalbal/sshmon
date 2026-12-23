@@ -1,0 +1,10 @@
+Test Suite 'MeshIPCRestartTests' started at 2026-12-23 16:06:54.749.
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testAConflictWithoutTheSessionsChangedCodeStaysAnAPIError]' started.
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testAConflictWithoutTheSessionsChangedCodeStaysAnAPIError]' passed (0.002 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testPendingRestartDecodesTheLiveSessionIDs]' started.
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testPendingRestartDecodesTheLiveSessionIDs]' passed (0.001 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testRestartSendsTheConfirmedSessionsAndMapsARefusalToSessionsChanged]' started.
+/Users/y/data/ios/sshmon-wt/netd-single-instance/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshIPCRestartTests.swift:34: error: -[SSHMonSSHMacTests.MeshIPCRestartTests testRestartSendsTheConfirmedSessionsAndMapsARefusalToSessionsChanged] : XCTAssertEqual failed: ("apiError(statusCode: 409, message: "本机会话已变化")") is not equal to ("sessionsChanged")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshIPCRestartTests.swift:35: error: -[SSHMonSSHMacTests.MeshIPCRestartTests testRestartSendsTheConfirmedSessionsAndMapsARefusalToSessionsChanged] : XCTAssertEqual failed: ("本机会话已变化") is not equal to ("本机会话已变化，未执行重启。")
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testRestartSendsTheConfirmedSessionsAndMapsARefusalToSessionsChanged]' failed (0.691 seconds).
+Test Suite 'MeshIPCRestartTests' failed at 2026-12-23 16:06:55.443.

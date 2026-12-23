@@ -12,7 +12,7 @@ extension AppModel {
         if let existing = wb.botStore { return existing }
         let persistence: WorkbenchBotPersistence? = isDemo
             ? nil
-            : WorkbenchBotPersistence.defaultURL().map { WorkbenchBotPersistence(fileURL: $0) }
+            : WorkbenchBotPersistence(fileURL: WorkbenchBotPersistence.defaultURL())
         let autonomyIPC: (any AutonomyIPCClientProtocol)? = {
             #if SSHMON_MAS
             return nil
@@ -20,7 +20,7 @@ extension AppModel {
             guard !isDemo else { return nil }
             if let conforming = meshController.client as? any AutonomyIPCClientProtocol { return conforming }
             if !meshController.usesInProcessEngine {
-                return MeshIPCClient(socketPath: meshController.controlSocketPath)
+                return MeshIPCClient(socketPath: meshController.controlSocketPath, stateDirectory: meshController.stateDirectory.path)
             }
             return nil
             #endif
@@ -100,7 +100,7 @@ extension AppModel {
             guard !isDemo else { return nil }
             if let ipc = meshController.client as? MeshIPCClient { return ipc }
             if !meshController.usesInProcessEngine {
-                return MeshIPCClient(socketPath: meshController.controlSocketPath)
+                return MeshIPCClient(socketPath: meshController.controlSocketPath, stateDirectory: meshController.stateDirectory.path)
             }
             return nil
             #endif

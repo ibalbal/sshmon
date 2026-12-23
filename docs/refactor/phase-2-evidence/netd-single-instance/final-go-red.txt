@@ -1,0 +1,31 @@
+# Go RED (final review rework): interface staged with the old behavior
+--- FAIL: TestSealIfSessionsAreMatchesTheExactSet (0.00s)
+    seal_test.go:69: refused the exact confirmed set
+--- FAIL: TestHostSessionCountChanged (0.00s)
+    session_count_test.go:44: create, reuse and failed launch notifications = [1], want [1 1]
+FAIL
+FAIL	sshmon/mesh/ptyhost	0.468s
+FAIL
+--- FAIL: TestReplacementWaitsForAStableExecutableFile (0.03s)
+    daemon_restart_confirm_test.go:25: a file seen once counted as a replacement
+--- FAIL: TestImageRecordedBeforeTheLockWaitSeesAReplacementDuringTheWait (0.01s)
+    daemon_restart_confirm_test.go:74: a file replaced during the lock wait was taken as this process's own image
+--- FAIL: TestReleasedLaunchReservationRestartsAPendingDaemon (0.01s)
+    daemon_restart_confirm_test.go:106: the released reservation did not restart the pending daemon
+--- FAIL: TestConfirmedRestartRequiresTheConfirmedSessions (0.01s)
+    daemon_restart_confirm_test.go:136: restart confirming [one] = 412 {"upgrade":{"target":"app","requiredVersion":"2.0"},"code":"upgradeRequired","message":"control protocol upgrade required","retryable":false,"stage":"channel"}
+--- FAIL: TestConfirmedRestartRejectsOtherMethodsAndMalformedBodies (0.01s)
+    daemon_restart_confirm_test.go:159: GET /v1/restart = 412, want 405
+--- FAIL: TestReplacedExecutableWaitsForTheLastSession (0.01s)
+    daemon_restart_test.go:121: status = {"running":true,"version":"0.7.9","pid":79578,"loggedIn":false,"serverUrl":"","signalConnected":false,"selfNodeId":"4e87a3c4-0a1f-4814-9b3d-b1a8b75c7f52","selfPublicKey":"hQQPHa0V2abEqSu4Qsj3CI8WOunOuxSiVFkaPLmcHM8=","selfNatType":"unknown","selfPolicy":{"allowHostMetrics":true,"allowHostPTY":false,"allowHostSSH":false,"hostSSHPort":22,"allowLocalForwards":false,"actAsConnector":false,"subnetPolicy":{"mode":"none"}},"netPrefs":{"enablePortMap":true,"enablePublicStun":true,"directOnly":false},"portMapStatus":"probing","peers":[],"myShares":[],"receivedGrants":[],"activePTYCount":2,"pendingRestart":{"reason":"binaryReplaced","liveSessions":2}}; want pendingRestart with the 2 live sessions
+FAIL
+FAIL	sshmon/mesh/netd	0.656s
+FAIL
+    main_test.go:146: --watch-ppid = <nil>; want an undefined flag
+FAIL
+FAIL	sshmon/mesh/netd/cmd/sshmon-netd	277.881s
+FAIL
+# /v1/restart RED with the protocol header
+--- FAIL: TestConfirmedRestartRequiresTheConfirmedSessions: restart confirming [one] = 404 404 page not found
+--- FAIL: TestConfirmedRestartRejectsOtherMethodsAndMalformedBodies: GET /v1/restart = 404, want 405
+# TestDaemonCommandRefusesDefaultPathsInTests: compile-RED only (errDefaultPathsInTest undefined); running it against the old code would start netd on the user's default paths

@@ -78,16 +78,19 @@ func listenControl(controlSocket string) (net.Listener, bool, error) {
 			_ = tcpLn.Close()
 			return nil, false, fmt.Errorf("write control fallback endpoint %s: %w", sockPath, werr)
 		}
-		return tcpLn, true, nil
+		return &fallbackEndpointListener{Listener: tcpLn, pointerPath: sockPath}, true, nil
 	}
 }
 
-func cleanupControlSocket(controlSocket string) {
-	if strings.TrimSpace(controlSocket) == "" {
-		return
-	}
-	if _, isTCP, _ := parseLoopbackTCPControlAddr(controlSocket); isTCP {
-		return
-	}
-	_ = os.Remove(ExpandPath(controlSocket))
+// fallbackEndpointListener removes the endpoint pointer file it wrote when it
+// closes. A native AF_UNIX listener already unlinks its own socket on Close.
+type fallbackEndpointListener struct {
+	net.Listener
+	pointerPath string
+}
+
+func (l *fallbackEndpointListener) Close() error {
+	err := l.Listener.Close()
+	_ = os.Remove(l.pointerPath)
+	return err
 }

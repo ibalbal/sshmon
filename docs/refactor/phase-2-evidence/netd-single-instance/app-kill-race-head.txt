@@ -1,0 +1,2 @@
+/Users/y/data/ios/sshmon-wt/netd-single-instance/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:58: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested] : failed: caught error: "Timed out waiting for observer relaunched isolated netd after 30.028341666 seconds"
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' failed (33.602 seconds).

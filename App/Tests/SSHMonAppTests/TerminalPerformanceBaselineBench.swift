@@ -15,7 +15,7 @@ import SSHMonShared
 /// Inactive during normal `./scripts/test-all.sh` runs (`AIRTTY_RUN_TERMINAL_BENCH != "1"`).
 /// Uses zero `XCTSkip` calls so normal CI stays clean with no extra skipped tests.
 final class TerminalPerformanceBaselineBench: XCTestCase {
-    @MainActor private lazy var connectionService = ConnectionClient(transport: UnixSocketTransport())
+    @MainActor private lazy var connectionService = ConnectionClient(transport: UnixSocketTransport(socketPath: AirTTYDataPaths.current().controlSocketPath, stateDirectory: AirTTYDataPaths.current().stateDirectory.path))
 
     @MainActor
     func testRunTerminalPerformanceBaselineWhenRequested() async throws {
@@ -226,11 +226,10 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
             #if SSHMON_MAS
             let launcher: any AirTTYLocalPTYLaunching = AirTTYUnsupportedLocalPTYLauncher()
             #else
-            let stateDir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("airtty-bench-state", isDirectory: true)
+            let paths = AirTTYDataPaths.current()
             let launcher: any AirTTYLocalPTYLaunching = AirTTYLocalPTYClient(
-                socketPath: DaemonSocketPathResolver.resolvePath(),
-                stateDirectory: stateDir.path
+                socketPath: paths.controlSocketPath,
+                stateDirectory: paths.stateDirectory.path
             )
             #endif
             let session = LocalPTYSession(

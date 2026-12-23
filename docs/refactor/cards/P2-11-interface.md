@@ -1052,3 +1052,120 @@ B.10.8 的 SSE 补发完成边界、B.10.9 的冷启动与 iOS 能力
 | K1–K9 中全部 Swift 侧实现（端点修订 wire、授权声明、来源分组、协调器、结果消费、协议替身与 golden 登记；SSHCore 与 peer 路径的 `authOutcome` 接入、SFTP 结果等待）、iOS P0-4、MAS 测试迁移 | 返工 1 · R2-W |
 | OpenSSH 受管 master 的可验证激活与其 `authOutcome`；R3 卡 §5.1 未被返工 1 覆盖的全业务授权闭合、§5.2 后台转发、§5.4 旧 PEM/helper/临时身份文件、§5.5 认证诊断与业务 stderr、§5.6 exec 输出；允许修改实现上述职责所需的 Swift 授权结果接入与 golden | R3（原「禁止修改 App/Packages」对此放开；已由返工 1 完整实现并验收的通用授权结果协议不再重做） |
 | B.10 附着态恢复、macOS 不可变凭据修订与持久化事务、跨平台总验收 | R4 |
+
+### 补丁 D · A.4 之后新增冻结错误码 `helloRequired`（Claude 2026-12-23，起因：NETD-single-instance 质询 3）
+- **问题**：netd 被替换（升级、重启或单实例接管）之后，新实例不认识这个客户端的 `AirTTY-Instance`，中间件就以 `invalidRequest` 拒绝请求。客户端分不清这是「请求没有执行」还是「请求出错」，按「不重放」的规则只能失败。于是升级后第一次 ensure 必然显示「启动失败」，用户在实机上看到「本地组网……登不上去」。
+- **服务端**：非 hello 的控制面请求，如果只带一个 `AirTTY-Instance` 且本实例不认识它，返回 `helloRequired`：HTTP **428 Precondition Required**，`retryable = true`，`stage: channel`。同时带多个 `AirTTY-Instance` 头仍返回 `invalidRequest`（这是客户端缺陷）。
+- **语义保证（冻结）**：`helloRequired` 由中间件在调用任何业务处理之前返回，表示**请求没有执行**。这是客户端可以重放的唯一依据。
+- **客户端（`AirTTYControlNegotiator.open`，唯一所有者）**：收到 `helloRequired` 时作废当前 hello，回到 `unnegotiated`，执行一次 `ensure()` 重新握手，然后**原样重放该请求一次**。重放后如果仍然是 `helloRequired`，就作为错误抛出，不循环。其他任何错误码都不重放（A.6 的「不重放可能有副作用的请求」规则不变；`helloRequired` 不属于那一类，因为请求根本没有执行）。
+- **同步修改**：Go `conn.ErrorCode` 冻结集合、`Valid`、`Retryable`、`errorStatus`；Swift `AirTTYConnectionErrorCode` 与解码；`ConnectionInvariantTests` 的错误码数量与重试分类；`WIRE.md` 错误表。
+
+### 补丁 E · netd 单实例（Claude 2026-12-23）
+- `<state-dir>/netd.lock`：netd 在读身份、绑定控制 socket、连服务端之前，先对这个文件加 `flock(LOCK_EX|LOCK_NB)`，进程结束时由内核释放。文件内容是持有者的 pid，只用于诊断，是否持有以锁本身为准。
+- 拿不到锁时 `sshmon-netd daemon` 以退出码 **75** 退出，什么都不改动。App 遇到 75 时回到复用步骤，最多再拉起一次。
+- 控制 socket 路径只由发布它的 listener 删除，并且只在路径仍指向自己那个 socket（dev+inode 相同）时才删。
+
+### 补丁 E.1 · 以持锁者作为 netd 身份（Claude 2026-12-23，起因：NETD-single-instance 只读审查第 1、4 条）
+- `<state-dir>/netd.lock` 的内容从「仅供诊断」升级为契约：持锁者在拿到锁之后、绑定 socket 之前，写入自己的 pid（十进制，以换行结尾）。
+- App 的 ensure 只有一个判定入口：**先确定持锁者，再给它分类**。
+  - **持锁者是谁**：用 `flock(LOCK_EX|LOCK_NB)` 尝试一下这把锁（拿到就立即释放）。拿得到，说明没有持锁者。拿不到，就读文件里的 pid，并核实这个 pid 的可执行文件是 sshmon-netd；核实不了就视为没有可信的持锁者，等到截止时间。
+  - **复用**：持锁者在截止时间内能应答 status，协议兼容，并且是当前构建。
+  - **替换**：持锁者在 hello 或 status 阶段返回 `upgradeRequired(localNetd)`，或者是旧构建，或者到截止时间仍没有应答。替换的做法是先停掉持锁者，等它退出，再拉起一次。
+  - **拉起**：没有持锁者。
+  - 拉起之后如果收到退出码 75，就回到「确定持锁者」重新判定。整个 ensure 最多拉起两次，不会循环。
+- 握手阶段返回的 `upgradeRequired(localNetd)` 表示「有一个可达但不兼容的持锁者」，不能当作「不可达」处理。
+
+### 补丁 F · netd 生命周期：只通过 socket 对话（Claude 2026-12-23，用户已批准；**撤销补丁 E.1**；设计见 `cards/NETD-single-instance.redesign.md` v2）
+- **E.1 作废**：锁文件中的 pid 只用于诊断。App 不试锁、不读 pid，也不按 pid 给它没有拉起的进程发信号。
+- **等锁**：netd 在 `<state-dir>/netd.lock` 上阻塞等待，最长 `--lock-wait`（默认 10 秒；测试可以传更小的值）。拿到锁之后才读取 identity、绑定 socket。等满仍拿不到，就以 75 退出（`ExitCodeStateDirLocked` 不变）。
+- **hello 构建身份**：`ControlHello` 新增 `build`，内容是 `{"executableSHA256":"<hex>"}`。netd 启动时对 `os.Executable()` 解析符号链接后的文件计算一次，计算失败则启动失败。App 用打包进来的 sshmon-netd 文件的 SHA256 与它比较（同一个 App 进程内按 dev+inode+mtime 缓存）。删除 `NetdImageIdentity`。
+- **版本豁免**：控制中间件只对 `GET /v1/conn/hello` 和 `POST /v1/shutdown` 这两个精确的方法+路径跳过协议版本检查，其余请求的语义不变（helloRequired 等）。从本补丁起，这两个端点的请求和响应结构跨版本冻结：以后只能新增可选字段。
+- **`POST /v1/shutdown`**：路由不变，只在本机控制监听器上提供。请求体为 `{"expectedInstance":"<hello 返回的服务端 epoch>","ifIdle":true|false}`。
+  - `expectedInstance` 与本实例不同：返回 409 `instanceMismatch`，不退出。App 重新探测，不自动重放。
+  - `ifIdle=true` 且存在活跃 PTY 会话：由 netd 原子判断，返回 409 `busy`，不退出。判断之后、退出之前不得再接受新会话。
+  - 成功：返回 200 `{"ok":true}`，随后执行 Close（锁最后释放）。
+  - 新的错误码 `instanceMismatch` 和 `busy` 都是 409，不可重试，stage 为 `channel`，需要写入 WIRE.md。
+- **升级方向**：`upgradeRequired.upgrade.target` 的取值 `app` 和 `localNetd` 在 Swift 侧必须分别映射（Go 已经在区分）。`app` 表示 App 太旧：显示「请更新 AirTTY」，不替换 netd。`localNetd` 表示 netd 太旧：走替换流程。
+- **App ensure**（唯一入口）：
+  1. 每次探测都做一次新的 hello，不使用协商缓存。
+  2. 兼容且构建相同：复用。
+  3. `localNetd` 或构建不同：先确认还剩拉起额度，再发 `shutdown{expectedInstance, ifIdle:true}`。`busy` 时进入现有的延迟升级，返回复用。成功后拉起。
+  4. 没有应答：拉起；如果以 75 退出，显示横幅「后台服务无响应」，并提供用户确认后执行的「重启后台服务」（LaunchAgent 模式下执行 `launchctl kickstart -k`，否则提示用户到活动监视器处理）。
+  5. 每次 ensure 最多拉起 2 次。`autoLaunch=false` 或 MAS 只 attach。关闭期间不拉起。
+  6. 只能给本 App 拉起、尚未回收的子进程发信号，而且只在这个子进程对 socket 完全无应答时。
+- **崩溃恢复**：链路断开期间，`MeshDaemonController` 按 1、2、5、10、30 秒做有界退避 ensure，之后每 30 秒一次。链路恢复、App 关闭或用户主动停止时取消。只有一个退避任务（由 controller 持有）。
+
+### 补丁 F.1 · App 侧：launchd 是 netd 生命周期的唯一所有者（Claude 2026-12-23，用户已批准「改用 launchd 管 netd」；替换补丁 F 中「App ensure」「崩溃恢复」两条，Go 侧条款不变）
+**原则**：App 不按 pid 给任何进程发信号。App 只做三件事：注册、对话、请求退出。
+
+**运行模式**：每次 ensure 只判定一次，三选一。
+1. **托管**（Direct 正式路径：默认路径，且打包了 plist）。
+   - 启动时执行 `SMAppService.agent(com.airtty.netd.plist).register()`。
+   - 状态为 `.enabled` 时，执行 `launchctl kickstart gui/<uid>/com.airtty.netd`（不带 `-k`），然后 hello。
+   - 状态为 `.requiresApproval` 时，显示横幅「允许 AirTTY 在后台运行，关闭窗口后会话才能保留」，提供动作「打开登录项设置」（`SMAppService.openSystemSettingsLoginItems()`）。在用户批准之前，本次改用「随 App」模式。
+   - plist 的 ProgramArguments 增加 `--lock-wait=forever`：被 launchd 拉起的实例遇到锁冲突时一直等锁，**不会以 75 退出**，所以不会每 10 秒被反复拉起，旧持锁者退出后自动接管。对应的 BACKLOG 条目「LaunchAgent 在 75 时每 10 秒空转」随之关闭。
+2. **随 App**（未批准；非默认路径，即测试和开发）。
+   - 先 hello。只要有实例应答就用它，不再拉起。
+   - 无应答时拉起子进程 `sshmon-netd daemon --exit-with-parent`：netd 监视 stdin 管道，读到 EOF 就执行 Close。App 退出或崩溃时管道自动关闭，**不需要发信号**。
+   - 子进程退出（拿到的是自己子进程的退出事件，确定无误）后，按 1、2、5、10、30 秒的退避重新拉起。用户主动停止或 App 关闭时取消。
+   - 子进程以 75 退出（等锁 10 秒后仍被占用）时，显示横幅「另一个 AirTTY 后台进程无响应」，提示去活动监视器结束 sshmon-netd。
+3. **只连接**（MAS，或 `autoLaunch=false`）：只做 hello，不注册、不拉起、不停止。
+
+**共同规则**
+- **升级**：每次 ensure 都做一次新的 hello，不读协商缓存。
+  - 构建相同且兼容：直接使用。
+  - `target=localNetd` 或构建不同：发送 `shutdown{expectedInstance, ifIdle:true}`。返回 `busy` 时走现有的延迟升级；成功后，托管模式执行 kickstart（不带 `-k`），随 App 模式等子进程退出后再拉起。
+  - `target=app`：显示横幅「请更新 AirTTY」，不替换 netd。
+- **重连**：链路断开期间，controller 只持有一个退避任务，按 1、2、5、10、30 秒做 hello 重连，之后每 30 秒一次。在托管模式下只负责重连，崩溃后由 launchd 拉起 netd。
+- **无应答**：托管模式下，到截止时间仍无应答，就显示横幅「后台服务无响应」和动作「重启后台服务」。用户确认后执行 `launchctl kickstart -k gui/<uid>/com.airtty.netd`。由 launchd 发信号，App 不发。
+- **App 退出**：托管模式下 netd 继续运行，会话保留；随 App 模式下管道关闭，netd 退出。
+- **删除**：
+  - detached 拉起路径，以及 `launchAgentUnavailable` 时回退到 detached 的逻辑；
+  - 所有按 pid 发信号的路径，包括自有子进程的 SIGTERM/SIGKILL、`stopLockHolder`、`daemonStopTarget`；
+  - `NetdLockHolder`、`NetdImageIdentity`、`maximumLaunchesPerEnsure`，以及 NETD-kill-recovery 新增的等待退出分支；
+  - `renegotiateControl`：如果没有其他调用方，同时从 `MeshIPCClientProtocol` 中撤掉。
+
+### 补丁 F.2 · 升级由 netd 自己负责（Claude 2026-12-23，用户批准「按你推荐的来」；**撤销补丁 F 里 shutdown 扩展、版本豁免、hello 构建身份三条，以及 F.1 的「升级」一条**；其余 F、F.1 条款继续有效）
+**原则**：「能不能安全重启」和「我的程序文件换了没有」这两件事只有 netd 知道，所以由 netd 一方决定。App 不比较构建，也不请求 netd 退出。强制重启只能由用户确认后通过 launchd 执行（随 App 模式下，由 App 关闭自己的子进程管道）。
+
+- **撤销**：
+  - `POST /v1/shutdown` 恢复原有语义：无请求体，没有 `expectedInstance`、`ifIdle`，也没有 409 `instanceMismatch` / `busy`；
+  - 中间件不再豁免版本检查；
+  - `ControlHello` 不带 `build`；
+  - App 不计算 SHA。
+- **保留**：补丁 F 的等锁（`--lock-wait=<时长>|forever`）、F.1 的 `--exit-with-parent`、三种运行模式、重连退避、「无应答」横幅、零信号、删除清单。
+- **netd 自重启**：
+  - **检测**：启动时记下 `os.Executable()` 解析后路径的 (dev, inode, size, mtime)，之后每 5 秒 stat 一次。值变了，或者文件消失后又出现，就视为程序被替换。
+  - **判断安全**：由唯一所有者 `ptyhost` 提供 `SealIfIdle() bool`。没有存活的本机 PTY 会话时，它原子地封住新建入口并返回 true；否则返回 false。
+  - **安全时**：执行 Close（锁最后释放），以新退出码 **76 `ExitCodeBinaryReplaced`** 退出。托管模式下 launchd 因非 0 退出立即拉起新程序；随 App 模式下 App 收到自有子进程的 76 退出后立即重新拉起（不退避）。
+  - **不安全时**：设置 `pendingRestart`。不再轮询，而是由 ptyhost 在「最后一个会话结束」时触发一次重新判断。
+  - **将来**：P3-00a 会话持有进程拆分落地后，`SealIfIdle` 的语义改为「恒可重启」，不再等待会话结束。
+- **状态**：`GET /v1/status` 新增可选字段 `pendingRestart: {"reason":"binaryReplaced","liveSessions":N}`，只在等待时出现；同步更新 WIRE.md。旧客户端会忽略这个字段。
+- **App 呈现**：
+  - `pendingRestart` 出现时，显示横幅「AirTTY 后台服务已更新，将在 N 个本机会话结束后自动重启」，带操作「立即重启…」。确认对话框写明「将结束 N 个本机会话」。确认后：托管模式执行 `kickstart -k`；随 App 模式关闭子进程管道，等它退出后重新拉起；只连接模式不提供按钮，只显示文字。
+  - hello 返回 `upgradeRequired target=localNetd`（App 已更新，netd 还在等待重启）：显示同一条横幅，并加一句「重启前部分功能不可用」。
+  - `target=app`：显示「请更新 AirTTY」。
+- **删除**：
+  - App 侧延迟升级的判断与调度（升级是否推迟，改为由 netd 的 `pendingRestart` 表达）；
+  - `NetdImageIdentity`；
+  - App 侧任何构建比对；
+  - 补丁 F 写了一半的 shutdown 扩展、`CloseIfIdle`（改名并收敛为 `SealIfIdle`）、版本豁免、hello build，以及它们的测试和错误码。
+
+### 补丁 F.3 · 确认后由 netd 原子重启，托管模式只用默认根目录（Claude 2026-12-23，Codex 终审 REJECT 后的裁定；在 F、F.1、F.2 基础上追加，未提到的条款继续有效）
+- **`POST /v1/restart`**（新增，仅本机控制监听器）：即「立即重启」。
+  - 请求体：`{"confirmedSessions":[ptySessionId…]}`，内容是确认框打开时绑定的会话集合，取自 `pendingRestart.sessions`。
+  - netd 由 `ptyhost.SealIfSessionsAre(confirmed)` 一步完成判断：没有启动中的会话、当前会话集合正好等于确认集合（与顺序无关，不能重复），才封住新建入口。
+    - 相等：返回 200 `{"ok":true}`，执行 Close，以 **76** 退出。托管模式由 launchd 拉起；随 App 模式由 App 立即重新拉起。
+    - 不相等：返回 **409** `{"error":"本机会话已变化","code":"sessionsChanged"}`，不做任何动作。App 显示「会话已变化，未执行」。不可重试，App 不自动重放。
+    - 其他错误：方法不对返回 405，请求体不合法返回 400。
+  - netd 不应答时（包括 `upgradeRequired target=localNetd` 的旧 netd）走兜底：托管模式执行 `kickstart -k`，随 App 模式关闭子进程管道。确认框必须写明「将结束全部本机会话（数量未知）」。
+- **`pendingRestart`**：新增 `sessions`，内容是会话 ID，已排序。`liveSessions` 等于 `sessions` 的个数。`SealIfIdle` 并入 `SealIfSessionsAre(nil)`。
+- **替换检测**：
+  - 程序文件的指纹在进程开始时、**等锁之前**记录（`ExecutableImage`）。
+  - 同一个新文件要在连续两次检查（间隔 5 秒）中指纹相同，并且是可执行的普通文件，才判定为替换。文件缺失、仍在变化或不可执行，都视为安装中途。
+- **会话数变化**：除了注册会话数变化，任何启动结束都要触发，包括启动失败释放预约、授权失效。由 ptyhost 这一个所有者发出，所以 `pendingRestart` 能在最后一个启动放弃后推进。
+- **运行模式**：只有「默认根目录（`AirTTYDataPaths` 没有被 `AIRTTY_DATA_ROOT` 覆盖，且 controller 没有使用自定义路径）**并且**打包了 plist」时才可能进入托管模式，这条判定只写在模式判定一处。删除 `serves()` / `canManage`。
+- **批准时已有随 App 会话**：随 App 的子进程还有会话时，继续用随 App 模式。子进程空闲后，用 `POST /v1/restart {"confirmedSessions":[]}` 原子地让它退出，再交给 launchd。不新增交接协议。在随 App 模式下有会话时退出 App，使用标准的退出确认「退出将结束 N 个本机会话」。
+- **注册失败**：`SMAppService.register()` 抛错时，显示横幅「无法启用后台运行：<原因>」，带「重试」，重试会再次执行注册。不再静默降级。
+- **横幅**：只有一个所有者（`netdNotices`），按优先级排列：重启和升级提示在前，待批准等在后，同时存在时都显示。
+- **删除**：`--watch-ppid` 和父进程 PID 看门狗。父进程的生命周期只剩 stdin EOF 一种机制。`go test` 下没有给出 `--state-dir` 和 `--control-socket` 时，daemon 命令拒绝运行，测试因此碰不到用户的默认路径。

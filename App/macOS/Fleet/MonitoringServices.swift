@@ -79,8 +79,7 @@ final class MonitoringServices {
     init(isDemo: Bool, sharedDirectory: URL? = nil) {
         self.isDemo = isDemo
         options = RuntimeOptions(isDemo: isDemo)
-        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent(BrandConstants.appSupportDirName, isDirectory: true)
+        let directory = AirTTYDataPaths.current().directory
         let groupDirectory = WidgetSnapshotContract.sharedDirectory()
         widgetSharingEnabled = sharedDirectory == nil && groupDirectory != nil
         backend = PersistenceBackend(directory: directory, sharedDirectory: sharedDirectory ?? groupDirectory)

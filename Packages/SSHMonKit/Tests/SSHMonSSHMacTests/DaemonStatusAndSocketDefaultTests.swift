@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 @testable import SSHMonCore
 @testable import SSHMonSSHMac
+import SSHMonShared
 
 final class DaemonStatusAndSocketDefaultTests: XCTestCase {
     func testMeshDaemonStatusDecodesActivePTYCountWithZeroDefault() throws {
@@ -18,11 +19,11 @@ final class DaemonStatusAndSocketDefaultTests: XCTestCase {
     }
 
     #if os(macOS)
-    func testDefaultSocketPathFitsUnixSocketAddress() {
-        let meshDefault = MeshIPCClient().socketPath
-        XCTAssertEqual(meshDefault, MeshIPCClient.defaultSocketPath())
-        XCTAssertTrue(meshDefault.hasSuffix("/c.sock"))
-        XCTAssertLessThan(meshDefault.utf8.count, 100)
+    func testDefaultSocketPathFitsUnixSocketAddress() throws {
+        // The production default for this user, resolved without the process environment.
+        let production = try AirTTYDataPaths.resolve(environment: [:], isXCTestHost: false, homeDirectory: NSHomeDirectory(), uid: AirTTYDataPaths.currentUID())
+        XCTAssertTrue(production.controlSocketPath.hasSuffix("/c.sock"))
+        XCTAssertLessThan(production.controlSocketPath.utf8.count, 100)
     }
     #endif
 }

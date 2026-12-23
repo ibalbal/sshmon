@@ -86,11 +86,6 @@ public enum AppLanguage: String, Codable, CaseIterable, Hashable, Sendable {
 public enum L10n {
     private static let missingSentinel = "__SSHMON_MISSING_KEY_7F9E2A1B__"
 
-    public static var isRunningUnderXCTest: Bool {
-        let env = ProcessInfo.processInfo.environment
-        return env["XCTestConfigurationFilePath"] != nil || env["XCTestBundlePath"] != nil
-    }
-
     private final class Storage: @unchecked Sendable {
         let lock = NSLock()
         var language: AppLanguage
@@ -98,7 +93,7 @@ public enum L10n {
         var loctables: [String: [String: [String: String]]] = [:]
 
         init() {
-            if L10n.isRunningUnderXCTest {
+            if AirTTYProcessKind.isXCTestHost {
                 language = .zhHans
             } else if let raw = UserDefaults.standard.string(forKey: AppLanguage.defaultsKey),
                       let saved = AppLanguage(storageValue: raw) {

@@ -1,0 +1,107 @@
+# patch F.1/F.2 App RED (mutation run, 2026-12-23 14:00)
+# 10 mutations applied to App/macOS/Mesh/MeshDaemonController+NetdLifecycle.swift, then restored (diff -q clean):
+#  1 76 -> backoff step 1; 2 confirm without notice check; 3 target=app -> restartPending; 4 requiresApproval without notice;
+#  5 shutdown keeps the pipe open; 6 attachOnly -> withApp; 7 managed start uses kickstart -k; 8 backoff 5s -> 4s;
+#  9 unresponsive restarts without confirmation; 10 exit 75 -> unresponsive notice
+
+	 Executed 29 tests, with 29 failures (3 unexpected) in 106.221 (106.243) seconds
+	 Executed 33 tests, with 32 failures (4 unexpected) in 168.220 (168.246) seconds
+	 Executed 4 tests, with 3 failures (1 unexpected) in 61.999 (62.002) seconds
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/AirTTYNetdSingleInstanceTests.swift:129: error: -[SSHMonAppTests.AirTTYNetdSingleInstanceTests testLockHeldByAnUnresponsiveProcessIsReportedAfterTheLockWait] : XCTAssertEqual failed: ("Optional(SSHMonApp.NetdNotice.unresponsive)") is not equal to ("Optional(SSHMonApp.NetdNotice.lockedByAnotherProcess)")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/AirTTYNetdSingleInstanceTests.swift:157: error: -[SSHMonAppTests.AirTTYNetdSingleInstanceTests testReplacedNetdRestartsItselfAndTheAppRelaunchesIt] : XCTAssertEqual failed: ("[1.0 seconds]") is not equal to ("[]") - 76 relaunches without a backoff wait
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+Process.swift:151: error: -[SSHMonAppTests.MacDaemonLifecycleTests testUnresponsiveLockHolderIsReportedAndLeftRunning] : XCTAssertEqual failed: ("Optional(SSHMonApp.NetdNotice.unresponsive)") is not equal to ("Optional(SSHMonApp.NetdNotice.lockedByAnotherProcess)")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+Process.swift:152: error: -[SSHMonAppTests.MacDaemonLifecycleTests testUnresponsiveLockHolderIsReportedAndLeftRunning] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+Process.swift:98: error: -[SSHMonAppTests.MacDaemonLifecycleTests testWithAppRelaunchesAChildThatExited76AtOnce] : XCTAssertEqual failed: ("[1.0 seconds]") is not equal to ("[]") - 76 waits for no backoff step
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:120: error: -[SSHMonAppTests.MacDaemonLifecycleTests testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true]") is not equal to ("[false]") - nothing was restarted before the confirmation
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:126: error: -[SSHMonAppTests.MacDaemonLifecycleTests testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:127: error: -[SSHMonAppTests.MacDaemonLifecycleTests testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:128: error: -[SSHMonAppTests.MacDaemonLifecycleTests testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true, true, true]") is not equal to ("[false]")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:134: error: -[SSHMonAppTests.MacDaemonLifecycleTests testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true, true, true, true, true]") is not equal to ("[false, true, false]")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:150: error: -[SSHMonAppTests.MacDaemonLifecycleTests testAppUpdateRequiredShowsTheNoticeAndRestartsNothing] : XCTAssertEqual failed: ("Optional(SSHMonApp.NetdNotice.restartPending(liveSessions: nil, featuresLimited: true))") is not equal to ("Optional(SSHMonApp.NetdNotice.appUpdateRequired)")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:151: error: -[SSHMonAppTests.MacDaemonLifecycleTests testAppUpdateRequiredShowsTheNoticeAndRestartsNothing] : XCTAssertEqual failed: ("Optional("AirTTY 后台服务已更新，将在本机会话结束后自动重启。重启前部分功能不可用。")") is not equal to ("Optional("请更新 AirTTY。")")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:152: error: -[SSHMonAppTests.MacDaemonLifecycleTests testAppUpdateRequiredShowsTheNoticeAndRestartsNothing] : XCTAssertNil failed: "restartNetd(title: "立即重启…", confirmation: "将结束全部本机会话。")"
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:153: error: -[SSHMonAppTests.MacDaemonLifecycleTests testAppUpdateRequiredShowsTheNoticeAndRestartsNothing] : XCTAssertEqual failed: ("[true]") is not equal to ("[false]") - netd was not restarted
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:177: error: -[SSHMonAppTests.MacDaemonLifecycleTests testLocalNetdUpgradeRequiredShowsTheRestartNotice] : XCTAssertEqual failed: ("[true]") is not equal to ("[false]")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:201: error: -[SSHMonAppTests.MacDaemonLifecycleTests testAttachOnlyLaunchesNothingAndOffersNoRestart] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:202: error: -[SSHMonAppTests.MacDaemonLifecycleTests testAttachOnlyLaunchesNothingAndOffersNoRestart] : XCTAssertEqual failed: ("Optional(SSHMonApp.NetdRunMode.withApp)") is not equal to ("Optional(SSHMonApp.NetdRunMode.attachOnly)")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:206: error: -[SSHMonAppTests.MacDaemonLifecycleTests testAttachOnlyLaunchesNothingAndOffersNoRestart] : XCTAssertNil failed: "restartNetd(title: "立即重启…", confirmation: "将结束 1 个本机会话。")" - attach-only shows the text only
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:209: error: -[SSHMonAppTests.MacDaemonLifecycleTests testAttachOnlyLaunchesNothingAndOffersNoRestart] : XCTAssertNil failed: "SSHMonApp.SpawnedDaemonHandle"
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:210: error: -[SSHMonAppTests.MacDaemonLifecycleTests testAttachOnlyLaunchesNothingAndOffersNoRestart] : XCTAssertEqual failed: ("["daemon --state-dir /tmp/at-netd-A209435D/state --control-socket /tmp/at-netd-A209435D/run/c.sock --lock-wait 5000ms --exit-with-parent"]") is not equal to ("[]")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:37: error: -[SSHMonAppTests.MacDaemonLifecycleTests testManagedModeKickstartsTheEnabledAgentAndUsesItsNetd] : XCTAssertEqual failed: ("[true, true]") is not equal to ("[false, false]") - a running agent is never restarted by an ensure
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:61: error: -[SSHMonAppTests.MacDaemonLifecycleTests testManagedModeAwaitingApprovalShowsTheNoticeAndRunsWithTheApp] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonApp.NetdNotice.needsBackgroundApproval)")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:62: error: -[SSHMonAppTests.MacDaemonLifecycleTests testManagedModeAwaitingApprovalShowsTheNoticeAndRunsWithTheApp] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("允许 AirTTY 在后台运行，关闭窗口后会话才能保留。")")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:63: error: -[SSHMonAppTests.MacDaemonLifecycleTests testManagedModeAwaitingApprovalShowsTheNoticeAndRunsWithTheApp] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonApp.NetdNoticeAction.openLoginItemsSettings)")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:64: error: -[SSHMonAppTests.MacDaemonLifecycleTests testManagedModeAwaitingApprovalShowsTheNoticeAndRunsWithTheApp] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("打开登录项设置")")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:90: error: -[SSHMonAppTests.MacDaemonLifecycleTests testUnresponsiveManagedNetdRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true, true]") is not equal to ("[false]") - nothing was restarted before the confirmation
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:94: error: -[SSHMonAppTests.MacDaemonLifecycleTests testUnresponsiveManagedNetdRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true, true, true, true, true]") is not equal to ("[false]") - a confirmation for another notice does nothing
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+RunModes.swift:97: error: -[SSHMonAppTests.MacDaemonLifecycleTests testUnresponsiveManagedNetdRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true, true, true, true, true, true, true, true]") is not equal to ("[false, true, false]")
+/Users/y/data/ios/sshmon-wt/netd-single-instance/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:58: error: -[SSHMonAppTests.AirTTYNetdSingleInstanceTests testAppQuitEndsItsNetdAndReleasesTheStateDirectory] : failed: caught error: "Timed out waiting for netd exit at stdin EOF after 30.010044167 seconds"
+/Users/y/data/ios/sshmon-wt/netd-single-instance/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:58: error: -[SSHMonAppTests.MacDaemonLifecycleTests testAppQuitClosesThePipeAndTheChildReleasesTheLock] : failed: caught error: "Timed out waiting for child exit at stdin EOF after 30.074724041000003 seconds"
+/Users/y/data/ios/sshmon-wt/netd-single-instance/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:58: error: -[SSHMonAppTests.MacDaemonLifecycleTests testLinkUpAndShutdownCancelTheRecovery] : failed: caught error: "Timed out waiting for second recovery waits after 3.027397667 seconds"
+/Users/y/data/ios/sshmon-wt/netd-single-instance/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:58: error: -[SSHMonAppTests.MacDaemonLifecycleTests testRecoveryRetriesWithTheBackoffSequenceUntilNetdAnswers] : failed: caught error: "Timed out waiting for recovered netd status after 3.029488541 seconds"
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testAppQuitEndsItsNetdAndReleasesTheStateDirectory]' failed (30.397 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testLockHeldByAnUnresponsiveProcessIsReportedAfterTheLockWait]' failed (2.241 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testReplacedNetdRestartsItselfAndTheAppRelaunchesIt]' failed (19.189 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testSecondAppUsesTheRunningNetdWithoutLaunchingAnother]' passed (10.172 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testAppQuitClosesThePipeAndTheChildReleasesTheLock]' failed (30.281 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testAppUpdateRequiredShowsTheNoticeAndRestartsNothing]' failed (0.116 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testAttachOnlyLaunchesNothingAndOffersNoRestart]' failed (10.283 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testConfirmedRestartClosesTheChildPipeAndRelaunches]' passed (10.305 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' passed (0.014 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeTimesOutWhileEventRefreshIsHeld]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkObservationStopsBeforeShutdownCanTriggerANewEnsure]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkPreservesAnOperationErrorAcrossEpochs]' passed (0.107 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkReportsEnsureFailureThenRecoversOnLinkUp]' passed (0.029 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.506 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testIdleSleepAssertionControllerLifecycleWithMockBackend]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentControllerRegistrationStates]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentKickstartReportsFailure]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLinkUpAndShutdownCancelTheRecovery]' failed (3.247 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLocalNetdUpgradeRequiredShowsTheRestartNotice]' failed (0.006 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testMainMenuHasQuitAndStopBackgroundDaemonOptCmdQAndPreservesCmdK]' passed (0.033 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testManagedModeAwaitingApprovalShowsTheNoticeAndRunsWithTheApp]' failed (10.543 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testManagedModeKickstartsTheEnabledAgentAndUsesItsNetd]' failed (0.008 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testNewDaemonSocketStatusFailureIsReportedOnce]' passed (10.520 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation]' failed (0.012 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testRecoveryRetriesWithTheBackoffSequenceUntilNetdAnswers]' failed (3.038 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testSystemLaunchAgentServesOnlyTheDefaultPaths]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testUnresponsiveLockHolderIsReportedAndLeftRunning]' failed (0.620 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testUnresponsiveManagedNetdRestartsOnlyAfterConfirmation]' failed (0.922 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testWithAppLaunchesTheChildWithExitWithParentAndABoundedLockWait]' passed (4.509 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testWithAppRelaunchesAChildThatDiedAfterTheFirstBackoffStep]' passed (10.567 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testWithAppRelaunchesAChildThatExited76AtOnce]' failed (10.519 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testWithAppUsesAnAnsweringNetdWithoutLaunching]' passed (0.007 seconds).
+
+AirTTYNetdSingleInstanceTests testAppQuitEndsItsNetdAndReleasesTheStateDirectory] : failed: caught error: "Timed out waiting for netd exit at stdin EOF after 30.010044167 seconds"
+AirTTYNetdSingleInstanceTests testLockHeldByAnUnresponsiveProcessIsReportedAfterTheLockWait] : XCTAssertEqual failed: ("Optional(SSHMonApp.NetdNotice.unresponsive)") is not equal to ("Optional(SSHMonApp.NetdNotice.lockedByAnotherProcess)")
+AirTTYNetdSingleInstanceTests testReplacedNetdRestartsItselfAndTheAppRelaunchesIt] : XCTAssertEqual failed: ("[1.0 seconds]") is not equal to ("[]") - 76 relaunches without a backoff wait
+MacDaemonLifecycleTests testAppQuitClosesThePipeAndTheChildReleasesTheLock] : failed: caught error: "Timed out waiting for child exit at stdin EOF after 30.074724041000003 seconds"
+MacDaemonLifecycleTests testAppUpdateRequiredShowsTheNoticeAndRestartsNothing] : XCTAssertEqual failed: ("[true]") is not equal to ("[false]") - netd was not restarted
+MacDaemonLifecycleTests testAppUpdateRequiredShowsTheNoticeAndRestartsNothing] : XCTAssertEqual failed: ("Optional("AirTTY 后台服务已更新，将在本机会话结束后自动重启。重启前部分功能不可用。")") is not equal to ("Optional("请更新 AirTTY。")")
+MacDaemonLifecycleTests testAppUpdateRequiredShowsTheNoticeAndRestartsNothing] : XCTAssertEqual failed: ("Optional(SSHMonApp.NetdNotice.restartPending(liveSessions: nil, featuresLimited: true))") is not equal to ("Optional(SSHMonApp.NetdNotice.appUpdateRequire
+MacDaemonLifecycleTests testAppUpdateRequiredShowsTheNoticeAndRestartsNothing] : XCTAssertNil failed: "restartNetd(title: "立即重启…", confirmation: "将结束全部本机会话。")"
+MacDaemonLifecycleTests testAttachOnlyLaunchesNothingAndOffersNoRestart] : XCTAssertEqual failed: ("["daemon --state-dir /tmp/at-netd-A209435D/state --control-socket /tmp/at-netd-A209435D/run/c.sock --lock-wait 5000ms --exit-with-parent"]") is not equal to ("[
+MacDaemonLifecycleTests testAttachOnlyLaunchesNothingAndOffersNoRestart] : XCTAssertEqual failed: ("Optional(SSHMonApp.NetdRunMode.withApp)") is not equal to ("Optional(SSHMonApp.NetdRunMode.attachOnly)")
+MacDaemonLifecycleTests testAttachOnlyLaunchesNothingAndOffersNoRestart] : XCTAssertFalse failed
+MacDaemonLifecycleTests testAttachOnlyLaunchesNothingAndOffersNoRestart] : XCTAssertNil failed: "restartNetd(title: "立即重启…", confirmation: "将结束 1 个本机会话。")" - attach-only shows the text only
+MacDaemonLifecycleTests testAttachOnlyLaunchesNothingAndOffersNoRestart] : XCTAssertNil failed: "SSHMonApp.SpawnedDaemonHandle"
+MacDaemonLifecycleTests testLinkUpAndShutdownCancelTheRecovery] : failed: caught error: "Timed out waiting for second recovery waits after 3.027397667 seconds"
+MacDaemonLifecycleTests testLocalNetdUpgradeRequiredShowsTheRestartNotice] : XCTAssertEqual failed: ("[true]") is not equal to ("[false]")
+MacDaemonLifecycleTests testManagedModeAwaitingApprovalShowsTheNoticeAndRunsWithTheApp] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("打开登录项设置")")
+MacDaemonLifecycleTests testManagedModeAwaitingApprovalShowsTheNoticeAndRunsWithTheApp] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("允许 AirTTY 在后台运行，关闭窗口后会话才能保留。")")
+MacDaemonLifecycleTests testManagedModeAwaitingApprovalShowsTheNoticeAndRunsWithTheApp] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonApp.NetdNotice.needsBackgroundApproval)")
+MacDaemonLifecycleTests testManagedModeAwaitingApprovalShowsTheNoticeAndRunsWithTheApp] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonApp.NetdNoticeAction.openLoginItemsSettings)")
+MacDaemonLifecycleTests testManagedModeKickstartsTheEnabledAgentAndUsesItsNetd] : XCTAssertEqual failed: ("[true, true]") is not equal to ("[false, false]") - a running agent is never restarted by an ensure
+MacDaemonLifecycleTests testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true, true, true, true, true]") is not equal to ("[false, true, false]")
+MacDaemonLifecycleTests testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true, true, true]") is not equal to ("[false]")
+MacDaemonLifecycleTests testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true]") is not equal to ("[false]") - nothing was restarted before the confirmation
+MacDaemonLifecycleTests testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation] : XCTAssertFalse failed
+MacDaemonLifecycleTests testPendingRestartShowsTheSessionCountAndRestartsOnlyAfterConfirmation] : XCTAssertTrue failed
+MacDaemonLifecycleTests testRecoveryRetriesWithTheBackoffSequenceUntilNetdAnswers] : failed: caught error: "Timed out waiting for recovered netd status after 3.029488541 seconds"
+MacDaemonLifecycleTests testUnresponsiveLockHolderIsReportedAndLeftRunning] : XCTAssertEqual failed: ("Optional(SSHMonApp.NetdNotice.unresponsive)") is not equal to ("Optional(SSHMonApp.NetdNotice.lockedByAnotherProcess)")
+MacDaemonLifecycleTests testUnresponsiveLockHolderIsReportedAndLeftRunning] : XCTAssertTrue failed
+MacDaemonLifecycleTests testUnresponsiveManagedNetdRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true, true, true, true, true, true, true, true]") is not equal to ("[false, true, false]")
+MacDaemonLifecycleTests testUnresponsiveManagedNetdRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true, true, true, true, true]") is not equal to ("[false]") - a confirmation for another notice does nothing
+MacDaemonLifecycleTests testUnresponsiveManagedNetdRestartsOnlyAfterConfirmation] : XCTAssertEqual failed: ("[true, true]") is not equal to ("[false]") - nothing was restarted before the confirmation
+MacDaemonLifecycleTests testWithAppRelaunchesAChildThatExited76AtOnce] : XCTAssertEqual failed: ("[1.0 seconds]") is not equal to ("[]") - 76 waits for no backoff step

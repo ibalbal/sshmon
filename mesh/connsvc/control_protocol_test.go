@@ -85,3 +85,48 @@ func TestControlProtocolHello(t *testing.T) {
 		})
 	}
 }
+
+// An unknown client instance gets helloRequired before any handler runs, so the
+// client can hello again and replay; duplicate instance headers stay invalid.
+func TestUnknownClientInstanceIsRejectedBeforeTheHandler(t *testing.T) {
+	svc := newHTTPContractService(t, Hooks{})
+	calls := 0
+	guarded := svc.ControlMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	send := func(instances ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/conn/plan", nil)
+		req.Header.Set(proto.ControlProtocolHeader, proto.ControlProtocolVersion)
+		for _, instance := range instances {
+			req.Header.Add(proto.ControlInstanceHeader, instance)
+		}
+		res := httptest.NewRecorder()
+		guarded.ServeHTTP(res, req)
+		return res
+	}
+
+	res := send("from-a-previous-netd")
+	got := decodeHTTPContract[conn.APIError](t, res.Body.Bytes())
+	if res.Code != http.StatusPreconditionRequired || got.Code != conn.ErrCodeHelloRequired ||
+		got.Stage != conn.StageChannel || !got.Code.Retryable() || calls != 0 {
+		t.Fatalf("unknown instance: %d %+v, handler calls %d; want 428 retryable channel helloRequired and no call", res.Code, got, calls)
+	}
+	res = send("a", "b")
+	if res.Code != http.StatusBadRequest || decodeHTTPContract[conn.APIError](t, res.Body.Bytes()).Code != conn.ErrCodeInvalidRequest || calls != 0 {
+		t.Fatalf("duplicate instance headers: %d, handler calls %d; want 400 invalidRequest and no call", res.Code, calls)
+	}
+
+	hello := httptest.NewRequest(http.MethodGet, "/v1/conn/hello", nil)
+	hello.Header.Set(proto.ControlProtocolHeader, proto.ControlProtocolVersion)
+	hello.Header.Set(proto.ControlInstanceHeader, "known")
+	hello.Header.Set(proto.ControlClientHeader, "app")
+	helloRes := httptest.NewRecorder()
+	svc.Handler().ServeHTTP(helloRes, hello)
+	if helloRes.Code != http.StatusOK {
+		t.Fatalf("hello: %d", helloRes.Code)
+	}
+	if res := send("known"); res.Code != http.StatusNoContent || calls != 1 {
+		t.Fatalf("after hello: %d, handler calls %d; want the handler to run once", res.Code, calls)
+	}
+}

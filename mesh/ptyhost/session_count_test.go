@@ -38,8 +38,10 @@ func TestHostSessionCountChanged(t *testing.T) {
 	if _, _, err := host.GetOrCreate("failed", caller, CreateOptions{Spec: LaunchSpec{Command: "/failed"}}); !errors.Is(err, startErr) {
 		t.Fatalf("failed launch: got %v, want %v", err, startErr)
 	}
-	if !slices.Equal(counts, []int{1}) {
-		t.Fatalf("create, reuse and failed launch notifications = %v, want [1]", counts)
+	// A failed launch releases its reservation, which notifies too: a waiter
+	// for an idle host (netd's restart) must see the launch end.
+	if !slices.Equal(counts, []int{1, 1}) {
+		t.Fatalf("create, reuse and failed launch notifications = %v, want [1 1]", counts)
 	}
 
 	second, reused, err := host.GetOrCreate("second", caller, CreateOptions{})
@@ -49,15 +51,15 @@ func TestHostSessionCountChanged(t *testing.T) {
 	host.TerminateSession("absent")
 	host.CloseSessionClean("first", second)
 	host.Remove("first", second)
-	if !slices.Equal(counts, []int{1, 2}) {
+	if !slices.Equal(counts, []int{1, 1, 2}) {
 		t.Fatalf("mismatched or missing removals emitted notifications: %v", counts)
 	}
 
 	host.CloseAll()
 	host.CloseAll()
 	host.TerminateIfMatch("first", first)
-	if !slices.Equal(counts, []int{1, 2, 0}) {
-		t.Fatalf("batch removal and repeated cleanup notifications = %v, want [1 2 0]", counts)
+	if !slices.Equal(counts, []int{1, 1, 2, 0}) {
+		t.Fatalf("batch removal and repeated cleanup notifications = %v, want [1 1 2 0]", counts)
 	}
 }
 

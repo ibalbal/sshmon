@@ -43,21 +43,13 @@ struct AirTTYControlSocketIdentity: Equatable, Sendable {
 }
 
 enum AirTTYDaemonStartupError: LocalizedError {
-    case exited(AirTTYDaemonExit, statusError: (any Error)? = nil)
-    case launchAgentUnavailable
+    case exited(AirTTYDaemonExit)
     case deadline
 
     var errorDescription: String? {
         switch self {
-        case .exited(let exit, let statusError):
-            let exitDescription = switch exit {
-            case .status(let code): "进程退出码 \(code)"
-            case .unavailable: "守护进程已退出，无法获取退出码"
-            }
-            let detail = statusError.map { " · \(cleanLabel($0.localizedDescription))" } ?? ""
-            return exitDescription + detail
-        case .launchAgentUnavailable:
-            return "无法启动 LaunchAgent"
+        case .exited(.status(let code)):
+            return "进程退出码 \(code)"
         case .deadline:
             return "守护进程启动后一直未就绪"
         }
@@ -65,12 +57,12 @@ enum AirTTYDaemonStartupError: LocalizedError {
 }
 
 extension MeshDaemonController {
-    static let daemonStartupTimeout: Duration = .seconds(10)
-
+    /// Waits for a netd at the control socket to answer, other than the one
+    /// that published `previousSocket`, until `deadline` or until `handle`
+    /// (the App's own child) exits.
     func waitForDaemonReadiness(
         observing handle: SpawnedDaemonHandle?,
-        replacing previousSocket: AirTTYControlSocketIdentity? = nil,
-        starting launchAgent: DaemonLaunchAgentController? = nil,
+        replacing previousSocket: AirTTYControlSocketIdentity?,
         until deadline: ContinuousClock.Instant
     ) async throws -> MeshDaemonStatus {
         let path = controlSocketPath
@@ -78,11 +70,6 @@ extension MeshDaemonController {
         let result = await withTaskGroup(of: Result<MeshDaemonStatus, any Error>.self) { group in
             group.addTask {
                 do {
-                    if let launchAgent {
-                        let started = await launchAgent.requestStartIfBundled()
-                        try Task.checkCancellation()
-                        guard started else { return .failure(AirTTYDaemonStartupError.launchAgentUnavailable) }
-                    }
                     try await AirTTYControlSocketIdentity.waitForAppearance(path: path, replacing: previousSocket)
                 } catch {
                     return .failure(error)
@@ -93,13 +80,9 @@ extension MeshDaemonController {
                 let parts = remaining.components
                 let timeout = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
                 // netd publishes the socket only after it is listening and secured.
-                do {
-                    return .success(try await self.client.status(timeout: timeout))
-                } catch {
-                    if let exit = handle?.exitIfAvailable() {
-                        return .failure(AirTTYDaemonStartupError.exited(exit, statusError: error))
-                    }
-                    return .failure(error)
+                switch await self.probeDaemonStatus(timeout: timeout) {
+                case .success(let ready): return .success(ready)
+                case .failure(let error): return .failure(error)
                 }
             }
             if let handle {

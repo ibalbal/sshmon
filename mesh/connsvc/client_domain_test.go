@@ -23,7 +23,7 @@ func TestUnknownInstanceRequiresHello(t *testing.T) {
 		t.Error("SSH accepted an undeclared client instance")
 	}
 	res := requestHTTPWithHeader(t, s, http.MethodPost, "plan", marshalHTTPFixture(t, target), r.Header)
-	assertHTTPAPIError(t, res, http.StatusBadRequest, conn.ErrCodeInvalidRequest)
+	assertHTTPAPIError(t, res, http.StatusPreconditionRequired, conn.ErrCodeHelloRequired)
 }
 
 func TestHelloDeterminesSSHReuseDomain(t *testing.T) {

@@ -1,0 +1,30 @@
+== run 1
+	 Executed 6 tests, with 0 failures (0 unexpected) in 8.209 (8.213) seconds
+	 Executed 6 tests, with 0 failures (0 unexpected) in 8.209 (8.214) seconds
+== run 2
+	 Executed 6 tests, with 0 failures (0 unexpected) in 9.515 (9.518) seconds
+	 Executed 6 tests, with 0 failures (0 unexpected) in 9.515 (9.518) seconds
+== run 3
+	 Executed 6 tests, with 0 failures (0 unexpected) in 7.719 (7.722) seconds
+	 Executed 6 tests, with 0 failures (0 unexpected) in 7.719 (7.722) seconds
+== run 4
+	 Executed 6 tests, with 0 failures (0 unexpected) in 7.667 (7.669) seconds
+	 Executed 6 tests, with 0 failures (0 unexpected) in 7.667 (7.669) seconds
+== run 5
+	 Executed 6 tests, with 0 failures (0 unexpected) in 9.957 (9.961) seconds
+	 Executed 6 tests, with 0 failures (0 unexpected) in 9.957 (9.962) seconds
+== run 6
+	 Executed 6 tests, with 0 failures (0 unexpected) in 7.602 (7.605) seconds
+	 Executed 6 tests, with 0 failures (0 unexpected) in 7.602 (7.606) seconds
+== run 7
+	 Executed 6 tests, with 0 failures (0 unexpected) in 8.094 (8.097) seconds
+	 Executed 6 tests, with 0 failures (0 unexpected) in 8.094 (8.098) seconds
+== run 8
+	 Executed 6 tests, with 0 failures (0 unexpected) in 7.869 (7.871) seconds
+	 Executed 6 tests, with 0 failures (0 unexpected) in 7.869 (7.872) seconds
+== run 9
+	 Executed 6 tests, with 0 failures (0 unexpected) in 7.931 (7.935) seconds
+	 Executed 6 tests, with 0 failures (0 unexpected) in 7.931 (7.936) seconds
+== run 10
+	 Executed 6 tests, with 0 failures (0 unexpected) in 6.486 (6.489) seconds
+	 Executed 6 tests, with 0 failures (0 unexpected) in 6.486 (6.490) seconds

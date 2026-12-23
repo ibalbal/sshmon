@@ -10,6 +10,7 @@
 	<array>
 		<string>Contents/Helpers/sshmon-netd</string>
 		<string>daemon</string>
+		<string>--lock-wait=forever</string>
 	</array>
 	<key>AssociatedBundleIdentifiers</key>
 	<array>

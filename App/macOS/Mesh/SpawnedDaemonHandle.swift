@@ -5,11 +5,20 @@ import Synchronization
 
 enum AirTTYDaemonExit: Equatable, Sendable {
     case status(Int32)
-    case unavailable
+
+    /// Another netd still owned the state directory after the lock wait
+    /// (Go `netd.ExitCodeStateDirLocked`).
+    static let stateDirectoryLocked = AirTTYDaemonExit.status(75)
+    /// netd found its executable replaced and restarted itself with no PTY
+    /// session to end (Go `netd.ExitCodeBinaryReplaced`).
+    static let binaryReplaced = AirTTYDaemonExit.status(76)
 }
 
-/// A process source remains registered until exit so a detached child is reaped
-/// even after the controller has released its handle.
+/// The netd this App runs as its child (P2-11 patch F.1, "with App" mode).
+/// The App never signals it: closing the App's end of its stdin pipe asks it
+/// to exit (`--exit-with-parent`), and the kernel closes that end when the App
+/// exits or crashes. The handle reaps the child, so its PID cannot be reused
+/// while the handle observes it.
 final class SpawnedDaemonHandle: Sendable {
     private struct ExitState: Sendable {
         var source: (any DispatchSourceProcess)?
@@ -17,60 +26,39 @@ final class SpawnedDaemonHandle: Sendable {
         var waiters: [UUID: AsyncStream<AirTTYDaemonExit>.Continuation] = [:]
     }
 
-    static let stopGracePeriod: Duration = .milliseconds(800)
-
     let pid: pid_t
-    private let reapsChild: Bool
+    private let parentPipe: Mutex<FileHandle?>
     private let state = Mutex(ExitState())
 
-    convenience init(pid: pid_t) {
-        self.init(pid: pid, reapsChild: true)
-    }
-
-    static func observingExternal(pid: pid_t) -> SpawnedDaemonHandle {
-        SpawnedDaemonHandle(pid: pid, reapsChild: false)
-    }
-
-    private init(pid: pid_t, reapsChild: Bool) {
+    init(pid: pid_t, parentPipe: FileHandle) {
         self.pid = pid
-        self.reapsChild = reapsChild
+        self.parentPipe = Mutex(parentPipe)
         let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global())
         state.withLock { $0.source = source }
-        let record: @Sendable () -> Void
-        if reapsChild {
-            record = { self.recordExit() }
-        } else {
-            record = { [weak self] in self?.recordExit() }
-        }
-        source.setEventHandler(handler: record)
-        source.setRegistrationHandler {
-            // Registration closes the gap for children that exited before the
-            // process source was installed, and external PIDs already gone.
-            if reapsChild || (Darwin.kill(pid, 0) == -1 && errno == ESRCH) { record() }
-        }
+        // The source keeps the handle until the child exits, so it is reaped
+        // even after the controller has released the handle.
+        source.setEventHandler { self.recordExit() }
+        // Registration closes the gap for a child that exited before the source was installed.
+        source.setRegistrationHandler { self.recordExit() }
         source.activate()
-    }
-
-    deinit {
-        state.withLock { $0.source?.cancel() }
     }
 
     var isRunning: Bool {
         state.withLock { $0.result == nil }
     }
 
-    var terminationStatus: Int32? {
-        state.withLock {
-            guard case .status(let code) = $0.result else { return nil }
-            return code
+    /// Closes the App's end of the child's stdin pipe: netd shuts down at EOF.
+    func releaseParentPipe() {
+        let pipe = parentPipe.withLock { held -> FileHandle? in
+            defer { held = nil }
+            return held
         }
-    }
-
-    /// Checks for an exited child once when status fails before the process
-    /// source has delivered its event.
-    func exitIfAvailable() -> AirTTYDaemonExit? {
-        if reapsChild { recordExit() }
-        return state.withLock { $0.result }
+        do {
+            try pipe?.close()
+        } catch {
+            // Closing a pipe end fails only for a descriptor that is already invalid.
+            assertionFailure("closing the netd stdin pipe: \(error)")
+        }
     }
 
     /// Every subscriber receives the same exit event, including late subscribers.
@@ -93,83 +81,29 @@ final class SpawnedDaemonHandle: Sendable {
         return events
     }
 
-    @discardableResult
-    func stop(forceOnTimeout: Bool) async -> Bool {
-        let deadline = ContinuousClock.now + Self.stopGracePeriod
-        guard send(SIGTERM) else { return false }
-        if await waitForExit(until: deadline) { return true }
-
-        guard forceOnTimeout, !Task.isCancelled, send(SIGKILL) else { return false }
-        return await waitForExit(until: ContinuousClock.now + Self.stopGracePeriod)
-    }
-
-    private func waitForExit(until deadline: ContinuousClock.Instant) async -> Bool {
-        await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                var events = self.exitEvents().makeAsyncIterator()
-                return await events.next() != nil
-            }
-            group.addTask {
-                do {
-                    try await ContinuousClock().sleep(until: deadline)
-                } catch {
-                    return false
-                }
-                return false
-            }
-            let exited = await group.next()
-            group.cancelAll()
-            return exited == true
-        }
-    }
-
-    private func send(_ signal: Int32) -> Bool {
-        state.withLock { state in
-            // Serialize signaling with reaping so an exited child's PID cannot
-            // be reused between checking its state and signaling it.
-            guard state.result == nil else { return true }
-            if Darwin.kill(pid, signal) == 0 { return true }
-            return errno == ESRCH
-        }
-    }
-
     private func recordExit() {
-        let notification = state.withLock { state -> (AirTTYDaemonExit, [AsyncStream<AirTTYDaemonExit>.Continuation])? in
+        // The lock body reaps and records only. Reaping under the lock means
+        // no reader sees a running child whose PID is already free.
+        let notification = state.withLock { state -> (AirTTYDaemonExit, (any DispatchSourceProcess)?, [AsyncStream<AirTTYDaemonExit>.Continuation])? in
             guard state.result == nil else { return nil }
             var rawStatus: Int32 = 0
             var waited: pid_t
-            if reapsChild {
-                repeat {
-                    waited = Darwin.waitpid(pid, &rawStatus, WNOHANG)
-                } while waited == -1 && errno == EINTR
-            } else {
-                waited = -1
-            }
-
-            let result: AirTTYDaemonExit
-            if waited == pid {
-                let signal = rawStatus & 0x7f
-                let code = signal == 0 ? (rawStatus >> 8) & 0xff : 128 + signal
-                result = .status(code)
-            } else if waited == -1 {
-                // launchd reaps its own children. Their process source still
-                // reports exit even though we cannot obtain the wait status.
-                result = .unavailable
-            } else {
-                return nil
-            }
+            repeat {
+                waited = Darwin.waitpid(pid, &rawStatus, WNOHANG)
+            } while waited == -1 && errno == EINTR
+            guard waited == pid else { return nil }
+            let signal = rawStatus & 0x7f
+            let result = AirTTYDaemonExit.status(signal == 0 ? (rawStatus >> 8) & 0xff : 128 + signal)
             state.result = result
-            state.source?.cancel()
-            state.source = nil
-            let waiters = Array(state.waiters.values)
-            state.waiters.removeAll()
-            return (result, waiters)
+            defer { state.source = nil; state.waiters.removeAll() }
+            return (result, state.source, Array(state.waiters.values))
         }
-        if let (result, waiters) = notification {
-            for waiter in waiters {
-                waiter.yield(result)
-                waiter.finish()
-            }
+        guard let (result, source, waiters) = notification else { return }
+        source?.cancel()
+        releaseParentPipe()
+        for waiter in waiters {
+            waiter.yield(result)
+            waiter.finish()
         }
     }
 }

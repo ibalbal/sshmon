@@ -1,0 +1,10 @@
+# GREEN lock-wait / exit-with-parent (-race)
+--- PASS: TestSecondDaemonExitsWithoutTouchingTheRunningOne (2.23s)
+--- PASS: TestLockWaitTakesOverFromAnExitingHolder (2.51s)
+--- PASS: TestExitWithParentShutsDownAtStdinEOF (2.18s)
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	8.574s
+--- PASS: TestSecondDaemonForStateDirFailsBeforeBindingSocket (0.04s)
+--- PASS: TestLockWaitForeverOutlastsAFiniteWaitAndTakesOver (0.16s)
+ok  	sshmon/mesh/netd	1.857s
+ok  	sshmon/mesh/ptyhost	1.664s
+windows build ok

@@ -1,0 +1,7 @@
+--- FAIL: TestUnknownInstanceRequiresHello (0.02s)
+    client_domain_test.go:26: HTTP status = 400, want 428. Body: {"code":"invalidRequest","message":"unknown or ambiguous client instance","retryable":false}
+--- FAIL: TestUnknownClientInstanceIsRejectedBeforeTheHandler (0.01s)
+    control_protocol_test.go:113: unknown instance: 400 invalidRequest: unknown or ambiguous client instance, handler calls 0; want 428 retryable channel helloRequired and no call
+FAIL
+FAIL	sshmon/mesh/connsvc	0.610s
+FAIL

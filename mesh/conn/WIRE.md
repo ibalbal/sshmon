@@ -93,6 +93,7 @@ Q36 对端授权拒绝的可选字段为 `reason`（`notPermitted | revoked | ex
 - `405 Method Not Allowed`：HTTP 方法不匹配。
 - `409 Conflict`：重复回答同一 `prompt`（`ErrPromptAlreadyAnswered`，与 §7 #9 一致）；`POST /v1/conn/trust` 在密钥为 `changed` 且 `replace=false` 时拒绝覆盖（`ErrTrustHostChanged`）；`DELETE /v1/conn/trust` 尝试删除只读 `source="user"`（`~/.ssh/known_hosts`）或 `hashed` 信任记录（`trustReadOnly`，§8 Q14）。
 - `412 Precondition Failed` 仅用于 `upgradeRequired`，retryable 固定为 false，stage 为 channel 或 peer。仅此错误携带 `upgrade`，包含 target（app、localNetd、peerNetd）、requiredVersion 和可选 missingCapabilities。客户端发布升级状态，不自动重试。CLI 返回退出码 5。
+- `428 Precondition Required` 仅用于 `helloRequired`：非 hello 请求只带一个 `AirTTY-Instance` 且当前 netd 实例不认识它（例如 netd 被替换后）。stage 为 channel，retryable 为 true。中间件在任何业务处理之前返回，保证请求未执行；客户端协商器作废 hello、重新握手后原样重放该请求一次，仍为 `helloRequired` 则报错，不循环。同时带多个 `AirTTY-Instance` 仍为 `400 invalidRequest`。
 - `502 Bad Gateway`：流升级前建连或启动远端会话 / 子系统失败。
 
 ### 2.2 关键字段与迁移约束（裁定 1–7、13）
@@ -266,6 +267,23 @@ data: <单行 UTF-8 JSON>
 4. **`state`**（`StateEvent`）：`{"sessionId":"...","state":"connecting|connected|reconnecting|failed|closed","error"?:<APIError>,"attempt"?:int,"retryInSeconds"?:int,"exitCode"?:int}`。
 
 5. **`daemonStatus`**（`DaemonStatusEvent`，Q51）：`{"revision":42}`。同一个 epoch 内，`revision` 是单调递增的 uint64。事件带有普通事件 ID，支持按游标补发。客户端收到事件或连接进入 `.up` 后读取一次守护进程状态。事件数据只含版本号。
+   - **netd 自重启（P2-11 补丁 F.2、F.3）**：`GET /v1/status` 增加可选字段 `pendingRestart: {"reason":"binaryReplaced","liveSessions":N,"sessions":["<ptySessionId>",…]}`，其中 `sessions` 已排序，`liveSessions` 等于它的个数。
+     - **出现时机**：
+       - 进程开始时（等锁之前）记下自己可执行文件的 (dev, inode, size, mtime)，路径为 `os.Executable()` 解析符号链接之后的结果。之后每 5 秒检查一次。
+       - 同一个新取值在连续两次检查中相同，并且文件是可执行的普通文件，才视为程序被替换。文件消失后又出现一个新文件、只改 mtime 的 touch，都算替换。
+       - 替换后，如果 `ptyhost` 里还有 PTY 会话（含保留中的退出记录），字段出现。旧客户端忽略此字段。
+     - **重启过程**：
+       - 会话数变化会推送 `daemonStatus`，客户端据此重读状态。启动失败或授权失效释放预约时，也算会话数变化。
+       - 最后一个会话或启动结束时（由事件触发，不轮询），`SealIfSessionsAre(nil)` 原子地封住新建入口，netd 执行 Close（最后释放锁）并以退出码 **76** 退出。没有会话时，检测到替换后立即这样退出。
+       - launchd，或随 App 模式下的 App，随即拉起新程序。
+     - **`POST /v1/restart`**（仅本机控制监听器）：即「立即重启」，请求体为 `{"confirmedSessions":[…]}`。
+       - netd 一步完成判断：没有启动中的会话，且当前会话集合正好等于确认集合，才封住新建入口。
+       - 相等：返回 200 `{"ok":true}`，随后执行 Close 并以 76 退出。
+       - 不相等：返回 **409** `{"error":"…","code":"sessionsChanged"}`，不可重试，不做任何动作。
+       - 方法不对返回 405，请求体不合法返回 400。
+     - **其他退出码**：
+       - 等锁超时以 **75** 退出。等锁时长由 `--lock-wait` 指定，默认 10 秒；`forever` 不超时。
+       - 带 `--exit-with-parent` 启动时，stdin 读到 EOF 就正常退出（0）。这是唯一的父进程生命周期机制，`--watch-ppid` 已删除。
 
 6. **`ptySession`** 发送完整的 `PTYSessionInfo`，以持久的 `ptySessionId` 标识本机托管会话。创建、改名、附着变化和退出时更新。已退出记录带 `exitCode`，保留 5 分钟。
 7. **`ptySessionRemoved`** 发送 `{"ptySessionId":"…"}`。显式结束、共享过期或撤销、退出记录回收后从列表和快照删除。

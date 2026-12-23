@@ -1,0 +1,7 @@
+** TEST BUILD SUCCEEDED **
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testLiveBilingualSwitchingUpdatesMainMenuStatusBarCatalogAndSummaryPillsWithoutRestart]' passed (0.031 seconds).
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testSelfNodeFilteringCleanBrandDirsAndSilentMeshServerSyncWithoutAutoMonitoring]' passed (0.638 seconds).
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testSplitTerminalRoutesFollowTheirOwnServiceEventsAfterMeshUpgrade]' passed (0.207 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.875 (0.877) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.875 (0.877) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.875 (0.878) seconds

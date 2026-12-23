@@ -4,6 +4,7 @@ import OSLog
 import SSHMonCore
 import SSHMonPersistence
 import SSHMonSSHMac
+import SSHMonShared
 
 private let workbenchWiringLogger = Logger(subsystem: "com.airtty.sshmon", category: "WorkbenchWiring")
 
@@ -58,12 +59,7 @@ extension AppModel {
     /// Default SQLite location for `WorkspaceStore` (`diff_comments` + `trusted_configs`).
     var defaultWorkspaceDatabaseURL: URL? {
         guard !isDemo else { return nil }
-        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        return appSupport
-            .appendingPathComponent("AirTTY", isDirectory: true)
-            .appendingPathComponent("workspace.sqlite")
+        return AirTTYDataPaths.current().file("workspace.sqlite")
     }
 
     private var workbenchDiffReviewStore: DiffReviewStore {

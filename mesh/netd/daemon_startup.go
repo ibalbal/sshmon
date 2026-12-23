@@ -35,12 +35,31 @@ type Config struct {
 	MachineID                string           // Optional raw hardware/device machine ID override (hashed with domain separation before use)
 	DisableHardwareMachineID bool             // Disable OS hardware ID and device_machine_id file lookup
 	LANMulticastPort         int              // Optional LAN discovery multicast port override (0 = default 41829, <0 = disable)
+	Executable               ExecutableImage  // Executable to watch for replacement (P2-11 patch F.2); zero = not watched
+	LockWait                 time.Duration    // How long to wait for the state directory lock (0 = try once, LockWaitForever = no deadline)
 }
 
+// NewDaemon takes the state directory lock before it reads the node identity,
+// binds the control socket, or contacts the server. A second netd for the same
+// directory waits up to cfg.LockWait, then fails with ErrStateDirLocked having
+// touched nothing.
 func NewDaemon(cfg Config) (*Daemon, error) {
 	if err := prepareDaemonConfig(&cfg); err != nil {
 		return nil, err
 	}
+	lock, err := acquireStateDirLock(cfg.StateDir, cfg.LockWait)
+	if err != nil {
+		return nil, err
+	}
+	d, err := newLockedDaemon(cfg, lock)
+	if err != nil {
+		lock.Release()
+		return nil, err
+	}
+	return d, nil
+}
+
+func newLockedDaemon(cfg Config, lock *stateDirLock) (*Daemon, error) {
 	machineID := resolveMachineID(cfg)
 	id, pub, priv, err := loadOrCreateIdentityWithMachineID(cfg.StateDir, machineID)
 	if err != nil {
@@ -57,6 +76,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 	}
 
 	d := newDaemonState(cfg, id, machineID, pub, priv, tlsCert, sess)
+	d.stateLock = lock
 	if err := d.startConnectionService(); err != nil {
 		d.cancel()
 		return nil, err
@@ -157,7 +177,7 @@ func newDaemonState(cfg Config, id *persistedIdentity, machineID string, pub ed2
 	}
 	d.updateState(func(tx *stateTx) { tx.initialize(id, sess, netPrefs) })
 	if d.agentHookAllowed() {
-		d.ptyManager = ptyhost.NewHost(ptyhost.WithSessionCountChanged(d.publishDaemonStatusChange))
+		d.ptyManager = ptyhost.NewHost(ptyhost.WithSessionCountChanged(d.ptySessionCountChanged))
 	}
 	d.forwardManager = newMeshForwardManager(d)
 	d.httpTransport = &http.Transport{
@@ -224,6 +244,20 @@ func (d *Daemon) startMeshTransport() error {
 		return fmt.Errorf("init agent broker: %w", err)
 	}
 	return nil
+}
+
+// closeMeshTransport mirrors startMeshTransport and waits for every worker.
+func (d *Daemon) closeMeshTransport() {
+	if d.quicListener != nil {
+		_ = d.quicListener.Close()
+	}
+	if d.quicTransport != nil {
+		_ = d.quicTransport.Close()
+	}
+	if d.magicsock != nil {
+		_ = d.magicsock.Close()
+	}
+	d.wg.Wait()
 }
 
 func (d *Daemon) startConnectionService() error {

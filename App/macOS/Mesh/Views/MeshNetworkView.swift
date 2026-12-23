@@ -200,6 +200,7 @@ struct MeshNetworkView: View {
 
     @ViewBuilder
     var bannerCalloutIfNeeded: some View {
+        NetdNoticeCallout(mesh: mesh)
         if !mesh.bannerMessage.isEmpty {
             SettingsCallout(
                 text: mesh.bannerMessage,

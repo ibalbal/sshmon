@@ -32,7 +32,10 @@ const (
 	ErrCodeSessionTerminated   ErrorCode = "sessionTerminated"
 	ErrCodeTrustReadOnly       ErrorCode = "trustReadOnly"
 	ErrCodeInvalidRequest      ErrorCode = "invalidRequest"
-	ErrCodeInternal            ErrorCode = "internal"
+	// ErrCodeHelloRequired: this netd does not know the client instance. The
+	// middleware returns it before any handler runs, so the request did not execute.
+	ErrCodeHelloRequired ErrorCode = "helloRequired"
+	ErrCodeInternal      ErrorCode = "internal"
 )
 
 // Valid reports whether c is one of the frozen codes.
@@ -42,7 +45,7 @@ func (c ErrorCode) Valid() bool {
 		ErrCodeHostKeyRevoked, ErrCodeCancelled, ErrCodeTimedOut, ErrCodeUnreachable,
 		ErrCodeRouteUnavailable, ErrCodeUpgradeRequired, ErrCodePolicyDenied, ErrCodeMaxSessions, ErrCodeOpenSSHRequired,
 		ErrCodeOpenSSHUnsupported, ErrCodeOutputLimitExceeded, ErrCodeScriptTooLarge,
-		ErrCodeSessionNotFound, ErrCodeSessionTerminated, ErrCodeTrustReadOnly, ErrCodeInvalidRequest, ErrCodeInternal:
+		ErrCodeSessionNotFound, ErrCodeSessionTerminated, ErrCodeTrustReadOnly, ErrCodeInvalidRequest, ErrCodeHelloRequired, ErrCodeInternal:
 		return true
 	}
 	return false

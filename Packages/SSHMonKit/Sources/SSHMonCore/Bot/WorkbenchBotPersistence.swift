@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SSHMonShared
 
 /// Envelope persisted on disk inside `workbench_bots.json` for forward-compatible schema evolution.
 public struct WorkbenchBotSnapshotEnvelope: Codable, Equatable, Sendable {
@@ -47,16 +48,8 @@ public struct WorkbenchBotPersistence: Sendable {
         self.fileURL = fileURL
     }
 
-    public static func defaultURL() -> URL? {
-        guard let appSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first else {
-            return nil
-        }
-        return appSupport
-            .appendingPathComponent("AirTTY", isDirectory: true)
-            .appendingPathComponent(defaultFileName, isDirectory: false)
+    public static func defaultURL() -> URL {
+        AirTTYDataPaths.current().file(defaultFileName)
     }
 
     /// Loads persisted Bots; returns `[]` when the file does not exist yet.

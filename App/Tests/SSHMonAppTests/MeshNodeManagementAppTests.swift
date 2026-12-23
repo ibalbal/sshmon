@@ -371,6 +371,8 @@ private final class NodeMgmtStubMeshIPCClient: MeshIPCClientProtocol, @unchecked
         lock.withLock { currentStatus = next }
     }
 
+    func renegotiateControl(timeout: TimeInterval) async throws {}
+    func restart(confirmedSessions: [String], timeout: TimeInterval) async throws { throw MeshIPCError.daemonUnavailable }
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }

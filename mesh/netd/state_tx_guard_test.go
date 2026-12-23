@@ -12,14 +12,15 @@ import (
 func TestDaemonStatusMutationBoundaries(t *testing.T) {
 	// Restrict both direct calls and method values (callback wiring).
 	allowedPublishers := map[string]int{
-		"state_tx.go:updateState":                 1, // stateMu transaction
-		"daemon_status.go:setSignalConnected":     1, // signaling atomic
-		"hibernation.go:setHibernated":            1, // hibernation atomic
-		"daemon.go:installActiveConn":             1, // connMu connection installation
-		"daemon.go:evictConnEntry":                1, // connMu connection eviction
-		"daemon_startup.go:newDaemonState":        1, // ptyhost session count
-		"daemon_startup.go:startMeshTransport":    2, // MagicSock and PortMapper callbacks
-		"local_forwards.go:newMeshForwardManager": 1, // local forward callback
+		"state_tx.go:updateState":                  1, // stateMu transaction
+		"daemon_status.go:setSignalConnected":      1, // signaling atomic
+		"hibernation.go:setHibernated":             1, // hibernation atomic
+		"daemon.go:installActiveConn":              1, // connMu connection installation
+		"daemon.go:evictConnEntry":                 1, // connMu connection eviction
+		"daemon_restart.go:ptySessionCountChanged": 1, // ptyhost session count
+		"daemon_restart.go:checkExecutable":        1, // binary-replacement restart atomic
+		"daemon_startup.go:startMeshTransport":     2, // MagicSock and PortMapper callbacks
+		"local_forwards.go:newMeshForwardManager":  1, // local forward callback
 	}
 	files, err := os.ReadDir(".")
 	if err != nil {
