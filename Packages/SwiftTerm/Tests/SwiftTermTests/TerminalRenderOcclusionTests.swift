@@ -56,6 +56,71 @@ final class TerminalRenderOcclusionTests: XCTestCase {
         }
     }
 
+    func testSilentDisplayLinkAfterDropPresentsLatestOutputAndFontThenSleeps() throws {
+        let host = TerminalWindowRunLoopHost(threadName: "silent-link", clock: clock)
+        let window = TerminalRenderThreadRuntime(clock: clock, host: host)
+        defer { window.shutdownAll() }
+        let silent = FakeTerminalDisplayCadenceClock()
+        window.installCadenceClock { silent }
+        let surface = makeSurface()
+        let pool = drawables
+        window.attach(TerminalPaneRegistrationBox(surface: surface) { pool })
+        let first = try XCTUnwrap(backend.submissions.first)
+        XCTAssertTrue(backend.finishSubmission(submissionID: first.token.submissionID, succeeded: true, presentedTime: 0))
+        XCTAssertNil(surface.latestPresentedSnapshot)
+        window.processWakeupsRoundRobin()
+
+        let start = clock.now
+        source.setNextFrame(frame(2, "echo latest"))
+        surface.invalidation.invalidate(.content)
+        var enlarged = presentation
+        enlarged.layout.font.pointSize = 20
+        enlarged.layout.layoutRevision += 1
+        enlarged.layout.layout.cellMetrics.heightPoints = 24
+        surface.updatePresentation(enlarged)
+        window.processWakeupsRoundRobin()
+        backend.autoCompleteSubmissions = true
+        // Only the runtime timer can make progress. No display callbacks or sibling wakes.
+        let deadline = try XCTUnwrap(window.nextTimerDeadline)
+        XCTAssertGreaterThan(deadline, start)
+        clock.set(deadline)
+        window.handleTimerFired()
+        XCTAssertNil(window.nextTimerDeadline)
+        clock.set(start.advanced(by: .seconds(1)))
+        XCTAssertEqual(silent.tickCount, 0)
+        XCTAssertEqual(backend.submissions.count, 2)
+        XCTAssertEqual(surface.latestPresentedSnapshot?.visibleText(), "echo latest")
+        XCTAssertEqual(surface.latestPresentedSnapshot?.layout.cellMetrics.heightPoints, 24)
+        XCTAssertTrue(silent.isPaused)
+        let latest = try XCTUnwrap(backend.submissions.dropFirst().first)
+        XCTAssertLessThanOrEqual(start.duration(to: try XCTUnwrap(latest.correlation.submittedTime)), .milliseconds(50) + surface.currentRefreshPeriod * 2)
+    }
+
+    func testOlderPresentationCannotRetireNewerDroppedOutput() throws {
+        let host = TerminalWindowRunLoopHost(threadName: "delayed-scanout", clock: clock)
+        let window = TerminalRenderThreadRuntime(clock: clock, host: host)
+        defer { window.shutdownAll() }
+        window.installCadenceClock { FakeTerminalDisplayCadenceClock() }
+        let surface = makeSurface()
+        let pool = drawables
+        window.attach(TerminalPaneRegistrationBox(surface: surface) { pool })
+        let old = try XCTUnwrap(backend.submissions.first)
+        clock.advance(by: .milliseconds(20))
+        source.setNextFrame(frame(2, "newer output"))
+        surface.invalidation.invalidate(.content)
+        window.processWakeupsRoundRobin()
+        let newer = try XCTUnwrap(backend.submissions.dropFirst().first)
+        XCTAssertTrue(backend.finishSubmission(submissionID: newer.token.submissionID, presentedTime: 0))
+        XCTAssertTrue(backend.finishSubmission(submissionID: old.token.submissionID, presentedTime: clock.mediaTime))
+        XCTAssertEqual(surface.latestPresentedSnapshot?.visibleText(), "199942")
+        window.processWakeupsRoundRobin()
+        backend.autoCompleteSubmissions = true
+        clock.set(try XCTUnwrap(window.nextTimerDeadline))
+        window.handleTimerFired()
+        XCTAssertEqual(surface.latestPresentedSnapshot?.visibleText(), "newer output")
+        XCTAssertNil(window.nextTimerDeadline)
+    }
+
     func testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender() {
         let host = TerminalWindowRunLoopHost(threadName: "drawable-timeout", clock: clock)
         let window = TerminalRenderThreadRuntime(clock: clock, host: host)

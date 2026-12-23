@@ -174,27 +174,23 @@ func makeTerminalCrossSessionClearScene(
 /// Compact render-thread state flags & lifecycle counters owned exclusively by `TerminalRenderSurface`.
 struct TerminalSurfaceRenderFlags {
     var hasCompleteFrame = false
-    var needsPresentation = false
+    var demand = TerminalPresentationDemand()
     var needsEffectiveContentMark = false
     var pendingBlinkOnly = false
     var isClearingForSessionSwitch = false
     var sessionSwitchClearColor: TerminalLinearColor?
-    var wasRenderable: Bool
-    var lastSubmittedID: UInt64 = 0
     var lastKnownDeviceGeneration: UInt64
-    var lastProcessedAsyncFailureID: UInt64 = 0
     var lastProcessedCompletedSuccessID: UInt64 = 0
     var pendingWorkReadyTime: ContinuousClock.Instant?
     var accumulatedReasons: RenderInvalidationReasons = []
 
-    init(wasRenderable: Bool, deviceGeneration: UInt64) {
-        self.wasRenderable = wasRenderable
+    init(deviceGeneration: UInt64) {
         self.lastKnownDeviceGeneration = deviceGeneration
     }
 
     mutating func resetForUnbind() {
         hasCompleteFrame = false
-        needsPresentation = false
+        demand = TerminalPresentationDemand()
         needsEffectiveContentMark = false
         pendingBlinkOnly = false
         isClearingForSessionSwitch = false
@@ -207,7 +203,7 @@ struct TerminalSurfaceRenderFlags {
         hasCompleteFrame = false
         isClearingForSessionSwitch = true
         sessionSwitchClearColor = clearColor
-        needsPresentation = true
+        demand.advance()
         needsEffectiveContentMark = false
         pendingBlinkOnly = false
     }
@@ -215,20 +211,20 @@ struct TerminalSurfaceRenderFlags {
     mutating func noteContentChanged() {
         hasCompleteFrame = true
         isClearingForSessionSwitch = false
-        needsPresentation = true
+        demand.advance()
         needsEffectiveContentMark = true
         pendingBlinkOnly = false
     }
 
     mutating func markNeedsPresentation(effective: Bool) {
-        needsPresentation = true
+        demand.advance()
         if effective { needsEffectiveContentMark = true }
         pendingBlinkOnly = false
     }
 
     mutating func markBlinkLitIfIdle() {
-        if !needsPresentation { pendingBlinkOnly = true }
-        needsPresentation = true
+        if !demand.isReady { pendingBlinkOnly = true }
+        demand.advance()
     }
 
     enum PolicyAction {
@@ -242,11 +238,10 @@ struct TerminalSurfaceRenderFlags {
         previous: TerminalSurfacePolicyState,
         next: TerminalSurfacePolicyState
     ) -> PolicyAction {
-        let becameRenderable = !wasRenderable && next.isRenderable
-        let becameNonRenderable = wasRenderable && !next.isRenderable
+        let becameRenderable = !previous.isRenderable && next.isRenderable
+        let becameNonRenderable = previous.isRenderable && !next.isRenderable
         let sizeChanged = previous.drawableSize != next.drawableSize
         let focusOrA11yChanged = previous.isFocused != next.isFocused || previous.accessibility != next.accessibility
-        wasRenderable = next.isRenderable
         if becameNonRenderable { return .becameNonRenderable }
         if becameRenderable { return .becameRenderable }
         if (sizeChanged || focusOrA11yChanged) && next.isRenderable {
@@ -272,13 +267,12 @@ final class TerminalSurfaceRenderThreadState {
     init(presentation: TerminalPresentationState, policy: TerminalSurfacePolicyState, deviceGeneration: UInt64) {
         self.appliedPresentation = presentation
         self.appliedPolicy = policy
-        self.flags = TerminalSurfaceRenderFlags(wasRenderable: policy.isRenderable, deviceGeneration: deviceGeneration)
+        self.flags = TerminalSurfaceRenderFlags(deviceGeneration: deviceGeneration)
     }
 
     var cursorIsPresent: Bool { flags.hasCompleteFrame && frame.cursor != nil }
     var hasPendingWorkExcludingReasons: Bool {
-        flags.needsPresentation || sceneState.deferredFrameNeedsBuild
-            || sceneState.pendingPresentationNeedsFullBuild || sceneState.pendingPresentationTransformOnly
+        flags.demand.isReady && (flags.hasCompleteFrame || flags.isClearingForSessionSwitch)
     }
     var hasPendingRenderWork: Bool { !flags.accumulatedReasons.isEmpty || hasPendingWorkExcludingReasons }
 
@@ -355,13 +349,14 @@ final class TerminalSurfaceRenderThreadState {
         } else {
             bindingTracker.refreshSameSessionProvenance(deviceGeneration: gpuBackend.deviceGeneration)
             flags.isClearingForSessionSwitch = false
-            sceneState.deferredFrameNeedsBuild = flags.hasCompleteFrame; flags.needsPresentation = flags.hasCompleteFrame
+            sceneState.deferredFrameNeedsBuild = flags.hasCompleteFrame
+            flags.markNeedsPresentation(effective: false)
         }
         flags.accumulatedReasons.insert(.content)
     }
 
     func applyPolicyChange(
-        next: TerminalSurfacePolicyState, hasUnpresentedTarget: Bool,
+        next: TerminalSurfacePolicyState,
         scheduler: TerminalFrameScheduler, diagnostics: TerminalRenderDiagnostics, at now: ContinuousClock.Instant
     ) {
         let action = flags.evaluatePolicyChange(previous: appliedPolicy, next: next)
@@ -374,13 +369,11 @@ final class TerminalSurfaceRenderThreadState {
             endActiveResumeSignpostIfNeeded(diagnostics: diagnostics)
             activeSurfaceResumeSignpost = diagnostics.signposter.beginInterval(.surfaceResume)
             diagnostics.resetEffectivePresentationBaseline()
-            flags.needsPresentation = flags.hasCompleteFrame || flags.isClearingForSessionSwitch || hasUnpresentedTarget
-            flags.pendingBlinkOnly = false; prePrepareCache.clear()
-            scheduler.clearDroppedPresentationBackoff(); scheduler.noteDiscreteWake(at: now)
+            flags.markNeedsPresentation(effective: false); prePrepareCache.clear()
+            scheduler.noteDiscreteWake(at: now)
         case .geometryOrFocusChanged(let needsFullBuild):
             if needsFullBuild { sceneState.pendingPresentationNeedsFullBuild = true }
-            flags.needsPresentation = flags.hasCompleteFrame || flags.isClearingForSessionSwitch
-            flags.pendingBlinkOnly = false; prePrepareCache.clear()
+            flags.markNeedsPresentation(effective: false); prePrepareCache.clear()
             scheduler.noteDiscreteWake(isTransformGesture: appliedPresentation.interaction.isInteractiveGestureActive, at: now)
         }
     }

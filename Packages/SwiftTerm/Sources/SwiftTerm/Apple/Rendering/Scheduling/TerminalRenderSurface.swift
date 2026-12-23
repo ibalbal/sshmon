@@ -148,7 +148,7 @@ public final class TerminalRenderSurface: @unchecked Sendable {
         syncDiagnosticsGenerations(gateTuple)
         scheduler.clearRetryBackoff()
         scheduler.resetSubmissionPacingForNewSurface()
-        rt.flags.needsPresentation = rt.flags.hasCompleteFrame || rt.flags.isClearingForSessionSwitch; rt.flags.pendingBlinkOnly = false
+        rt.flags.markNeedsPresentation(effective: false)
         invalidation.invalidate(.surface)
     }
 
@@ -427,17 +427,15 @@ public final class TerminalRenderSurface: @unchecked Sendable {
         )
         switch outcome {
         case .submitted:
-            rt.flags.lastSubmittedID = submissionID
-            rt.flags.needsPresentation = decision.isHoldingForEraseCoalescing && rt.sceneState.deferredFrameNeedsBuild
-            if !rt.flags.needsPresentation {
-                rt.flags.needsEffectiveContentMark = false; rt.flags.pendingBlinkOnly = false
-                scheduler.markFrameSubmitted(armWatchdog: mailbox.hasUnpresentedTarget, at: now)
+            if !isHeldPreErase {
+                rt.flags.demand.submit(submissionID)
+                scheduler.markFrameSubmitted(armWatchdog: mailbox.lastAcknowledgedID < submissionID, at: now)
             }
         default:
             releaseSlot?() // No command buffer was committed, so there will be no completion.
             if case .deviceInvalidated = outcome { syncDeviceInvalidation(newGeneration: gpuBackend.deviceGeneration, invalidateSurface: true) }
             if shouldBackoff { _ = scheduler.recordTransientFailure(at: now) }
-            if fatalStop { rt.flags.needsPresentation = false }
+            if fatalStop { rt.flags.demand.stopAfterFatalError() }
         }
         return outcome
     }
@@ -451,30 +449,9 @@ public final class TerminalRenderSurface: @unchecked Sendable {
             syncDeviceInvalidation(newGeneration: backendDeviceGen, invalidateSurface: false); rt.flags.accumulatedReasons.insert(.surface)
         }
         rt.syncSurfaceAndDeviceGenerations(gate: sessionGate.current, deviceGeneration: rt.flags.lastKnownDeviceGeneration)
-        if control.completedSuccessID > rt.flags.lastProcessedCompletedSuccessID { rt.flags.lastProcessedCompletedSuccessID = control.completedSuccessID; scheduler.markCompletionSucceeded() }
-        if rt.flags.lastSubmittedID > 0 && (!mailbox.hasUnpresentedTarget || mailbox.lastPresentedSubmissionID >= rt.flags.lastSubmittedID) {
-            scheduler.noteLatestSubmissionPresented()
-        } else if rt.flags.lastSubmittedID > 0 && scheduler.consumeExpiredPresentationWatchdog(at: now) {
-            if mailbox.hasActiveGPUWork { scheduler.armPresentationWatchdog(at: now) }
-            else if let recovery = mailbox.handleMissingPresentationWatchdog(upToSubmissionID: rt.flags.lastSubmittedID, now: now, diagnostics: diagnostics) {
-                rt.flags.markNeedsPresentation(effective: recovery.wasEffective); rt.prePrepareCache.clear()
-                if let dl = recovery.retryDeadline { scheduler.setDroppedPresentationBackoff(until: dl) }
-                else { scheduler.clearDroppedPresentationBackoff(); scheduler.noteLatestSubmissionPresented(); scheduler.noteDiscreteWake(at: now) }
-            }
-        }
-        if control.asyncFailureID > rt.flags.lastProcessedAsyncFailureID {
-            rt.flags.lastProcessedAsyncFailureID = control.asyncFailureID
-            if control.asyncFailureID >= rt.flags.lastSubmittedID && control.asyncFailureID > mailbox.lastCompletedSuccessSubmissionID {
-                rt.flags.markNeedsPresentation(effective: false); rt.prePrepareCache.clear(); diagnostics.recordRetryAttempt(); _ = scheduler.recordTransientFailure(at: now)
-            }
-        }
-        if control.droppedPresentationRetry {
-            rt.flags.markNeedsPresentation(effective: control.droppedPresentationWasEffective); rt.prePrepareCache.clear()
-            scheduler.setDroppedPresentationBackoff(until: control.droppedPresentationBackoffDeadline)
-            if control.droppedPresentationBackoffDeadline == nil { scheduler.noteDiscreteWake(at: now) }
-        }
+        rt.flags.consumeReceipts(control, scheduler: scheduler, mailbox: mailbox, diagnostics: diagnostics, at: now)
         if control.policy != rt.appliedPolicy {
-            rt.applyPolicyChange(next: control.policy, hasUnpresentedTarget: control.hasUnpresentedTarget, scheduler: scheduler, diagnostics: diagnostics, at: now)
+            rt.applyPolicyChange(next: control.policy, scheduler: scheduler, diagnostics: diagnostics, at: now)
         }
     }
 
@@ -491,7 +468,7 @@ public final class TerminalRenderSurface: @unchecked Sendable {
         rt.syncSurfaceAndDeviceGenerations(gate: gateTuple, deviceGeneration: newGeneration)
         syncDiagnosticsGenerations(gateTuple)
         scheduler.clearRetryBackoff(); rt.prePrepareCache.clear()
-        rt.flags.needsPresentation = rt.flags.hasCompleteFrame || rt.flags.isClearingForSessionSwitch; rt.flags.pendingBlinkOnly = false
+        rt.flags.markNeedsPresentation(effective: false)
         if invalidateSurface { invalidation.invalidate(.surface) }
     }
     private func syncDiagnosticsGenerations(_ tuple: TerminalSurfaceGenerationTuple) {

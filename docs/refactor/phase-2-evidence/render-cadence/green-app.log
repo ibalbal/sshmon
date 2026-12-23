@@ -1,0 +1,62 @@
+Test Suite 'Selected tests' started at 2026-12-23 18:43:24.788.
+Test Suite 'SSHMonAppTests.xctest' started at 2026-12-23 18:43:24.788.
+Test Suite 'MacTerminalHostContractsTests' started at 2026-12-23 18:43:24.788.
+Test Case '-[SSHMonAppTests.MacTerminalHostContractsTests testHostContractProtocolsAndCoreSubsetConformance]' started.
+Test Case '-[SSHMonAppTests.MacTerminalHostContractsTests testHostContractProtocolsAndCoreSubsetConformance]' passed (0.087 seconds).
+Test Suite 'MacTerminalHostContractsTests' passed at 2026-12-23 18:43:24.876.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.087 (0.088) seconds
+Test Suite 'MacTerminalInputIMEAccessibilityTests' started at 2026-12-23 18:43:24.876.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testAnchoredSelectionUsesPresentedSnapshotRejectsTrimmedAndHandlesCJKReverseSoftWrap]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testAnchoredSelectionUsesPresentedSnapshotRejectsTrimmedAndHandlesCJKReverseSoftWrap]' passed (0.140 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testAppearanceLayoutMetricsMonotonicAndIncreasedContrastOnlyModifiesDefaults]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testAppearanceLayoutMetricsMonotonicAndIncreasedContrastOnlyModifiesDefaults]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testChineseIMEPreeditPresentationHiddenCursorAnchorAndPaneSwitchIsolation]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testChineseIMEPreeditPresentationHiddenCursorAnchorAndPaneSwitchIsolation]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testFocusReportingAndMouseWheelVsOptionLocalScroll]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testFocusReportingAndMouseWheelVsOptionLocalScroll]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testSearchNavigationRoutesThroughDriverAndIgnoresSupersededSummary]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testSearchNavigationRoutesThroughDriverAndIgnoresSupersededSummary]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testSemanticCommandGutterUsesPresentedSnapshotLineRectAndSafeCommandOutputCopy]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testSemanticCommandGutterUsesPresentedSnapshotLineRectAndSafeCommandOutputCopy]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testTerminalContainerCoordinatesWindowRenderThreadAttachAndMovePane]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testTerminalContainerCoordinatesWindowRenderThreadAttachAndMovePane]' passed (0.014 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testVoiceOverReadsPresentedSnapshotAndDeduplicatesByTextContentRevision]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testVoiceOverReadsPresentedSnapshotAndDeduplicatesByTextContentRevision]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testWorkbenchReviewPasteTargetedDeliveryAndB1Regressions]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testWorkbenchReviewPasteTargetedDeliveryAndB1Regressions]' passed (0.108 seconds).
+Test Suite 'MacTerminalInputIMEAccessibilityTests' passed at 2026-12-23 18:43:25.164.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.285 (0.288) seconds
+Test Suite 'TerminalCoreEmulationTests' started at 2026-12-23 18:43:25.164.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testCursorStylePreferenceSurvivesFontChangesOnMetalSurface]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testCursorStylePreferenceSurvivesFontChangesOnMetalSurface]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testInverseVideoAndOpaqueMetalTerminalBackingPreserveAppearance]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testInverseVideoAndOpaqueMetalTerminalBackingPreserveAppearance]' passed (0.045 seconds).
+Test Suite 'TerminalCoreEmulationTests' passed at 2026-12-23 18:43:25.217.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.052 (0.053) seconds
+Test Suite 'TerminalCursorAndRenderLifecycleTests' started at 2026-12-23 18:43:25.217.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testAppReactivationWithoutOcclusionNotificationRestoresWindowCadence]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testAppReactivationWithoutOcclusionNotificationRestoresWindowCadence]' passed (0.250 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testCadenceSurvivesPaneRemovalAndContentRootReplacement]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testCadenceSurvivesPaneRemovalAndContentRootReplacement]' passed (0.165 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testContainerReattachDeferredFocusAndSafeDismantle]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testContainerReattachDeferredFocusAndSafeDismantle]' passed (0.033 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testManualModeResetClearsStuckAICLIModesWhilePreservingScrollback]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testManualModeResetClearsStuckAICLIModesWhilePreservingScrollback]' passed (0.104 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testPrepareViewportSkipsAttachedTerminal]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testPrepareViewportSkipsAttachedTerminal]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testReturnToLatestSmoothScrollAndInputAutoSnap]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testReturnToLatestSmoothScrollAndInputAutoSnap]' passed (0.030 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testViewportOverlayStateIsolatesScrollPillsFromPerLineScrollOffsetUpdates]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testViewportOverlayStateIsolatesScrollPillsFromPerLineScrollOffsetUpdates]' passed (0.007 seconds).
+Test Suite 'TerminalCursorAndRenderLifecycleTests' passed at 2026-12-23 18:43:25.816.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.595 (0.598) seconds
+Test Suite 'TerminalInputLatencyAndCoalescingTests' started at 2026-12-23 18:43:25.816.
+Test Case '-[SSHMonAppTests.TerminalInputLatencyAndCoalescingTests testMetalAppearanceBuildsDeterministicPaletteAndPreservesANSIAttributes]' started.
+Test Case '-[SSHMonAppTests.TerminalInputLatencyAndCoalescingTests testMetalAppearanceBuildsDeterministicPaletteAndPreservesANSIAttributes]' passed (0.002 seconds).
+Test Suite 'TerminalInputLatencyAndCoalescingTests' passed at 2026-12-23 18:43:25.819.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Suite 'SSHMonAppTests.xctest' passed at 2026-12-23 18:43:25.819.
+	 Executed 20 tests, with 0 failures (0 unexpected) in 1.023 (1.031) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 18:43:25.819.
+	 Executed 20 tests, with 0 failures (0 unexpected) in 1.023 (1.032) seconds
+** TEST SUCCEEDED **

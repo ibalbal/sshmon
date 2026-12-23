@@ -9,7 +9,7 @@ public struct TerminalSchedulerDecision: Equatable, Sendable {
     public let cursorBlinkOn: Bool
     public let blinkPhaseChanged: Bool
     /// True when the per-window `CADisplayLink` cadence clock must be unpaused (continuous mode,
-    /// coalesced discrete update waiting for next refresh period, or fast dropped-drawable retry).
+    /// or a coalesced redraw waiting for its next refresh opportunity).
     /// False when idle, hidden, backed off, or a single discrete update submits immediately.
     public let requiresCadenceClock: Bool
     /// True when the surface may immediately call `nextDrawable()`, encode, and commit right now
@@ -50,7 +50,7 @@ public struct TerminalSchedulerDecision: Equatable, Sendable {
 /// Confined to the owning window render thread:
 /// - Discrete updates (echo, sporadic output, cursor lit-phase, single-step selection, appearance switch)
 ///   submit IMMEDIATELY when this surface has not yet submitted in the current refresh period (`T`);
-///   if already submitted this period, coalesce to the next cadence tick.
+///   if already submitted this period, coalesce until the next tick or refresh deadline.
 /// - Continuous mode (active scroll/drag/resize gesture, sustained high-rate output burst) is paced
 ///   by the per-window `CADisplayLink` cadence clock (≤ 1 submit/tick), with exact 500 ms exit ceiling.
 /// - When no surface is in continuous mode or awaiting a coalesced tick, the cadence clock is paused.
@@ -64,14 +64,14 @@ public final class TerminalFrameScheduler {
     private var blinkController: TerminalCursorBlinkController
     private var eraseController: TerminalEraseCoalescingController
     private var backoffController: TerminalRetryBackoffController
-    private var droppedPresentationBackoffDeadline: ContinuousClock.Instant?
+    private var dropBackoff = TerminalRetryBackoffController(
+        baseDelay: .milliseconds(16), maxDelay: .milliseconds(500), immediateRetries: 3
+    )
     private var presentationWatchdogDeadline: ContinuousClock.Instant?
 
     private var activeWindowDeadline: ContinuousClock.Instant?
     private var activeTier: TerminalRefreshActivity = .idle
     private var highRefreshPreferenceDeadline: ContinuousClock.Instant?
-    private var singleFrameWakePending: Bool = false
-    private var pendingFastDropRetry: Bool = false
     private var lastContentUpdateTime: ContinuousClock.Instant?
     private var lastSubmittedInstant: ContinuousClock.Instant?
     private var lastCadenceTickInstant: ContinuousClock.Instant?
@@ -90,7 +90,7 @@ public final class TerminalFrameScheduler {
         retryBaseDelay: Duration = .milliseconds(8),
         retryMaxDelay: Duration = .milliseconds(250),
         burstDetectionWindow: Duration = .milliseconds(150),
-        presentationWatchdogTimeout: Duration = .milliseconds(100)
+        presentationWatchdogTimeout: Duration = .milliseconds(50)
     ) {
         self.clock = clock; self.erasePolicy = erasePolicy
         self.activeWindowDuration = activeWindowDuration; self.burstDetectionWindow = burstDetectionWindow
@@ -107,17 +107,15 @@ public final class TerminalFrameScheduler {
     public func resetForSessionSwitch() {
         eraseController.resetForSessionSwitch()
         backoffController.reset()
-        droppedPresentationBackoffDeadline = nil; presentationWatchdogDeadline = nil
-        pendingFastDropRetry = false; singleFrameWakePending = true
-        activeWindowDeadline = nil; activeTier = .discreteUpdate
+        dropBackoff.reset(); presentationWatchdogDeadline = nil
+        activeWindowDeadline = nil; activeTier = .idle
         lastContentUpdateTime = nil; lastSubmittedInstant = nil
     }
 
     /// Clears all pending timers (blink, erase coalescing, retry backoff, watchdog, active window) on `unbind()` (S5).
     public func resetForUnbind() {
         blinkController.resetForUnbind(); eraseController.resetForSessionSwitch(); backoffController.reset()
-        droppedPresentationBackoffDeadline = nil; presentationWatchdogDeadline = nil
-        pendingFastDropRetry = false; singleFrameWakePending = false
+        dropBackoff.reset(); presentationWatchdogDeadline = nil
         activeWindowDeadline = nil; highRefreshPreferenceDeadline = nil
         activeTier = .idle; lastContentUpdateTime = nil; lastSubmittedInstant = nil
         lastObservedInputSequence = 0; lastContentInputSequence = 0
@@ -150,18 +148,19 @@ public final class TerminalFrameScheduler {
     }
 
     private func refreshPeriodNanoseconds(policy: TerminalSurfacePolicyState) -> UInt64 {
+        let nominal = UInt64(1_000_000_000 / max(1, policy.displayMaxRefreshRateHz))
         if let measured = lastCadencePeriodDuration {
             let ns = TerminalTimingRingBuffer.nanoseconds(from: measured)
-            if ns >= 2_000_000 && ns <= 100_000_000 { return ns }
+            if ns >= 2_000_000 { return min(ns, nominal * 2) }
         }
-        return UInt64(1_000_000_000 / max(1, policy.displayMaxRefreshRateHz))
+        return nominal
     }
 
     private func hasRecentCadenceTick(policy: TerminalSurfacePolicyState, at now: ContinuousClock.Instant) -> Bool {
         guard let lastTick = lastCadenceTickInstant else { return false }
         let periodNs = refreshPeriodNanoseconds(policy: policy)
         let elapsedNs = TerminalTimingRingBuffer.nanoseconds(from: lastTick.duration(to: now))
-        return elapsedNs <= periodNs &* 2
+        return elapsedNs < periodNs
     }
 
     /// Evaluates focus gain, keypress, and IME start against the single authoritative `policy.isFocused`.
@@ -211,6 +210,7 @@ public final class TerminalFrameScheduler {
         at instant: ContinuousClock.Instant? = nil
     ) {
         let now = instant ?? clock.now
+        dropBackoff.reset()
         let isRecentInteractive = isInteractiveGestureActive
             || (lastObservedInputActivityTime.map { $0.duration(to: now) <= erasePolicy.interactiveEchoWindow } ?? false)
         eraseController.noteContentUpdate(
@@ -234,49 +234,42 @@ public final class TerminalFrameScheduler {
             armActiveWindow(tier: .interactive, now: now)
         } else if isBurst {
             armActiveWindow(tier: .continuousOutput, now: now)
-        } else {
-            singleFrameWakePending = true
-            if activeTier == .idle { activeTier = .discreteUpdate }
         }
     }
 
     public func noteDiscreteWake(isTransformGesture: Bool = false, at instant: ContinuousClock.Instant? = nil) {
         let now = instant ?? clock.now
+        dropBackoff.reset()
         if isTransformGesture {
             armActiveWindow(tier: .interactive, now: now)
-        } else {
-            singleFrameWakePending = true
-            if activeTier == .idle { activeTier = .discreteUpdate }
         }
     }
 
     /// Marks a frame submitted at `instant`. Records submission timestamp for refresh-period coalescing
-    /// and clears single-frame / fast-drop flags. Intentionally does NOT reset transient failure backoff;
+    /// without resetting transient failure backoff;
     /// backoff is reset ONLY on actual GPU completion success via `markCompletionSucceeded()` (B6.4).
     public func markFrameSubmitted(armWatchdog: Bool = false, at instant: ContinuousClock.Instant? = nil) {
         let now = instant ?? clock.now
-        lastSubmittedInstant = now; singleFrameWakePending = false; pendingFastDropRetry = false
+        lastSubmittedInstant = now
         presentationWatchdogDeadline = armWatchdog ? now.advanced(by: presentationWatchdogTimeout) : nil
     }
 
     public func markCompletionSucceeded() { backoffController.reset() }
-    public func setDroppedPresentationBackoff(until deadline: ContinuousClock.Instant?) {
-        droppedPresentationBackoffDeadline = deadline; presentationWatchdogDeadline = nil
-        pendingFastDropRetry = (deadline == nil)
+    func recordDroppedPresentation(at now: ContinuousClock.Instant) {
+        presentationWatchdogDeadline = nil
+        dropBackoff.recordFailure(at: now)
     }
-    public func clearDroppedPresentationBackoff() { droppedPresentationBackoffDeadline = nil; pendingFastDropRetry = false }
-    public func clearFastDropRetry() { pendingFastDropRetry = false }
     @discardableResult
     public func recordTransientFailure(at instant: ContinuousClock.Instant? = nil) -> ContinuousClock.Instant {
         presentationWatchdogDeadline = nil
         return backoffController.recordFailure(at: instant ?? clock.now)
     }
     public func clearRetryBackoff() {
-        backoffController.reset(); droppedPresentationBackoffDeadline = nil; presentationWatchdogDeadline = nil; pendingFastDropRetry = false
+        backoffController.reset(); dropBackoff.reset(); presentationWatchdogDeadline = nil
     }
     public func resetSubmissionPacingForNewSurface() { lastSubmittedInstant = nil; lastCadenceTickInstant = nil; presentationWatchdogDeadline = nil }
     /// Clears per-period throttle and presentation watchdog once the latest submission achieves real display scanout.
-    public func noteLatestSubmissionPresented() { lastSubmittedInstant = nil; presentationWatchdogDeadline = nil }
+    public func noteLatestSubmissionPresented() { lastSubmittedInstant = nil; presentationWatchdogDeadline = nil; dropBackoff.reset() }
     public func armPresentationWatchdog(at instant: ContinuousClock.Instant? = nil) {
         presentationWatchdogDeadline = (instant ?? clock.now).advanced(by: presentationWatchdogTimeout)
     }
@@ -305,14 +298,12 @@ public final class TerminalFrameScheduler {
     ) -> TerminalSchedulerDecision {
         let now = instant ?? clock.now
         guard policy.isRenderable else {
-            singleFrameWakePending = false
-            pendingFastDropRetry = false
             activeWindowDeadline = nil
             highRefreshPreferenceDeadline = nil
             activeTier = .idle
             blinkController.suspend()
             backoffController.pauseTimerWhileHidden()
-            droppedPresentationBackoffDeadline = nil; presentationWatchdogDeadline = nil
+            dropBackoff.reset(); presentationWatchdogDeadline = nil
             return TerminalSchedulerDecision(
                 activity: .idle, frameRateTarget: .paused, isHoldingForEraseCoalescing: false,
                 isBackoffActive: false, cursorBlinkOn: blinkController.isOn, blinkPhaseChanged: false,
@@ -328,13 +319,7 @@ public final class TerminalFrameScheduler {
         )
         let (holdingErase, activeCoalesceDeadline) = eraseController.evaluate(at: now)
         let (transientBackoff, transientRetryDeadline) = backoffController.evaluate(at: now)
-        let droppedBackoff: Bool
-        let droppedRetryDeadline: ContinuousClock.Instant?
-        if let dl = droppedPresentationBackoffDeadline {
-            if now < dl { droppedBackoff = true; droppedRetryDeadline = dl }
-            else { droppedPresentationBackoffDeadline = nil; droppedBackoff = false; droppedRetryDeadline = nil }
-        } else { droppedBackoff = false; droppedRetryDeadline = nil }
-
+        let (droppedBackoff, droppedRetryDeadline) = dropBackoff.evaluate(at: now)
         let backoffActive = transientBackoff || droppedBackoff
         let activeRetryDeadline: ContinuousClock.Instant? = {
             if let t = transientRetryDeadline, let d = droppedRetryDeadline { return max(t, d) }
@@ -361,9 +346,29 @@ public final class TerminalFrameScheduler {
             guard let dl = presentationWatchdogDeadline, now < dl else { return nil }
             return dl
         }()
+        // Anchor the next opportunity to the last actual submit/tick, never to the
+        // latest input. Continuous input cannot keep sliding this deadline forward.
+        let workReady = (hasPendingWork && !holdingErase) || blinkChanged
+        let period = refreshPeriodDuration(policy: policy)
+        let submitBoundary = hasSubmittedInCurrentRefreshPeriod(policy: policy, at: now)
+            ? lastSubmittedInstant?.advanced(by: period) : nil
+        let tickBoundary = inContinuousWindow ? lastCadenceTickInstant?.advanced(by: period) : nil
+        let boundary = max(submitBoundary ?? now, tickBoundary ?? now)
+        let pacingDeadline = boundary > now ? boundary : nil
+        let canSubmitNow = workReady && pacingDeadline == nil
+        let requiresCadence = (inContinuousWindow && (activeTier == .interactive || workReady))
+            || (workReady && !canSubmitNow)
+        let cadenceDeadline: ContinuousClock.Instant?
+        if backoffActive || holdingErase {
+            cadenceDeadline = nil
+        } else if workReady && !inFlightFull {
+            cadenceDeadline = pacingDeadline
+        } else {
+            cadenceDeadline = requiresCadence && !interaction.isInteractiveGestureActive ? activeWindowDeadline : nil
+        }
         let (nextWakeDeadline, nextWakeReason) = earliestWakeup(
             coalesceDeadline: activeCoalesceDeadline, retryDeadline: activeRetryDeadline,
-            blinkDeadline: nextBlinkDeadline, watchdogDeadline: activeWatchdogDeadline
+            blinkDeadline: nextBlinkDeadline, watchdogDeadline: activeWatchdogDeadline, cadenceDeadline: cadenceDeadline
         )
 
         if backoffActive {
@@ -394,25 +399,18 @@ public final class TerminalFrameScheduler {
             )
         }
 
-        let workReady = (hasPendingWork && !holdingErase) || blinkChanged
-        let submittedThisPeriod = hasSubmittedInCurrentRefreshPeriod(policy: policy, at: now)
         let hasHighRefreshPref = highRefreshPreferenceDeadline != nil
 
         let resolvedActivity: TerminalRefreshActivity
         if inContinuousWindow {
             resolvedActivity = activeTier
-        } else if blinkChanged || (workReady && isBlinkOnlyPending && !singleFrameWakePending) {
+        } else if blinkChanged || (workReady && isBlinkOnlyPending) {
             resolvedActivity = .blinkOnly
         } else if workReady {
             resolvedActivity = hasHighRefreshPref ? .interactive : .discreteUpdate
         } else {
             resolvedActivity = .idle
         }
-
-        let cadenceRunning = hasRecentCadenceTick(policy: policy, at: now)
-        let canSubmitNow = workReady && !submittedThisPeriod && !pendingFastDropRetry && (!inContinuousWindow || !cadenceRunning)
-        let needsCoalescedTick = workReady && (submittedThisPeriod || pendingFastDropRetry)
-        let requiresCadence = inContinuousWindow || needsCoalescedTick
 
         var target = computeFrameRateTarget(activity: resolvedActivity, policy: policy, isInteractiveGestureActive: interaction.isInteractiveGestureActive)
         if !requiresCadence { target.shouldPauseDisplayLink = true }
@@ -433,7 +431,7 @@ public final class TerminalFrameScheduler {
 
     private func armActiveWindow(tier: TerminalRefreshActivity, now: ContinuousClock.Instant) {
         activeWindowDeadline = now.advanced(by: activeWindowDuration)
-        if tier.rawValue > activeTier.rawValue || activeTier == .idle || activeTier == .discreteUpdate {
+        if tier.rawValue > activeTier.rawValue {
             activeTier = tier
         }
     }
@@ -466,7 +464,7 @@ public final class TerminalFrameScheduler {
 
     private func earliestWakeup(
         coalesceDeadline: ContinuousClock.Instant?, retryDeadline: ContinuousClock.Instant?,
-        blinkDeadline: ContinuousClock.Instant?, watchdogDeadline: ContinuousClock.Instant?
+        blinkDeadline: ContinuousClock.Instant?, watchdogDeadline: ContinuousClock.Instant?, cadenceDeadline: ContinuousClock.Instant?
     ) -> (ContinuousClock.Instant?, RenderInvalidationReasons) {
         var best: ContinuousClock.Instant?
         var reasons: RenderInvalidationReasons = []
@@ -474,7 +472,8 @@ public final class TerminalFrameScheduler {
             (coalesceDeadline, RenderInvalidationReasons.content),
             (retryDeadline, RenderInvalidationReasons.retry),
             (blinkDeadline, RenderInvalidationReasons.blink),
-            (watchdogDeadline, RenderInvalidationReasons())
+            (watchdogDeadline, RenderInvalidationReasons()),
+            (cadenceDeadline, RenderInvalidationReasons())
         ] {
             guard let candidate else { continue }
             if let current = best {

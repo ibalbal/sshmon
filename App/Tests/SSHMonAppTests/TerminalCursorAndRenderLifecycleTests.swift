@@ -10,6 +10,98 @@ import XCTest
 @MainActor
 final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
 
+    private final class CadenceRoot: NSView {
+        var links = 0
+        override func displayLink(target: Any, selector: Selector) -> CADisplayLink {
+            links += 1
+            return super.displayLink(target: target, selector: selector)
+        }
+    }
+
+    private final class LifecycleWindow: NSWindow {
+        var covered = false
+        override var occlusionState: NSWindow.OcclusionState { covered ? [] : .visible }
+    }
+
+    func testCadenceSurvivesPaneRemovalAndContentRootReplacement() async throws {
+        let rect = NSRect(x: 100, y: 100, width: 480, height: 180)
+        let window = NSWindow(contentRect: rect, styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let root = CadenceRoot(frame: rect)
+        window.contentView = root
+        let host = MacWindowRenderHost(window: window, label: "tab-switch")
+        defer { host.invalidate(); window.close() }
+        let old = NSView(frame: root.bounds)
+        root.addSubview(old)
+        host.refreshDisplayCadence(for: old)
+        old.removeFromSuperview()
+        let next = MacTerminalSurfaceView(frame: root.bounds)
+        root.addSubview(next)
+        next.setRenderThreadProvider(host)
+        XCTAssertEqual(root.links, 1)
+        window.orderFrontRegardless()
+        let state = TerminalStateGuard(options: .init(cols: 24, rows: 4))
+        next.bind(to: TerminalRenderSource(state: state))
+        try await present("replacement", via: state, in: next)
+        let replacement = CadenceRoot(frame: rect)
+        window.contentView = replacement
+        replacement.addSubview(next)
+        XCTAssertEqual(replacement.links, 1)
+        try await present("new root", via: state, in: next)
+        next.unbind()
+    }
+
+    private func present(_ output: String, via state: TerminalStateGuard, in pane: MacTerminalSurfaceView) async throws {
+        let (events, sink) = AsyncStream<TerminalPresentedSnapshot>.makeStream()
+        let observer = pane.renderSurface.onPresentedSnapshot
+        pane.renderSurface.onPresentedSnapshot = { snapshot in
+            observer?(snapshot)
+            sink.yield(snapshot)
+        }
+        defer {
+            pane.renderSurface.onPresentedSnapshot = observer
+            sink.finish()
+        }
+        state.withLock { $0.feed(text: output) }
+        try await nextAirTTYTestEvent(events, "visible output", timeout: .seconds(5)) {
+            $0.visibleText().contains(output)
+        }
+    }
+
+    func testAppReactivationWithoutOcclusionNotificationRestoresWindowCadence() async throws {
+        let rect = NSRect(x: 100, y: 100, width: 480, height: 180)
+        let window = LifecycleWindow(contentRect: rect, styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = MacWindowRenderHost(window: window, label: "activation")
+        defer { host.invalidate(); window.close() }
+        let pane = MacTerminalSurfaceView(frame: try XCTUnwrap(window.contentView).bounds)
+        window.contentView?.addSubview(pane)
+        pane.setRenderThreadProvider(host)
+        window.orderFrontRegardless()
+        let state = TerminalStateGuard(options: .init(cols: 24, rows: 4))
+        pane.bind(to: TerminalRenderSource(state: state))
+        defer { pane.unbind() }
+        let center = NotificationCenter.default
+        center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        XCTAssertTrue(pane.surfacePolicy.isRenderable)
+        XCTAssertLessThanOrEqual(pane.surfacePolicy.displayMaxRefreshRateHz, 30)
+        try await present("inactive", via: state, in: pane)
+        center.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        XCTAssertTrue(pane.surfacePolicy.isRenderable)
+        XCTAssertGreaterThanOrEqual(pane.surfacePolicy.displayMaxRefreshRateHz, 60)
+
+        try await present("active!", via: state, in: pane)
+
+        window.covered = true
+        center.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertTrue(pane.surfacePolicy.isRenderable)
+        XCTAssertLessThanOrEqual(pane.surfacePolicy.displayMaxRefreshRateHz, 30)
+        try await present("covered", via: state, in: pane)
+        window.covered = false
+        center.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertGreaterThanOrEqual(pane.surfacePolicy.displayMaxRefreshRateHz, 60)
+    }
+
     private final class CounterBox: @unchecked Sendable {
         var count = 0
     }

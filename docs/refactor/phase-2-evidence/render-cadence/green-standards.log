@@ -1,0 +1,51 @@
+PASS: Go file size limits (394 non-test files scanned, 69 legacy exceptions).
+PASS: All non-allowlisted optional hooks are wired (135 scanned, 123 wired, 12 allowlisted across 772 files).
+==> [1/7] Checking Xcode 16+ Buildable Folders project structure...
+==> [2/7] Checking Assets.xcassets & String Catalog resources...
+    OK: App/macOS/Resources/Localizable.xcstrings valid JSON (2597 keys, 0 missing 'en')
+    OK: App/iOS/Resources/Localizable.xcstrings valid JSON (839 keys, 0 missing 'en')
+==> [3/7] Checking Swift source file line limits across all targets (hard ceiling <= 500 lines)...
+==> [4/7] Checking SwiftUI View & CommandPalette file line limits (target <= 350 lines)...
+WARN: iOS SwiftUI view App/iOS/Testing/MobileTerminalSessionControllerTests+Flows.swift has 500 lines (+150 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Testing/MobileIOSFeatureVerificationSuite+TerminalSplitTests.swift has 490 lines (+140 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalSessionPage.swift has 466 lines (+116 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountTwoFactorSheet.swift has 462 lines (+112 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalSessionStateControls.swift has 457 lines (+107 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Testing/MobileIOSFeatureVerificationSuite+Rework1Tests.swift has 446 lines (+96 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Stores/TerminalStore+Appearance.swift has 445 lines (+95 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/SSHMonIOSApp.swift has 441 lines (+91 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/MobileTerminalSessionController.swift has 440 lines (+90 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Testing/MobileIOSFeatureVerificationSuite+CoreIntegrationTests.swift has 438 lines (+88 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Testing/MobileTerminalSessionControllerTests.swift has 424 lines (+74 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/MobileFullScreenTerminalView.swift has 423 lines (+73 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostDetailView.swift has 419 lines (+69 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/MobileAppModel.swift has 410 lines (+60 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetListView.swift has 410 lines (+60 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalSessionStatePresentation.swift has 404 lines (+54 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/ServerEditorView.swift has 402 lines (+52 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalTabStrip.swift has 395 lines (+45 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountAuthFormCard.swift has 394 lines (+44 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalSplitWorkspaceView.swift has 384 lines (+34 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountSettingsView.swift has 382 lines (+32 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostRow.swift has 370 lines (+20 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Cockpit/CockpitInboxView.swift has 370 lines (+20 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalTextSnapshotSheet.swift has 366 lines (+16 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Diff/MobileDiffReviewView.swift has 351 lines (+1 over 350-line target; split when refactoring)
+    Summary: 25 App/iOS SwiftUI view file(s) currently exceed 350 lines (advisory warning)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController+Items.swift has 455 lines (+105 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController.swift has 402 lines (+52 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteView.swift has 378 lines (+28 over 350-line target; split when refactoring)
+    Summary: 3 CommandPalette file(s) currently exceed 350 lines (advisory warning)
+==> [5/7] Checking pure @Observable adoption across App/ and Packages/SSHMonKit/Sources/...
+==> [6/7] Checking tracked files for exposed non-documentation 139.224.*.* addresses or Go IPv4 tuples...
+WARN: Not inside a git worktree; skipping tracked 139.224.*.* scan
+==> [7/7] Checking dual-track macOS distribution & signing invariants (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 29 advisory warning(s))!
+  - Dual-track check: Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+  - Missing 'en' l10n: macOS 0/2597 (ceiling <= 0), iOS 0/839
+  - Advisory >350-line warnings: iOS SwiftUI views=25, CommandPalette=3
+  - Tracked 139.224.*.* / tuple check: 0 match(es) across 0 file(s) (hard-fail)
+  - Largest App Swift file: 500 (App/iOS/Testing/MobileTerminalSessionControllerTests+Flows.swift)
+  - Largest SSHMonKit file: 500 (Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPTYHandshake.swift)
+Supplementary IP scan for source paths (no VCS access)
+No source matches.

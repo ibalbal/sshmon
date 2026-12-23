@@ -52,7 +52,6 @@ extension SSHShellView {
             antiAliasCustomBlockGlyphs: false
         )
         surfaceHost?.applyLayout(layoutPresentation)
-        publishSurfacePolicy()
         commitCurrentEngineConfiguration()
 
         if isInInteractiveLiveResize && (gridChanged || force) {

@@ -4,7 +4,7 @@ import SSHMonCore
 import SwiftTerm
 
 extension SSHShellView {
-    // MARK: - Window Lifecycle, Surface Policy & DEC 1004 Focus Reporting
+    // MARK: - Window Lifecycle & DEC 1004 Focus Reporting
 
     func requestFocusWhenAttached() {
         if let window, window.isVisible {
@@ -21,39 +21,8 @@ extension SSHShellView {
         pendingFocusOnAttach = false
     }
 
-    func currentSurfacePolicy() -> TerminalSurfacePolicyState {
-        let win = window
-        let visible = (win != nil) && !isHiddenOrHasHiddenAncestor && (win?.occlusionState.contains(.visible) ?? true)
-        let minimized = win?.isMiniaturized ?? false
-        let isKey = win?.isKeyWindow ?? false
-        let focused = isKey && ownsInputResponder
-        let scale = Double(win?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
-        let drawableSize = TerminalPixelSize(
-            width: Int(floor(max(0, Double(bounds.width)) * scale + 1e-6)),
-            height: Int(floor(max(0, Double(bounds.height)) * scale + 1e-6))
-        )
-        let maxHz = win?.macWindowRenderThreadProvider?.displayMaxRefreshRateHz
-            ?? win?.screen?.maximumFramesPerSecond
-            ?? 60
-        return TerminalSurfacePolicyState(
-            isVisible: visible,
-            isWindowMinimized: minimized,
-            isAppActive: NSApp?.isActive ?? true,
-            isFocused: focused,
-            isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
-            displayMaxRefreshRateHz: max(30, maxHz),
-            drawableSize: drawableSize,
-            accessibility: appearanceInput.accessibility
-        )
-    }
-
-    func publishSurfacePolicy() {
-        surfaceHost?.updateSurfacePolicy(currentSurfacePolicy())
-    }
-
     func reportFocusChange(_ focused: Bool) {
         surfaceHost?.updateInteraction(.focus(focused, at: .now))
-        publishSurfacePolicy()
         guard lastReportedFocusState != focused else { return }
         lastReportedFocusState = focused
         driver?.send(.focus(focused))
@@ -66,14 +35,12 @@ extension SSHShellView {
             clearIMEComposition()
             reportFocusChange(false)
             windowAttachmentChanged?(false)
-            publishSurfacePolicy()
             return
         }
         registerForDraggedTypes([.fileURL, .string])
         lastAppliedBackingScaleFactor = window.backingScaleFactor
         rebindSurfaceIfNeeded()
         windowAttachmentChanged?(true)
-        publishSurfacePolicy()
         recomputeLayoutAndCommitIfNeeded(force: true)
         notifyViewport()
         fulfillPendingFocusIfPossible(in: window)
@@ -84,26 +51,11 @@ extension SSHShellView {
         let scale = window.backingScaleFactor
         guard scale > 0, abs(scale - lastAppliedBackingScaleFactor) > 0.001 else { return }
         lastAppliedBackingScaleFactor = scale
-        window.macWindowRenderThreadProvider?.refreshDisplayCadence(for: self)
-        publishSurfacePolicy()
         recomputeLayoutAndCommitIfNeeded(force: true)
-    }
-
-    func handleWindowOcclusionChanged() {
-        publishSurfacePolicy()
-        if window?.occlusionState.contains(.visible) == true {
-            notifyViewport()
-        }
-    }
-
-    func handleWindowMiniaturized() {
-        cancelMomentumScrolling()
-        publishSurfacePolicy()
     }
 
     func handleWindowDeminiaturized() {
         guard let window else { return }
-        publishSurfacePolicy()
         notifyViewport()
         fulfillPendingFocusIfPossible(in: window)
     }
@@ -163,15 +115,6 @@ extension SSHShellView {
             },
             makeWindowObserver(name: NSWindow.didResignKeyNotification, object: window) {
                 $0.handleWindowKeyStateChanged(isKey: false)
-            },
-            makeWindowObserver(name: NSWindow.didChangeOcclusionStateNotification, object: window) {
-                $0.handleWindowOcclusionChanged()
-            },
-            makeWindowObserver(name: NSWindow.didMiniaturizeNotification, object: window) {
-                $0.handleWindowMiniaturized()
-            },
-            makeWindowObserver(name: NSWindow.didDeminiaturizeNotification, object: window) {
-                $0.handleWindowDeminiaturized()
             }
         ]
     }

@@ -39,8 +39,6 @@ final class TerminalRenderThreadRuntime {
     /// O1: cache last applied window frame-rate range so `preferredFrameRateRange` is written ONLY when changed.
     private var lastAppliedWindowFrameRateRange: TerminalFrameRateTarget?
     private var wakeupTimer: CFRunLoopTimer?
-    private var fallbackCadenceDeadline: ContinuousClock.Instant?
-    private var fallbackTickIndex: UInt64 = 0
     private var panes: [UInt64: AttachedPane] = [:]
     private var paneOrder: [UInt64] = []
     private var roundRobinCursor: Int = 0
@@ -61,7 +59,7 @@ final class TerminalRenderThreadRuntime {
         weak let weakHost = host
         created.onTick = { tick in weakHost?.handleCadenceTickOnRenderThread(tick) }
         if let runLoop { created.attach(to: runLoop) }
-        cadenceClock = created; fallbackCadenceDeadline = nil
+        cadenceClock = created
         syncWindowCadenceClock(); rescheduleTimer()
     }
 
@@ -143,13 +141,6 @@ final class TerminalRenderThreadRuntime {
         let now = clock.now
         let count = paneOrder.count
         guard count > 0 else { invalidateTimer(); syncWindowCadenceClock(); return }
-        if cadenceClock == nil, let fb = fallbackCadenceDeadline, now >= fb {
-            fallbackCadenceDeadline = nil; fallbackTickIndex &+= 1
-            let media = clock.mediaTime
-            let tick = TerminalDisplayCadenceTick(timestamp: media, targetTimestamp: media + (1.0 / 60.0), duration: 1.0 / 60.0, tickIndex: fallbackTickIndex)
-            _ = handleCadenceTick(tick)
-            return
-        }
         let start = roundRobinCursor % count
         for offset in 0..<count {
             let paneID = paneOrder[(start + offset) % count]
@@ -162,7 +153,7 @@ final class TerminalRenderThreadRuntime {
     }
 
     func shutdownAll() {
-        invalidateTimer(); fallbackCadenceDeadline = nil
+        invalidateTimer()
         if let cadenceClock {
             cadenceClock.isPaused = true
             if let runLoop { cadenceClock.detach(from: runLoop) }
@@ -208,26 +199,20 @@ final class TerminalRenderThreadRuntime {
                 }
             }
             host?.updateCadenceClockPaused(cadenceClock.isPaused)
-            fallbackCadenceDeadline = nil
         } else {
             host?.updateCadenceClockPaused(requesting.isEmpty)
-            if requesting.isEmpty { fallbackCadenceDeadline = nil }
-            else if fallbackCadenceDeadline == nil {
-                let shortest = requesting.map { $0.surface.currentRefreshPeriod }.min() ?? .milliseconds(16)
-                fallbackCadenceDeadline = clock.now.advanced(by: shortest)
-            }
         }
+    }
+
+    /// Same monotonic deadline with or without a display link. An input wake or clock
+    /// replacement can move this earlier but never postpone an existing refresh boundary.
+    var nextTimerDeadline: ContinuousClock.Instant? {
+        panes.values.lazy.compactMap(\.nextWakeDeadline).min()
     }
 
     private func rescheduleTimer() {
         invalidateTimer()
-        guard let cfRunLoop else { return }
-        var earliest: ContinuousClock.Instant? = fallbackCadenceDeadline
-        for pane in panes.values {
-            guard let dl = pane.nextWakeDeadline else { continue }
-            earliest = earliest.map { min($0, dl) } ?? dl
-        }
-        guard let target = earliest else { return }
+        guard let cfRunLoop, let target = nextTimerDeadline else { return }
         let deltaSec = max(0.0005, Double(TerminalTimingRingBuffer.nanoseconds(from: clock.now.duration(to: target))) / 1_000_000_000.0)
         if let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + deltaSec, 0, 0, 0, { [weak host] _ in
             host?.handleTimerOnRenderThread()

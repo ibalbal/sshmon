@@ -1,0 +1,19 @@
+Test Suite 'Selected tests' started at 2026-12-23 18:36:03.004.
+Test Suite 'SSHMonAppTests.xctest' started at 2026-12-23 18:36:03.004.
+Test Suite 'TerminalCursorAndRenderLifecycleTests' started at 2026-12-23 18:36:03.004.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testAppReactivationWithoutOcclusionNotificationRestoresWindowCadence]' started.
+/Users/y/data/ios/sshmon-wt/render-cadence/App/Tests/SSHMonAppTests/TerminalCursorAndRenderLifecycleTests.swift:71: error: -[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testAppReactivationWithoutOcclusionNotificationRestoresWindowCadence] : XCTAssertLessThanOrEqual failed: ("60") is greater than ("30")
+/Users/y/data/ios/sshmon-wt/render-cadence/App/Tests/SSHMonAppTests/TerminalCursorAndRenderLifecycleTests.swift:79: error: -[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testAppReactivationWithoutOcclusionNotificationRestoresWindowCadence] : XCTAssertLessThanOrEqual failed: ("60") is greater than ("30")
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testAppReactivationWithoutOcclusionNotificationRestoresWindowCadence]' failed (0.592 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testCadenceSurvivesPaneRemovalAndContentRootReplacement]' started.
+/Users/y/data/ios/sshmon-wt/render-cadence/App/Tests/SSHMonAppTests/TerminalCursorAndRenderLifecycleTests.swift:41: error: -[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testCadenceSurvivesPaneRemovalAndContentRootReplacement] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/render-cadence/App/Tests/SSHMonAppTests/TerminalCursorAndRenderLifecycleTests.swift:51: error: -[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testCadenceSurvivesPaneRemovalAndContentRootReplacement] : Asynchronous wait failed: Exceeded timeout of 5 seconds, with unfulfilled expectations: "replacement pane on screen".
+/Users/y/data/ios/sshmon-wt/render-cadence/App/Tests/SSHMonAppTests/TerminalCursorAndRenderLifecycleTests.swift:55: error: -[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testCadenceSurvivesPaneRemovalAndContentRootReplacement] : XCTAssertEqual failed: ("0") is not equal to ("1")
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testCadenceSurvivesPaneRemovalAndContentRootReplacement]' failed (5.097 seconds).
+Test Suite 'TerminalCursorAndRenderLifecycleTests' failed at 2026-12-23 18:36:08.694.
+	 Executed 2 tests, with 5 failures (0 unexpected) in 5.688 (5.689) seconds
+Test Suite 'SSHMonAppTests.xctest' failed at 2026-12-23 18:36:08.694.
+	 Executed 2 tests, with 5 failures (0 unexpected) in 5.688 (5.690) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 18:36:08.695.
+	 Executed 2 tests, with 5 failures (0 unexpected) in 5.688 (5.691) seconds
+** TEST FAILED **

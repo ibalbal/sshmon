@@ -1,0 +1,28 @@
+Building for debugging...
+[1 / 22]
+[4 / 15] SwiftTermTests-product
+[17 / 28] SwiftTermTests-product
+[18 / 28] SwiftTermTests-product
+[22 / 28] SwiftTermTests-product
+[24 / 28] SwiftTermTests-product
+[26 / 28] SwiftTermTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/render-cadence/.build/cadence/swift/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (4.88秒)
+Test Suite 'Selected tests' started at 2026-12-23 18:34:02.597.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-23 18:34:02.598.
+Test Suite 'TerminalRenderOcclusionTests' started at 2026-12-23 18:34:02.598.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testSilentDisplayLinkAfterDropPresentsLatestOutputAndFontThenSleeps]' started.
+/Users/y/data/ios/sshmon-wt/render-cadence/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:89: error: -[SwiftTermTests.TerminalRenderOcclusionTests testSilentDisplayLinkAfterDropPresentsLatestOutputAndFontThenSleeps] : XCTAssertEqual failed: ("1") is not equal to ("2")
+/Users/y/data/ios/sshmon-wt/render-cadence/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:90: error: -[SwiftTermTests.TerminalRenderOcclusionTests testSilentDisplayLinkAfterDropPresentsLatestOutputAndFontThenSleeps] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("echo latest")")
+/Users/y/data/ios/sshmon-wt/render-cadence/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:91: error: -[SwiftTermTests.TerminalRenderOcclusionTests testSilentDisplayLinkAfterDropPresentsLatestOutputAndFontThenSleeps] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(24.0)")
+/Users/y/data/ios/sshmon-wt/render-cadence/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:92: error: -[SwiftTermTests.TerminalRenderOcclusionTests testSilentDisplayLinkAfterDropPresentsLatestOutputAndFontThenSleeps] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/render-cadence/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:93: error: -[SwiftTermTests.TerminalRenderOcclusionTests testSilentDisplayLinkAfterDropPresentsLatestOutputAndFontThenSleeps] : XCTUnwrap failed: expected non-nil value of type "RecordedSubmission"
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testSilentDisplayLinkAfterDropPresentsLatestOutputAndFontThenSleeps]' failed (0.351 seconds).
+Test Suite 'TerminalRenderOcclusionTests' failed at 2026-12-23 18:34:02.950.
+	 Executed 1 test, with 5 failures (0 unexpected) in 0.351 (0.351) seconds
+Test Suite 'SwiftTermTests.xctest' failed at 2026-12-23 18:34:02.950.
+	 Executed 1 test, with 5 failures (0 unexpected) in 0.351 (0.351) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 18:34:02.950.
+	 Executed 1 test, with 5 failures (0 unexpected) in 0.351 (0.352) seconds
+Note: Some test targets reported failures:
+  - SwiftTermTests (XCTest)
