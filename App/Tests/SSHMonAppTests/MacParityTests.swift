@@ -13,7 +13,7 @@ final class MacParityTests: XCTestCase {
         let model = AppModel(isDemo: true)
         let request = WorkbenchLaunchRequest(nodeID: WorkbenchNodeItem.localMacNodeID,
                                              directory: "/tmp", preset: .loginShell, customCommand: "")
-        let pane = LocalPTYSession(request: request, isDemo: true, isDark: true,
+        let pane = LocalPTYSession(request: request, isDemo: true, isDark: true, defaults: model.defaults,
                                    appearanceStore: makeTestAppearanceStore(), connectionService: nil,
                                    localPTYLauncher: nil, checkpoints: model.terminalCheckpointStore)
         model.registerLocalPTYSession(pane)
@@ -259,7 +259,6 @@ extension MacColdRestoreAndLifecycleTests {
         let server = ServerDefinition(name: "remote", host: "203.0.113.2", username: "ops", usesSSHConfig: false)
         let harness = try makeIsolatedTestHarness(servers: [server])
         scheduleDirectoryCleanup(harness.stateDir)
-        defer { harness.defaults.removePersistentDomain(forName: harness.suiteName) }
         let pane = try XCTUnwrap(harness.model.createAdditionalTerminalSession(for: server.id))
         pane.shellIntegrationAutoInject = false
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 260),
@@ -281,7 +280,6 @@ extension MacColdRestoreAndLifecycleTests {
     func testLocalNestedLayoutColdRestore() async throws {
         let writer = try makeIsolatedTestHarness(servers: [])
         scheduleDirectoryCleanup(writer.stateDir)
-        defer { writer.defaults.removePersistentDomain(forName: writer.suiteName) }
         await writer.model.coldRestoreTask?.value
         let ids = [UUID(), UUID(), UUID()]
         let node = WorkbenchNodeItem.localMacNodeID
@@ -320,7 +318,6 @@ extension MacColdRestoreAndLifecycleTests {
         let confirmation = MacTerminalCloseConfirmation(presentSheet: { _, _, completion in pending = completion })
         let reader = try makeIsolatedTestHarness(servers: [], service: service, sharedStateDir: writer.stateDir,
                                                  closeConfirmation: confirmation)
-        defer { reader.defaults.removePersistentDomain(forName: reader.suiteName) }
         XCTAssertEqual(reader.model.trustedIdentityProvider.activeAccountID, account)
         let cold = try XCTUnwrap(reader.model.coldRestoreTask)
         await cold.value
