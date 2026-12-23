@@ -33,9 +33,19 @@ public enum TerminalSessionDirectory {
             case .direct: host = nil
             case .hosted(let account, let node, let pty):
                 guard account == input.accountID, !node.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      !pty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      let verified = input.hostLists[node] else { continue }
-                host = verified
+                      !pty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                host = input.hostLists[node]
+                if host == nil {
+                    // Local deletion remains authorized independently of peer discovery.
+                    // Never expose a tab, archive, or other actions for an unverified host.
+                    guard let failure = source.failure else { continue }
+                    let group: TerminalSessionGroup = failure.hostExitConfirmed ? .lastScreen : .active
+                    groups[group, default: []].append(TerminalSessionRow(
+                        id: id, callerRole: .owner, hostInfo: nil, serverID: nil, checkpoint: nil, openTab: nil,
+                        liveness: failure.hostExitConfirmed ? .ended(exitCode: nil) : .unknownOffline,
+                        lastDenial: nil, removalFailure: failure, actions: [.retryRemoval]))
+                    continue
+                }
             }
             // Management of somebody else's PTY must depend only on the host record,
             // even if local tab, archive or removal identifiers happen to collide.
@@ -81,6 +91,9 @@ public enum TerminalSessionDirectory {
             if failure?.hostExitConfirmed == true { return .ended(exitCode: nil) }
             if info != nil { return .live }
             switch host {
+            // A completed list may predate a new attachment. Only explicit exits
+            // above can contradict a live local attachment.
+            case .listed where tab?.state == .attached: return .live
             case .listed(.owner, _): return .ended(exitCode: nil)
             case .listed(.guest, _), .unreachable: return .unknownOffline
             case nil:
@@ -111,7 +124,8 @@ public enum TerminalSessionDirectory {
                 if tab != nil { actions.insert(.closeDisplay) }
                 else if checkpoint != nil { actions.insert(.viewHistory) }
                 if tab != nil || checkpoint != nil { actions.insert(.forgetHistory) }
-                if tab?.state != .failed { actions.insert(.reconnectNew) }
+                let launchTargetKnown = hosting != .inProcess || (tab?.serverID ?? checkpoint?.serverID) != nil
+                if tab?.state != .failed && launchTargetKnown { actions.insert(.reconnectNew) }
                 return actions
             }
             if hosting == .inProcess { return [.focus, .closeDisplay] }
@@ -119,7 +133,8 @@ public enum TerminalSessionDirectory {
                 actions.insert(tab.state == .history ? .closeDisplay : .detach)
             }
             if tab != nil || checkpoint != nil { actions.insert(.forgetHistory) }
-            if life == .live {
+            // Remote mutations need a host generation to bind the confirmation to.
+            if life == .live, info != nil {
                 if tab?.state != .attached { actions.insert(.attach) }
                 if role == .owner { actions.insert(.rename) }
                 actions.insert(.terminate)
