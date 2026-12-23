@@ -158,22 +158,13 @@
 - **05D 范围（P1，旧代码就有，05C-D 复审发现）**：在副工作台窗口新建本机终端时，`AppModel+WorkbenchSessions.swift:48` 会改写共享 `workbenchState`（即主窗口）的 `selectedSessionID`。根因是 `WorkbenchState` 把「会话注册表」和「主窗口的选中项」混在了一个对象里。05D 要把注册表拆出来，由 App 级对象独占；每个窗口只保留自己的选中状态。
 - **P2（05C-D 复审 2 发现）**：Mac 上删除主分屏后，布局保存的标签 ID 仍是原来的主窗格；恢复时改成了存活窗格的 ID，导致原来的选中项丢失（`MacTerminalColdRestoreCoordinator.swift:155–157,273`）。
 
-- **P1 · netd 没有单实例保护，升级后新旧 netd 同时运行，连接反复重连**（用户上手体验发现，2026-12-23）
-  - 现象：旧版 App 退出后，它的 netd（ppid 1）留在后台继续运行。新版 App 启动时，先连上了旧 netd 的控制 socket，两边协议不同，登录报「本地组网…」。重启后，新版又拉起一个自己的 netd，抢走了 socket。
-  - 结果：两个 netd 共用同一个 `--state-dir`（`identity.json` 是同一个节点身份），同时连接服务端，互相把对方顶掉，连接状态在两边之间来回跳。
-  - 停掉旧 netd 之后立刻稳定了。
-  - 根因：`mesh/netd` 和 `mesh/cmd` 没有对状态目录加排他锁；App 也不检查正在运行的 netd 是不是同一个版本、不会去接管它。
-  - 方向（结构性）：netd 启动时对 `state-dir` 加排他锁（flock），拿不到锁就立即退出并报告「已有实例」。App 通过控制握手读取运行中 netd 的构建版本，版本不一致时先请它优雅退出，再拉起自己内置的 netd。这样「同一状态目录只有一个 netd」由结构保证，不靠在各个时间窗口里加检查。
-  - **归属**：独立小卡（Go 侧加锁 + App 侧接管），排在 P2-08 故障矩阵之前；需要 Codex / agy 有额度。
+- ~~P1 · netd 没有单实例保护~~ → ✅ NETD-single-instance 合入 0ce4315e（launchd 托管 + state-dir 锁 + netd 自管升级）。
 
 ### P1 · Mac「This Mac」节点和本机终端状态栏一直显示「等待路由」（2026-12-23 体验发现）
 - 现象：本机终端运行正常，但侧栏 This Mac 节点和底部状态栏一直显示「等待路由」，用户以为连接出了问题。
 - 根因：`App/macOS/App/AppModel+Workbench.swift:204` 给每个运行中的本机 PTY 传入 `nil` 快照（`localPTYSessions.values.filter(\.isRunning).map { _ in nil }`）。`AirTTYRouteBadgeSource.host` 把 `nil` 当作「首个事件未到」，于是落到 `.observing` 且 route 为空，显示「等待路由」，并且永远不会变。
 - 修法方向：本机会话不走路由，路由状态应由会话所有者给出：本机会话直接给 `.local` 路由，或者不显示路由徽标。不要在显示层对「This Mac」加特判。并入 05D-2（Mac「这台 Mac」列表）一起做。
 
-### P2 · 拿不到单实例锁时 LaunchAgent 每 10 秒空转一次（NETD-single-instance 质询 2，Claude 2026-12-23 裁定保留退出码 75）
-- 只有新旧两个 netd 同时存在时才会出现。launchd 每次重拉都会因拿不到锁立即退出，不连服务端，也不顶掉谁；旧实例一被停掉，下一次重拉就能接管，相当于自愈。
-- 以后如果要消除空转，可以考虑把 plist 的 KeepAlive 改成按 socket 激活，或者锁冲突时以 0 退出、App 改用别的方式识别。改之前先评估 App 依赖退出码 75 做判断的那条路径。
 
 ### P2 · 本机终端右侧提示符位置不对（2026-12-23 体验发现）
 - 新开本机终端时，zsh 的右侧提示符只显示了 `at HH:MM:SS`，而且位置在第 60 列附近，不在行尾。可能是首次尺寸协商前 shell 拿到的列数不对，或者渲染宽度和 PTY 列数不一致。并入 RENDER-freeze 之后的渲染体验检查。
@@ -210,7 +201,6 @@
 
 ### P2 · NETD-single-instance 遗留（Claude 2026-12-23）
 - 「立即重启」横幅（pendingRestart / target=localNetd）目前只在组网页显示。05D-2 合入后，改为在工作台窗口全局可见。当 App 已更新而 netd 还在等待重启时，用户必须能在任意窗口看到原因。
-- 正在建立的会话预约失败时，没有触发 `SealIfIdle` 的重新判断，pendingRestart 可能要等到下一个会话结束才会推进。
 
 ### P2 · 05D-2 / netd 最终审查遗留（Claude 2026-12-23）
 - **删除失败行的角色**（05D-2 返工第 7 项，移出本卡）：Directory 为未验证宿主生成的 retryRemoval 行，`callerRole` 硬编码为 `.owner`。目前这类行只有 retryRemoval 一个动作，不会提权，但不符合 C14。修法：`TerminalRemovalFailure` 记录角色，需要 Claude 先修订接口；06D 合入后再做。
