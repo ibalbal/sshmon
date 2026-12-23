@@ -202,3 +202,8 @@
 - **读不到进程内存映射时，旧构建会被一直复用**（`NetdImageIdentity.swift:31-34`、`MeshDaemonController+HotUpgrade.swift:64-73`）：同一用户下的进程一般都能读到映射，但在 MAS 沙箱里可能读不到。做 MAS 发布时，需要改用 hello 里的构建身份字段（netd 启动时计算 `executableSHA256`），或者另找判定依据。
 - **锁最后释放，但没有证明所有状态写入都已结束**（`daemon.go:401-406,441-442`、`daemon_startup.go:246-257`）：启动同步用的 goroutine 没有纳入 `wg`，HTTP Shutdown 超时也被忽略，存在跨代写入的窗口。修法：所有写状态的 goroutine 都由 Daemon 的 wg 持有，Close 等它们全部退出之后再释放锁。
 - **不同 `--state-dir` 可以争抢同一个默认 socket**（`main.go:129-149`、`control_unix.go:74-79`）：控制 socket 应该从 state-dir 派生出来，或者也受同一把锁保护。目前只有开发场景会这样用。
+
+### P2 · P2-05D-2 / P2-06D 审查降级与遗留（Claude 2026-12-23 裁定）
+- **确认结束后，宿主替换了 shell 代次**（06D 审查 P0 → P2）：对于未打开的行，确认只能看到本地缓存，Go 的 `PTYCtrlTerminateSession` 只按会话 ID 结束（`mesh/ptyhost/ctrl.go:93-111`）。用户确认的是「结束这个会话」，所以结束当前代次仍然符合用户意图。如果要严格绑定代次，需要在 ctrl 契约里加 `expectedGeneration`，由 Go 比对。
+- **访客 PTY ID 与旧的删除失败记录冲突**（05D-2 审查 P0 → P2）：ID 由客户端随机生成（UUID，或 `mpty-` 加 96 位随机数），只有故意构造才会冲突，这不在同用户威胁模型之内。
+- **移除主机期间登录状态变化，清理被静默跳过**（`AppModel+TerminalHostRemoval.swift:45-49`）：配置已经删除，但本机历史可能有残留，应改为「清理未完成」时保留可重试的记录。
