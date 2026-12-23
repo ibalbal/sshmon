@@ -3,7 +3,7 @@ import os
 
 /// Thread-safe cross-thread mailbox & in-flight callback store owned by `TerminalRenderSurface`.
 /// Isolates lock-protected cross-thread publishing (presentation, policy, bindings, snapshots,
-/// O3 correlation records, drawable-slot recycle tokens, and GPU callbacks) from the render thread.
+/// O3 correlation records and GPU callbacks) from the render thread.
 final class TerminalSurfaceMailbox: Sendable {
     struct State: Sendable {
         var presentation: TerminalPresentationState
@@ -27,11 +27,8 @@ final class TerminalSurfaceMailbox: Sendable {
         var publishedSnapshot: TerminalPresentedSnapshot?
         var onPresentedSnapshot: (@Sendable (TerminalPresentedSnapshot) -> Void)?
         var publishedSceneRevision: UInt64 = 0
-        var inFlightSnapshots: [UInt64: TerminalPresentedSnapshot] = [:]
         var inFlightSubmitTimes: [UInt64: ContinuousClock.Instant] = [:]
         var inFlightGPUSignposts: [UInt64: SendableSignpostState] = [:]
-        var inFlightPresentSignposts: [UInt64: SendableSignpostState] = [:]
-        var inFlightDrawableReleases: [UInt64: OnceDrawableSlotRelease] = [:]
         var activeSubmissionIDs: Set<UInt64> = []
         var lastCompletedSuccessSubmissionID: UInt64 = 0
         var lastPresentedSubmissionID: UInt64 = 0
@@ -186,41 +183,39 @@ final class TerminalSurfaceMailbox: Sendable {
         ticket: TerminalRenderAccessTicket? = nil, snapshot: TerminalPresentedSnapshot?, isCrossSessionClear: Bool,
         submitTime: ContinuousClock.Instant,
         gpuSignpost: OSSignpostIntervalState, presentSignpost: OSSignpostIntervalState,
-        drawableSlotRelease: OnceDrawableSlotRelease?
+        diagnostics: TerminalRenderDiagnostics
     ) {
-        storage.withLock { box in
+        let evicted = storage.withLock { box in
             let id = token.submissionID
             box.activeSubmissionIDs.insert(id)
-            if let snapshot, sessionGate.isEligible(token) { box.inFlightSnapshots[id] = snapshot }
             box.inFlightSubmitTimes[id] = submitTime
             box.inFlightGPUSignposts[id] = SendableSignpostState(state: gpuSignpost)
-            box.inFlightPresentSignposts[id] = SendableSignpostState(state: presentSignpost)
-            if let drawableSlotRelease { box.inFlightDrawableReleases[id] = drawableSlotRelease }
             box.droppedTracker.noteSubmitted(
                 sceneRevision: token.sceneRevision, isEffective: correlation.isEffectiveContentChange
             )
-            box.submissionRecords.record(ticket, for: id)
-            box.submissionRecords[id] = TerminalSubmissionCorrelationRecord(
+            let record = TerminalSubmissionCorrelationRecord(
                 token: token, correlation: correlation, presentedSnapshot: snapshot,
                 gpuCompleted: false, isCrossSessionClear: isCrossSessionClear
             )
+            return box.submissionRecords.insert(record, ticket: ticket, presentation: SendableSignpostState(state: presentSignpost))
         }
+        if let evicted { diagnostics.signposter.endInterval(.presented, evicted.state) }
     }
 
     func removeInFlightSubmission(submissionID: UInt64, diagnostics: TerminalRenderDiagnostics) {
-        let (gpuSp, presSp, slotRelease) = storage.withLock { box -> (SendableSignpostState?, SendableSignpostState?, OnceDrawableSlotRelease?) in
-            box.activeSubmissionIDs.remove(submissionID); box.inFlightSnapshots.removeValue(forKey: submissionID)
+        let (gpuSp, presSp) = storage.withLock { box in
+            box.activeSubmissionIDs.remove(submissionID)
+            let presentation = box.submissionRecords.finishPresentation(submissionID)
             box.inFlightSubmitTimes.removeValue(forKey: submissionID); box.submissionRecords[submissionID] = nil
-            return (box.inFlightGPUSignposts.removeValue(forKey: submissionID), box.inFlightPresentSignposts.removeValue(forKey: submissionID), box.inFlightDrawableReleases.removeValue(forKey: submissionID))
+            return (box.inFlightGPUSignposts.removeValue(forKey: submissionID), presentation)
         }
-        slotRelease?.releaseOnce()
         if let gpuSp { diagnostics.signposter.endInterval(.gpuComplete, gpuSp.state) }
         if let presSp { diagnostics.signposter.endInterval(.presented, presSp.state) }
     }
 
     func handleGPUCompletion(_ event: TerminalGPUCompletionEvent, diagnostics: TerminalRenderDiagnostics) -> Bool {
         let id = event.token.submissionID
-        let out = storage.withLock { box -> (eligible: Bool, shouldWake: Bool, gpuDuration: Duration?, remaining: Int, gpuSp: SendableSignpostState?, presSp: SendableSignpostState?, rec: TerminalSubmissionCorrelationRecord?, slotRelease: OnceDrawableSlotRelease?) in
+        let out = storage.withLock { box -> (eligible: Bool, shouldWake: Bool, gpuDuration: Duration?, remaining: Int, gpuSp: SendableSignpostState?, presSp: SendableSignpostState?, rec: TerminalSubmissionCorrelationRecord?) in
             box.activeSubmissionIDs.remove(id)
             let submitTime = box.inFlightSubmitTimes.removeValue(forKey: id)
             let gpuSp = box.inFlightGPUSignposts.removeValue(forKey: id)
@@ -229,11 +224,9 @@ final class TerminalSurfaceMailbox: Sendable {
             // B6.2: decouple in-flight slot release wakeup from stale-generation publish eligibility!
             var shouldWake = false
             if box.waitingForInFlightRelease { box.waitingForInFlightRelease = false; shouldWake = true }
-            let errorSlotRelease: OnceDrawableSlotRelease? = event.succeeded ? nil : box.inFlightDrawableReleases.removeValue(forKey: id)
 
             guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else {
-                box.inFlightSnapshots.removeValue(forKey: id)
-                return (false, shouldWake, nil, remaining, gpuSp, box.inFlightPresentSignposts.removeValue(forKey: id), nil, errorSlotRelease)
+                return (false, shouldWake, nil, remaining, gpuSp, box.submissionRecords.finishPresentation(id), nil)
             }
 
             let effectiveSubmit = event.submittedTime ?? submitTime
@@ -251,14 +244,12 @@ final class TerminalSurfaceMailbox: Sendable {
             if event.succeeded {
                 box.lastCompletedSuccessSubmissionID = max(box.lastCompletedSuccessSubmissionID, id)
             } else {
-                box.inFlightSnapshots.removeValue(forKey: id)
-                failPresSp = box.inFlightPresentSignposts.removeValue(forKey: id)
+                failPresSp = box.submissionRecords.finishPresentation(id)
                 box.pendingAsyncFailureSubmissionID = max(box.pendingAsyncFailureSubmissionID, id)
                 shouldWake = true
             }
-            return (true, shouldWake, gpuDuration, remaining, gpuSp, failPresSp, box.submissionRecords[id], errorSlotRelease)
+            return (true, shouldWake, gpuDuration, remaining, gpuSp, failPresSp, box.submissionRecords[id])
         }
-        out.slotRelease?.releaseOnce()
         if let sp = out.gpuSp { diagnostics.signposter.endInterval(.gpuComplete, sp.state) }
         if let sp = out.presSp { diagnostics.signposter.endInterval(.presented, sp.state) }
         if out.eligible {
@@ -268,15 +259,11 @@ final class TerminalSurfaceMailbox: Sendable {
         return out.shouldWake
     }
 
-    func handleNonScreenCompletion(_ event: TerminalGPUNonScreenCompletionEvent, diagnostics: TerminalRenderDiagnostics) -> Bool {
+    func handleNonScreenCompletion(_ event: TerminalGPUNonScreenCompletionEvent, diagnostics: TerminalRenderDiagnostics) {
         let id = event.token.submissionID
-        let out = storage.withLock { box -> (eligible: Bool, wake: Bool, presSp: SendableSignpostState?, rec: TerminalSubmissionCorrelationRecord?, slotRelease: OnceDrawableSlotRelease?) in
-            let snapshot = box.inFlightSnapshots.removeValue(forKey: id)
-            let presSp = box.inFlightPresentSignposts.removeValue(forKey: id)
-            let slotRelease = box.inFlightDrawableReleases.removeValue(forKey: id)
-            var wake = false
-            if slotRelease != nil && box.waitingForInFlightRelease { box.waitingForInFlightRelease = false; wake = true }
-            guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else { return (false, wake, presSp, nil, slotRelease) }
+        let out = storage.withLock { box -> (eligible: Bool, presSp: SendableSignpostState?, rec: TerminalSubmissionCorrelationRecord?) in
+            let (snapshot, presSp) = box.submissionRecords.takePresentation(id)
+            guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else { return (false, presSp, nil) }
             if event.succeeded {
                 _ = box.droppedTracker.noteRealPresentation(sceneRevision: event.token.sceneRevision)
                 if event.kind == .simulator, let snapshot, event.token.sceneRevision >= box.publishedSceneRevision {
@@ -293,15 +280,13 @@ final class TerminalSurfaceMailbox: Sendable {
                 rec.correlation.gpuEndTime = event.gpuEndTime ?? rec.correlation.gpuEndTime
                 box.submissionRecords[id] = rec
             }
-            return (true, wake, presSp, box.submissionRecords[id], slotRelease)
+            return (true, presSp, box.submissionRecords[id])
         }
-        out.slotRelease?.releaseOnce()
         if let sp = out.presSp { diagnostics.signposter.endInterval(.presented, sp.state) }
         if out.eligible {
             diagnostics.recordNonScreenCompletion(event: event)
             if let rec = out.rec { diagnostics.recordSubmissionCorrelation(rec) }
         }
-        return out.wake
     }
 
     @discardableResult
@@ -309,14 +294,10 @@ final class TerminalSurfaceMailbox: Sendable {
         _ event: TerminalGPUPresentedEvent, presentedAt now: ContinuousClock.Instant, diagnostics: TerminalRenderDiagnostics
     ) -> (shouldWakeRetry: Bool, didRealPresent: Bool) {
         let id = event.token.submissionID
-        let out = storage.withLock { box -> (eligible: Bool, latency: Duration?, wake: Bool, realPresent: Bool, presSp: SendableSignpostState?, rec: TerminalSubmissionCorrelationRecord?, merged: TerminalGPUPresentedEvent, slotRelease: OnceDrawableSlotRelease?, published: TerminalPresentedSnapshot?, observer: (@Sendable (TerminalPresentedSnapshot) -> Void)?) in
-            let snapshot = box.inFlightSnapshots.removeValue(forKey: id)
-            let presSp = box.inFlightPresentSignposts.removeValue(forKey: id)
-            let slotRelease = box.inFlightDrawableReleases.removeValue(forKey: id)
-            var slotWake = false
-            if slotRelease != nil && box.waitingForInFlightRelease { box.waitingForInFlightRelease = false; slotWake = true }
+        let out = storage.withLock { box -> (eligible: Bool, latency: Duration?, wake: Bool, realPresent: Bool, presSp: SendableSignpostState?, rec: TerminalSubmissionCorrelationRecord?, merged: TerminalGPUPresentedEvent, published: TerminalPresentedSnapshot?, observer: (@Sendable (TerminalPresentedSnapshot) -> Void)?) in
+            let (snapshot, presSp) = box.submissionRecords.takePresentation(id)
             guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else {
-                return (false, nil, slotWake, false, presSp, nil, event, slotRelease, nil, nil)
+                return (false, nil, false, false, presSp, nil, event, nil, nil)
             }
             var corr = event.correlation
             if let existing = box.submissionRecords[id] {
@@ -350,11 +331,11 @@ final class TerminalSurfaceMailbox: Sendable {
                     let deltaNs = UInt64(((mergedEvent.presentedTime - originMedia) * 1_000_000_000.0).rounded())
                     latency = .nanoseconds(Int64(min(deltaNs, UInt64(Int64.max))))
                 } else { latency = nil }
-                return (true, latency, slotWake, true, presSp, box.submissionRecords[id], mergedEvent, slotRelease, newlyPublished, newlyPublished != nil ? box.onPresentedSnapshot : nil)
+                return (true, latency, false, true, presSp, box.submissionRecords[id], mergedEvent, newlyPublished, newlyPublished != nil ? box.onPresentedSnapshot : nil)
             }
             if var rec = box.submissionRecords[id] { rec.correlation.presentedTime = 0; box.submissionRecords[id] = rec }
             let wasAsyncFail = id <= box.pendingAsyncFailureSubmissionID && id > box.lastCompletedSuccessSubmissionID
-            var wakeRetry = slotWake
+            var wakeRetry = false
             if !wasAsyncFail && box.droppedTracker.hasUnpresentedTarget && id > box.lastPresentedSubmissionID {
                 let drop = box.droppedTracker.noteDropped(
                     sceneRevision: event.token.sceneRevision, wasEffective: corr.isEffectiveContentChange, at: now
@@ -363,12 +344,11 @@ final class TerminalSurfaceMailbox: Sendable {
                     box.pendingDroppedPresentationRetry = true
                     box.pendingDroppedPresentationWasEffective = box.droppedTracker.targetWasEffective
                     box.pendingDroppedPresentationBackoffDeadline = drop.retryDeadline
-                    wakeRetry = wakeRetry || box.policy.isRenderable
+                    wakeRetry = box.policy.isRenderable
                 }
             }
-            return (true, nil, wakeRetry, false, presSp, box.submissionRecords[id], mergedEvent, slotRelease, nil, nil)
+            return (true, nil, wakeRetry, false, presSp, box.submissionRecords[id], mergedEvent, nil, nil)
         }
-        out.slotRelease?.releaseOnce()
         if let sp = out.presSp { diagnostics.signposter.endInterval(.presented, sp.state) }
         guard out.eligible else { return (out.wake, false) }
         diagnostics.recordPresentation(event: out.merged, inputToPresentDuration: out.latency)
@@ -377,33 +357,21 @@ final class TerminalSurfaceMailbox: Sendable {
         return (out.wake, out.realPresent)
     }
 
-    /// B6 recovery when `MTLCommandBuffer.addCompletedHandler` fired but QuartzCore silently dropped
-    /// `MTLDrawable.addPresentedHandler`: reclaims leaked drawable slots/signposts for completed
-    /// submissions and transitions `droppedTracker` to B6 bounded retry so the surface never hangs.
+    /// Retry a missing presentation even when no new output arrives. GPU capacity is already free.
     func handleMissingPresentationWatchdog(
         upToSubmissionID: UInt64, now: ContinuousClock.Instant, diagnostics: TerminalRenderDiagnostics
     ) -> (wasEffective: Bool, retryDeadline: ContinuousClock.Instant?)? {
-        let out = storage.withLock { box -> (retry: (Bool, ContinuousClock.Instant?)?, releases: [OnceDrawableSlotRelease], signposts: [SendableSignpostState], dropEvent: TerminalGPUPresentedEvent?) in
-            guard !box.isClosed, box.droppedTracker.hasUnpresentedTarget, upToSubmissionID > box.lastPresentedSubmissionID else { return (nil, [], [], nil) }
-            var releases: [OnceDrawableSlotRelease] = []; var signposts: [SendableSignpostState] = []
-            for id in Array(box.inFlightDrawableReleases.keys) where id <= upToSubmissionID && !box.activeSubmissionIDs.contains(id) {
-                if let rel = box.inFlightDrawableReleases.removeValue(forKey: id) { releases.append(rel) }
-                if let sp = box.inFlightPresentSignposts.removeValue(forKey: id) { signposts.append(sp) }
-                box.inFlightSnapshots.removeValue(forKey: id)
-            }
-            for id in Array(box.inFlightPresentSignposts.keys) where id <= upToSubmissionID && !box.activeSubmissionIDs.contains(id) {
-                if let sp = box.inFlightPresentSignposts.removeValue(forKey: id) { signposts.append(sp) }; box.inFlightSnapshots.removeValue(forKey: id)
-            }
-            if !releases.isEmpty { box.waitingForInFlightRelease = false }
+        let out = storage.withLock { box -> (retry: (Bool, ContinuousClock.Instant?)?, signposts: [SendableSignpostState], dropEvent: TerminalGPUPresentedEvent?) in
+            guard !box.isClosed, box.droppedTracker.hasUnpresentedTarget, upToSubmissionID > box.lastPresentedSubmissionID else { return (nil, [], nil) }
+            let signposts = box.submissionRecords.drainPresentations(through: upToSubmissionID)
             var dropEvent: TerminalGPUPresentedEvent?
             if var rec = box.submissionRecords[upToSubmissionID] {
                 rec.correlation.presentedTime = 0; box.submissionRecords[upToSubmissionID] = rec
                 dropEvent = TerminalGPUPresentedEvent(token: rec.token, presentedTime: 0, callbackInvokedTime: now, correlation: rec.correlation)
             }
             let drop = box.droppedTracker.noteDropped(sceneRevision: box.droppedTracker.targetSceneRevision, wasEffective: box.droppedTracker.targetWasEffective, at: now)
-            return (drop.shouldRetry ? (box.droppedTracker.targetWasEffective, drop.retryDeadline) : nil, releases, signposts, dropEvent)
+            return (drop.shouldRetry ? (box.droppedTracker.targetWasEffective, drop.retryDeadline) : nil, signposts, dropEvent)
         }
-        for rel in out.releases { rel.releaseOnce() }
         for sp in out.signposts { diagnostics.signposter.endInterval(.presented, sp.state) }
         if let event = out.dropEvent { diagnostics.recordPresentation(event: event, inputToPresentDuration: nil) }
         return out.retry
@@ -414,9 +382,9 @@ final class TerminalSurfaceMailbox: Sendable {
         box.pendingDroppedPresentationWasEffective = false; box.pendingDroppedPresentationBackoffDeadline = nil
     }
     static func drainAllSignposts(_ box: inout State) -> ([SendableSignpostState], [SendableSignpostState]) {
-        let gpu = Array(box.inFlightGPUSignposts.values); let pres = Array(box.inFlightPresentSignposts.values)
-        box.inFlightGPUSignposts.removeAll(keepingCapacity: true); box.inFlightPresentSignposts.removeAll(keepingCapacity: true)
-        return (gpu, pres)
+        let gpu = Array(box.inFlightGPUSignposts.values)
+        box.inFlightGPUSignposts.removeAll(keepingCapacity: true)
+        return (gpu, box.submissionRecords.drainPresentations())
     }
     static func endSignposts(gpu: [SendableSignpostState], presented: [SendableSignpostState], diagnostics: TerminalRenderDiagnostics) {
         for sp in gpu { diagnostics.signposter.endInterval(.gpuComplete, sp.state) }

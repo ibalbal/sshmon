@@ -177,15 +177,11 @@ extension TerminalSurfaceMailbox {
             box.boundTicket = ticket
             box.activeBinding = nil; box.activeSourceID = newSessionID
 
-            let tuple = sessionGate.update { t in
-                t.sessionID = newSessionID; t.bindingGeneration &+= 1
-                if crossSession { t.surfaceGeneration &+= 1 }
-            }
+            let tuple = sessionGate.advanceBinding(to: newSessionID)
             Self.resetDroppedPresentationState(&box)
             if crossSession {
                 box.publishedSnapshot = nil; box.publishedSceneRevision = 0
                 box.lastPresentedSubmissionID = 0; box.pendingAsyncFailureSubmissionID = 0
-                box.inFlightSnapshots.removeAll(keepingCapacity: true)
             }
             box.pendingRebind = TerminalPendingSourceRebind(
                 source: source, clearColorOverride: clearColor, isCrossSession: crossSession,
@@ -218,9 +214,8 @@ extension TerminalSurfaceMailbox {
             box.activeBinding = nil; box.activeSourceID = 0
             box.publishedSnapshot = nil; box.publishedSceneRevision = 0; box.lastPresentedSubmissionID = 0
             Self.resetDroppedPresentationState(&box)
-            box.inFlightSnapshots.removeAll(keepingCapacity: true)
             let (gpuSp, presSp) = Self.drainAllSignposts(&box)
-            let tuple = sessionGate.update { t in t.sessionID = 0; t.bindingGeneration &+= 1; t.surfaceGeneration &+= 1 }
+            let tuple = sessionGate.advanceBinding(to: 0)
             box.pendingCrossSessionTransition = true
             box.pendingRebind = TerminalPendingSourceRebind(
                 source: nil, clearColorOverride: nil, isCrossSession: true,
@@ -243,9 +238,9 @@ extension TerminalSurfaceMailbox {
             box.activeBinding = nil; box.activeBindingIdentity = .unbound; box.publishedSnapshot = nil
             box.lastPresentedSubmissionID = 0; box.onPresentedSnapshot = nil; box.onBindingIdentityChanged = nil
             Self.resetDroppedPresentationState(&box)
-            box.inFlightSnapshots.removeAll(); box.inFlightSubmitTimes.removeAll()
+            box.inFlightSubmitTimes.removeAll()
             let (gpuSp, presSp) = Self.drainAllSignposts(&box)
-            _ = sessionGate.update { t in t.sessionID = 0; t.surfaceGeneration &+= 1; t.bindingGeneration &+= 1 }
+            _ = sessionGate.advanceBinding(to: 0)
             return (old, gpuSp, presSp)
         }
         Self.endSignposts(gpu: result.1, presented: result.2, diagnostics: diagnostics)
