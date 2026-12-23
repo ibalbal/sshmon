@@ -314,7 +314,7 @@ extension SSHShellView {
 
     func handleKeyUp(with event: NSEvent) {
         guard keyPressRoutes.removeValue(forKey: event.keyCode) == .terminal,
-              acceptsShellInput, !hasMarkedText() else { return }
+              acceptsShellInput else { return }
         if let keyEvent = MacTerminalEventMapper.keyEvent(
             from: event,
             eventType: .release,
@@ -387,8 +387,12 @@ extension SSHShellView {
     }
 
     func emitKeyInput(_ keyEvent: TerminalKeyEvent, from event: NSEvent?) {
-        if let event, !event.isARepeat {
-            keyPressRoutes[event.keyCode] = .terminal
+        if let event {
+            if event.isARepeat {
+                guard keyPressRoutes[event.keyCode] == .terminal else { return }
+            } else {
+                keyPressRoutes[event.keyCode] = .terminal
+            }
         }
         dispatchInteractiveInput(.key(keyEvent), recordActivity: true)
     }
