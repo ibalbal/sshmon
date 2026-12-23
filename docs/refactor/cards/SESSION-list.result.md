@@ -167,3 +167,74 @@ xcodebuild … -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests \
 ### 未完成 / 进 BACKLOG
 - 远端标签的身份仍取自锚点对象：锚点被原地替换后，它是一个不在树里的「标签对象」，生命周期由容器的 `panes` 管理。更彻底的做法是把 SSH 标签也拆成独立的标签对象，与 `terminalSessions: [SSHTerminalSession]` 的结构重构一起做。
 - `activeWorkbenchLocalSessionID(in:)` 返回的已经是标签 ID，但名字没改，留待顺手重命名。
+
+## 返工 1 补完（回应 `docs/refactor/dispatch/SESSION-list-rereview-codex.last.md` 的 3 处漏迁）
+
+原则：标签身份（tab UUID）和窗格/会话身份（pane / session ID）是两种值。每个使用方只用其中一种，换算只发生在所有者处。
+
+### 做了什么
+1. **冷启动原样恢复 tab UUID。**
+   - `layoutRecord.tabID` 改存容器自身的 `id`。
+   - 规划阶段：本机标签保留记录里的 `tabID`；远端标签仍以主窗格为身份，主窗格丢失时改用第一个存活的窗格。
+   - `registerLocalPTYSession(_:as:)` 改为由调用方传入身份，自己不再生成。新标签传 `UUID()`，`restoreLocalTab` 传 `plan.tabID`，`restoreLocalLeaf` 传 `UUID()` 并返回新 tab 的 id。
+   - `existingRestoredWorkbenchTabID` 和 `resolveWorkbenchNodeID` 按 `localTabs[tabID]` 查找。
+   - 旧清单格式不做兼容。
+2. **命令完成回调**：本机回调先通过 `localTab(containingPane:)` 把窗格换成所在的 tab，再交给 Bot（远端原本就传 tab id）。broker 事件同样先换成 tab，再更新侧栏项并同步 Bot，走 `WorkbenchAppState.boundSessionID(forPane:)`。
+3. **内联审批**：审批只认发起审批的窗格。
+   - `matchingApproval` 改收 `localPaneIDs`（当前标签的叶子），以及 `botPaneIDs`（来自 `paneIDs(boundTo:)`：Bot 的本机标签下的窗格、远端会话、Bot 自身）。
+   - 侧栏标签项用该标签任一窗格的审批。
+   - 清除审批时用 `localTabs[item].contains(pane)` 判断。
+   - `focusWorkbenchApproval` 先聚焦发起的窗格，再按 tab 选中。
+   - Bot 自治授权按 `boundSessionID(forPane:)` 找 Bot。
+4. **Directory ref 统一**：本机行的 ref 改为 `.init(tabID: tab.id, paneID: pane.id)`，与远端同形；原先 `tabID` 字段里存的是窗格 ID。
+   - 新增 `directoryLocalPane(ref)`。`directoryCore`、`directoryDisplayTitle`、`directoryWorkingDirectory`、`directoryTab`、`focusDirectoryTab`、`openDirectorySession`、`removeDirectoryDisplay`、`bindManagement`、`startShellReplacing` 全部改为先取 tab 再取窗格。
+   - `ref.paneID == nil` 不再用来判断「本机」。
+5. **按身份拆分查找**：
+   - `localTab(containing:)`（tab 或窗格都能传）拆成 `localTabs[tabID]` 和 `localTab(containingPane:)`。
+   - `localPTYSession(for:)` 只接收窗格 ID。
+   - `selectWorkbenchSession` 的本机分支只接收 tab ID；手里只有窗格的调用方（审批、`focusTerminalTarget`）先换算。
+   - `focusDisplayedWorkbenchTerminal` 的 `tabID` / `paneID` 两个参数各按自己的身份查找。
+
+### 删除的符号
+- `WorkbenchAppState.localTab(containing:)`
+- `registerLocalPTYSession(_:) -> UUID`（由 `registerLocalPTYSession(_:as:)` 取代）
+- `matchingApproval(... localSession:bot:)` 的这两个参数
+- `localPTYSession(for:)` 对 tab ID 的兜底
+- 本机 ref「`paneID == nil`」的约定
+
+### 改动的文件（本节新增）
+- 生产代码：
+  - `App/macOS/Workbench/WorkbenchState.swift`、`WorkbenchLocalTab.swift`、`WorkbenchRootView.swift`、`WorkbenchWindowController.swift`、`WorkbenchBrokerCoordinator.swift`
+  - `App/macOS/Workbench/Bots/AppModel+WorkbenchBotIO.swift`、`Bots/AppModel+WorkbenchBots.swift`
+  - `App/macOS/Terminal/Session/MacTerminalColdRestoreCoordinator.swift`、`AppModel+TerminalFeatures.swift`、`MacSessionCommands.swift`
+  - `App/macOS/App/AppModel+TerminalColdRestore.swift`、`AppModel+WorkbenchSessions.swift`、`AppModel+WorkbenchActions.swift`、`AppModel+SessionDirectory.swift`、`AppModel+SessionManagement.swift`、`AppModel+SessionReplacement.swift`、`AppModel+Workbench.swift`
+- 测试：
+  - 新增 `App/Tests/SSHMonAppTests/WorkbenchTabIdentityTests.swift`。
+  - 修改 `WorkbenchSessionReplacementTests.swift`、`MacParityTests.swift`（冷启动后 tab UUID 不变；丢失首个窗格后选中项仍是原 tab）、`MacSessionDirectoryReviewTests.swift`、`MacP205CDFix2RegressionTests+WindowIsolation.swift`、`MacP205CDFix3RegressionTests.swift`、`MacP205CDFix3RegressionTests+StageMatrix.swift`、`WorkbenchShellTests.swift`。
+
+### 测试
+- **RED**（`.build/session-list/rework-fin-red.log`）：临时把生产代码改回旧行为（恢复时生成新 UUID、完成回调传窗格 ID、侧栏按 tab ID 查审批），跑完已恢复。
+  - `testBotBoundLocalTabSurvivesColdRestore` 报 `XCTUnwrap failed … The tab keeps its persisted identity`。
+  - `testLocalCommandCompletionReachesTheTabsBot` 报 `Timed out waiting for completion synced to the bot`。
+  - `testLocalInlineApprovalMatchesThePaneThatAsked` 报 `("nil") is not equal to ("Optional("local-ask")")`。
+- **GREEN**（`.build/session-list/rework-fin-green.log`，使用 `TEST_RUNNER_AIRTTY_DATA_ROOT` 临时根）：在上一节 19 个类的基础上加 `ObservationAndActivitySnapshotTests`。结果为 `** TEST SUCCEEDED **`、rc=0、177 passed、0 failed。
+- **四项检查**全部 PASS：unwired-hooks（134 / 122 / 12）、data-isolation、`SSHMON_MAS_BUILD=NO` apple-standards、go-file-size。
+- 没有跑全量门禁。
+
+### 身份清单（rg `localTab` / `localPTYSessions[` / `tabID`，App/macOS 生产代码）
+- **tab UUID**
+  - `localTabs[...]`：舞台 `.local(tabID:, paneID:)` / `.localTerminal`、`WorkbenchRootView`（`activeLocalPTYSession`、审批的叶子）、`WorkbenchRootView+Stage:282`、`+Resizers:90`、`WorkbenchCommandRouter` 222/368/383、`WorkbenchM3Wiring:339`、`WorkbenchWindowController` 129/227/368、`MacSessionCommands:81`
+  - `AppModel+WorkbenchActions` 172/229（`selectWorkbenchSession`）、`AppModel+WorkbenchSessions` 62/71/78/259（注册、刷新、启动聚焦）
+  - `AppModel+TerminalColdRestore`（恢复、存盘、选中、节点解析）、`AppModel+SessionDirectory` 的 `directoryTab` / `directoryLocalPane`、`AppModel+SessionReplacement`
+  - Bot：`AppModel+WorkbenchBotIO` 30/128、`AppModel+WorkbenchBots:185`
+  - `TerminalOpenTabRef.tabID`（本机和远端都是）、`TabRecord.tabID` / `TabPlan.tabID`（本机）
+  - `WorkbenchSessionItem.id`（`LocalPTYSession.swift:383`）、`selectedSessionID`、Bot 的 `sessionIDs` / `terminalLinks`
+- **窗格 ID**
+  - `localPTYSessions[...]`：`AppModel+WorkbenchSessions` 122/149/180/190（重启、关闭；调用方是容器的 closeTab 和舞台的 restart，传的都是窗格）、`AppModel+TerminalColdRestore` 147/157 和 `AppModel+SessionManagement:210`（存档 ID 就是窗格 ID）、`WorkbenchBrokerCoordinator:194`、`localPTYSession(for:)`（`WorkbenchM3Wiring:372`，写入目标）
+  - `localTab(containingPane:)`：`AppModel+WorkbenchActions:55`（呈现检测，调用方传窗格）、`AppModel+WorkbenchSessions` 200/304、`AppModel+WorkbenchBotIO:76`、`AppModel+TerminalFeatures` 118/173
+  - 其他：`TerminalOpenTabRef.paneID`（本机）、`WorkbenchPendingApproval.sessionID`、broker 事件 `sessionId`、启动请求 `sessionID`（`LocalPTYSession.swift:279`）
+- **换算点（只在所有者处）**：`WorkbenchAppState.localTab(containingPane:)`、`boundSessionID(forPane:)`、`paneIDs(boundTo:)`、`AppModel.directoryLocalPane(_:)`
+- **未改，留待复核**
+  - `TerminalSplitContainer.focusedSessionID` 的 `?? id`：活容器的树不会为空，这个分支走不到；SSH 的 `id` 就是锚点窗格。
+  - Autopilot `drillTerminal` 的 `primarySessionID`：来源是外部报告，本卡没有追查。
+  - 远端标签仍以锚点为身份，已在上一节记入 BACKLOG。
