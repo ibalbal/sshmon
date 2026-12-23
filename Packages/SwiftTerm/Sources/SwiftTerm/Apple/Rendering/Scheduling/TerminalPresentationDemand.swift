@@ -51,11 +51,9 @@ extension TerminalSurfaceRenderFlags {
         } else if control.droppedID == id {
             demand.retry()
             scheduler.recordDroppedPresentation(at: now)
-        } else if scheduler.consumeExpiredPresentationWatchdog(at: now) {
-            if mailbox.hasActiveGPUWork {
-                scheduler.armPresentationWatchdog(at: now)
-                return
-            }
+        } else if scheduler.consumeOverduePresentationReceipt(
+            gpuCompletedAt: control.completedSuccessID >= id ? control.completedSuccessTime : nil, at: now
+        ) {
             mailbox.recordMissingPresentation(upToSubmissionID: id, now: now, diagnostics: diagnostics)
             demand.retry()
             scheduler.recordDroppedPresentation(at: now)
