@@ -1,0 +1,44 @@
+Test Suite 'Selected tests' started at 2026-12-23 21:56:17.576.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-23 21:56:17.577.
+Test Suite 'TerminalRenderOcclusionTests' started at 2026-12-23 21:56:17.577.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionAfterResumeWakesWaitingFrameWithoutMoreOutput]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionAfterResumeWakesWaitingFrameWithoutMoreOutput]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionOutlivesSurfaceAndReturnsCapacity]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testCompletionOutlivesSurfaceAndReturnsCapacity]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testContinuousCompletionsWithoutPresentationThenRealScanout]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testContinuousCompletionsWithoutPresentationThenRealScanout]' passed (0.011 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testDrawableTimeoutBackoffStartsAtReturnAndLetsSiblingRender]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testFailedCompletionWithoutPresentationReleasesSlotAndRetries]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testFailedCompletionWithoutPresentationReleasesSlotAndRetries]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testLatePresentationReceiptAfterGPUCompletionIsNotADrop]' started.
+/Users/y/data/ios/sshmon-wt/render-idle/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:277: error: -[SwiftTermTests.TerminalRenderOcclusionTests testLatePresentationReceiptAfterGPUCompletionIsNotADrop] : XCTAssertNil failed: "submitted(token: SwiftTerm.TerminalSubmissionToken(sessionID: 55, surfaceGeneration: 2, deviceGeneration: 1, bindingGeneration: 1, sceneRevision: 1, submissionID: 211))" - A late receipt is not a drop
+/Users/y/data/ios/sshmon-wt/render-idle/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:280: error: -[SwiftTermTests.TerminalRenderOcclusionTests testLatePresentationReceiptAfterGPUCompletionIsNotADrop] : XCTAssertNil failed: "Instant(_value: 1650010.383814875 seconds)" - Presented idle surface must not keep a timer
+/Users/y/data/ios/sshmon-wt/render-idle/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:281: error: -[SwiftTermTests.TerminalRenderOcclusionTests testLatePresentationReceiptAfterGPUCompletionIsNotADrop] : XCTAssertEqual failed: ("2") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/render-idle/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:282: error: -[SwiftTermTests.TerminalRenderOcclusionTests testLatePresentationReceiptAfterGPUCompletionIsNotADrop] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("199942")")
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testLatePresentationReceiptAfterGPUCompletionIsNotADrop]' failed (0.256 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testLostReceiptRetriesOneTimeoutAfterSlowGPUCompletion]' started.
+/Users/y/data/ios/sshmon-wt/render-idle/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:295: error: -[SwiftTermTests.TerminalRenderOcclusionTests testLostReceiptRetriesOneTimeoutAfterSlowGPUCompletion] : XCTAssertNil failed: "submitted(token: SwiftTerm.TerminalSubmissionToken(sessionID: 55, surfaceGeneration: 2, deviceGeneration: 1, bindingGeneration: 1, sceneRevision: 1, submissionID: 213))" - Completion is not a drop
+/Users/y/data/ios/sshmon-wt/render-idle/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderOcclusionTests.swift:299: error: -[SwiftTermTests.TerminalRenderOcclusionTests testLostReceiptRetriesOneTimeoutAfterSlowGPUCompletion] : failed - Lost receipt must retry one timeout after GPU completion
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testLostReceiptRetriesOneTimeoutAfterSlowGPUCompletion]' failed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testOlderPresentationCannotRetireNewerDroppedOutput]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testOlderPresentationCannotRetireNewerDroppedOutput]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testRejectedSubmissionAndNonScreenCompletionEachReturnOneSlot]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testRejectedSubmissionAndNonScreenCompletionEachReturnOneSlot]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testResumeAfterOccludedCompletionsWithoutPresentation]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testResumeAfterOccludedCompletionsWithoutPresentation]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testSilentDisplayLinkAfterDropPresentsLatestOutputAndFontThenSleeps]' started.
+Test Case '-[SwiftTermTests.TerminalRenderOcclusionTests testSilentDisplayLinkAfterDropPresentsLatestOutputAndFontThenSleeps]' passed (0.000 seconds).
+Test Suite 'TerminalRenderOcclusionTests' failed at 2026-12-23 21:56:17.850.
+	 Executed 11 tests, with 6 failures (0 unexpected) in 0.272 (0.273) seconds
+Test Suite 'TerminalRenderSurfaceTests' started at 2026-12-23 21:56:17.850.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testB6GPUCompletionReturnsSlotAndWatchdogRetriesMissingPresentationWithoutPolling]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testB6GPUCompletionReturnsSlotAndWatchdogRetriesMissingPresentationWithoutPolling]' passed (0.000 seconds).
+Test Suite 'TerminalRenderSurfaceTests' passed at 2026-12-23 21:56:17.850.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'SwiftTermTests.xctest' failed at 2026-12-23 21:56:17.850.
+	 Executed 12 tests, with 6 failures (0 unexpected) in 0.272 (0.274) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 21:56:17.850.
+	 Executed 12 tests, with 6 failures (0 unexpected) in 0.272 (0.275) seconds
+Note: Some test targets reported failures:
+  - SwiftTermTests (XCTest)
