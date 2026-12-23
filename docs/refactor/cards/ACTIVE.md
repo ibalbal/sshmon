@@ -18,5 +18,7 @@
 | 测试基础设施（偶发崩溃 + 产物保留） | — | — | ✅ 2026-12-23 合入 ef5d915c |
 | 渲染授权锁 ABBA 死锁 | — | — | ✅ 2026-12-23 合入 d8aef7f4（Codex 实现 + 复审 APPROVE） |
 | P2-06C-E 共同删除 | — | — | ✅ 2026-12-23 合入 3a29bbd8（返工 1 轮，Codex APPROVE，双轨 PASS） |
+| P2-05D-1 Workbench 状态 App 级 / 窗口级拆分 | Codex（worktree `sshmon-wt/p2-05d-1`） | App/macOS（Workbench、AppModel+Workbench*、TerminalColdRestore 中的窗口状态）、App/Tests | 执行中（2026-12-23） |
+| P2-0506D-0 Core 会话目录 + 存档 serverID | Codex（worktree `sshmon-wt/p2-0506d-0`） | Packages/SSHMonKit Terminal（Directory、Checkpoint*）及其测试 | 执行中（2026-12-23） |
 
 各卡完成情况见 [TASKS.md](../TASKS.md)。
