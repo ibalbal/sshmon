@@ -193,3 +193,7 @@
 - **迟到的真实上屏留下旧快照**（`TerminalSubmissionRecordRing.swift:47-55`、`TerminalRenderSurfaceMailbox.swift:298-325`）：watchdog 超时后会重提这一帧，原来那帧随后才真实上屏，而重提的那帧又被丢弃。如果之后没有任何新输出，屏幕和快照就对不上。只在很窄的窗口里出现。
 - **`TerminalRenderSurfaceTypes.swift:56-59` 的公开 `update` 在锁内执行调用方传入的闭包**：这违反 AGY-CODE-RULES 第 3 条，早就存在。新增的 `advanceBinding` 已经避开了这个问题，旧调用方应该逐步迁移过去，最后删除 `update`。
 - **实机验收补一项**：在台前调度里，窗口被遮挡时运行 `seq 1 200000`，切回前台后画面应显示到最后一行，并且后续输入能正常刷新；遮挡期间渲染线程不应出现连续 1 秒的阻塞。
+
+### P2 · 没有窗口时按 ⌘T，可能连到第一台远程服务器（P2-05D-1 收尾时 Claude 发现）
+- `ApplicationDelegate+MainMenu.swift:24-33` 的 `fallbackMenuHostID()`：没有任何 key 窗口时，依次取全局 `selectedID`、`orderedDockServers.first`。结果是 ⌘T 新开的终端可能连到第一台远程服务器，而不是本机。不会执行任何命令，但不符合预期（Terminal / iTerm 的习惯是新开本机 shell）。
+- 修法：没有窗口时，⌘T 固定打开「这台 Mac」，删掉这条回退链。与「等待路由」那条 P1 一起并入 05D-2。
