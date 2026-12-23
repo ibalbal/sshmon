@@ -215,7 +215,7 @@ struct MonitorDockView: View {
     @ViewBuilder private var dockMenu: some View {
         Button("收起服务器列表", action: onCollapse)
         Divider()
-        Button("打开主工作台") { model.openPrimaryWorkbenchWindow(selecting: model.selectedID, focus: true) }
+        Button("打开工作台") { model.workbenchRouter.ensureWindow(selecting: model.selectedID, focus: true) }
         Button("添加服务器…", action: session.addServer)
         Button("侧边栏设置…", action: session.showSettings)
         expandedOverflowMenu
@@ -227,7 +227,7 @@ struct MonitorDockView: View {
         Button("在新窗口打开终端") { session.openTerminal(server.id, inNewWindow: true) }
         Button("打开 SFTP 文件管理") { session.openSFTP(server.id) }
         Button("在新窗口打开 SFTP") { session.openSFTP(server.id, inNewWindow: true) }
-        Button("在主工作台中打开") { session.detach(server.id) }
+        Button("在工作台中打开") { session.detach(server.id) }
         Button(model.dockPreferences.favorites.contains(server.id) ? "取消收藏" : "收藏并排在前面") { session.favorite(server.id) }
         Divider()
         Button(state.isMonitoring || state.connecting ? "断开连接" : "开始监控") {

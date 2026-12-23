@@ -5,7 +5,7 @@ extension WorkbenchRootView {
     func mainStage(
         stage: WorkbenchStageContent,
         bot: WorkbenchBot?,
-        orchStore: OrchestrationWorkbenchStore,
+        orchStore: OrchestrationPanelState,
         sidebarShown: Bool,
         stageHeight: CGFloat
     ) -> some View {
@@ -42,7 +42,9 @@ extension WorkbenchRootView {
 
                 if bot == nil && state.autopilotVisible {
                     WorkbenchAutopilotOverlayStrip(
-                        store: model.autopilotStore(for: state),
+                        store: model.autopilotPanel(for: state),
+                        model: model,
+                        state: state,
                         nodes: nodes,
                         maxHeight: autopilotCap
                     )
@@ -138,7 +140,7 @@ extension WorkbenchRootView {
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.width
             } action: { newWidth in
-                state.updateStageWidth(newWidth)
+                model.updateWorkbenchStageWidth(newWidth, in: state)
             }
         }
     }
@@ -220,7 +222,6 @@ extension WorkbenchRootView {
                 },
                 onArchiveBot: {
                     botStore.archiveBot(bot.id)
-                    if state.selectedBotID == bot.id { state.selectedBotID = nil }
                 }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -281,7 +282,7 @@ extension WorkbenchRootView {
             if let localPTY = model.localPTYSession(for: sessionID) {
                 WorkbenchLocalTerminalPane(
                     activeSession: localPTY,
-                    onRestartSession: { model.restartLocalPTYSession(localPTY.id) }
+                    onRestartSession: { model.restartLocalPTYSession(localPTY.id, in: ownerWindow) }
                 )
                 .equatable()
                 .accessibilityIdentifier(WorkbenchStageAccessibility.terminalIdentifier(for: sessionID))

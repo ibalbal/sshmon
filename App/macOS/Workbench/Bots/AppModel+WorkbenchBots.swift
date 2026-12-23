@@ -8,7 +8,7 @@ extension AppModel {
 
     /// Lazy shared `WorkbenchBotStore` persisted atomically (`0600`) under App Support `workbench_bots.json`.
     var workbenchBotStore: WorkbenchBotStore {
-        let wb = workbenchState
+        let wb = workbenchApp
         if let existing = wb.botStore { return existing }
         let persistence: WorkbenchBotPersistence? = isDemo
             ? nil
@@ -37,6 +37,13 @@ extension AppModel {
     }
 
     private func wireBotStoreCallbacks(_ store: WorkbenchBotStore) {
+        store.onBotRemoved = { [weak self] id in
+            guard let self else { return }
+            for window in workbenchWindows where window.state.selectedBotID == id {
+                window.state.selectedBotID = nil
+                reconcileStagePresentation(in: window.state)
+            }
+        }
         store.onEnsureSession = { [weak self] nodeID, directory in
             self?.spawnOwnedBotSession(on: nodeID, directory: directory)
         }
@@ -63,7 +70,7 @@ extension AppModel {
         }
         store.onIsViewingConversation = { [weak self] botID in
             guard let self else { return false }
-            let states = self.workbenchState.windowControllers.map(\.state) + [self.workbenchState]
+            let states = self.workbenchWindows.map(\.state)
             return states.contains {
                 let stage = self.resolveWorkbenchStage(in: $0)
                 return stage.botID == botID && stage.isShowingBotConversation
@@ -72,18 +79,19 @@ extension AppModel {
         store.onHealthyEngines = { [weak self] excluded in
             self?.workbenchQuotaCoordinator.healthyEngines(excluding: excluded) ?? []
         }
-        store.onDidPromoteSession = { [weak self] sessionID in
-            guard let self else { return }
-            if let nodeID = self.nodeID(forSessionID: sessionID) {
-                self.selectWorkbenchSession(nodeID: nodeID, sessionID: sessionID)
-            }
-            self.notifyWorkspaceSessionsChanged()
+    }
+
+    func promoteBotSession(_ sessionID: UUID, from botID: UUID, in controller: WorkbenchWindowController?) {
+        guard workbenchBotStore.detachSessionToStandalone(sessionID, from: botID) else { return }
+        if let nodeID = nodeID(forSessionID: sessionID), let controller {
+            selectWorkbenchSession(nodeID: nodeID, sessionID: sessionID, in: controller)
         }
+        notifyWorkspaceSessionsChanged()
     }
 
     /// Lazy shared `WorkbenchQuotaCoordinator` (60s local Codex JSONL + daemon IPC + passive parser).
     var workbenchQuotaCoordinator: WorkbenchQuotaCoordinator {
-        let wb = workbenchState
+        let wb = workbenchApp
         if let existing = wb.quotaCoordinator { return existing }
         let daemonClient: MeshIPCClient? = {
             #if SSHMON_MAS
@@ -111,7 +119,7 @@ extension AppModel {
     }
 
     func nodeID(forSessionID sessionID: UUID) -> UUID? {
-        if workbenchState.localSessions.contains(where: { $0.id == sessionID }) {
+        if workbenchApp.localSessions.contains(where: { $0.id == sessionID }) {
             return WorkbenchNodeItem.localMacNodeID
         }
         return session(byTabID: sessionID)?.server.id
@@ -129,8 +137,8 @@ extension AppModel {
         directory: String? = nil,
         in controller: WorkbenchWindowController? = nil
     ) {
-        let resolvedController = controller ?? workbenchWindowController
-        let wb = resolvedController?.state ?? workbenchState
+        let resolvedController = controller ?? workbenchRouter.ensureWindow()
+        let wb = resolvedController.state
         let targetNode = nodeID ?? wb.selectedNodeID
         let cleanDir = directory?.trimmingCharacters(in: .whitespacesAndNewlines)
         wb.createBotInitialNodeID = targetNode
@@ -150,8 +158,8 @@ extension AppModel {
         stageMode: WorkbenchBotStageMode = .conversation,
         in controller: WorkbenchWindowController? = nil
     ) {
-        let resolvedController = controller ?? workbenchWindowController
-        let wb = resolvedController?.state ?? workbenchState
+        let resolvedController = controller ?? workbenchRouter.ensureWindow()
+        let wb = resolvedController.state
         let store = workbenchBotStore
         guard let bot = store.bot(id: botID) else { return }
 
@@ -164,7 +172,7 @@ extension AppModel {
             store.markRead(botID)
         }
 
-        let visibleWin = (resolvedController?.window.isVisible == true) ? resolvedController?.window : nil
+        let visibleWin = resolvedController.window.isVisible ? resolvedController.window : nil
         let stage = resolveWorkbenchStage(in: wb)
         if let terminal = stage.terminal, let hostNodeID = nodeID(forSessionID: terminal.tabID) {
             wb.selectedNodeID = hostNodeID
@@ -186,11 +194,11 @@ extension AppModel {
         } else {
             let primary = bot.primaryNodeID
             wb.selectedNodeID = primary
-            wb.selectedSessionID = bot.activeSessionID
+            wb.selectedSessionID = bot.sessionForDisplay(selected: wb.selectedSessionID)
             wb.reconcileCompanionTab(isLocal: primary == WorkbenchNodeItem.localMacNodeID)
             syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
         }
-        resolvedController?.updateWindowTitle()
+        resolvedController.updateWindowTitle()
         refreshDetailVisibility()
     }
 
@@ -199,7 +207,6 @@ extension AppModel {
     }
 
     func switchBotActiveSession(botID: UUID, sessionID: UUID, in controller: WorkbenchWindowController? = nil) {
-        workbenchBotStore.selectBotSession(sessionID, in: botID)
         selectWorkbenchBot(botID, stageMode: .terminal(sessionID), in: controller)
     }
 
@@ -209,15 +216,15 @@ extension AppModel {
         openInSplit: Bool = false,
         in controller: WorkbenchWindowController? = nil
     ) {
-        let resolvedController = controller ?? workbenchWindowController
-        let wb = resolvedController?.state ?? workbenchState
+        let resolvedController = controller ?? workbenchRouter.ensureWindow()
+        let wb = resolvedController.state
         let store = workbenchBotStore
         guard let bot = store.bot(id: botID) else { return }
 
         let targetSessionID: UUID?
         if let preferred = preferredSessionID, bot.sessionIDs.contains(preferred) {
             targetSessionID = preferred
-        } else if let existing = bot.activeSessionID ?? bot.sessionIDs.first {
+        } else if let existing = bot.sessionForDisplay(selected: wb.selectedSessionID) ?? bot.sessionIDs.first {
             targetSessionID = existing
         } else {
             let primaryName = nodeName(for: bot.primaryNodeID)
@@ -231,7 +238,7 @@ extension AppModel {
             )
         }
         guard let sid = targetSessionID else { return }
-        store.selectBotSession(sid, in: bot.id)
+        wb.selectedSessionID = sid
         if openInSplit {
             wb.botSplitTerminalVisible = true
             selectWorkbenchBot(bot.id, stageMode: .conversation, in: resolvedController)
@@ -241,8 +248,8 @@ extension AppModel {
     }
 
     func toggleBotSplitTerminal(for botID: UUID, in controller: WorkbenchWindowController? = nil) {
-        let resolvedController = controller ?? workbenchWindowController
-        let wb = resolvedController?.state ?? workbenchState
+        let resolvedController = controller ?? workbenchRouter.ensureWindow()
+        let wb = resolvedController.state
         if wb.botSplitTerminalVisible {
             wb.botSplitTerminalVisible = false
             selectWorkbenchBot(botID, stageMode: .conversation, in: resolvedController)
@@ -263,8 +270,8 @@ extension AppModel {
         goal: String = "",
         in controller: WorkbenchWindowController? = nil
     ) -> WorkbenchBot {
-        let resolvedController = controller ?? workbenchWindowController
-        let wb = resolvedController?.state ?? workbenchState
+        let resolvedController = controller ?? workbenchRouter.ensureWindow()
+        let wb = resolvedController.state
         let node = targetNodeID ?? wb.selectedNodeID
         let bot = workbenchBotStore.createBot(
             name: name, goal: goal, primaryNodeID: node, workingDirectory: workingDirectory,
@@ -279,8 +286,8 @@ extension AppModel {
     }
 
     func toggleWorkbenchCommandBar(in controller: WorkbenchWindowController? = nil) {
-        let resolvedController = controller ?? workbenchWindowController
-        let wb = resolvedController?.state ?? workbenchState
+        let resolvedController = controller ?? workbenchRouter.ensureWindow()
+        let wb = resolvedController.state
         if let botID = wb.selectedBotID {
             if !wb.botStageMode.isConversation {
                 switchBotToConversation(botID: botID, in: resolvedController)
@@ -306,8 +313,8 @@ extension AppModel {
     ) -> WorkbenchBot? {
         let trimmed = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let resolvedController = controller ?? workbenchWindowController
-        let wb = resolvedController?.state ?? workbenchState
+        let resolvedController = controller ?? workbenchRouter.ensureWindow()
+        let wb = resolvedController.state
         let bot = workbenchBotStore.summonBot(
             goal: trimmed, nodeID: nodeID, directory: directory, existingSessionID: existingSessionID
         )
@@ -317,10 +324,10 @@ extension AppModel {
     }
 
     func latestStandaloneSessionID(for nodeID: UUID) -> UUID? {
-        let owned = workbenchState.botStore?.ownedSessionIDs ?? []
+        let owned = workbenchApp.botStore?.ownedSessionIDs ?? []
         if nodeID == WorkbenchNodeItem.localMacNodeID {
             return WorkbenchStageResolution.fallbackStandaloneSessionID(
-                from: workbenchState.localSessions.map(\.id),
+                from: workbenchApp.localSessions.map(\.id),
                 botOwnedSessionIDs: owned
             )
         }
@@ -332,8 +339,8 @@ extension AppModel {
 
     func standaloneSessionCount(for nodeID: UUID) -> Int {
         if nodeID == WorkbenchNodeItem.localMacNodeID {
-            let owned = workbenchState.botStore?.ownedSessionIDs ?? []
-            return workbenchState.localSessions.filter {
+            let owned = workbenchApp.botStore?.ownedSessionIDs ?? []
+            return workbenchApp.localSessions.filter {
                 WorkbenchStageResolution.isStandaloneSession($0.id, botOwnedSessionIDs: owned)
             }.count
         }

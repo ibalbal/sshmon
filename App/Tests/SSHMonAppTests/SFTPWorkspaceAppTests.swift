@@ -25,7 +25,8 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         dock.openSFTP(for: hostID)
         XCTAssertFalse(dock.preview.isVisible, "Opening SFTP must dismiss floating hover preview")
         XCTAssertTrue(model.workspaceWindows.isEmpty, "Default routing must open WorkbenchWindow, not legacy WorkspaceWindowController")
-        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        let workbench = try XCTUnwrap(model.workbenchWindows.last)
         XCTAssertTrue(workbench.window.canBecomeMain)
         XCTAssertTrue(workbench.window.styleMask.contains(.miniaturizable))
         XCTAssertEqual(workbench.window.level, .normal)
@@ -186,7 +187,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let terminal = try XCTUnwrap(model.existingTerminalSession(for: hostID))
         XCTAssertTrue(sftp.isPresented)
         XCTAssertTrue(terminal.isPresented)
-        model.workbenchWindowController?.detachAndClose()
+        model.workbenchWindows.forEach { $0.detachAndClose() }
 
         dock.shutdown()
         await model.shutdown()
@@ -201,7 +202,8 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let hostID = model.servers[0].id
         dock.openTerminal(for: hostID)
         dock.openSFTP(for: hostID)
-        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        let workbench = try XCTUnwrap(model.workbenchWindows.last)
         defer { workbench.detachAndClose() }
 
         // 1. Interactive divider column width adjustment (persisted on WorkbenchState & clamped safely)
@@ -304,7 +306,8 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let hostID = model.servers[0].id
         dock.openTerminal(for: hostID)
         dock.openSFTP(for: hostID)
-        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        let workbench = try XCTUnwrap(model.workbenchWindows.last)
         defer { workbench.detachAndClose() }
         workbench.window.contentView?.layoutSubtreeIfNeeded()
 

@@ -31,12 +31,12 @@ final class M2Wave2WorkbenchTests: XCTestCase {
         )
     }
 
-    // MARK: - 1. AutopilotWorkbenchStore
+    // MARK: - 1. AutopilotPanelState
 
     @MainActor
     func testAutopilotSimpleVsMultiWavePlanGenerationAndApproveAndStart() async throws {
         let nodes = makeSampleNodes()
-        let store = AutopilotWorkbenchStore(defaultAgent: .codex, maxRetries: 2, initialNodes: nodes)
+        let store = AutopilotPanelState(defaultAgent: .codex, maxRetries: 2, initialNodes: nodes)
 
         // Simple one-sentence goal -> single-wave plan
         let simpleDraft = await store.generatePlan(for: "修复登录超时 Bug", nodes: nodes); let simplePlan = try XCTUnwrap(simpleDraft)
@@ -69,7 +69,7 @@ final class M2Wave2WorkbenchTests: XCTestCase {
         XCTAssertEqual(store.planDraft?.isApprovalDigestCurrent, false)
 
         var startedPlans: [AutopilotPlanDraft] = []
-        store.startRunHandler = { plan in startedPlans.append(plan); return "run-42" }
+        store.data.startRunHandler = { plan in startedPlans.append(plan); return "run-42" }
         let started = await store.approveAndStart()
         XCTAssertTrue(started); XCTAssertEqual(store.phase, .running); XCTAssertEqual(store.activeRunID, "run-42")
         XCTAssertEqual(startedPlans.count, 1)
@@ -93,7 +93,7 @@ final class M2Wave2WorkbenchTests: XCTestCase {
 
         // cancelRun & reset
         var cancelledRunIDs: [String?] = []
-        store.cancelRunHandler = { cancelledRunIDs.append($0) }
+        store.data.cancelRunHandler = { cancelledRunIDs.append($0) }
         await store.cancelRun()
         XCTAssertEqual(store.phase, .cancelled)
         XCTAssertEqual(cancelledRunIDs, ["run-42"])
@@ -108,9 +108,9 @@ final class M2Wave2WorkbenchTests: XCTestCase {
     @MainActor
     func testAutopilotRaceFanoutValidationRejectsInvalidInputsAndAccepts2To4Slots() async {
         let nodes = makeSampleNodes()
-        let store = AutopilotWorkbenchStore(initialNodes: nodes)
+        let store = AutopilotPanelState(initialNodes: nodes)
         var launchedConfigs: [RaceFanoutConfig] = []
-        store.launchRaceHandler = { launchedConfigs.append($0) }
+        store.data.launchRaceHandler = { launchedConfigs.append($0) }
 
         store.goalDraft = "   "
         let emptyOk = await store.launchRace(); XCTAssertFalse(emptyOk)
@@ -143,7 +143,7 @@ final class M2Wave2WorkbenchTests: XCTestCase {
 
     @MainActor
     func testAutopilotAcceptanceReportActionsAndSecretRedaction() async {
-        let store = AutopilotWorkbenchStore()
+        let store = AutopilotPanelState()
         let primarySession = UUID()
         let rawReport = AutopilotAcceptanceReport(
             runID: "run-99",
@@ -160,10 +160,6 @@ final class M2Wave2WorkbenchTests: XCTestCase {
         var openedDiffID: String?
         var drilledSession: UUID?
         var mergedRunID: String?
-        store.openDiffHandler = { openedDiffID = $0.runID }
-        store.drillTerminalHandler = { sid, _ in drilledSession = sid }
-        store.mergeOrPRHandler = { mergedRunID = $0.runID }
-
         store.presentAcceptanceReport(rawReport)
         XCTAssertEqual(store.phase, .completed)
         XCTAssertFalse(store.acceptanceReport?.goal.contains("eyJhbGciOiJIUzI1NiJ9") ?? true)
@@ -171,9 +167,9 @@ final class M2Wave2WorkbenchTests: XCTestCase {
         XCTAssertFalse(store.acceptanceReport?.conclusion.contains("superSecret99") ?? true)
         XCTAssertFalse(store.acceptanceReport?.keyDecisions.first?.contains("ghp_1234567890") ?? true)
 
-        store.openDiff()
-        store.drillTerminal()
-        let merged = await store.mergeOrCreatePR()
+        store.openDiff { openedDiffID = $0.runID }
+        store.drillTerminal { drilledSession = $0 }
+        let merged = await store.mergeOrCreatePR { mergedRunID = $0.runID }
 
         XCTAssertTrue(merged)
         XCTAssertEqual(openedDiffID, "run-99")
@@ -214,43 +210,49 @@ final class M2Wave2WorkbenchTests: XCTestCase {
 
         var closedLog: [(String, Bool)] = []
         let store = WorktreeWorkbenchStore(entries: [clean, dirty, unpushed, hookBlocked])
+        let panel = WorktreePanelState(data: store)
         store.onCloseWorktree = { entry, force in
             closedLog.append((entry.branch, force))
         }
 
-        let cleanResult = await store.requestClose(clean)
+        let cleanResult = await panel.requestClose(clean)
         XCTAssertEqual(cleanResult, .allowed); XCTAssertEqual(closedLog.count, 1)
         XCTAssertEqual(closedLog.first?.0, "feat/clean"); XCTAssertEqual(closedLog.first?.1, false)
 
         // Dirty worktree refuses silent delete & rejects confirm until forceConfirmDelete == true
-        let dirtyResult = await store.requestClose(dirty)
+        let dirtyResult = await panel.requestClose(dirty)
         if case let .requiresForceConfirmation(reasons) = dirtyResult {
             XCTAssertFalse(reasons.isEmpty)
         } else {
             XCTFail("Dirty worktree must require force confirmation")
         }
-        XCTAssertEqual(store.pendingDeleteEntry?.id, dirty.id)
-        let deniedConfirm = await store.confirmPendingClose(); XCTAssertFalse(deniedConfirm)
+        XCTAssertEqual(panel.pendingDeleteEntry?.id, dirty.id)
+        let deniedConfirm = await panel.confirmPendingClose(); XCTAssertFalse(deniedConfirm)
         XCTAssertEqual(closedLog.count, 1)
 
-        store.forceConfirmDelete = true
-        let forcedConfirm = await store.confirmPendingClose(); XCTAssertTrue(forcedConfirm)
-        XCTAssertNil(store.pendingDeleteEntry)
+        panel.forceConfirmDelete = true
+        let other = WorktreePanelState(data: store)
+        await other.requestClose(unpushed)
+        XCTAssertFalse(other.forceConfirmDelete)
+        XCTAssertEqual(panel.pendingDeleteEntry?.id, dirty.id)
+        let forcedConfirm = await panel.confirmPendingClose(); XCTAssertTrue(forcedConfirm)
+        XCTAssertNil(panel.pendingDeleteEntry)
+        XCTAssertEqual(other.pendingDeleteEntry?.id, unpushed.id)
         XCTAssertEqual(closedLog.last?.0, "feat/dirty")
         XCTAssertEqual(closedLog.last?.1, true)
 
         // Unpushed worktree blocked without force
-        if case .requiresForceConfirmation = await store.requestClose(unpushed) {} else {
+        if case .requiresForceConfirmation = await panel.requestClose(unpushed) {} else {
             XCTFail("Unpushed worktree must require force confirmation")
         }
-        store.cancelPendingClose()
+        panel.cancelPendingClose()
         XCTAssertTrue(store.entries.contains { $0.id == unpushed.id })
 
         // Archive hook gate failure blocked without force
-        if case .requiresForceConfirmation = await store.requestClose(hookBlocked) {} else {
+        if case .requiresForceConfirmation = await panel.requestClose(hookBlocked) {} else {
             XCTFail("Archive-hook-failed worktree must require force confirmation")
         }
-        store.cancelPendingClose()
+        panel.cancelPendingClose()
         XCTAssertTrue(store.entries.contains { $0.id == hookBlocked.id })
     }
 

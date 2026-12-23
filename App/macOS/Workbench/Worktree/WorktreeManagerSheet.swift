@@ -4,7 +4,8 @@ import SwiftUI
 /// inline validated creation form (with APFS clone toggle on `This Mac`), and hard delete protection
 /// for dirty / unpushed / archive-hook-blocked directories.
 struct WorktreeManagerSheet: View {
-    @Bindable var store: WorktreeWorkbenchStore
+    @Bindable var panel: WorktreePanelState
+    private var store: WorktreeWorkbenchStore { panel.data }
     let nodes: [WorkbenchNodeItem]
     var defaultAPFSCloneDirs: [String] = ["node_modules", ".venv"]
     let onCloseSheet: () -> Void
@@ -67,7 +68,7 @@ struct WorktreeManagerSheet: View {
             VStack(spacing: 0) {
                 header
                 SettingsPalette.divider.frame(height: 0.75)
-                if let error = store.lastError, !error.isEmpty {
+                if let error = panel.lastError ?? store.lastError, !error.isEmpty {
                     errorBanner(error)
                 }
                 ScrollView {
@@ -88,13 +89,13 @@ struct WorktreeManagerSheet: View {
             .frame(minWidth: 560, idealWidth: 640, minHeight: 420, idealHeight: 500)
             .background(SettingsPalette.canvas)
 
-            if let target = store.pendingDeleteEntry {
+            if let target = panel.pendingDeleteEntry {
                 WorktreeDeleteProtectionOverlay(
                     entry: target,
-                    forceConfirmed: $store.forceConfirmDelete,
+                    forceConfirmed: $panel.forceConfirmDelete,
                     isBusy: store.isBusy,
-                    onCancel: { store.cancelPendingClose() },
-                    onForceDelete: { Task { _ = await store.confirmPendingClose() } }
+                    onCancel: { panel.cancelPendingClose() },
+                    onForceDelete: { Task { _ = await panel.confirmPendingClose() } }
                 )
             }
         }
@@ -134,7 +135,7 @@ struct WorktreeManagerSheet: View {
             .buttonStyle(.borderedProminent)
             .tint(MonitorColor.mint)
             .controlSize(.small)
-            .keyboardShortcut(store.pendingDeleteEntry == nil ? .cancelAction : nil)
+            .keyboardShortcut(panel.pendingDeleteEntry == nil ? .cancelAction : nil)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
@@ -150,7 +151,10 @@ struct WorktreeManagerSheet: View {
                 .font(.system(size: 11))
                 .foregroundStyle(MonitorColor.coral)
             Spacer()
-            Button("忽略") { store.lastError = nil }
+            Button("忽略") {
+                panel.lastError = nil
+                store.lastError = nil
+            }
                 .buttonStyle(.plain)
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(MonitorColor.secondary)
@@ -266,7 +270,7 @@ struct WorktreeManagerSheet: View {
                         sleeping: sleeping,
                         onSleep: { Task { await store.sleepWorktree(entry) } },
                         onWake: { Task { await store.wakeWorktree(entry) } },
-                        onClose: { Task { _ = await store.requestClose(entry) } }
+                        onClose: { Task { _ = await panel.requestClose(entry) } }
                     )
                 }
             }

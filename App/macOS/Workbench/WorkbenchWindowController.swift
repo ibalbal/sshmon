@@ -18,21 +18,15 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
     let window: WorkspaceWindow
     let renderHost: MacWindowRenderHost
     let state: WorkbenchState
-    let isPrimaryWindow: Bool
     weak var model: AppModel?
     var onDidClose: ((WorkbenchWindowController) -> Void)?
     private(set) var closeCheckpointTask: Task<Void, Never>?
     private var contentInstalled = false
 
-    init(
-        model: AppModel,
-        state: WorkbenchState? = nil,
-        cascadeOffset: CGFloat = 0
-    ) {
+    init(model: AppModel, cascadeOffset: CGFloat = 0) {
         self.model = model
-        let resolvedState = state ?? model.workbenchState
+        let resolvedState = WorkbenchState(app: model.workbenchApp)
         self.state = resolvedState
-        self.isPrimaryWindow = (resolvedState === model.workbenchState)
         resolvedState.loadPersistedLayoutIfNeeded(from: model.defaults, isDemo: model.isDemo)
 
         let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 875)
@@ -235,14 +229,14 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
         // directly (independent of stage resolution or stage visibility).
         recordSession(id: state.presentedRemoteSessionID)
         recordSession(id: state.selectedSessionID)
-        if let botID = state.selectedBotID, let bot = model.workbenchState.botStore?.bot(id: botID) {
+        if let botID = state.selectedBotID, let bot = model.workbenchApp.botStore?.bot(id: botID) {
             recordSession(id: state.botStageMode.terminalSessionID)
-            recordSession(id: bot.activeSessionID)
+            recordSession(id: bot.sessionForDisplay(selected: state.selectedSessionID))
         }
         for session in model.terminalSessions where session.splitContainer.panes.contains(where: { $0.terminal.window === window }) {
             remoteByID[session.id] = session
         }
-        for local in model.workbenchState.localPTYSessions.values where local.terminal.window === window {
+        for local in model.workbenchApp.localPTYSessions.values where local.terminal.window === window {
             localByID[local.id] = local
         }
 
@@ -274,16 +268,18 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
     }
 
     private func teardownDetachedWindow() {
+        state.worktreePanel?.cancelPendingClose()
+        state.worktreePanel = nil
         let isLastWorkbenchWindow: Bool = {
             guard let model else { return true }
-            return !model.workbenchState.windowControllers.contains(where: { $0 !== self })
+            return !model.workbenchWindows.contains(where: { $0 !== self })
         }()
         if isLastWorkbenchWindow {
-            model?.workbenchState.brokerCoordinator?.stop()
+            model?.workbenchApp.brokerCoordinator?.stop()
         }
         detachPresentedSessions()
         renderHost.invalidate()
-        // Break strong cycle: NSMapTable(model -> state) -> windowController -> window -> hosting -> rootView(model).
+        // Break strong cycle: model -> windowController -> window -> hosting -> rootView(model).
         let previousContentView = window.contentViewController?.view
         window.contentViewController = nil
         if window.contentView === previousContentView {
@@ -294,7 +290,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
         if let model {
             model.unregisterWorkbenchWindow(self)
             model.persistWorkspaceLayoutManifest()
-            for other in model.workbenchState.windowControllers where other.window.isVisible {
+            for other in model.workbenchWindows where other.window.isVisible {
                 TerminalContainer.requestReclaimIfNeeded(in: other.window.contentView)
             }
             for workspace in model.workspaceWindows where workspace.window.isVisible {
@@ -376,7 +372,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
 
     private func persistFrame() {
         guard let model, !model.isDemo, !state.isFullScreen else { return }
-        if isPrimaryWindow {
+        if window.isKeyWindow {
             model.defaults.set(NSStringFromRect(window.frame), forKey: Self.windowFrameDefaultsKey)
         }
         model.persistWorkspaceLayoutManifest()

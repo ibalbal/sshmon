@@ -124,7 +124,7 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
 
         let model = AppModel(isDemo: false, autoLaunchMeshDaemon: false, initialServers: [])
         defer { Task { @MainActor in await model.shutdown() } }
-        let state = model.workbenchState
+        let state = model.workbenchApp
         state.localSessions = [
             WorkbenchSessionItem(
                 id: sessionUUID, nodeID: WorkbenchNodeItem.localMacNodeID, title: "claude",
@@ -134,7 +134,7 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
             )
         ]
 
-        let coordinator = WorkbenchBrokerCoordinator(client: mock, state: state, isDemo: false)
+        let coordinator = WorkbenchBrokerCoordinator(client: mock, state: state, isDemo: false, isAuditPresented: { false })
         await coordinator.refreshNow()
 
         XCTAssertTrue(coordinator.isConnected)
@@ -217,8 +217,8 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
     @MainActor
     func testBrokerCoordinatorHandlesDeallocatedStateSafely() async {
         let mock = MockAgentBrokerIPCClient()
-        var transientState: WorkbenchState? = WorkbenchState()
-        let coordinator = WorkbenchBrokerCoordinator(client: mock, state: transientState!, isDemo: false)
+        var transientState: WorkbenchAppState? = WorkbenchAppState()
+        let coordinator = WorkbenchBrokerCoordinator(client: mock, state: transientState!, isDemo: false, isAuditPresented: { false })
         transientState = nil
         await coordinator.refreshNow()
         await coordinator.refreshAudit()
@@ -228,8 +228,8 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
     @MainActor
     func testBrokerCoordinatorDemoModeNeverCallsIPC() async {
         let mock = MockAgentBrokerIPCClient()
-        let state = WorkbenchState()
-        let coordinator = WorkbenchBrokerCoordinator(client: mock, state: state, isDemo: true)
+        let state = WorkbenchAppState()
+        let coordinator = WorkbenchBrokerCoordinator(client: mock, state: state, isDemo: true, isAuditPresented: { false })
         coordinator.start()
         XCTAssertFalse(coordinator.isPolling)
         await coordinator.refreshNow()
@@ -284,7 +284,7 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
 
         let demoModel = AppModel(isDemo: true)
         XCTAssertNil(demoModel.spawnLocalPTYSession(request))
-        XCTAssertTrue(demoModel.workbenchState.localPTYSessions.isEmpty)
+        XCTAssertTrue(demoModel.workbenchApp.localPTYSessions.isEmpty)
         await demoModel.shutdown()
 
         // N10 & §13.5 invariants: never override native proxy env vars, never leak hook tokens into env overrides,

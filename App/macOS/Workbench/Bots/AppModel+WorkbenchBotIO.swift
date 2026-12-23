@@ -24,12 +24,13 @@ extension AppModel {
             preset: hasCmd ? .custom : .loginShell,
             customCommand: trimmedCmd ?? ""
         )
-        let shared = workbenchState
+        let shared = workbenchApp
         if nodeID == WorkbenchNodeItem.localMacNodeID {
             if let spawnedID = shared.onSpawnLocalPTYSession?(request) {
                 if let pty = shared.localPTYSessions[spawnedID] {
                     attachBotCommandSyncHook(toLocal: pty)
                 }
+                persistWorkspaceLayoutManifest()
                 return spawnedID
             }
             guard isDemo else { return nil }
@@ -133,7 +134,7 @@ extension AppModel {
             let cmd = pane.activeCommand.trimmingCharacters(in: .whitespacesAndNewlines)
             activeCmd = cmd.isEmpty ? nil : cmd
         } else {
-            if isDemo, let local = workbenchState.localSessions.first(where: { $0.id == sessionID }) {
+            if isDemo, let local = workbenchApp.localSessions.first(where: { $0.id == sessionID }) {
                 return (local.launchCommand ?? "git status -sb", 0, "## main...origin/main\n（演示子终端输出快照）")
             }
             return nil

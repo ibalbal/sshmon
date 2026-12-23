@@ -19,9 +19,9 @@ struct WorkbenchRootSheetsModifier: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let shared = model.workbenchState
-        let orchStore = model.orchestrationStore(for: state)
-        let ecoStore = model.workbenchEcosystemStore
+        let shared = state.app
+        let orchStore = model.orchestrationPanel(for: state)
+        let ecoStore = model.ecosystemPanel(for: state)
 
         content
             .sheet(isPresented: $state.accountSheetPresented, onDismiss: {
@@ -141,7 +141,7 @@ struct WorkbenchRootSheetsModifier: ViewModifier {
             }
             .sheet(isPresented: $state.worktreeSheetPresented) {
                 WorktreeManagerSheet(
-                    store: model.workbenchWorktreeStore,
+                    panel: model.worktreePanel(for: state),
                     nodes: nodes,
                     onCloseSheet: { state.worktreeSheetPresented = false }
                 )
@@ -183,23 +183,17 @@ struct WorkbenchRootSheetsModifier: ViewModifier {
                 )
                 .withAppLanguageEnvironment()
             }
-            .sheet(isPresented: Binding(
-                get: { ecoStore.sandboxSheetPresented },
-                set: { ecoStore.sandboxSheetPresented = $0 }
-            )) {
+            .sheet(isPresented: $state.sandboxSheetPresented) {
                 SandboxPlannerSheetView(
                     store: ecoStore,
-                    onClose: { ecoStore.sandboxSheetPresented = false }
+                    onClose: { state.sandboxSheetPresented = false }
                 )
                 .withAppLanguageEnvironment()
             }
-            .sheet(isPresented: Binding(
-                get: { ecoStore.governanceSheetPresented },
-                set: { ecoStore.governanceSheetPresented = $0 }
-            )) {
+            .sheet(isPresented: $state.governanceSheetPresented) {
                 TeamGovernanceSheetView(
                     store: ecoStore,
-                    onClose: { ecoStore.governanceSheetPresented = false }
+                    onClose: { state.governanceSheetPresented = false }
                 )
                 .withAppLanguageEnvironment()
             }

@@ -3,28 +3,54 @@ import Observation
 import SSHMonCore
 import SSHMonSSHMac
 
+/// Shared backend and in-flight mutations. Each window keeps its own navigation and confirmation targets.
+@MainActor
+@Observable
+final class OrchestrationWorkbenchStore {
+    let defaults: UserDefaults?
+    let nowMs: () -> Int64
+    let backend: OrchestrationBackend
+    var resolvingGateIDs: Set<String> = []
+    var cancelingRunIDs: Set<String> = []
+    var savingBotIDs: Set<String> = []
+
+    init(
+        backend: OrchestrationBackend,
+        defaults: UserDefaults? = .standard,
+        nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+    ) {
+        self.backend = backend
+        self.defaults = defaults
+        self.nowMs = nowMs
+    }
+
+    func makePanel() -> OrchestrationPanelState { OrchestrationPanelState(data: self) }
+}
+
 /// Pure `@MainActor @Observable` store managing M4 cross-machine DAG orchestration,
 /// Ed25519 `DecisionGate` signing, weighted `NodeDispatchScore` + 30s pressure warnings,
 /// Hot Handoff preparation, and fail-closed read-only AIOps triage bots.
 @MainActor
 @Observable
-final class OrchestrationWorkbenchStore {
+final class OrchestrationPanelState {
     static let entryPlacementDefaultsKey = "workbench.orchestration.entryPlacement.v1"
     static let maxPersonaMarkdownBytes = 64 * 1024
     static let layoutConfig = DAGLayoutConfiguration(
         nodeWidth: 204, nodeHeight: 82, horizontalSpacing: 76, verticalSpacing: 26, canvasPadding: 32
     )
 
-    private let defaults: UserDefaults?
-    let nowMs: () -> Int64
-    let backend: OrchestrationBackend
-    @ObservationIgnored private var refreshGeneration: UInt64 = 0
+    let data: OrchestrationWorkbenchStore
+    @ObservationIgnored fileprivate var refreshGeneration: UInt64 = 0
+    var isLoading = false
+    var runs: [DAGRunRecord] = []
+    var bots: [AIOpsBotConfig] = []
+    var incidents: [AIOpsIncidentRecord] = []
     @ObservationIgnored private var scoreGeneration: UInt64 = 0
 
     // N4 Entrypoint & presentation state (defaults strictly to collapsed at sidebar bottom)
     var entryPlacement: OrchestrationEntryPlacement {
         didSet {
-            defaults?.set(entryPlacement.rawValue, forKey: Self.entryPlacementDefaultsKey)
+            data.defaults?.set(entryPlacement.rawValue, forKey: Self.entryPlacementDefaultsKey)
             if entryPlacement == .sidebarBottomCollapsed { topbarPopoverPresented = false }
         }
     }
@@ -35,13 +61,9 @@ final class OrchestrationWorkbenchStore {
     var handoffSheetPresented = false
 
     // DAG runs & layout
-    var runs: [DAGRunRecord] = []
     var selectedRunID: String?
     var selectedNodeID: String?
     var showLineagePanel = true
-    var resolvingGateIDs: Set<String> = []
-    var cancelingRunIDs: Set<String> = []
-    var savingBotIDs: Set<String> = []
 
     // Node dispatch scoring & 30s sustained pressure warnings
     var requireGpu = false
@@ -62,8 +84,6 @@ final class OrchestrationWorkbenchStore {
     // Read-only AIOps bots & dual-gate enforcement
     var allowReadOnlyTriageAgent = false
     var policySigned = false
-    var bots: [AIOpsBotConfig] = []
-    var incidents: [AIOpsIncidentRecord] = []
     var selectedBotID: String?
     var manualCommandDraft = "df -h"
     var soulMarkdown = OrchestrationDemoFixtures.defaultSoulMarkdown {
@@ -84,7 +104,6 @@ final class OrchestrationWorkbenchStore {
     var pastedFixCommandsCount = 0
 
     // General status
-    var isLoading = false
     var hasLoaded = false
     var lastError: String?
     var statusNotice: String?
@@ -97,33 +116,27 @@ final class OrchestrationWorkbenchStore {
     @ObservationIgnored var onOpenMeshPolicySettings: (() -> Void)?
     @ObservationIgnored var readAllowReadOnlyTriagePolicy: (() -> Bool)?
 
-    var isMASBuild: Bool { backend.isMASBuild }
-    var isDemo: Bool { backend.isDemo }
+    var isMASBuild: Bool { data.backend.isMASBuild }
+    var isDemo: Bool { data.backend.isDemo }
 
-    init(
-        backend: OrchestrationBackend,
-        defaults: UserDefaults? = .standard,
-        nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
-    ) {
-        self.backend = backend
-        self.defaults = defaults
-        self.nowMs = nowMs
-        if let raw = defaults?.string(forKey: Self.entryPlacementDefaultsKey),
+    init(data: OrchestrationWorkbenchStore) {
+        self.data = data
+        if let raw = data.defaults?.string(forKey: Self.entryPlacementDefaultsKey),
            let parsed = OrchestrationEntryPlacement(rawValue: raw) {
             self.entryPlacement = parsed
         } else {
             self.entryPlacement = OrchestrationEntryPlacement.defaultPlacement
         }
-        if backend.isDemo {
-            let now = nowMs()
-            self.runs = OrchestrationDemoFixtures.makeRuns(nowMs: now)
-            self.selectedRunID = self.runs.first?.id
-            self.selectedNodeID = self.runs.first?.nodes.first(where: { $0.status == .waitingGate || $0.status == .running })?.id
+        if data.backend.isDemo {
+            let now = data.nowMs()
+            runs = OrchestrationDemoFixtures.makeRuns(nowMs: now)
+            bots = OrchestrationDemoFixtures.makeBots()
+            incidents = OrchestrationDemoFixtures.makeIncidents(nowMs: now)
+            self.selectedRunID = runs.first?.id
+            self.selectedNodeID = runs.first?.nodes.first(where: { $0.status == .waitingGate || $0.status == .running })?.id
             self.nodeInputs = OrchestrationDemoFixtures.makeNodeInputs()
             self.rankedScores = NodeDispatchScorer.rank(self.nodeInputs, requireGpu: false)
-            self.bots = OrchestrationDemoFixtures.makeBots()
-            self.selectedBotID = self.bots.first?.id
-            self.incidents = OrchestrationDemoFixtures.makeIncidents(nowMs: now)
+            self.selectedBotID = bots.first?.id
             self.hasLoaded = true
         }
     }
@@ -151,7 +164,7 @@ final class OrchestrationWorkbenchStore {
     }
 
     var pendingGates: [DecisionGateRecord] {
-        let now = nowMs()
+        let now = data.nowMs()
         return runs.flatMap(\.gates).filter { $0.status == .pending && ($0.expiresAtUnixMs == 0 || $0.expiresAtUnixMs > now) }
     }
 
@@ -256,11 +269,11 @@ final class OrchestrationWorkbenchStore {
             }
         }
         do {
-            let fetchedRuns = try await backend.listRuns()
+            let fetchedRuns = try await data.backend.listRuns()
             guard gen == refreshGeneration, !Task.isCancelled else { return }
-            let scores = try await backend.scoreNodes(gpuSnapshot, inputsSnapshot)
+            let scores = try await data.backend.scoreNodes(gpuSnapshot, inputsSnapshot)
             guard gen == refreshGeneration, !Task.isCancelled else { return }
-            let aiops = try await backend.listAIOpsBots()
+            let aiops = try await data.backend.listAIOpsBots()
             guard gen == refreshGeneration, !Task.isCancelled else { return }
             runs = fetchedRuns
             if selectedRunID == nil || !fetchedRuns.contains(where: { $0.id == selectedRunID }) {
@@ -294,7 +307,7 @@ final class OrchestrationWorkbenchStore {
         rankedScores = NodeDispatchScorer.rank(inputsSnapshot, requireGpu: required)
         guard !isMASBuild, !isDemo else { return }
         do {
-            let ranked = try await backend.scoreNodes(required, inputsSnapshot)
+            let ranked = try await data.backend.scoreNodes(required, inputsSnapshot)
             guard gen == scoreGeneration, !Task.isCancelled else { return }
             rankedScores = ranked
         } catch {
@@ -307,11 +320,11 @@ final class OrchestrationWorkbenchStore {
     func cancelSelectedRun() async {
         guard let run = selectedRun, !run.status.isTerminal else { return }
         guard !isMASBuild else { lastError = "Mac App Store 沙盒版不支持取消远端编排任务。"; return }
-        guard !cancelingRunIDs.contains(run.id) else { return }
-        cancelingRunIDs.insert(run.id)
-        defer { cancelingRunIDs.remove(run.id) }
+        guard !data.cancelingRunIDs.contains(run.id) else { return }
+        data.cancelingRunIDs.insert(run.id)
+        defer { data.cancelingRunIDs.remove(run.id) }
         do {
-            let updated = try await backend.cancelRun(run.id)
+            let updated = try await data.backend.cancelRun(run.id)
             if let idx = runs.firstIndex(where: { $0.id == run.id }) {
                 runs[idx].status = updated.status
                 runs[idx].updatedAtUnixMs = updated.updatedAtUnixMs
@@ -330,8 +343,8 @@ final class OrchestrationWorkbenchStore {
         reason: String? = nil
     ) async -> Bool {
         guard !isMASBuild else { lastError = "Mac App Store 沙盒版暂不支持门控签名回传。"; return false }
-        guard !resolvingGateIDs.contains(gate.id) else { return false }
-        let now = nowMs()
+        guard !data.resolvingGateIDs.contains(gate.id) else { return false }
+        let now = data.nowMs()
         guard now > 0 else {
             lastError = "签名载荷校验失败：系统时间戳无效。"
             return false
@@ -360,24 +373,29 @@ final class OrchestrationWorkbenchStore {
             return false
         }
 
-        resolvingGateIDs.insert(gate.id)
+        data.resolvingGateIDs.insert(gate.id)
         lastError = nil
-        defer { resolvingGateIDs.remove(gate.id) }
+        defer { data.resolvingGateIDs.remove(gate.id) }
         do {
-            let (actorDeviceId, signature) = try await backend.signPayload(signingData)
+            let (actorDeviceId, signature) = try await data.backend.signPayload(signingData)
             let req = M4ResolveDecisionGateRequest(
                 gateId: gate.id, allow: allow,
                 selectedOption: selectedOption.isEmpty ? nil : selectedOption,
                 reason: reason?.trimmingCharacters(in: .whitespacesAndNewlines),
                 actorDeviceId: actorDeviceId, decidedAtUnixMs: now, decisionSignature: signature
             )
-            applyResolvedGateLocally(try await backend.resolveDecisionGate(req))
+            applyResolvedGateLocally(try await data.backend.resolveDecisionGate(req))
             statusNotice = allow ? "已完成 Ed25519 签名批准：\(gate.id)" : "已拒绝门控：\(gate.id)"
             return true
         } catch let MeshIPCError.apiError(code, message) where code == 409 {
             // Do not assume `.approved` — another peer may have rejected it; re-sync authoritative state.
-            if let fresh = try? await backend.listRuns() { runs = fresh }
-            lastError = "门控已被其他终端抢先处理（409）：\(message)"
+            let conflict = "门控已被其他终端抢先处理（409）：\(message)"
+            do {
+                runs = try await data.backend.listRuns()
+                lastError = conflict
+            } catch {
+                lastError = "\(conflict) 刷新失败：\(error.localizedDescription)"
+            }
             return false
         } catch let MeshIPCError.apiError(code, message) where code == 410 {
             applyGateExpiredLocally(gateId: gate.id)

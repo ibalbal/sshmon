@@ -4,7 +4,7 @@ import SSHMonCore
 /// `[创建 PR…]` sheet: title / base / body / draft, graceful missing or unauthenticated `gh`
 /// hints, and an explicit confirmation step before `gh pr create` ever runs.
 struct SourceControlPRSheet: View {
-    @Bindable var store: SourceControlStore
+    @Bindable var store: SourceControlPanelState
 
     private var confirmBinding: Binding<Bool> {
         Binding(get: { store.prConfirmationPending }, set: { if !$0 { store.cancelCreatePR() } })

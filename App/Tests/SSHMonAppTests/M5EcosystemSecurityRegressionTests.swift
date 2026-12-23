@@ -37,7 +37,7 @@ final class M5EcosystemSecurityRegressionTests: XCTestCase {
             return policy
         }
 
-        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs })
+        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs }).makePanel()
         store.selectedShareId = "share-a"
         store.setCollabMode(.collabApprove)
 
@@ -75,7 +75,7 @@ final class M5EcosystemSecurityRegressionTests: XCTestCase {
             return TeamAuditResponse(entries: EcosystemDemoFixtures.makeAuditEntries(teamId: tid, nowMs: Self.fixedNowMs).reversed(), nextBeforeSeq: 0)
         }
 
-        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs })
+        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs }).makePanel()
         store.teams = EcosystemDemoFixtures.makeTeams(nowMs: Self.fixedNowMs)
         store.selectedTeamId = EcosystemDemoFixtures.coreTeamID
 
@@ -109,7 +109,7 @@ final class M5EcosystemSecurityRegressionTests: XCTestCase {
             return policy
         }
 
-        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs })
+        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs }).makePanel()
         await store.loadShareCollab(shareId: "share-one")
         XCTAssertEqual(store.activeCollabPolicyForSelectedShare?.mode, .collabApprove)
 
@@ -190,7 +190,7 @@ final class M5EcosystemSecurityRegressionTests: XCTestCase {
         backend.isDemo = false
         backend.listTeams = { box.teams }
 
-        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs })
+        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs }).makePanel()
         await store.refreshGovernance()
         XCTAssertEqual(store.selectedTeamId, EcosystemDemoFixtures.coreTeamID)
         XCTAssertFalse(store.members.isEmpty)
@@ -211,7 +211,7 @@ final class M5EcosystemSecurityRegressionTests: XCTestCase {
         backend.isDemo = false
         backend.verifyTeamAudit = { _ in throw EcosystemError.mapHTTPStatus(404, rawMessage: "not implemented") }
 
-        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs })
+        let store = EcosystemWorkbenchStore(backend: backend, nowMs: { Self.fixedNowMs }).makePanel()
         store.teams = EcosystemDemoFixtures.makeTeams(nowMs: Self.fixedNowMs)
         store.selectedTeamId = EcosystemDemoFixtures.coreTeamID
         await store.verifyAuditChain()
@@ -233,7 +233,7 @@ final class M5EcosystemSecurityRegressionTests: XCTestCase {
             let sample = EcosystemDemoFixtures.makeAuditEntries(teamId: tid, nowMs: Self.fixedNowMs).prefix(1)
             return TeamAuditResponse(entries: Array(sample), nextBeforeSeq: next)
         }
-        let bigStore = EcosystemWorkbenchStore(backend: bigBackend, nowMs: { Self.fixedNowMs })
+        let bigStore = EcosystemWorkbenchStore(backend: bigBackend, nowMs: { Self.fixedNowMs }).makePanel()
         bigStore.teams = EcosystemDemoFixtures.makeTeams(nowMs: Self.fixedNowMs)
         bigStore.selectedTeamId = EcosystemDemoFixtures.coreTeamID
         await bigStore.verifyAuditChain()
@@ -244,7 +244,7 @@ final class M5EcosystemSecurityRegressionTests: XCTestCase {
         }
 
         // Leading '@' stripped in actor filter.
-        XCTAssertEqual(EcosystemWorkbenchStore.normalizedActorFilter("  @hana "), "hana")
+        XCTAssertEqual(EcosystemPanelState.normalizedActorFilter("  @hana "), "hana")
     }
 
     // MARK: - #7: Multi-entry transcript copy preserves entries beyond 4 KiB while redacting each block

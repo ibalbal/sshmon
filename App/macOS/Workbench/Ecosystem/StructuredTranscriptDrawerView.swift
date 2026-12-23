@@ -4,7 +4,7 @@ import SSHMonCore
 /// Optional read-only Structured Transcript companion drawer tab (D4 invariant: NEVER replaces
 /// the native 120Hz PTY canvas, zero chat-input box, zero terminal paste execution).
 struct StructuredTranscriptDrawerView: View {
-    @Bindable var store: EcosystemWorkbenchStore
+    @Bindable var store: EcosystemPanelState
     let sessionId: String
     let nodeName: String
     let onOpenSandboxPlanner: () -> Void
@@ -215,7 +215,7 @@ struct StructuredTranscriptDrawerView: View {
                     ForEach(items) { entry in
                         StructuredTranscriptRowView(
                             entry: entry,
-                            nowMs: store.nowMs(),
+                            nowMs: store.data.nowMs(),
                             isCopied: copiedEntryID == entry.id,
                             onCopyRedacted: {
                                 let safe = store.sanitizedCopyText(for: entry)

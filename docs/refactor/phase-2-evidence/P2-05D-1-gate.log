@@ -1,0 +1,120 @@
+P2-05D-1 / macOS Debug direct / 2026-12-23
+原始本地日志与同名 .xcresult 在 .build/p205d1-gate/，命令见 P2-05D-1.result.md。
+
+=== red1.log (exit 65) ===
+<unknown>:0: error: -[SSHMonAppTests.MacP205CDFix3RegressionTests test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity] : failed: caught error: "InvalidTransition {
+  phase: idle
+  targetPhase: failed(deinit)
+}"
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity]' failed (4.933 seconds).
+** TEST FAILED **
+
+=== diagnose.log (exit 65) ===
+TRACE matrix complete
+TRACE local condition
+TRACE local catch SSHMonTestSupport.AirTTYTestWaitError Timed out waiting for local command after 3.042628458 seconds Timed out waiting for local command after 3.042628458 seconds
+TRACE local queued [] immediate [[101, 99, 104, 111, 32, 108, 111, 99, 97, 108, 13]] remote []
+<unknown>:0: error: -[SSHMonAppTests.MacP205CDFix3RegressionTests test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity] : failed: caught error: "InvalidTransition {
+  phase: idle
+  targetPhase: failed(deinit)
+}"
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity]' failed (5.195 seconds).
+** TEST FAILED **
+
+=== remote-red.log (exit 65) ===
+TRACE remote condition
+TRACE remote catch SSHMonTestSupport.AirTTYTestWaitError Timed out waiting for remote split command after 3.060191375 seconds
+TRACE remote [[101, 99, 104, 111, 32, 114, 101, 109, 111, 116, 101, 13]]
+<unknown>:0: error: -[SSHMonAppTests.MacP205CDFix3RegressionTests test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity] : failed: caught error: "InvalidTransition {
+  phase: idle
+  targetPhase: failed(deinit)
+}"
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity]' failed (5.502 seconds).
+** TEST FAILED **
+
+=== LLDB offline / Swift type descriptor ===
+App target -> Gestures.__TEXT -> relative name and field references -> parent contexts
+/System/Library/PrivateFrameworks/Gestures.framework/Versions/A/Gestures
+[('__const', 23144), ('__constg_swiftt', 10264)]
+Error type and fields, then parent contexts
+0x24c4d9408 17 b'InvalidTransition'
+field b'phase'
+field b'targetPhase'
+0x24c4d93f4 2 b''
+0x24c4d93c4 17 b'GesturePhaseQueue'
+0x24c4d6e28 0 b'Gestures'
+
+=== green-1.log ===
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity]' passed (2.962 seconds).
+Test Suite 'MacP205CDFix3RegressionTests' passed at 2026-12-23 12:43:09.770.
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.962 (2.963) seconds
+Test Suite 'SSHMonAppTests.xctest' passed at 2026-12-23 12:43:09.770.
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.962 (2.963) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 12:43:09.771.
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.962 (2.964) seconds
+** TEST SUCCEEDED **
+
+=== green-2.log ===
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity]' passed (2.368 seconds).
+Test Suite 'MacP205CDFix3RegressionTests' passed at 2026-12-23 12:43:32.058.
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.368 (2.369) seconds
+Test Suite 'SSHMonAppTests.xctest' passed at 2026-12-23 12:43:32.058.
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.368 (2.369) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 12:43:32.058.
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.368 (2.370) seconds
+** TEST SUCCEEDED **
+
+=== green-3.log ===
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity]' passed (2.472 seconds).
+Test Suite 'MacP205CDFix3RegressionTests' passed at 2026-12-23 12:43:53.522.
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.472 (2.473) seconds
+Test Suite 'SSHMonAppTests.xctest' passed at 2026-12-23 12:43:53.522.
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.472 (2.473) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 12:43:53.522.
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.472 (2.473) seconds
+** TEST SUCCEEDED **
+
+=== green-group.log ===
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testDiffReviewStoreSQLiteRoundTripAndSanitizedSendToAgent]' passed (0.061 seconds).
+Test Suite 'M3DiffAndSourceControlAppTests' passed at 2026-12-23 12:44:13.569.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.061 (0.062) seconds
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testMutationQueuesFreshStatusAndRejectsOldResult]' passed (0.006 seconds).
+Test Suite 'M3DiffAndSourceControlSecurityTests' passed at 2026-12-23 12:44:13.575.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.006 (0.006) seconds
+Test Case '-[SSHMonAppTests.MacP205CDFix1RegressionTests testB_SecondaryWorkbenchWindowDiffAndCIDeliverOnlyToSecondarySession]' passed (1.789 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix1RegressionTests testD2_MultiWindowSaveAndColdRestoreRoundTrip]' passed (1.907 seconds).
+Test Suite 'MacP205CDFix1RegressionTests' passed at 2026-12-23 12:44:17.272.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 3.696 (3.697) seconds
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests test1a_SecondaryWindowBotWithoutTerminalDeliversToNoSession]' passed (0.922 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests test1b_PrimaryWindowClosedSelectedSessionReturnsNilAndDeliversToNoSession]' passed (1.138 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests test2a_PrimaryWorkbenchClosedBeforeQuitRestoresSecondaryFrameAndSelection]' passed (1.511 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests test2b_TwoWorkbenchWindowsDistinctTabsRoundTripAndSchemaV1Ignored]' passed (1.743 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests test3_CloseTabSettlesEachPaneIndependentlyAndRemovesTabAfterRetry]' passed (0.599 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests test4_ClosingWorkbenchAndWorkspaceWindowSavesLatestStreamOffsetAndUnbindsSurface]' passed (0.965 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests testNotificationAndApprovalFocusOwnerWhileOtherWindowStaysOnItsSession]' passed (1.052 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests testOverlappingOrchestrationRefreshesKeepBothResults]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests testReviewPanelsKeepWindowTargetsAndDraftsSeparate]' passed (0.035 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests testRoutingAndPanelOwnership]' passed (0.758 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests testSameBotCanDisplayDifferentChildTerminalsInTwoWindows]' passed (0.172 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix2RegressionTests testWorkbenchWindowIsolation]' passed (0.765 seconds).
+Test Suite 'MacP205CDFix2RegressionTests' passed at 2026-12-23 12:44:26.938.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 9.663 (9.666) seconds
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test1_NarrowingStageHidesBotSplitAndImmediatelyRejectsReviewNote]' passed (0.831 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test2_ClosingLocalTabNeverFallsBackToBotOwnedSessionAndKeepsStageDeliveryConsistent]' passed (0.936 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test3_TwoWindowsContestingSameSessionRejectDeliveryFromUnmountedWindow]' passed (0.871 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test4_RemoteSplitDeliversStrictlyToFocusedDisplayedPane]' passed (0.781 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test5_BroadcastPasteBarrierSurvivesWindowCloseAndReopen]' passed (1.042 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix3RegressionTests test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity]' passed (1.682 seconds).
+Test Suite 'MacP205CDFix3RegressionTests' passed at 2026-12-23 12:44:33.082.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 6.142 (6.144) seconds
+Test Suite 'SSHMonAppTests.xctest' passed at 2026-12-23 12:44:33.082.
+	 Executed 22 tests, with 0 failures (0 unexpected) in 19.568 (19.575) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 12:44:33.082.
+	 Executed 22 tests, with 0 failures (0 unexpected) in 19.568 (19.575) seconds
+** TEST SUCCEEDED **
+
+=== QA ===
+<unknown>:0: warning: -[SSHMonAppTests.MacP205CDFix3RegressionTests test6_TableDrivenStageResolutionMatchesRenderedTerminalIdentity] : Thread running at User-initiated quality-of-service class waiting on a lower QoS thread running at Utility quality-of-service class. Investigate ways to avoid priority inversions
+2026-12-23 12:44:15.758686+0800 SSHMonApp[86561:93702265] [NSCGS] Warning: Invalid attempt to open a new transaction during CA commit. This is likely to break AppKit transactional behavior. Break on NSCGSTransactionCreatedDuringCommitError to debug.
+PASS: All non-allowlisted optional hooks are wired (141 scanned, 129 wired, 12 allowlisted across 758 files).
+     470 App/Tests/SSHMonAppTests/MacP205CDFix3RegressionTests+StageMatrix.swift

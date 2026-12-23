@@ -4,7 +4,7 @@ import SSHMonCore
 /// Resizable macOS sheet hosting `DAG 编排`, `AIOps Bot`, `定时 / Webhook`, and `节点评分`.
 /// Uses `@Namespace` `matchedGeometryEffect` sliding tab pill gated on `accessibilityReduceMotion`.
 struct OrchestrationWorkspaceSheet: View {
-    @Bindable var store: OrchestrationWorkbenchStore
+    @Bindable var store: OrchestrationPanelState
     var defaultRepoRoot: String
     let onClose: () -> Void
 

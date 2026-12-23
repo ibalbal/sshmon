@@ -10,8 +10,10 @@ import SSHMonCore
 final class TerminalCommandPaletteController {
     struct PresentationContext {
         weak var model: AppModel?
+        weak var workbench: WorkbenchWindowController?
         weak var activeWorkspace: WorkspaceWindowController?
         weak var activeSession: SSHTerminalSession?
+        var sendCommand: ((String, Bool) -> Bool)?
         var tabs: [SSHTerminalSession] = []
         var availableServers: [ServerDefinition] = []
         var selectTab: ((UUID) -> Void)?
@@ -50,7 +52,7 @@ final class TerminalCommandPaletteController {
     @ObservationIgnored private var panel: CommandPalettePanel?
     @ObservationIgnored private weak var previousWindow: NSWindow?
     @ObservationIgnored private weak var previousFirstResponder: NSResponder?
-    @ObservationIgnored var onExecutedCommandForTesting: ((String, Bool) -> Void)?
+    private(set) var commandError: String?
 
     init(snippetStore: TerminalSnippetStore = .shared) {
         self.snippetStore = snippetStore
@@ -70,42 +72,59 @@ final class TerminalCommandPaletteController {
 
     func present(
         model: AppModel,
-        preferredSession: SSHTerminalSession? = nil,
+        in activeWorkbench: WorkbenchWindowController? = nil,
         activeWorkspace: WorkspaceWindowController? = nil,
         showPanel: Bool = true
     ) {
-        let keyWin = NSApp.keyWindow
-        let activeWorkbench = model.workbenchWindow(for: keyWin) ?? model.workbenchWindowController
-        let workspace: WorkspaceWindowController? = activeWorkspace
-            ?? (model.workbenchWindow(for: keyWin) == nil ? model.workspaceWindow(for: keyWin) : nil)
-        let wbSession: SSHTerminalSession? = activeWorkbench.flatMap { wb in
-            guard case .remote(let tabID, let paneID) = model.resolveWorkbenchStage(in: wb.state).terminal,
-                  let remote = model.session(byTabID: tabID) else {
-                return nil
+        let workspace = activeWorkbench == nil ? activeWorkspace : nil
+        let resolvedSession: SSHTerminalSession?
+        if let activeWorkbench {
+            if case .remote(let tabID, let paneID) = model.resolveWorkbenchStage(in: activeWorkbench.state).terminal {
+                resolvedSession = model.session(byTabID: tabID)?.splitContainer.session(for: paneID)
+            } else {
+                resolvedSession = nil
             }
-            return remote.splitContainer.session(for: paneID) ?? remote
+        } else {
+            resolvedSession = workspace?.terminalSession?.splitContainer.displaySession
         }
-        let resolvedSession = preferredSession
-            ?? workspace?.terminalSession?.splitContainer.displaySession
-            ?? workspace?.terminalSession
-            ?? wbSession
-            ?? model.selectedID.flatMap { model.existingTerminalSession(for: $0) }
         let openTabs = workspace?.openTabs ?? model.terminalSessions
 
         var ctx = PresentationContext()
         ctx.model = model
+        ctx.workbench = activeWorkbench
         ctx.activeWorkspace = workspace
         ctx.activeSession = resolvedSession
+        if let wb = activeWorkbench,
+           let core = model.activeWorkbenchTerminalCore(in: wb.state, window: wb.window),
+           let target = core.writeTarget {
+            ctx.sendCommand = { [weak model, weak wb, weak core] command, execute in
+                guard let model, let wb, let core,
+                      model.activeWorkbenchTerminalCore(in: wb.state, window: wb.window) === core,
+                      core.writeTarget == target else { return false }
+                let payload = execute ? command + "\r" : command
+                Task { @MainActor [weak wb] in
+                    guard case .written = await core.deliver(.text(payload), to: target) else {
+                        wb?.state.lastLaunchNotice = "终端已变化或不可写，命令未送达。"
+                        return
+                    }
+                }
+                return true
+            }
+        } else if let workspace, let resolvedSession {
+            ctx.sendCommand = Self.paneCommand(resolvedSession, in: workspace.window) { [weak workspace, weak resolvedSession] in
+                workspace?.terminalSession?.splitContainer.displaySession === resolvedSession
+            }
+        }
         ctx.tabs = openTabs
         ctx.availableServers = model.orderedDockServers.isEmpty ? model.servers : model.orderedDockServers
         ctx.selectTab = { [weak workspace, weak activeWorkbench, weak model] tabID in
             if let workspace, workspace.hasOpenTab(tabID) {
                 workspace.selectTab(tabID)
             } else if let model,
-                      let local = model.workbenchState.localSessions.first(where: { $0.id == tabID }) {
+                      let local = model.workbenchApp.localSessions.first(where: { $0.id == tabID }) {
                 model.selectWorkbenchSession(nodeID: local.nodeID, sessionID: local.id, in: activeWorkbench)
             } else {
-                model?.focusTerminalTarget(hostID: nil, tabID: tabID, paneID: nil)
+                model?.focusTerminalTarget(hostID: nil, tabID: tabID, paneID: nil, in: activeWorkbench)
             }
         }
         ctx.openServerTab = { [weak workspace, weak activeWorkbench, weak model] serverID in
@@ -118,7 +137,7 @@ final class TerminalCommandPaletteController {
         ctx.toggleSFTP = { [weak workspace, weak activeWorkbench, weak model, weak resolvedSession] in
             if let workspace {
                 workspace.toggleSFTP()
-            } else if let model, let hostID = resolvedSession?.server.id ?? activeWorkbench?.state.selectedNodeID ?? model.selectedID,
+            } else if let model, let hostID = resolvedSession?.server.id ?? activeWorkbench?.state.selectedNodeID,
                       model.states[hostID] != nil {
                 _ = model.workbenchRouter.openSFTP(for: hostID, in: activeWorkbench, toggleIfAlreadyShowing: true, focus: true)
             }
@@ -136,13 +155,32 @@ final class TerminalCommandPaletteController {
         showPanel: Bool = true
     ) {
         var ctx = PresentationContext()
-        ctx.activeSession = activeSession?.splitContainer.displaySession ?? activeSession
+        ctx.activeSession = activeSession
+        if let activeSession, let window = activeSession.terminal.window {
+            ctx.sendCommand = Self.paneCommand(activeSession, in: window) { [weak activeSession] in
+                guard let activeSession else { return false }
+                let container = activeSession.owningSplitContainer ?? activeSession.splitContainer
+                return container.displaySession === activeSession
+            }
+        }
         ctx.tabs = tabs
         ctx.availableServers = availableServers
         ctx.selectTab = selectTab
         ctx.openServerTab = openServerTab
         ctx.toggleSFTP = toggleSFTP
         activateWithContext(ctx, showPanel: showPanel)
+    }
+
+    private static func paneCommand(
+        _ session: SSHTerminalSession, in window: NSWindow, isDisplayed: @escaping () -> Bool
+    ) -> (String, Bool) -> Bool {
+        { [weak session, weak window] command, execute in
+            guard let session, let window, window.isVisible, !window.isMiniaturized,
+                  isDisplayed(), session.terminal.window === window,
+                  !session.terminal.isHiddenOrHasHiddenAncestor else { return false }
+            session.sendSinglePaneShellCommand(command, execute: execute)
+            return true
+        }
     }
 
     private func activateWithContext(_ nextContext: PresentationContext, showPanel: Bool) {
@@ -153,6 +191,7 @@ final class TerminalCommandPaletteController {
             previousWindow = termWin
             previousFirstResponder = nextContext.activeSession?.terminal
         }
+        commandError = nil
         context = nextContext
         mode = .browse
         variableValues = [:]
@@ -242,7 +281,6 @@ final class TerminalCommandPaletteController {
         guard case .variablePrompt(let snippet) = mode else { return }
         let rendered = snippet.render(values: variableValues, shellQuoteValues: quoteVariableValues)
         let shouldExecute = executeOverride ?? snippet.autoExecute
-        dismiss()
         dispatchCommandToTerminal(rendered, execute: shouldExecute)
     }
 
@@ -278,7 +316,6 @@ final class TerminalCommandPaletteController {
             if created.requiresVariableInput {
                 beginVariablePrompt(for: created)
             } else {
-                dismiss()
                 dispatchCommandToTerminal(created.commandTemplate, execute: created.autoExecute)
             }
         }
@@ -291,17 +328,13 @@ final class TerminalCommandPaletteController {
     }
 
     func dispatchCommandToTerminal(_ command: String, execute: Bool) {
-        let cleaned = command.trimmingCharacters(in: .newlines)
+        let cleaned = String(command.unicodeScalars.filter { $0 != "\r" && $0 != "\n" && $0 != "\0" })
         guard !cleaned.isEmpty else { return }
-        onExecutedCommandForTesting?(cleaned, execute)
-        if let active = context.activeSession {
-            active.sendShellCommand(cleaned, execute: execute)
+        guard context.sendCommand?(cleaned, execute) == true else {
+            commandError = "当前窗口没有可用的目标终端。请打开终端后重新选择命令。"
             return
         }
-        if let model = context.model,
-           let hostID = context.activeWorkspace?.currentHostID ?? model.selectedID ?? model.orderedDockServers.first?.id {
-            model.runTerminalCommand(for: hostID, command: cleaned, execute: execute)
-        }
+        dismiss()
     }
 
     func handleEscape() {

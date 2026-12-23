@@ -196,8 +196,8 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         model.services.options.handleNotificationUserInfo(["hostID": hostA.uuidString])
         XCTAssertEqual(model.selectedID, hostA)
         XCTAssertFalse(model.detachedHostIDs.contains(hostA))
-        XCTAssertEqual(model.workbenchState.selectedNodeID, hostA)
-        model.workbenchWindowController?.detachAndClose()
+        XCTAssertEqual(model.workbenchWindows.map(\.state.selectedNodeID), [hostA])
+        model.workbenchWindows.forEach { $0.detachAndClose() }
 
         let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostB, inNewWindow: false))
         workspace.openServerTab(hostA)

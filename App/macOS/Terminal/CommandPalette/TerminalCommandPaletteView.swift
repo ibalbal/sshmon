@@ -10,6 +10,9 @@ struct TerminalCommandPaletteView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let error = controller.commandError {
+                Text(error).foregroundStyle(.red).padding(8)
+            }
             switch controller.mode {
             case .browse:
                 browseContent

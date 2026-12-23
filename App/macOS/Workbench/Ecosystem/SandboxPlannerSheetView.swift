@@ -5,7 +5,7 @@ import SSHMonCore
 /// Runs `SandboxPlanRequest.validated(resolveSymlinks:)` pre-flight before hitting `netd`,
 /// supports remote Linux paths (`resolveSymlinks: false`), and presents a read-only notice under MAS.
 struct SandboxPlannerSheetView: View {
-    @Bindable var store: EcosystemWorkbenchStore
+    @Bindable var store: EcosystemPanelState
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

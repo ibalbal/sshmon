@@ -180,7 +180,7 @@ struct FleetServerRowView: View {
 
     private var inlineActionCluster: some View {
         HStack(spacing: 3) {
-            Button { _ = model.openPrimaryWorkbenchWindow(selecting: server.id, focus: true) } label: {
+            Button { _ = model.workbenchRouter.ensureWindow(selecting: server.id, focus: true) } label: {
                 Text("终端").lineLimit(1)
             }
             .buttonStyle(SettingsNeutralButtonStyle(compact: true))
@@ -214,7 +214,7 @@ struct FleetServerRowView: View {
             if running { model.stop(server.id) } else { model.start(server.id) }
         }.disabled(model.isDemo || model.isUpdatingServers || model.isShuttingDown)
         Button("打开交互式终端") {
-            _ = model.openPrimaryWorkbenchWindow(selecting: server.id, focus: true)
+            _ = model.workbenchRouter.ensureWindow(selecting: server.id, focus: true)
         }.disabled(model.isUpdatingServers || model.isShuttingDown)
         Button("打开 SFTP 文件管理") { model.openSFTP(for: server.id) }.disabled(model.isUpdatingServers || model.isShuttingDown)
         if (canOfferDirectUpgrade || upgrading), let peerID = server.peerNodeID {

@@ -32,6 +32,7 @@ final class WorkbenchBotStore {
     @ObservationIgnored var lastSyncedSignatures: [UUID: String] = [:]
 
     /// Legacy/fallback callback invoked when a Bot needs a plain PTY session opened on `nodeID`.
+    @ObservationIgnored var onBotRemoved: ((UUID) -> Void)?
     @ObservationIgnored var onEnsureSession: ((UUID, String?) -> UUID?)?
     /// Spawns a child Metal PTY session on `nodeID` with optional interactive CLI engine & shell command.
     @ObservationIgnored var onSpawnChildTerminal: ((_ nodeID: UUID, _ directory: String, _ engine: String?, _ command: String?) -> UUID?)?
@@ -49,8 +50,6 @@ final class WorkbenchBotStore {
     @ObservationIgnored var onIsViewingConversation: ((UUID) -> Bool)?
     /// Returns currently healthy alternate engines for quota failover routing.
     @ObservationIgnored var onHealthyEngines: ((String?) -> [String])?
-    /// Callback invoked when a Bot session is promoted/detached to the standalone `终端` section.
-    @ObservationIgnored var onDidPromoteSession: ((UUID) -> Void)?
 
     init(
         persistence: WorkbenchBotPersistence? = nil,
@@ -299,12 +298,6 @@ final class WorkbenchBotStore {
         persistBestEffort(now: now)
     }
 
-    func selectBotSession(_ sessionID: UUID, in botID: UUID) {
-        guard let idx = bots.firstIndex(where: { $0.id == botID }),
-              bots[idx].sessionIDs.contains(sessionID) else { return }
-        bots[idx].activeSessionID = sessionID
-    }
-
     /// Detaches/promotes a Bot-owned session so it appears in the standalone `终端` sidebar section.
     @discardableResult
     func detachSessionToStandalone(_ sessionID: UUID, from botID: UUID, now: Date = Date()) -> Bool {
@@ -318,7 +311,6 @@ final class WorkbenchBotStore {
         }
         bots[idx].updatedAtUnixMs = WorkbenchBot.nowUnixMs(now)
         persistBestEffort(now: now)
-        onDidPromoteSession?(sessionID)
         return true
     }
 
@@ -388,6 +380,7 @@ final class WorkbenchBotStore {
         cancelActiveTurn(for: botID)
         guard let idx = bots.firstIndex(where: { $0.id == botID }) else { return }
         bots[idx].status = .archived
+        onBotRemoved?(botID)
         bots[idx].hasUnreadCompletion = false
         clearUnreadConversation(for: botID)
         bots[idx].updatedAtUnixMs = WorkbenchBot.nowUnixMs(now)
@@ -407,6 +400,7 @@ final class WorkbenchBotStore {
         let before = bots.count
         bots.removeAll { $0.id == botID }
         guard bots.count != before else { return }
+        onBotRemoved?(botID)
         persistBestEffort(now: now)
     }
 

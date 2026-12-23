@@ -215,7 +215,7 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         await reader.model.coldRestoreTask?.value
 
         // Multi-window selection isolation: Workbench selectedSessionID must stay tab1Primary (NOT overwritten by Workspace window's tab3Corrupt).
-        XCTAssertEqual(reader.model.workbenchState.selectedSessionID, tab1Primary.id)
+        XCTAssertEqual(reader.model.workbenchWindows.map(\.state.selectedSessionID), [tab1Primary.id])
         XCTAssertEqual(reader.model.workspaceWindows.count, 1)
         XCTAssertEqual(reader.model.workspaceWindows.first?.terminalSession?.id, tab3Corrupt.id)
 

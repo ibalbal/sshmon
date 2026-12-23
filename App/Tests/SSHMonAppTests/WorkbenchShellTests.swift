@@ -143,22 +143,22 @@ final class WorkbenchShellTests: XCTestCase {
         XCTAssertTrue(tierB.allowsWorkspaceGrant)
 
         var recorded: [(String, WorkbenchApprovalDecision)] = []
-        model.workbenchState.onResolveApproval = { approval, decision in
+        model.workbenchApp.onResolveApproval = { approval, decision in
             recorded.append((approval.id, decision))
         }
-        model.workbenchState.pendingApprovals = [tierC, tierB]
+        model.workbenchApp.pendingApprovals = [tierC, tierB]
 
         model.resolveWorkbenchApproval(tierC, decision: .allowWorkspace)
-        XCTAssertFalse(model.workbenchState.workspaceAllowedRules.contains(tierC.workspaceRuleKey))
-        XCTAssertEqual(model.workbenchState.autoApprovedCount, 0)
+        XCTAssertFalse(model.workbenchApp.workspaceAllowedRules.contains(tierC.workspaceRuleKey))
+        XCTAssertEqual(model.workbenchApp.autoApprovedCount, 0)
         XCTAssertEqual(recorded.first?.0, "appr-c")
         XCTAssertEqual(recorded.first?.1, .allowOnce)
 
         model.resolveWorkbenchApproval(tierB, decision: .allowWorkspace)
-        XCTAssertTrue(model.workbenchState.workspaceAllowedRules.contains(tierB.workspaceRuleKey))
+        XCTAssertTrue(model.workbenchApp.workspaceAllowedRules.contains(tierB.workspaceRuleKey))
         // Manual approval adds the workspace rule without counting as a silent auto-approval.
-        XCTAssertEqual(model.workbenchState.autoApprovedCount, 0)
-        XCTAssertTrue(model.workbenchState.pendingApprovals.isEmpty)
+        XCTAssertEqual(model.workbenchApp.autoApprovedCount, 0)
+        XCTAssertTrue(model.workbenchApp.pendingApprovals.isEmpty)
 
         // Subsequent matching Tier B request IS silently auto-approved and increments `autoApprovedCount`.
         let tierBFollowup = WorkbenchPendingApproval(
@@ -175,14 +175,14 @@ final class WorkbenchShellTests: XCTestCase {
             expiresAt: now.addingTimeInterval(300)
         )
         XCTAssertFalse(model.enqueueWorkbenchApproval(tierBFollowup))
-        XCTAssertEqual(model.workbenchState.autoApprovedCount, 1)
-        XCTAssertTrue(model.workbenchState.pendingApprovals.isEmpty)
+        XCTAssertEqual(model.workbenchApp.autoApprovedCount, 1)
+        XCTAssertTrue(model.workbenchApp.pendingApprovals.isEmpty)
 
         // Matching Tier C request is NEVER silently auto-approved even if a rule key matches.
-        model.workbenchState.workspaceAllowedRules.insert(tierC.workspaceRuleKey)
+        model.workbenchApp.workspaceAllowedRules.insert(tierC.workspaceRuleKey)
         XCTAssertTrue(model.enqueueWorkbenchApproval(tierC))
-        XCTAssertEqual(model.workbenchState.autoApprovedCount, 1)
-        XCTAssertEqual(model.workbenchState.pendingApprovals.count, 1)
+        XCTAssertEqual(model.workbenchApp.autoApprovedCount, 1)
+        XCTAssertEqual(model.workbenchApp.pendingApprovals.count, 1)
         await model.shutdown()
     }
 
@@ -191,20 +191,21 @@ final class WorkbenchShellTests: XCTestCase {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
 
+        let launcher = model.makeWorkbenchWindow()
         model.launchWorkbenchSession(WorkbenchLaunchRequest(
             nodeID: WorkbenchNodeItem.localMacNodeID,
             directory: "~/repo",
             preset: .claudeCode,
             customCommand: ""
-        ))
-        XCTAssertEqual(model.workbenchState.localSessions.count, 1)
-        XCTAssertEqual(model.workbenchState.localSessions.first?.agentKind, .claude)
-        XCTAssertEqual(model.workbenchState.localSessions.first?.directory, "~/repo")
-        XCTAssertEqual(model.workbenchState.localSessions.first?.launchCommand, "claude")
+        ), in: launcher)
+        XCTAssertEqual(model.workbenchApp.localSessions.count, 1)
+        XCTAssertEqual(model.workbenchApp.localSessions.first?.agentKind, .claude)
+        XCTAssertEqual(model.workbenchApp.localSessions.first?.directory, "~/repo")
+        XCTAssertEqual(model.workbenchApp.localSessions.first?.launchCommand, "claude")
 
         let hookSessionID = UUID()
         var hookCalled = false
-        model.workbenchState.onSpawnLocalPTYSession = { request in
+        model.workbenchApp.onSpawnLocalPTYSession = { request in
             hookCalled = true
             XCTAssertEqual(request.preset, .antigravity)
             XCTAssertEqual(request.resolvedCommand, "agy")
@@ -215,9 +216,9 @@ final class WorkbenchShellTests: XCTestCase {
             directory: "~",
             preset: .antigravity,
             customCommand: ""
-        ))
+        ), in: launcher)
         XCTAssertTrue(hookCalled)
-        XCTAssertEqual(model.workbenchState.selectedSessionID, hookSessionID)
+        XCTAssertEqual(launcher.state.selectedSessionID, hookSessionID)
         await model.shutdown()
     }
 
@@ -252,32 +253,32 @@ final class WorkbenchShellTests: XCTestCase {
         sessionA2.tabState.status = .connected
         sessionB.tabState.status = .connected
 
-        let controller = model.openPrimaryWorkbenchWindow(selecting: hostA, focus: false)
-        model.selectWorkbenchSession(nodeID: hostA, sessionID: sessionA1.id)
+        let controller = model.workbenchRouter.ensureWindow(selecting: hostA, focus: false)
+        model.selectWorkbenchSession(nodeID: hostA, sessionID: sessionA1.id, in: controller)
         XCTAssertTrue(sessionA1.isPresented)
         XCTAssertFalse(sessionA2.isPresented)
 
         // Switching sessions clears previous session's `isPresented` atomically.
-        model.selectWorkbenchSession(nodeID: hostA, sessionID: sessionA2.id)
+        model.selectWorkbenchSession(nodeID: hostA, sessionID: sessionA2.id, in: controller)
         XCTAssertFalse(sessionA1.isPresented)
         XCTAssertTrue(sessionA2.isPresented)
 
         // Switching node to hostB clears sessionA2 unless hosted elsewhere.
         let externalWorkspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostA, inNewWindow: true))
         externalWorkspace.openTerminal(for: hostA, session: sessionA2, focus: false)
-        model.selectWorkbenchSession(nodeID: hostB, sessionID: sessionB.id)
+        model.selectWorkbenchSession(nodeID: hostB, sessionID: sessionB.id, in: controller)
         XCTAssertTrue(sessionA2.isPresented, "Session simultaneously hosted in WorkspaceWindow must stay presented")
         XCTAssertTrue(sessionB.isPresented)
 
         // Closing WorkbenchWindow detaches presented sessions and tears down hosting controller / strong ref.
         controller.detachAndClose()
         XCTAssertNil(controller.window.contentViewController)
-        XCTAssertNil(model.workbenchWindowController)
+        XCTAssertTrue(model.workbenchWindows.isEmpty)
         XCTAssertFalse(sessionB.isPresented)
         XCTAssertEqual(sessionB.status, .connected)
 
         // Reopening restores `isPresented` on the active remote session.
-        let reopened = model.openPrimaryWorkbenchWindow(selecting: hostB, focus: false)
+        let reopened = model.workbenchRouter.ensureWindow(selecting: hostB, focus: false)
         XCTAssertTrue(sessionB.isPresented)
         reopened.detachAndClose()
         externalWorkspace.forceCloseAndDisconnect()
@@ -321,9 +322,10 @@ final class WorkbenchShellTests: XCTestCase {
         let hostID = try XCTUnwrap(model.servers.first?.id)
         XCTAssertNil(model.existingSFTPSession(for: hostID))
         XCTAssertTrue(model.sftpSessions.isEmpty)
-        model.ensureWorkbenchSFTPSessionPresented(for: hostID, in: model.workbenchState)
+        let state = WorkbenchState(app: model.workbenchApp)
+        model.ensureWorkbenchSFTPSessionPresented(for: hostID, in: state)
         XCTAssertTrue(model.existingSFTPSession(for: hostID)?.isPresented == true)
-        model.syncWorkbenchPresentedSFTP(for: nil, in: model.workbenchState)
+        model.syncWorkbenchPresentedSFTP(for: nil, in: state)
         XCTAssertFalse(model.existingSFTPSession(for: hostID)?.isPresented == true)
 
         let now = Date()
@@ -334,7 +336,7 @@ final class WorkbenchShellTests: XCTestCase {
             commandPreview: "edit a.swift", targetPath: nil, riskTier: .tierB,
             createdAt: now, expiresAt: now.addingTimeInterval(300)
         )
-        model.workbenchState.localSessions = [
+        model.workbenchApp.localSessions = [
             WorkbenchSessionItem(
                 id: localID, nodeID: WorkbenchNodeItem.localMacNodeID, title: "claude",
                 directory: "~", statusText: "ok", isConnected: true, isDetached: false,
@@ -343,8 +345,8 @@ final class WorkbenchShellTests: XCTestCase {
             )
         ]
         model.resolveWorkbenchApproval(localApproval, decision: .deny)
-        XCTAssertNil(model.workbenchState.localSessions.first?.pendingApproval)
-        XCTAssertEqual(model.workbenchState.localSessions.first?.turnState, .idle)
+        XCTAssertNil(model.workbenchApp.localSessions.first?.pendingApproval)
+        XCTAssertEqual(model.workbenchApp.localSessions.first?.turnState, .idle)
 
         let probePane = try XCTUnwrap(model.createAdditionalTerminalSession(for: hostID))
         probePane.tabState.activityState = .waitingApproval
@@ -369,7 +371,7 @@ final class WorkbenchShellTests: XCTestCase {
         let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostID))
         let session = try XCTUnwrap(workspace.terminalSession)
 
-        let workbench = model.openPrimaryWorkbenchWindow(selecting: hostID, focus: false)
+        let workbench = model.workbenchRouter.ensureWindow(selecting: hostID, focus: false)
         let expectedMinWidth = min(760, (NSScreen.main?.visibleFrame.width ?? 1440) - 48)
         XCTAssertGreaterThanOrEqual(workbench.window.frame.width, expectedMinWidth)
 

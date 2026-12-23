@@ -128,7 +128,7 @@ extension ApplicationDelegate {
         title.isEnabled = false
         menu.addItem(title)
 
-        let openWorkbenchItem = NSMenuItem(title: statusTr("打开主工作台"), action: #selector(openPrimaryWorkbench), keyEquivalent: "")
+        let openWorkbenchItem = NSMenuItem(title: statusTr("打开工作台"), action: #selector(openWorkbench), keyEquivalent: "")
         openWorkbenchItem.target = self
         menu.addItem(openWorkbenchItem)
 
@@ -229,13 +229,13 @@ extension ApplicationDelegate {
         menu.addItem(item)
     }
 
-    @objc func openPrimaryWorkbench() {
-        model?.openPrimaryWorkbenchWindow(selecting: model?.selectedID, focus: true)
+    @objc func openWorkbench() {
+        model?.workbenchRouter.ensureWindow(selecting: model?.selectedID, focus: true)
     }
 
     @objc func showHost(_ sender: NSMenuItem) {
         if let text = sender.representedObject as? String, let id = UUID(uuidString: text) {
-            model?.openPrimaryWorkbenchWindow(selecting: id, focus: true)
+            model?.workbenchRouter.ensureWindow(selecting: id, focus: true)
         }
     }
 

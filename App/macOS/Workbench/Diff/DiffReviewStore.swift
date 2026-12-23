@@ -2,50 +2,14 @@ import Foundation
 import Observation
 import SSHMonCore
 
-/// Pure `@Observable` coordinator for the native virtualized Diff review drawer:
-/// loads `DiffDocument`s through an injectable loader, pre-flattens virtualized rows for
-/// unified / side-by-side modes, lazily expands collapsed large files, persists line-level
-/// comments, and injects sanitized open notes into the active terminal.
+/// Shared dependencies. Each window owns its repository selection, drafts and pending confirmations.
 @MainActor
-@Observable
 final class DiffReviewStore {
-    static let maxNotesPerSend = 50
-    static let maxAnchorTextScalars = 400
-
-    var renderMode: DiffRenderMode = .unified {
-        didSet { if oldValue != renderMode { rebuildRows() } }
-    }
-    private(set) var scope: DiffReviewScope = .workingTree
-    var baseRefDraft = ""
-    private(set) var repoPath: String?
-    private(set) var workspaceID: String?
-    private(set) var document: DiffDocument = .empty
-    private(set) var isTruncated = false
-    private(set) var isLoading = false
-    private(set) var hasLoaded = false
-    private(set) var expandedPaths: Set<String> = []
-    private(set) var expandingPaths: Set<String> = []
-    private(set) var foldedPaths: Set<String> = []
-    private(set) var comments: [DiffReviewComment] = []
-    var selectedCommentIDs: Set<String> = []
-    private(set) var activeComposer: DiffCommentAnchor?
-    private(set) var rows: [DiffReviewRow] = []
-    private(set) var fileHeaderRowIDs: [String: String] = [:]
-    private(set) var isSendingNotes = false
-    var lastError: String?
-    var statusNotice: String?
-
-    /// Captures the active terminal's `TerminalWriteTarget` so callers can bind a target synchronously
-    /// at click time before any async `Task` or focus change (`P2-0506-confirm-target`).
-    @ObservationIgnored var captureActiveWriteTarget: (@MainActor () -> TerminalWriteTarget?)?
-    /// Delivers text strictly to a previously captured `TerminalWriteTarget`.
-    @ObservationIgnored var sendToBoundTarget: (@MainActor (String, TerminalWriteTarget) async -> TerminalDeliveryResult)?
-    @ObservationIgnored let authorName: String
-    @ObservationIgnored private let diffLoader: DiffDocumentLoader
-    @ObservationIgnored private let persistence: any DiffCommentPersisting
-    @ObservationIgnored private let nowUnixMs: @Sendable () -> Int64
-    @ObservationIgnored private var generation: UInt64 = 0
-    @ObservationIgnored private var splitRowCache: [String: [SideBySideDiffRow]] = [:]
+    let authorName: String
+    let diffLoader: DiffDocumentLoader
+    private let persistence: any DiffCommentPersisting
+    private var repositories: [String: RepositoryComments] = [:]
+    let nowUnixMs: @Sendable () -> Int64
 
     init(
         diffLoader: @escaping DiffDocumentLoader,
@@ -59,13 +23,71 @@ final class DiffReviewStore {
         self.nowUnixMs = nowUnixMs
     }
 
+    fileprivate func repository(for workspaceID: String) -> RepositoryComments {
+        if let existing = repositories[workspaceID] { return existing }
+        let repository = RepositoryComments(workspaceID: workspaceID, persistence: persistence, now: nowUnixMs)
+        repositories[workspaceID] = repository
+        return repository
+    }
+
+    func makePanel() -> DiffReviewPanelState { DiffReviewPanelState(data: self) }
+}
+
+/// Pure `@Observable` coordinator for the native virtualized Diff review drawer:
+/// loads `DiffDocument`s through an injectable loader, pre-flattens virtualized rows for
+/// unified / side-by-side modes, lazily expands collapsed large files, persists line-level
+/// comments, and injects sanitized open notes into the active terminal.
+@MainActor
+@Observable
+final class DiffReviewPanelState {
+    static let maxNotesPerSend = 50
+    static let maxAnchorTextScalars = 400
+
+    var renderMode: DiffRenderMode = .unified
+    private(set) var scope: DiffReviewScope = .workingTree
+    var baseRefDraft = ""
+    private(set) var repoPath: String?
+    private(set) var workspaceID: String?
+    private(set) var document: DiffDocument = .empty
+    private(set) var isTruncated = false
+    private(set) var isLoading = false
+    private(set) var hasLoaded = false
+    private(set) var expandedPaths: Set<String> = []
+    private(set) var expandingPaths: Set<String> = []
+    private(set) var foldedPaths: Set<String> = []
+    private var repository: RepositoryComments?
+    private var excludedCommentIDs: Set<String> = []
+    var comments: [DiffReviewComment] { repository?.comments ?? [] }
+    var selectedCommentIDs: Set<String> { Set(selectedOpenComments.map(\.id)) }
+    private(set) var activeComposer: DiffCommentAnchor?
+    var fileHeaderRowIDs: [String: String] {
+        document.files.reduce(into: [:]) { $0[$1.path] = "\($1.id)#hdr" }
+    }
+    var isSendingNotes: Bool { repository?.isSending ?? false }
+    var lastError: String?
+    var statusNotice: String?
+
+    /// Captures the active terminal's `TerminalWriteTarget` so callers can bind a target synchronously
+    /// at click time before any async `Task` or focus change (`P2-0506-confirm-target`).
+    @ObservationIgnored var captureActiveWriteTarget: (@MainActor () -> TerminalWriteTarget?)?
+    /// Delivers text strictly to a previously captured `TerminalWriteTarget`.
+    @ObservationIgnored var sendToBoundTarget: (@MainActor (String, TerminalWriteTarget) async -> TerminalDeliveryResult)?
+    @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var splitRowCache: [String: [SideBySideDiffRow]] = [:]
+
+    let data: DiffReviewStore
+
+    init(data: DiffReviewStore) {
+        self.data = data
+    }
+
     // MARK: - Derived State
 
     var openComments: [DiffReviewComment] { comments.filter { $0.status == .open } }
 
     /// Open comments currently selected for the batch `发送 N 条批注给 Agent` action.
     var selectedOpenComments: [DiffReviewComment] {
-        openComments.filter { selectedCommentIDs.contains($0.id) }
+        openComments.filter { !excludedCommentIDs.contains($0.id) }
     }
 
     var pendingSendCount: Int { min(selectedOpenComments.count, Self.maxNotesPerSend) }
@@ -93,8 +115,8 @@ final class DiffReviewStore {
         self.repoPath = repoPath
         self.workspaceID = workspaceID
         document = .empty
-        comments = []
-        selectedCommentIDs = []
+        repository = workspaceID.map(data.repository(for:))
+        excludedCommentIDs = []
         expandedPaths = []
         expandingPaths = []
         foldedPaths = []
@@ -105,7 +127,6 @@ final class DiffReviewStore {
         lastError = nil
         statusNotice = nil
         splitRowCache = [:]
-        rebuildRows()
     }
 
     func setScope(_ next: DiffReviewScope) async {
@@ -131,7 +152,7 @@ final class DiffReviewStore {
         lastError = nil
         defer { if gen == generation { isLoading = false } }
         do {
-            let result = try await diffLoader(DiffReviewLoadRequest(repoPath: repoPath, scope: scope, expandPath: nil))
+            let result = try await data.diffLoader(DiffReviewLoadRequest(repoPath: repoPath, scope: scope, expandPath: nil))
             guard gen == generation else { return }
             document = result.document
             isTruncated = result.truncated
@@ -139,32 +160,13 @@ final class DiffReviewStore {
             expandingPaths = []
             splitRowCache = [:]
             hasLoaded = true
-            await reloadComments(generation: gen)
-            guard gen == generation else { return }
-            rebuildRows()
+            try await repository?.reload()
         } catch is CancellationError {
             return
         } catch {
             guard gen == generation else { return }
             lastError = SourceControlErrorFormatter.message(for: error)
             hasLoaded = true
-            rebuildRows()
-        }
-    }
-
-    private func reloadComments(generation gen: UInt64) async {
-        guard let workspaceID else { return }
-        do {
-            let loaded = try await persistence.listComments(workspaceID: workspaceID)
-            guard gen == generation else { return }
-            let previouslyKnown = Set(comments.map(\.id))
-            comments = loaded
-            for comment in loaded where comment.status == .open && !previouslyKnown.contains(comment.id) {
-                selectedCommentIDs.insert(comment.id)
-            }
-        } catch {
-            guard gen == generation else { return }
-            lastError = SourceControlErrorFormatter.message(for: error)
         }
     }
 
@@ -173,7 +175,6 @@ final class DiffReviewStore {
         guard let repoPath, let file = document.files.first(where: { $0.path == path }), !file.isBinary else { return }
         if !file.hunks.isEmpty {
             expandedPaths.insert(path)
-            rebuildRows()
             return
         }
         guard !expandingPaths.contains(path) else { return }
@@ -181,7 +182,7 @@ final class DiffReviewStore {
         expandingPaths.insert(path)
         defer { if gen == generation { expandingPaths.remove(path) } }
         do {
-            let result = try await diffLoader(DiffReviewLoadRequest(repoPath: repoPath, scope: scope, expandPath: path))
+            let result = try await data.diffLoader(DiffReviewLoadRequest(repoPath: repoPath, scope: scope, expandPath: path))
             guard gen == generation, let index = document.files.firstIndex(where: { $0.path == path }) else { return }
             guard let full = result.document.files.first(where: { $0.path == path }) ?? result.document.files.first else {
                 lastError = "无法展开 \(path)：未返回补丁内容。"
@@ -202,7 +203,6 @@ final class DiffReviewStore {
             document = DiffDocument(files: files)
             splitRowCache[original.id] = nil
             expandedPaths.insert(path)
-            rebuildRows()
         } catch is CancellationError {
             return
         } catch {
@@ -213,26 +213,23 @@ final class DiffReviewStore {
 
     func toggleFold(path: String) {
         if foldedPaths.contains(path) { foldedPaths.remove(path) } else { foldedPaths.insert(path) }
-        rebuildRows()
     }
 
     // MARK: - Comments
 
     func beginComment(at anchor: DiffCommentAnchor) {
         activeComposer = anchor
-        rebuildRows()
     }
 
     func cancelComposer() {
         guard activeComposer != nil else { return }
         activeComposer = nil
-        rebuildRows()
     }
 
     @discardableResult
     func submitComment(body rawBody: String) async -> Bool {
         let body = rawBody.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty, let anchor = activeComposer, let workspaceID else { return false }
+        guard !body.isEmpty, let anchor = activeComposer, let workspaceID, let repository else { return false }
         let gen = generation
         let comment = DiffReviewComment(
             workspaceId: workspaceID,
@@ -241,39 +238,28 @@ final class DiffReviewStore {
             startLine: anchor.line,
             anchorText: String(String.UnicodeScalarView(anchor.anchorText.unicodeScalars.prefix(Self.maxAnchorTextScalars))),
             body: body,
-            createdAtUnixMs: nowUnixMs()
+            createdAtUnixMs: data.nowUnixMs()
         )
         do {
-            try await persistence.upsertComment(comment)
+            try await repository.add(comment)
         } catch {
             if gen == generation { lastError = SourceControlErrorFormatter.message(for: error) }
             return false
         }
         guard gen == generation else { return false }
-        comments.append(comment)
-        selectedCommentIDs.insert(comment.id)
         if activeComposer == anchor { activeComposer = nil }
-        rebuildRows()
         return true
     }
 
     @discardableResult
     func reply(to commentID: String, body rawBody: String, resolve: Bool = false) async -> Bool {
         let body = rawBody.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty, comments.contains(where: { $0.id == commentID }) else { return false }
+        guard !body.isEmpty, let repository, comments.contains(where: { $0.id == commentID }) else { return false }
         let gen = generation
-        let reply = DiffReviewReply(author: authorName, body: body, createdAtUnixMs: nowUnixMs())
+        let reply = DiffReviewReply(author: data.authorName, body: body, createdAtUnixMs: data.nowUnixMs())
         do {
-            let updated = try await persistence.appendReply(commentID: commentID, reply: reply, resolve: resolve)
-            guard gen == generation, let index = comments.firstIndex(where: { $0.id == commentID }) else { return false }
-            if let updated {
-                comments[index] = updated
-            } else {
-                comments[index].replies.append(reply)
-                if resolve { comments[index].status = .resolved }
-            }
-            rebuildRows()
-            return true
+            let saved = try await repository.reply(to: commentID, reply: reply, resolve: resolve)
+            return gen == generation && saved
         } catch {
             if gen == generation { lastError = SourceControlErrorFormatter.message(for: error) }
             return false
@@ -281,15 +267,11 @@ final class DiffReviewStore {
     }
 
     func setStatus(_ status: DiffCommentStatus, for commentID: String) async {
-        guard let index = comments.firstIndex(where: { $0.id == commentID }), comments[index].status != status else { return }
+        guard let repository, let index = comments.firstIndex(where: { $0.id == commentID }), comments[index].status != status else { return }
         let gen = generation
         do {
-            try await persistence.updateStatus(ids: [commentID], status: status)
-            guard gen == generation, let idx = comments.firstIndex(where: { $0.id == commentID }) else { return }
-            comments[idx].status = status
-            comments[idx].updatedAtUnixMs = nowUnixMs()
-            if status == .open { selectedCommentIDs.insert(commentID) }
-            rebuildRows()
+            try await repository.setStatus(status, id: commentID)
+            if gen == generation, status == .open { excludedCommentIDs.remove(commentID) }
         } catch {
             if gen == generation { lastError = SourceControlErrorFormatter.message(for: error) }
         }
@@ -298,18 +280,15 @@ final class DiffReviewStore {
     func deleteComment(id commentID: String) async {
         let gen = generation
         do {
-            try await persistence.deleteComment(id: commentID)
-            guard gen == generation else { return }
-            comments.removeAll { $0.id == commentID }
-            selectedCommentIDs.remove(commentID)
-            rebuildRows()
+            try await repository?.delete(id: commentID)
+            if gen == generation { excludedCommentIDs.remove(commentID) }
         } catch {
             if gen == generation { lastError = SourceControlErrorFormatter.message(for: error) }
         }
     }
 
     func toggleSelection(_ commentID: String) {
-        if selectedCommentIDs.contains(commentID) { selectedCommentIDs.remove(commentID) } else { selectedCommentIDs.insert(commentID) }
+        if !excludedCommentIDs.insert(commentID).inserted { excludedCommentIDs.remove(commentID) }
     }
 
     /// Packs selected open comments via `DiffAgentNoteFormatter` (ANSI / bracketed-paste safe) and
@@ -317,7 +296,7 @@ final class DiffReviewStore {
     /// strictly on confirmed delivery.
     @discardableResult
     func sendOpenNotesToAgent(boundTarget: TerminalWriteTarget) async -> Bool {
-        guard !isSendingNotes else { return false }
+        guard let repository, !isSendingNotes else { return false }
         guard let sendToBoundTarget else {
             lastError = "没有可投递的终端。"
             return false
@@ -327,10 +306,18 @@ final class DiffReviewStore {
         let text = DiffAgentNoteFormatter.formatNotes(batch, maxNotes: Self.maxNotesPerSend)
         guard !text.isEmpty else { return false }
 
-        isSendingNotes = true
-        defer { isSendingNotes = false }
+        let gen = generation
         lastError = nil
-        let outcome = await sendToBoundTarget(text, boundTarget)
+        let outcome: TerminalDeliveryResult
+        do {
+            outcome = try await repository.send(ids: batch.map(\.id)) {
+                await sendToBoundTarget(text, boundTarget)
+            }
+        } catch {
+            if gen == generation { lastError = SourceControlErrorFormatter.message(for: error) }
+            return true // Delivery succeeded, only persistence failed.
+        }
+        guard gen == generation else { return false }
         switch outcome {
         case .written:
             break
@@ -344,21 +331,7 @@ final class DiffReviewStore {
             lastError = "终端未就绪，批注保持「待发送」状态。"
             return false
         }
-        let ids = batch.map(\.id)
-        let idSet = Set(ids)
-        let stamp = nowUnixMs()
-        for index in comments.indices where idSet.contains(comments[index].id) && comments[index].status == .open {
-            comments[index].status = .sentToAgent
-            comments[index].updatedAtUnixMs = stamp
-        }
-        selectedCommentIDs.subtract(idSet)
-        statusNotice = "已发送 \(ids.count) 条批注给 Agent。"
-        rebuildRows()
-        do {
-            try await persistence.updateStatus(ids: ids, status: .sentToAgent)
-        } catch {
-            lastError = SourceControlErrorFormatter.message(for: error)
-        }
+        statusNotice = "已发送 \(batch.count) 条批注给 Agent。"
         return true
     }
 
@@ -389,10 +362,9 @@ final class DiffReviewStore {
         return built
     }
 
-    func rebuildRows() {
+    var rows: [DiffReviewRow] {
         var out: [DiffReviewRow] = []
         out.reserveCapacity(document.files.reduce(document.files.count) { $0 + $1.hunks.reduce(0) { $0 + $1.lines.count + 1 } })
-        var headers: [String: String] = [:]
         let byAnchor = Dictionary(grouping: comments) {
             DiffCommentAnchor.key(filePath: $0.filePath, side: $0.side, line: $0.startLine)
         }
@@ -401,7 +373,6 @@ final class DiffReviewStore {
         for file in document.files {
             let folded = foldedPaths.contains(file.path)
             let headerID = "\(file.id)#hdr"
-            headers[file.path] = headerID
             out.append(DiffReviewRow(id: headerID, filePath: file.path, kind: .fileHeader(file, isFolded: folded)))
             if folded { continue }
             if file.isBinary {
@@ -451,7 +422,6 @@ final class DiffReviewStore {
                 out.append(DiffReviewRow(id: "\(file.id)#c:\(comment.id)", filePath: file.path, kind: .comment(comment)))
             }
         }
-        rows = out
-        fileHeaderRowIDs = headers
+        return out
     }
 }

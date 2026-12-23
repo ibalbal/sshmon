@@ -48,23 +48,19 @@ extension AppModel {
         // 1. Restore App-level shared Workbench tabs first.
         for tabPlan in plan.workbenchTabs {
             if tabPlan.isLocal {
-                restoreLocalTab(tabPlan, into: workbenchState)
+                restoreLocalTab(tabPlan)
             } else {
                 _ = restoreRemoteTab(tabPlan, isSelectedInWindow: tabPlan.isForeground)
             }
         }
 
         // 2. Rebuild each window and apply its saved frame & selection (nil if missing).
-        var restoredPrimaryWorkbench = false
+        var existingWindows = workbenchWindows.makeIterator()
         for windowPlan in plan.windows {
             switch windowPlan.kind {
             case .workbench:
-                if !restoredPrimaryWorkbench {
-                    restoredPrimaryWorkbench = true
-                    restorePrimaryWorkbenchWindow(from: windowPlan)
-                } else {
-                    restoreSecondaryWorkbenchWindow(from: windowPlan)
-                }
+                let controller = existingWindows.next() ?? makeWorkbenchWindow()
+                restoreWorkbenchWindow(controller, from: windowPlan)
 
             case .workspace:
                 var restoredWorkspaceTabs: [SSHTerminalSession] = []
@@ -78,12 +74,15 @@ extension AppModel {
                 }
             }
         }
+        if let front = plan.windows.first {
+            let node = resolveWorkbenchNodeID(from: front)
+            selectedID = states[node] == nil ? nil : node
+        }
         notifyWorkspaceSessionsChanged()
     }
 
-    private func restorePrimaryWorkbenchWindow(from windowPlan: MacColdRestorePlan.WindowPlan) {
-        let wb = workbenchState
-        wb.loadPersistedLayoutIfNeeded(from: defaults, isDemo: isDemo)
+    private func restoreWorkbenchWindow(_ controller: WorkbenchWindowController, from windowPlan: MacColdRestorePlan.WindowPlan) {
+        let wb = controller.state
         let resolvedNodeID = resolveWorkbenchNodeID(from: windowPlan)
         let resolvedTabID = existingRestoredWorkbenchTabID(windowPlan.selectedTabID)
         wb.selectedBotID = nil
@@ -91,44 +90,13 @@ extension AppModel {
         wb.expandedNodeIDs.insert(resolvedNodeID)
         wb.reconcileCompanionTab(isLocal: resolvedNodeID == WorkbenchNodeItem.localMacNodeID)
         wb.selectedSessionID = resolvedTabID
-        if resolvedNodeID != WorkbenchNodeItem.localMacNodeID, states[resolvedNodeID] != nil {
-            selectedID = resolvedNodeID
-        }
-        let controller: WorkbenchWindowController
-        if let existing = wb.windowControllers.first(where: \.isPrimaryWindow) ?? wb.windowController {
-            controller = existing
-        } else {
-            let created = WorkbenchWindowController(model: self, state: wb)
-            registerWorkbenchWindow(created)
-            controller = created
-        }
         Self.applyRestoredFrame(windowPlan.frameString, to: controller.window)
         controller.present(focus: false)
     }
 
-    private func restoreSecondaryWorkbenchWindow(from windowPlan: MacColdRestorePlan.WindowPlan) {
-        let wb = workbenchState
-        let windowState = WorkbenchState()
-        windowState.loadPersistedLayoutIfNeeded(from: defaults, isDemo: isDemo)
-        windowState.sessionSortMode = wb.sessionSortMode
-        let resolvedNodeID = resolveWorkbenchNodeID(from: windowPlan)
-        let resolvedTabID = existingRestoredWorkbenchTabID(windowPlan.selectedTabID)
-        windowState.selectedBotID = nil
-        windowState.selectedNodeID = resolvedNodeID
-        windowState.expandedNodeIDs.insert(resolvedNodeID)
-        windowState.reconcileCompanionTab(isLocal: resolvedNodeID == WorkbenchNodeItem.localMacNodeID)
-        windowState.selectedSessionID = resolvedTabID
-
-        let offset = CGFloat(wb.windowControllers.count % 6) * 26
-        let created = WorkbenchWindowController(model: self, state: windowState, cascadeOffset: offset)
-        Self.applyRestoredFrame(windowPlan.frameString, to: created.window)
-        registerWorkbenchWindow(created)
-        created.present(focus: false)
-    }
-
     private func existingRestoredWorkbenchTabID(_ tabID: UUID?) -> UUID? {
         guard let tabID else { return nil }
-        if workbenchState.localPTYSessions[tabID] != nil || session(byTabID: tabID) != nil {
+        if workbenchApp.localPTYSessions[tabID] != nil || session(byTabID: tabID) != nil {
             return tabID
         }
         return nil
@@ -152,7 +120,7 @@ extension AppModel {
             return selectedNode
         }
         if let selectedTabID = windowPlan.selectedTabID {
-            if workbenchState.localPTYSessions[selectedTabID] != nil {
+            if workbenchApp.localPTYSessions[selectedTabID] != nil {
                 return WorkbenchNodeItem.localMacNodeID
             }
             if let remote = session(byTabID: selectedTabID) {
@@ -176,7 +144,8 @@ extension AppModel {
         window.setFrame(resolved, display: false)
     }
 
-    private func restoreLocalTab(_ tabPlan: MacColdRestorePlan.TabPlan, into wb: WorkbenchState) {
+    private func restoreLocalTab(_ tabPlan: MacColdRestorePlan.TabPlan) {
+        let wb = workbenchApp
         guard let leaf = tabPlan.leaves.first, wb.localPTYSessions[leaf.sessionID] == nil else { return }
         let request = WorkbenchLaunchRequest(
             nodeID: WorkbenchNodeItem.localMacNodeID,
@@ -197,9 +166,7 @@ extension AppModel {
             checkpointing: trustedIdentityProvider.localCheckpointContext(),
             isDirectDaemon: !meshController.usesInProcessEngine
         )
-        wireLocalPTYSessionCallbacks(session)
-        wb.localPTYSessions[session.id] = session
-        wb.localSessions.append(session.toSessionItem())
+        registerLocalPTYSession(session)
         if let ptyID = leaf.ptySessionID {
             let offset: UInt64 = {
                 if case .restore(let r) = leaf.openIntent { return r.resumeOffset }
@@ -221,7 +188,6 @@ extension AppModel {
                 restorationMode: .historyOnly
             )
         }
-        wb.localPTYRevision &+= 1
     }
 
     @discardableResult
@@ -281,7 +247,7 @@ extension AppModel {
     func persistWorkspaceLayoutManifest() {
         guard !isDemo, !isShuttingDown, let accountID = trustedIdentityProvider.activeAccountID else { return }
 
-        let wb = workbenchState
+        let wb = workbenchApp
         let workspaceOwnedTabIDs = Set(workspaceWindows.flatMap { $0.openTabs.map(\.id) })
 
         var workbenchTabs: [MacWorkspaceLayoutManifest.TabRecord] = []
@@ -307,7 +273,7 @@ extension AppModel {
         }
 
         var windowRecords: [MacWorkspaceLayoutManifest.WindowRecord] = []
-        for controller in wb.windowControllers {
+        for controller in workbenchWindows {
             let winState = controller.state
             let selectedID = resolvedSelectedWorkbenchTabID(in: winState, excluding: workspaceOwnedTabIDs)
             windowRecords.append(.workbench(
@@ -346,7 +312,7 @@ extension AppModel {
     ) -> UUID? {
         guard let selected = state.selectedSessionID else { return nil }
         if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
-            return workbenchState.localSessions.contains(where: { $0.id == selected }) ? selected : nil
+            return workbenchApp.localSessions.contains(where: { $0.id == selected }) ? selected : nil
         }
         guard states[state.selectedNodeID] != nil,
               let match = terminalSessions.first(where: { $0.id == selected || $0.splitContainer.contains(selected) }),
@@ -390,7 +356,7 @@ extension AppModel {
             }
             tab.revokeRenderAccessAndUnbind()
         }
-        let localSessions = Array(workbenchState.localPTYSessions.values)
+        let localSessions = Array(workbenchApp.localPTYSessions.values)
         for local in localSessions {
             local.revokeRenderAccessAndUnbind()
         }
@@ -400,15 +366,13 @@ extension AppModel {
         }
         terminalSessions.removeAll()
         activeTerminalByHost.removeAll()
-        workbenchState.localPTYSessions.removeAll()
-        workbenchState.localSessions.removeAll()
-        workbenchState.selectedSessionID = nil
-        workbenchState.presentedRemoteSessionID = nil
-        for wb in workbenchState.windowControllers {
+        workbenchApp.localPTYSessions.removeAll()
+        workbenchApp.localSessions.removeAll()
+        for wb in workbenchWindows {
             wb.state.selectedSessionID = nil
             wb.state.presentedRemoteSessionID = nil
         }
-        workbenchState.localPTYRevision &+= 1
+        workbenchApp.localPTYRevision &+= 1
         notifyWorkspaceSessionsChanged()
     }
 

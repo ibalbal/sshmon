@@ -207,12 +207,12 @@ final class SettingsTokensAndSafeSaveTests: XCTestCase {
         try await waitUntilIdle(model)
 
         XCTAssertEqual(model.servers.map(\.id), [fresh.id])
-        XCTAssertEqual(model.workbenchState.selectedNodeID, fresh.id)
-        XCTAssertNotNil(model.workbenchWindowController)
+        XCTAssertEqual(model.workbenchWindows.map(\.state.selectedNodeID), [fresh.id])
+        XCTAssertFalse(model.workbenchWindows.isEmpty)
         XCTAssertFalse(model.stripVisible)
         XCTAssertFalse(defaults.bool(forKey: "strip.visible.v1"))
 
-        model.workbenchWindowController?.detachAndClose()
+        model.workbenchWindows.forEach { $0.detachAndClose() }
         await model.shutdown()
     }
 

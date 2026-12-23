@@ -123,7 +123,7 @@ extension MacP205CDFix1RegressionTests {
         let wb2Frame = NSRect(x: 210, y: 150, width: 860, height: 590)
         let wsFrame = NSRect(x: 320, y: 180, width: 820, height: 560)
 
-        let wb1 = writer.model.openPrimaryWorkbenchWindow(selecting: serverA.id, focus: false)
+        let wb1 = writer.model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         wb1.state.selectedNodeID = serverA.id
         wb1.state.selectedSessionID = tab1.id
         wb1.window.setFrame(wb1Frame, display: false)
@@ -164,10 +164,11 @@ extension MacP205CDFix1RegressionTests {
         XCTAssertEqual(reader.model.workbenchWindows.count, 2)
         XCTAssertEqual(reader.model.workspaceWindows.count, 1)
 
-        let restoredPrimary = try XCTUnwrap(reader.model.workbenchWindows.first(where: \.isPrimaryWindow))
-        let restoredSecondary = try XCTUnwrap(reader.model.workbenchWindows.first(where: { !$0.isPrimaryWindow }))
+        let restoredPrimary = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab1.id })
+        let restoredSecondary = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab2.id })
         let restoredWorkspace = try XCTUnwrap(reader.model.workspaceWindows.first)
 
+        XCTAssertEqual(reader.model.selectedID, serverA.id)
         XCTAssertEqual(restoredPrimary.state.selectedSessionID, tab1.id)
         XCTAssertEqual(restoredSecondary.state.selectedSessionID, tab2.id)
         XCTAssertEqual(restoredWorkspace.openTabs.map(\.id), [tab3.id, tab4.id])
@@ -286,7 +287,7 @@ extension MacP205CDFix1RegressionTests {
         )
         XCTAssertTrue(plan?.isEmpty ?? true, "Unreferenced live PTYs without layout/checkpoint must NOT be auto-reattached")
         XCTAssertTrue(harness.model.terminalSessions.isEmpty)
-        XCTAssertTrue(harness.model.workbenchState.localSessions.isEmpty)
+        XCTAssertTrue(harness.model.workbenchApp.localSessions.isEmpty)
         XCTAssertTrue(service.openedPTYRequests.isEmpty)
 
         await harness.model.shutdown()

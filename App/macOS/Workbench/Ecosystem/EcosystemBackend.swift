@@ -35,7 +35,7 @@ protocol EcosystemBackendProviding: Sendable {
     var putShareCollab: @Sendable (_ policy: ShareCollabPolicy, _ teamId: String?) async throws -> ShareCollabPolicy { get }
 }
 
-/// Injectable adapter backing `EcosystemWorkbenchStore` across Direct, MAS sandbox, and demo tracks.
+/// Injectable adapter backing `EcosystemPanelState` across Direct, MAS sandbox, and demo tracks.
 struct EcosystemBackend: EcosystemBackendProviding, Sendable {
     var isDemo: Bool
     var isMASBuild: Bool

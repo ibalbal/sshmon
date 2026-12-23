@@ -31,8 +31,9 @@ final class AirTTYRouteBadgeRenderingTests: XCTestCase {
         var events = await service.events.session("shell").makeAsyncIterator()
         let snapshot = await events.next()
         session.sessionSnapshot = try XCTUnwrap(snapshot ?? nil)
-        model.selectWorkbenchSession(nodeID: servers[0].id, sessionID: session.id)
-        let state = model.workbenchState
+        let controller = model.makeWorkbenchWindow()
+        model.selectWorkbenchSession(nodeID: servers[0].id, sessionID: session.id, in: controller)
+        let state = controller.state
         state.companionVisible = false
         state.pinTerminalAIBar = false
         state.terminalCmdKBarVisible = false

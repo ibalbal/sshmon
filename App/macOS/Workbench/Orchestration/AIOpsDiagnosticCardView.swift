@@ -167,7 +167,7 @@ struct AIOpsDiagnosticCardView: View {
 
             ForEach(Array(card.suggestedFixCommands.enumerated()), id: \.offset) { _, fix in
                 let riskTint = WorkbenchDAGStatusPalette.tint(for: fix.riskLevel)
-                let sanitized = OrchestrationWorkbenchStore.sanitizeAIOpsFixCommand(fix.command)
+                let sanitized = OrchestrationPanelState.sanitizeAIOpsFixCommand(fix.command)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
                         Text(verbatim: sanitized.map { "$ \($0)" } ?? "已拦截：命令含非法换行、控制或双向字符")

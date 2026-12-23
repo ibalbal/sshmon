@@ -50,7 +50,7 @@ final class WorkbenchV3RedesignTests: XCTestCase {
         let serverA = ServerDefinition(name: "api-1", host: "203.0.113.10", username: "ops")
         let serverB = ServerDefinition(name: "api-2", host: "203.0.113.11", username: "ops")
         let model = AppModel(isDemo: true, initialServers: [serverA, serverB])
-        let controller = model.openPrimaryWorkbenchWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
+        let controller = model.workbenchRouter.ensureWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
         defer {
             controller.detachAndClose()
             Task { await model.shutdown() }
@@ -86,26 +86,27 @@ final class WorkbenchV3RedesignTests: XCTestCase {
 
         let model = AppModel(isDemo: false, autoLaunchMeshDaemon: false, customDefaults: defaults, initialServers: [])
         defer { Task { await model.shutdown() } }
-        let state = model.workbenchState
+        let controller = model.makeWorkbenchWindow()
+        let state = controller.state
 
         // Pure terminal default: AI bar hidden (`pinTerminalAIBar == false`).
         XCTAssertFalse(state.pinTerminalAIBar)
         XCTAssertFalse(state.terminalCmdKBarVisible)
 
-        model.toggleWorkbenchCommandBar()
+        model.toggleWorkbenchCommandBar(in: controller)
         XCTAssertTrue(state.terminalCmdKBarVisible)
-        model.toggleWorkbenchCommandBar()
+        model.toggleWorkbenchCommandBar(in: controller)
         XCTAssertFalse(state.terminalCmdKBarVisible)
 
         // Pin preference persists cleanly.
         state.pinTerminalAIBar = true
         state.persistPinTerminalAIBar(to: defaults, isDemo: false)
-        let reloadedState = WorkbenchState()
+        let reloadedState = WorkbenchState(app: model.workbenchApp)
         reloadedState.loadPersistedLayoutIfNeeded(from: defaults, isDemo: false)
         XCTAssertTrue(reloadedState.pinTerminalAIBar)
 
         // CreateBotSheet trigger pre-selects the active node and working directory without spawning bare Bots.
-        model.presentCreateBotSheet(for: WorkbenchNodeItem.localMacNodeID, directory: "~/projects")
+        model.presentCreateBotSheet(for: WorkbenchNodeItem.localMacNodeID, directory: "~/projects", in: controller)
         XCTAssertTrue(state.createBotSheetPresented)
         XCTAssertEqual(state.createBotInitialNodeID, WorkbenchNodeItem.localMacNodeID)
         XCTAssertEqual(state.createBotInitialDirectory, "~/projects")
@@ -115,14 +116,14 @@ final class WorkbenchV3RedesignTests: XCTestCase {
         model.workbenchBotStore.onCustomTurnStream = { _, _, _, _ in
             AsyncStream { $0.finish() }
         }
-        let bot = model.createAndSelectWorkbenchBot(workingDirectory: "~/projects", engine: "claude", goal: "检查磁盘空间")
+        let bot = model.createAndSelectWorkbenchBot(workingDirectory: "~/projects", engine: "claude", goal: "检查磁盘空间", in: controller)
         XCTAssertEqual(state.selectedBotID, bot.id)
         XCTAssertEqual(state.botStageMode, .conversation)
         XCTAssertEqual(bot.primaryNodeID, WorkbenchNodeItem.localMacNodeID)
         XCTAssertEqual(bot.workingDirectory, "~/projects")
         state.botComposerVisible = false
         let prevRev = state.botComposerFocusRevision
-        model.toggleWorkbenchCommandBar()
+        model.toggleWorkbenchCommandBar(in: controller)
         XCTAssertTrue(state.botComposerVisible)
         XCTAssertEqual(state.botComposerFocusRevision, prevRev + 1)
     }

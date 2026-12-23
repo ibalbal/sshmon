@@ -13,7 +13,17 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     var model: AppModel?
     private var pendingHostURLs: [URL] = []
     private(set) var settingsWindow: NSWindow?
-    var testingKeyWindow: NSWindow?
+    let keyWindowProvider: @MainActor () -> NSWindow?
+
+    override convenience init() {
+        self.init(keyWindowProvider: { NSApp.keyWindow })
+    }
+
+    init(keyWindowProvider: @escaping @MainActor () -> NSWindow?) {
+        self.keyWindowProvider = keyWindowProvider
+        super.init()
+    }
+
     var statusItem: NSStatusItem?
     var terminationPending = false
     private var terminationReplied = false
@@ -244,7 +254,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
         guard let id = WidgetSnapshotContract.hostID(from: url), model.states[id] != nil else { return }
         // Showing a configured host never starts or changes a connection.
-        model.openPrimaryWorkbenchWindow(selecting: id, focus: true)
+        model.workbenchRouter.ensureWindow(selecting: id, focus: true)
     }
 
     @objc private func willSleep() {
@@ -275,9 +285,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if let workbench = model?.workbenchWindowController,
-           workbench.window.isMiniaturized || workbench.window.isVisible {
-            workbench.bringToFront()
+        if let model, model.workbenchWindows.contains(where: { $0.isOpenInDock }) {
+            model.workbenchRouter.ensureWindow()
             return true
         }
         if let workspace = model?.workspaceWindows.last(where: { $0.window.isMiniaturized })
@@ -292,7 +301,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             return true
         }
         if let model {
-            model.openPrimaryWorkbenchWindow(selecting: model.selectedID, focus: true)
+            model.workbenchRouter.ensureWindow(selecting: model.selectedID, focus: true)
             return true
         }
         return false

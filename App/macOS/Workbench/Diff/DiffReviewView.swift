@@ -5,7 +5,7 @@ import SSHMonCore
 /// over pre-flattened row IDs, unified / split toggle, staged toggle, inline comments,
 /// collapsed large-file banners, binary cards, and batch `发送 N 条批注给 Agent`.
 struct DiffReviewView: View {
-    @Bindable var store: DiffReviewStore
+    @Bindable var store: DiffReviewPanelState
     var emptyHint: String = "当前节点没有可审查的 Git 仓库。"
 
     @Environment(\.colorScheme) private var colorScheme

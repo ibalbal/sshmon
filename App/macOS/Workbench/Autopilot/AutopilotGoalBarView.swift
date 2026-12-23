@@ -3,7 +3,7 @@ import SwiftUI
 /// Sleek one-sentence `Autopilot Lite` goal input bar aligned with the macOS Workbench topbar
 /// and `⌘T` launcher aesthetic (`--on <node|auto>`, simple auto-run indicator, `[规划]/[运行]/[竞赛 2-4]`).
 struct AutopilotGoalBarView: View {
-    @Bindable var store: AutopilotWorkbenchStore
+    @Bindable var store: AutopilotPanelState
     let nodes: [WorkbenchNodeItem]
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

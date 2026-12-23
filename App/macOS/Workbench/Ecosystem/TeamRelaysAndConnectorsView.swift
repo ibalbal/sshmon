@@ -4,7 +4,7 @@ import SSHMonCore
 /// Multi-region relay recommendation matrix (`healthy DESC, weight DESC, rttMsHint ASC`)
 /// and read-only bi-directional Slack / Linear triage connector status cards (zero raw secrets).
 struct TeamRelaysAndConnectorsView: View {
-    @Bindable var store: EcosystemWorkbenchStore
+    @Bindable var store: EcosystemPanelState
 
     private var sortedRelays: [RelayRegionInfo] {
         RelayRegionInfo.sortRecommended(store.relays)
@@ -178,7 +178,7 @@ struct TeamRelaysAndConnectorsView: View {
                     .lineLimit(1)
                 Spacer()
                 if status.lastEventAtUnixMs > 0 {
-                    Text(verbatim: EcosystemPalette.relativeTime(fromUnixMs: status.lastEventAtUnixMs, nowMs: store.nowMs()))
+                    Text(verbatim: EcosystemPalette.relativeTime(fromUnixMs: status.lastEventAtUnixMs, nowMs: store.data.nowMs()))
                         .font(.system(size: 10)).monospacedDigit().foregroundStyle(SettingsPalette.tertiaryText)
                 }
             }

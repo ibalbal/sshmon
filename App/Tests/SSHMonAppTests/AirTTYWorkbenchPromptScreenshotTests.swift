@@ -153,7 +153,7 @@ final class AirTTYWorkbenchPromptScreenshotTests: XCTestCase {
         let server = ServerDefinition(name: "prod-1", host: "prod-1", username: "deploy")
         let model = AppModel(isDemo: true, autoLaunchMeshDaemon: false, initialServers: [server])
         model.appAppearance = .light
-        let state = model.workbenchState
+        let state = WorkbenchState(app: model.workbenchApp)
         state.selectedNodeID = server.id
         state.sidebarVisible = true
         state.companionVisible = false

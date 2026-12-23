@@ -2,6 +2,14 @@ import CoreGraphics
 import Foundation
 import SSHMonCore
 
+extension WorkbenchBot {
+    /// The Bot's active session supplies an initial choice. A window's own selection takes precedence.
+    func sessionForDisplay(selected: UUID?) -> UUID? {
+        if let selected, sessionIDs.contains(selected) { return selected }
+        return activeSessionID
+    }
+}
+
 /// Terminal rendered on the Workbench main stage.
 /// For remote tabs (which may contain a split tree), `paneID` identifies the exact
 /// displayed/focused split pane (`splitContainer.displaySession.id`) so rendering and
@@ -232,7 +240,7 @@ enum WorkbenchStageResolution {
             case .conversation:
                 if botSplitTerminalVisible,
                    canSplitBotStage(stageWidth: stageWidth),
-                   let splitSessionID = bot.activeSessionID,
+                   let splitSessionID = bot.sessionForDisplay(selected: selectedSessionID),
                    bot.sessionIDs.contains(splitSessionID),
                    let terminal = resolveTerminal(
                        for: splitSessionID,
@@ -284,16 +292,11 @@ enum WorkbenchStageResolution {
     static func resolve(
         state: WorkbenchState,
         bots: WorkbenchBotStore,
-        localSessions: [WorkbenchSessionItem],
-        localPTYSessions: [UUID: LocalPTYSession],
         remoteTabs: [SSHTerminalSession],
         validRemoteHostIDs: Set<UUID>
     ) -> WorkbenchStageContent {
-        let liveLocalIDs = Set(
-            localSessions.compactMap { item in
-                localPTYSessions[item.id] != nil ? item.id : nil
-            }
-        )
+        _ = state.app.localPTYRevision
+        let liveLocalIDs = Set(state.app.localSessions.map(\.id)).intersection(state.app.localPTYSessions.keys)
         let descriptors = remoteTabs.compactMap { tab -> RemoteTabDescriptor? in
             guard validRemoteHostIDs.contains(tab.server.id) else { return nil }
             return RemoteTabDescriptor(session: tab)

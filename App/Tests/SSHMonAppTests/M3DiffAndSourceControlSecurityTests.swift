@@ -26,7 +26,7 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
         XCTAssertEqual(String(fresh.characters), "let new = 2")
         XCTAssertEqual(cache.tokenizeCount, 2)
         let doc = UnifiedDiffParser.parse(Self.patch)
-        let store = DiffReviewStore(diffLoader: { _ in DiffReviewLoadResult(document: doc, truncated: false) })
+        let store = DiffReviewStore(diffLoader: { _ in DiffReviewLoadResult(document: doc, truncated: false) }).makePanel()
         store.configure(repoPath: "/tmp/repo", workspaceID: "test")
         await store.reload()
         func composerID() -> String? {
@@ -49,7 +49,7 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
         let store = DiffReviewStore(diffLoader: { req in
             DiffReviewLoadResult(document: req.expandPath == nil ? DiffDocument(files: [placeholder]) : partial,
                                  truncated: req.expandPath != nil)
-        })
+        }).makePanel()
         store.configure(repoPath: "/tmp/repo", workspaceID: "test")
         await store.reload()
         await store.expandFile(path: "a.swift")
@@ -254,7 +254,7 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
         let git = M3DelayedGit()
         let requested = expectation(description: "old status suspended")
         git.onStatus = { requested.fulfill() }
-        let store = SourceControlStore(git: git)
+        let store = SourceControlStore(git: git).makePanel()
         store.configure(repoPath: "/tmp/repo")
         let old = Task { await store.refreshStatus(force: false) }
         await fulfillment(of: [requested], timeout: 2)
@@ -266,6 +266,22 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
         XCTAssertEqual(git.forceRefreshes, [false, true])
         XCTAssertEqual(store.status?.staged.map(\.path), ["a.swift"])
         XCTAssertFalse(store.isRefreshing)
+
+        let peer = store.data.makePanel()
+        peer.configure(repoPath: "/tmp/repo")
+        peer.commitMessage = "B"
+        XCTAssertTrue(peer.canCommit)
+        await store.unstageAll()
+        XCTAssertFalse(peer.canCommit)
+        let afterRemoval = await peer.commit()
+        XCTAssertFalse(afterRemoval)
+        await store.stage(GitFileChange(path: "a.swift", status: .modified, isStaged: false))
+        git.staged = false
+        let afterExternalChange = await peer.commit()
+        XCTAssertFalse(afterExternalChange)
+        XCTAssertEqual(git.commits, 0)
+        XCTAssertEqual(peer.commitMessage, "B")
+        XCTAssertTrue(store.status?.staged.isEmpty == true)
     }
 
     @MainActor
@@ -328,6 +344,10 @@ private final class M3DelayedGit: GitSourceControlRunning {
     func diff(in repo: URL, baseRef: String?, path: String?, staged: Bool, maxBytes: Int) async throws -> GitDiffOutput {
         GitDiffOutput(patch: "", byteCount: 0, truncated: false)
     }
-    func commit(message: String, in repo: URL) async throws -> String { "sha" }
+    var commits = 0
+    func commit(message: String, in repo: URL) async throws -> String {
+        commits += 1
+        return "sha"
+    }
     func push(in repo: URL, remote: String, branch: String?, setUpstream: Bool, confirmed: Bool) async throws -> String { "" }
 }

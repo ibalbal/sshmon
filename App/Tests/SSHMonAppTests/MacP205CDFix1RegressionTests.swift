@@ -142,7 +142,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         }
 
         // Open primary Workbench selecting mainSession, and secondary Workbench selecting secondarySession.
-        let primaryWin = model.openPrimaryWorkbenchWindow(selecting: serverMain.id, focus: false)
+        let primaryWin = model.workbenchRouter.ensureWindow(selecting: serverMain.id, focus: false)
         primaryWin.state.selectedNodeID = serverMain.id
         primaryWin.state.selectedSessionID = mainSession.id
         primaryWin.window.contentView?.layoutSubtreeIfNeeded()
@@ -167,7 +167,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         defer { secReceipt.finish() }
         secondaryPTY.setWriteAction { secReceipt.yield($0) }
 
-        let diffStore = model.diffReviewStore(for: secondaryWin.state)
+        let diffStore = model.diffReviewPanel(for: secondaryWin.state)
         diffStore.configure(repoPath: "/tmp/airtty-sec-diff", workspaceID: "ws-sec-diff")
         diffStore.beginComment(at: DiffCommentAnchor(filePath: "Main.swift", side: .new, line: 42, anchorText: "return value"))
         let added = await diffStore.submitComment(body: "Fix secondary window target")
@@ -182,7 +182,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         XCTAssertTrue(mainPTY.writtenData.isEmpty, "Primary window session must NOT receive Diff notes submitted from secondary window")
 
         // 2. SourceControl / CI Checks store for secondary window also captures ONLY secondarySession.
-        let scStore = model.sourceControlStore(for: secondaryWin.state)
+        let scStore = model.sourceControlPanel(for: secondaryWin.state)
         let ciTarget = try XCTUnwrap(scStore.captureActiveWriteTarget?())
         XCTAssertEqual(ciTarget.sessionID, secondarySession.id)
         let ciOutcome = await model.deliverTextToBoundWorkbenchTerminal("ci-fix-secondary", target: ciTarget)
@@ -194,7 +194,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         XCTAssertTrue(mainPTY.writtenData.isEmpty, "Primary window session must NOT receive CI prompt from secondary window")
 
         // 3. AIOps Bot / Orchestration store for secondary window binds fix approval strictly to secondarySession.
-        let orchStore = model.orchestrationStore(for: secondaryWin.state)
+        let orchStore = model.orchestrationPanel(for: secondaryWin.state)
         let card = AIOpsDiagnosticCard(
             id: "card-sec-1",
             incidentId: "inc-sec-1",

@@ -95,7 +95,7 @@ struct WorkbenchCompanionDrawerView: View {
         }
         .task(id: activeDiffTaskKey) {
             guard activeDiffTaskKey != nil else { return }
-            let store = model.diffReviewStore(for: state)
+            let store = model.diffReviewPanel(for: state)
             let repo = activeLocalRepoPath
             store.configure(repoPath: repo, workspaceID: repo.map { "\(activeNode.id.uuidString):\($0)" })
             if repo != nil, !store.hasLoaded {
@@ -104,23 +104,21 @@ struct WorkbenchCompanionDrawerView: View {
         }
         .task(id: activeSourceControlTaskKey) {
             guard activeSourceControlTaskKey != nil else { return }
-            model.sourceControlStore(for: state).configure(repoPath: activeLocalRepoPath)
+            model.sourceControlPanel(for: state).configure(repoPath: activeLocalRepoPath)
         }
         .task(id: activeTimelineTaskKey) {
             guard activeTimelineTaskKey != nil else { return }
-            let store = model.workbenchEcosystemStore
-            if !store.isDemo || store.transcriptEntries.isEmpty {
-                await store.refreshTranscript(sessionId: activeTimelineSessionID)
-            }
+            let store = model.ecosystemPanel(for: state)
+            await store.refreshTranscript(sessionId: activeTimelineSessionID)
         }
         .onChange(of: selectedTab) { _, next in
             if next != .checks {
-                state.sourceControlStore?.setChecksPanelVisible(false)
+                state.sourceControlPanel?.setChecksPanelVisible(false)
             }
         }
         .onDisappear {
             model.syncWorkbenchPresentedSFTP(for: nil, in: state)
-            state.sourceControlStore?.setChecksPanelVisible(false)
+            state.sourceControlPanel?.setChecksPanelVisible(false)
         }
     }
 
@@ -199,7 +197,7 @@ struct WorkbenchCompanionDrawerView: View {
 
     private var diffContent: some View {
         DiffReviewView(
-            store: model.diffReviewStore(for: state),
+            store: model.diffReviewPanel(for: state),
             emptyHint: "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -207,7 +205,7 @@ struct WorkbenchCompanionDrawerView: View {
 
     private var sourceControlContent: some View {
         SourceControlPanelView(
-            store: model.sourceControlStore(for: state),
+            store: model.sourceControlPanel(for: state),
             emptyHint: "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -215,7 +213,7 @@ struct WorkbenchCompanionDrawerView: View {
 
     private var checksContent: some View {
         ChecksPanelView(
-            store: model.sourceControlStore(for: state),
+            store: model.sourceControlPanel(for: state),
             emptyHint: "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -235,11 +233,11 @@ struct WorkbenchCompanionDrawerView: View {
 
     private var timelineContent: some View {
         StructuredTranscriptDrawerView(
-            store: model.workbenchEcosystemStore,
+            store: model.ecosystemPanel(for: state),
             sessionId: activeTimelineSessionID,
             nodeName: activeNode.name,
-            onOpenSandboxPlanner: { model.openWorkbenchSandboxPlanner() },
-            onOpenTeamGovernance: { model.openWorkbenchTeamGovernance(.members) }
+            onOpenSandboxPlanner: { model.openWorkbenchSandboxPlanner(in: model.workbenchWindow(for: state)) },
+            onOpenTeamGovernance: { model.openWorkbenchTeamGovernance(.members, in: model.workbenchWindow(for: state)) }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

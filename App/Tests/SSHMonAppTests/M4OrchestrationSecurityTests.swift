@@ -103,12 +103,12 @@ final class M4OrchestrationSecurityTests: XCTestCase {
     func testAIOpsFixSanitizerExplicitDraftAndDoubleSubmitGuard() async throws {
         // Strips ANSI CSI + bracketed-paste escapes cleanly.
         XCTAssertEqual(
-            OrchestrationWorkbenchStore.sanitizeAIOpsFixCommand("sudo journalctl \u{1B}[31m--vacuum-size=500M\u{1B}[0m\u{1B}[201~"),
+            OrchestrationPanelState.sanitizeAIOpsFixCommand("sudo journalctl \u{1B}[31m--vacuum-size=500M\u{1B}[0m\u{1B}[201~"),
             "sudo journalctl --vacuum-size=500M"
         )
         // Rejects newlines (incl. inside OSC), CR, U+2028/U+2029, NUL, DEL, bare C0, and bidi controls pre-strip.
         for bad in ["ls\nrm -rf /", "ls\rwhoami", "ls\u{2028}id", "ls\u{2029}id", "ls \u{202E}txt", "ls\u{0000}x", "ls\u{007F}x", "ls\u{0007}x", "\u{1B}]0;t\nx\u{0007}ls", "   "] {
-            XCTAssertNil(OrchestrationWorkbenchStore.sanitizeAIOpsFixCommand(bad), "Must fail closed on: \(bad.debugDescription)")
+            XCTAssertNil(OrchestrationPanelState.sanitizeAIOpsFixCommand(bad), "Must fail closed on: \(bad.debugDescription)")
         }
 
         let (core, _, _, _, tempDir) = try await makeRealCoreForInputTests()
@@ -119,7 +119,7 @@ final class M4OrchestrationSecurityTests: XCTestCase {
         let target = try XCTUnwrap(core.writeTarget)
         var backend = OrchestrationBackend.demo(nowProvider: { Self.fixedNowMs })
         backend.isMASBuild = false
-        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs })
+        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
         var pasted: [String] = []
         store.captureActiveWriteTarget = { target }
         store.onPasteFixToBoundTarget = { cmd, boundTarget in
@@ -176,7 +176,7 @@ final class M4OrchestrationSecurityTests: XCTestCase {
 
         var backend = OrchestrationBackend.demo(nowProvider: { Self.fixedNowMs })
         backend.isMASBuild = false
-        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs })
+        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
         let gate = try XCTUnwrap(store.pendingGates.first)
         let runeOk = await store.resolveGate(gate, allow: true, selectedOption: decomposed)
         XCTAssertFalse(runeOk)
@@ -185,7 +185,7 @@ final class M4OrchestrationSecurityTests: XCTestCase {
         // 410 expiry transitions waitingGate node to .needsAttention (Go dag.go:1135 parity).
         var backend410 = backend
         backend410.resolveDecisionGate = { _ in throw MeshIPCError.apiError(statusCode: 410, message: "expired") }
-        let store410 = OrchestrationWorkbenchStore(backend: backend410, defaults: nil, nowMs: { Self.fixedNowMs })
+        let store410 = OrchestrationWorkbenchStore(backend: backend410, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
         let g410 = try XCTUnwrap(store410.pendingGates.first)
         _ = await store410.resolveGate(g410, allow: true, selectedOption: "并发建索引 (推荐)")
         XCTAssertEqual(store410.selectedRun?.nodes.first(where: { $0.id == "n-staging-migrate" })?.status, .needsAttention)
@@ -198,7 +198,7 @@ final class M4OrchestrationSecurityTests: XCTestCase {
         for (code, token) in [(404, "404"), (429, "429")] {
             var errBackend = backend
             errBackend.triggerAIOpsTriage = { _ in throw MeshIPCError.apiError(statusCode: code, message: "err") }
-            let errStore = OrchestrationWorkbenchStore(backend: errBackend, defaults: nil, nowMs: { Self.fixedNowMs })
+            let errStore = OrchestrationWorkbenchStore(backend: errBackend, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
             errStore.allowReadOnlyTriageAgent = true
             let res = await errStore.triggerManualTriage(bot: nil, nodeId: "staging-arm-03", commands: ["df -h"])
             XCTAssertNil(res)
@@ -206,13 +206,13 @@ final class M4OrchestrationSecurityTests: XCTestCase {
         }
 
         // Handoff branch validation (airtty/handoff-* prefix & safe git ref).
-        XCTAssertTrue(OrchestrationWorkbenchStore.isValidHandoffBranch("airtty/handoff-2026-01"))
-        XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("main"))
-        XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("airtty/handoff-"))
-        XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("airtty/handoff-a..b"))
-        XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("airtty/handoff-a/.hidden"))
-        XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("airtty/handoff-a.lock/b"))
-        XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("airtty/handoff-a$b"))
+        XCTAssertTrue(OrchestrationPanelState.isValidHandoffBranch("airtty/handoff-2026-01"))
+        XCTAssertFalse(OrchestrationPanelState.isValidHandoffBranch("main"))
+        XCTAssertFalse(OrchestrationPanelState.isValidHandoffBranch("airtty/handoff-"))
+        XCTAssertFalse(OrchestrationPanelState.isValidHandoffBranch("airtty/handoff-a..b"))
+        XCTAssertFalse(OrchestrationPanelState.isValidHandoffBranch("airtty/handoff-a/.hidden"))
+        XCTAssertFalse(OrchestrationPanelState.isValidHandoffBranch("airtty/handoff-a.lock/b"))
+        XCTAssertFalse(OrchestrationPanelState.isValidHandoffBranch("airtty/handoff-a$b"))
         let badBranch = await store.prepareHandoff(repoRoot: "/tmp/repo", targetNodeId: "gpu-box-01", branch: "feat/evil")
         XCTAssertNil(badBranch)
 
@@ -220,8 +220,8 @@ final class M4OrchestrationSecurityTests: XCTestCase {
         let hugeCJK = String(repeating: "巡", count: 30_000) // 90,000 UTF-8 bytes
         store.soulMarkdown = hugeCJK
         store.memoryMarkdown = hugeCJK
-        XCTAssertLessThanOrEqual(store.soulMarkdown.utf8.count, OrchestrationWorkbenchStore.maxPersonaMarkdownBytes)
-        XCTAssertLessThanOrEqual(store.memoryMarkdown.utf8.count, OrchestrationWorkbenchStore.maxPersonaMarkdownBytes)
+        XCTAssertLessThanOrEqual(store.soulMarkdown.utf8.count, OrchestrationPanelState.maxPersonaMarkdownBytes)
+        XCTAssertLessThanOrEqual(store.memoryMarkdown.utf8.count, OrchestrationPanelState.maxPersonaMarkdownBytes)
         XCTAssertEqual(store.soulMarkdown.utf8.count % 3, 0)
     }
 
@@ -234,7 +234,7 @@ final class M4OrchestrationSecurityTests: XCTestCase {
             for await _ in gate.stream { break }
             return bot
         }
-        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs })
+        let store = OrchestrationWorkbenchStore(backend: backend, defaults: nil, nowMs: { Self.fixedNowMs }).makePanel()
         guard let lastBot = store.bots.last else { return XCTFail("Missing demo bots") }
 
         let task = Task { await store.toggleBotAutoTrigger(botID: lastBot.id, enabled: true) }

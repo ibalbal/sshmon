@@ -1,7 +1,7 @@
 import Foundation
 import SSHMonCore
 
-extension EcosystemWorkbenchStore {
+extension EcosystemPanelState {
     // MARK: - Fail-Closed Collaborative Share Helpers (Invariant N8)
 
     /// Returns `collabPolicy` strictly when its `shareId` matches the trimmed `selectedShareId`,
@@ -46,7 +46,7 @@ extension EcosystemWorkbenchStore {
             collabPolicy = nil
         }
         do {
-            let loaded = try await backend.getShareCollab(trimmed)
+            let loaded = try await data.backend.getShareCollab(trimmed)
             guard cGen == collabGen,
                   selectedShareId.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed,
                   !Task.isCancelled else { return }
@@ -137,7 +137,7 @@ extension EcosystemWorkbenchStore {
         governanceError = nil
         defer { if sGen == collabSaveGen { isSavingCollab = false } }
         do {
-            let saved = try await backend.putShareCollab(validated, selectedTeamId)
+            let saved = try await data.backend.putShareCollab(validated, selectedTeamId)
             guard cGen == collabGen,
                   selectedShareId.trimmingCharacters(in: .whitespacesAndNewlines) == sid,
                   !Task.isCancelled else { return false }

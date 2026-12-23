@@ -34,7 +34,7 @@ extension MacP205CDFix2RegressionTests {
         let primaryFrame = NSRect(x: 90, y: 110, width: 1020, height: 680)
         let secondaryFrame = NSRect(x: 240, y: 180, width: 840, height: 560)
 
-        let wb1 = writer.model.openPrimaryWorkbenchWindow(selecting: serverA.id, focus: false)
+        let wb1 = writer.model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         wb1.state.selectedNodeID = serverA.id
         wb1.state.selectedSessionID = tab1.id
         wb1.window.setFrame(primaryFrame, display: false)
@@ -68,7 +68,7 @@ extension MacP205CDFix2RegressionTests {
         await reader.model.coldRestoreTask?.value
 
         XCTAssertEqual(reader.model.workbenchWindows.count, 1, "Only the unclosed secondary Workbench window should restore")
-        let restoredWin = try XCTUnwrap(reader.model.workbenchWindows.first)
+        let restoredWin = try XCTUnwrap(reader.model.workbenchWindows.last)
         XCTAssertEqual(restoredWin.state.selectedNodeID, serverB.id)
         XCTAssertEqual(restoredWin.state.selectedSessionID, tab2.id)
         XCTAssertEqual(restoredWin.window.frame.size.width, secondaryFrame.width, accuracy: 2)
@@ -103,7 +103,7 @@ extension MacP205CDFix2RegressionTests {
 
         let wb1Frame = NSRect(x: 100, y: 120, width: 920, height: 620)
         let wb2Frame = NSRect(x: 260, y: 160, width: 860, height: 580)
-        let wb1 = writer.model.openPrimaryWorkbenchWindow(selecting: serverA.id, focus: false)
+        let wb1 = writer.model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         wb1.state.selectedNodeID = serverA.id
         wb1.state.selectedSessionID = tab1.id
         wb1.window.setFrame(wb1Frame, display: false)
@@ -155,8 +155,8 @@ extension MacP205CDFix2RegressionTests {
         await reader.model.coldRestoreTask?.value
 
         XCTAssertEqual(reader.model.workbenchWindows.count, 2)
-        let restored1 = try XCTUnwrap(reader.model.workbenchWindows.first(where: \.isPrimaryWindow))
-        let restored2 = try XCTUnwrap(reader.model.workbenchWindows.first(where: { !$0.isPrimaryWindow }))
+        let restored1 = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab1.id })
+        let restored2 = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab2.id })
         XCTAssertEqual(restored1.state.selectedSessionID, tab1.id)
         XCTAssertEqual(restored2.state.selectedSessionID, tab2.id)
         XCTAssertEqual(restored1.window.frame.size.width, wb1Frame.width, accuracy: 2)

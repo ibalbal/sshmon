@@ -56,7 +56,6 @@ extension WorkbenchRootView {
             onRequestRename: { state.botRenameTargetID = bot.id },
             onArchiveBot: {
                 botStore.archiveBot(bot.id)
-                if state.selectedBotID == bot.id { state.selectedBotID = nil }
             },
             onRetryNow: { botStore.retryBotNow(bot.id) },
             onSwitchEngine: { botStore.switchBotEngineNow(bot.id, to: $0) },
@@ -93,7 +92,7 @@ extension WorkbenchRootView {
                 onPromoteToStandalone: {
                     state.botStageMode = .conversation
                     state.botSplitTerminalVisible = false
-                    _ = botStore.detachSessionToStandalone(sessionID, from: bot.id)
+                    model.promoteBotSession(sessionID, from: bot.id, in: ownerWindow)
                 }
             )
             terminalCanvasSlot(for: terminal)
@@ -102,7 +101,7 @@ extension WorkbenchRootView {
     }
 
     func buildMachineTabs(for bot: WorkbenchBot, stage: WorkbenchStageContent) -> [WorkbenchBotMachineTab] {
-        let selectedID = stage.displayedTabID ?? bot.activeSessionID
+        let selectedID = stage.displayedTabID ?? bot.sessionForDisplay(selected: state.selectedSessionID)
         let linksBySession = Dictionary(uniqueKeysWithValues: bot.terminalLinks.map { ($0.sessionID, $0) })
         var orderedIDs = bot.terminalLinks.map(\.sessionID)
         for sid in bot.sessionIDs where linksBySession[sid] == nil { orderedIDs.append(sid) }
@@ -122,7 +121,7 @@ extension WorkbenchRootView {
                 isRunning = remote.tabActivityState == .runningCommand || remote.tabActivityState == .connecting
                 isFailed = remote.status == .failed || remote.tabActivityState == .abnormal
                 isCompleted = !isRunning && !isFailed && (remote.splitContainer.anyCompletedUnreadTask || remote.status == .connected)
-            } else if let local = sharedState.localSessions.first(where: { $0.id == sid }) {
+            } else if let local = state.app.localSessions.first(where: { $0.id == sid }) {
                 if local.turnState == .working { isRunning = true; isCompleted = false }
                 else if local.turnState == .failed { isFailed = true; isRunning = false }
                 else if local.turnState == .completed || local.hasCompletedUnreadTask { isCompleted = true; isRunning = false }

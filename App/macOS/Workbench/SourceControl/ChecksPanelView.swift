@@ -7,7 +7,7 @@ import SSHMonSSHMac
 /// links, polling cadence indicator (`已暂停` while hidden), manual `[刷新]`, and 1-click
 /// `[发回终端修复]` for failing checks.
 struct ChecksPanelView: View {
-    @Bindable var store: SourceControlStore
+    @Bindable var store: SourceControlPanelState
     var emptyHint: String = "当前节点没有可用的本地 Git 仓库。"
 
     var body: some View {

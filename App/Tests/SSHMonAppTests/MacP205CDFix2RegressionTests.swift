@@ -39,7 +39,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
             mainSession.core?.state.modes.bracketedPasteMode == true
         }
 
-        let primaryWin = model.openPrimaryWorkbenchWindow(selecting: serverMain.id, focus: false)
+        let primaryWin = model.workbenchRouter.ensureWindow(selecting: serverMain.id, focus: false)
         primaryWin.state.selectedNodeID = serverMain.id
         primaryWin.state.selectedSessionID = mainSession.id
 
@@ -62,7 +62,18 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
             "Bot stage with no terminal must return nil writeTarget and never fall through to node sessions"
         )
 
-        let diffStore = model.diffReviewStore(for: secondaryWin.state)
+        let palette = TerminalCommandPaletteController()
+        model.selectedID = serverMain.id
+        palette.present(model: model, in: secondaryWin, showPanel: false)
+        palette.dispatchCommandToTerminal("echo wrong-window", execute: true)
+        XCTAssertNotNil(palette.commandError)
+        XCTAssertTrue(palette.isPresented)
+        XCTAssertTrue(mainPTY.writtenData.isEmpty)
+        XCTAssertEqual(primaryWin.state.selectedSessionID, mainSession.id)
+        XCTAssertEqual(secondaryWin.state.selectedBotID, bot.id)
+        palette.dismiss()
+
+        let diffStore = model.diffReviewPanel(for: secondaryWin.state)
         diffStore.configure(repoPath: "/tmp/airtty-fix2-bot", workspaceID: "ws-fix2-bot")
         diffStore.beginComment(at: DiffCommentAnchor(filePath: "Bot.swift", side: .new, line: 10, anchorText: "let x = 1"))
         let added = await diffStore.submitComment(body: "Must not leak to primary session")
@@ -98,7 +109,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
                 && sessionB.core?.state.modes.bracketedPasteMode == true
         }
 
-        let primaryWin = model.openPrimaryWorkbenchWindow(selecting: serverA.id, focus: false)
+        let primaryWin = model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         primaryWin.state.selectedNodeID = serverA.id
         primaryWin.state.selectedSessionID = sessionA.id
 
@@ -122,7 +133,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         }
 
         primaryWin.state.selectedSessionID = sessionA.id
-        let diffStore = model.diffReviewStore(for: primaryWin.state)
+        let diffStore = model.diffReviewPanel(for: primaryWin.state)
         diffStore.configure(repoPath: "/tmp/airtty-fix2-closed", workspaceID: "ws-fix2-closed")
         diffStore.beginComment(at: DiffCommentAnchor(filePath: "Closed.swift", side: .new, line: 3, anchorText: "return"))
         let added = await diffStore.submitComment(body: "Must not hit sessionB")
@@ -134,7 +145,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         XCTAssertTrue(ptyB.writtenData.isEmpty, "Sibling sessionB must NOT receive notes after primary selection closed")
 
         let localID = UUID()
-        model.workbenchState.localSessions = [
+        model.workbenchApp.localSessions = [
             WorkbenchSessionItem(
                 id: localID, nodeID: WorkbenchNodeItem.localMacNodeID, title: "zsh",
                 directory: "~", statusText: "ok", isConnected: true, isDetached: false,
@@ -274,7 +285,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         let wbInitialReads = try await model.terminalCheckpointStore.all(for: login)
         let wbInitialCP = try XCTUnwrap(wbInitialReads.first { $0.checkpoint?.sessionID == wbSession.id }?.checkpoint)
 
-        let wbWindow = model.openPrimaryWorkbenchWindow(selecting: serverWB.id, focus: false)
+        let wbWindow = model.workbenchRouter.ensureWindow(selecting: serverWB.id, focus: false)
         wbWindow.state.selectedNodeID = serverWB.id
         wbWindow.state.selectedSessionID = wbSession.id
         model.syncWorkbenchPresentedRemoteSession(to: wbSession.id, in: wbWindow.state, activateIn: wbWindow.window, focus: false)
@@ -304,7 +315,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         XCTAssertGreaterThan(wbAfterCP.streamOffset, wbInitialCP.streamOffset)
         XCTAssertGreaterThanOrEqual(wbAfterCP.streamOffset, wbExpectedOffset)
 
-        let reopenedWB = model.openPrimaryWorkbenchWindow(selecting: serverWB.id, focus: false)
+        let reopenedWB = model.workbenchRouter.ensureWindow(selecting: serverWB.id, focus: false)
         reopenedWB.state.selectedSessionID = wbSession.id
         model.syncWorkbenchPresentedRemoteSession(to: wbSession.id, in: reopenedWB.state, activateIn: reopenedWB.window, focus: false)
         XCTAssertNotEqual(

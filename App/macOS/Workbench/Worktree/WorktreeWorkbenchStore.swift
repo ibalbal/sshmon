@@ -7,14 +7,6 @@ import Observation
 @Observable
 final class WorktreeWorkbenchStore {
     var entries: [WorktreeEntry]
-    var pendingDeleteEntry: WorktreeEntry? {
-        didSet {
-            if pendingDeleteEntry?.id != oldValue?.id {
-                forceConfirmDelete = false
-            }
-        }
-    }
-    var forceConfirmDelete = false
     var isBusy = false
     var lastError: String?
     var trustedConfigHashes: [String: String]
@@ -125,61 +117,6 @@ final class WorktreeWorkbenchStore {
         }
     }
 
-    /// Requests deletion of `entry`. Refuses silent delete when `isDirty || state == .dirty || unpushedCount > 0`
-    /// or when `gateRemovalOnArchiveHook` failed, staging `pendingDeleteEntry` for explicit confirmation.
-    @discardableResult
-    func requestClose(_ entry: WorktreeEntry) async -> WorktreeDeleteGuardResult {
-        guard !isBusy else {
-            return .requiresForceConfirmation(reasons: ["当前有正在执行的 Worktree 操作，请稍候。"])
-        }
-        lastError = nil
-        let latest = entries.first(where: { $0.id == entry.id }) ?? entry
-        let guardResult = WorktreeDeleteGuard.evaluate(entry: latest, forceConfirmed: false)
-        switch guardResult {
-        case .allowed:
-            pendingDeleteEntry = nil
-            forceConfirmDelete = false
-            _ = await performClose(latest, force: false)
-            return .allowed
-        case .requiresForceConfirmation:
-            pendingDeleteEntry = latest
-            forceConfirmDelete = false
-            return guardResult
-        }
-    }
-
-    /// Confirms deletion of `pendingDeleteEntry` using its freshest entry state.
-    /// Rejects unless `forceConfirmDelete == true` whenever the worktree triggers hard protection.
-    @discardableResult
-    func confirmPendingClose() async -> Bool {
-        guard !isBusy, let staged = pendingDeleteEntry else { return false }
-        guard let current = entries.first(where: { $0.id == staged.id }) else {
-            pendingDeleteEntry = nil
-            forceConfirmDelete = false
-            return false
-        }
-        pendingDeleteEntry = current
-        let guardResult = WorktreeDeleteGuard.evaluate(entry: current, forceConfirmed: forceConfirmDelete)
-        switch guardResult {
-        case .allowed:
-            let deleted = await performClose(current, force: current.requiresDeleteConfirmation)
-            if deleted {
-                pendingDeleteEntry = nil
-                forceConfirmDelete = false
-            }
-            return deleted
-        case let .requiresForceConfirmation(reasons):
-            lastError = reasons.first ?? "请先勾选强制删除确认框。"
-            return false
-        }
-    }
-
-    func cancelPendingClose() {
-        pendingDeleteEntry = nil
-        forceConfirmDelete = false
-        lastError = nil
-    }
-
     /// Saves SHA-256 trust hash for `draft` unless `preset: yolo` or hash is empty.
     @discardableResult
     func trustAndSave(_ draft: AirttyConfigTrustDraft) -> Bool {
@@ -213,7 +150,7 @@ final class WorktreeWorkbenchStore {
         return stored.lowercased() != cleanSHA.lowercased()
     }
 
-    private func performClose(_ entry: WorktreeEntry, force: Bool) async -> Bool {
+    fileprivate func performClose(_ entry: WorktreeEntry, force: Bool) async -> Bool {
         isBusy = true
         defer { isBusy = false }
         do {
@@ -224,5 +161,73 @@ final class WorktreeWorkbenchStore {
             lastError = error.localizedDescription
             return false
         }
+    }
+}
+
+@MainActor
+@Observable
+final class WorktreePanelState {
+    let data: WorktreeWorkbenchStore
+    private(set) var pendingDeleteEntry: WorktreeEntry?
+    var forceConfirmDelete = false
+    var lastError: String?
+
+    init(data: WorktreeWorkbenchStore) {
+        self.data = data
+    }
+
+    /// Requests deletion of `entry`. Refuses silent delete when `isDirty || state == .dirty || unpushedCount > 0`
+    /// or when `gateRemovalOnArchiveHook` failed, staging `pendingDeleteEntry` for explicit confirmation.
+    @discardableResult
+    func requestClose(_ entry: WorktreeEntry) async -> WorktreeDeleteGuardResult {
+        guard !data.isBusy else {
+            return .requiresForceConfirmation(reasons: ["当前有正在执行的 Worktree 操作，请稍候。"])
+        }
+        lastError = nil
+        guard let latest = data.entries.first(where: { $0.id == entry.id }) else { return .allowed }
+        let guardResult = WorktreeDeleteGuard.evaluate(entry: latest, forceConfirmed: false)
+        switch guardResult {
+        case .allowed:
+            pendingDeleteEntry = nil
+            forceConfirmDelete = false
+            _ = await data.performClose(latest, force: false)
+            return .allowed
+        case .requiresForceConfirmation:
+            pendingDeleteEntry = latest
+            forceConfirmDelete = false
+            return guardResult
+        }
+    }
+
+    /// Confirms deletion of `pendingDeleteEntry` using its freshest entry state.
+    /// Rejects unless `forceConfirmDelete == true` whenever the worktree triggers hard protection.
+    @discardableResult
+    func confirmPendingClose() async -> Bool {
+        guard !data.isBusy, let staged = pendingDeleteEntry else { return false }
+        guard let current = data.entries.first(where: { $0.id == staged.id }) else {
+            pendingDeleteEntry = nil
+            forceConfirmDelete = false
+            return false
+        }
+        pendingDeleteEntry = current
+        let guardResult = WorktreeDeleteGuard.evaluate(entry: current, forceConfirmed: forceConfirmDelete)
+        switch guardResult {
+        case .allowed:
+            let deleted = await data.performClose(current, force: current.requiresDeleteConfirmation)
+            if deleted {
+                pendingDeleteEntry = nil
+                forceConfirmDelete = false
+            }
+            return deleted
+        case let .requiresForceConfirmation(reasons):
+            lastError = reasons.first ?? "请先勾选强制删除确认框。"
+            return false
+        }
+    }
+
+    func cancelPendingClose() {
+        pendingDeleteEntry = nil
+        forceConfirmDelete = false
+        lastError = nil
     }
 }

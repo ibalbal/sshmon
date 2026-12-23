@@ -18,8 +18,9 @@ final class WorkbenchBrokerCoordinator {
     var lastEventSeq: Int64 = 0
 
     @ObservationIgnored private let client: any AgentBrokerIPCClientProtocol
-    @ObservationIgnored private weak var state: WorkbenchState?
+    @ObservationIgnored private weak var state: WorkbenchAppState?
     @ObservationIgnored private let isDemo: Bool
+    @ObservationIgnored private let isAuditPresented: @MainActor () -> Bool
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let nodeResolver: @MainActor (String?) -> ResolvedNodeTarget
     @ObservationIgnored private let pollBox = CoordinatorPollBox()
@@ -28,14 +29,16 @@ final class WorkbenchBrokerCoordinator {
 
     init(
         client: any AgentBrokerIPCClientProtocol,
-        state: WorkbenchState,
+        state: WorkbenchAppState,
         isDemo: Bool,
+        isAuditPresented: @escaping @MainActor () -> Bool,
         pollInterval: Duration = .milliseconds(1200),
         nodeResolver: @escaping @MainActor (String?) -> ResolvedNodeTarget = { _ in
             ResolvedNodeTarget(id: WorkbenchNodeItem.localMacNodeID, title: "This Mac")
         }
     ) {
         self.client = client; self.state = state; self.isDemo = isDemo
+        self.isAuditPresented = isAuditPresented
         self.pollInterval = pollInterval; self.nodeResolver = nodeResolver
     }
 
@@ -79,7 +82,7 @@ final class WorkbenchBrokerCoordinator {
             applyEvents(eventsResp, into: state)
 
             let sig = "\(status.autoApprovedCount):\(status.approvedCount ?? 0):\(status.deniedCount ?? 0):\(status.expiredCount ?? 0)"
-            if state.auditSheetPresented || sig != lastAuditSignature {
+            if isAuditPresented() || sig != lastAuditSignature {
                 lastAuditSignature = sig
                 await refreshAudit(limit: 100)
             }
@@ -160,7 +163,7 @@ final class WorkbenchBrokerCoordinator {
 
     // MARK: - Canonical Mapping
 
-    private func reconcilePendingApprovals(_ envelopes: [CanonicalApprovalEnvelope], into state: WorkbenchState) {
+    private func reconcilePendingApprovals(_ envelopes: [CanonicalApprovalEnvelope], into state: WorkbenchAppState) {
         let mapped = envelopes.compactMap { env -> WorkbenchPendingApproval? in
             guard !resolvingApprovalIDs.contains(env.approvalId) else { return nil }
             let target = nodeResolver(env.nodeId)
@@ -179,7 +182,7 @@ final class WorkbenchBrokerCoordinator {
         if state.pendingApprovals != mapped { state.pendingApprovals = mapped }
     }
 
-    private func applyEvents(_ response: AgentEventsResponse, into state: WorkbenchState) {
+    private func applyEvents(_ response: AgentEventsResponse, into state: WorkbenchAppState) {
         if response.truncated == true || response.nextSeq != lastEventSeq {
             lastEventSeq = response.nextSeq
         }

@@ -1,0 +1,310 @@
+P2-05D-1 / review rework
+
+RED: old module + new panel test, typecheck exit 1 (no XCTest ran)
+
+swiftc -Xfrontend -disable-sandbox -swift-version 6 -target arm64-apple-macosx15.0 -module-cache-path .build/modcache -I .build/check/arm64-apple-macosx/debug/Modules -I .build -F "$(xcode-select -p)/Platforms/MacOSX.platform/Developer/Library/Frameworks" -I "$(xcode-select -p)/Platforms/MacOSX.platform/Developer/usr/lib" -D DEBUG -enable-testing -parse-as-library -module-name SSHMonAppTests -whole-module-optimization -typecheck $(rg --files App/Tests/SSHMonAppTests -g '*.swift')
+
+App/Tests/SSHMonAppTests/MacP205CDFix2RegressionTests+Review.swift:19:26: error: value of type 'AppModel' has no member 'autopilotPanel'
+17 |         XCTAssertTrue(model.workbenchRouter.ensureWindow(focus: false) === b)
+18 | 
+19 |         let left = model.autopilotPanel(for: a.state)
+   |                          `- error: value of type 'AppModel' has no member 'autopilotPanel'
+20 |         let right = model.autopilotPanel(for: b.state)
+21 |         left.goalDraft = "inspect A"
+
+App/Tests/SSHMonAppTests/MacP205CDFix2RegressionTests+Review.swift:20:27: error: value of type 'AppModel' has no member 'autopilotPanel'
+18 | 
+19 |         let left = model.autopilotPanel(for: a.state)
+20 |         let right = model.autopilotPanel(for: b.state)
+   |                           `- error: value of type 'AppModel' has no member 'autopilotPanel'
+21 |         left.goalDraft = "inspect A"
+22 |         left.mode = .race
+
+App/Tests/SSHMonAppTests/MacP205CDFix2RegressionTests+Review.swift:22:22: error: cannot infer contextual base in reference to member 'race'
+20 |         let right = model.autopilotPanel(for: b.state)
+21 |         left.goalDraft = "inspect A"
+22 |         left.mode = .race
+   |                      `- error: cannot infer contextual base in reference to member 'race'
+23 |         left.isEditingPlan = true
+24 |         XCTAssertTrue(right.goalDraft.isEmpty)
+
+App/Tests/SSHMonAppTests/MacP205CDFix2RegressionTests+Review.swift:25:37: error: type 'Equatable' has no member 'plan'
+23 |         left.isEditingPlan = true
+24 |         XCTAssertTrue(right.goalDraft.isEmpty)
+25 |         XCTAssertEqual(right.mode, .plan)
+   |                                     `- error: type 'Equatable' has no member 'plan'
+26 |         XCTAssertFalse(right.isEditingPlan)
+27 | 
+
+App/Tests/SSHMonAppTests/MacP205CDFix2RegressionTests+Review.swift:29:26: error: value of type 'EcosystemWorkbenchStore' has no member 'makePanel'
+27 | 
+28 |         let data = EcosystemWorkbenchStore(backend: EcosystemBackend.demo())
+29 |         let first = data.makePanel()
+   |                          `- error: value of type 'EcosystemWorkbenchStore' has no member 'makePanel'
+30 |         let second = data.makePanel()
+31 |         await first.refreshTranscript(sessionId: "A")
+
+App/Tests/SSHMonAppTests/MacP205CDFix2RegressionTests+Review.swift:30:27: error: value of type 'EcosystemWorkbenchStore' has no member 'makePanel'
+28 |         let data = EcosystemWorkbenchStore(backend: EcosystemBackend.demo())
+29 |         let first = data.makePanel()
+30 |         let second = data.makePanel()
+   |                           `- error: value of type 'EcosystemWorkbenchStore' has no member 'makePanel'
+31 |         await first.refreshTranscript(sessionId: "A")
+32 |         await second.refreshTranscript(sessionId: "B")
+
+App/Tests/SSHMonAppTests/MacP205CDFix2RegressionTests+Review.swift:41:56: error: type 'Equatable' has no member 'audit'
+39 |         XCTAssertEqual(first.workspacePathInput, "/tmp/a")
+40 |         XCTAssertTrue(first.isRemoteLinuxPath)
+41 |         XCTAssertEqual(first.activeGovernanceSection, .audit)
+   |                                                        `- error: type 'Equatable' has no member 'audit'
+42 |     }
+43 | }
+
+App/Tests/SSHMonAppTests/ObservationAndActivitySnapshotTests.swift:182:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+180 |         session.markRead()
+181 |         pty.emitOutput("\u{1b}[2J\u{1b}[Hdeploy@activity-snap:~$ claude")
+182 |         try await waitForAirTTYTerminalOutput(session, containing: "claude")
+    |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+183 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+184 |         try await waitForAirTTYTerminalState("interactive CLI entered") { session.tabActivityState == .interactiveIdle }
+
+App/Tests/SSHMonAppTests/TerminalTrailingProbeTests.swift:31:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+29 |         // Enter interactive CLI and submit a turn via real core parser + input path.
+30 |         pty.emitOutput("\u{1b}[2J\u{1b}[Hdeploy@trailing-probe:~/repo$ claude")
+31 |         try await waitForAirTTYTerminalOutput(session, containing: "claude")
+   |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+32 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+33 |         try await waitForAirTTYTerminalState("interactive CLI entered") {
+
+App/Tests/SSHMonAppTests/TerminalTrailingProbeTests.swift:38:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+36 | 
+37 |         pty.emitOutput("\u{1b}[2J\u{1b}[H\u{1b}[?25l\u{1b}[>1u❯ run streaming task")
+38 |         try await waitForAirTTYTerminalOutput(session, containing: "run streaming task")
+   |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+39 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+40 |         pty.emitOutput("\u{1b}[2J\u{1b}[H\u{1b}[?25h" + String(repeating: "streaming chunk ", count: 35) + "\r\n")
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+
+swiftc -Xfrontend -disable-sandbox -swift-version 6 -target arm64-apple-macosx15.0 -module-cache-path .build/modcache -I .build/check/arm64-apple-macosx/debug/Modules -D DEBUG -enable-testing -parse-as-library -module-name SSHMonApp -whole-module-optimization -emit-module -emit-module-path .build/SSHMonApp.swiftmodule $(rg --files App/macOS App/Shared/{ConnectionPrompts,InProcess,Route} -g '*.swift')
+
+exit 0
+
+App/macOS/MonitorPanels/Panels/MultiHostStripController.swift:49:99: warning: converting non-Sendable function value to '@MainActor @Sendable @convention(block) () -> Void' may introduce data races
+ 47 |                 if let global { NSEvent.removeMonitor(global) }
+ 48 |             }
+ 49 |             if Thread.isMainThread { removeMainItems() } else { DispatchQueue.main.async(execute: removeMainItems) }
+    |                                                                                                   `- warning: converting non-Sendable function value to '@MainActor @Sendable @convention(block) () -> Void' may introduce data races
+ 50 |         }
+ 51 |     }
+
+swiftc -Xfrontend -disable-sandbox -swift-version 6 -target arm64-apple-macosx15.0 -module-cache-path .build/modcache -I .build/check/arm64-apple-macosx/debug/Modules -I .build -F "$(xcode-select -p)/Platforms/MacOSX.platform/Developer/Library/Frameworks" -I "$(xcode-select -p)/Platforms/MacOSX.platform/Developer/usr/lib" -D DEBUG -enable-testing -parse-as-library -module-name SSHMonAppTests -whole-module-optimization -typecheck $(rg --files App/Tests/SSHMonAppTests -g '*.swift')
+
+exit 0
+
+App/Tests/SSHMonAppTests/ObservationAndActivitySnapshotTests.swift:182:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+180 |         session.markRead()
+181 |         pty.emitOutput("\u{1b}[2J\u{1b}[Hdeploy@activity-snap:~$ claude")
+182 |         try await waitForAirTTYTerminalOutput(session, containing: "claude")
+    |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+183 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+184 |         try await waitForAirTTYTerminalState("interactive CLI entered") { session.tabActivityState == .interactiveIdle }
+
+App/Tests/SSHMonAppTests/TerminalTrailingProbeTests.swift:31:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+29 |         // Enter interactive CLI and submit a turn via real core parser + input path.
+30 |         pty.emitOutput("\u{1b}[2J\u{1b}[Hdeploy@trailing-probe:~/repo$ claude")
+31 |         try await waitForAirTTYTerminalOutput(session, containing: "claude")
+   |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+32 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+33 |         try await waitForAirTTYTerminalState("interactive CLI entered") {
+
+App/Tests/SSHMonAppTests/TerminalTrailingProbeTests.swift:38:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+36 | 
+37 |         pty.emitOutput("\u{1b}[2J\u{1b}[H\u{1b}[?25l\u{1b}[>1u❯ run streaming task")
+38 |         try await waitForAirTTYTerminalOutput(session, containing: "run streaming task")
+   |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+39 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+40 |         pty.emitOutput("\u{1b}[2J\u{1b}[H\u{1b}[?25h" + String(repeating: "streaming chunk ", count: 35) + "\r\n")
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+
+zsh .build/r-smoke, exit 0 (in-memory persistence and a fake index only)
+
+set -e
+dir=.build/check/arm64-apple-macosx/debug
+wb=App/macOS/Workbench
+swiftc -Xfrontend -disable-sandbox -swift-version 6 -target arm64-apple-macosx15.0 -module-cache-path .build/modcache -I $dir/Modules -parse-as-library .build/r-smoke.swift $wb/Diff/{DiffReviewModels,RepositoryComments,DiffReviewStore}.swift $wb/SourceControl/{SourceControlModels,RepositoryIndex,SourceControlStore}.swift App/Shared/Route/*.swift App/Shared/ConnectionPrompts/AirTTYConnectionPromptTypography.swift $wb/WorkbenchModels.swift $wb/Worktree/{WorktreeWorkbench*,AirttyConfigRiskAnalyzer}.swift $wb/Autopilot/{AutopilotWorkbench*,AutopilotSecretRedactor}.swift $wb/Ecosystem/Ecosystem{Workbench*,DemoFixtures,Backend,GovernanceHTTPClient}.swift App/macOS/SharedUI/Styles/{Appearance,SettingsPalette}.swift $wb/Orchestration/Orchestration{Backend,DemoFixtures,Workbench*}.swift $dir/*.build/*.swift.o -lsqlite3 -o .build/r-smoke-out
+.build/r-smoke-out
+
+PASS shared staging, changed index rejection, fresh commit
+PASS shared comments, independent selection, deletion
+PASS autopilot, transcript, sandbox and governance isolation
+PASS worktree confirmation isolation
+PASS overlapping orchestration refreshes
+
+./scripts/check-unwired-hooks.sh, exit 0
+
+PASS: All non-allowlisted optional hooks are wired (141 scanned, 129 wired, 12 allowlisted across 758 files).
+
+All searches exit 1, zero matches
+
+rg -n 'openPrimaryWorkbench|workbenchWindows\.first|testingKeyWindow|onExecutedCommandForTesting|resolveTargetWindow|workbenchAutopilotStore|liveWriteTarget|rebuildRows\(|invalidateStatus\(' App -g '*.swift'
+
+rg -n 'data\.(refreshGeneration|runs|bots|incidents|isLoading)\b|store\.(pendingDeleteEntry|forceConfirmDelete|confirmPendingClose|requestClose|cancelPendingClose)\b' App/macOS/Workbench App/Tests/SSHMonAppTests -g '*.swift'
+
+rg -n 'model\.selectedID|orderedDockServers\.first|runTerminalCommand\(' App/macOS/Terminal/CommandPalette -g '*.swift'
+
+87 Swift files, maximum 495 lines. Localizable.xcstrings JSON OK.
+
+Reproduction source for .build/r-smoke.swift
+
+import Foundation
+import SSHMonCore
+import SSHMonSSHMac
+
+actor FakeIndex: GitSourceControlRunning {
+    var files: [String] = []
+    var count = 0
+    func status(in repo: URL, forceRefresh: Bool) async throws -> GitRepositoryStatus {
+        GitRepositoryStatus(branch: "test", staged: files.map { GitFileChange(path: $0, status: .modified, isStaged: true) })
+    }
+    func diff(in repo: URL, baseRef: String?, path: String?, staged: Bool, maxBytes: Int) async throws -> GitDiffOutput { fatalError() }
+    func stage(paths: [String], in repo: URL) async throws { files += paths }
+    func unstage(paths: [String], in repo: URL) async throws { files.removeAll() }
+    func commit(message: String, in repo: URL) async throws -> String { count += 1; files.removeAll(); return "fake" }
+    func push(in repo: URL, remote: String, branch: String?, setUpstream: Bool, confirmed: Bool) async throws -> String { fatalError() }
+}
+
+private actor RefreshOrder {
+    private var count = 0
+
+    func next() -> Int {
+        count += 1
+        return count
+    }
+}
+
+actor M3TestGate {
+    private var permits = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func wait() async {
+        if permits > 0 { permits -= 1; return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func release() {
+        if waiters.isEmpty { permits += 1 } else { waiters.removeFirst().resume() }
+    }
+}
+
+@main struct Smoke {
+    @MainActor static func main() async throws {
+        let fake = FakeIndex()
+        let data = SourceControlStore(git: fake, github: SandboxUnavailableSourceControlRunner())
+        let a = data.makePanel(), b = data.makePanel()
+        a.configure(repoPath: "/tmp/repo")
+        b.configure(repoPath: "/tmp/repo")
+        b.commitMessage = "B"
+        await a.stage(GitFileChange(path: "one", status: .modified, isStaged: false))
+        precondition(b.canCommit && a.commitMessage.isEmpty)
+        await a.unstageAll()
+        precondition(!b.canCommit)
+        await a.stage(GitFileChange(path: "two", status: .modified, isStaged: false))
+        try await fake.stage(paths: ["three"], in: URL(fileURLWithPath: "/tmp/repo"))
+        let rejected = await b.commit()
+        let calls = await fake.count
+        precondition(!rejected && calls == 0 && a.status?.staged.count == 2)
+        let accepted = await b.commit()
+        precondition(accepted && a.status?.staged.isEmpty == true)
+        print("PASS shared staging, changed index rejection, fresh commit")
+        let d = DiffReviewStore(diffLoader: { _ in DiffReviewLoadResult(document: .empty, truncated: false) })
+        let x = d.makePanel(), y = d.makePanel()
+        for panel in [x,y] { panel.configure(repoPath: "/tmp/repo", workspaceID: "test") }
+        x.beginComment(at: DiffCommentAnchor(filePath: "one", side: .new, line: 1, anchorText: "abc"))
+        let added = await x.submitComment(body: "sample")
+        precondition(added && y.pendingSendCount == 1)
+        let id = y.comments[0].id
+        y.toggleSelection(id)
+        precondition(x.pendingSendCount == 1 && y.pendingSendCount == 0)
+        y.toggleSelection(id)
+        await x.deleteComment(id: id)
+        precondition(y.pendingSendCount == 0 && y.comments.isEmpty)
+        print("PASS shared comments, independent selection, deletion")
+
+        let auto = AutopilotWorkbenchStore()
+        let left = AutopilotPanelState(data: auto)
+        let right = AutopilotPanelState(data: auto)
+        left.goalDraft = "inspect A"
+        left.mode = .race
+        left.targetSelection = .node(id: UUID(), name: "A", tier: .tier1SSH)
+        precondition(right.targetSelection == .auto)
+        left.isEditingPlan = true
+        precondition(right.goalDraft.isEmpty)
+        precondition(right.mode == .plan)
+        precondition(!right.isEditingPlan)
+
+        var backend = EcosystemBackend.demo()
+        backend.isDemo = false
+        let eco = EcosystemWorkbenchStore(backend: backend)
+        let first = eco.makePanel()
+        let second = eco.makePanel()
+        await first.refreshTranscript(sessionId: "A")
+        await second.refreshTranscript(sessionId: "B")
+        precondition(first.activeSessionId == "A")
+        precondition(second.activeSessionId == "B")
+        first.openSandboxPlanner(defaultWorkspacePath: "/tmp/a", isRemoteNode: true)
+        second.openSandboxPlanner(defaultWorkspacePath: "/tmp/b", isRemoteNode: false)
+        first.openTeamGovernance(.audit)
+        second.openTeamGovernance(.collab)
+        precondition(first.workspacePathInput == "/tmp/a")
+        precondition(first.isRemoteLinuxPath)
+        precondition(first.activeGovernanceSection == .audit)
+
+
+        precondition(!first.transcriptEntries.isEmpty && !second.transcriptEntries.isEmpty)
+        print("PASS autopilot, transcript, sandbox and governance isolation")
+        let dirty = WorktreeEntry(branch: "dirty", path: "/tmp/a", state: .dirty, isDirty: true)
+        let worktrees = WorktreeWorkbenchStore(entries: [dirty])
+        let one = WorktreePanelState(data: worktrees)
+        let two = WorktreePanelState(data: worktrees)
+        await one.requestClose(dirty)
+        one.forceConfirmDelete = true
+        await two.requestClose(dirty)
+        let deleted = await two.confirmPendingClose()
+        precondition(!deleted && one.forceConfirmDelete && !two.forceConfirmDelete)
+        one.cancelPendingClose()
+        precondition(two.pendingDeleteEntry?.id == dirty.id)
+        print("PASS worktree confirmation isolation")
+        await checkRefresh()
+    }
+
+    @MainActor static func checkRefresh() async {
+        let started = M3TestGate()
+        let resume = M3TestGate()
+        let order = RefreshOrder()
+        var backend = OrchestrationBackend.demo()
+        backend.isMASBuild = false
+        backend.listRuns = {
+            if await order.next() == 1 {
+                await started.release()
+                await resume.wait()
+                return []
+            }
+            return OrchestrationDemoFixtures.makeRuns(nowMs: 123456789)
+        }
+        let data = OrchestrationWorkbenchStore(backend: backend, defaults: nil)
+        let a = data.makePanel()
+        let b = data.makePanel()
+        let request = Task { await a.refreshAll() }
+        await started.wait()
+        await b.refreshAll()
+        precondition(a.isLoading)
+        precondition(!b.isLoading)
+        await resume.release()
+        await request.value
+        precondition(a.hasLoaded)
+        precondition(a.runs.isEmpty)
+        precondition(!b.runs.isEmpty)
+
+        print("PASS overlapping orchestration refreshes")
+    }
+}

@@ -9,7 +9,7 @@ import XCTest
 @testable import SSHMonSSHMac
 
 /// P2-05C-D fix4 RED -> GREEN regression suite:
-/// 1. Under production wiring (`diffReviewStore(for:)` / `sourceControlStore(for:)`), the Diff
+/// 1. Under production wiring (`diffReviewPanel(for:)` / `sourceControlPanel(for:)`), the Diff
 ///    and CI Checks send buttons are enabled and deliver strictly to the displayed terminal;
 ///    when no terminal is displayed, the buttons remain enabled and clicking reports
 ///    "没有可投递的终端。" in place.
@@ -42,22 +42,22 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
             sessionA.core?.state.modes.bracketedPasteMode == true
         }
 
-        let controller = model.openPrimaryWorkbenchWindow(selecting: server.id, focus: false)
+        let controller = model.workbenchRouter.ensureWindow(selecting: server.id, focus: false)
         defer { controller.detachAndClose() }
         controller.state.selectedNodeID = server.id
         controller.state.selectedSessionID = sessionA.id
         controller.window.contentView?.layoutSubtreeIfNeeded()
 
         // Unwired store disables Diff send button.
-        let unwiredDiff = DiffReviewStore(diffLoader: { _ in DiffReviewLoadResult(document: .empty, truncated: false) })
+        let unwiredDiff = DiffReviewStore(diffLoader: { _ in DiffReviewLoadResult(document: .empty, truncated: false) }).makePanel()
         unwiredDiff.configure(repoPath: "/tmp/airtty-fix4-unwired", workspaceID: "ws-unwired")
         unwiredDiff.beginComment(at: DiffCommentAnchor(filePath: "U.swift", side: .new, line: 1, anchorText: "x"))
         let addedUnwired = await unwiredDiff.submitComment(body: "unwired")
         XCTAssertTrue(addedUnwired)
         XCTAssertFalse(DiffReviewView(store: unwiredDiff).canSendOpenNotes)
 
-        // Production-wired DiffReviewStore enables button and delivers to displayed terminal.
-        let diffStore = model.diffReviewStore(for: controller.state)
+        // Production-wired DiffReviewPanelState enables button and delivers to displayed terminal.
+        let diffStore = model.diffReviewPanel(for: controller.state)
         diffStore.configure(repoPath: "/tmp/airtty-fix4-diff", workspaceID: "ws-fix4-diff")
         diffStore.beginComment(at: DiffCommentAnchor(
             filePath: "Sources/Main.swift", side: .new, line: 10, anchorText: "let value = 1"
@@ -98,7 +98,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         // Production-wired Checks store: button enabled, delivers to displayed terminal, stays enabled on empty stage.
         controller.state.selectedSessionID = sessionA.id
         controller.window.contentView?.layoutSubtreeIfNeeded()
-        let prodSCStore = model.sourceControlStore(for: controller.state)
+        let prodSCStore = model.sourceControlPanel(for: controller.state)
         XCTAssertTrue(prodSCStore.hasTerminalDeliveryWiring)
 
         let checksStore = makeProductionWiredChecksStore(model: model, state: controller.state)
@@ -150,13 +150,13 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
                 && sessionB.core?.state.modes.bracketedPasteMode == true
         }
 
-        let controller = model.openPrimaryWorkbenchWindow(selecting: serverA.id, focus: false)
+        let controller = model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         defer { controller.detachAndClose() }
         controller.state.selectedNodeID = serverA.id
         controller.state.selectedSessionID = sessionA.id
         controller.window.contentView?.layoutSubtreeIfNeeded()
 
-        let diffStore = model.diffReviewStore(for: controller.state)
+        let diffStore = model.diffReviewPanel(for: controller.state)
         diffStore.configure(repoPath: "/tmp/airtty-fix4-race", workspaceID: "ws-fix4-race")
         diffStore.beginComment(at: DiffCommentAnchor(
             filePath: "Sources/Race.swift", side: .new, line: 5, anchorText: "let x = 1"
@@ -390,8 +390,8 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
     private func makeProductionWiredChecksStore(
         model: AppModel,
         state: WorkbenchState
-    ) -> SourceControlStore {
-        let store = SourceControlStore(github: Fix4FailingChecksGitHubRunner())
+    ) -> SourceControlPanelState {
+        let store = SourceControlStore(github: Fix4FailingChecksGitHubRunner()).makePanel()
         store.captureActiveWriteTarget = { [weak model, weak state] in
             guard let model, let state else { return nil }
             return model.captureActiveWorkbenchWriteTarget(

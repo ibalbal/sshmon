@@ -1,7 +1,7 @@
 import Foundation
 import SSHMonCore
 
-extension EcosystemWorkbenchStore {
+extension EcosystemPanelState {
     // MARK: - Derived RBAC & Audit Properties
 
     var selectedTeam: TeamSummary? {
@@ -88,7 +88,6 @@ extension EcosystemWorkbenchStore {
 
     func openTeamGovernance(_ section: TeamGovernanceSection = .members) {
         activeGovernanceSection = section
-        governanceSheetPresented = true
     }
 
     func refreshGovernance() async {
@@ -108,10 +107,10 @@ extension EcosystemWorkbenchStore {
             }
         }
         do {
-            let loadedTeams = try await backend.listTeams()
+            let loadedTeams = try await data.backend.listTeams()
             guard gen == teamGen, !Task.isCancelled else { return }
             teams = loadedTeams
-            let fetchedRelays = (try? await backend.listRecommendedRelays()) ?? relays
+            let fetchedRelays = (try? await data.backend.listRecommendedRelays()) ?? relays
             guard gen == teamGen, !Task.isCancelled else { return }
             relays = RelayRegionInfo.sortRecommended(fetchedRelays)
 
@@ -165,18 +164,18 @@ extension EcosystemWorkbenchStore {
 
     private func loadTeamScopedData(teamId: String, expectedTeamGen: UInt64) async {
         do {
-            let loadedMembers = try await backend.listTeamMembers(teamId)
+            let loadedMembers = try await data.backend.listTeamMembers(teamId)
             guard expectedTeamGen == teamGen, !Task.isCancelled else { return }
-            let serverCheck = try? await backend.verifyTeamAudit(teamId)
+            let serverCheck = try? await data.backend.verifyTeamAudit(teamId)
             guard expectedTeamGen == teamGen, !Task.isCancelled else { return }
             let pinnedBefore: Int64 = if let s = serverCheck, s.valid, s.headSeq > 0, s.headSeq < Int64.max {
                 s.headSeq + 1
             } else {
                 0
             }
-            let auditResp = try await backend.listTeamAudit(teamId, nil, nil, pinnedBefore, EcosystemGovernancePath.maxAuditLimit)
+            let auditResp = try await data.backend.listTeamAudit(teamId, nil, nil, pinnedBefore, EcosystemGovernancePath.maxAuditLimit)
             guard expectedTeamGen == teamGen, !Task.isCancelled else { return }
-            let loadedConnectors = try await backend.listTeamConnectors(teamId)
+            let loadedConnectors = try await data.backend.listTeamConnectors(teamId)
             guard expectedTeamGen == teamGen, !Task.isCancelled else { return }
 
             selectedTeamId = teamId
@@ -216,7 +215,7 @@ extension EcosystemWorkbenchStore {
         governanceError = nil
         defer { if mGen == memberMutGen { isMutatingMember = false } }
         do {
-            let added = try await backend.addTeamMember(teamId, username, inviteRoleInput)
+            let added = try await data.backend.addTeamMember(teamId, username, inviteRoleInput)
             guard mGen == memberMutGen, tGen == teamGen, selectedTeamId == teamId, !Task.isCancelled else { return false }
             members.append(added)
             inviteUsernameInput = ""
@@ -245,7 +244,7 @@ extension EcosystemWorkbenchStore {
         governanceError = nil
         defer { if mGen == memberMutGen { isMutatingMember = false } }
         do {
-            let updated = try await backend.updateTeamMemberRole(teamId, member.id, newRole)
+            let updated = try await data.backend.updateTeamMemberRole(teamId, member.id, newRole)
             guard mGen == memberMutGen, tGen == teamGen, selectedTeamId == teamId, !Task.isCancelled else { return false }
             if let idx = members.firstIndex(where: { $0.id == member.id }) { members[idx] = updated }
             governanceNotice = "已将 @\(updated.username) 角色更新为 \(updated.role.rawValue)。"
@@ -271,7 +270,7 @@ extension EcosystemWorkbenchStore {
         governanceError = nil
         defer { if mGen == memberMutGen { isMutatingMember = false } }
         do {
-            try await backend.removeTeamMember(teamId, member.id)
+            try await data.backend.removeTeamMember(teamId, member.id)
             guard mGen == memberMutGen, tGen == teamGen, selectedTeamId == teamId, !Task.isCancelled else { return false }
             members.removeAll { $0.id == member.id }
             governanceNotice = "已移除成员 @\(member.username)。"
@@ -295,7 +294,7 @@ extension EcosystemWorkbenchStore {
         governanceError = nil
         defer { if gen == auditGen { isLoadingAudit = false } }
         do {
-            let resp = try await backend.listTeamAudit(
+            let resp = try await data.backend.listTeamAudit(
                 teamId, act.isEmpty ? nil : act, usr.isEmpty ? nil : usr, 0, EcosystemGovernancePath.maxAuditLimit
             )
             guard gen == auditGen, selectedTeamId == teamId, !Task.isCancelled else { return }
@@ -323,7 +322,7 @@ extension EcosystemWorkbenchStore {
         var serverResult: AuditChainVerification?
         var serverError: Error?
         do {
-            serverResult = try await backend.verifyTeamAudit(teamId)
+            serverResult = try await data.backend.verifyTeamAudit(teamId)
         } catch {
             serverError = error
         }
@@ -346,7 +345,7 @@ extension EcosystemWorkbenchStore {
             var cursor: Int64 = if let s = serverResult, s.headSeq > 0, s.headSeq < Int64.max { s.headSeq + 1 } else { 0 }
             var isCompleteChain = false
             for _ in 0..<10 {
-                let page = try await backend.listTeamAudit(teamId, nil, nil, cursor, EcosystemGovernancePath.maxAuditLimit)
+                let page = try await data.backend.listTeamAudit(teamId, nil, nil, cursor, EcosystemGovernancePath.maxAuditLimit)
                 guard vGen == verifyGen, tGen == teamGen, selectedTeamId == teamId, !Task.isCancelled else { return }
                 allEntries.append(contentsOf: page.entries)
                 if page.nextBeforeSeq <= 0 || page.entries.isEmpty {
