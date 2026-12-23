@@ -130,7 +130,9 @@ def read_snapshot(path: str) -> dict | None:
 
 # ---------------------------------------------------------------- swift test
 
-CASE_RE = re.compile(r"^Test Case '-\[(\S+) (\S+)\]' (started|passed|failed|skipped)")
+# XCTest's case marker can land mid-line when a test's buffered stdout has not ended its
+# own line yet (e.g. "R4.10 PARK 10 261Test Case '-[...]' passed"), so search, not match.
+CASE_RE = re.compile(r"Test Case '-\[(\S+) (\S+)\]' (started|passed|failed|skipped)")
 SKIP_RE = re.compile(r"^.*?:\d+: -\[(\S+) (\S+)\] : Test skipped(?: - (.*))?$")
 FAIL_RE = re.compile(r"^.*?:\d+: error: -\[(\S+) (\S+)\] : (.*)$")
 SWT_CASE_RE = re.compile(r"^[^\w\s]+\s+Test (.+?) (passed|failed|skipped)\b(.*)$")
@@ -147,7 +149,7 @@ def cmd_swift(log_path: str, out_path: str, source: str) -> int:
     with open(log_path, encoding="utf-8", errors="replace") as handle:
         for raw in handle:
             line = raw.rstrip("\n")
-            match = CASE_RE.match(line)
+            match = CASE_RE.search(line)
             if match:
                 test_id = f"{match.group(1)}/{match.group(2)}"
                 if test_id not in state:

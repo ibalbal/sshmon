@@ -1,0 +1,160 @@
+DBGRI submit id=1 now=Instant(_value: 1649326.198453625 seconds) real=1798033493.684016
+DBGRI presented id=1 t=0.0 real=1798033493.684855
+DBGRI dropped id=1 ack=0 now=Instant(_value: 1649326.498453625 seconds)
+DBGRI completed id=1 ok=true real=1798033493.686922
+DBGRI submit id=2 now=Instant(_value: 1649326.498453625 seconds) real=1798033493.691698
+DBGRI presented id=2 t=0.0 real=1798033493.692343
+DBGRI dropped id=2 ack=0 now=Instant(_value: 1649327.0984536249 seconds)
+DBGRI completed id=2 ok=true real=1798033493.6927729
+DBGRI submit id=3 now=Instant(_value: 1649327.0984536249 seconds) real=1798033493.70064
+DBGRI presented id=3 t=0.0 real=1798033493.7016702
+DBGRI dropped id=3 ack=0 now=Instant(_value: 1649327.0984536249 seconds)
+DBGRI completed id=3 ok=true real=1798033493.70192
+DBGRI submit id=4 now=Instant(_value: 1649327.398453625 seconds) real=1798033493.708209
+DBGRI presented id=4 t=0.0 real=1798033493.7084
+DBGRI dropped id=4 ack=0 now=Instant(_value: 1649327.398453625 seconds)
+DBGRI completed id=4 ok=true real=1798033493.70887
+DBGRI submit id=5 now=Instant(_value: 1649327.698453625 seconds) real=1798033493.7158961
+DBGRI presented id=5 t=0.0 real=1798033493.716044
+DBGRI dropped id=5 ack=0 now=Instant(_value: 1649327.698453625 seconds)
+DBGRI completed id=5 ok=true real=1798033493.716522
+DBGRI submit id=6 now=Instant(_value: 1649327.998453625 seconds) real=1798033493.724194
+DBGRI presented id=6 t=0.0 real=1798033493.724338
+DBGRI dropped id=6 ack=0 now=Instant(_value: 1649327.998453625 seconds)
+DBGRI completed id=6 ok=true real=1798033493.724828
+DBGRI submit id=7 now=Instant(_value: 1649328.298453625 seconds) real=1798033493.733048
+DBGRI presented id=7 t=0.0 real=1798033493.7331529
+DBGRI dropped id=7 ack=0 now=Instant(_value: 1649328.298453625 seconds)
+DBGRI completed id=7 ok=true real=1798033493.7337542
+DBGRI submit id=8 now=Instant(_value: 1649328.5984536249 seconds) real=1798033493.74127
+DBGRI presented id=8 t=0.0 real=1798033493.741414
+====
+DBGRI submit id=1 now=Instant(_value: 1649328.1817666248 seconds) real=1798033495.760446
+DBGRI presented id=1 t=0.0 real=1798033495.762223
+DBGRI dropped id=1 ack=0 now=Instant(_value: 1649330.281766625 seconds)
+DBGRI completed id=1 ok=true real=1798033495.762522
+DBGRI submit id=2 now=Instant(_value: 1649330.281766625 seconds) real=1798033495.7676811
+DBGRI presented id=2 t=0.0 real=1798033495.767874
+DBGRI dropped id=2 ack=0 now=Instant(_value: 1649330.5817666252 seconds)
+DBGRI completed id=2 ok=true real=1798033495.768316
+DBGRI submit id=3 now=Instant(_value: 1649330.5817666252 seconds) real=1798033495.7759
+DBGRI presented id=3 t=0.0 real=1798033495.7761579
+DBGRI dropped id=3 ack=0 now=Instant(_value: 1649330.881766625 seconds)
+DBGRI completed id=3 ok=true real=1798033495.776633
+DBGRI submit id=4 now=Instant(_value: 1649330.881766625 seconds) real=1798033495.7837281
+DBGRI presented id=4 t=0.0 real=1798033495.7838922
+DBGRI dropped id=4 ack=0 now=Instant(_value: 1649330.881766625 seconds)
+DBGRI completed id=4 ok=true real=1798033495.784375
+DBGRI submit id=5 now=Instant(_value: 1649331.181766625 seconds) real=1798033495.791644
+DBGRI presented id=5 t=0.0 real=1798033495.791822
+DBGRI dropped id=5 ack=0 now=Instant(_value: 1649331.181766625 seconds)
+DBGRI completed id=5 ok=true real=1798033495.7922812
+XCTAssertEqual failed: ("5") is not equal to ("1") - Idle static pane must submit 0 frames
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.349 (1.349) seconds
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.349 (1.352) seconds
+====
+DBGRI submit id=1 now=Instant(_value: 1649330.7030398748 seconds) real=1798033498.223054
+DBGRI presented id=1 t=0.0 real=1798033498.224766
+DBGRI dropped id=1 ack=0 now=Instant(_value: 1649331.003039875 seconds)
+DBGRI submit id=2 now=Instant(_value: 1649331.003039875 seconds) real=1798033498.2270179
+DBGRI completed id=1 ok=true real=1798033498.227284
+DBGRI presented id=2 t=0.0 real=1798033498.228386
+DBGRI dropped id=2 ack=0 now=Instant(_value: 1649331.003039875 seconds)
+DBGRI completed id=2 ok=true real=1798033498.2305021
+DBGRI submit id=3 now=Instant(_value: 1649331.303039875 seconds) real=1798033498.235749
+DBGRI presented id=3 t=0.0 real=1798033498.238847
+DBGRI dropped id=3 ack=0 now=Instant(_value: 1649331.303039875 seconds)
+DBGRI completed id=3 ok=true real=1798033498.239767
+DBGRI submit id=4 now=Instant(_value: 1649331.603039875 seconds) real=1798033498.2443938
+DBGRI presented id=4 t=0.0 real=1798033498.246542
+DBGRI dropped id=4 ack=0 now=Instant(_value: 1649331.603039875 seconds)
+DBGRI completed id=4 ok=true real=1798033498.247188
+DBGRI submit id=5 now=Instant(_value: 1649331.9030398752 seconds) real=1798033498.254856
+DBGRI presented id=5 t=0.0 real=1798033498.255615
+DBGRI dropped id=5 ack=0 now=Instant(_value: 1649331.9030398752 seconds)
+DBGRI completed id=5 ok=true real=1798033498.258617
+DBGRI submit id=6 now=Instant(_value: 1649332.203039875 seconds) real=1798033498.263545
+DBGRI presented id=6 t=0.0 real=1798033498.263709
+DBGRI dropped id=6 ack=0 now=Instant(_value: 1649332.203039875 seconds)
+DBGRI completed id=6 ok=true real=1798033498.266542
+DBGRI submit id=7 now=Instant(_value: 1649332.503039875 seconds) real=1798033498.2744021
+DBGRI presented id=7 t=0.0 real=1798033498.277781
+DBGRI dropped id=7 ack=0 now=Instant(_value: 1649332.503039875 seconds)
+DBGRI completed id=7 ok=true real=1798033498.280268
+DBGRI submit id=8 now=Instant(_value: 1649332.8030398749 seconds) real=1798033498.285201
+DBGRI presented id=8 t=0.0 real=1798033498.2858691
+====
+DBGRI submit id=1 now=Instant(_value: 1649333.532720041 seconds) real=1798033501.0441818
+DBGRI presented id=1 t=0.0 real=1798033501.04509
+DBGRI dropped id=1 ack=0 now=Instant(_value: 1649333.832720041 seconds)
+DBGRI completed id=1 ok=true real=1798033501.045535
+DBGRI submit id=2 now=Instant(_value: 1649333.832720041 seconds) real=1798033501.0517411
+DBGRI presented id=2 t=0.0 real=1798033501.05195
+DBGRI dropped id=2 ack=0 now=Instant(_value: 1649334.132720041 seconds)
+DBGRI completed id=2 ok=true real=1798033501.052428
+DBGRI submit id=3 now=Instant(_value: 1649334.132720041 seconds) real=1798033501.058506
+DBGRI presented id=3 t=0.0 real=1798033501.0588222
+DBGRI dropped id=3 ack=0 now=Instant(_value: 1649334.132720041 seconds)
+DBGRI completed id=3 ok=true real=1798033501.05932
+DBGRI submit id=4 now=Instant(_value: 1649334.432720041 seconds) real=1798033501.068207
+DBGRI presented id=4 t=0.0 real=1798033501.068531
+DBGRI dropped id=4 ack=0 now=Instant(_value: 1649334.432720041 seconds)
+DBGRI completed id=4 ok=true real=1798033501.069032
+DBGRI submit id=5 now=Instant(_value: 1649334.732720041 seconds) real=1798033501.0858989
+DBGRI presented id=5 t=0.0 real=1798033501.096602
+DBGRI dropped id=5 ack=0 now=Instant(_value: 1649334.732720041 seconds)
+DBGRI completed id=5 ok=true real=1798033501.102756
+DBGRI submit id=6 now=Instant(_value: 1649335.032720041 seconds) real=1798033501.111106
+DBGRI presented id=6 t=0.0 real=1798033501.1155791
+DBGRI dropped id=6 ack=0 now=Instant(_value: 1649335.032720041 seconds)
+DBGRI completed id=6 ok=true real=1798033501.120665
+DBGRI submit id=7 now=Instant(_value: 1649335.332720041 seconds) real=1798033501.127757
+DBGRI presented id=7 t=0.0 real=1798033501.130598
+DBGRI dropped id=7 ack=0 now=Instant(_value: 1649335.332720041 seconds)
+DBGRI completed id=7 ok=true real=1798033501.1443849
+DBGRI submit id=8 now=Instant(_value: 1649335.6327200409 seconds) real=1798033501.15093
+DBGRI presented id=8 t=0.0 real=1798033501.160376
+====
+DBGRI submit id=1 now=Instant(_value: 1649336.2431990001 seconds) real=1798033503.7121859
+DBGRI presented id=1 t=0.0 real=1798033503.713097
+DBGRI dropped id=1 ack=0 now=Instant(_value: 1649337.443199 seconds)
+DBGRI completed id=1 ok=true real=1798033503.713532
+DBGRI submit id=2 now=Instant(_value: 1649337.443199 seconds) real=1798033503.719845
+DBGRI presented id=2 t=0.0 real=1798033503.7200642
+DBGRI dropped id=2 ack=0 now=Instant(_value: 1649337.743199 seconds)
+DBGRI completed id=2 ok=true real=1798033503.72056
+DBGRI submit id=3 now=Instant(_value: 1649337.743199 seconds) real=1798033503.7275538
+DBGRI presented id=3 t=0.0 real=1798033503.7276769
+DBGRI dropped id=3 ack=0 now=Instant(_value: 1649337.743199 seconds)
+DBGRI completed id=3 ok=true real=1798033503.728294
+DBGRI submit id=4 now=Instant(_value: 1649338.043199 seconds) real=1798033503.736209
+DBGRI presented id=4 t=0.0 real=1798033503.7363338
+DBGRI dropped id=4 ack=0 now=Instant(_value: 1649338.043199 seconds)
+DBGRI completed id=4 ok=true real=1798033503.736836
+DBGRI submit id=5 now=Instant(_value: 1649338.3431990002 seconds) real=1798033503.7441669
+DBGRI presented id=5 t=0.0 real=1798033503.744355
+DBGRI dropped id=5 ack=0 now=Instant(_value: 1649338.3431990002 seconds)
+DBGRI completed id=5 ok=true real=1798033503.744839
+DBGRI submit id=6 now=Instant(_value: 1649338.643199 seconds) real=1798033503.7522101
+DBGRI presented id=6 t=0.0 real=1798033503.752393
+DBGRI dropped id=6 ack=0 now=Instant(_value: 1649338.643199 seconds)
+DBGRI completed id=6 ok=true real=1798033503.7529058
+DBGRI submit id=7 now=Instant(_value: 1649338.943199 seconds) real=1798033503.761728
+DBGRI presented id=7 t=0.0 real=1798033503.761842
+DBGRI dropped id=7 ack=0 now=Instant(_value: 1649338.943199 seconds)
+DBGRI completed id=7 ok=true real=1798033503.762322
+DBGRI submit id=8 now=Instant(_value: 1649339.243199 seconds) real=1798033503.769973
+DBGRI presented id=8 t=0.0 real=1798033503.770112
+====
+DBGRI submit id=1 now=Instant(_value: 1649339.0558088748 seconds) real=1798033506.6471171
+DBGRI presented id=1 t=0.0 real=1798033506.648398
+DBGRI dropped id=1 ack=0 now=Instant(_value: 1649342.055808875 seconds)
+DBGRI completed id=1 ok=true real=1798033506.6488938
+DBGRI submit id=2 now=Instant(_value: 1649342.055808875 seconds) real=1798033506.655171
+DBGRI presented id=2 t=0.0 real=1798033506.6553159
+DBGRI dropped id=2 ack=0 now=Instant(_value: 1649342.055808875 seconds)
+DBGRI completed id=2 ok=true real=1798033506.655757
+XCTAssertEqual failed: ("2") is not equal to ("1") - Idle static pane must submit 0 frames
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.248 (1.249) seconds
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.248 (1.257) seconds
+====
