@@ -1,0 +1,12 @@
+# RED: patch F.2 Go tests on the pre-F worktree (rework 2 state)
+ptyhost/seal_if_idle_test.go:33:85: undefined: ErrHostSealed
+FAIL	sshmon/mesh/ptyhost [build failed]
+FAIL
+netd/daemon_restart_test.go:109:38: st.PendingRestart undefined (type controlStatusResponse has no field or method PendingRestart)
+netd/daemon_restart_test.go:109:38: too many errors
+FAIL	sshmon/mesh/netd [build failed]
+FAIL
+netd/cmd/sshmon-netd/single_instance_test.go:226:55: undefined: netd.ExitCodeBinaryReplaced
+netd/cmd/sshmon-netd/single_instance_test.go:227:99: undefined: netd.ExitCodeBinaryReplaced
+FAIL	sshmon/mesh/netd/cmd/sshmon-netd [build failed]
+FAIL

@@ -1,0 +1,24 @@
+P1-05b-r2 SIGKILL netd 33385 -> 33406, epoch NZNCSVNJHWNN6M57TCK2FZ76KI -> XFFDEJA4MY2R4XEKFCDZJN4MGQ: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (3.211 seconds).
+P1-05b-r2 SIGKILL netd 33423 -> 33447, epoch YN7D2UK4I73OIBFVZIZEOHVNPK -> BDZXS2UISXGX2B4JCOACFLOYZV: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (3.046 seconds).
+P1-05b-r2 SIGKILL netd 33495 -> 33511, epoch EOG5ZVQHQMP3CRK37FFAMYNOQX -> IEU3YHG4HUXXLUWFNGWBGE7VZC: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.664 seconds).
+P1-05b-r2 SIGKILL netd 33514 -> 33525, epoch 4A4BKXE6U2KAJ7SV5DYZJUYDOZ -> 7W5CAMSI4JNRRVXBCYGPK35KQH: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.577 seconds).
+P1-05b-r2 SIGKILL netd 33528 -> 33556, epoch PQ2QGWVESN5P3L2L77SBTTKGT6 -> K7SXWSWZEE2VWNLOB3P6FWVJZR: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (3.079 seconds).
+P1-05b-r2 SIGKILL netd 33576 -> 33619, epoch UBWOBQBEFIA24EACW2YMUWR67W -> IKBXMOAVTSA5AWBH2AJVOA7IN6: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (3.444 seconds).
+P1-05b-r2 SIGKILL netd 33643 -> 33664, epoch 5HTDUV2RZRTMF3C32RV5Q474SH -> 3IJ5J5X2CJQ73RE5WK75XB7H4L: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.499 seconds).
+P1-05b-r2 SIGKILL netd 33667 -> 33679, epoch JZPUJUEUCKY5BV2CRBTQY2O4ZY -> KM3WJGOCBOQQWEDY6NYOEDSF42: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (3.002 seconds).
+P1-05b-r2 SIGKILL netd 33688 -> 33703, epoch DO5HRITD3DNXYTZJJZHFOZ7QR3 -> VRAYM77XRZD3CQWBG5OKGBR3SF: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.534 seconds).
+P1-05b-r2 SIGKILL netd 33715 -> 33764, epoch QLZFGON3TKRIIJD62M2XS3MOCO -> SQRA5VVGY2KIYXHE4BKHUPLTZU: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (3.059 seconds).
+	 Executed 10 tests, with 0 failures (0 unexpected) in 25.116 (25.120) seconds
+	 Executed 10 tests, with 0 failures (0 unexpected) in 25.116 (25.120) seconds
+	 Executed 10 tests, with 0 failures (0 unexpected) in 25.116 (25.121) seconds
+** TEST SUCCEEDED **

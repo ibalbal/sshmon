@@ -1,0 +1,10 @@
+DaemonSocketPathResolver: 1
+defaultSocketPath: 1
+defaultStateDirectoryPath: 0
+defaultStateDirectory(): 0
+isRunningUnderXCTest: 0
+resolvePath: 5
+primaryPath: 0
+cachesPath: 0
+temporaryPath: 0
+DaemonSocketPathResolverTests: 0

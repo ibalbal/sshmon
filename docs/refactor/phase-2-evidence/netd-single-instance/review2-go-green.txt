@@ -1,0 +1,9 @@
+ok  	sshmon/mesh/netd	49.828s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.376s
+ok  	sshmon/mesh/cmd/airtty	3.537s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	4.492s
+ok  	sshmon/mesh/conn	5.970s
+ok  	sshmon/mesh/conn/bypass	3.538s
+ok  	sshmon/mesh/conn/sockopt	1.505s
+ok  	sshmon/mesh/connsvc	31.094s
+ok  	sshmon/mesh/connsvc/openssh	6.972s

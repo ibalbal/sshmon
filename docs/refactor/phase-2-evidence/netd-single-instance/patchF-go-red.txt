@@ -1,0 +1,17 @@
+# RED (pre-patch-F worktree + new tests)
+--- FAIL: TestSecondDaemonExitsWithoutTouchingTheRunningOne (0.05s)
+    single_instance_test.go:103: daemon = exit status 1, stderr "flag provided but not defined: -lock-wait\nUsage of daemon:\n  -control-socket string\n    \tUnix control socket path (0600)\n  -state-dir string\n    \tState directory (0700)\n  -stun-addr-1 string\n    \tOptional override for primary STUN host:port\n  -stun-addr-2 string\n    \tOptional override for secondary STUN host:port\n  -udp-port int\n    \tUDP listen port (0 = dynamic)\n  -watch-ppid int\n    \tLegacy optional parent PID watchdog (0 = disabled / detached)\nsshmon-netd daemon: flag provided but not defined: -lock-wait\n"; want exit 75 with the lock message
+--- FAIL: TestLockWaitTakesOverFromAnExitingHolder (60.00s)
+    single_instance_test.go:130: control socket /tmp/sm-pty-3106695898/w.sock never became reachable
+--- FAIL: TestExitWithParentShutsDownAtStdinEOF (30.00s)
+    single_instance_test.go:184: control socket /tmp/sm-pty-3837568067/p.sock never became reachable
+FAIL
+FAIL	sshmon/mesh/netd/cmd/sshmon-netd	90.594s
+FAIL
+	have (string, time.Duration)
+	want (string)
+FAIL	sshmon/mesh/netd [build failed]
+FAIL
+ptyhost/close_if_idle_test.go:33:85: undefined: ErrHostClosed
+FAIL	sshmon/mesh/ptyhost [build failed]
+FAIL

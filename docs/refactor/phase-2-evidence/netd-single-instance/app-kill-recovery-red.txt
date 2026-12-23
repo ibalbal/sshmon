@@ -1,0 +1,2 @@
+/Users/y/data/ios/sshmon-wt/netd-single-instance/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:58: error: -[SSHMonAppTests.MacDaemonLifecycleTests testStatusFailureBeforeOwnedDaemonExitStillStartsReplacement] : failed: caught error: "Timed out waiting for replacement socket statu
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testStatusFailureBeforeOwnedDaemonExitStillStartsReplacement]' failed (30.843 seconds).

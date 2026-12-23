@@ -1,0 +1,4 @@
+/Users/y/data/ios/sshmon-wt/netd-single-instance/Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionEventStore.swift:46: error: -[SSHMonCoreTests.ConnectionControlHelloRequiredTests testReplacedNetdRequestIsReplayedOnceAfterANewHello] : failed: caught error: "CancellationError()"
+Test Case '-[SSHMonCoreTests.ConnectionControlHelloRequiredTests testReplacedNetdRequestIsReplayedOnceAfterANewHello]' failed (0.865 seconds).
+/Users/y/data/ios/sshmon-wt/netd-single-instance/Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionControlHelloRequiredTests.swift:61: error: -[SSHMonCoreTests.ConnectionControlHelloRequiredTests testSecondHelloRequiredIsThrownWithoutAnotherReplay] : XCTAssertEqual failed: ("[2, 2]") is not equal t
+Test Case '-[SSHMonCoreTests.ConnectionControlHelloRequiredTests testSecondHelloRequiredIsThrownWithoutAnotherReplay]' failed (0.003 seconds).

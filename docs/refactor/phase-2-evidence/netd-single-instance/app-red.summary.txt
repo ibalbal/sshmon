@@ -1,0 +1,15 @@
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testLaunchThatFindsTheStateDirectoryLockedReusesTheRunningNetd]' started.
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/AirTTYNetdSingleInstanceTests.swift:105: error: -[SSHMonAppTests.AirTTYNetdSingleInstanceTests testLaunchThatFindsTheStateDirectoryLockedReusesTheRunningNetd] : XCTAssertTrue failed - 本地组网守护进程启动失败（进程退出码 75 · sshmon-netd daemon: another netd instance holds this state directory (/tmp/airtty-single-4F197D95-65B/state, holder pid 41988)）
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/AirTTYNetdSingleInstanceTests.swift:106: error: -[SSHMonAppTests.AirTTYNetdSingleInstanceTests testLaunchThatFindsTheStateDirectoryLockedReusesTheRunningNetd] : XCTAssertFalse failed - 本地组网守护进程启动失败（进程退出码 75 · sshmon-netd daemon: another netd instance holds this state directory (/tmp/airtty-single-4F197D95-65B/state, holder pid 41988)）
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/AirTTYNetdSingleInstanceTests.swift:107: error: -[SSHMonAppTests.AirTTYNetdSingleInstanceTests testLaunchThatFindsTheStateDirectoryLockedReusesTheRunningNetd] : XCTAssertNil failed: "SSHMonApp.SpawnedDaemonHandle"
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/AirTTYNetdSingleInstanceTests.swift:108: error: -[SSHMonAppTests.AirTTYNetdSingleInstanceTests testLaunchThatFindsTheStateDirectoryLockedReusesTheRunningNetd] : XCTAssertEqual failed: ("0") is not equal to ("41988")
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testLaunchThatFindsTheStateDirectoryLockedReusesTheRunningNetd]' failed (0.844 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testRestartedAppReplacesANetdRunningAnOlderBuildAtTheSamePath]' started.
+/Users/y/data/ios/sshmon-wt/netd-single-instance/App/Tests/SSHMonAppTests/AirTTYNetdSingleInstanceTests.swift:130: error: -[SSHMonAppTests.AirTTYNetdSingleInstanceTests testRestartedAppReplacesANetdRunningAnOlderBuildAtTheSamePath] : XCTUnwrap failed: expected non-nil value of type "Int32" - the older build was reused
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testRestartedAppReplacesANetdRunningAnOlderBuildAtTheSamePath]' failed (0.559 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testRestartedAppReusesTheRunningNetdWithoutLaunchingAnother]' started.
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testRestartedAppReusesTheRunningNetdWithoutLaunchingAnother]' passed (0.174 seconds).
+	 Executed 3 tests, with 5 failures (0 unexpected) in 1.577 (1.579) seconds
+	 Executed 3 tests, with 5 failures (0 unexpected) in 1.577 (1.579) seconds
+	 Executed 3 tests, with 5 failures (0 unexpected) in 1.577 (1.580) seconds
+** TEST FAILED **

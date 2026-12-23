@@ -1,0 +1,40 @@
+Test Case '-[SSHMonAppTests.AirTTYDaemonStatusTests testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent]' passed (0.117 seconds).
+/Users/y/data/ios/sshmon-wt/netd-single-instance/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:58: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested] : failed: caught err
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' failed (35.152 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (0.942 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.558 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.444 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealQuickConnectAcrossChannelsAndEpoch]' passed (0.729 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealSavedCredentialsAcrossEpoch]' passed (0.799 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testImageIdentityMatchesOnlyTheFileAProcessExecutes]' passed (0.026 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testLaunchThatFindsTheStateDirectoryLockedReusesTheRunningNetd]' passed (0.060 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testRestartedAppReplacesANetdRunningAnOlderBuildAtTheSamePath]' passed (2.167 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdSingleInstanceTests testRestartedAppReusesTheRunningNetdWithoutLaunchingAnother]' passed (0.206 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testBridgeUpgradePendingSurvivesRoutineEnsureAndUpdatesZeroCountWhenNotDeferred]' passed (0.014 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testConcurrentRestartNowAndEnsureDaemonAreSerializedWithoutDoubleShutdown]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.666 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringReadinessConfirmationReportsExitCode]' passed (0.454 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeTimesOutWhileEventRefreshIsHeld]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkObservationStopsBeforeShutdownCanTriggerANewEnsure]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkPreservesAnOperationErrorAcrossEpochs]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkReportsEnsureFailureThenRetriesOnNextDown]' passed (0.014 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' passed (0.208 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.668 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDeferredUpgradeAbortsWhenFreshStatusShowsActivePTY]' passed (0.033 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.478 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testHotUpgradePrecheckDefersUntilIdleAndSupportsRestartNow]' passed (0.036 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testIdleSleepAssertionControllerLifecycleWithMockBackend]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentControllerRegistrationAndFallbackStates]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentStartHandlesFreshRegistrationAndAlreadyEnabledService]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testMainMenuHasQuitAndStopBackgroundDaemonOptCmdQAndPreservesCmdK]' passed (0.027 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testNewDaemonSocketStatusFailureReturnsWhileProcessIsRunning]' passed (0.558 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.301 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testClosingAndReopeningSettingsTracksMeshVisibility]' passed (0.629 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonLogCreationPermissionsRotationAndSymlinkProtection]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonStderrWritesOver64KBWithoutPipeDeadlockAndReadsFailureDiagnosticFromOffset]' passed (0.870 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testMainMenuShortcutsAndSmartWorkspaceRouting]' passed (0.129 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testNotificationUserInfoParsesUUIDAndAppModelBringsTargetHostFront]' passed (0.594 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testWorkspaceColumnWidthsAndMonitorCollapsePersistAcrossTabSwitchesAndUserDefaultsReload]' passed (1.386 seconds).
+	 Executed 37 tests, with 1 failure (1 unexpected) in 49.311 (49.331) seconds
+	 Executed 37 tests, with 1 failure (1 unexpected) in 49.311 (49.331) seconds

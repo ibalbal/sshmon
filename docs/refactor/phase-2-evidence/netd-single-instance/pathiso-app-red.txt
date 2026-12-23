@@ -1,0 +1,8 @@
+# RED: App test host without TEST_RUNNER_AIRTTY_DATA_ROOT (xcodebuild rc=65)
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' started.
+SSHMonShared/AirTTYDataPaths.swift:95: Fatal error: AirTTYDataPaths: XCTest host without AIRTTY_DATA_ROOT: set TEST_RUNNER_AIRTTY_DATA_ROOT to a per-run temporary directory
+2026-12-23 14:28:46.632468+0800 SSHMonApp[54728:94707363] SSHMonShared/AirTTYDataPaths.swift:95: Fatal error: AirTTYDataPaths: XCTest host without AIRTTY_DATA_ROOT: set TEST_RUNNER_AIRTTY_DATA_ROOT to a per-run temporary directory
+Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+** TEST EXECUTE FAILED **
