@@ -41,6 +41,43 @@ final class TerminalScrollPublicationTests: XCTestCase {
         }
     }
 
+    func testKittyReportAllLockKeysLeaveHistoryInPlace() async {
+        for key in [TerminalFunctionalKey.capsLock, .numLock, .scrollLock] {
+            let s = Stream()
+            await s.start()
+            await s.output("\u{1b}[>8u")
+            let reading = s.core.state.scroll
+            XCTAssertTrue(reading.isUserScrolling)
+            s.core.send(.key(.init(key: .functional(key))))
+            await s.core.waitUntilParserIdle()
+            let writes = await s.transport.acceptedWrites
+            XCTAssertEqual(writes.count, 1, "\(key) must still reach Kitty")
+            XCTAssertEqual(s.core.state.scroll, reading, "\(key)")
+            await s.core.detach()
+        }
+    }
+
+    func testKittyReleaseDoesNotFollowButPressAndRepeatDo() async {
+        let s = Stream()
+        await s.start()
+        await s.output("\u{1b}[>11u")
+        for type in [TerminalKeyEventType.press, .repeatPress, .release] {
+            if !s.core.state.scroll.isUserScrolling { s.core.scroll(.lines(-4)) }
+            let reading = s.core.state.scroll
+            XCTAssertTrue(reading.isUserScrolling)
+            s.core.send(.key(.init(key: .unicode(97), eventType: type, text: "a")))
+            await s.core.waitUntilParserIdle()
+            if type == .release {
+                XCTAssertEqual(s.core.state.scroll, reading)
+            } else {
+                XCTAssertFalse(s.core.state.scroll.isUserScrolling)
+            }
+        }
+        let writes = await s.transport.acceptedWrites
+        XCTAssertEqual(writes.count, 3)
+        await s.core.detach()
+    }
+
     func testLeadingAndTrailingCountNeverDelayPositionOrResurrectHint() async {
         let s = Stream()
         await s.start()
