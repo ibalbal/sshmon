@@ -1,0 +1,78 @@
+Build complete! (18.58秒)
+Test Suite 'Selected tests' started at 2026-12-23 19:47:17.062.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 19:47:17.064.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-23 19:47:17.170.
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testEmptyHomeIsRejectedAndNulNeverFits]' passed (0.001 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testExactCachesToTemporaryFallbackBoundary]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testExactPrimaryBoundaryAnd104ByteSunPathGuard]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testMultiByteUTF8UsernameCountsBytesNotCharacters]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testOverrideMovesTheRootAndTheSocket]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testOverrideMustBeAbsoluteAndFitTheSocketAddress]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testShortUsernameUsesApplicationSupportRunSocket]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testTrailingSlashesNormalizedWithoutDoubleSlash]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testXCTestHostWithoutOverrideIsRefused]' passed (0.002 seconds).
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+Test Case '-[SSHMonSharedTests.AirTTYDataRootTests testHostRejectsNonTemporaryRoot]' passed (0.001 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataRootTests testIndependentMemorySuites]' passed (0.001 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataRootTests testOverridePersistsOnlyUnderInjectedDirectory]' passed (0.002 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+Test Case '-[SSHMonSharedTests.AirTTYProcessKindTests testTheRunningTestProcessIsAnXCTestHost]' passed (0.000 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.009 (0.011) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 19:47:17.182.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.009 (0.012) seconds
+Test Suite 'Selected tests' started at 2026-12-23 19:47:17.278.
+Test Case '-[SSHMonSSHMacTests.AirTTYSSHCoordinatorTests testExecUsesMappedSSHIntentAndPreservesOutputAndExitCode]' passed (0.004 seconds).
+Test Case '-[SSHMonSSHMacTests.AirTTYSSHCoordinatorTests testMonitorConsumesOrderedFramesTogglesDetailAndReceivesRouteChanges]' passed (0.006 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.009 (0.010) seconds
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.009 (0.010) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 19:47:17.289.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.009 (0.011) seconds
+Test Suite 'Selected tests' started at 2026-12-23 19:47:17.397.
+Test Case '-[SSHMonPersistenceTests.PersistenceTests testHistoryRoundTripReopenNilAndSourceIdentity]' passed (0.016 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.016 (0.016) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.016 (0.016) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 19:47:17.414.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.016 (0.017) seconds
+Test Suite 'Selected tests' started at 2026-12-23 19:47:17.511.
+Test Case '-[SSHMonCoreTests.P209RetireTests testRestartSkipsPreviouslyReservedSequences]' passed (0.002 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Case '-[SSHMonCoreTests.PanelPreferencesStoreTests testCustomHostIsUnaffectedAndReturningToDefaultsDiscardsOverride]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.PanelPreferencesStoreTests testDirectPanelEditCopiesInheritedTemplateWithoutChangingDefault]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.PanelPreferencesStoreTests testHostConfigurationTakesPrecedenceAndPersistsAcrossLaunch]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.PanelPreferencesStoreTests testLegacyOnlyMigratesExistingHostsAndDoesNotReturnAfterReset]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.PanelPreferencesStoreTests testNewHostsInheritCurrentDefaultsAndFutureChanges]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.PanelPreferencesStoreTests testTemplateCannotEnableClickThrough]' passed (0.000 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testClampOnReadAndWriteAndOnlyVersionEffectiveChanges]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testDefaultsIgnoreLegacyPreferences]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testEveryFieldIncrementsVersionAndPersists]' passed (0.000 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testPublishedObserverCannotBorrowPendingGrant]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testPublishedPTYCannotBorrowParsedReplacement]' passed (0.021 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testPublishedSharedInputFollowsOnceAcrossHandoff]' passed (0.019 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8AuthorizationRevocationSettlesPendingReservation]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8CancellationBeforeEncodingAndRelease]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8CancelQueuedAndInFlight]' passed (0.027 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8InvalidationAcrossControlAndHandleChanges]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8NestedPasteMarkersReachFixedPoint]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8NestedPasteMarkersUseOneWrapperForBothInputs]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8PurgeBeforeBlockedWriterReturns]' passed (0.020 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8SharedFIFOAndBudget]' passed (0.028 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8TargetEncodingAndFeedback]' passed (0.033 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR8TransportResultsAndSingleLinePaste]' passed (0.027 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9AppearanceAndFollow]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9DeniedAndAlternateScreenPreserveHistory]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9KittyReportsModifiersWithoutFollowing]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1bTests testR9Q40FollowsIntentOnceRegardlessOfTransportFeedback]' passed (0.008 seconds).
+	 Executed 17 tests, with 0 failures (0 unexpected) in 0.278 (0.282) seconds
+Test Case '-[SSHMonCoreTests.TerminalSnippetStoreTests testCRUDScopingMoveReloadEmptyStateAndReset]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSnippetStoreTests testRenderSanitizesControlCharactersAndSupportsShellQuoting]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSnippetStoreTests testVariableExtractionSupportsColonEqualsAndDottedNames]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSnippetStoreTests testWireCompatibilityWithLegacyMobileSnippetJSON]' passed (0.000 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+	 Executed 31 tests, with 0 failures (0 unexpected) in 0.288 (0.296) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 19:47:17.810.
+	 Executed 31 tests, with 0 failures (0 unexpected) in 0.288 (0.300) seconds

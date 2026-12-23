@@ -1,0 +1,182 @@
+Packages/SSHMonKit/Tests/Fixtures/TerminalCheckpointClient/main.swift:370:        let defaults = UserDefaults(suiteName: suite) ?? .standard
+Packages/SSHMonKit/Sources/SSHMonShared/L10n.swift:48:        } else if let globalLangs = UserDefaults.standard
+Packages/SSHMonKit/Sources/SSHMonShared/L10n.swift:49:            .persistentDomain(forName: UserDefaults.globalDomain)?["AppleLanguages"] as? [String],
+Packages/SSHMonKit/Sources/SSHMonShared/L10n.swift:98:            } else if let raw = UserDefaults.standard.string(forKey: AppLanguage.defaultsKey),
+App/DataIsolationNegativeProbe.swift:1:let deliberatelyUnsafe = UserDefaults.standard
+App/iOS/PortForward/MobilePortForwardSheet+Operations.swift:29:            if let data = UserDefaults.standard.data(forKey: rulesPersistenceKey) {
+App/iOS/PortForward/MobilePortForwardSheet+Operations.swift:122:        UserDefaults.standard.set(data, forKey: rulesPersistenceKey)
+Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:8:/// Passwords and key passphrases are persisted only through Keychain, never UserDefaults.
+Packages/SSHMonKit/Tests/SSHMonSSHMacTests/AirTTYLocalPTYLaunchClientTests.swift:252:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+Packages/SSHMonKit/Tests/SSHMonSSHMacTests/AirTTYLocalPTYLaunchClientTests.swift:358:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/AirTTYExternalSignMac.swift:135:           let data = UserDefaults.standard.data(forKey: "servers.v1"),
+App/macOS/Fleet/ObservationMigrationSwitch.swift:7:        if let value = UserDefaults.standard.object(forKey: defaultsKey) as? Bool {
+App/Tests/SSHMonAppTests/MeshAppTests.swift:72:        let testDefaults = UserDefaults(suiteName: suiteName)!
+App/Tests/SSHMonAppTests/MeshAppTests.swift:264:        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MeshAppTests.swift:378:        let restoredDefaults = try XCTUnwrap(UserDefaults(suiteName: restoredSuite))
+App/Tests/SSHMonAppTests/MacOSOptimizationRegressionTests+SettingsAndMenu.swift:21:        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+Packages/SSHMonKit/Tests/SSHMonCoreTests/PanelPreferencesStoreTests.swift:42:        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+Packages/SSHMonKit/Tests/SSHMonCoreTests/PanelPreferencesStoreTests.swift:65:        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/AirTTYLocalPTYLaunchTypesTests.swift:985:        let defaults = UserDefaults(suiteName: suite)!
+App/Tests/SSHMonAppTests/M2SFTPFilesAndPortForwardTests.swift:135:        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionTestHelpers.swift:363:    let defaults = UserDefaults(suiteName: suite) ?? .standard
+App/Tests/SSHMonAppTests/MacP205CDFix2RegressionTests.swift:445:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift:42:        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift:520:        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+Packages/SSHMonKit/Tests/SSHMonCoreTests/TerminalSnippetStoreTests.swift:9:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/AutonomySettingsTests.swift:80:        defaults = UserDefaults(suiteName: suiteName)!
+App/Tests/SSHMonAppTests/M4OrchestrationAndDesignTests.swift:14:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+App/Tests/SSHMonAppTests/AirTTYRouteBadgeRenderingTests.swift:21:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests.swift:15:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests.swift:34:        defaults: UserDefaults = .standard,
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests.swift:478:    // MARK: - B6: Demo mode TerminalAppearanceStore is isolated from UserDefaults.standard
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests.swift:483:        let standard = UserDefaults.standard
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests.swift:550:            "Demo mode must never add or remove terminal appearance keys in UserDefaults.standard"
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests.swift:554:                XCTFail("Demo mode unexpectedly removed UserDefaults.standard key \(key)")
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests.swift:560:                "Demo mode must never modify UserDefaults.standard key \(key)"
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests.swift:738:        let previousAppearanceKey = UserDefaults.standard.object(forKey: "app.appearance.v1")
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests.swift:742:                UserDefaults.standard.set(previousAppearanceKey, forKey: "app.appearance.v1")
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests.swift:744:                UserDefaults.standard.removeObject(forKey: "app.appearance.v1")
+App/Tests/SSHMonAppTests/WorkbenchShellTests.swift:11:        let defaults = UserDefaults(suiteName: suiteName)!
+App/Tests/SSHMonAppTests/MacTerminalInputTestSupport+Fixtures.swift:389:    let defaults = UserDefaults(suiteName: suite)!
+App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:31:                         customDefaults: try XCTUnwrap(UserDefaults(suiteName: suiteName)), initialServers: [],
+App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift:42:        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+App/Tests/SSHMonAppTests/WorkbenchV3RedesignTests.swift:84:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/BilingualAndMeshIntegrationTests.swift:109:        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSnippetStore.swift:178:        defaults: UserDefaults? = .standard,
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209RetireTests.swift:89:        let storage = try XCTUnwrap(UserDefaults(suiteName: suite))
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209RetireTests.swift:93:        let restarted = AirTTYPublicationSequence(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+App/Tests/SSHMonAppTests/SettingsTokensAndSafeSaveTests.swift:292:        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/SettingsTokensAndSafeSaveTests.swift:410:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/macOS/Workbench/WorkbenchTopBar.swift:17:                let action = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
+App/Tests/SSHMonAppTests/P209Rework1MacAuthTests.swift:21:        defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/iOS/MobileAppModel.swift:37:        didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "ios.appearance.mode.v1") }
+App/iOS/MobileAppModel.swift:69:        self.init(autoBootstrap: true, terminalAppearanceStore: TerminalAppearanceStore(defaults: .standard))
+App/iOS/MobileAppModel.swift:116:        if let savedMode = UserDefaults.standard.string(forKey: "ios.appearance.mode.v1"),
+App/iOS/MobileBridgeClient.swift:14:        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionB1bTests.swift:186:        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+App/Tests/SSHMonAppTests/AirTTYNetdSingleInstanceTests.swift:42:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalAppearanceStore.swift:75:    public init(defaults: UserDefaults = .standard) {
+App/Tests/SSHMonAppTests/MacSingleAuthMultiplexingTests.swift:42:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/iOS/Testing/MobileIOSFeatureVerificationSuite+TerminalAppearanceTests.swift:126:                _ = try TerminalAppearanceStore.makeIsolatedDefaults(suiteName: UserDefaults.globalDomain)
+Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalShellIntegration.swift:43:        defaults: UserDefaults? = .standard
+Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalShellIntegration.swift:60:        defaults: UserDefaults? = .standard
+Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalShellIntegration.swift:71:        defaults: UserDefaults? = .standard
+App/macOS/Workbench/Orchestration/OrchestrationWorkbenchStore.swift:19:        defaults: UserDefaults? = .standard,
+App/Tests/SSHMonAppTests/MacTerminalP205CDScreenshotTests.swift:91:        let defaults = try XCTUnwrap(UserDefaults(suiteName: appearanceSuite))
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalAppearanceStoreTests.swift:9:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalAppearanceStoreTests.swift:34:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalAppearanceStoreTests.swift:65:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+App/Tests/SSHMonAppTests/AirTTYDaemonStatusTests.swift:35:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/AirTTYDaemonStatusTests.swift:102:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/AirTTYDaemonStatusTests.swift:174:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacP205CDFix3RegressionTests+StageMatrix.swift:387:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/macOS/Workbench/LocalPTYSession.swift:60:        defaults: UserDefaults = .standard,
+App/Tests/SSHMonAppTests/TerminalCoreEmulationTests.swift:257:        let defaults = UserDefaults.standard
+App/Tests/SSHMonAppTests/TerminalArchitectureUpgradeTests+PaletteAndSplits.swift:130:        let isolatedDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacOSOptimizationRegressionTests.swift:23:        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacOSOptimizationRegressionTests.swift:89:        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacOSOptimizationRegressionTests.swift:202:        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/HybridSSHEngineAndOperationsTests.swift:62:        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/P209R2MacRegistryIdentityTests.swift:13:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+App/Tests/SSHMonAppTests/MacP205CDFix1RegressionTests.swift:397:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MeshAppTests+PlanASync.swift:13:        let testDefaults = UserDefaults(suiteName: suiteName)!
+App/Tests/SSHMonAppTests/MeshAppTests+PlanASync.swift:91:        let testDefaults = UserDefaults(suiteName: suiteName)!
+Packages/SSHMonKit/Sources/SSHMonCore/Models/SSHIdentityProfile.swift:200:              let data = UserDefaults.standard.data(forKey: Self.userDefaultsKey),
+App/Tests/SSHMonAppTests/P209Rework1MacCallerTests.swift:18:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+App/Tests/SSHMonAppTests/MacP205CDFix4RegressionTests.swift:345:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/iOS/Testing/MobileIOSFeatureVerificationSuite+DiffAndSyncTests.swift:147:            guard let defaults = UserDefaults(suiteName: suiteName) else {
+App/Tests/SSHMonAppTests/ServerSpritePersistenceTests.swift:117:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+Regression.swift:141:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+Regression.swift:187:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+Regression.swift:237:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+Regression.swift:265:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/P209PullMacTests.swift:14:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+App/Tests/SSHMonAppTests/P209PullMacTests.swift:19:            addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+App/Tests/SSHMonAppTests/M3DiffAndSourceControlSecurityTests.swift:290:        let defaults = UserDefaults(suiteName: suite)!
+App/iOS/Testing/MobileIOSFeatureVerificationSuite+M3ReviewRegressions.swift:71:        let defaults = UserDefaults(suiteName: suite)!
+App/iOS/Testing/MobileIOSFeatureVerificationSuite+M3ReviewRegressions.swift:131:        guard let defaults = UserDefaults(suiteName: suite) else { throw TestFailure("Missing UserDefaults suite") }
+App/Tests/SSHMonAppTests/AppleStandardsRemediationTests.swift:26:        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/AppleStandardsRemediationTests.swift:134:        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/AppleStandardsRemediationTests.swift:287:        // 2. AppModel(isDemo: false, customDefaults: suiteDefaults) must not overwrite UserDefaults.standard["app.appearance.v1"].
+App/Tests/SSHMonAppTests/AppleStandardsRemediationTests.swift:288:        let standardDefaults = UserDefaults.standard
+App/Tests/SSHMonAppTests/AppleStandardsRemediationTests.swift:304:        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/AppleStandardsRemediationTests.swift:323:            "AppModel initialized with customDefaults must never overwrite UserDefaults.standard['app.appearance.v1']"
+App/Tests/SSHMonAppTests/MacTerminalParityCoverageTests.swift:303:        let defaults = UserDefaults(suiteName: suiteName)!
+App/Tests/SSHMonAppTests/MeshHostSSHAppTests.swift:15:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MeshHostSSHAppTests.swift:114:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MeshHostSSHAppTests.swift:194:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MeshNodeManagementAppTests.swift:35:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MeshNodeManagementAppTests.swift:129:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift:65:        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift:293:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift:411:        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/TerminalArchitectureUpgradeTests.swift:26:        let isolatedDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/ObservationAndActivitySnapshotTests.swift:295:        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/TerminalWorkspacePresentationTests.swift:227:        let savedAppearanceKey = UserDefaults.standard.object(forKey: "app.appearance.v1")
+App/Tests/SSHMonAppTests/TerminalWorkspacePresentationTests.swift:232:                UserDefaults.standard.set(savedAppearanceKey, forKey: "app.appearance.v1")
+App/Tests/SSHMonAppTests/TerminalWorkspacePresentationTests.swift:234:                UserDefaults.standard.removeObject(forKey: "app.appearance.v1")
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPublicationSequence.swift:6:    static let shared = AirTTYPublicationSequence(defaults: .standard)
+App/iOS/Cockpit/MobileSnippetSyncService.swift:43:        defaults: UserDefaults? = .standard,
+App/iOS/Cockpit/MobileSnippetSyncService.swift:45:        stateDirectory: URL = MobileSecureJSONFile.applicationSupportDirectory(named: "SnippetSync")
+App/iOS/Diff/MobileDiffReviewStore.swift:18:        let dir = MobileSecureJSONFile.applicationSupportDirectory(named: "DiffReviews")
+App/macOS/MonitorPanels/Panels/MultiHostStripController.swift:113:        if !model.isDemo, let data = UserDefaults.standard.data(forKey: "dock.detail-placement.v1"),
+App/macOS/MonitorPanels/Panels/MultiHostStripController.swift:336:            UserDefaults.standard.set(data, forKey: "dock.detail-placement.v1")
+App/iOS/Diff/MobileSecureJSONFile.swift:21:        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+App/macOS/SFTP/Session/SSHSFTPSession.swift:37:                UserDefaults.standard.set(showHiddenFiles, forKey: Self.showHiddenKey)
+App/macOS/SFTP/Session/SSHSFTPSession.swift:47:                UserDefaults.standard.set(autoFollowTerminal, forKey: Self.autoFollowKey)
+App/macOS/SFTP/Session/SSHSFTPSession.swift:201:        self.showHiddenFiles = isDemo ? false : UserDefaults.standard.bool(forKey: Self.showHiddenKey)
+App/macOS/SFTP/Session/SSHSFTPSession.swift:202:        self.autoFollowTerminal = isDemo ? false : UserDefaults.standard.bool(forKey: Self.autoFollowKey)
+App/macOS/Settings/General/AutonomyDefaultsStore.swift:63:    init(storage: UserDefaults = .standard, ipcClient: (any AutonomyIPCClientProtocol)? = nil,
+App/macOS/Settings/General/AutonomyDefaultsStore.swift:76:        return AutonomyDefaultsStore(storage: .standard, ipcClient: client, quotaLoader: { force in
+App/macOS/Settings/General/AutonomyDefaultsStore.swift:86:    static func loadLocal(from storage: UserDefaults = .standard) -> GlobalAutonomyDefaults {
+App/macOS/Settings/General/AutonomyDefaultsStore.swift:90:    static func saveLocal(_ value: GlobalAutonomyDefaults, to storage: UserDefaults = .standard) { if let d = try? JSONEncoder().encode(normalizeWithFullOrder(value)) { storage.set(d, forKey: defaultsKey) } }
+App/Tests/SSHMonAppTests/M3DiffAndSourceControlAppTests.swift:285:        let defaults = UserDefaults(suiteName: suite)!
+App/Tests/SSHMonAppTests/M3DiffAndSourceControlAppTests.swift:320:        // Delete locally & record tombstone, then sync and verify tombstone persisted in UserDefaults.
+App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests+RevocationAndWiring.swift:372:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/iOS/Ecosystem/MobileEcosystemStore+Governance.swift:291:                UserDefaults.standard.set(code, forKey: Self.relayPrefKeyPrefix + activeAccountScope)
+App/iOS/Ecosystem/MobileEcosystemStore+Governance.swift:296:                UserDefaults.standard.removeObject(forKey: Self.relayPrefKeyPrefix + activeAccountScope)
+App/Tests/SSHMonAppTests/MeshHostSSHAppTests+MonitoringAndUpgrade.swift:206:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/iOS/Stores/FleetStore.swift:26:            UserDefaults.standard.set(isDemoMode, forKey: "ios.demo.mode.v1")
+App/iOS/Stores/FleetStore.swift:129:           let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+App/iOS/Stores/FleetStore.swift:134:        isDemoMode = UserDefaults.standard.bool(forKey: "ios.demo.mode.v1")
+App/iOS/Ecosystem/MobileEcosystemStore.swift:133:        let saved = UserDefaults.standard.string(forKey: Self.relayPrefKeyPrefix + scopeKey)
+App/Tests/SSHMonAppTests/MacOSAuthAndTwoFactorUXTests.swift:119:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/Tests/SSHMonAppTests/MacOSAuthAndTwoFactorUXTests.swift:189:        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+App/iOS/Stores/FleetConfigurationStore.swift:34:        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+App/iOS/Cockpit/CockpitInboxStore.swift:31:            UserDefaults.standard.set(autoApprovalPreset.rawValue, forKey: Self.presetDefaultsKey)
+App/iOS/Cockpit/CockpitInboxStore.swift:40:        if let saved = UserDefaults.standard.string(forKey: Self.presetDefaultsKey),
+App/iOS/Stores/TerminalStore.swift:104:        if let raw = UserDefaults.standard.array(forKey: "ios.terminal.recentHosts.v1") as? [String] {
+App/iOS/Stores/TerminalStore.swift:123:        UserDefaults.standard.set(recentHostIDs.map(\.uuidString), forKey: "ios.terminal.recentHosts.v1")
+App/iOS/Stores/AlertStore.swift:16:        if let saved = UserDefaults.standard.array(forKey: Self.readIDsDefaultsKey) as? [String] {
+App/iOS/Stores/AlertStore.swift:86:        UserDefaults.standard.set(trimmed, forKey: Self.readIDsDefaultsKey)
+App/iOS/Stores/TerminalStore+Appearance.swift:18:        guard let defaults = UserDefaults(suiteName: suiteName) else {
+App/macOS/Snippets/SnippetMeshSyncService.swift:42:        defaults: UserDefaults = .standard,
+App/Shared/iOS/MobileAppGroupCache.swift:31:        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+App/iOS/Terminal/MobileTerminalTrustAndHosting.swift:181:        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+Packages/SSHMonKit/Sources/SSHMonCore/Metrics/RemoteCollectorScript.swift:6:        UserDefaults.standard.object(forKey: DarwinCollectorScript.preferNetdDefaultsKey) as? Bool ?? true
+App/macOS/Mesh/MeshDaemonController.swift:190:         defaults: UserDefaults = .standard,
+App/macOS/SharedUI/Styles/AppAppearanceStore.swift:57:        let defaults = UserDefaults.standard
+App/macOS/SharedUI/Styles/AppAppearanceStore.swift:67:        if persists { UserDefaults.standard.set(next.rawValue, forKey: Self.key) }
+App/macOS/SharedUI/Styles/AppLanguageStore.swift:22:    init(defaults: UserDefaults = .standard, persists: Bool? = nil) {
+App/macOS/App/IdleSleepAssertionController.swift:93:        defaults: UserDefaults? = .standard,
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:110:        let isolatedDefaults = UserDefaults(suiteName: suiteName) ?? UserDefaults()
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:117:        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:120:    static func preferredShellIntegrationAutoInject(defaults: UserDefaults? = .standard) -> Bool {
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:124:    static func savePreferredShellIntegrationAutoInject(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:128:    static func preferredOptionAsMeta(defaults: UserDefaults? = .standard) -> Bool {
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:132:    static func savePreferredOptionAsMeta(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:136:    static func preferredConfirmMultilinePaste(defaults: UserDefaults? = .standard) -> Bool {
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:140:    static func savePreferredConfirmMultilinePaste(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:144:    static func preferredCopyOnSelect(defaults: UserDefaults? = .standard) -> Bool {
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:148:    static func savePreferredCopyOnSelect(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:152:    static func preferredAllowMouseReporting(defaults: UserDefaults? = .standard) -> Bool {
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:156:    static func savePreferredAllowMouseReporting(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:160:    static func preferredRightClickMouseReporting(defaults: UserDefaults? = .standard) -> Bool {
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:164:    static func savePreferredRightClickMouseReporting(_ enabled: Bool, defaults: UserDefaults? = .standard) {
+App/iOS/Terminal/TerminalWorkspaceLayoutStore.swift:115:        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+App/macOS/App/RuntimeOptions.swift:43:    @ObservationIgnored private let defaults = UserDefaults.standard
+App/macOS/App/RuntimeOptions.swift:49:    nonisolated static func preferredTerminalNotificationsEnabled(defaults: UserDefaults = .standard) -> Bool {
+App/macOS/App/AppModel.swift:150:         customDefaults: UserDefaults = .standard,
+App/macOS/App/AppModel.swift:258:        if !isDemo, defaults === UserDefaults.standard {
+App/macOS/App/AppModel+PanelsAndAppearance.swift:283:        if defaults === UserDefaults.standard {
+FAIL: inject the data root or its preferences instead of accessing a default store

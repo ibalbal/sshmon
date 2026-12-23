@@ -1,0 +1,57 @@
+# 工作区根目录。执行时的临时脚本和定向筛选条件如下，未运行 test-all。
+bash .build/kit.sh AirTTYDataRootTests
+bash .build/kit.sh 'AirTTYProcessKindTests|AirTTYData(Root|Paths)Tests|PanelPreferencesStoreTests|TerminalAppearanceStoreTests|TerminalSnippetStoreTests|TerminalSessionB1bTests|AirTTYSSHCoordinatorTests|P209RetireTests/testRestartSkipsPreviouslyReservedSequences|SSHMonPersistenceTests.PersistenceTests/testHistory'
+bash .build/app.sh test -only-testing:SSHMonAppTests/AirTTYDataIsolationTests -only-testing:SSHMonAppTests/WorkbenchV3RedesignTests/testCommandKTogglesSummonBarInTerminalAndFocusesComposerInBot -only-testing:SSHMonAppTests/TerminalAppearanceStoreMigrationTests -only-testing:SSHMonAppTests/AppleStandardsRemediationTests/testApplicationDidBecomeActiveGuardsNilModelAndCustomDefaultsPreservesStandardAppearance -only-testing:SSHMonAppTests/M3DiffAndSourceControlSecurityTests/testPersistenceFailureIsReportedAndRetryCanBecomeDurable -only-testing:SSHMonAppTests/TerminalCoreEmulationTests/testContextMenuRespectsMouseReportingAndURLWhitelistBlocksUnsafeSchemes -only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testIdleSleepAssertionControllerLifecycleWithMockBackend -only-testing:SSHMonAppTests/HostStateTelemetryHistoryTests -only-testing:SSHMonAppTests/ObservationAndActivitySnapshotTests/testHostConnectionStateIsIsolatedFromSteady1HzTelemetryUpdates
+bash .build/app.sh ios
+bash .build/checks.sh
+
+# .build/kit.sh
+#!/bin/bash
+set -eu
+export CLANG_MODULE_CACHE_PATH="$PWD/.build/cache" CFFIXED_USER_HOME="$PWD/.build/home"
+export AIRTTY_DATA_ROOT="$(mktemp -d /tmp/airtty-kit.XXXXXX)"
+export TMPDIR="$AIRTTY_DATA_ROOT"
+export EXTERNAL_TOOLCHAINS_DIR="$(xcodebuild -showComponent MetalToolchain 2>/dev/null | awk -F': ' '/^Toolchain Search Path:/{print $2}')"
+swift test --disable-sandbox --disable-automatic-resolution --package-path Packages/SSHMonKit --scratch-path "$PWD/.build/kit" --filter "$1"
+
+# .build/app.sh
+#!/bin/bash
+set -eu
+export CLANG_MODULE_CACHE_PATH="$PWD/.build/cache" CFFIXED_USER_HOME="$PWD/.build/home"
+export SWIFTPM_MODULECACHE_OVERRIDE="$CLANG_MODULE_CACHE_PATH"
+export SSHMON_SKIP_PREACTION_SYNC=1 GOFLAGS=-buildvcs=false GOPROXY=off GOTOOLCHAIN=local
+export TEST_RUNNER_AIRTTY_DATA_ROOT="$(mktemp -d /tmp/airtty-app.XXXXXX)"
+export TEST_RUNNER_CFFIXED_USER_HOME="$TEST_RUNNER_AIRTTY_DATA_ROOT"
+export TEST_RUNNER_TMPDIR="$TEST_RUNNER_AIRTTY_DATA_ROOT"
+work="$PWD/.build/verification"
+mkdir -p "$work/scripts"
+rsync -a --exclude=.build --exclude=.git --exclude=Local.xcconfig App Config Packages SSHMon.xcodeproj mesh "$work/"
+rsync -a scripts/xcode scripts/lib "$work/scripts/"
+cp scripts/sync-signing-config.py "$work/scripts/"
+sed -i '' '/^common_git_dir=/c\
+common_git_dir=""
+' "$work/scripts/xcode/go-env.sh"
+echo "test root $TEST_RUNNER_AIRTTY_DATA_ROOT"
+args=(-project "$work/SSHMon.xcodeproj" -derivedDataPath "$PWD/.build/derived" -disableAutomaticPackageResolution -skipPackageUpdates -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 GOFLAGS=-buildvcs=false GOPROXY=off GOMODCACHE=/Users/y/data/ios/sshmon/.build/gopath/pkg/mod GOSUMDB=off "CLANG_MODULE_CACHE_PATH=$CLANG_MODULE_CACHE_PATH")
+if [[ $1 == ios ]]; then
+  xcodebuild "${args[@]}" -scheme SSHMonIOS -configuration Debug -destination 'generic/platform=iOS Simulator' build
+else
+  xcodebuild "${args[@]}" -scheme SSHMon -configuration Debug -destination 'platform=macOS' AIRTTY_MAC_BUNDLE_ID=com.airtty.isolation-host -parallel-testing-enabled NO "$@"
+fi
+
+# .build/checks.sh
+#!/bin/bash
+set -eu
+E=docs/refactor/phase-2-evidence/data-isolation
+bash -n scripts/test-all.sh
+bash scripts/check-data-isolation.sh > "$E/static-green.log"
+bash scripts/check-go-file-size.sh > "$E/file-size.log" 2>&1
+bash scripts/check-unwired-hooks.sh > "$E/unwired.log" 2>&1
+python3 - <<'PY'
+from pathlib import Path
+p=Path('scripts/check-apple-standards.sh').read_text().splitlines()
+p[291]='if command -v rg >/dev/null; then'
+p[292]=r"""    ip_matches="$(rg --no-ignore -c -g '!**/.build/**' -g '!**/.git/**' -g '!scripts/check-apple-standards.sh' -g '!Config/Local.xcconfig' '139\.224\.[0-9]+\.[0-9]+|139, *224, *[0-9]+, *[0-9]+' App Config Packages SSHMon.xcodeproj docs scripts mesh windows deploy *.md || [[ $? == 1 ]])" """
+Path('.build/standards.sh').write_text('\n'.join(p)+'\n')
+PY
+bash .build/standards.sh > "$E/apple-standards.log" 2>&1

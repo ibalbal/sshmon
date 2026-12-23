@@ -1,0 +1,36 @@
+test root /tmp/airtty-app.7mnts2
+Test Suite 'Selected tests' started at 2026-12-23 19:50:39.935.
+Test Case '-[SSHMonAppTests.AirTTYDataIsolationTests testLiveModelWritesStayInMemory]' passed (0.799 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.799 (0.800) seconds
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testApplicationDidBecomeActiveGuardsNilModelAndCustomDefaultsPreservesStandardAppearance]' passed (0.413 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.413 (0.413) seconds
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testApplyPopulatesCPUAndMemoryHistoryAcrossSamplesAndSkipsDuplicateTimestamps]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testApplyTrimsSamplesOlderThanSixtySeconds]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testDemoSparklinePointsProducesChronologicalFinitePointsWithinWindow]' passed (0.016 seconds).
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testRebootResetsHistoryAndInvalidateConnectionRetainsHistory]' passed (0.001 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.018 (0.019) seconds
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testPersistenceFailureIsReportedAndRetryCanBecomeDurable]' passed (0.020 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.020 (0.020) seconds
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testIdleSleepAssertionControllerLifecycleWithMockBackend]' passed (0.001 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testHostConnectionStateIsIsolatedFromSteady1HzTelemetryUpdates]' passed (0.001 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB1_AppModelOwnsSingleTerminalAppearanceStoreAndInjectsIntoAllSessions]' passed (0.504 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB2_GlobalAppearanceSyncAcrossRemoteLocalSplitCompanionAndNewlyOpenedSessions]' passed (0.013 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB3_PerSessionTemporaryZoomPreservesRelativeDeltaAndResetsToStoreFontSize]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB4_PlatformFivePreferencesRemainIndependentOfAppearanceStore]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB5_HostAndConnectionSettingsRemainIndependentOfAppearanceStore]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB6_DemoModeStoreIsCompletelyIsolatedFromUserDefaultsStandard]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB7_TerminalOSC52PolicyIsUnifiedWithSSHMonCore]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB8_ClampingBoundariesMatchStoreContractAcrossSessions]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB9_LegacyAppearanceKeysAreIgnoredAndNeverWritten]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testCaptureP205BScreenshotsWhenRequested]' passed (0.001 seconds).
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.549 (0.551) seconds
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testContextMenuRespectsMouseReportingAndURLWhitelistBlocksUnsafeSchemes]' passed (0.046 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.046 (0.046) seconds
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testCommandKTogglesSummonBarInTerminalAndFocusesComposerInBot]' passed (0.431 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.431 (0.431) seconds
+	 Executed 21 tests, with 0 failures (0 unexpected) in 2.277 (2.284) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 19:50:42.220.
+	 Executed 21 tests, with 0 failures (0 unexpected) in 2.277 (2.285) seconds
+** TEST SUCCEEDED **

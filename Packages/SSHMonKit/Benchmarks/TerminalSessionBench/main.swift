@@ -1,3 +1,4 @@
+import SSHMonShared
 import CryptoKit
 import Dispatch
 import Foundation
@@ -343,9 +344,7 @@ private func runFiftyMiBBenchmark(args: BenchArguments) async -> Int32 {
         return 1
     }
 
-    let suite = "airtty.bench.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite) ?? .standard
-    defaults.removePersistentDomain(forName: suite)
+    let defaults = AirTTYPreferences()
     let appearance = TerminalAppearanceStore(defaults: defaults)
     appearance.scrollbackLines = 10_000
 
