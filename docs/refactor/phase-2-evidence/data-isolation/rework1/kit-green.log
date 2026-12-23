@@ -1,0 +1,36 @@
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testEmptyHomeIsRejectedAndNulNeverFits]' passed (0.001 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testExactCachesToTemporaryFallbackBoundary]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testExactPrimaryBoundaryAnd104ByteSunPathGuard]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testMultiByteUTF8UsernameCountsBytesNotCharacters]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testOverrideMovesTheRootAndTheSocket]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testOverrideMustBeAbsoluteAndFitTheSocketAddress]' passed (0.001 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testShortUsernameUsesApplicationSupportRunSocket]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testTrailingSlashesNormalizedWithoutDoubleSlash]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataPathsTests testXCTestHostWithoutOverrideIsRefused]' passed (0.001 seconds).
+Test Suite 'AirTTYDataPathsTests' passed at 2026-12-23 20:31:13.586.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.003 (0.004) seconds
+Test Case '-[SSHMonSharedTests.AirTTYDataRootTests testHostRejectsNonTemporaryRoot]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataRootTests testIndependentMemorySuites]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataRootTests testOverridePersistsOnlyUnderInjectedDirectory]' passed (0.001 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataRootTests testPersistentOverrideKeepsSnapshotsAndServiceNamesBoundToDirectory]' passed (0.000 seconds).
+Test Case '-[SSHMonSharedTests.AirTTYDataRootTests testStorageNamespacesFollowTheRoot]' passed (0.000 seconds).
+Test Suite 'AirTTYDataRootTests' passed at 2026-12-23 20:31:13.589.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Case '-[SSHMonSharedTests.BrandConstantsTests testProvisionalAirTTYConstantsMatchContract]' passed (0.000 seconds).
+Test Suite 'BrandConstantsTests' passed at 2026-12-23 20:31:13.590.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 15 tests, with 0 failures (0 unexpected) in 0.006 (0.008) seconds
+	 Executed 15 tests, with 0 failures (0 unexpected) in 0.006 (0.009) seconds
+Test Case '-[SSHMonSSHMacTests.AirTTYSSHCoordinatorTests testExecUsesMappedSSHIntentAndPreservesOutputAndExitCode]' passed (0.003 seconds).
+Test Case '-[SSHMonSSHMacTests.AirTTYSSHCoordinatorTests testMonitorConsumesOrderedFramesTogglesDetailAndReceivesRouteChanges]' passed (0.003 seconds).
+Test Suite 'AirTTYSSHCoordinatorTests' passed at 2026-12-23 20:31:13.675.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.006 (0.007) seconds
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.006 (0.007) seconds
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.006 (0.008) seconds
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testClampOnReadAndWriteAndOnlyVersionEffectiveChanges]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testDefaultsIgnoreLegacyPreferences]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testEveryFieldIncrementsVersionAndPersists]' passed (0.000 seconds).
+Test Suite 'TerminalAppearanceStoreTests' passed at 2026-12-23 20:31:13.831.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.001 (0.003) seconds

@@ -1,0 +1,6 @@
+.build/test-all/20261223-200032-1911/ios-tests-ipad.report.txt:FAIL	P2-06B B1: Single composition root ownership, invalid suite throws, and zero extra preference keys: Init, zoom, and reset must not write any keys to defaults
+.build/test-all/20261223-200032-1911/ios-tests-iphone.report.txt:FAIL	P2-06B B1: Single composition root ownership, invalid suite throws, and zero extra preference keys: Init, zoom, and reset must not write any keys to defaults
+scripts/check-data-isolation.sh: line 7: rg: command not found
+.build/test-all/20261223-201225-27136/ios-tests-ipad.report.txt:FAIL	P2-06B B1: Single composition root ownership, invalid suite throws, and zero extra preference keys: Init, zoom, and reset must not write any keys to defaults
+.build/test-all/20261223-201225-27136/ios-tests-iphone.report.txt:FAIL	P2-06B B1: Single composition root ownership, invalid suite throws, and zero extra preference keys: Init, zoom, and reset must not write any keys to defaults
+scripts/check-data-isolation.sh: line 7: rg: command not found

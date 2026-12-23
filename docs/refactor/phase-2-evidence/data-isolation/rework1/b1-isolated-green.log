@@ -1,0 +1,14 @@
+iPhone 16 Pro
+B1 root isolated true
+B1 preference write: airtty.terminal.fontSize
+B1 preference write: ios.terminal.toolbarSlots.v1
+PASS P2-06B B1: Single composition root ownership and zero extra preference keys
+B1 count 1 failed 0
+exit=0
+iPad Pro 11 M4
+B1 root isolated true
+B1 preference write: airtty.terminal.fontSize
+B1 preference write: ios.terminal.toolbarSlots.v1
+PASS P2-06B B1: Single composition root ownership and zero extra preference keys
+B1 count 1 failed 0
+exit=0

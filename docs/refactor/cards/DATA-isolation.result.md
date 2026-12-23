@@ -285,3 +285,139 @@ scripts/test-all.sh
 ```
 
 </details>
+
+## 返工 1
+
+本节以返工后的代码和证据为准。原卡要求从数据根注入所有存储，复审补充了钥匙串、快照和工具栏三个遗漏入口。  
+Mac 端用 `MacAppStorage` 把根、外观和 SSH 材料一起交给 AppModel。默认构造只提供独立内存对象，生产组合由 ApplicationDelegate 显式选择。  
+这样测试不会因漏传某个客户端而访问正式钥匙串，代价是维护一个支持公钥元数据的内存材料实现。SwiftTerm 只收初始槽位和保存闭包，不增加包依赖。  
+本轮证据均在 [rework1](../phase-2-evidence/data-isolation/rework1/) 下。首轮报告中的未跑 iOS、构造签名与行号以本节为准。
+
+### 故障、行为对照与验证
+
+| 项目 | 最终行为与代码位置 | 覆盖 |
+| --- | --- | --- |
+| 门禁退出 127 | 两条轨道都缺少 rg。scripts/check-data-isolation.sh:5 起用系统 python3 -B 按完整文件扫描 App、SSHMonKit 和 SwiftTerm/Sources。拦截偏好、路径、正式服务名及其旧常量、无参材料构造和外传快照目录 | gate-red.log、static-red.log、static-probe-red.log、static-green.log |
+| B1 多写 | 两台模拟器的写键追踪均显示 ios.demo.mode.v1。统一偏好后，FleetStore 在 loadLocalConfigurations 之后还原演示模式，触发 didSet，把缺省 false 写回。FleetStore.swift:24–29、127–130 改为无初值属性的首次赋值，后续用户切换仍持久化并通知 | MobileIOSFeatureVerificationSuite+TerminalAppearanceTests.swift:96–138。原来的共享实例、初始化加缩放和重置零键、显式字号单键与读回断言全部保留 |
+| 工具栏 | MobileTerminalSessionController.swift:221–230 提供宿主外观根的槽位和保存闭包。MobileTerminalAccessoryToolbar.swift:100、125–138 保留原键、过滤未知值、空值默认布局、编辑与重建。MobileTerminalView 移除自行构建的工具栏 | B1 在原断言完成后才调整槽位，检查重建的第三个会话读回相同顺序且写入注入的偏好 |
+| Mac 材料读写与删除 | ApplicationDelegate.swift:184–211、SSHMaterialStorage.swift:10–82、AppModel.swift:148–161。交互、静默客户端在同一根下共享材料。普通测试使用新建的内存字典，专用测试显式注入替身。CredentialsStore.swift:25 强制传服务名 | AirTTYDataIsolationTests:37、MeshAppTests 的身份保存与迁移、P209MacMaterialWriteTests 13 例、P209PullMacTests 的冷启动、MacAppStoreSandboxComplianceTests 的导入、重开与删除。导入新增断言必须成功写入 1 份材料 |
+| 服务名与隔离 | AirTTYDataRoot.swift:43–60 保持正式 Mac 和 iOS 服务名。隔离服务名加根路径的 Base64 标识，根相同则稳定，根不同则分开。MobileAppModel.swift:70–114 让 Auth 和 Fleet 使用同一个注入客户端。内置验证由 simctl 启动，scripts/lib/test_all_ios_suite.py:128–145 为每次启动传入单独临时根。认证验证改为在同一个内存后端跨用例比较合成哨兵，移除读取真实共享登录项的操作 | AirTTYDataRootTests 的服务名及持久覆盖根测试、两台模拟器 B1 均输出 root isolated true。其他 iOS 验证只编译 |
+| 快照写入、删除及 Widget 共享 | AirTTYDataRoot.swift:46–51 只允许生产根使用 App Group，私有及覆盖根使用其下的 Snapshots，内存根没有目录。PersistenceBackend.swift:16–18、33–34、46、58 同一位置用于写删，MonitoringServices.swift:79–90 从 backend 得知是否通知 Widget。按复审裁定删除任意目录参数、对应 CLI 和指定测试目录提示 | AirTTYDataRootTests:15–41，AirTTYDataIsolationTests:58，静态检查。未访问真实 App Group |
+| Mac 外观 | AppAppearanceStore.swift:50–79 独占主键和兼容条带键。读取顺序为 App、条带、面板默认外观。AppModel.swift:65–67、242 直接派生显示值，AppModel+PanelsAndAppearance.swift:282 起更新面板、窗口和终端，ApplicationDelegate.swift:125–129 将外观应用到 NSApp | AirTTYDataIsolationTests 两例、AppleStandardsRemediationTests 的独立偏好回归、TerminalAppearanceStoreMigrationTests 10 例 |
+| 预览、Demo、测试 | TerminalStore+Appearance.swift:11–17 直接构造内存外观，移除不存在的 suite 失败情形。保留演示与预览各自的内存数据和原有测试入口 | iOS Debug 编译和 B1 |
+
+### 删除与静态核对
+
+- 删除 BrandConstants.macCredentialsKeychainService、BrandConstants.iosSecretsKeychainService，去掉 CredentialsStore 的默认服务名、SSHMaterialStorage 的默认两个客户端及 AppModel 的 sshMaterialStorage 默认构造。AppModel 现在接收 storage，移除分开的 dataRoot 和 sshMaterialStorage 参数。
+- 删除 --shared-snapshot-directory、ApplicationDelegate.makeAppModel、AppModel 与 MonitoringServices 的 sharedDirectory 参数及 PersistenceBackend.init(directory:sharedDirectory:)。保留 WidgetSnapshotContract.sharedDirectory() 供正式根和 Widget 使用。
+- 删除 AppModel 上可独立写入的 appAppearance 与 stripAppearance、按 defaults 身份比较的分支、重复的偏好写入，以及 AppAppearanceStore.persists。外观读写不再以对象身份选择所有者。
+- 删除 IsolatedTerminalAppearanceDefaultsError、makeIsolatedDefaults(suiteName:)、makeIsolated(suiteName:)、makeSplitAppearanceStore(tag:)、NSGlobalDomain 特例及其断言。删除 MobileTerminalAccessoryToolbar.init(frame:)、无参 loadSavedSlots()、从解码器绕过注入的初始化和两处标准域读写。
+- [removed.log](../phase-2-evidence/data-isolation/rework1/removed.log) 记录完整 rg 命令及零命中，包含以下核对。
+
+```sh
+rg -n -g '*.swift' 'macCredentialsKeychainService|iosSecretsKeychainService|SSHMaterialStorage\(\)|CredentialsStore\(\)|sharedDirectory:|--shared-snapshot-directory|defaults === AirTTYDataRoot\.process\.defaults|makeIsolatedDefaults|IsolatedTerminalAppearanceDefaultsError|makeIsolated\(suiteName:|makeSplitAppearanceStore|UserDefaults\.standard' App Packages/SSHMonKit/{Sources,Tests,Benchmarks} Packages/SwiftTerm/Sources
+```
+
+[standard.log](../phase-2-evidence/data-isolation/rework1/standard.log) 扩展扫描到 SwiftTerm 后仍为 38 处，排序后与首轮逐行相同。唯一偏好域引用仍是 AirTTYDataRoot.swift:18，为无覆盖的正式进程保留原用户设置。其余 37 处按本文「保留的 .standard」逐处列出的动效、认证原型、像素网格和终端插件理由保留。SwiftTerm 新增扫描范围内为零。
+
+### RED → GREEN 与命令
+
+1. direct 和 mas 失败摘要见 gate-red.log。先运行 `PATH=/usr/bin:/bin bash scripts/check-data-isolation.sh`，发现现有 13 处违规。再在 SwiftTerm 临时放入跨行标准域、两个正式服务名与无参材料构造，四处都命中，退出 1。删除探针后同一命令退出 0。新增根用例在旧接口编译失败，见 kit-red.log。没有在未隔离的旧 Mac 宿主里执行材料操作。
+2. `swift test --disable-sandbox --disable-automatic-resolution --package-path Packages/SSHMonKit --scratch-path .build/kit --filter 'AirTTYData(Root|Paths)Tests|BrandConstantsTests|TerminalAppearanceStoreTests|AirTTYSSHCoordinatorTests'`。AIRTTY_DATA_ROOT 与 TMPDIR 指向同一新临时目录。kit-green.log 共 20 例，0 失败。
+3. `xcodebuild -scheme SSHMon -destination 'platform=macOS' -parallel-testing-enabled NO test -only-testing:SSHMonAppTests/…`。app-filter.txt 列出全部筛选器，xcode-command.txt 记录构建参数、隔离宿主、临时目录与离线副本设置。app-green.log 共 30 例，0 失败。真实数据的回归比较仅用修改时间和偏好键名。
+4. 依照 06D，在构建副本用 B1Runner.swift.txt 替换入口，只分派同步 B1。b1-prepare.py.txt 记录副本中注入内存钥匙串及仅打印写入键名的探针。运行 `xcodebuild -scheme SSHMonIOS -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 build`，再用 b1-launch.py.txt 中的 simctl install 和 launch 命令。b1-red.log 两端各 1 失败，b1-green.log 修正后各 1 通过。最后 b1-isolated-green.log 验证启动器的临时根，已启动的 iPhone 16 Pro 和 iPad Pro 11 M4 各 1 通过。只有主动改字号和编辑槽位时各写 1 个键。
+5. `bash scripts/check-go-file-size.sh` 通过，394 个非测试文件、69 个既有例外。`bash scripts/check-unwired-hooks.sh` 通过，135 个钩子中 123 已接线、12 个在许可表。Apple 标准按首轮无 Git 副本执行 `bash .build/standards.sh`，仅把 scripts/check-apple-standards.sh 第 292–293 行的 Git 扫描换成工作区 rg 扫描。通过，28 条建议。见 file-size.log、unwired.log、apple-standards.log。
+
+### 自查与锁
+
+- 所有权。未新增关联对象、全局注册表、进程单例、反射、swizzle 或扩展藏状态。MacAppStorage 只组装依赖，AppModel 只引用注入的实例。
+- 特例。未加测试环境判断、进程类型判断、单场景布尔参数、重入标志或事后对账。沿用既有数据根策略，B1 修复在 FleetStore 的初始化处完成。工具栏仅在具体 UIKit 终端视图上安装，协议测试替身不持有视图。
+- 未引入可选依赖回退、兼容桥、吞错、空 catch、try? 或临时游标。槽位、旧外观键和面板的回退属于已有用户行为。未加 yield、睡眠或放宽断言。未修改确认类动作。
+- 新锁只有 SSHMaterialStorage.swift 中 MemoryCredentials.entries。第 49 行读对应材料，第 50 行读公钥元数据，第 56 行写入已构造的条目，第 58 行删除单项，第 60–62 行按前缀遍历并删除自身字典项。锁内没有框架、回调、观察者或外部闭包调用。未改其他锁体。
+
+### 质询与未完成
+
+未运行全量、双轨或其余 iOS 用例。未验证真实钥匙串、真实 App Group、签名和设备上的持久化。Apple 标准的文件枚举使用上述无 Git 替代。未操作用户历史库。netd 子进程 HOME 按裁定留给 Claude 记入 BACKLOG。未修改 MAC-parity 所列本机终端、搜索或分屏实现。Workbench 两个测试文件只迁移存储参数，iOS TerminalSplitTests 仅移除 suite 构造。没有待扩大范围的质询。
+
+### 测试文件行数复核
+
+Apple 标准检查未计入 App/Tests。逐个复核时发现两个既有测试文件仍超限。MeshAppTests 中两个独立模型直接使用默认内存组合。TerminalAppearanceStoreMigrationTests 保留 B1–B5，B6 的 Demo 隔离、B7 的 OSC52 类型、B8 的边界、B9 的旧键和按需截图入口移到同一 XCTestCase 的 +IsolationAndLimits.swift 第 16、104、117、185、262 行。测试名、断言与截图开关全部保留，未启动截图。变更 Swift 文件最大 499 行，见 changed-swift-lines.log。
+
+### 返工文件
+
+[完整路径清单](../phase-2-evidence/data-isolation/rework1/files.txt) 共 68 个源码、测试与脚本文件，另有本报告和本节链接的本地证据。
+
+<details><summary>展开文件清单</summary>
+
+```text
+App/Shared/InProcess/AirTTYCredentials.swift
+App/Tests/SSHMonAppTests/AirTTYDataIsolationTests.swift
+App/Tests/SSHMonAppTests/AirTTYRouteBadgeRenderingTests.swift
+App/Tests/SSHMonAppTests/AirTTYWorkbenchPromptScreenshotTests.swift
+App/Tests/SSHMonAppTests/AppleStandardsRemediationTests.swift
+App/Tests/SSHMonAppTests/BilingualAndMeshIntegrationTests.swift
+App/Tests/SSHMonAppTests/HybridSSHEngineAndOperationsTests.swift
+App/Tests/SSHMonAppTests/M2SFTPFilesAndPortForwardTests.swift
+App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift
+App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests+RevocationAndWiring.swift
+App/Tests/SSHMonAppTests/MacOSAuthAndTwoFactorUXTests.swift
+App/Tests/SSHMonAppTests/MacOSOptimizationRegressionTests+SettingsAndMenu.swift
+App/Tests/SSHMonAppTests/MacOSOptimizationRegressionTests.swift
+App/Tests/SSHMonAppTests/MacP205CDFix1RegressionTests.swift
+App/Tests/SSHMonAppTests/MacP205CDFix2RegressionTests.swift
+App/Tests/SSHMonAppTests/MacP205CDFix3RegressionTests+StageMatrix.swift
+App/Tests/SSHMonAppTests/MacP205CDFix4RegressionTests.swift
+App/Tests/SSHMonAppTests/MacSingleAuthMultiplexingTests.swift
+App/Tests/SSHMonAppTests/MeshAppTests+PlanASync.swift
+App/Tests/SSHMonAppTests/MeshAppTests.swift
+App/Tests/SSHMonAppTests/MeshHostSSHAppTests+MonitoringAndUpgrade.swift
+App/Tests/SSHMonAppTests/MeshHostSSHAppTests.swift
+App/Tests/SSHMonAppTests/MeshNodeManagementAppTests.swift
+App/Tests/SSHMonAppTests/ObservationAndActivitySnapshotTests.swift
+App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift
+App/Tests/SSHMonAppTests/P209PullMacTests.swift
+App/Tests/SSHMonAppTests/P209R2MacRegistryIdentityTests.swift
+App/Tests/SSHMonAppTests/P209Rework1MacAuthTests.swift
+App/Tests/SSHMonAppTests/P209Rework1MacCallerTests.swift
+App/Tests/SSHMonAppTests/ServerSpritePersistenceTests.swift
+App/Tests/SSHMonAppTests/SettingsTokensAndSafeSaveTests.swift
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests+IsolationAndLimits.swift
+App/Tests/SSHMonAppTests/TerminalAppearanceStoreMigrationTests.swift
+App/Tests/SSHMonAppTests/WorkbenchShellTests.swift
+App/Tests/SSHMonAppTests/WorkbenchV3RedesignTests.swift
+App/iOS/MobileAppModel.swift
+App/iOS/MobileKeychainStore.swift
+App/iOS/MobileTerminalSessionController.swift
+App/iOS/SSHMonIOSApp.swift
+App/iOS/Stores/FleetStore.swift
+App/iOS/Stores/TerminalStore+Appearance.swift
+App/iOS/Testing/MobileIOSFeatureVerificationSuite+CoreIntegrationTests.swift
+App/iOS/Testing/MobileIOSFeatureVerificationSuite+DirectoryTests.swift
+App/iOS/Testing/MobileIOSFeatureVerificationSuite+EcosystemTests.swift
+App/iOS/Testing/MobileIOSFeatureVerificationSuite+Fix2Tests.swift
+App/iOS/Testing/MobileIOSFeatureVerificationSuite+Rework1Tests.swift
+App/iOS/Testing/MobileIOSFeatureVerificationSuite+TerminalAppearanceTests.swift
+App/iOS/Testing/MobileIOSFeatureVerificationSuite+TerminalSplitTests.swift
+App/iOS/Testing/MobileIOSFeatureVerificationSuite.swift
+App/macOS/App/AppModel+PanelsAndAppearance.swift
+App/macOS/App/AppModel.swift
+App/macOS/App/ApplicationDelegate.swift
+App/macOS/App/SSHMaterialStorage.swift
+App/macOS/Fleet/MonitoringServices.swift
+App/macOS/Fleet/PersistenceBackend.swift
+App/macOS/SharedUI/Styles/AppAppearanceStore.swift
+Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/AirTTYConnectionCredentials.swift
+Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift
+Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/SSHConnectionConfiguration+Target.swift
+Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/SecureEnclaveKeyManager.swift
+Packages/SSHMonKit/Sources/SSHMonShared/AirTTYDataRoot.swift
+Packages/SSHMonKit/Sources/SSHMonShared/BrandConstants.swift
+Packages/SSHMonKit/Tests/SSHMonSharedTests/AirTTYDataRootTests.swift
+Packages/SSHMonKit/Tests/SSHMonSharedTests/BrandConstantsTests.swift
+Packages/SwiftTerm/Sources/SwiftTerm/iOS/MobileTerminalAccessoryToolbar.swift
+Packages/SwiftTerm/Sources/SwiftTerm/iOS/MobileTerminalView.swift
+scripts/check-data-isolation.sh
+scripts/lib/test_all_ios_suite.py
+```
+
+</details>

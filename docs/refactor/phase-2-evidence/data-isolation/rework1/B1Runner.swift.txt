@@ -1,0 +1,22 @@
+import SwiftUI
+import UIKit
+
+@main struct B1Runner: App {
+    var body: some Scene {
+        WindowGroup {
+            Text("B1").task {
+                print("B1 root isolated \(AirTTYDataRoot.process.paths.isOverridden)")
+                var count = 0
+                var failed = 0
+                await MobileIOSFeatureVerificationSuite.runTerminalAppearanceChecks(check: { name, test in
+                    guard name.hasPrefix("P2-06B B1:") else { return }
+                    count += 1
+                    do { try test(); print("PASS \(name)") }
+                    catch { failed += 1; print("FAIL \(name) \(error)") }
+                }, checkAsync: { _, _ in })
+                print("B1 count \(count) failed \(failed)")
+                exit(count == 1 && failed == 0 ? 0 : 1)
+            }
+        }
+    }
+}

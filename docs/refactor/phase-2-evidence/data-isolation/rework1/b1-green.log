@@ -1,0 +1,10 @@
+61577E0B-FD4F-4F0E-90D7-AD44BC9A161E
+B1 preference write: airtty.terminal.fontSize
+B1 preference write: ios.terminal.toolbarSlots.v1
+PASS P2-06B B1: Single composition root ownership and zero extra preference keys
+B1 count 1 failed 0
+712D2D73-BD69-4766-AFB3-BB85E8B2B52F
+B1 preference write: airtty.terminal.fontSize
+B1 preference write: ios.terminal.toolbarSlots.v1
+PASS P2-06B B1: Single composition root ownership and zero extra preference keys
+B1 count 1 failed 0

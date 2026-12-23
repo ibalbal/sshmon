@@ -1,0 +1,2 @@
+rg -n -g '*.swift' 'macCredentialsKeychainService|iosSecretsKeychainService|com\.airtty\.(mac\.credentials|ios\.secrets)|SSHMaterialStorage\(\)|CredentialsStore\(\)|sharedDirectory:|--shared-snapshot-directory|defaults === AirTTYDataRoot\.process\.defaults|makeIsolatedDefaults|IsolatedTerminalAppearanceDefaultsError|makeIsolated\(suiteName:|makeSplitAppearanceStore|UserDefaults\.standard' App Packages/SSHMonKit/Sources Packages/SSHMonKit/Tests Packages/SSHMonKit/Benchmarks Packages/SwiftTerm/Sources
+0 matches (exit 1)

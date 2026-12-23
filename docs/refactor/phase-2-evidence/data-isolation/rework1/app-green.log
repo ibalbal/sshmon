@@ -1,0 +1,49 @@
+Test Case '-[SSHMonAppTests.AirTTYDataIsolationTests testIndependentMaterialAndAppearanceStores]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.AirTTYDataIsolationTests testLiveModelWritesStayInMemory]' passed (0.725 seconds).
+Test Suite 'AirTTYDataIsolationTests' passed at 2026-12-23 20:37:53.212.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.726 (0.727) seconds
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testApplicationDidBecomeActiveGuardsNilModelAndCustomDefaultsPreservesStandardAppearance]' passed (0.366 seconds).
+Test Suite 'AppleStandardsRemediationTests' passed at 2026-12-23 20:37:53.579.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.366 (0.367) seconds
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testSSHConfigImportIntoAppModelWithKeychainKeyAndDeduplication]' passed (1.115 seconds).
+Test Suite 'MacAppStoreSandboxComplianceTests' passed at 2026-12-23 20:37:54.695.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.115 (1.116) seconds
+Test Case '-[SSHMonAppTests.MeshAppTests testIdentitiesRouteUnifiedAccountSheetArchiveAndServerEditorIntegration]' passed (1.017 seconds).
+Test Suite 'MeshAppTests' passed at 2026-12-23 20:37:55.713.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.017 (1.018) seconds
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testConfigImportsNewServerAndJumpIntoInjectedStorage]' passed (0.350 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testForgetJumpCredentialsRetiresDependentSnapshot]' passed (0.355 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpEd25519ReplacementRetiresDependentSnapshot]' passed (0.332 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpKeyGenerationRejectsRetiredSheetAndRenewsIssuer]' passed (0.334 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpPassphraseRetiresDependentSnapshot]' passed (0.330 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpPasswordRetiresDependentSnapshot]' passed (0.337 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testJumpSecureEnclaveReplacementRetiresDependentSnapshot]' passed (0.328 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileEd25519ReplacementRetiresSnapshot]' passed (0.341 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileKeyFileImportRetiresSnapshot]' passed (0.356 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testProfileSecureEnclaveReplacementRetiresSnapshot]' passed (0.328 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerEd25519ReplacementRetiresSnapshot]' passed (0.343 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerGenerationRenewsOnlyIssuingEditorAndRejectsStaleReplacement]' passed (0.336 seconds).
+Test Case '-[SSHMonAppTests.P209MacMaterialWriteTests testServerSecureEnclaveReplacementRetiresSnapshot]' passed (0.835 seconds).
+Test Suite 'P209MacMaterialWriteTests' passed at 2026-12-23 20:38:00.622.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 4.905 (4.908) seconds
+Test Case '-[SSHMonAppTests.P209PullMacTests testLegacyColdStartAndReplacement]' passed (1.442 seconds).
+Test Suite 'P209PullMacTests' passed at 2026-12-23 20:38:02.064.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.442 (1.442) seconds
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB1_AppModelOwnsSingleTerminalAppearanceStoreAndInjectsIntoAllSessions]' passed (0.433 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB2_GlobalAppearanceSyncAcrossRemoteLocalSplitCompanionAndNewlyOpenedSessions]' passed (0.010 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB3_PerSessionTemporaryZoomPreservesRelativeDeltaAndResetsToStoreFontSize]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB4_PlatformFivePreferencesRemainIndependentOfAppearanceStore]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB5_HostAndConnectionSettingsRemainIndependentOfAppearanceStore]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB6_DemoModeStoreIsCompletelyIsolatedFromUserDefaultsStandard]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB7_TerminalOSC52PolicyIsUnifiedWithSSHMonCore]' passed (0.000 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB8_ClampingBoundariesMatchStoreContractAcrossSessions]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testB9_LegacyAppearanceKeysAreIgnoredAndNeverWritten]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalAppearanceStoreMigrationTests testCaptureP205BScreenshotsWhenRequested]' passed (0.001 seconds).
+Test Suite 'TerminalAppearanceStoreMigrationTests' passed at 2026-12-23 20:38:02.537.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.471 (0.473) seconds
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testCommandKTogglesSummonBarInTerminalAndFocusesComposerInBot]' passed (0.382 seconds).
+Test Suite 'WorkbenchV3RedesignTests' passed at 2026-12-23 20:38:02.920.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.382 (0.382) seconds
+	 Executed 30 tests, with 0 failures (0 unexpected) in 10.425 (10.434) seconds
+	 Executed 30 tests, with 0 failures (0 unexpected) in 10.425 (10.435) seconds
+** TEST SUCCEEDED **
