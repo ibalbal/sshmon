@@ -311,3 +311,25 @@ final class MacTerminalColdRestoreCoordinator {
         return (.restore(resume), isForeground ? .automatic : .deferredAttach)
     }
 }
+
+/// A hosted archive can become live after the initial list. Stage its original
+/// observe intent before constructing the Core, but only launch on explicit request.
+struct MacPaneRestore {
+    let intent: AirTTYTerminalOpenIntent
+    let mode: TerminalRestorationMode
+    let trigger: MacAttachmentTrigger
+
+    init(read: AirTTYCheckpointRead?, intent: AirTTYTerminalOpenIntent,
+         mode: TerminalRestorationMode, trigger: MacAttachmentTrigger) {
+        if mode == .historyOnly, let cp = read?.checkpoint, let pty = cp.ptySessionID, !pty.isEmpty {
+            self.intent = .restore(.init(ptySessionID: pty, resumeOffset: cp.streamOffset,
+                                         attachIntent: .observe, controlLease: nil))
+            self.mode = .deferredAttach
+            self.trigger = .request
+        } else {
+            self.intent = intent
+            self.mode = mode
+            self.trigger = trigger
+        }
+    }
+}

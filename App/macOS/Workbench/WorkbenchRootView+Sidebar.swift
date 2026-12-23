@@ -7,6 +7,9 @@ extension WorkbenchRootView {
         stage: WorkbenchStageContent
     ) -> some View {
         WorkbenchSidebarView(
+            model: model,
+            owner: ownerWindow,
+            expanded: $state.expandedNodeIDs,
             bots: botStore.activeBots,
             ownedSessionIDs: botStore.ownedSessionIDs,
             globalAutonomyDefaults: botStore.globalDefaults,
@@ -54,9 +57,6 @@ extension WorkbenchRootView {
             onDeleteBot: { botID in
                 botStore.deleteBot(botID)
             },
-            onSelectSession: { nodeID, sessionID in
-                model.selectWorkbenchSession(nodeID: nodeID, sessionID: sessionID, in: ownerWindow)
-            },
             onCloseSession: { nodeID, sessionID in
                 closeSession(nodeID: nodeID, sessionID: sessionID)
             },
@@ -65,7 +65,7 @@ extension WorkbenchRootView {
                 state.persistSessionSortMode(to: model.defaults, isDemo: model.isDemo)
             },
             onSelectNode: { nodeID in
-                model.selectWorkbenchNode(nodeID, in: ownerWindow, connectIfEmpty: true)
+                model.selectWorkbenchNode(nodeID, in: ownerWindow, connectIfEmpty: false)
             },
             onInstantNewShellForNode: { nodeID in
                 model.workbenchRouter.openInstantShell(on: nodeID, in: ownerWindow)

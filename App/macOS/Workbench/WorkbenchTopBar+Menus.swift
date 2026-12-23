@@ -221,15 +221,9 @@ extension WorkbenchTopBar {
                 onResetFont: { focused.resetFont() },
                 onClear: { focused.clearScreen() }
             )
-            if !focused.isDemo {
-                if focused.tabState.status == .connected || focused.tabState.status == .connecting {
-                    Button("断开当前连接", role: .destructive) { focused.stopSinglePane() }
-                }
-                if focused.reconnectAction != nil {
-                    Button("重新连接  ⇧⌘R") { focused.reconnect() }
-                }
-            }
+            MacSessionMenu(commands: focused.terminal.sessionCommands())
         } else if let local = activeLocalPTY {
+            MacSessionMenu(commands: local.terminal.sessionCommands())
             appearanceSubmenus(
                 currentTheme: local.colorTheme,
                 currentFont: local.fontFamily,

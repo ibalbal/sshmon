@@ -1,0 +1,12 @@
+MacColdRestoreAndLifecycleTests.testLocalRunningPTYWindowHasNoWaitingRoute()
+WorkbenchCommandRouter.ensureWindow(selecting:preferred:inNewWindow:focus:)
+WorkbenchWindowController.present(focus:)
+WorkbenchRootView.nodes.getter
+AppModel.workbenchNodes.getter
+WorkbenchAppState.cachedLocalHostSubtitle.unsafeMutableAddressor
+one-time initialization function for cachedLocalHostSubtitle
+closure #1 in variable initialization expression of static WorkbenchAppState.cachedLocalHostSubtitle
+_ProcessInfo.hostName.getter
+-[NSHost name]
+-[NSHost blockingResolveUntil:]
+semaphore_wait_trap

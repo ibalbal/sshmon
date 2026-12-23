@@ -86,14 +86,13 @@ extension SSHTerminalSession {
         terminal.focusPreviousPaneRequested = { [weak self] in self?.splitContainer.focusPreviousPane() }
         terminal.canSplitProvider = { [weak self] in self?.splitContainer.canSplit ?? true }
         terminal.hasSplitsProvider = { [weak self] in self?.splitContainer.hasSplits ?? false }
-        terminal.canReconnectProvider = { [weak self] in self?.reconnectAction != nil }
         terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
         terminal.closeTabRequested = { [weak self] in
             guard let self else { return }
             self.closeSplitOrTab(targetSessionID: self.id)
         }
-        terminal.detachSessionRequested = { [weak self] in self?.onDetachRequested?() }
-        terminal.forgetSessionRequested = { [weak self] in self?.onForgetRequested?() }
+
+
         terminal.requestControlRequested = { [weak self] in
             guard let self else { return }
             Task { @MainActor [weak self] in _ = await self?.requestControl() }
@@ -104,7 +103,6 @@ extension SSHTerminalSession {
         terminal.pasteDeliveryFeedback = { [weak self] _, message in
             self?.showStatusToast(message, durationMilliseconds: 3_000)
         }
-        terminal.reconnectRequested = { [weak self] in self?.reconnect() }
 
         if !isDemo {
             terminal.linkStatusSummaryProvider = { [weak self] in
@@ -116,8 +114,8 @@ extension SSHTerminalSession {
             terminal.connectionMenuAction = { [weak self] in
                 guard let self else { return nil }
                 let lang = AppLanguageStore.shared
-                if self.status != .connected && self.status != .connecting, self.reconnectAction != nil {
-                    return (lang.tr("重新连接"), { [weak self] in self?.reconnect() })
+                if self.isAutoReconnecting || self.status == .daemonRestarting {
+                    return (lang.tr("立即重试连接"), { [weak self] in self?.retryTransport() })
                 }
                 return nil
             }
@@ -180,8 +178,6 @@ extension SSHTerminalSession {
         companion.owningSplitContainer = container
         companion.isPresented = isPresented
         companion.onOpenCommandPalette = onOpenCommandPalette
-        companion.onDetachRequested = onDetachRequested
-        companion.onForgetRequested = onForgetRequested
         companion.onLayoutChanged = onLayoutChanged
         companion.onActivityStateChanged = { [weak self] in self?.onActivityStateChanged?() }
         if companion.onTerminalNotification == nil {

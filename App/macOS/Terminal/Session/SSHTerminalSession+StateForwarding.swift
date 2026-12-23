@@ -116,7 +116,7 @@ extension SSHTerminalSession {
     var writeTarget: TerminalWriteTarget? { core?.writeTarget }
     var isRequestingControl: Bool { core?.isRequestingControl == true }
     var isAwaitingDeferredAttach: Bool { core?.isAwaitingDeferredAttach == true }
-    var isHistoryOnly: Bool { core?.state.isHistoryOnly == true }
+    var isHistoryOnly: Bool { core?.state.isHistoryOnly == true || (attachmentTrigger == .request && isAwaitingDeferredAttach) }
     var controllerDeviceName: String? { core?.state.controllerDeviceName }
     var checkpointStatus: TerminalCheckpointStatus {
         core?.state.checkpoint ?? TerminalCheckpointStatus(eligibility: .disabled)

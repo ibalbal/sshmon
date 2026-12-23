@@ -142,7 +142,6 @@ extension TerminalAIActivityStateTests {
                 select: {},
                 openTabInCurrentDirectory: {},
                 addSameServerTab: {},
-                reconnectTab: {},
                 closeOtherTabs: {},
                 close: {}
             )

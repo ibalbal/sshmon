@@ -21,7 +21,6 @@ struct TerminalTabChip: View {
     let select: () -> Void
     let openTabInCurrentDirectory: () -> Void
     let addSameServerTab: () -> Void
-    let reconnectTab: () -> Void
     let closeOtherTabs: () -> Void
     let close: () -> Void
     @State private var hovered = false
@@ -208,33 +207,15 @@ struct TerminalTabChip: View {
                 }
                 .disabled(pane.isRequestingControl)
             }
-            if pane.reconnectAction == .start {
-                Button(action: reconnectTab) {
-                    Label("重新连接", systemImage: "arrow.clockwise")
-                }
-            }
             Divider()
-            if !pane.isDemo && !pane.isHistoryOnly && (pane.status == .connected || pane.status == .connecting || pane.status == .daemonRestarting) {
-                Button {
-                    tab.onDetachRequested?()
-                } label: {
-                    Label("分离会话（保留后台运行）", systemImage: "rectangle.portrait.and.arrow.right")
-                }
-            }
-            if !pane.isDemo {
-                Button(role: .destructive) {
-                    tab.onForgetRequested?()
-                } label: {
-                    Label("忘记会话…", systemImage: "trash")
-                }
-            }
+            MacSessionMenu(commands: pane.terminal.sessionCommands())
             if totalTabCount > 1 {
                 Button(role: .destructive, action: closeOtherTabs) {
                     Label("关闭其他标签页", systemImage: "xmark.square")
                 }
             }
             Button(role: .destructive, action: close) {
-                Label("结束并关闭标签页", systemImage: "xmark.circle")
+                Label("关闭标签页", systemImage: "xmark.circle")
             }
         }
     }

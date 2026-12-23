@@ -353,8 +353,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         defer { session.stop() }
         var reconnectCount = 0
         XCTAssertFalse(session.terminal.acceptsShellInput)
-        session.terminal.reconnectRequested = { reconnectCount += 1 }
-        session.terminal.canReconnectProvider = { false }
+        session.terminal.sessionCommands = { [MacSessionCommand(.reconnectNew) { reconnectCount += 1 }] }
 
         let returnKey = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -362,7 +361,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
             isARepeat: false, keyCode: 36))
         session.terminal.keyDown(with: returnKey)
         XCTAssertEqual(reconnectCount, 0)
-        session.terminal.canReconnectProvider = { true }
+        session.terminal.sessionCommands = { [MacSessionCommand(.attach) { reconnectCount += 1 }] }
         session.terminal.keyDown(with: returnKey)
         XCTAssertEqual(reconnectCount, 1)
 

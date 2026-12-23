@@ -14,6 +14,8 @@ final class LocalPTYSession: Identifiable {
     let launchCommand: String?
     let agentKind: WorkbenchAgentKind?
     let isDemo: Bool
+    private(set) var directoryAttachment: TerminalOpenTab.Attachment?
+    var attachmentTrigger: MacAttachmentTrigger = .selection
     let controller: AirTTYLocalPTYSessionController
 
     var temporaryFontSizeDelta: CGFloat = 0
@@ -44,9 +46,6 @@ final class LocalPTYSession: Identifiable {
     @ObservationIgnored var onNewTabRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onNewTabInCurrentDirectoryRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onCloseRequested: (@MainActor () -> Void)?
-    @ObservationIgnored var onDetachRequested: (@MainActor () -> Void)?
-    @ObservationIgnored var onForgetRequested: (@MainActor () -> Void)?
-    @ObservationIgnored var onRetryForgetRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onSwitchTabByDeltaRequested: (@MainActor (Int) -> Void)?
     @ObservationIgnored var onSelectTabIndexRequested: (@MainActor (Int) -> Void)?
     @ObservationIgnored var onOpenCommandPaletteRequested: (@MainActor () -> Void)?
@@ -144,7 +143,7 @@ final class LocalPTYSession: Identifiable {
     var isRunning: Bool { !isDemo && controller.isRunning }
     var isConnected: Bool { !isDemo && controller.isAttached }
     var isConnecting: Bool { !isDemo && controller.isConnecting }
-    var isHistoryOnly: Bool { controller.isHistoryOnly }
+    var isHistoryOnly: Bool { controller.isHistoryOnly || (attachmentTrigger == .request && isAwaitingDeferredAttach) }
     var isObserverReadOnly: Bool { !isDemo && controller.isObserverReadOnly }
     var isRequestingControl: Bool { controller.isRequestingControl }
     var isCreationAbandoned: Bool { controller.isCreationAbandoned }
@@ -306,7 +305,7 @@ final class LocalPTYSession: Identifiable {
     }
 
     func attachIfDeferred() {
-        guard let active = controller.core, active.isAwaitingDeferredAttach else { return }
+        guard attachmentTrigger == .selection, let active = controller.core, active.isAwaitingDeferredAttach else { return }
         Task { @MainActor [weak active] in _ = await active?.attachIfDeferred() }
     }
 
@@ -322,9 +321,6 @@ final class LocalPTYSession: Identifiable {
     func reconnectNow() { controller.reconnectNow() }
     func saveCheckpoint() async { await controller.saveCheckpoint() }
     func detach() async { await controller.detach() }
-    @discardableResult func forgetHistoryOnly() async -> TerminalForgetOutcome {
-        await controller.forget(.historyOnly)
-    }
     @discardableResult func terminateAndForget(confirmed: MacConfirmedTermination) async -> TerminalForgetOutcome {
         guard let expected = confirmed.expectedIdentity(for: id) else {
             return .targetChanged
@@ -332,7 +328,18 @@ final class LocalPTYSession: Identifiable {
         return await controller.forget(.terminating(expecting: expected))
     }
     @discardableResult func closeUnattachedTab() async -> TerminalForgetOutcome {
-        await controller.closeUnattachedTab()
+        if case .removalFailed(let confirmed) = lastLifecycleNotice {
+            return .removalFailed(hostExitConfirmed: confirmed)
+        }
+        guard let core else { return await controller.closeUnattachedTab() }
+        guard core.currentAttachmentIdentity == nil else { return .targetChanged }
+        switch core.directoryState {
+        case .exited, .history:
+            await detach()
+            return .forgotten
+        default:
+            return await controller.closeUnattachedTab()
+        }
     }
     func clearLifecycleNotice() { controller.clearLifecycleNotice() }
 
@@ -414,6 +421,8 @@ final class LocalPTYSession: Identifiable {
     private func configureControllerCallbacks() {
         controller.onStateChanged = { [weak self] in
             guard let self else { return }
+            let attachment = self.core.flatMap { TerminalOpenTab.Attachment(observing: $0, previous: self.directoryAttachment) }
+            if attachment != self.directoryAttachment { self.directoryAttachment = attachment }
             self.syncTerminalDriverBinding()
             self.onStateChanged?()
         }
@@ -450,8 +459,8 @@ final class LocalPTYSession: Identifiable {
         terminal.newTabRequested = { [weak self] in self?.onNewTabRequested?() }
         terminal.newTabInCurrentDirectoryRequested = { [weak self] in self?.onNewTabInCurrentDirectoryRequested?() }
         terminal.closeTabRequested = { [weak self] in self?.onCloseRequested?() }
-        terminal.detachSessionRequested = { [weak self] in self?.onDetachRequested?() }
-        terminal.forgetSessionRequested = { [weak self] in self?.onForgetRequested?() }
+
+
         terminal.requestControlRequested = { [weak self] in
             Task { @MainActor [weak self] in _ = await self?.requestControl() }
         }

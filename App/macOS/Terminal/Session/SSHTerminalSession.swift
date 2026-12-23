@@ -14,7 +14,9 @@ import SwiftTerm
 @MainActor
 @Observable
 final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning {
+    /// Workbench presentation identity. An archived pane can reopen in a different tab.
     let id: UUID
+    var sessionID: UUID { core?.id ?? id }
     let instanceNumber: Int
     var splitPaneSlot: Int = 0
     let server: ServerDefinition
@@ -27,6 +29,8 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     let overlayState = ViewportOverlayState()
     let tabState = TerminalTabState()
 
+    var directoryAttachment: TerminalOpenTab.Attachment?
+    var attachmentTrigger: MacAttachmentTrigger = .selection
     private(set) var core: TerminalSessionCore?
     var sessionSnapshot: AirTTYSessionSnapshot?
     var connectionError: AirTTYConnError?
@@ -98,9 +102,6 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     @ObservationIgnored var onHeuristicDirectoryChanged: ((String) -> Void)?
     @ObservationIgnored var shouldLiveSyncDirectory: (() -> Bool)?
     @ObservationIgnored var onTabShortcut: ((TabShortcutAction) -> Void)?
-    @ObservationIgnored var onDetachRequested: (() -> Void)?
-    @ObservationIgnored var onForgetRequested: (() -> Void)?
-    @ObservationIgnored var onRetryForgetRequested: (() -> Void)?
     @ObservationIgnored var onCommandFinished: (@MainActor (TerminalCommandCompletion) -> Void)?
     @ObservationIgnored var onOutputChunk: (@MainActor (String) -> Void)?
     @ObservationIgnored var onLayoutChanged: (@MainActor () -> Void)?

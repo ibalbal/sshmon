@@ -1,0 +1,23 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+[0/1] Planning build
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+Test Suite 'Selected tests' started at 2026-12-23 16:36:09.840.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-23 16:36:09.840.
+Test Suite 'TerminalSessionDirectoryTests' started at 2026-12-23 16:36:09.840.
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testEquivalentPanesHaveStableFocusTarget]' started.
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:235: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testEquivalentPanesHaveStableFocusTarget] : XCTAssertEqual failed: ("Optional(SSHMonCore.TerminalOpenTabRef(windowID: Optional("c"), tabID: E1721E2D-9697-4E1A-9FB6-3DB4CF55AE56, paneID: nil))") is not equal to ("Optional(SSHMonCore.TerminalOpenTabRef(windowID: Optional("a"), tabID: E1721E2D-9697-4E1A-9FB6-3DB4CF55AE56, paneID: nil))")
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:235: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testEquivalentPanesHaveStableFocusTarget] : XCTAssertEqual failed: ("Optional(SSHMonCore.TerminalOpenTabRef(windowID: Optional("c"), tabID: E1721E2D-9697-4E1A-9FB6-3DB4CF55AE56, paneID: nil))") is not equal to ("Optional(SSHMonCore.TerminalOpenTabRef(windowID: Optional("a"), tabID: E1721E2D-9697-4E1A-9FB6-3DB4CF55AE56, paneID: nil))")
+/Users/y/data/ios/sshmon-wt/p2-05d-2/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:235: error: -[SSHMonCoreTests.TerminalSessionDirectoryTests testEquivalentPanesHaveStableFocusTarget] : XCTAssertEqual failed: ("Optional(SSHMonCore.TerminalOpenTabRef(windowID: Optional("c"), tabID: E1721E2D-9697-4E1A-9FB6-3DB4CF55AE56, paneID: nil))") is not equal to ("Optional(SSHMonCore.TerminalOpenTabRef(windowID: Optional("a"), tabID: E1721E2D-9697-4E1A-9FB6-3DB4CF55AE56, paneID: nil))")
+Test Case '-[SSHMonCoreTests.TerminalSessionDirectoryTests testEquivalentPanesHaveStableFocusTarget]' failed (0.367 seconds).
+Test Suite 'TerminalSessionDirectoryTests' failed at 2026-12-23 16:36:10.208.
+	 Executed 1 test, with 3 failures (0 unexpected) in 0.367 (0.367) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' failed at 2026-12-23 16:36:10.208.
+	 Executed 1 test, with 3 failures (0 unexpected) in 0.367 (0.367) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 16:36:10.208.
+	 Executed 1 test, with 3 failures (0 unexpected) in 0.367 (0.368) seconds
+Note: Some test targets reported failures:
+  - SSHMonKitPackageTests (XCTest)

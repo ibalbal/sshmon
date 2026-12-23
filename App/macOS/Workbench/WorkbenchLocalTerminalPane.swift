@@ -105,10 +105,10 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
             return .attachFailed(activeSession.linkError?.message ?? "后台终端已创建，但未能建立附着连接。")
         }
         if let linkError = activeSession.linkError { return .linkFailed(linkError) }
+        if activeSession.isHistoryOnly { return .historyOnly }
         if activeSession.isConnecting { return .loading("正在启动本机终端…") }
         if case .reconnecting(let attempt, _) = activeSession.sessionState?.link { return .reconnecting(attempt) }
         if case .daemonRestarting = activeSession.sessionState?.link { return .loading("本地后台服务正在重启…") }
-        if activeSession.isHistoryOnly { return .historyOnly }
         if activeSession.isObserverReadOnly {
             return .observer(
                 holder: activeSession.sessionState?.controllerDeviceName,
@@ -166,13 +166,11 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
                 : (error.code == .upgradeRequired ? "arrow.up.circle" : "exclamationmark.triangle")
             let text = error.message.isEmpty ? "本机终端连接失败" : error.message
             statusStrip(symbol: symbol, tint: MonitorColor.coral, text: text) {
-                if error.code != .policyDenied && error.code != .upgradeRequired {
-                    actionButton("重新连接", systemImage: "arrow.clockwise", action: onRestartSession)
-                }
+                resumeAction
             }
         case .disconnected:
             statusStrip(symbol: "exclamationmark.triangle", tint: MonitorColor.secondary, text: "本机终端连接已断开") {
-                actionButton("重新连接", systemImage: "arrow.clockwise", action: onRestartSession)
+                resumeAction
             }
         case .observer(let holder, let requesting, let error):
             let text = if let error, !error.isEmpty { "未能获得控制权：\(error)" }
@@ -194,13 +192,13 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
 
         case .historyOnly:
             statusStrip(symbol: "clock.arrow.circlepath", tint: MonitorColor.secondary, text: "上次画面 · 只读（可阅读、复制与搜索）") {
-                actionButton("重新连接", systemImage: "arrow.clockwise", action: onRestartSession)
+                resumeAction
             }
 
         case .lifecycle(let notice):
             switch notice {
             case .closeDenied(let reason):
-                statusStrip(symbol: "lock.slash", tint: MonitorColor.coral, text: "无法结束会话：\(reason)") {
+                statusStrip(symbol: "lock.slash", tint: MonitorColor.coral, text: "仅控制者可结束，可在会话列表结束。\(reason)") {
                     actionButton("知道了", systemImage: "xmark") { activeSession.clearLifecycleNotice() }
                 }
             case .terminationUnconfirmed(let message):
@@ -215,9 +213,8 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
             case .removalFailed(let hostExitConfirmed):
                 let msg = hostExitConfirmed ? "进程已结束，但历史存档删除失败" : "历史存档删除失败"
                 statusStrip(symbol: "archivebox", tint: MonitorColor.coral, text: msg) {
-                    actionButton("重试删除存档", systemImage: "trash") {
-                        if let retry = activeSession.onRetryForgetRequested { retry() }
-                        else { Task { _ = await activeSession.forgetHistoryOnly() } }
+                    if let retry = activeSession.terminal.sessionCommands().first(where: { $0.action == .retryRemoval }) {
+                        actionButton("重试删除", systemImage: "trash") { retry.perform() }
                     }
                 }
             case .targetChanged:
@@ -228,12 +225,18 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
 
         case .exited(let code):
             statusStrip(symbol: "terminal", tint: code == 0 ? MonitorColor.secondary : MonitorColor.coral, text: "进程已退出（状态码 \(code)）") {
-                actionButton("重新启动", systemImage: "arrow.clockwise", action: onRestartSession)
+                resumeAction
             }
         }
     }
 
     // MARK: - Checkpoint Failure Popover & One-Shot Notices
+
+    @ViewBuilder private var resumeAction: some View {
+        if let command = activeSession.terminal.resumeCommand {
+            actionButton(command.title, systemImage: "arrow.clockwise", action: command.perform)
+        }
+    }
 
     private func checkpointFailurePill(_ failure: TerminalCheckpointFailure) -> some View {
         Button { checkpointPopoverPresented.toggle() } label: {

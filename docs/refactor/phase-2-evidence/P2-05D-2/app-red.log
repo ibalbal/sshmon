@@ -1,0 +1,20 @@
+Test Suite 'Selected tests' started at 2026-12-23 13:19:13.096.
+Test Suite 'Mac.xctest' started at 2026-12-23 13:19:13.097.
+Test Suite 'MacColdRestoreAndLifecycleTests' started at 2026-12-23 13:19:13.097.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCloseDetachForgetStateMachineAndConfirmTargetBinding]' started.
+2026-12-23 13:19:13.296 xctest[58105:94061039] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:19:13.414 xctest[58105:94061627] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:19:13.436 xctest[58105:94061039] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:19:13.506 xctest[58105:94061039] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:19:13.539 xctest[58105:94061039] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 13:19:13.571 xctest[58105:94061039] IOSurfaceSharedEventAddEventListener failed: 10000003
+/Users/y/data/ios/sshmon-wt/p2-05d-2/App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests.swift:402: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCloseDetachForgetStateMachineAndConfirmTargetBinding] : XCTAssertTrue failed - Closing an ended pane must keep history
+/Users/y/data/ios/sshmon-wt/p2-05d-2/App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests.swift:407: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCloseDetachForgetStateMachineAndConfirmTargetBinding] : XCTAssertEqual failed: ("["仅删除历史", "结束进程并删除", "取消"]") is not equal to ("["仅删除历史", "取消"]")
+2026-12-23 13:19:13.667 xctest[58105:94061039] IOSurfaceSharedEventAddEventListener failed: 10000003
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCloseDetachForgetStateMachineAndConfirmTargetBinding]' failed (0.691 seconds).
+Test Suite 'MacColdRestoreAndLifecycleTests' failed at 2026-12-23 13:19:13.788.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.691 (0.691) seconds
+Test Suite 'Mac.xctest' failed at 2026-12-23 13:19:13.788.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.691 (0.691) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 13:19:13.788.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.691 (0.692) seconds

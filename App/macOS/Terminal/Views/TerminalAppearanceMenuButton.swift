@@ -67,16 +67,6 @@ struct TerminalAppearanceMenuButton: View {
             } label: {
                 Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
             }
-            Button {
-                session.onDetachRequested?()
-            } label: {
-                Label("分离会话（保留后台运行）", systemImage: "rectangle.portrait.and.arrow.right")
-            }
-            Button(role: .destructive) {
-                session.onForgetRequested?()
-            } label: {
-                Label("忘记会话…", systemImage: "trash")
-            }
             Divider()
         } else if activeTabState.status == .preview {
             Button {
@@ -86,21 +76,7 @@ struct TerminalAppearanceMenuButton: View {
             }
             Divider()
         }
-        if activeSession.reconnectAction != nil {
-            Button {
-                activeSession.reconnect()
-            } label: {
-                Label("重新连接终端", systemImage: "bolt.fill")
-            }
-            if activeSession.isHistoryOnly {
-                Button(role: .destructive) {
-                    session.onForgetRequested?()
-                } label: {
-                    Label("忘记会话…", systemImage: "trash")
-                }
-            }
-            Divider()
-        }
+        MacSessionMenu(commands: activeSession.terminal.sessionCommands())
     }
 
     @ViewBuilder

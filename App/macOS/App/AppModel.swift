@@ -92,6 +92,7 @@ final class AppModel {
     var states: [UUID: HostState] = [:]
     @ObservationIgnored var connections: [UUID: ConnectionController] = [:]
     let workbenchApp = WorkbenchAppState()
+    var sessionCatalog = MacSessionCatalog()
     @ObservationIgnored var workbenchWindows: [WorkbenchWindowController] = []
     var workspaceWindows: [WorkspaceWindowController] = []
     var terminalSessions: [SSHTerminalSession] = []
@@ -316,8 +317,10 @@ final class AppModel {
             }
         }
         if let activatedLogin = transition.activatedLogin, let activatedAccountID = transition.activatedAccountID {
+            observeLocalSessions()
             activateVerifiedAccount(accountID: activatedAccountID, login: activatedLogin)
         }
+        refreshPeerAvailability()
         idleSleepController.updateActiveSessionCount(status.activePTYCount)
         let signature = "\(status.loggedIn):\(transition.currentAccountID ?? ""):\(status.peers.filter { $0.node.online }.count):\(status.peers.count):\(status.activePTYCount)"
         if let previous = lastMeshStatusSignature, previous != signature {

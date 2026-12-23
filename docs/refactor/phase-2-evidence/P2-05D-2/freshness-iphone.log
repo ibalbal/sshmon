@@ -1,0 +1,3 @@
+PASS 06D rejected termination keeps history, authoritative absence has no exit code
+PASS 06D new attachment invalidates earlier empty host list
+FAILED 0

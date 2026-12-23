@@ -42,6 +42,7 @@ private struct WorkbenchWindowDragArea: NSViewRepresentable {
 /// - Adaptive traffic-light leading inset (`0pt` in full-screen, `68pt` windowed).
 /// - Trailing controls are strictly borderless monochrome SF Symbols (`28×28pt` hit targets).
 struct WorkbenchTopBar: View {
+    let commandsForTab: (UUID) -> [MacSessionCommand]
     let activeBot: WorkbenchBot?
     let activeNode: WorkbenchNodeItem
     let activeSessionContext: String?
@@ -119,8 +120,6 @@ struct WorkbenchTopBar: View {
                         RouteBadgeView(source: pane.routeSource, destination: pane.tabServerTitle)
                             .fixedSize()
                     }
-                } else if activeLocalPTY?.isRunning == true {
-                    RouteBadgeView(source: .session(nil), destination: activeNode.name)
                 }
 
                 if pendingCount > 0 {
@@ -226,6 +225,7 @@ struct WorkbenchTopBar: View {
                             onSelect: { onSelectSession(entry.node.id, entry.id) },
                             onClose: { onCloseSession(entry.node.id, entry.id) }
                         )
+                        .contextMenu { MacSessionMenu(commands: commandsForTab(entry.id)) }
                         .id(entry.id)
                     }
                 }

@@ -177,7 +177,7 @@ extension AppModel {
         guard !targets.isEmpty else { return 0 }
 
         for target in targets {
-            discardTerminal(for: target.id)
+            let cleanup = removeTerminalHost(target.id)
             connections[target.id]?.disconnect()
             let removedConn = connections.removeValue(forKey: target.id)
             states[target.id]?.connectionState.onLowFrequencyChange = nil
@@ -199,6 +199,8 @@ extension AppModel {
             }
             let targetID = target.id
             Task { [weak self] in
+                do { try await cleanup.value }
+                catch { self?.sessionCatalog.notice = "节点历史未清理。\(error.localizedDescription)" }
                 await removedConn?.shutdown()
                 _ = await self?.services.removeHost(hostID: targetID)
             }

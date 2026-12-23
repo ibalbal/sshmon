@@ -143,7 +143,7 @@ final class MacSingleAuthMultiplexingTests: XCTestCase {
         #if SSHMON_MAS
         XCTAssertNil(tab2.hostedPTYSessionID, "MAS direct SSH uses .inProcess hosting")
         await tab2.detach()
-        tab2.reconnect(focusOnConnect: false)
+        tab2.start(focusOnConnect: false)
         #else
         let tab2PTYID = try XCTUnwrap(tab2.hostedPTYSessionID)
         await tab2.detach()

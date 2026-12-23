@@ -34,12 +34,12 @@ public enum TerminalSessionAction: Hashable, Sendable {
 /// Only verified nodes belong in hostLists. A guest list is scoped by the host to
 /// the caller's own sessions. Absence from it is never proof of exit.
 public enum TerminalHostListResult: Sendable {
-    case listed(TerminalSessionCallerRole, [AirTTYPTYSessionInfo])
+    case listed(TerminalSessionCallerRole, [AirTTYPTYSessionInfo], requestedAt: ContinuousClock.Instant)
     case unreachable(TerminalSessionCallerRole)
 
     var role: TerminalSessionCallerRole {
         switch self {
-        case .listed(let role, _), .unreachable(let role): role
+        case .listed(let role, _, _), .unreachable(let role): role
         }
     }
 }
@@ -90,15 +90,40 @@ public struct TerminalOpenTab: Sendable {
         case exited(exitCode: Int32?)
     }
 
+    /// Capture once at the platform's attached notification. Route and output
+    /// changes can publish the same attachment again without starting a new one.
+    public struct Attachment: Sendable, Equatable {
+        private let identity: TerminalAttachmentIdentity
+        private let instant: ContinuousClock.Instant
+
+        @MainActor public init?(observing core: TerminalSessionCore, previous: Self?) {
+            guard case .attached = core.state.link, let identity = core.currentAttachmentIdentity else { return nil }
+            if let previous, previous.identity == identity {
+                self = previous
+            } else {
+                self.identity = identity
+                instant = .now
+            }
+        }
+
+        @MainActor public func attachedAt(in core: TerminalSessionCore) -> ContinuousClock.Instant? {
+            guard case .attached = core.state.link, identity == core.currentAttachmentIdentity else { return nil }
+            return instant
+        }
+    }
+
     public let key: TerminalSessionKey
     public let ref: TerminalOpenTabRef
     public let state: State
+    public let attachedAt: ContinuousClock.Instant?
     public let serverID: String?
 
-    public init(key: TerminalSessionKey, ref: TerminalOpenTabRef, state: State, serverID: String? = nil) {
+    public init(key: TerminalSessionKey, ref: TerminalOpenTabRef, state: State,
+                attachedAt: ContinuousClock.Instant?, serverID: String? = nil) {
         self.key = key
         self.ref = ref
         self.state = state
+        self.attachedAt = state == .attached ? attachedAt : nil
         self.serverID = serverID
     }
 }

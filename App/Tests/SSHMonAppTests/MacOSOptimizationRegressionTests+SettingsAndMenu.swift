@@ -106,7 +106,7 @@ extension MacOSOptimizationRegressionTests {
         XCTAssertEqual(shellMenu.item(withTitle: "向右分屏")?.action, #selector(SSHShellView.sshmonSplitRight(_:)))
         XCTAssertEqual(shellMenu.item(withTitle: "向下分屏")?.action, #selector(SSHShellView.sshmonSplitDown(_:)))
         XCTAssertEqual(shellMenu.item(withTitle: "清屏")?.action, #selector(SSHShellView.sshmonClearScrollback(_:)))
-        XCTAssertEqual(shellMenu.item(withTitle: "重新连接终端")?.action, #selector(SSHShellView.sshmonReconnectSession(_:)))
+        XCTAssertEqual(shellMenu.item(withTitle: "接回")?.action, #selector(SSHShellView.sshmonReconnectSession(_:)))
         XCTAssertEqual(viewMenu.item(withTitle: "放大终端字体")?.action, #selector(SSHShellView.sshmonZoomIn(_:)))
         XCTAssertEqual(viewMenu.item(withTitle: "缩小终端字体")?.action, #selector(SSHShellView.sshmonZoomOut(_:)))
         XCTAssertEqual(viewMenu.item(withTitle: "实际字体大小")?.action, #selector(SSHShellView.sshmonZoomReset(_:)))

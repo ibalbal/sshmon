@@ -61,8 +61,7 @@ final class MacTerminalParityCoverageTests: XCTestCase {
         shell.clearRequested = { events.append("clear") }
         shell.fontAdjustment = { events.append("font:\(Int($0))") }
         shell.resetFontRequested = { events.append("fontReset") }
-        shell.reconnectRequested = { events.append("reconnect") }
-        shell.canReconnectProvider = { true }
+        shell.sessionCommands = { [MacSessionCommand(.attach) { events.append("reconnect") }] }
 
         func key(_ chars: String, ignoring: String? = nil, code: UInt16, mods: NSEvent.ModifierFlags) throws -> NSEvent {
             try XCTUnwrap(NSEvent.keyEvent(

@@ -21,17 +21,6 @@ extension ApplicationDelegate {
         return model.workspaceWindow(for: effectiveKeyWindow)
     }
 
-    func fallbackMenuHostID() -> UUID? {
-        guard let model else { return nil }
-        if let wb = keyWorkbenchController() {
-            return wb.state.selectedNodeID
-        }
-        if let ws = model.primaryWorkspaceWindow {
-            return ws.terminalSession?.server.id ?? ws.currentHostID
-        }
-        return model.selectedID ?? model.orderedDockServers.first?.id ?? WorkbenchNodeItem.localMacNodeID
-    }
-
     // MARK: - Actions
 
     @objc func newWorkbenchWindow(_ sender: Any?) {
@@ -50,8 +39,7 @@ extension ApplicationDelegate {
             model.workbenchRouter.openInstantShell(on: workbench.state.selectedNodeID, in: workbench)
             return
         }
-        let targetNode = fallbackMenuHostID() ?? WorkbenchNodeItem.localMacNodeID
-        model.workbenchRouter.openInstantShell(on: targetNode)
+        model.workbenchRouter.openInstantShell(on: WorkbenchNodeItem.localMacNodeID)
     }
 
     @objc func openWorkbenchQuickLauncher(_ sender: Any?) {

@@ -1,0 +1,47 @@
+App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift:20:21: error: value of type 'AppModel' has no member 'refreshSessions'
+18 |         await service.insert(info)
+19 |         await service.insert(info, peerNodeID: "peer")
+20 |         await model.refreshSessions(on: "peer")
+   |                     `- error: value of type 'AppModel' has no member 'refreshSessions'
+21 |         await model.refreshSessions(on: "node-mac-01")
+22 |         let key = TerminalSessionKey.hosted(accountID: try XCTUnwrap(model.trustedIdentityProvider.activeAccountID),
+
+App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift:21:21: error: value of type 'AppModel' has no member 'refreshSessions'
+19 |         await service.insert(info, peerNodeID: "peer")
+20 |         await model.refreshSessions(on: "peer")
+21 |         await model.refreshSessions(on: "node-mac-01")
+   |                     `- error: value of type 'AppModel' has no member 'refreshSessions'
+22 |         let key = TerminalSessionKey.hosted(accountID: try XCTUnwrap(model.trustedIdentityProvider.activeAccountID),
+23 |                                              hostNodeID: "peer", ptySessionID: "pty")
+
+App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift:24:39: error: value of type 'AppModel' has no member 'directoryRows'
+22 |         let key = TerminalSessionKey.hosted(accountID: try XCTUnwrap(model.trustedIdentityProvider.activeAccountID),
+23 |                                              hostNodeID: "peer", ptySessionID: "pty")
+24 |         let row = try XCTUnwrap(model.directoryRows.first { $0.id == key })
+   |                                       `- error: value of type 'AppModel' has no member 'directoryRows'
+25 |         XCTAssertTrue(row.actions.contains(.attach))
+26 |         try await model.manage(.rename, row: row, name: "Build")
+
+App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift:26:25: error: value of type 'AppModel' has no member 'manage'
+24 |         let row = try XCTUnwrap(model.directoryRows.first { $0.id == key })
+25 |         XCTAssertTrue(row.actions.contains(.attach))
+26 |         try await model.manage(.rename, row: row, name: "Build")
+   |                         `- error: value of type 'AppModel' has no member 'manage'
+27 |         let renamed = try XCTUnwrap(model.directoryRows.first { $0.id == key })
+28 |         XCTAssertEqual(renamed.hostInfo?.name, "Build")
+
+App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift:27:43: error: value of type 'AppModel' has no member 'directoryRows'
+25 |         XCTAssertTrue(row.actions.contains(.attach))
+26 |         try await model.manage(.rename, row: row, name: "Build")
+27 |         let renamed = try XCTUnwrap(model.directoryRows.first { $0.id == key })
+   |                                           `- error: value of type 'AppModel' has no member 'directoryRows'
+28 |         XCTAssertEqual(renamed.hostInfo?.name, "Build")
+29 |         try await model.manage(.terminate, row: renamed)
+
+App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift:29:25: error: value of type 'AppModel' has no member 'manage'
+27 |         let renamed = try XCTUnwrap(model.directoryRows.first { $0.id == key })
+28 |         XCTAssertEqual(renamed.hostInfo?.name, "Build")
+29 |         try await model.manage(.terminate, row: renamed)
+   |                         `- error: value of type 'AppModel' has no member 'manage'
+30 |         let remote = try await service.list(peerNodeID: "peer")
+31 |         let local = try await service.list()

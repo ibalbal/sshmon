@@ -75,18 +75,7 @@ extension AppModel {
         session.onCloseRequested = { [weak self] in
             self?.requestCloseLocalPTYSession(sessionID)
         }
-        session.onDetachRequested = { [weak self] in
-            self?.detachLocalPTYSession(sessionID)
-        }
-        session.onForgetRequested = { [weak self] in
-            self?.requestForgetLocalPTYSession(sessionID)
-        }
-        session.onRetryForgetRequested = { [weak self] in
-            guard let self else { return }
-            Task { @MainActor [weak self] in
-                _ = await self?.forgetLocalPTYSessionHistory(sessionID)
-            }
-        }
+        bindManagement(to: session.terminal)
         session.onSwitchTabByDeltaRequested = { [weak self] delta in
             guard let controller = owner() else { return }
             self?.workbenchRouter.stepActiveSession(by: delta, in: controller)
@@ -196,59 +185,7 @@ extension AppModel {
         return outcome
     }
 
-    /// Detaches the UI tab while keeping the netd-hosted background process alive (non-destructive).
-    func detachLocalPTYSession(_ sessionID: UUID) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            if let session = self.workbenchApp.localPTYSessions.removeValue(forKey: sessionID) {
-                await session.detach()
-            }
-            self.removeLocalPTYTabMetadata(sessionID)
-            self.persistWorkspaceLayoutManifest()
-        }
-    }
-
-    /// Explicit "忘记会话" action routed through `MacTerminalCloseConfirmation`.
-    func requestForgetLocalPTYSession(_ sessionID: UUID, in controller: WorkbenchWindowController? = nil) {
-        guard let session = workbenchApp.localPTYSessions[sessionID] else { return }
-        let preferredWindow = controller?.window ?? session.terminal.window ?? NSApp.keyWindow
-        terminalCloseConfirmation.confirmForgetLocalSession(
-            title: session.title,
-            sessionID: sessionID,
-            liveIdentity: session.currentAttachmentIdentity,
-            in: preferredWindow
-        ) { [weak self] decision in
-            Task { @MainActor [weak self] in
-                switch decision {
-                case .historyOnly:
-                    _ = await self?.forgetLocalPTYSessionHistory(sessionID)
-                case .terminateAndForget(let confirmation):
-                    _ = await self?.forgetLocalPTYSessionTerminating(sessionID, confirmation: confirmation)
-                }
-            }
-        }
-    }
-
-    @discardableResult
-    func forgetLocalPTYSessionHistory(_ sessionID: UUID) async -> TerminalForgetOutcome {
-        guard let session = workbenchApp.localPTYSessions[sessionID] else {
-            removeLocalPTYTabMetadata(sessionID)
-            return .forgotten
-        }
-        let outcome = await session.forgetHistoryOnly()
-        settleLocalPTYForgetOutcome(outcome, sessionID: sessionID)
-        return outcome
-    }
-
-    @discardableResult
-    func forgetLocalPTYSessionTerminating(
-        _ sessionID: UUID,
-        confirmation: MacConfirmedTermination
-    ) async -> TerminalForgetOutcome {
-        await closeLocalPTYSession(sessionID, confirmation: confirmation)
-    }
-
-    private func settleLocalPTYForgetOutcome(_ outcome: TerminalForgetOutcome, sessionID: UUID) {
+    func settleLocalPTYForgetOutcome(_ outcome: TerminalForgetOutcome, sessionID: UUID) {
         if outcome == .forgotten {
             workbenchApp.localPTYSessions.removeValue(forKey: sessionID)
             removeLocalPTYTabMetadata(sessionID)
@@ -260,6 +197,7 @@ extension AppModel {
 
     /// App/window teardown MUST save final checkpoints and detach without killing netd-hosted local PTYs.
     func shutdownWorkbenchResourcesAsync() async {
+        sessionCatalog.events?.cancel()
         let wb = workbenchApp
         wb.brokerCoordinator?.stop()
         wb.quotaCoordinator?.stop()

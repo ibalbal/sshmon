@@ -55,6 +55,7 @@ struct MobileTerminalRecoverySnapshot {
 
 struct TerminalDirectorySources {
     var hosts: [String: TerminalHostListResult] = [:]
+    var attachments: [UUID: TerminalOpenTab.Attachment] = [:]
     var checkpoints: [TerminalCheckpointRef] = []
     var removals: [TerminalSessionKey: PendingTerminalRemoval] = [:]
     var denials: [TerminalSessionKey: TerminalSessionDenial] = [:]
@@ -89,8 +90,9 @@ extension TerminalStore {
         for peer in verifiedPeers {
             let node = peer.node
             let role: TerminalSessionCallerRole = node.isSharedWithMe ? .guest : .owner
-            if node.online, node.allowHostPTY, case .listed(let recordedRole, let infos) = directory.hosts[node.id], recordedRole == role {
-                hosts[node.id] = .listed(role, infos)
+            if node.online, node.allowHostPTY, let host = directory.hosts[node.id],
+               case .listed(let recordedRole, _, _) = host, recordedRole == role {
+                hosts[node.id] = host
             } else {
                 hosts[node.id] = .unreachable(role)
                 if node.allowHostPTY && (!node.online || directory.hosts[node.id] != nil) { offline.insert(node.id) }
@@ -99,7 +101,9 @@ extension TerminalStore {
         let tabs = sessions.compactMap { session -> TerminalOpenTab? in
             guard let key = session.directoryKey(account: verifiedAccountID) else { return nil }
             return TerminalOpenTab(key: key, ref: .init(tabID: session.id, paneID: session.id),
-                                   state: session.directoryState, serverID: session.serverID?.uuidString)
+                                   state: session.directoryState,
+                                   attachedAt: directory.attachments[session.id]?.attachedAt(in: session.core),
+                                   serverID: session.serverID?.uuidString)
         }
         let rows = TerminalSessionDirectory.rows(.init(
             accountID: account, localNodeID: trustContext?.selfNodeID ?? "", hostLists: hosts,
@@ -154,7 +158,7 @@ extension TerminalStore {
         // A successful attach supersedes a listing taken before the PTY was created.
         guard case .peerDaemon(let node) = session.hosting, let pty = session.ptySessionID,
               availableHosts[node] != nil, let login = trustContext?.login else { return }
-        if case .listed(_, let infos) = directory.hosts[node],
+        if case .listed(_, let infos, _) = directory.hosts[node],
            infos.contains(where: { $0.ptySessionID == pty && !$0.exited }) { return }
         directory.hosts[node] = nil
         directory.refreshID = nil
@@ -188,9 +192,11 @@ extension TerminalStore {
             let node = peer.node.id
             let role: TerminalSessionCallerRole = peer.node.isSharedWithMe ? .guest : .owner
             do {
-                let infos = try await connectionServiceProvider().ptySessions.list(peerNodeID: node)
+                let service = try connectionServiceProvider().ptySessions
+                let requestedAt = ContinuousClock.now
+                let infos = try await service.list(peerNodeID: node)
                 guard directory.refreshID == id else { return }
-                directory.hosts[node] = .listed(role, infos)
+                directory.hosts[node] = .listed(role, infos, requestedAt: requestedAt)
                 for session in sessions where session.hosting == .peerDaemon(nodeID: node) {
                     if let info = infos.first(where: { $0.ptySessionID == session.ptySessionID }),
                        !info.name.isEmpty, !info.nameIsDefault, role == .guest || info.opener.kind != .share {

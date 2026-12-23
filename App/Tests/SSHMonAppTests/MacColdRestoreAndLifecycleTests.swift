@@ -267,10 +267,10 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         XCTAssertFalse(readerService.openedPTYRequests.contains { $0.resume?.ptySessionID == pty5ID })
         let searchSummary = await restoredTab4.terminal.performSearch(TerminalSearchQuery(text: "S5-line-9999"))
         XCTAssertGreaterThanOrEqual(searchSummary?.matchCount ?? 0, 1)
-        XCTAssertEqual(restoredTab4.reconnectAction, .start)
-
-        // Explicit Reconnect opens a fresh shell on history-only tab.
-        restoredTab4.reconnect(focusOnConnect: false)
+        let newShell = try XCTUnwrap(restoredTab4.terminal.resumeCommand)
+        XCTAssertEqual(newShell.action, .reconnectNew)
+        XCTAssertEqual(newShell.title, "新建 Shell")
+        newShell.perform()
         _ = try await nextAirTTYTestEvent(readerService.openedPTYHandles, "history-only tab4 explicit reconnect PTY")
         XCTAssertTrue(readerService.openedPTYRequests.contains { $0.resume == nil })
 
@@ -374,10 +374,13 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
             XCTFail("Expected .terminationUnconfirmed, got \(unconfOutcome)")
         }
 
-        // 2D. Ended tab closes directly without prompt via `forget(.historyOnly)`.
+        // 2D. Ended tab closes directly without prompt keeping its history.
         let tabEnded = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
         tabEnded.shellIntegrationAutoInject = false
         let endedHandle = try await openAirTTYTestTerminal(tabEnded, using: service, route: testRoute)
+        endedHandle.emitOutput("keep-history\r\n")
+        _ = try await waitForAirTTYTerminalOutput(tabEnded, containing: "keep-history")
+        await tabEnded.core?.saveCheckpoint()
         endedHandle.scriptExitCode(0)
         endedHandle.finishOutput()
         try await waitForAirTTYTerminalState("ended") { tabEnded.status == .ended }
@@ -396,17 +399,13 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         XCTAssertFalse(detachHandle.isClosed)
         let login = try XCTUnwrap(model.trustedIdentityProvider.activeLogin)
         let savedReads = try await model.terminalCheckpointStore.all(for: login)
+        XCTAssertTrue(savedReads.contains { $0.checkpoint?.sessionID == tabEnded.id }, "Closing an ended pane must keep history")
         XCTAssertTrue(savedReads.contains { $0.checkpoint?.sessionID == tabDetach.id }, "Detach must persist final checkpoint")
 
-        // 2F. Forget active session alert configuration: default button = "仅删除历史", destructive "结束进程并删除" is non-default.
-        let activeForgetAlert = MacTerminalCloseConfirmation.makeForgetAlert(title: "prod-web", hasLiveSessions: true)
-        XCTAssertEqual(activeForgetAlert.buttons.count, 3)
-        XCTAssertEqual(activeForgetAlert.buttons[0].title, AppLanguageStore.shared.tr("仅删除历史"))
-        XCTAssertEqual(activeForgetAlert.buttons[0].keyEquivalent, "\r")
-        XCTAssertEqual(activeForgetAlert.buttons[1].title, AppLanguageStore.shared.tr("结束进程并删除"))
-        XCTAssertTrue(activeForgetAlert.buttons[1].hasDestructiveAction)
-        XCTAssertEqual(activeForgetAlert.buttons[1].keyEquivalent, "")
-        XCTAssertEqual(activeForgetAlert.buttons[2].keyEquivalent, "\u{1b}")
+        // 2F. Cancel never means termination. Only history deletion is offered.
+        let alert = MacTerminalCloseConfirmation.makeForgetAlert(title: "prod-web", hasLiveSessions: true)
+        XCTAssertEqual(alert.buttons.map(\.title), ["仅删除历史", "取消"].map { AppLanguageStore.shared.tr($0) })
+        XCTAssertEqual(alert.buttons.last?.keyEquivalent, "\u{1b}")
 
         // 2G. `.removalFailed(hostExitConfirmed: true)` retry deletes checkpoint only without re-terminating host.
         final class FailOnceFlag: @unchecked Sendable {

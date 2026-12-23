@@ -1,0 +1,37 @@
+Test Suite 'Selected tests' started at 2026-12-23 14:08:41.119.
+Test Suite 'Subset.xctest' started at 2026-12-23 14:08:41.120.
+Test Suite 'MacColdRestoreAndLifecycleTests' started at 2026-12-23 14:08:41.120.
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAllMenuActionsMatchDirectory]' started.
+/Users/y/data/ios/sshmon-wt/p2-05d-2/App/Tests/SSHMonAppTests/MacSessionDirectoryReviewTests.swift:137: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAllMenuActionsMatchDirectory] : XCTAssertEqual failed: ("[SSHMonCore.TerminalSessionAction.viewHistory, SSHMonCore.TerminalSessionAction.forgetHistory]") is not equal to ("[SSHMonCore.TerminalSessionAction.reconnectNew, SSHMonCore.TerminalSessionAction.viewHistory, SSHMonCore.TerminalSessionAction.forgetHistory]")
+2026-12-23 14:08:41.207 xctest[34988:94552342] Failure on line 688 in function id scheduleApplicationNotification(LSNotificationCode, NSWorkspaceNotificationCenter *): noErr == _LSModifyNotification(notificationID, 1, &code, 0, NULL, NULL, NULL)
+/Users/y/data/ios/sshmon-wt/p2-05d-2/App/Tests/SSHMonAppTests/MacSessionDirectoryReviewTests.swift:141: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAllMenuActionsMatchDirectory] : XCTAssertFalse failed
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAllMenuActionsMatchDirectory]' failed (0.106 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAttachFocusedLeafDoesNotLaunchSibling]' started.
+2026-12-23 14:08:41.247 xctest[34988:94552342] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 14:08:41.298 xctest[34988:94552342] IOSurfaceSharedEventAddEventListener failed: 10000003
+/Users/y/data/ios/sshmon-wt/p2-05d-2/App/Tests/SSHMonAppTests/MacSessionDirectoryReviewTests.swift:86: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAttachFocusedLeafDoesNotLaunchSibling] : XCTAssertEqual failed: ("19FBDB50-1752-473C-90F6-5FDC916AD78D") is not equal to ("F6251853-99CB-4C3D-9A4C-A91403D54DA1")
+/Users/y/data/ios/sshmon-wt/p2-05d-2/App/Tests/SSHMonAppTests/MacSessionDirectoryReviewTests.swift:87: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAttachFocusedLeafDoesNotLaunchSibling] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-05d-2/App/Tests/SSHMonAppTests/MacSessionDirectoryReviewTests.swift:88: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAttachFocusedLeafDoesNotLaunchSibling] : XCTAssertEqual failed: ("[Optional("pty"), Optional("sibling")]") is not equal to ("[Optional("pty")]")
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testAttachFocusedLeafDoesNotLaunchSibling]' failed (0.626 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testDetachedPrimaryReturnsIndependently]' started.
+2026-12-23 14:08:41.862 xctest[34988:94552342] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 14:08:41.894 xctest[34988:94552342] IOSurfaceSharedEventAddEventListener failed: 10000003
+<unknown>:0: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testDetachedPrimaryReturnsIndependently] : failed: caught error: "changed"
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testDetachedPrimaryReturnsIndependently]' failed (0.111 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testHostedHistoryOnlyCanResumeSameCore]' started.
+2026-12-23 14:08:41.983 xctest[34988:94552342] IOSurfaceSharedEventAddEventListener failed: 10000003
+2026-12-23 14:08:42.047 xctest[34988:94552342] IOSurfaceSharedEventAddEventListener failed: 10000003
+<unknown>:0: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testHostedHistoryOnlyCanResumeSameCore] : failed: caught error: "changed"
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testHostedHistoryOnlyCanResumeSameCore]' failed (0.098 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute]' started.
+2026-12-23 14:08:42.078 xctest[34988:94552342] IOSurfaceSharedEventAddEventListener failed: 10000003
+/Users/y/data/ios/sshmon-wt/p2-05d-2/App/Tests/SSHMonAppTests/MacSessionDirectoryReviewTests.swift:179: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute] : XCTAssertFalse failed - 等待路由 shown for a running local PTY
+2026-12-23 14:08:42.780 xctest[34988:94552342] Error received in message reply handler: Connection invalid
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalRunningPTYWindowHasNoWaitingRoute]' failed (0.740 seconds).
+Test Suite 'MacColdRestoreAndLifecycleTests' failed at 2026-12-23 14:08:42.802.
+	 Executed 5 tests, with 8 failures (2 unexpected) in 1.681 (1.682) seconds
+Test Suite 'Subset.xctest' failed at 2026-12-23 14:08:42.802.
+	 Executed 5 tests, with 8 failures (2 unexpected) in 1.681 (1.682) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 14:08:42.802.
+	 Executed 5 tests, with 8 failures (2 unexpected) in 1.681 (1.683) seconds
+2026-12-23 14:08:42.780 xctest[34988:94552372] Connection Invalid error for service com.apple.hiservices-xpcservice.

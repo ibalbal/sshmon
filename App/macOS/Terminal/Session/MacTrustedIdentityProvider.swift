@@ -162,6 +162,7 @@ final class MacTrustedIdentityProvider {
     /// Builds a verified `TerminalCheckpointContext` for `hostNodeID`, returning `nil` when unverified.
     func checkpointContext(
         hostNodeID: String?,
+        serverID: String? = nil,
         policy: TerminalCheckpointContext.Policy = .persist
     ) -> TerminalCheckpointContext? {
         guard !isDemo,
@@ -170,7 +171,7 @@ final class MacTrustedIdentityProvider {
               !rawNode.isEmpty else {
             return nil
         }
-        return TerminalCheckpointContext(login: login, hostNodeID: rawNode, policy: policy)
+        return TerminalCheckpointContext(login: login, hostNodeID: rawNode, serverID: serverID, policy: policy)
     }
 
     /// Builds a verified `TerminalCheckpointContext` for a remote or local server target.
@@ -184,7 +185,7 @@ final class MacTrustedIdentityProvider {
         } else {
             hostNodeID = selfNodeID
         }
-        return checkpointContext(hostNodeID: hostNodeID, policy: policy)
+        return checkpointContext(hostNodeID: hostNodeID, serverID: server.id.uuidString, policy: policy)
     }
 
     /// Builds a verified `TerminalCheckpointContext` for local `This Mac` sessions.
