@@ -184,7 +184,7 @@ final class AirTTYDaemonStatusTests: XCTestCase {
         XCTAssertTrue(started, starter.bannerMessage)
         _ = try XCTUnwrap(starter.spawnedDaemon)
 
-        let live = MeshIPCClient(socketPath: socketPath)
+        let live = MeshIPCClient(socketPath: socketPath, stateDirectory: stateDirectory.path)
         let observed = MacDaemonLifecycleTests.SequencedUpgradeIPCClient(statuses: []) {
             try await live.status(timeout: 3)
         }

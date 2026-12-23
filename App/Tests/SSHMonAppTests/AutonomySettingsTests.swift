@@ -246,7 +246,7 @@ final class AutonomySettingsTests: XCTestCase {
         XCTAssertTrue(cmd.contains("[ -n \"$SOCK\" ] || SOCK='/tmp/o'\\''brien/$(id)/control.sock'"))
         XCTAssertFalse(cmd.contains("${AIRTTY_CONTROL_SOCKET:-/tmp/"))
 
-        // Rejects newlines/NULs by falling back to defaultSocketPath.
+        // Rejects newlines/NULs by falling back to the default control socket (AirTTYDataPaths).
         let injected = AutonomyDefaultsStore.claudeSetupCommand(socketPath: "/tmp/a\nAIRTTY_EOF\nrm -rf /")
         XCTAssertFalse(injected.contains("rm -rf /"))
 

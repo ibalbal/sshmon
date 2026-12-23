@@ -129,6 +129,7 @@ final class MeshNodeManagementIPCTests: XCTestCase {
 }
 
 private struct LegacyNoDeleteIPCStub: MeshIPCClientProtocol {
+    func renegotiateControl(timeout: TimeInterval) async throws {}
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus { MeshDaemonStatus() }
     func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { MeshDaemonStatus() }
     func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { MeshDaemonStatus() }

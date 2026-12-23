@@ -247,6 +247,7 @@ private final class MockSnapshotMeshIPCClient: MeshIPCClientProtocol, @unchecked
     }
 
     var reports: [MeshSnapshotReportRequest] { lock.withLock { storedReports } }
+    func renegotiateControl(timeout: TimeInterval) async throws {}
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus {
         lock.withLock { currentStatus.loggedIn = true; currentStatus.serverUrl = serverURL; return currentStatus }

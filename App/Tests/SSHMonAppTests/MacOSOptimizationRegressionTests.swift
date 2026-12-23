@@ -90,45 +90,22 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         defer { testDefaults.removePersistentDomain(forName: suiteName) }
 
         let doneMarker = tempDir.appendingPathComponent("wrote-128kb.done")
-        let mockNetd = tempDir.appendingPathComponent("mock-netd-heavy")
-        let heavyScript = """
-        #!/bin/sh
+        let heavyNetd = try AirTTYFakeNetd(preamble: """
         /bin/dd if=/dev/zero bs=1024 count=140 2>/dev/null | LC_ALL=C /usr/bin/tr '\\0' 'X' >&2
         printf '\\nCOMPLETED_140KB_STDERR\\n' >&2
         /usr/bin/touch "\(doneMarker.path)"
-        umask 0177
-        exec /usr/bin/nc -d -lU "$5"
-        """
-        try Data(heavyScript.utf8).write(to: mockNetd)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockNetd.path)
-
-        let stateDir = tempDir.appendingPathComponent("state-heavy", isDirectory: true)
-        let sockPath = tempDir.appendingPathComponent("heavy.sock").path
-        let ipcProbe = MacDaemonLifecycleTests.SequencedUpgradeIPCClient(statuses: []) {
-            guard FileManager.default.fileExists(atPath: sockPath) else {
-                throw MeshIPCError.daemonUnavailable
-            }
-            return MeshDaemonStatus(running: true)
-        }
-        let heavyController = MeshDaemonController(
-            isDemo: false,
-            autoLaunchDaemon: true,
-            customSocketPath: sockPath,
-            customStateDirectory: stateDir,
-            ipcClient: ipcProbe,
-            defaults: testDefaults,
-            netdURLProvider: { mockNetd }
-        )
+        """)
+        addTeardownBlock { try heavyNetd.remove() }
+        let heavyController = heavyNetd.controller()
         addTeardownBlock { @MainActor in await heavyController.shutdown(stopBackgroundDaemon: true) }
 
         let started = await heavyController.ensureDaemonRunningIfNeeded(silent: false)
-        XCTAssertTrue(started)
+        XCTAssertTrue(started, heavyController.bannerMessage)
 
         let logData = try Data(contentsOf: heavyController.daemonLogURL)
-        let childExit = heavyController.spawnedDaemon?.terminationStatus.map(String.init) ?? "running"
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: doneMarker.path),
-            "Daemon writing >64KB to stderr must not deadlock (logBytes=\(logData.count), exit=\(childExit))"
+            "Daemon writing >64KB to stderr must not deadlock (logBytes=\(logData.count))"
         )
         XCTAssertGreaterThan(logData.count, 140 * 1_024)
         XCTAssertTrue(String(decoding: logData.suffix(64), as: UTF8.self).contains("COMPLETED_140KB_STDERR"))

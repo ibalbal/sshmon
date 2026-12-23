@@ -342,7 +342,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         if let residual = afterClose.first(where: { $0.ptySessionID == ptyID }) {
             XCTAssertTrue(residual.exited, "Terminated PTY must be exited or removed")
         }
-        try await MeshIPCClient(socketPath: fixture.socketPath).shutdown(timeout: 3)
+        try await MeshIPCClient(socketPath: fixture.socketPath, stateDirectory: fixture.stateDirectory.path).shutdown(timeout: 3)
     }
 
     @MainActor
@@ -474,7 +474,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
             AirTTYLocalPTYReconciledExit(ptySessionID: exitedID.uuidString, exitCode: 7)
         )
 
-        try await MeshIPCClient(socketPath: fixture.socketPath).shutdown(timeout: 3)
+        try await MeshIPCClient(socketPath: fixture.socketPath, stateDirectory: fixture.stateDirectory.path).shutdown(timeout: 3)
     }
 
     @MainActor

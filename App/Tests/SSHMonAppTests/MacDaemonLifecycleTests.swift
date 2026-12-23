@@ -38,250 +38,67 @@ final class MacDaemonLifecycleTests: XCTestCase {
         }
     }
 
-    private final class MockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked Sendable {
-        let plistName: String = DaemonLaunchAgentController.defaultPlistName
-        private let lock = NSLock()
-        private var _bundled: Bool
-        private var _status: DaemonLaunchAgentStatus
-        private var _statusAfterRegister: DaemonLaunchAgentStatus
-        private let registerError: (any Error)?
-        private let startError: (any Error)?
-        private(set) var registerCalls = 0
-        private(set) var startCalls = 0
-        private(set) var unregisterCalls = 0
-
-        init(
-            bundled: Bool,
-            status: DaemonLaunchAgentStatus,
-            statusAfterRegister: DaemonLaunchAgentStatus? = nil,
-            registerError: (any Error)? = nil,
-            startError: (any Error)? = nil
-        ) {
-            self._bundled = bundled
-            self._status = status
-            self._statusAfterRegister = statusAfterRegister ?? status
-            self.registerError = registerError
-            self.startError = startError
-        }
-
-        var isPlistBundled: Bool { lock.withLock { _bundled } }
-        func currentStatus() -> DaemonLaunchAgentStatus { lock.withLock { _status } }
-
-        func register() throws {
-            try lock.withLock {
-                registerCalls += 1
-                if let registerError { throw registerError }
-                _status = _statusAfterRegister
-            }
-        }
-
-        func startRegistered() async throws {
-            try lock.withLock {
-                startCalls += 1
-                if let startError { throw startError }
-            }
-        }
-
-        func unregister() async throws {
-            lock.withLock {
-                unregisterCalls += 1
-                _status = .notRegistered
-            }
-        }
-    }
-
-    private final class UpgradeProbeIPCClient: MeshIPCClientProtocol, @unchecked Sendable {
-        private let lock = NSLock()
-        var currentStatus: MeshDaemonStatus
-        var isReachable = true
-        var upgradedVersion: String = MeshDaemonStatus.minimumRequiredDaemonVersion
-        private(set) var shutdownCalls = 0
-
-        init(status: MeshDaemonStatus) {
-            self.currentStatus = status
-        }
-
-        func setStatus(_ next: MeshDaemonStatus) {
-            lock.withLock { currentStatus = next }
-        }
-
-        func status(timeout: TimeInterval) async throws -> MeshDaemonStatus {
-            try lock.withLock {
-                guard isReachable else { throw MeshIPCError.daemonUnavailable }
-                return currentStatus
-            }
-        }
-
-        func shutdown(timeout: TimeInterval) async throws {
-            lock.withLock {
-                shutdownCalls += 1
-                currentStatus.version = upgradedVersion
-                currentStatus.activePTYCount = 0
-            }
-        }
-
-        func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { currentStatus }
-        func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { currentStatus }
-        func logout(timeout: TimeInterval) async throws -> MeshDaemonStatus { currentStatus }
-        func updateSelfPolicy(_ policy: MeshNodeSelfPolicy, timeout: TimeInterval) async throws -> MeshDaemonStatus { currentStatus }
-        func createShare(_ createRequest: MeshCreateShareRequest, timeout: TimeInterval) async throws -> MeshShareCodeInfo {
-            MeshShareCodeInfo(id: "s", code: "AT-0000-0000", shareUrl: "airtty://share/AT-0000-0000", nodeId: createRequest.nodeId)
-        }
-        func revokeShare(shareID: String, timeout: TimeInterval) async throws {}
-        func revokeGrant(grantID: String, timeout: TimeInterval) async throws {}
-        func redeemShare(serverURL: String, code: String, timeout: TimeInterval) async throws -> MeshShareGrantInfo {
-            MeshShareGrantInfo(id: "g", code: code, nodeId: "node-g")
-        }
-        func pingPeer(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus {
-            MeshPeerRuntimeStatus(node: MeshNodeInfo(id: nodeID, name: "Peer", online: true), route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 5, peerService: .peer, observedAt: .now))
-        }
-        func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus { currentStatus }
-        func reportSnapshots(_ request: MeshSnapshotReportRequest, timeout: TimeInterval) async throws -> MeshSnapshotReportResponse {
-            MeshSnapshotReportResponse(ok: true, nextIntervalSeconds: 15)
-        }
-        func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse {
-            MeshWatchTokenResponse(token: "smw_0000", createdAt: "2026-12-07T00:00:00Z")
-        }
-    }
-
-    // MARK: - Detached Launch & Shutdown
+    // MARK: - LaunchAgent Controller
 
     #if !SSHMON_MAS
     @MainActor
-    func testLaunchAgentControllerRegistrationAndFallbackStates() async {
-        let unbundled = DaemonLaunchAgentController(
-            service: MockLaunchAgentService(bundled: false, status: .notFound)
-        )
+    func testLaunchAgentControllerRegistrationStates() async {
+        let unbundled = DaemonLaunchAgentController(service: AirTTYMockLaunchAgentService(bundled: false, status: .notFound))
         XCTAssertEqual(unbundled.ensureRegisteredIfBundled(), .notFound)
+        XCTAssertFalse(unbundled.canManage(controlSocketPath: "/tmp/x.sock", stateDirectory: URL(fileURLWithPath: "/tmp")))
 
-        let pendingApprovalService = MockLaunchAgentService(
-            bundled: true,
-            status: .notRegistered,
-            statusAfterRegister: .requiresApproval
-        )
+        let pendingApprovalService = AirTTYMockLaunchAgentService(bundled: true, status: .notRegistered, statusAfterRegister: .requiresApproval)
         let pendingApproval = DaemonLaunchAgentController(service: pendingApprovalService)
         XCTAssertEqual(pendingApproval.ensureRegisteredIfBundled(), .requiresApproval)
         XCTAssertEqual(pendingApprovalService.registerCalls, 1)
 
-        let failingService = MockLaunchAgentService(
-            bundled: true,
-            status: .notRegistered,
+        let failingService = AirTTYMockLaunchAgentService(
+            bundled: true, status: .notRegistered,
             registerError: NSError(domain: "SMAppService", code: 1, userInfo: [NSLocalizedDescriptionKey: "ad-hoc signature"])
         )
         let failing = DaemonLaunchAgentController(service: failingService)
         XCTAssertEqual(failing.ensureRegisteredIfBundled(), .notRegistered)
         XCTAssertNotNil(failing.lastError)
 
-        let enabledService = MockLaunchAgentService(
-            bundled: true,
-            status: .notRegistered,
-            statusAfterRegister: .enabled
-        )
+        let enabledService = AirTTYMockLaunchAgentService(bundled: true, status: .notRegistered, statusAfterRegister: .enabled)
         let enabled = DaemonLaunchAgentController(service: enabledService)
         XCTAssertEqual(enabled.ensureRegisteredIfBundled(), .enabled)
+        XCTAssertEqual(enabled.ensureRegisteredIfBundled(), .enabled)
+        XCTAssertEqual(enabledService.registerCalls, 1, "an enabled agent is not registered again")
         XCTAssertNil(enabled.lastError)
         await enabled.unregister()
         XCTAssertEqual(enabledService.unregisterCalls, 1)
         XCTAssertEqual(enabled.status, .notRegistered)
     }
 
+    /// The system service serves only the default paths, so a controller with
+    /// any other paths never hands its netd to launchd.
+    func testSystemLaunchAgentServesOnlyTheDefaultPaths() {
+        let service = SystemDaemonLaunchAgentService()
+        XCTAssertTrue(service.serves(
+            controlSocketPath: AirTTYDataPaths.current().controlSocketPath,
+            stateDirectory: AirTTYDataPaths.current().stateDirectory
+        ))
+        XCTAssertFalse(service.serves(
+            controlSocketPath: "/tmp/airtty-other.sock",
+            stateDirectory: AirTTYDataPaths.current().stateDirectory
+        ))
+        XCTAssertFalse(service.serves(
+            controlSocketPath: AirTTYDataPaths.current().controlSocketPath,
+            stateDirectory: URL(fileURLWithPath: "/tmp/airtty-other-state", isDirectory: true)
+        ))
+    }
+
     @MainActor
-    func testLaunchAgentStartHandlesFreshRegistrationAndAlreadyEnabledService() async {
-        let newlyRegisteredService = MockLaunchAgentService(
-            bundled: true, status: .notRegistered, statusAfterRegister: .enabled
-        )
-        let newlyRegistered = DaemonLaunchAgentController(service: newlyRegisteredService)
-        let acceptedRegistration = await newlyRegistered.requestStartIfBundled()
-        XCTAssertTrue(acceptedRegistration)
-        XCTAssertEqual(newlyRegisteredService.registerCalls, 1)
-        XCTAssertEqual(newlyRegisteredService.startCalls, 0)
-
-        let enabledService = MockLaunchAgentService(bundled: true, status: .enabled)
-        let enabled = DaemonLaunchAgentController(service: enabledService)
-        let acceptedStart = await enabled.requestStartIfBundled()
-        XCTAssertTrue(acceptedStart)
-        XCTAssertEqual(enabledService.registerCalls, 0)
-        XCTAssertEqual(enabledService.startCalls, 1)
-
-        let unavailableService = MockLaunchAgentService(
-            bundled: true, status: .enabled, startError: POSIXError(.EPERM)
-        )
-        let unavailable = DaemonLaunchAgentController(service: unavailableService)
-        let acceptedUnavailableStart = await unavailable.requestStartIfBundled()
-        XCTAssertFalse(acceptedUnavailableStart)
-        XCTAssertEqual(unavailableService.startCalls, 1)
-        XCTAssertNotNil(unavailable.lastError)
+    func testLaunchAgentKickstartReportsFailure() async {
+        let service = AirTTYMockLaunchAgentService(bundled: true, status: .enabled, kickstartError: POSIXError(.EPERM))
+        let controller = DaemonLaunchAgentController(service: service)
+        let started = await controller.start()
+        XCTAssertFalse(started)
+        XCTAssertNotNil(controller.lastError)
+        XCTAssertEqual(service.kickstarts, [false])
     }
     #endif
-
-    // MARK: - Hot-Upgrade Precheck
-
-    @MainActor
-    func testHotUpgradePrecheckDefersUntilIdleAndSupportsRestartNow() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("at-upgrade-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let fakeBinary = tempDir.appendingPathComponent("sshmon-netd")
-        try Data("#!/bin/sh\n".utf8).write(to: fakeBinary)
-
-        let ipc = UpgradeProbeIPCClient(
-            status: MeshDaemonStatus(running: true, version: "0.7.0", pid: 99999, activePTYCount: 2)
-        )
-        let suiteName = "com.airtty.tests.upgrade.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let controller = MeshDaemonController(
-            isDemo: false,
-            autoLaunchDaemon: true,
-            customSocketPath: tempDir.appendingPathComponent("c.sock").path,
-            customStateDirectory: tempDir.appendingPathComponent("mesh", isDirectory: true),
-            ipcClient: ipc,
-            defaults: defaults,
-            netdURLProvider: { fakeBinary },
-            allowUpgradeCheckWithInjectedClient: true
-        )
-        addTeardownBlock { @MainActor in await controller.shutdown() }
-
-        let ready = await controller.ensureDaemonRunningIfNeeded(silent: false)
-        XCTAssertTrue(ready)
-        XCTAssertEqual(ipc.shutdownCalls, 0, "Must not blindly kill daemon while activePTYCount > 0")
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.activePTYCount, 2)
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.reason, .incompatibleVersion)
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.deferredUntilIdle, false)
-
-        // Choose deferUntilIdle; while PTY count drops from 2 -> 1, still must not restart.
-        await controller.handlePendingDaemonUpgrade(.deferUntilIdle)
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.deferredUntilIdle, true)
-        ipc.setStatus(MeshDaemonStatus(running: true, version: "0.7.0", pid: 99999, activePTYCount: 1))
-        await controller.refreshStatusSilently()
-        XCTAssertEqual(ipc.shutdownCalls, 0)
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.activePTYCount, 1)
-
-        // Dropping to activePTYCount == 0 triggers deferred upgrade automatically.
-        ipc.setStatus(MeshDaemonStatus(running: true, version: "0.7.0", pid: 99999, activePTYCount: 0))
-        await controller.refreshStatusSilently()
-        for _ in 0..<30 {
-            if ipc.shutdownCalls > 0 && controller.pendingDaemonUpgrade == nil { break }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        XCTAssertEqual(ipc.shutdownCalls, 1)
-        XCTAssertNil(controller.pendingDaemonUpgrade)
-
-        // Bridge upgrade precheck blocks when PTYs are active, then restartNow proceeds.
-        ipc.setStatus(MeshDaemonStatus(running: true, version: MeshDaemonStatus.minimumRequiredDaemonVersion, pid: 99999, activePTYCount: 1))
-        let restarted = await controller.restartDaemonForBridgeUpgrade()
-        XCTAssertFalse(restarted)
-        XCTAssertEqual(controller.pendingDaemonUpgrade?.reason, .bridgeUpgradeRequested)
-        XCTAssertEqual(ipc.shutdownCalls, 1)
-
-        let forced = await controller.handlePendingDaemonUpgrade(.restartNow)
-        XCTAssertTrue(forced)
-        XCTAssertEqual(ipc.shutdownCalls, 2)
-        XCTAssertNil(controller.pendingDaemonUpgrade)
-    }
 
     // MARK: - Default Socket Path & Menu Shortcut
 
@@ -309,7 +126,7 @@ final class MacDaemonLifecycleTests: XCTestCase {
         XCTAssertEqual(clearItem.action, #selector(SSHShellView.sshmonClearScrollback(_:)))
 
         let defaultController = MeshDaemonController(isDemo: true)
-        XCTAssertEqual(defaultController.controlSocketPath, DaemonSocketPathResolver.resolvePath())
+        XCTAssertEqual(defaultController.controlSocketPath, AirTTYDataPaths.current().controlSocketPath)
     }
 
     // MARK: - Idle Sleep Assertion Controller

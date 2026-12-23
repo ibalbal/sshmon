@@ -15,6 +15,7 @@ final class PolicyStubMeshIPCClient: MeshIPCClientProtocol, @unchecked Sendable 
     var statusError: Error?
     var policyError: Error?
 
+    func renegotiateControl(timeout: TimeInterval) async throws {}
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus {
         if let statusError { throw statusError }
         return statusToReturn

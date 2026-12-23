@@ -403,6 +403,7 @@ private final class HostSSHStubMeshIPCClient: MeshIPCClientProtocol, @unchecked 
     private(set) var lastProbedPort: Int?
     private(set) var createdShares: [MeshCreateShareRequest] = []
 
+    func renegotiateControl(timeout: TimeInterval) async throws {}
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { statusToReturn } }
     func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { statusToReturn } }
     func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { statusToReturn } }

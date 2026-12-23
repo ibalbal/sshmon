@@ -369,6 +369,7 @@ private final class UpgradeSyncStubMeshIPCClient: MeshIPCClientProtocol, @unchec
         lock.withLock { currentStatus.peers = peers }
     }
 
+    func renegotiateControl(timeout: TimeInterval) async throws {}
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
