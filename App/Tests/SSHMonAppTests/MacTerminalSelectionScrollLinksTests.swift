@@ -149,7 +149,7 @@ final class MacTerminalSelectionScrollLinksTests: XCTestCase {
         }
 
         transport.emitOutput("alpha beta gamma\r\nsecond line here\r\n")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
 
         let host = StubMacTerminalSurfaceHost(frame: NSRect(x: 0, y: 0, width: 320, height: 96))
         host.latestPresentedSnapshot = MacTerminalSnapshotFixture.makeSnapshot(
@@ -245,7 +245,7 @@ final class MacTerminalSelectionScrollLinksTests: XCTestCase {
         }
 
         transport.emitOutput("hello world foo bar\r\nsecond row text\r\n")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
 
         let host = StubMacTerminalSurfaceHost(frame: NSRect(x: 0, y: 0, width: 320, height: 96))
         host.latestPresentedSnapshot = MacTerminalSnapshotFixture.makeSnapshot(

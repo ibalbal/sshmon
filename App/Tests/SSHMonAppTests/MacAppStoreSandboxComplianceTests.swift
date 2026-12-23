@@ -27,7 +27,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
 
         let banner = "inproc-mas-ready$ echo ok\r\n"
         transport.emitOutput(banner)
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         let text = await terminalScreenText(of: core)
         XCTAssertTrue(text.contains("inproc-mas-ready$ echo ok"))
 
