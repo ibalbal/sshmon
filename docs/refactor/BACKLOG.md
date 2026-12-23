@@ -208,6 +208,7 @@
 - `AirTTYNetdKillTests.testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce`：报错「leader cancellation reaches both followers」，3 秒超时（direct 20261223-163450-4557）。当时机器上还在并发跑另一张卡的模拟器和测试，空闲时重跑通过。3 秒等待在高负载下偏紧，需要改成等待事件，而不是等待时长。
 - `AirTTYLocalPTYLaunchTypesTests.testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing`（`:749`）：脚本触发的 EOF 和 `forget(.terminating)` 之间存在竞态，偶尔返回 `terminationUnconfirmed(error: daemonUnavailable "PTY stream ended before close verdict")`，与期望的 `error: nil` 不一致（direct 20261223-165120-41247）。需要先确定产品语义：流在拿到判定之前结束，算哪一种结果。再在所有者处统一修正，或者让测试先确定性地等 EOF 处理完。门禁偶发会浪费整轮时间。
 - `P209ProviderLifetimeTests.testMonitorUntilClose`：脚本 socket 报 `unavailable`，随后抛出 `CancellationError`（mas 20261223-171732-92416，P2-05D-2 门禁；本卡没有改 Connection 相关代码，direct 同一提交通过）。
+- `TerminalRenderIntegrationDiagnosticsAndAccessibilityTests.testDiagnosticsModeSeparationPrivacyAndVisibleDebugHUDScreenshot`：报错 `"11" != "8"`（Debug HUD 不得延长空闲窗口或触发 GPU 提交）。失败出现在 direct 20261223-203857-73344（DATA-isolation 门禁），当时机器上还有另外 3 个代理在并发跑测试。RENDER-cadence 合入后的门禁曾经通过这条用例；它靠计数和计时来判断，需要纳入 GATE-determinism。
 - **处理方式（Claude 2026-12-23）**：三例都是测试用时长或调度顺序代替确定事件。开一张「门禁确定性」卡（P2-08 之前做），统一审查 SSHMonKit 和 App 中基于时长等待的用例（`waitForCondition`、`AirTTYTestWait` 固定秒数），改为等待所有者发出的事件，或者使用受控时钟。同时给门禁增加「失败用例单独重跑三次」的诊断输出，只用于定位，不作为放行依据。
 
 ### 体验发现 12-23 晚（详见 phase-2-evidence/handson-20261223/FINDINGS.md）
