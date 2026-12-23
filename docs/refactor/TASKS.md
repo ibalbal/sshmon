@@ -55,6 +55,7 @@
 | P2-11 | Codex → 返工 agy（用户 2026-12-13） | P2-01 | ✅ 5f0f9dc…0aacec2（[审查](cards/P2-11.review.md)：返工 2 轮后通过，独立 worktree 门禁 PASS） | 协议版本与能力握手（Claude 补充，用户 2026-12-12 同意）：统一复用 `proto.ProtocolHandshake`，`GET /v1/conn/hello`、请求带版本头、`upgradeRequired`、能力列表；对端同样握手；Swift 按能力而非字段存在判断。契约见 [P2-11-interface A 部分](cards/P2-11-interface.md)；一张卡分本机与对端两段；先于 P2-02b-1a 与 P2-09 [卡](cards/P2-11.md) |
 | PW-01 | 待定 | P2-01 | ⏸ | **暂不安排（用户 2026-12-12）**：Windows 客户端迁移到 P1/P2 新接口（删除旧 `/v1/bridge/pty` 等调用与 `MeshLinkType` 旧路由模型，共享 IPC、错误码、状态机与 golden）（全项目审阅 M6） |
 | **阶段 3 · Agent CLI** | | | | |
+| P3-00a | Claude 方案 → 实现方 | P2-08 | ⬜ | **会话持有进程拆分**（用户 2026-12-23 批准，P3-00 前置）：每个本机 PTY 由一个极小、协议冻结的持有进程持有（PTY 主端、shell、输出环形缓冲、退出码；参考 iTerm2 iTermServer、VS Code ptyHost）；netd 只做组网 / SSH / 仲裁 / API，启动时从 state-dir 重新接管持有进程。效果：netd 升级、崩溃、重启都不中断本机会话、托管会话和系统 ssh 回退会话（Go 内置 SSH 直连仍会断开并重连）。落地后 netd 的 `restartSafe` 恒为 true，删除「会话结束后再重启」的提示与等待逻辑。动工前先做 Codex 对抗审查 |
 | P3-00 | Claude | P2-08 | ⬜ | Agent 层接口契约，先定四项前置（PLAN §3.0）：最小领域模型（Workspace/Session/Run 身份，提前自 P4-01）、五引擎能力矩阵（交互 PTY 与结构化进程/RPC 两种执行方式）、审批状态机（唯一 `brokerNodeID`，可重同步不丢事件）、远端三种运行模式分开验收；补充号池 / 运行尝试 / PinnedConstraint / 跨域授权契约与各引擎实测（[方案](design/P3-account-switching.md) §9） |
 | P3-01 | agy | P3-00 | ⬜ | Catalog + **首个引擎** Adapter（发现/启动/解析/审批参数/配额），用于纵向闭环；首个引擎为 **Claude Code**（用户 2026-12-12） |
 | P3-02 | agy | P3-01 | ⬜ | SessionManager + EventBus（SSE） |
