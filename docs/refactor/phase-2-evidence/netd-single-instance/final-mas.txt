@@ -1,0 +1,15 @@
+** TEST BUILD SUCCEEDED **
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testLiveBilingualSwitchingUpdatesMainMenuStatusBarCatalogAndSummaryPillsWithoutRestart]' passed (0.041 seconds).
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testSelfNodeFilteringCleanBrandDirsAndSilentMeshServerSyncWithoutAutoMonitoring]' passed (0.690 seconds).
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testSplitTerminalRoutesFollowTheirOwnServiceEventsAfterMeshUpgrade]' passed (0.211 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.942 (0.943) seconds
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeTimesOutWhileEventRefreshIsHeld]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkObservationStopsBeforeShutdownCanTriggerANewEnsure]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkPreservesAnOperationErrorAcrossEpochs]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testIdleSleepAssertionControllerLifecycleWithMockBackend]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testMainMenuHasQuitAndStopBackgroundDaemonOptCmdQAndPreservesCmdK]' passed (0.006 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.019 (0.021) seconds
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.961 (0.964) seconds
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.961 (0.965) seconds

@@ -1,0 +1,8 @@
+Test Suite 'MeshIPCRestartTests' started at 2026-12-23 16:06:59.788.
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testAConflictWithoutTheSessionsChangedCodeStaysAnAPIError]' started.
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testAConflictWithoutTheSessionsChangedCodeStaysAnAPIError]' passed (0.002 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testPendingRestartDecodesTheLiveSessionIDs]' started.
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testPendingRestartDecodesTheLiveSessionIDs]' passed (0.001 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testRestartSendsTheConfirmedSessionsAndMapsARefusalToSessionsChanged]' started.
+Test Case '-[SSHMonSSHMacTests.MeshIPCRestartTests testRestartSendsTheConfirmedSessionsAndMapsARefusalToSessionsChanged]' passed (0.001 seconds).
+Test Suite 'MeshIPCRestartTests' passed at 2026-12-23 16:06:59.792.

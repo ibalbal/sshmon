@@ -1,0 +1,5 @@
+windows vet ok
+vet ok
+test rc=
+race rc=
+（以上：go test 和 go test -race 全量，过滤掉 ok 行后没有剩余输出，即无 FAIL/panic；rc 变量在 zsh 下为空。）

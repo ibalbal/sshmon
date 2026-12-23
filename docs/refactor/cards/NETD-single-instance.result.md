@@ -589,3 +589,114 @@ Go 工具链：`/opt/homebrew/opt/go@1.25/bin`（与 `mesh/go.mod` 和 `scripts/
 - 违规自报：曾误执行一次 `git diff --no-index /dev/null /dev/null`。这是空操作，没有读 `.git`。
 
 门禁修复（2026-12-23）：把 `AutonomySyncState` 和 `AutonomyDefaultsStore` 从 `AutonomyAndQuotaSettingsView.swift` 原样搬到同目录新文件 `AutonomyDefaultsStore.swift`（189 行），逻辑一行未改。各文件只留自己用到的 import：视图文件（164 行）只留 SSHMonCore 和 SwiftUI；存储文件用 AppKit、Foundation、SSHMonCore、SSHMonSSHMac、SSHMonShared、SwiftUI。检查结果：check-apple-standards、App build-for-testing、check-go-file-size、check-unwired-hooks 全部通过（rc=0）。
+
+## 最终审查返工（2026-12-23，Codex final REJECT）
+
+审查原文：`docs/refactor/dispatch/NETD-single-instance-final-review-codex.last.md`。契约见 P2-11 接口卡「补丁 F.3」，WIRE.md §daemonStatus 已同步。
+
+### 逐条做法
+
+**P0-1 测试不再可能拉起真实 LaunchAgent。**
+- 模式判定只在 `resolveRunMode()` 一处。托管模式只在三个条件同时成立时选：默认数据根（`!dataRoot.isOverridden`）、没有自定义路径、App 打包了 plist。其余一律随 App 模式，而且不调用任何 launchd 接口。
+- 控制器改为接收 `dataRoot: AirTTYDataPaths.Root`。`Root.isOverridden` 由 `socketTier == .override` 得出。
+- `DaemonLaunchAgentController.init` 不再查询 `currentStatus()`，初始状态是 `.unknown`。
+- 删掉了 `serves`、`canManage`（原先按路径判断，与模式判定重复）。
+- 新测试 `testOverriddenDataRootRunsWithTheAppAndNeverAsksLaunchd`：覆盖根目录，plist 已打包，代理已启用。结果是随 App 模式，mock 的所有 launchd 调用计数（`serviceCalls`）为 0。
+- 测试用的假 netd 改为「临时 home 下的默认根」，所以托管模式的用例仍然全部落在临时目录里。
+
+**P0-2 确认之后会话变了，就不执行。**
+- 新增 `POST /v1/restart {"confirmedSessions":[…]}`（`control_restart.go`）。`ptyhost.SealIfSessionsAre` 在同一把锁里完成两件事：封住新会话，并比对存活集合是否与确认时完全一致（数量、ID、无重复，且没有正在启动的会话）。
+  - 一致：先写 200，再 `RequestShutdown`，以 76 退出。
+  - 不一致：返回 409 `{"code":"sessionsChanged"}`，什么都不做。
+- `pendingRestart` 增加 `sessions`，确认框绑定的是这组 ID。
+- App 侧：`.restartPending(sessions:)` 走 `client.restart`，`MeshIPCError.sessionsChanged` 时横幅显示「本机会话已变化，未执行重启。」。
+- 只有 netd 无应答时（`.unresponsive`，或者旧 netd 返回 `target=localNetd`、`sessions=nil`）才走 `kickstart -k` 或释放管道。这时确认文案是「将结束全部本机会话（数量未知）。」。
+
+**P0-3 随 App 模式下，有会话时被批准了后台运行。**
+- 判定为托管模式，但 App 自己的子进程还在时，先对它发 `restart(confirmedSessions: [])`。这复用了同一个原子封口：子进程空闲才会以 76 退出，App 等它退出后交给 launchd。只要子进程还有会话或正在启动会话，netd 就拒绝，App 继续保持随 App 模式。没有新增交接协议。
+- 子进程会话数从大于 0 降到 0 时（`applyStatus` → `ensureAfterChildBecameIdle`），重新跑一次 ensure，由模式判定决定是否交接。
+- 退出确认：随 App 模式下子进程有会话时，`applicationShouldTerminate` 弹出 NSAlert「退出将结束 N 个本机会话」，选项是「退出」和「取消」。⌥⌘「退出并停止后台会话」本身已表明意图，不再弹框。
+- 数量来自 `MeshDaemonController.sessionsEndingOnQuit`：只在 withApp 且有子进程时取 `activePTYCount`，否则为 0。
+
+**P1-4**：在等锁**之前**，用 `StatExecutableImage` 记录程序文件指纹（`Config.Executable`）。测试 `TestImageRecordedBeforeTheLockWaitSeesAReplacementDuringTheWait` 覆盖这一点。
+
+**P1-5**：创建失败、授权失效等释放预约的路径，都通过 `m.updateSessions(releasePendingLocked)` 完成。`updateSessions` 在会话数变化或 `pendingSessions` 减少时，由唯一的所有者发出事件，pending 状态因此能推进。测试是 `TestReleasedLaunchReservationRestartsAPendingDaemon`，以及 `session_count_test` 的新期望值。
+
+**P1-6**：只有连续两次检查（间隔 5 s）看到同一个新指纹，并且文件是可执行的普通文件，才判定为「已替换」。安装过程中的中间态会重置候选指纹。测试是 `TestReplacementWaitsForAStableExecutableFile`。
+
+**P1-7**：`ensureRegistered()` 改为 throws。注册失败时显示 `.backgroundUnavailable(reason:)`「无法启用后台运行：<原因>」，并提供「重试」按钮。「重试」接通的是 `retryBackgroundRegistration()`，它会重新跑 ensure 并真正再次注册；测试里 `registerCalls` 从 1 变为 2，之后由 launchd 接管。
+
+**P1-8**：横幅只有一个所有者，即控制器的 `netdNotices`，顺序是 `[netd 自身（lifecycleNotice ?? pendingRestart）, backgroundNotice]`。批准提示和注册失败另存在 `backgroundNotice`，只由模式判定写入。两条同时存在时都显示，各带自己的按钮，netd 的那条在前。`NetdNoticeCallout` 逐条渲染。测试是 `testApprovalDoesNotHideAPendingRestart`。
+
+**P2-9**：删除了 `--watch-ppid` 和 `startParentWatchdog`（`ppid_unix.go` 和 `ppid_windows.go` 整个文件删除）。父进程生命周期只剩 stdin EOF 这一种机制。
+
+### 删除的符号（`rg` 范围 App Packages mesh scripts，不含 .md，全部零命中）
+`SealIfIdle`、`startParentWatchdog`、`watchPPID`、`func serves(`、`.serves(`、`canManage(`、`ensureRegisteredIfBundled`、`netdNoticeAction`、`var netdNotice`、`MeshPendingRestart(liveSessions:`、`restartPending(liveSessions:`。
+`--watch-ppid` 只剩 3 处命中，都在 `TestWatchPPIDFlagIsGone` 里，用来断言该 flag 已不存在。被删除的测试是 `seal_if_idle_test.go` 和 `testSystemLaunchAgentServesOnlyTheDefaultPaths`。
+
+### 锁体（新增或修改）
+- `ptyhost.SealIfSessionsAre`（在 `m.mu` 内）：只比较 `pendingSessions`、`sessions` 的键和传入的切片，然后设置 `sealed`。不调用外部代码。
+- `ptyhost.SessionIDs`（在 `m.mu` 内）：复制键并排序。
+- `ptyhost.updateSessions`：锁内只执行传入的 `*Locked` 变更并计算 `changed`，回调在解锁之后调用。
+- Swift 生产代码没有新增锁，全部在 MainActor 上。测试 mock（`AirTTYMockLaunchAgentService`、`SequencedUpgradeIPCClient.restart`）的锁体只做计数和取值，`restart` 的应答闭包在锁外调用。
+
+### 测试（先 RED 后 GREEN，全部使用临时根目录）
+- **Go RED**：`final-go-red.txt`。采用接口先行、保留旧行为的方式，8 个用例在断言处失败。
+- **Go GREEN**：`final-go-green-targeted.txt`。Go 全量 vet + test + `-race`：`final-go-full-race.txt`，64 个包 ok，rc=0。
+- **SPM RED**：`final-spm-restart-red.txt`。做法是删掉 409 → `sessionsChanged` 的映射，断言因此失败。
+- **SPM GREEN**：`final-spm-restart-green.txt`，3/3。
+- **App RED**：`final-app-red.txt`。对第 1、2、3、7、8 条同时做 5 处变异：去掉 `isOverridden` 判断、跳过子进程交接、吞掉注册错误、批准提示遮住其他横幅、跳过 `/v1/restart`。对应的 6 个用例全部失败（23 处断言）。
+- **App GREEN**：见下方「结果」。
+
+### 结果（最终代码，全部使用临时根目录）
+- **macOS App 全量**：532 个测试，0 失败。证据：`final-app-full.txt`。其中 `MacDaemonLifecycleTests` 加 `AirTTYNetdSingleInstanceTests` 共 37 个，全部通过。netd 夹具已用本轮 Go 源码重新构建，路径是 `.build/netd-fixture`。
+- **Kill 用例连跑 10 次**：每次 6 个，10 次全部 0 失败。证据：`final-kill-x10.txt`。
+- **SSHMonKit 全量**：0 失败，Core 1044、SSHMac 97（1 跳过）、Shared 35 等。证据：`final-sshmonkit-full.txt`。
+- **MAS**：build-for-testing 成功；`BilingualAndMeshIntegrationTests` 加 `MacDaemonLifecycleTests`（MAS 下共 10 个）通过。证据：`final-mas.txt`。
+- **三项检查**：`check-go-file-size`、`check-unwired-hooks`、`check-apple-standards` 全部 PASS。证据：`final-checks.txt`。`daemon.go` 缩到 3612 行，allowlist 上限随之从 3614 降到 3612。
+
+### 自查（AGY-CODE-RULES 第 2 节）
+- **单例与静态缓存**：没有新增。
+- **豁免标志与测试分支**：没有。托管模式的判定只看数据根和 plist。测试用「临时 home 下的默认根」来走托管路径，没有专为测试开的开关。
+- **错误处理**：没有 `try?`，没有空 catch。`retireIdleChild` 分开处理两种情况：`sessionsChanged` 表示子进程有会话，保留；其他错误记 NSLog 后同样保留子进程，下次 ensure 再问。
+- **didSet**：没有新增。
+- **测试等待**：没有用 sleep，全部等事件或状态。
+- **确认对象**：在弹框时绑定。`restartPending(sessions:)` 由 netd 原子比对；兜底路径比对当时的 `netdNotices`。不一致时都报「已变化，未执行」。
+- **文件行数**：
+  - `MeshDaemonController.swift` 482 行；`+NetdLifecycle` 385 行；新文件 `+NetdNotices` 95 行；`NetdNotice.swift` 92 行。
+  - `NetdNoticeCallout` 56 行；`ApplicationDelegate.swift` 453 行。
+  - 测试文件：`+RunModes` 358 行，`+Process` 339 行，`TestSupport` 308 行。
+- **未做自动化测试的部分**：`ApplicationDelegate.confirmQuitEnding` 的 NSAlert 弹框本身。它的数量来源 `sessionsEndingOnQuit` 已有断言：有会话时为 2，launchd 接管后为 0。
+
+### 偏差与说明
+- **等待批准期间注册的结果**：若注册后状态是 `notRegistered` 或 `unknown`（不抛错，但也没启用），同样显示 `backgroundUnavailable`，原因写「登录项未能启用」。这样不会静默降级。
+- **空闲交接的触发**：只在子进程会话数从大于 0 变为 0 时，以及每次 ensure 时检查。如果用户批准的时候子进程本来就空闲，要等下一次 ensure 才交接。
+  - 会触发 ensure 的事件有：链路断开、恢复、点「重试」、App 启动。
+  - 本卡没有新增轮询，也没有监听登录项状态变化。
+- **夹具进程（只停了我自己启动的）**：
+  - 本轮发现一个 11:05 残留的 `connection-ssh` 夹具，pid 47344，来自本工作区早先一次 kill 测试。已用 SIGTERM 停掉，并删除了它的临时目录。
+  - 现在没有残留的测试进程。
+
+### 现场事故 2（必须告知）
+- **经过**：15:48 做 RED 时，`TestWatchPPIDFlagIsGone` 临时恢复了旧 flag，而且没有传路径。`runDaemonCmd` 因此解析到用户的默认路径，在真实状态目录上起了一个 netd。当时用户的 netd 没有运行。
+- **影响**：
+  - `~/Library/Application Support/AirTTY/mesh/netd.lock` 和 `session.json` 的修改时间变成 15:48。我没有读这两个文件。
+  - 进程退出时删除了它自己的 socket，`run/` 的修改时间因此变成 15:53。
+- **处理**：我用 SIGTERM 停掉了自己的测试进程（pid 79633），它正常退出。
+- **结构性修复**：
+  - 该测试改为传临时路径。
+  - `runDaemonCmd` 在 `testing.Testing()` 下，没有给出 `--state-dir` 或 `--control-socket` 就拒绝运行。对应测试是 `TestDaemonCommandRefusesDefaultPathsInTests`。
+  - 这条守卫的 RED 只做了编译级验证：在旧代码上跑它，本身就会再次触碰默认路径，所以没有实际运行。
+
+源码复审返工（2026-12-23，复审原文：`docs/refactor/dispatch/NETD-single-instance-final-rereview-codex.last.md`）：
+
+- **改动**：P1-6 判断程序文件「可执行」的方式，从 `Perm()&0o111` 改为以当前进程身份调用 `unix.Access(path, unix.X_OK)`。
+  - 实现：`executableByThisProcess`，Unix 版在 `daemon_restart_unix.go`，Windows 版在 `daemon_restart_windows.go`；Windows 没有执行位，所以一律视为可执行。
+- **新测试**：`TestReplacementNeedsAFileThisProcessMayExecute`。
+  - 场景：文件权限为 0o011，即有执行位，但文件所有者（也就是当前用户）不能执行。这种情况不能判定为程序已替换；改成 0o744 之后才判定。
+  - RED：用旧写法时该测试失败。GREEN：改用新写法后通过。证据：`final-access-red.txt`、`final-access-green.txt`。
+- **全量验证**：
+  - Go vet 通过（含 `GOOS=windows`）。
+  - Go 全量测试加 `-race`：没有失败。证据：`final-access-go-full-race.txt`。
+  - `check-go-file-size`：PASS。
+- **不修**：旧 netd 返回的 `pendingRestart` 缺少 `sessions`。这个字段是本卡新加的，从未发布过不带 `sessions` 的版本，按裁定不做兼容。

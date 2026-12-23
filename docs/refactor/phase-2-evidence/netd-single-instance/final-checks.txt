@@ -1,0 +1,3 @@
+PASS: Go file size limits (394 non-test files scanned, 69 legacy exceptions).
+PASS: All non-allowlisted optional hooks are wired (141 scanned, 129 wired, 12 allowlisted across 763 files).
+PASS: All Apple development standard checks passed (with 30 advisory warning(s))!
