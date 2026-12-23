@@ -208,6 +208,8 @@
 - **建立 `--exit-with-parent` 管道与设置 CLOEXEC 分成了两步**：如果此时并发拉起其他进程，管道写端可能泄漏给对方，App 崩溃后 EOF 会延迟到达。
 - 在 Xcode 界面里直接运行 App 测试会立即停止，因为没有 `TEST_RUNNER_AIRTTY_DATA_ROOT`。需要在 scheme 或 test plan 里配置一个按运行生成的临时根目录（注意 sun_path 长度）。
 
-### P1 · 门禁偶发失败两例（Claude 2026-12-23，NETD-single-instance 门禁中发现，均与本卡改动无关）
+### P1 · 门禁偶发失败（同一类问题已出现 3 次，需要单独开卡统一处理，不要逐个修补）（Claude 2026-12-23，NETD-single-instance 门禁中发现，均与本卡改动无关）
 - `AirTTYNetdKillTests.testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce`：报错「leader cancellation reaches both followers」，3 秒超时（direct 20261223-163450-4557）。当时机器上还在并发跑另一张卡的模拟器和测试，空闲时重跑通过。3 秒等待在高负载下偏紧，需要改成等待事件，而不是等待时长。
 - `AirTTYLocalPTYLaunchTypesTests.testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing`（`:749`）：脚本触发的 EOF 和 `forget(.terminating)` 之间存在竞态，偶尔返回 `terminationUnconfirmed(error: daemonUnavailable "PTY stream ended before close verdict")`，与期望的 `error: nil` 不一致（direct 20261223-165120-41247）。需要先确定产品语义：流在拿到判定之前结束，算哪一种结果。再在所有者处统一修正，或者让测试先确定性地等 EOF 处理完。门禁偶发会浪费整轮时间。
+- `P209ProviderLifetimeTests.testMonitorUntilClose`：脚本 socket 报 `unavailable`，随后抛出 `CancellationError`（mas 20261223-171732-92416，P2-05D-2 门禁；本卡没有改 Connection 相关代码，direct 同一提交通过）。
+- **处理方式（Claude 2026-12-23）**：三例都是测试用时长或调度顺序代替确定事件。开一张「门禁确定性」卡（P2-08 之前做），统一审查 SSHMonKit 和 App 中基于时长等待的用例（`waitForCondition`、`AirTTYTestWait` 固定秒数），改为等待所有者发出的事件，或者使用受控时钟。同时给门禁增加「失败用例单独重跑三次」的诊断输出，只用于定位，不作为放行依据。
