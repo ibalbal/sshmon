@@ -1,0 +1,25 @@
+RED — local menu and row reservation
+Test Suite 'Selected tests' started at 2026-12-23 19:12:07.746.
+Test Case '-[SSHMonAppTests.MacParityTests testLocalMenuAndSearchLayout]' started.
+App/Tests/SSHMonAppTests/MacParityTests.swift:19: error: -[SSHMonAppTests.MacParityTests testLocalMenuAndSearchLayout] : XCTAssertTrue failed
+App/Tests/SSHMonAppTests/MacParityTests.swift:26: error: -[SSHMonAppTests.MacParityTests testLocalMenuAndSearchLayout] : XCTAssertLessThan failed: ("20") is not less than ("20")
+Test Case '-[SSHMonAppTests.MacParityTests testLocalMenuAndSearchLayout]' failed (0.524 seconds).
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.524 (0.525) seconds
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.524 (0.525) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 19:12:08.272.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.524 (0.526) seconds
+** TEST FAILED **
+RED — highlight contrast before changing ink
+App/Tests/SSHMonAppTests/MacParityTests.swift:84: error: -[SSHMonAppTests.MacParityTests testLocalMenuAndSearchLayout] : XCTAssertGreaterThanOrEqual failed: ("1.7338247") is less than ("4.5")
+App/Tests/SSHMonAppTests/MacParityTests.swift:84: error: -[SSHMonAppTests.MacParityTests testLocalMenuAndSearchLayout] : XCTAssertGreaterThanOrEqual failed: ("1.0823735") is less than ("4.5")
+App/Tests/SSHMonAppTests/MacParityTests.swift:84: error: -[SSHMonAppTests.MacParityTests testLocalMenuAndSearchLayout] : XCTAssertGreaterThanOrEqual failed: ("1.7338247") is less than ("4.5")
+RED — overscan after reserving grid rows, before clipping
+Test Suite 'Selected tests' started at 2026-12-23 19:53:55.688.
+App/Tests/SSHMonAppTests/MacParityTests.swift:78: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testRemoteSearchAcrossScreens] : XCTAssertGreaterThanOrEqual failed: ("0.0") is less than ("44.0")
+App/Tests/SSHMonAppTests/MacParityTests.swift:78: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testRemoteSearchAcrossScreens] : XCTAssertGreaterThanOrEqual failed: ("0.0") is less than ("44.0")
+App/Tests/SSHMonAppTests/MacParityTests.swift:78: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testRemoteSearchAcrossScreens] : XCTAssertGreaterThanOrEqual failed: ("0.0") is less than ("44.0")
+App/Tests/SSHMonAppTests/MacParityTests.swift:78: error: -[SSHMonAppTests.MacParityTests testLocalMenuAndSearchLayout] : XCTAssertGreaterThanOrEqual failed: ("0.0") is less than ("44.0")
+App/Tests/SSHMonAppTests/MacParityTests.swift:78: error: -[SSHMonAppTests.MacParityTests testLocalMenuAndSearchLayout] : XCTAssertGreaterThanOrEqual failed: ("0.0") is less than ("44.0")
+App/Tests/SSHMonAppTests/MacParityTests.swift:78: error: -[SSHMonAppTests.MacParityTests testLocalMenuAndSearchLayout] : XCTAssertGreaterThanOrEqual failed: ("0.0") is less than ("44.0")
+Test Suite 'Selected tests' failed at 2026-12-23 19:53:59.073.
+** TEST FAILED **

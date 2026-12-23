@@ -1,0 +1,18 @@
+App/macOS/App/AppModel+TerminalColdRestore.swift:36:        guard let plan = await coldRestoreCoordinator.buildRestorePlan(
+App/macOS/App/AppModel+TerminalColdRestore.swift:51:                if let leaf = tabPlan.leaves.first { restoreLocalLeaf(leaf, trigger: .selection) }
+App/macOS/App/AppModel+TerminalColdRestore.swift:147:    func restoreLocalLeaf(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) {
+App/macOS/App/AppModel+TerminalColdRestore.swift:306:        let manifest = MacWorkspaceLayoutManifest(workbenchTabs: workbenchTabs, windows: windowRecords)
+App/macOS/App/AppModel+TerminalColdRestore.swift:307:        try workspaceLayoutStore.save(manifest, forAccountID: accountID)
+App/macOS/App/AppModel+SessionManagement.swift:230:            restoreLocalLeaf(leaf, trigger: .request)
+50:            if tabPlan.isLocal {
+51:                if let leaf = tabPlan.leaves.first { restoreLocalLeaf(leaf, trigger: .selection) }
+67:                for tabPlan in windowPlan.tabs where !tabPlan.isLocal {
+203:        guard let primaryLeaf = tabPlan.leaves.first(where: { $0.sessionID == tabPlan.tabID }) ?? tabPlan.leaves.first,
+218:            primary.splitContainer.restoreSplitLayout(tree: tabPlan.splitTree, companions: companions)
+274:                splitTree: TerminalSplitTree(leaf: live.id),
+275:                leaves: [leaf]
+330:        var tree = session.splitContainer.splitTree
+331:        let leaves = session.splitContainer.panes.map { pane in
+265:        var splitTree = tab.splitTree
+277:            splitTree: splitTree,
+278:            leaves: leafPlans
