@@ -1,6 +1,7 @@
 package ptyhost
 
 import (
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -15,16 +16,18 @@ const terminatedSessionLimit = 1024
 // Host owns every persistent PTY session on this machine: creation under memory and grant
 // budgets, lookup, listing, multi-client attachment, detach/resume, and teardown.
 type Host struct {
-	mu                  sync.Mutex
-	sessions            map[string]*Session
-	idPrefix            string
-	terminated          [terminatedSessionLimit]string
-	nextTerminated      int
-	pendingSessions     int
-	pendingRingBytes    int64
-	pendingByGrant      map[string]int
-	pendingRingGrant    map[string]int64
-	pendingShares       map[*shareLaunch]struct{}
+	mu               sync.Mutex
+	sessions         map[string]*Session
+	idPrefix         string
+	terminated       [terminatedSessionLimit]string
+	nextTerminated   int
+	pendingSessions  int
+	pendingRingBytes int64
+	pendingByGrant   map[string]int
+	pendingRingGrant map[string]int64
+	pendingShares    map[*shareLaunch]struct{}
+	// sealed is set once by SealIfIdle; afterwards the host launches nothing.
+	sealed              bool
 	observer            func(proto.PTYSessionInfo, bool)
 	now                 func() time.Time
 	afterFunc           func(time.Duration, func()) timer
@@ -237,6 +240,23 @@ func (m *Host) RevokeByGrantOrShare(grantID, shareID string) int {
 		s.Terminate()
 	}
 	return len(victims)
+}
+
+// ErrHostSealed reports a launch after SealIfIdle sealed the host.
+var ErrHostSealed = errors.New("pty host is restarting")
+
+// SealIfIdle seals the host when it has no session, live or launching, and
+// reports whether it did. A sealed host launches nothing, so the caller may
+// restart the process without ending a session. The decision and the seal are
+// one step under m.mu, so no session can start between them.
+func (m *Host) SealIfIdle() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.sessions) != 0 || m.pendingSessions != 0 {
+		return false
+	}
+	m.sealed = true
+	return true
 }
 
 func (m *Host) CloseAll() {

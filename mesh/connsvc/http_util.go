@@ -188,6 +188,8 @@ func errorStatus(code conn.ErrorCode) int {
 	switch code {
 	case conn.ErrCodeUpgradeRequired:
 		return http.StatusPreconditionFailed
+	case conn.ErrCodeHelloRequired:
+		return http.StatusPreconditionRequired
 	case conn.ErrCodeSessionNotFound:
 		return http.StatusNotFound
 	case conn.ErrCodeSessionTerminated:

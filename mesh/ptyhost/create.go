@@ -188,6 +188,10 @@ func (m *Host) reserveSlot(sessionID string, caller Caller, requestedRing int, l
 	var live *Session
 	var err error
 	m.updateSessions(func() {
+		if m.sealed {
+			err = ErrHostSealed
+			return
+		}
 		if existing := m.sessions[sessionID]; existing != nil {
 			if !existing.isClosed() {
 				live = existing

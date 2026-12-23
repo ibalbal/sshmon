@@ -222,9 +222,11 @@ type Daemon struct {
 	cancel       context.CancelFunc
 	shutdownCh   chan struct{}
 	shutdownOnce sync.Once
-	closeOnce    sync.Once
-	workerMu     sync.Mutex
-	wg           sync.WaitGroup
+	// restart is the binary-replacement restart (P2-11 patch F.2).
+	restart   executableRestart
+	closeOnce sync.Once
+	workerMu  sync.Mutex
+	wg        sync.WaitGroup
 
 	stateMu          sync.RWMutex
 	stateWrite       stateTx
@@ -307,6 +309,7 @@ type Daemon struct {
 	httpTransport       *http.Transport
 	httpClient          *http.Client
 	wsDialer            *websocket.Dialer
+	stateLock           *stateDirLock
 	controlLn           net.Listener
 	controlSrv          *http.Server
 	controlToken        string
@@ -373,6 +376,9 @@ func relayQUICConfig() *quic.Config {
 }
 
 func (d *Daemon) Start() error {
+	if err := d.watchExecutable(); err != nil {
+		return err
+	}
 	if d.lanDiscoverer == nil {
 		d.lanDiscoverer = startLANDiscoverer(d, d.cfg.LANMulticastPort)
 	}
@@ -412,6 +418,8 @@ func (d *Daemon) Start() error {
 
 func (d *Daemon) Close() error {
 	d.closeOnce.Do(func() {
+		// Released last: a successor may start only after this instance is gone.
+		defer d.stateLock.Release()
 		d.RequestShutdown()
 		d.cancelWorkers()
 		if d.stopConnPrefs != nil {
@@ -440,9 +448,8 @@ func (d *Daemon) Close() error {
 			c()
 		}
 		if d.controlLn != nil {
-			_ = d.controlLn.Close()
+			_ = d.controlLn.Close() // The listener removes only its own published path entry.
 		}
-		cleanupControlSocket(d.cfg.ControlSocket)
 
 		d.closeActiveConns()
 
@@ -453,30 +460,9 @@ func (d *Daemon) Close() error {
 			d.resumableManager.CloseAll()
 		}
 
-		if d.quicListener != nil {
-			_ = d.quicListener.Close()
-		}
-		if d.quicTransport != nil {
-			_ = d.quicTransport.Close()
-		}
-		if d.magicsock != nil {
-			_ = d.magicsock.Close()
-		}
-		d.wg.Wait()
+		d.closeMeshTransport()
 	})
 	return nil
-}
-
-// ShutdownCh returns a channel closed when graceful shutdown is requested (via /v1/shutdown, Close, or parent watchdog).
-func (d *Daemon) ShutdownCh() <-chan struct{} {
-	return d.shutdownCh
-}
-
-// RequestShutdown triggers graceful daemon shutdown on all platforms (including Windows where SIGTERM signaling is unavailable).
-func (d *Daemon) RequestShutdown() {
-	d.shutdownOnce.Do(func() {
-		close(d.shutdownCh)
-	})
 }
 
 // ControlAddr returns the actual bound control listener address (useful when bound to tcp://127.0.0.1:0).
