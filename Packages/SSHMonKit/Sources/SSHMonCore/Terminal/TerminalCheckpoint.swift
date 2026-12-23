@@ -10,6 +10,7 @@ public struct TerminalCheckpoint: Sendable, Equatable {
     public let shellGeneration: UInt64?
     public let accountID: String
     public let hostNodeID: String
+    public let serverID: String?
     public let cols: Int
     public let rows: Int
     public let state: Data
@@ -25,6 +26,7 @@ public struct TerminalCheckpoint: Sendable, Equatable {
         shellGeneration: UInt64?,
         accountID: String,
         hostNodeID: String,
+        serverID: String? = nil,
         cols: Int,
         rows: Int,
         state: Data,
@@ -39,6 +41,7 @@ public struct TerminalCheckpoint: Sendable, Equatable {
             shellGeneration: shellGeneration,
             accountID: accountID,
             hostNodeID: hostNodeID,
+            serverID: serverID,
             cols: cols,
             rows: rows,
             state: state,
@@ -56,6 +59,7 @@ public struct TerminalCheckpoint: Sendable, Equatable {
         shellGeneration: UInt64?,
         accountID: String,
         hostNodeID: String,
+        serverID: String? = nil,
         cols: Int,
         rows: Int,
         state: Data,
@@ -70,6 +74,7 @@ public struct TerminalCheckpoint: Sendable, Equatable {
         self.shellGeneration = shellGeneration
         self.accountID = accountID
         self.hostNodeID = hostNodeID
+        self.serverID = serverID
         self.cols = cols
         self.rows = rows
         self.state = state
@@ -92,6 +97,7 @@ extension TerminalCheckpoint {
         let sessionID: UUID
         let accountID: String
         let hostNodeID: String
+        let serverID: String?
         let ptySessionID: String?
         let stateBytes: Int
     }
@@ -103,6 +109,7 @@ extension TerminalCheckpoint {
         let shellGeneration: UInt64?
         let accountID: String
         let hostNodeID: String
+        let serverID: String?
         let cols: Int
         let rows: Int
         let title: String
@@ -144,6 +151,7 @@ extension TerminalCheckpoint {
             shellGeneration: shellGeneration,
             accountID: accountID,
             hostNodeID: hostNodeID,
+            serverID: serverID,
             cols: cols,
             rows: rows,
             title: title,
@@ -175,7 +183,10 @@ extension TerminalCheckpoint {
         let corrupt = CocoaError(.fileReadCorruptFile)
         guard fileSize >= versionByteEnd else { throw corrupt }
         let handle = try FileHandle(forReadingFrom: url)
-        defer { do { try handle.close() } catch {} }
+        defer {
+            do { try handle.close() }
+            catch { TerminalCheckpointStore.report("close-metadata", error) }
+        }
 
         guard let prefix = try handle.read(upToCount: min(fileSize, lengthByteEnd)),
               prefix.count >= versionByteEnd,
@@ -208,6 +219,7 @@ extension TerminalCheckpoint {
             sessionID: sessionID,
             accountID: metadata.accountID,
             hostNodeID: metadata.hostNodeID,
+            serverID: metadata.serverID,
             ptySessionID: metadata.ptySessionID,
             stateBytes: stateCount
         )
@@ -254,6 +266,7 @@ extension TerminalCheckpoint {
             shellGeneration: metadata.shellGeneration,
             accountID: metadata.accountID,
             hostNodeID: metadata.hostNodeID,
+            serverID: metadata.serverID,
             cols: metadata.cols,
             rows: metadata.rows,
             state: state,

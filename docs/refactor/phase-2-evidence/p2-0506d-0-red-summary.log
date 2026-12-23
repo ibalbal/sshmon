@@ -1,0 +1,15 @@
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:5:37: error: cannot find type 'TerminalSessionAction' in scope
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:8:50: error: cannot find type 'TerminalSessionKey' in scope
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:23:33: error: cannot find type 'TerminalSessionKey' in scope
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:31:13: error: cannot find type 'TerminalSessionGroup' in scope
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:29:33: error: cannot find type 'TerminalSessionKey' in scope
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:30:34: error: cannot find type 'TerminalSessionKey' in scope
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:38:52: error: cannot find type 'TerminalSessionGroup' in scope
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDirectoryTests.swift:99:71: error: cannot find type 'TerminalSessionGroup' in scope
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointServerTests.swift:9:78: error: extra argument 'serverID' in call
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointServerTests.swift:16:76: error: extra argument 'serverID' in call
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointServerTests.swift:16:76: error: value of type 'TerminalCheckpoint' has no member 'serverID'
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointServerTests.swift:44:62: error: extra argument 'serverID' in call
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointServerTests.swift:61:93: error: extra argument 'serverID' in call
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointServerTests.swift:76:50: error: value of type 'TerminalCheckpoint' has no member 'serverID'
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointServerTests.swift:81:61: error: extra argument 'serverID' in call

@@ -1,0 +1,151 @@
+import Foundation
+
+public enum TerminalSessionDirectory {
+    public static func rows(_ input: TerminalSessionDirectoryInput) -> [TerminalSessionGroup: [TerminalSessionRow]] {
+        guard !input.accountID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [:] }
+
+        var sources: [TerminalSessionKey: Sources] = [:]
+        for tab in input.openTabs {
+            if let current = sources[tab.key]?.tab, current.directoryOrder >= tab.directoryOrder { continue }
+            sources[tab.key, default: Sources()].tab = tab
+        }
+        for checkpoint in input.checkpoints {
+            if case .direct(let id) = checkpoint.key, id != checkpoint.sessionID { continue }
+            if let current = sources[checkpoint.key]?.checkpoint, current.savedAt >= checkpoint.savedAt { continue }
+            sources[checkpoint.key, default: Sources()].checkpoint = checkpoint
+        }
+        for (node, list) in input.hostLists {
+            guard case .listed(let role, let sessions) = list else { continue }
+            for info in sessions where role == .owner || info.opener.kind == .share {
+                let id = TerminalSessionKey.hosted(accountID: input.accountID, hostNodeID: node,
+                                                   ptySessionID: info.ptySessionID)
+                sources[id, default: Sources()].info = info
+            }
+        }
+        for (id, failure) in input.pendingRemovals {
+            sources[id, default: Sources()].failure = failure
+        }
+
+        var groups: [TerminalSessionGroup: [TerminalSessionRow]] = [:]
+        for (id, source) in sources {
+            let host: TerminalHostListResult?
+            switch id {
+            case .direct: host = nil
+            case .hosted(let account, let node, let pty):
+                guard account == input.accountID, !node.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !pty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let verified = input.hostLists[node] else { continue }
+                host = verified
+            }
+            // Management of somebody else's PTY must depend only on the host record,
+            // even if local tab, archive or removal identifiers happen to collide.
+            let visitor = host?.role == .owner && source.info?.opener.kind == .share
+            let visible = visitor ? Sources(info: source.info) : source
+            let life = visible.liveness(host)
+            let role = host?.role ?? .owner
+            let hosting = id.hosting(localNodeID: input.localNodeID)
+            let actions = visitor ? visible.visitorActions(hosting) : visible.ownActions(life, role: role, hosting: hosting)
+            let row = TerminalSessionRow(id: id, callerRole: role, hostInfo: visible.info,
+                serverID: visible.info?.serverID ?? visible.tab?.serverID ?? visible.checkpoint?.serverID,
+                checkpoint: visible.checkpoint, openTab: visible.tab?.ref, liveness: life,
+                lastDenial: input.denials[id], removalFailure: visible.failure, actions: actions)
+            let group: TerminalSessionGroup = if case .ended = row.liveness { .lastScreen } else { .active }
+            groups[group, default: []].append(row)
+        }
+        for group in groups.keys { groups[group]?.sort(by: precedes) }
+        return groups
+    }
+
+    private static func precedes(_ lhs: TerminalSessionRow, _ rhs: TerminalSessionRow) -> Bool {
+        let left = lhs.hostInfo?.lastActivityAt ?? lhs.checkpoint?.savedAt ?? .distantPast
+        let right = rhs.hostInfo?.lastActivityAt ?? rhs.checkpoint?.savedAt ?? .distantPast
+        if left != right { return left > right }
+        switch (lhs.id, rhs.id) {
+        case let (.hosted(_, a, p), .hosted(_, b, q)): return (a, p) < (b, q)
+        case let (.direct(a), .direct(b)): return a.uuidString < b.uuidString
+        case (.hosted, .direct): return true
+        case (.direct, .hosted): return false
+        }
+    }
+
+    private struct Sources {
+        var tab: TerminalOpenTab?
+        var checkpoint: TerminalCheckpointRef?
+        var info: AirTTYPTYSessionInfo?
+        var failure: TerminalRemovalFailure?
+
+        func liveness(_ host: TerminalHostListResult?) -> TerminalSessionLiveness {
+            if case .exited(let code) = tab?.state { return .ended(exitCode: code ?? info?.exitCode) }
+            if info?.exited == true { return .ended(exitCode: info?.exitCode) }
+            // A failed local removal may retain the exit event after its tab has closed.
+            if failure?.hostExitConfirmed == true { return .ended(exitCode: nil) }
+            if info != nil { return .live }
+            switch host {
+            case .listed(.owner, _): return .ended(exitCode: nil)
+            case .listed(.guest, _), .unreachable: return .unknownOffline
+            case nil:
+                switch tab?.state {
+                case .attached: return .live
+                case .failed: return .unknownOffline
+                default: return .ended(exitCode: nil)
+                }
+            }
+        }
+
+        func visitorActions(_ hosting: TerminalHosting) -> Set<TerminalSessionAction> {
+            var actions: Set<TerminalSessionAction> = []
+            if info?.exited == false { actions.insert(.terminate) }
+            if hosting == .localDaemon, let share = info?.opener.shareID,
+               !share.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                actions.insert(.revokeShare)
+            }
+            return actions
+        }
+
+        func ownActions(_ life: TerminalSessionLiveness, role: TerminalSessionCallerRole,
+                        hosting: TerminalHosting) -> Set<TerminalSessionAction> {
+            if failure != nil { return [.retryRemoval] }
+            var actions: Set<TerminalSessionAction> = []
+            if tab != nil { actions.insert(.focus) }
+            if case .ended = life {
+                if tab != nil { actions.insert(.closeDisplay) }
+                else if checkpoint != nil { actions.insert(.viewHistory) }
+                if tab != nil || checkpoint != nil { actions.insert(.forgetHistory) }
+                if tab?.state != .failed { actions.insert(.reconnectNew) }
+                return actions
+            }
+            if hosting == .inProcess { return [.focus, .closeDisplay] }
+            if let tab {
+                actions.insert(tab.state == .history ? .closeDisplay : .detach)
+            }
+            if tab != nil || checkpoint != nil { actions.insert(.forgetHistory) }
+            if life == .live {
+                if tab?.state != .attached { actions.insert(.attach) }
+                if role == .owner { actions.insert(.rename) }
+                actions.insert(.terminate)
+            } else if tab == nil, checkpoint != nil {
+                actions.insert(.viewHistory)
+            }
+            return actions
+        }
+    }
+}
+
+private extension TerminalOpenTab {
+    /// Exit is conclusive even when the host snapshot still shows a live PTY.
+    /// Keep state and focus target together, breaking equal ranks by stable pane identity.
+    var directoryOrder: (Int, String, String, String, Int32, String) {
+        let rank: Int
+        var exitCode: Int32 = 0
+        switch state {
+        case .exited(let code):
+            rank = code == nil ? 4 : 5
+            exitCode = code ?? 0
+        case .attached: rank = 3
+        case .disconnected: rank = 2
+        case .failed: rank = 1
+        case .history: rank = 0
+        }
+        return (rank, ref.windowID ?? "", ref.tabID.uuidString, ref.paneID?.uuidString ?? "", exitCode, serverID ?? "")
+    }
+}

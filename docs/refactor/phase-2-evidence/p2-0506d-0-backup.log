@@ -1,0 +1,26 @@
+2026-12-23 11:14:14.051 xcodebuild[65118:92625129]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-23 11:14:14.276 xcodebuild[65118:92625128] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+2026-12-23 11:14:14.842 xcodebuild[65125:92625191]  DVTFilePathFSEvents: Failed to start fs event stream.
+2026-12-23 11:14:14.973 xcodebuild[65125:92625190] [MT] DVTDeveloperPaths: Failed to get length of DARWIN_USER_CACHE_DIR from confstr(3), error = Error Domain=NSPOSIXErrorDomain Code=5 "Input/output error". Using NSCachesDirectory instead.
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+[0/1] Planning build
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+Test Suite 'Selected tests' started at 2026-12-23 11:14:20.894.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-23 11:14:20.896.
+Test Suite 'TerminalCheckpointStoreTests' started at 2026-12-23 11:14:20.896.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion]' started.
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreTests.swift:455: error: -[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/Users/y/data/ios/sshmon-wt/p2-0506d-0/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreTests.swift:460: error: -[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion]' failed (0.489 seconds).
+Test Suite 'TerminalCheckpointStoreTests' failed at 2026-12-23 11:14:21.385.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.489 (0.490) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' failed at 2026-12-23 11:14:21.385.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.489 (0.490) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 11:14:21.385.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.489 (0.491) seconds
+Note: Some test targets reported failures:
+  - SSHMonKitPackageTests (XCTest)
