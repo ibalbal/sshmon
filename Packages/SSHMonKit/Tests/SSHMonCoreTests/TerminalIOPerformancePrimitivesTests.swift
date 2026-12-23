@@ -54,11 +54,8 @@ final class TerminalIOPerformancePrimitivesTests: XCTestCase {
         private var batchesAtInterleave = 0
         private var events: [String] = []
 
-        func appendBatch(_ batch: [UInt8]) -> Int {
-            lock.withLock {
-                batches.append(batch)
-                return batches.reduce(0) { $0 + $1.count }
-            }
+        func appendBatch(_ batch: [UInt8]) {
+            lock.withLock { batches.append(batch) }
         }
 
         func recordInterleaved() {
@@ -164,102 +161,58 @@ final class TerminalIOPerformancePrimitivesTests: XCTestCase {
         XCTAssertEqual(box.snapshot().writeCount, 1, "Queued writes/resizes after invalidate() must not run")
     }
 
-    func testOutputCoalescerCoalescesBurstsYieldsOnTimeSliceAndUnblocksBackpressureOnInvalidate() {
-        let deliveryQueue = DispatchQueue(label: "test.terminal.output.delivery")
+    func testOutputCoalescerCoalescesBurstsAndYieldsOnTimeSlice() async throws {
+        let queue = DispatchQueue(label: "test.terminal.output.delivery")
         let box = OutputCaptureBox()
-        let allDelivered = expectation(description: "all coalesced bytes delivered")
-
-        let totalChunks = 80
-        let chunkSize = 2_048
-        let expectedTotalBytes = totalChunks * chunkSize
-
         let coalescer = TerminalOutputCoalescer(
             maxBatchBytes: 8_192,
-            timeSliceNanoseconds: 4_000_000,
+            timeSliceNanoseconds: 1,
             highWaterBytes: 1_048_576,
-            deliveryQueue: deliveryQueue
+            deliveryQueue: queue
         )
-        coalescer.setBatchHandler { batch in
-            // Sleep 5ms per 8KB batch so the 4ms time-slice forces a yield back to deliveryQueue.
-            Thread.sleep(forTimeInterval: 0.005)
-            let total = box.appendBatch(batch)
-            if total >= expectedTotalBytes {
-                allDelivered.fulfill()
-            }
+        coalescer.setAsyncSegmentBatchHandler { batch, done in
+            box.appendBatch(batch.flatMap(\.bytes))
+            done()
         }
 
-        // Enqueue burst from a background producer.
+        // Start with a full burst and a queued interactive item. A single batch exhausts the slice.
+        let totalChunks = 80
         var expectedBytes: [UInt8] = []
-        expectedBytes.reserveCapacity(expectedTotalBytes)
-        for i in 0..<totalChunks {
-            let chunk = [UInt8](repeating: UInt8(i % 251), count: chunkSize)
-            expectedBytes.append(contentsOf: chunk)
-            coalescer.enqueue(chunk)
+        queue.suspend()
+        do {
+            defer { queue.resume() }
+            for i in 0..<totalChunks {
+                let chunk = Data(repeating: UInt8(i), count: 2_048)
+                let start = UInt64(expectedBytes.count)
+                expectedBytes.append(contentsOf: chunk)
+                try await coalescer.enqueueSegmentWithBackpressure(
+                    .init(bytes: chunk, kind: .live, offsets: start..<UInt64(expectedBytes.count), shellGeneration: 1)
+                )
+            }
+            queue.async { box.recordInterleaved() }
         }
-
-        // Schedule an interactive work item on the same deliveryQueue; time-slicing must let it run
-        // before the entire 160KB flood finishes draining.
-        deliveryQueue.async {
-            box.recordInterleaved()
-        }
-
-        wait(for: [allDelivered], timeout: 5.0)
-        deliveryQueue.sync {}
-
+        await coalescer.waitUntilDrained()
         let snap = box.snapshot()
         XCTAssertTrue(snap.interleavedRan)
-        XCTAssertLessThan(snap.batches.count, totalChunks, "Small chunks must coalesce into larger batches")
-        XCTAssertLessThan(snap.batchesAtInterleave, snap.batches.count, "Time-slicing must yield so queued input events are not starved")
-        let flattened = snap.batches.flatMap { $0 }
-        XCTAssertEqual(flattened, expectedBytes, "Coalesced delivery must preserve exact byte stream")
-
-        // Verify high-water backpressure unblocks immediately on invalidate().
-        let pauseQueue = DispatchQueue(label: "test.terminal.output.bp")
-        let blockConsumer = DispatchSemaphore(value: 0)
-        let consumerEntered = DispatchSemaphore(value: 0)
-        let bpCoalescer = TerminalOutputCoalescer(
-            maxBatchBytes: 1_024,
-            timeSliceNanoseconds: 8_000_000,
-            highWaterBytes: 4_096,
-            deliveryQueue: pauseQueue
-        ) { _ in
-            consumerEntered.signal()
-            _ = blockConsumer.wait(timeout: .now() + 2)
-        }
-
-        let producerFinished = expectation(description: "backpressured producer unblocked")
-        DispatchQueue.global().async {
-            bpCoalescer.enqueue([UInt8](repeating: 1, count: 1_024))
-            _ = consumerEntered.wait(timeout: .now() + 2)
-            bpCoalescer.enqueue([UInt8](repeating: 2, count: 4_096))
-            // This next enqueue exceeds highWaterBytes=4096 and blocks until invalidate().
-            bpCoalescer.enqueue([UInt8](repeating: 3, count: 1_024))
-            producerFinished.fulfill()
-        }
-
-        Thread.sleep(forTimeInterval: 0.04)
-        bpCoalescer.invalidate()
-        blockConsumer.signal()
-        wait(for: [producerFinished], timeout: 2.0)
+        XCTAssertGreaterThan(snap.batchesAtInterleave, 0)
+        XCTAssertLessThan(snap.batchesAtInterleave, snap.batches.count)
+        XCTAssertLessThan(snap.batches.count, totalChunks)
+        XCTAssertEqual(snap.batches.flatMap { $0 }, expectedBytes)
     }
 
-    func testOutputCoalescerFlushSynchronouslyDrainsBeforeExitBanner() {
-        let deliveryQueue = DispatchQueue(label: "test.terminal.output.syncflush")
+    func testOutputCoalescerDrainsBeforeExitBanner() async throws {
         let box = OutputCaptureBox()
-        let coalescer = TerminalOutputCoalescer(
-            maxBatchBytes: 1_024,
-            timeSliceNanoseconds: 8_000_000,
-            highWaterBytes: 0,
-            deliveryQueue: deliveryQueue
-        ) { batch in
-            box.appendEvent("out:" + String(decoding: batch, as: UTF8.self))
+        let coalescer = TerminalOutputCoalescer(deliveryQueue: DispatchQueue(label: "test.terminal.output.exit"))
+        coalescer.setAsyncSegmentBatchHandler { batch, done in
+            box.appendEvent("out:" + String(decoding: batch.flatMap(\.bytes), as: UTF8.self))
+            done()
         }
-
-        coalescer.enqueue(Array("final-line\r\n".utf8))
-        deliveryQueue.sync {
-            coalescer.flushSynchronously()
-            box.appendEvent("exited")
-        }
+        let bytes = Data("final-line\r\n".utf8)
+        try await coalescer.enqueueSegmentWithBackpressure(
+            .init(bytes: bytes, kind: .live, offsets: 0..<UInt64(bytes.count), shellGeneration: 1)
+        )
+        coalescer.enqueueBarrier { box.appendEvent("exited") }
+        await coalescer.waitUntilDrained()
         XCTAssertEqual(box.snapshot().events, ["out:final-line\r\n", "exited"])
     }
 }

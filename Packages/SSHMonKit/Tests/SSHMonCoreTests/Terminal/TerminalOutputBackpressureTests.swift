@@ -21,7 +21,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         await transport.start(.new, permit: AirTTYTerminalStartPermit.standalone(.new)!)
         let producer = Task {
             var events = transport.events.makeAsyncIterator()
-            if case .output(let segment) = await events.next() { try await coalescer.enqueueWithBackpressure(segment.bytes) }
+            if case .output(let segment) = await events.next() { try await coalescer.enqueueSegmentWithBackpressure(segment) }
             try await coalescer.waitForCapacity { parked.fulfill() }
             return await events.next()
         }
@@ -44,9 +44,10 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         parked.assertForOverFulfill = false
         let coalescer = TerminalOutputCoalescer(deliveryQueue: delivery)
         let (received, sink) = AsyncStream.makeStream(of: [UInt8].self)
-        coalescer.setBatchHandler { [weak coalescer] batch in
+        coalescer.setAsyncSegmentBatchHandler { [weak coalescer] batch, done in
             XCTAssertLessThanOrEqual(coalescer?.inFlightByteCount ?? Int.max, limit)
-            sink.yield(batch)
+            sink.yield(batch.flatMap(\.bytes))
+            done()
         }
         let first = Data([1, 2, 3]), large = Data(repeating: 4, count: limit * 2), last = Data([5, 6])
         let o1 = UInt64(first.count), o2 = o1 + UInt64(large.count)
@@ -61,7 +62,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
                 try await coalescer.waitForCapacity()
                 guard let event = await events.next() else { break }
                 if case .output(let segment) = event {
-                    try await coalescer.enqueueWithBackpressure(segment.bytes) { parked.fulfill() }
+                    try await coalescer.enqueueSegmentWithBackpressure(segment) { parked.fulfill() }
                 }
             }
         }
@@ -71,7 +72,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         XCTAssertEqual(remaining, 2)
         resumed = true; delivery.resume()
         try await producer.value
-        delivery.sync { coalescer.flushSynchronously() }
+        await coalescer.waitUntilDrained()
         sink.finish()
         var bytes = Data()
         for await batch in received { bytes.append(contentsOf: batch) }
@@ -80,30 +81,6 @@ final class TerminalOutputBackpressureTests: XCTestCase {
     }
     #endif
 
-    func testCurrentBatchCountsUntilParserReturns() async throws {
-        let delivery = DispatchQueue(label: "terminal.test.handler")
-        let entered = expectation(description: "inside parser")
-        let parked = expectation(description: "waiting for parser to return")
-        let release = DispatchSemaphore(value: 0)
-        var signaled = false; defer { if !signaled { release.signal() } }
-        let coalescer = TerminalOutputCoalescer(highWaterBytes: 4, deliveryQueue: delivery) { batch in
-            if batch == [0, 1, 2, 3] {
-                entered.fulfill()
-                XCTAssertEqual(release.wait(timeout: .now() + 10), .success)
-            }
-        }
-        try await coalescer.enqueueWithBackpressure(Data([0, 1, 2, 3]))
-        await fulfillment(of: [entered], timeout: 5)
-        let producer = Task { try await coalescer.enqueueWithBackpressure(Data([4])) { parked.fulfill() } }
-        await fulfillment(of: [parked], timeout: 5)
-        XCTAssertEqual(coalescer.pendingByteCount, 0)
-        XCTAssertEqual(coalescer.inFlightByteCount, 4)
-        signaled = true; release.signal()
-        try await producer.value
-        delivery.sync { coalescer.flushSynchronously() }
-        XCTAssertEqual(coalescer.inFlightByteCount, 0)
-    }
-
     func testCancellationResetAndInvalidateReleaseParkedProducers() async throws {
         enum Stop: CaseIterable { case cancel, reset, invalidate }
         for stop in Stop.allCases {
@@ -111,7 +88,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
             defer { delivery.resume() }
             let coalescer = TerminalOutputCoalescer(highWaterBytes: 1, deliveryQueue: delivery)
             let parked = expectation(description: "suspended before \(stop)")
-            let producer = Task { try await coalescer.enqueueWithBackpressure(Data([1, 2])) { parked.fulfill() } }
+            let producer = Task { try await coalescer.enqueueSegmentWithBackpressure(liveSeg(Data([1, 2]))) { parked.fulfill() } }
             await fulfillment(of: [parked], timeout: 5)
             switch stop {
             case .cancel: producer.cancel()
@@ -121,7 +98,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
             do { try await producer.value; XCTFail("Expected cancellation after \(stop)") } catch is CancellationError {}
             XCTAssertEqual(coalescer.pendingByteCount, stop == .cancel ? 1 : 0)
             if stop == .reset {
-                try await coalescer.enqueueWithBackpressure(Data([3]))
+                try await coalescer.enqueueSegmentWithBackpressure(liveSeg(Data([3])))
                 XCTAssertEqual(coalescer.pendingByteCount, 1)
             }
         }
@@ -132,7 +109,10 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         var resumed = false; defer { if !resumed { delivery.resume() } }
         let delivered = OSAllocatedUnfairLock(initialState: [[AirTTYTerminalOutput]]())
         let coalescer = TerminalOutputCoalescer(deliveryQueue: delivery)
-        coalescer.setSegmentBatchHandler { batch in delivered.withLock { $0.append(batch) } }
+        coalescer.setAsyncSegmentBatchHandler { batch, done in
+            delivered.withLock { $0.append(batch) }
+            done()
+        }
         let inputs: [AirTTYTerminalOutput] = [
             .init(bytes: Data("rep".utf8), kind: .replay, offsets: 0..<3, shellGeneration: 1),
             .init(bytes: Data("lay".utf8), kind: .replay, offsets: 3..<6, shellGeneration: 1),
@@ -146,7 +126,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         for seg in inputs { try await coalescer.enqueueSegmentWithBackpressure(seg) }
         XCTAssertEqual(coalescer.pendingByteCount, inputs.reduce(0) { $0 + $1.bytes.count })
         resumed = true; delivery.resume()
-        delivery.sync { coalescer.flushSynchronously() }
+        await coalescer.waitUntilDrained()
         let batches = delivered.withLock { $0 }
         XCTAssertEqual(batches.count, 1)
         XCTAssertEqual(batches.first, [
@@ -165,14 +145,17 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         var resumed = false; defer { if !resumed { delivery.resume() } }
         let delivered = OSAllocatedUnfairLock(initialState: [AirTTYTerminalOutput]())
         let coalescer = TerminalOutputCoalescer(deliveryQueue: delivery)
-        coalescer.setSegmentBatchHandler { batch in delivered.withLock { $0.append(contentsOf: batch) } }
+        coalescer.setAsyncSegmentBatchHandler { batch, done in
+            delivered.withLock { $0.append(contentsOf: batch) }
+            done()
+        }
         let malformed = AirTTYTerminalOutput(bytes: Data([1, 2, 3, 4]), kind: .live, offsets: 0..<2, shellGeneration: 1)
         let validNext = liveSeg(Data([5, 6]), at: 2)
         let emptyGap = AirTTYTerminalOutput(bytes: Data(), kind: .live, offsets: 10..<10, shellGeneration: 1)
         let badSynth = AirTTYTerminalOutput(bytes: Data([7]), kind: .synthetic, offsets: 10..<11, shellGeneration: 1)
         for seg in [malformed, validNext, emptyGap, badSynth] { try await coalescer.enqueueSegmentWithBackpressure(seg) }
         resumed = true; delivery.resume()
-        delivery.sync { coalescer.flushSynchronously() }
+        await coalescer.waitUntilDrained()
         XCTAssertEqual(delivered.withLock { $0 }, [malformed, validNext, emptyGap, badSynth])
         XCTAssertEqual(coalescer.inFlightByteCount, 0)
     }
@@ -186,10 +169,11 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         let coalescer = TerminalOutputCoalescer(deliveryQueue: delivery)
         let observed = OSAllocatedUnfairLock(initialState: [AirTTYTerminalOutput]())
         let maxObservedInFlight = OSAllocatedUnfairLock(initialState: 0)
-        coalescer.setSegmentBatchHandler { [weak coalescer] batch in
+        coalescer.setAsyncSegmentBatchHandler { [weak coalescer] batch, done in
             let current = coalescer?.inFlightByteCount ?? Int.max
             maxObservedInFlight.withLock { $0 = max($0, current) }
             observed.withLock { $0.append(contentsOf: batch) }
+            done()
         }
         let totalCount = limit + 512 * 1_024
         var payload = Data(count: totalCount)
@@ -204,7 +188,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         XCTAssertEqual(coalescer.inFlightByteCount, limit)
         resumed = true; delivery.resume()
         try await producer.value
-        delivery.sync { coalescer.flushSynchronously() }
+        await coalescer.waitUntilDrained()
         XCTAssertLessThanOrEqual(maxObservedInFlight.withLock { $0 }, limit)
         let chunks = observed.withLock { $0 }
         XCTAssertGreaterThan(chunks.count, 1)
@@ -227,7 +211,8 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         let release = DispatchSemaphore(value: 0)
         var released = false; defer { if !released { release.signal() } }
         let holdCoalescer = TerminalOutputCoalescer(highWaterBytes: 4, deliveryQueue: holdQueue)
-        holdCoalescer.setSegmentBatchHandler { batch in
+        holdCoalescer.setAsyncSegmentBatchHandler { batch, done in
+            defer { done() }
             if batch.first?.offsets == 0..<4 {
                 entered.fulfill(); XCTAssertEqual(release.wait(timeout: .now() + 10), .success)
             }
@@ -241,7 +226,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         XCTAssertEqual(holdCoalescer.pendingByteCount, 0); XCTAssertEqual(holdCoalescer.inFlightByteCount, 4)
         released = true; release.signal()
         try await blockedProducer.value
-        holdQueue.sync { holdCoalescer.flushSynchronously() }
+        await holdCoalescer.waitUntilDrained()
         XCTAssertEqual(holdCoalescer.inFlightByteCount, 0)
     }
 
@@ -251,7 +236,8 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         let log = OSAllocatedUnfairLock(initialState: [String]())
         let barrier2Ran = expectation(description: "final barrier ran")
         let coalescer = TerminalOutputCoalescer(maxBatchBytes: 1_024, deliveryQueue: delivery)
-        coalescer.setSegmentBatchHandler { batch in
+        coalescer.setAsyncSegmentBatchHandler { batch, done in
+            defer { done() }
             for seg in batch {
                 log.withLock { $0.append("begin:\(seg.offsets.lowerBound)..<\(seg.offsets.upperBound)") }
                 log.withLock { $0.append("end:\(seg.offsets.lowerBound)..<\(seg.offsets.upperBound)") }
@@ -263,7 +249,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         coalescer.enqueueBarrier { log.withLock { $0.append("barrier:2") }; barrier2Ran.fulfill() }
         resumed = true; delivery.resume()
         await fulfillment(of: [barrier2Ran], timeout: 5)
-        delivery.sync { coalescer.flushSynchronously() }
+        await coalescer.waitUntilDrained()
         XCTAssertEqual(log.withLock { $0 }, [
             "begin:0..<1024", "end:0..<1024", "begin:1024..<2048", "end:1024..<2048",
             "barrier:1", "begin:2048..<2064", "end:2048..<2064", "barrier:2",
@@ -288,7 +274,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
             do { try await producer.value; XCTFail("Expected CancellationError") } catch is CancellationError {}
             XCTAssertEqual(coalescer.pendingByteCount, 0); XCTAssertEqual(coalescer.inFlightBarrierCount, 0)
             resumed = true; delivery.resume()
-            delivery.sync { coalescer.flushSynchronously() }
+            await coalescer.waitUntilDrained()
             XCTAssertFalse(barrierFired.withLock { $0 })
         }
     }

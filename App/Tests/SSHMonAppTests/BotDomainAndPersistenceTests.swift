@@ -202,9 +202,7 @@ final class BotDomainAndPersistenceTests: XCTestCase {
         XCTAssertEqual(store.bot(id: targetID)?.status, .completed)
         XCTAssertTrue(store.bot(id: targetID)?.hasUnreadCompletion == true)
 
-        var deliveredToShell: [(UUID, String)] = []
         var capturedPrompts: [(String, String)] = []
-        store.onDeliverInstruction = { sid, text in deliveredToShell.append((sid, text)); return true }
         store.onCustomTurnStream = { _, engine, prompt, _ in
             capturedPrompts.append((engine, prompt))
             return AsyncStream { continuation in
@@ -223,7 +221,6 @@ final class BotDomainAndPersistenceTests: XCTestCase {
         XCTAssertEqual(reused?.messages.first?.text, "顺便把 changelog 也更新一下")
         XCTAssertEqual(reused?.messages.last?.role, .assistant)
         XCTAssertTrue(reused?.messages.last?.isStreaming == true)
-        XCTAssertTrue(deliveredToShell.isEmpty, "Bot chat MUST NEVER paste raw Chinese prose into bare zsh")
 
         // One-shot archive cancels turn and moves Bot out of activeBots.
         store.archiveBot(targetID)

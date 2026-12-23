@@ -251,19 +251,21 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            let admission = TerminalSessionInputAdmission()
+            let gate = TerminalSessionInputGate()
             guard let first = try await puller.next("att 1"), let control = try await puller.next("ctrl 1") else {
                 return XCTFail("missing initial attachment")
             }
-            admission.observe(first)
-            admission.observe(control)
+            for event in [first, control] {
+                gate.observeDeliveredEvent(event)
+                gate.observeParsedEvent(event)
+            }
             _ = try await puller.next("end 1")
             let blocked = ConnectionScriptGate()
             defer { blocked.release() }
-            let admitted = try XCTUnwrap(admission.admit(Data("late".utf8)))
+            let token = gate.token(for: try XCTUnwrap(gate.captureParsed(.user)))
             let queued = Task {
                 try await blocked.wait("first write blocked")
-                try await admitted.submit(to: attachment)
+                await attachment.write(Data("late".utf8), token: token)
             }
             try await puller.expect(.daemonRestarting, "daemonRestarting")
             await attachment.write(Data("old!".utf8), token: attachment.testToken(1))

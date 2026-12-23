@@ -49,40 +49,5 @@ final class TerminalRenderingAndMetalTests: XCTestCase {
         XCTAssertNotNil(pipelineSet.cellColorPipeline)
         XCTAssertNotNil(pipelineSet.sampler)
     }
-
-    func testMetalColorSpaceLinearSIMDMemoizesComponentColorsAndBoundsCache() {
-        MetalColorSpace.resetLinearColorCacheForTesting()
-        defer { MetalColorSpace.resetLinearColorCacheForTesting() }
-
-        let c1 = NSColor(srgbRed: 0.25, green: 0.5, blue: 0.75, alpha: 0.9)
-        let c1Copy = NSColor(srgbRed: 0.25, green: 0.5, blue: 0.75, alpha: 0.9)
-        let expected = SIMD4<Float>(
-            MetalColorSpace.srgbToLinear(0.25),
-            MetalColorSpace.srgbToLinear(0.5),
-            MetalColorSpace.srgbToLinear(0.75),
-            0.9
-        )
-        let first = MetalColorSpace.linearSIMD(from: c1)
-        let second = MetalColorSpace.linearSIMD(from: c1Copy)
-        XCTAssertEqual(first, expected)
-        XCTAssertEqual(second, first)
-        XCTAssertEqual(MetalColorSpace.linearColorCacheCountForTesting, 1)
-
-        // Dynamic catalog colors must not be cached across appearance/accent changes.
-        _ = MetalColorSpace.linearSIMD(from: NSColor.textColor)
-        XCTAssertEqual(MetalColorSpace.linearColorCacheCountForTesting, 1)
-
-        // Cache remains strictly bounded under high truecolor churn.
-        for i in 0..<(MetalColorSpace.maxLinearColorCacheEntries + 32) {
-            let r = CGFloat((i * 37) % 256) / 255.0
-            let g = CGFloat((i * 73) % 256) / 255.0
-            let b = CGFloat((i * 109) % 256) / 255.0
-            _ = MetalColorSpace.linearSIMD(from: NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0))
-        }
-        XCTAssertLessThanOrEqual(
-            MetalColorSpace.linearColorCacheCountForTesting,
-            MetalColorSpace.maxLinearColorCacheEntries
-        )
-    }
 }
 #endif

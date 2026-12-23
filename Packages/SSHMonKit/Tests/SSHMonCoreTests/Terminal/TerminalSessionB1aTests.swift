@@ -31,42 +31,6 @@ final class TerminalSessionB1aTests: XCTestCase {
         XCTAssertNil(gate.captureParsed(.reply(generation: 1)))
     }
 
-    func testTerminalSessionInputAdmissionDesignatedSessionLifecycle() throws {
-        let admission = TerminalSessionInputAdmission()
-        let info = makeTestAttachedInfo(sessionID: "sess-1", ptySessionID: "pty-1", shellGeneration: 1)
-        // Before initial .controlChanged, both interactive and designated writes are rejected.
-        admission.observe(.attached(info))
-        XCTAssertNil(admission.admit(Data("a".utf8)))
-        XCTAssertNil(admission.admit(Data("b".utf8), forSessionID: "sess-1"))
-        // Exclusive observer remains non-writable.
-        admission.observe(.controlChanged(observer))
-        XCTAssertNil(admission.admit(Data("a".utf8)))
-        XCTAssertNil(admission.admit(Data("b".utf8), forSessionID: "sess-1"))
-        // Controller (and shared observer) admits matching designated session and rejects mismatch.
-        admission.observe(.controlChanged(controller))
-        let admitted = try XCTUnwrap(admission.admit(Data("ok".utf8), forSessionID: "sess-1"))
-        XCTAssertTrue(admitted.token.isCurrent())
-        XCTAssertNil(admission.admit(Data("wrong".utf8), forSessionID: "sess-2"))
-        // Reconnecting invalidates earlier immediate tokens and blocks new designated writes while keeping user Q40 open.
-        admission.observe(.reconnecting(attempt: 1, retryInSeconds: 1))
-        XCTAssertFalse(admitted.token.isCurrent())
-        XCTAssertNil(admission.admit(Data("offline".utf8), forSessionID: "sess-1"))
-        XCTAssertNotNil(admission.admit(Data("q40".utf8)))
-        // Reconnected restores designated session delivery.
-        admission.observe(.reconnected)
-        let recovered = try XCTUnwrap(admission.admit(Data("back".utf8), forSessionID: "sess-1"))
-        XCTAssertTrue(recovered.token.isCurrent())
-        // Shell replacement invalidates prior tokens and advances generation for new admissions.
-        admission.observe(.shellReplaced(generation: 2))
-        XCTAssertFalse(recovered.token.isCurrent())
-        let gen2 = try XCTUnwrap(admission.admit(Data("g2".utf8), forSessionID: "sess-1"))
-        XCTAssertEqual(gen2.token.generation, 2)
-        // Ended closes admission permanently.
-        admission.observe(.ended(exitCode: 0, error: nil))
-        XCTAssertFalse(gen2.token.isCurrent())
-        XCTAssertNil(admission.admit(Data("after".utf8), forSessionID: "sess-1"))
-    }
-
     private final class Fixture {
         let demand = DemandLatch()
         let recorder = CountingProbePlugin.Recorder()
