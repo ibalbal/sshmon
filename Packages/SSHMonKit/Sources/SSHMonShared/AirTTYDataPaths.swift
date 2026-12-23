@@ -41,12 +41,15 @@ public enum AirTTYDataPaths {
 
     public enum ResolutionError: Error, Equatable, CustomStringConvertible {
         case testHostWithoutOverride
+        case unsafeTestRoot
         case relativeOverride(String)
         case overrideSocketTooLong(String)
         case noHomeDirectory
 
         public var description: String {
             switch self {
+            case .unsafeTestRoot:
+                "XCTest data root must be a dedicated temporary subdirectory"
             case .testHostWithoutOverride:
                 "XCTest host without \(AirTTYDataPaths.rootOverrideKey): set TEST_RUNNER_\(AirTTYDataPaths.rootOverrideKey) to a per-run temporary directory"
             case .relativeOverride(let value):
@@ -104,6 +107,13 @@ public enum AirTTYDataPaths {
             let directory = URL(fileURLWithPath: override, isDirectory: true).standardizedFileURL
             let socket = directory.appendingPathComponent("run/\(BrandConstants.controlSocketName)").path
             guard fitsSunPath(socket) else { throw ResolutionError.overrideSocketTooLong(socket) }
+            if isXCTestHost {
+                let resolved = directory.resolvingSymlinksInPath().path
+                let temporary = URL(fileURLWithPath: "/tmp").resolvingSymlinksInPath().path
+                guard resolved.hasPrefix(temporary + "/") || resolved.hasPrefix("/private/tmp/") else {
+                    throw ResolutionError.unsafeTestRoot
+                }
+            }
             return Root(directory: directory, controlSocketPath: socket, socketTier: .override)
         }
         guard !isXCTestHost else {
