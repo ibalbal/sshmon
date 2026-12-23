@@ -211,14 +211,16 @@ extension AppModel {
                               attachedAt: attachment?.attachedAt(in: core),
                               serverID: server == WorkbenchNodeItem.localMacNodeID ? nil : server.uuidString))
         }
-        for session in workbenchApp.localPTYSessions.values {
-            var failed: Bool?
-            var denial: String?
-            if case .removalFailed(let confirmed) = session.lastLifecycleNotice { failed = confirmed }
-            if case .closeDenied(let reason) = session.lastLifecycleNotice { denial = reason }
-            add(session.core, attachment: session.directoryAttachment, pty: session.hostedPTYSessionID,
-                ref: .init(tabID: session.id),
-                server: WorkbenchNodeItem.localMacNodeID, failure: failed, denial: denial)
+        for tab in workbenchApp.localTabs.values {
+            for session in tab.panes {
+                var failed: Bool?
+                var denial: String?
+                if case .removalFailed(let confirmed) = session.lastLifecycleNotice { failed = confirmed }
+                if case .closeDenied(let reason) = session.lastLifecycleNotice { denial = reason }
+                add(session.core, attachment: session.directoryAttachment, pty: session.hostedPTYSessionID,
+                    ref: .init(tabID: tab.id, paneID: session.id),
+                    server: WorkbenchNodeItem.localMacNodeID, failure: failed, denial: denial)
+            }
         }
         for tab in terminalSessions {
             let window = workspaceWindows.first { $0.hasOpenTab(tab.id) }?.id.uuidString
@@ -235,13 +237,20 @@ extension AppModel {
         return (tabs, denials, removals)
     }
 
+    /// Local and remote refs both name a tab and one of its panes. A local pane is named
+    /// by its ID, a remote pane by its session ID.
+    func directoryLocalPane(_ ref: TerminalOpenTabRef) -> LocalPTYSession? {
+        guard let id = ref.paneID else { return nil }
+        return workbenchApp.localTabs[ref.tabID]?.session(for: id)
+    }
+
     func directoryPane(_ ref: TerminalOpenTabRef) -> SSHTerminalSession? {
         guard let id = ref.paneID else { return nil }
         return session(byTabID: ref.tabID)?.splitContainer.panes.first { $0.sessionID == id }
     }
 
     func directoryCore(_ ref: TerminalOpenTabRef) -> TerminalSessionCore? {
-        if ref.paneID == nil { return workbenchApp.localPTYSessions[ref.tabID]?.core }
+        if let local = directoryLocalPane(ref) { return local.core }
         return directoryPane(ref)?.core
     }
 
@@ -251,24 +260,22 @@ extension AppModel {
 
     /// The shell or foreground command the open display shows, as its tab does.
     func directoryDisplayTitle(_ ref: TerminalOpenTabRef) -> String? {
-        if let local = workbenchApp.localPTYSessions[ref.tabID] { return local.title }
+        if let local = directoryLocalPane(ref) { return local.title }
         guard let pane = directoryPane(ref) else { return nil }
         return pane.activeCommand.isEmpty ? pane.core?.state.title : pane.activeCommand
     }
 
     /// The workbench tab showing a Directory display, and whether the display is that tab's focused pane.
-    /// A local ref names its pane; the tab has its own identity.
     func directoryTab(_ ref: TerminalOpenTabRef) -> (id: UUID, focused: Bool)? {
-        if ref.paneID == nil {
-            guard let tab = workbenchApp.localTab(containing: ref.tabID) else { return nil }
-            return (tab.id, tab.focusedSessionID == ref.tabID)
+        if let tab = workbenchApp.localTabs[ref.tabID] {
+            return (tab.id, tab.focusedSessionID == ref.paneID)
         }
         guard let tab = session(byTabID: ref.tabID) else { return nil }
         return (tab.id, tab.splitContainer.focusedSession?.sessionID == ref.paneID)
     }
 
     func directoryWorkingDirectory(_ ref: TerminalOpenTabRef) -> String? {
-        if let local = workbenchApp.localPTYSessions[ref.tabID] {
+        if let local = directoryLocalPane(ref) {
             return (local.workingDirectory as NSString).abbreviatingWithTildeInPath
         }
         return directoryPane(ref)?.compactDirectoryLabel

@@ -88,16 +88,16 @@ struct WorkbenchRootView: View {
         Self.matchingApproval(
             in: model.allWorkbenchPendingApprovals,
             remoteTerminal: activeRemoteTerminal,
-            localSession: activeLocalSession,
-            bot: activeBot
+            localPaneIDs: stageContent.localTabID.flatMap { model.workbenchApp.localTabs[$0]?.leafIDs } ?? [],
+            botPaneIDs: activeBot.map { model.workbenchApp.paneIDs(boundTo: $0) } ?? []
         )
     }
 
     static func matchingApproval(
         in approvals: [WorkbenchPendingApproval],
         remoteTerminal: SSHTerminalSession?,
-        localSession: WorkbenchSessionItem?,
-        bot: WorkbenchBot? = nil
+        localPaneIDs: [UUID],
+        botPaneIDs: Set<UUID> = []
     ) -> WorkbenchPendingApproval? {
         if let remote = remoteTerminal,
            let match = approvals.first(where: {
@@ -105,15 +105,11 @@ struct WorkbenchRootView: View {
            }) {
             return match
         }
-        if let local = localSession,
-           let match = approvals.first(where: { $0.sessionID == local.id }) {
+        // An approval names the pane that asked, so it matches any pane of the shown tab.
+        if let match = approvals.first(where: { localPaneIDs.contains($0.sessionID) }) {
             return match
         }
-        if let bot {
-            let owned = Set(bot.sessionIDs)
-            return approvals.first { owned.contains($0.sessionID) || $0.sessionID == bot.id }
-        }
-        return nil
+        return approvals.first { botPaneIDs.contains($0.sessionID) }
     }
 
     var activeSessionItem: WorkbenchSessionItem? {

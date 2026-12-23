@@ -54,9 +54,8 @@ extension AppModel {
         return coordinator
     }
 
-    /// The pane with this ID, or the pane a local tab with this ID shows.
-    func localPTYSession(for id: UUID) -> LocalPTYSession? {
-        workbenchApp.localPTYSessions[id] ?? workbenchApp.localTabs[id]?.displaySession
+    func localPTYSession(for paneID: UUID) -> LocalPTYSession? {
+        workbenchApp.localPTYSessions[paneID]
     }
 
     var resolvedWorkbenchIsDark: Bool {
@@ -123,7 +122,9 @@ extension AppModel {
         let approvalsBySession = Dictionary(grouping: allWorkbenchPendingApprovals, by: \.sessionID)
 
         let localSessions = wb.localSessions.map { session in
-            let pending = approvalsBySession[session.id]?.first ?? session.pendingApproval
+            // An approval names the pane that asked; the tab item shows it for any of its panes.
+            let paneIDs = wb.localTabs[session.id]?.leafIDs ?? []
+            let pending = paneIDs.lazy.compactMap { approvalsBySession[$0]?.first }.first ?? session.pendingApproval
             return WorkbenchSessionItem(
                 id: session.id,
                 nodeID: WorkbenchNodeItem.localMacNodeID,

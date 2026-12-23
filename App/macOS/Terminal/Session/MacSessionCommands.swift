@@ -57,7 +57,7 @@ extension AppModel {
         terminal.sessionCommands = { [weak self, weak terminal] in
             guard let self, let terminal, let row = self.directoryRows.first(where: {
                 guard let ref = $0.openTab else { return false }
-                if ref.paneID == nil { return self.workbenchApp.localPTYSessions[ref.tabID]?.terminal === terminal }
+                if let local = self.directoryLocalPane(ref) { return local.terminal === terminal }
                 return self.directoryPane(ref)?.terminal === terminal
             }) else { return [] }
             return self.commands(for: row, in: terminal.window)

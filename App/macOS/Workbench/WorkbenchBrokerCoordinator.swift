@@ -194,7 +194,9 @@ final class WorkbenchBrokerCoordinator {
             if let live = state.localPTYSessions[sid], live.turnState != mappedTurn {
                 live.turnState = mappedTurn; touched = true
             }
-            if let idx = state.localSessions.firstIndex(where: { $0.id == sid }),
+            // Events name the pane; the sidebar item and any bot are bound to its tab.
+            let tabID = state.boundSessionID(forPane: sid)
+            if let idx = state.localSessions.firstIndex(where: { $0.id == tabID }),
                state.localSessions[idx].turnState != mappedTurn {
                 let cur = state.localSessions[idx]
                 state.localSessions[idx] = WorkbenchSessionItem(
@@ -210,7 +212,7 @@ final class WorkbenchBrokerCoordinator {
                 )
                 touched = true
             }
-            state.botStore?.syncBrokerEvent(event, sessionID: sid)
+            state.botStore?.syncBrokerEvent(event, sessionID: tabID)
         }
         if touched { state.localPTYRevision &+= 1 }
     }

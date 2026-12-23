@@ -115,7 +115,7 @@ extension AppModel {
     func focusDisplayedWorkbenchTerminal(tabID: UUID?, paneID: UUID?) -> Bool {
         guard let id = tabID ?? paneID else { return false }
         let root = terminalSessions.first { $0.id == id || $0.splitContainer.contains(id) }
-        let local = workbenchApp.localTab(containing: id)
+        let local = tabID.flatMap { workbenchApp.localTabs[$0] } ?? paneID.flatMap(workbenchApp.localTab(containingPane:))
         let mounted = root?.splitContainer.displaySession.terminal.window ?? local?.displaySession.terminal.window
         let candidates = workbenchWindows.filter { window in
             let stage = resolveWorkbenchStage(in: window.state)
@@ -132,7 +132,7 @@ extension AppModel {
             split.displaySession.markRead()
             owner.window.makeFirstResponder(split.displaySession.terminal)
         } else if let local {
-            if local.contains(id) { local.focus(id, makeFirstResponder: false) }
+            if let paneID { local.focus(paneID, makeFirstResponder: false) }
             local.displaySession.focus(in: owner.window)
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -170,10 +170,11 @@ extension AppModel {
         guard let resolvedHostID else { return }
 
         if resolvedHostID == WorkbenchNodeItem.localMacNodeID {
-            let targetSessionID = tabID ?? paneID
+            let tab = tabID.flatMap { workbenchApp.localTabs[$0] } ?? paneID.flatMap(workbenchApp.localTab(containingPane:))
             let wb = workbenchRouter.ensureWindow(selecting: resolvedHostID, preferred: preferred, focus: true)
-            if let targetSessionID {
-                selectWorkbenchSession(nodeID: resolvedHostID, sessionID: targetSessionID, in: wb)
+            if let tab {
+                if let paneID { tab.focus(paneID, makeFirstResponder: false) }
+                selectWorkbenchSession(nodeID: resolvedHostID, sessionID: tab.id, in: wb)
             }
             NSApp.activate(ignoringOtherApps: true)
             return

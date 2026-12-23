@@ -29,17 +29,17 @@ extension AppModel {
     func spawnLocalPTYSession(_ request: WorkbenchLaunchRequest) -> UUID? {
         guard !isDemo else { return nil }
         let session = makeLocalPane(request)
-        let tabID = registerLocalPTYSession(session)
+        let tabID = UUID()
+        registerLocalPTYSession(session, as: tabID)
         launchOrRestartLocalPTY(session, restart: false)
         return tabID
     }
 
-    /// A local tab gets its own identity, never a pane's: a pane's ID is also its archive
-    /// identity and can come back as a new tab after it was replaced in this one. Tab and
-    /// pane IDs therefore never overlap, so a lookup by either is unambiguous.
-    @discardableResult
-    func registerLocalPTYSession(_ session: LocalPTYSession) -> UUID {
-        let tabID = UUID()
+    /// Registers a tab under the identity the caller owns: a fresh one for a new tab,
+    /// the persisted one on cold restore. A tab's identity never names a pane, because a
+    /// pane's ID is also its archive identity and can come back as a new tab after it was
+    /// replaced in this one.
+    func registerLocalPTYSession(_ session: LocalPTYSession, as tabID: UUID) {
         let tab = TerminalSplitContainer(
             id: tabID,
             root: session,
@@ -63,7 +63,6 @@ extension AppModel {
         bindLocalPane(session, tabID: tabID)
         workbenchApp.localSessions.append(session.toSessionItem())
         workbenchApp.localPTYRevision &+= 1
-        return tabID
     }
 
     func refreshLocalTab(_ tabID: UUID) {
@@ -198,7 +197,7 @@ extension AppModel {
 
     func settleLocalPTYForgetOutcome(_ outcome: TerminalForgetOutcome, sessionID: UUID) {
         if outcome == .forgotten {
-            guard let tab = workbenchApp.localTab(containing: sessionID), tab.contains(sessionID) else { return }
+            guard let tab = workbenchApp.localTab(containingPane: sessionID) else { return }
             if tab.hasSplits {
                 tab.removeSettledPane(sessionID)
                 return
@@ -290,7 +289,8 @@ extension AppModel {
     private func spawnDemoSession(_ request: WorkbenchLaunchRequest) -> UUID? {
         guard isDemo else { return nil }
         let session = makeLocalPane(request)
-        let tabID = registerLocalPTYSession(session)
+        let tabID = UUID()
+        registerLocalPTYSession(session, as: tabID)
         session.start()
         return tabID
     }
@@ -298,9 +298,15 @@ extension AppModel {
     // MARK: - Approvals
 
     func focusWorkbenchApproval(_ approval: WorkbenchPendingApproval, in controller: WorkbenchWindowController? = nil) {
-        if focusDisplayedWorkbenchTerminal(tabID: approval.sessionID, paneID: nil) { return }
+        // An approval belongs to the pane that asked; selection names that pane's tab.
+        if focusDisplayedWorkbenchTerminal(tabID: nil, paneID: approval.sessionID) { return }
         let target = workbenchRouter.ensureWindow(preferred: controller)
-        selectWorkbenchSession(nodeID: approval.nodeID, sessionID: approval.sessionID, in: target)
+        if let tab = workbenchApp.localTab(containingPane: approval.sessionID) {
+            tab.focus(approval.sessionID, makeFirstResponder: false)
+            selectWorkbenchSession(nodeID: WorkbenchNodeItem.localMacNodeID, sessionID: tab.id, in: target)
+        } else {
+            selectWorkbenchSession(nodeID: approval.nodeID, sessionID: approval.sessionID, in: target)
+        }
     }
 
     @discardableResult
@@ -337,7 +343,7 @@ extension AppModel {
         for idx in wb.localSessions.indices {
             let local = wb.localSessions[idx]
             if local.pendingApproval?.id == approval.id
-                || (local.id == approval.sessionID && local.pendingApproval != nil) {
+                || (wb.localTabs[local.id]?.contains(approval.sessionID) == true && local.pendingApproval != nil) {
                 wb.localSessions[idx] = WorkbenchSessionItem(
                     id: local.id,
                     nodeID: local.nodeID,

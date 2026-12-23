@@ -61,9 +61,10 @@ extension AppModel {
         return created.id
     }
 
+    /// Bots are bound to tabs, so a completion in a local pane is reported for the tab holding it.
     func attachBotCommandSyncHook(toLocal session: LocalPTYSession) {
         let existing = session.onCommandFinished
-        let sessionID = session.id
+        let paneID = session.id
         var lastSyncedBlockID: UInt64 = 0
         session.onCommandFinished = { [weak self, weak session] completion in
             existing?(completion)
@@ -72,8 +73,8 @@ extension AppModel {
                   completion.blockID != lastSyncedBlockID else { return }
             lastSyncedBlockID = completion.blockID
             Task { @MainActor [weak self, weak core] in
-                guard let self, let core else { return }
-                await self.syncCompletedBlockFromCore(core, completion: completion, sessionID: sessionID)
+                guard let self, let core, let tab = self.workbenchApp.localTab(containingPane: paneID) else { return }
+                await self.syncCompletedBlockFromCore(core, completion: completion, sessionID: tab.id)
             }
         }
     }
@@ -125,7 +126,7 @@ extension AppModel {
     func captureSanitizedTerminalExcerpt(for sessionID: UUID) async -> WorkbenchBotStore.TerminalExcerptCapture? {
         let resolvedCore: TerminalSessionCore?
         let activeCmd: String?
-        if let pty = localPTYSession(for: sessionID) {
+        if let pty = workbenchApp.localTabs[sessionID]?.displaySession {
             resolvedCore = pty.core
             activeCmd = pty.launchCommand
         } else if let remote = session(byTabID: sessionID) {

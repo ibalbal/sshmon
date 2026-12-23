@@ -151,8 +151,22 @@ final class WorkbenchAppState {
         Dictionary(uniqueKeysWithValues: localTabs.values.flatMap { $0.panes }.map { ($0.id, $0) })
     }
 
-    func localTab(containing id: UUID) -> TerminalSplitContainer<LocalPTYSession>? {
-        localTabs[id] ?? localTabs.values.first { $0.contains(id) }
+    /// The tab holding a pane. Tabs are looked up by their own identity in `localTabs`;
+    /// a tab ID never names one of its panes.
+    func localTab(containingPane paneID: UUID) -> TerminalSplitContainer<LocalPTYSession>? {
+        localTabs.values.first { $0.contains(paneID) }
+    }
+
+    /// The session a bot binds for the pane that reported an event or asked for approval:
+    /// a local pane's tab, or the remote session itself.
+    func boundSessionID(forPane paneID: UUID) -> UUID {
+        localTab(containingPane: paneID)?.id ?? paneID
+    }
+
+    /// The panes whose approvals belong to a bot: those of its local tabs, its remote
+    /// sessions, and the bot's own requests.
+    func paneIDs(boundTo bot: WorkbenchBot) -> Set<UUID> {
+        Set(bot.sessionIDs.flatMap { localTabs[$0]?.leafIDs ?? [$0] } + [bot.id])
     }
     @ObservationIgnored var brokerCoordinator: WorkbenchBrokerCoordinator?
     @ObservationIgnored var diffReviewStore: DiffReviewStore?

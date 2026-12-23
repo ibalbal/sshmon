@@ -36,12 +36,12 @@ extension LocalPTYSession: TerminalSplitPane {
 }
 
 extension TerminalSplitContainer where Pane == LocalPTYSession {
-    /// Persisted by its first leaf: restore rebuilds the tab around that pane and
-    /// gives it a new tab identity.
+    /// Persisted with its own identity, so bots and window selections that name the
+    /// tab still find it after a cold restore.
     var layoutRecord: MacWorkspaceLayoutManifest.TabRecord {
         let node = WorkbenchNodeItem.localMacNodeID
         return .init(
-            tabID: leafIDs.first ?? displaySession.id,
+            tabID: id,
             serverID: node, isLocal: true, splitTree: splitTree,
             leaves: panes.map {
                 .init(sessionID: $0.id, serverID: node, isLocal: true,

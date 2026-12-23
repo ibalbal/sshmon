@@ -52,7 +52,7 @@ extension AppModel {
                remote.splitContainer.panes.contains(where: { $0.terminal.window === controller.window }) {
                 return true
             }
-            if let tab = workbenchApp.localTab(containing: sessionID),
+            if let tab = workbenchApp.localTab(containingPane: sessionID),
                tab.panes.contains(where: { $0.terminal.window === controller.window }) {
                 return true
             }
@@ -226,16 +226,14 @@ extension AppModel {
         wb.expandedNodeIDs.insert(nodeID)
         if nodeID == WorkbenchNodeItem.localMacNodeID {
             wb.reconcileCompanionTab(isLocal: true)
-            let tab = workbenchApp.localTab(containing: sessionID)
-            let tabID = tab?.id ?? sessionID
-            wb.selectedSessionID = tabID
+            // A local selection names a tab; callers holding a pane resolve its tab first.
+            wb.selectedSessionID = sessionID
             syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
             syncWorkbenchPresentedSFTP(for: nil, in: wb)
-            if let idx = workbenchApp.localSessions.firstIndex(where: { $0.id == tabID }) {
+            if let idx = workbenchApp.localSessions.firstIndex(where: { $0.id == sessionID }) {
                 workbenchApp.localSessions[idx].hasCompletedUnreadTask = false
             }
-            if sessionID != tabID { tab?.focus(sessionID, makeFirstResponder: false) }
-            tab?.displaySession.focus(in: visibleWin)
+            workbenchApp.localTabs[sessionID]?.displaySession.focus(in: visibleWin)
         } else if states[nodeID] != nil {
             wb.reconcileCompanionTab(isLocal: false)
             selectedID = nodeID

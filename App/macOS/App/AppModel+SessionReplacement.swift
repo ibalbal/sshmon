@@ -20,8 +20,8 @@ extension AppModel {
         if let pane = directoryPane(ref), let tab = session(byTabID: ref.tabID) {
             guard let fresh = tab.splitContainer.replaceLeaf(pane.id) else { throw MacSessionError.unavailable }
             tab.splitContainer.focus(fresh.id)
-        } else if let tab = workbenchApp.localTab(containing: ref.tabID) {
-            guard let fresh = tab.replaceLeaf(ref.tabID) else { throw MacSessionError.unavailable }
+        } else if let pane = directoryLocalPane(ref), let tab = workbenchApp.localTabs[ref.tabID] {
+            guard let fresh = tab.replaceLeaf(pane.id) else { throw MacSessionError.unavailable }
             tab.focus(fresh.id)
             refreshLocalTab(tab.id)
         } else {

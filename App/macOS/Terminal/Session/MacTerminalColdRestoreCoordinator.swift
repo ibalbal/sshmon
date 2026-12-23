@@ -269,8 +269,11 @@ final class MacTerminalColdRestoreCoordinator {
         if splitTree.leaves.isEmpty, let firstLeaf = leafPlans.first {
             splitTree = TerminalSplitTree(leaf: firstLeaf.sessionID)
         }
+        // A local tab has its own identity. A remote tab is identified by its primary
+        // pane, so when that pane is gone the first surviving pane identifies it.
+        let tabID = tab.isLocal || leafPlans.contains(where: { $0.sessionID == tab.tabID }) ? tab.tabID : leafPlans[0].sessionID
         return MacColdRestorePlan.TabPlan(
-            tabID: leafPlans.contains(where: { $0.sessionID == tab.tabID }) ? tab.tabID : leafPlans[0].sessionID,
+            tabID: tabID,
             serverID: tab.serverID,
             isLocal: tab.isLocal,
             isForeground: isForeground,

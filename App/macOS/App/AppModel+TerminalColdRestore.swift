@@ -94,11 +94,9 @@ extension AppModel {
         controller.present(focus: false)
     }
 
-    /// A local tab is persisted by its first leaf; selection resolves to the tab rebuilt around it.
     private func existingRestoredWorkbenchTabID(_ tabID: UUID?) -> UUID? {
-        guard let tabID else { return nil }
-        if let local = workbenchApp.localTab(containing: tabID) { return local.id }
-        return session(byTabID: tabID) != nil ? tabID : nil
+        guard let tabID, workbenchApp.localTabs[tabID] != nil || session(byTabID: tabID) != nil else { return nil }
+        return tabID
     }
 
     private func restoreWorkspaceWindow(
@@ -119,7 +117,7 @@ extension AppModel {
             return selectedNode
         }
         if let selectedTabID = windowPlan.selectedTabID {
-            if workbenchApp.localPTYSessions[selectedTabID] != nil {
+            if workbenchApp.localTabs[selectedTabID] != nil {
                 return WorkbenchNodeItem.localMacNodeID
             }
             if let remote = session(byTabID: selectedTabID) {
@@ -143,21 +141,23 @@ extension AppModel {
         window.setFrame(resolved, display: false)
     }
 
+    /// Rebuilds the tab under its persisted identity.
     func restoreLocalTab(_ plan: MacColdRestorePlan.TabPlan) {
-        guard let first = plan.leaves.first(where: { $0.sessionID == plan.tabID }),
+        guard let first = plan.leaves.first, workbenchApp.localTabs[plan.tabID] == nil,
               plan.leaves.allSatisfy({ $0.isLocal && workbenchApp.localPTYSessions[$0.sessionID] == nil }) else { return }
-        let primary = restoredLocalPane(first, trigger: .selection)
-        let tabID = registerLocalPTYSession(primary)
-        let others = plan.leaves.filter { $0.sessionID != first.sessionID }.map {
-            restoredLocalPane($0, trigger: .selection)
-        }
-        workbenchApp.localTabs[tabID]?.restoreSplitLayout(tree: plan.splitTree, companions: others)
-        refreshLocalTab(tabID)
+        registerLocalPTYSession(restoredLocalPane(first, trigger: .selection), as: plan.tabID)
+        let others = plan.leaves.dropFirst().map { restoredLocalPane($0, trigger: .selection) }
+        workbenchApp.localTabs[plan.tabID]?.restoreSplitLayout(tree: plan.splitTree, companions: others)
+        refreshLocalTab(plan.tabID)
     }
 
-    func restoreLocalLeaf(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) {
-        guard workbenchApp.localPTYSessions[leaf.sessionID] == nil else { return }
-        registerLocalPTYSession(restoredLocalPane(leaf, trigger: trigger))
+    /// Reopens one archived pane as a new tab and returns that tab, or nil when the pane is already open.
+    @discardableResult
+    func restoreLocalLeaf(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) -> UUID? {
+        guard workbenchApp.localPTYSessions[leaf.sessionID] == nil else { return nil }
+        let tabID = UUID()
+        registerLocalPTYSession(restoredLocalPane(leaf, trigger: trigger), as: tabID)
+        return tabID
     }
 
     private func restoredLocalPane(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) -> LocalPTYSession {

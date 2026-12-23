@@ -182,7 +182,7 @@ extension AppModel {
             if isLocal {
                 syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
                 syncWorkbenchPresentedSFTP(for: nil, in: wb)
-                if !stage.isShowingBotConversation { localPTYSession(for: terminal.tabID)?.focus(in: visibleWin) }
+                if !stage.isShowingBotConversation { workbenchApp.localTabs[terminal.tabID]?.displaySession.focus(in: visibleWin) }
             } else {
                 selectedID = hostNodeID
                 setActiveTerminalTab(terminal.tabID)
@@ -352,7 +352,7 @@ extension AppModel {
             resolveWorkbenchApproval(approval, decision: .allowOnce)
             return
         }
-        if let bot = workbenchBotStore.bot(owningSession: approval.sessionID) {
+        if let bot = workbenchBotStore.bot(owningSession: workbenchApp.boundSessionID(forPane: approval.sessionID)) {
             workbenchBotStore.updateApprovalMode(.autonomous, for: bot.id)
         }
         resolveWorkbenchApproval(approval, decision: .allowWorkspace)

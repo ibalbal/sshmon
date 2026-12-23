@@ -224,7 +224,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
             guard let id else { return }
             if let remote = model.session(byTabID: id) {
                 remoteByID[remote.id] = remote
-            } else if let tab = model.workbenchApp.localTab(containing: id) {
+            } else if let tab = model.workbenchApp.localTabs[id] {
                 for pane in tab.panes { localByID[pane.id] = pane }
             }
         }
