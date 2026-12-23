@@ -191,6 +191,30 @@ package actor AirTTYControlNegotiator {
         cancelDrain: AirTTYCancelDrainController? = nil,
         beforeWrite: AirTTYWriteGate? = nil
     ) async throws -> AirTTYHTTPResponse {
+        let send = {
+            try await self.openOnce(
+                client: client, method: method, path: path, headers: headers, body: body, timeout: timeout,
+                maximumWireBytes: maximumWireBytes, requiredCapabilities: requiredCapabilities,
+                cancelDrain: cancelDrain, beforeWrite: beforeWrite
+            )
+        }
+        do {
+            return try await send()
+        } catch let failure as AirTTYConnError where failure.code == .helloRequired {
+            // The netd rejected the request before running it (P2-11 patch D), and
+            // openOnce dropped the hello. Hello again and replay once; a second
+            // helloRequired is thrown.
+            return try await send()
+        }
+    }
+
+    private func openOnce(
+        client: AirTTYHTTPClient, method: String, path: String, headers: [String: String],
+        body: Data?, timeout: TimeInterval?, maximumWireBytes: Int?,
+        requiredCapabilities: Set<String>,
+        cancelDrain: AirTTYCancelDrainController?,
+        beforeWrite: AirTTYWriteGate?
+    ) async throws -> AirTTYHTTPResponse {
         let hello = try await ensure(client: client, timeout: timeout)
         if cancelDrain == nil { try Task.checkCancellation() }
         guard state.hello == hello else { throw AirTTYConnectionHTTP.protocolError("Control instance changed") }
@@ -214,6 +238,11 @@ package actor AirTTYControlNegotiator {
                     events?.close()
                     state = .upgradeRequired(failure)
                 }
+                throw failure
+            }
+            if response.statusCode == 428 {
+                let failure = try await Self.failure(response)
+                if failure.code == .helloRequired, state.hello == hello { invalidate() }
                 throw failure
             }
             guard let instance, !instance.isEmpty else {

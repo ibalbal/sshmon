@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Frozen Error Codes & Stages (P1-00 §8 Q10 / mesh/conn/wire.go)
 
-/// Go `conn.ErrorCode` 的 20 个错误码，以及 Q44/Q45 客户端专用错误码。
+/// Go `conn.ErrorCode` 的 22 个错误码，以及 Q44/Q45 客户端专用错误码。
 public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, Sendable, Equatable {
     case authRequired
     case authFailed
@@ -24,6 +24,8 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
     case sessionTerminated
     case trustReadOnly
     case invalidRequest
+    /// netd 不认识本客户端实例，请求未执行（P2-11 补丁 D）。只由协商器处理：重新握手后重放一次。
+    case helloRequired
     case `internal`
     /// App 与连接服务之间的通道中断。服务端不得发送此错误码。
     case daemonUnavailable
@@ -64,6 +66,7 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
              .unreachable,
              .routeUnavailable,
              .maxSessions,
+             .helloRequired,
              .internal,
              .daemonUnavailable:
             return true

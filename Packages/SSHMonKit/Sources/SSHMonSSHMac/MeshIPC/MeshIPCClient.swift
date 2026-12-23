@@ -7,23 +7,23 @@ import SSHMonShared
 public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
     public static let maximumResponseBytes = 4 * 1_024 * 1_024
     public let socketPath: String
+    /// The state directory of the netd behind `socketPath`.
+    public let stateDirectory: String?
     private let negotiator = AirTTYControlNegotiator { status, failure in
         MeshIPCError.apiError(statusCode: status, message: String(SSHOutputSanitizer.clean(failure.message).prefix(512)))
     }
     private let connectionProvider: (@Sendable (TimeInterval) throws -> Int32)?
 
-    public static func defaultSocketPath() -> String {
-        DaemonSocketPathResolver.resolvePath()
-    }
-
-    public init(socketPath: String = MeshIPCClient.defaultSocketPath()) {
+    public init(socketPath: String, stateDirectory: String?) {
         self.socketPath = socketPath
+        self.stateDirectory = stateDirectory
         self.connectionProvider = nil
     }
 
     public init(socketPath: String = "/tmp/sm-mesh-test/control.sock",
                 connectionProvider: @escaping @Sendable (TimeInterval) throws -> Int32) {
         self.socketPath = socketPath
+        self.stateDirectory = nil
         self.connectionProvider = connectionProvider
     }
 
@@ -48,32 +48,12 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         }
     }
 
+    public func renegotiateControl(timeout: TimeInterval) async throws {
+        try await renegotiate(timeout: timeout)
+    }
+
     public func shutdown(timeout: TimeInterval = 2) async throws {
         let _: MeshOKResponse = try await request(method: "POST", path: "/v1/shutdown", body: EmptyBody(), timeout: timeout)
-    }
-
-    public static func executablePath(forPID pid: pid_t) -> String? {
-        guard pid > 1 else { return nil }
-        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        guard length > 0 else { return nil }
-        return buffer.withUnsafeBufferPointer { ptr in
-            String(decoding: UnsafeRawBufferPointer(ptr).prefix(Int(length)), as: UTF8.self)
-        }
-    }
-
-    public static func isSSHMonNetdProcess(pid: pid_t) -> Bool {
-        guard pid > 1, pid != getpid(), let path = executablePath(forPID: pid) else { return false }
-        let lastComponent = (path as NSString).lastPathComponent
-        return lastComponent.hasPrefix("sshmon-netd") || lastComponent.hasPrefix("airtty-netd")
-    }
-
-    /// Queries the kernel (`LOCAL_PEERPID` + `getpeereid`) for the PID of the same-UID
-    /// `sshmon-netd` process listening on `socketPath`, even when the daemon predates `/v1/shutdown`.
-    public static func resolveListeningDaemonPID(socketPath: String) -> pid_t? {
-        guard let pid = UnixSocketTransport.listeningPeerPID(socketPath: socketPath),
-              isSSHMonNetdProcess(pid: pid) else { return nil }
-        return pid
     }
 
     public func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval = 20) async throws -> MeshDaemonStatus {
@@ -219,7 +199,7 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         if let connectionProvider {
             return UnixSocketTransport(socketPath: socketPath) { try connectionProvider(timeout) }
         }
-        return UnixSocketTransport(socketPath: socketPath)
+        return UnixSocketTransport(socketPath: socketPath, stateDirectory: stateDirectory)
     }
 
     func request<Body: Encodable, Response: Decodable & Sendable>(

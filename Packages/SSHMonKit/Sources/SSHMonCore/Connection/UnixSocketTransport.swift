@@ -8,10 +8,8 @@ public struct UnixSocketTransport: ConnectionTransport {
     private let stateDirectory: String?
     private let fdProvider: (@Sendable () throws -> Int32)?
 
-    public init(
-        socketPath: String = DaemonSocketPathResolver.resolvePath(),
-        stateDirectory: String? = DaemonSocketPathResolver.defaultStateDirectoryPath()
-    ) {
+    /// `stateDirectory` is the one netd behind `socketPath` uses; its control token authenticates requests.
+    public init(socketPath: String, stateDirectory: String?) {
         self.socketPath = socketPath
         self.stateDirectory = stateDirectory
         self.fdProvider = nil
@@ -48,17 +46,6 @@ public struct UnixSocketTransport: ConnectionTransport {
         return ["X-SSHMon-Control-Token": token]
     }
 
-    package static func listeningPeerPID(socketPath: String) -> pid_t? {
-        guard let fd = try? dialUnixSocket(socketPath: socketPath) else { return nil }
-        defer { Darwin.close(fd) }
-
-        var pid: pid_t = 0
-        var size = socklen_t(MemoryLayout<pid_t>.size)
-        guard isSameUser(fd: fd),
-              getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 else { return nil }
-        return pid
-    }
-
     private static func isSameUser(fd: Int32) -> Bool {
         var peerUID: uid_t = 0
         var peerGID: gid_t = 0
@@ -66,7 +53,7 @@ public struct UnixSocketTransport: ConnectionTransport {
     }
 
     private static func dialUnixSocket(socketPath: String) throws -> Int32 {
-        guard DaemonSocketPathResolver.fitsSunPath(socketPath) else { throw AirTTYSocketError.invalidSocketPath }
+        guard AirTTYDataPaths.fitsSunPath(socketPath) else { throw AirTTYSocketError.invalidSocketPath }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)

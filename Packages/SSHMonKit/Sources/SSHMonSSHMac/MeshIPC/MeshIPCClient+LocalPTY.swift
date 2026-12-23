@@ -27,8 +27,8 @@ public struct AirTTYLocalPTYClient: AirTTYLocalPTYLaunching, Sendable {
     private let connectionProvider: (@Sendable (TimeInterval) throws -> Int32)?
 
     public init(
-        socketPath: String = MeshIPCClient.defaultSocketPath(),
-        stateDirectory: String? = DaemonSocketPathResolver.defaultStateDirectoryPath(),
+        socketPath: String,
+        stateDirectory: String?,
         timeout: TimeInterval = 10
     ) {
         self.socketPath = socketPath
@@ -275,7 +275,7 @@ public struct AirTTYLocalPTYClient: AirTTYLocalPTYLaunching, Sendable {
 
 extension MeshIPCClient: AirTTYLocalPTYLaunching {
     public func createLocalPTY(_ request: AirTTYLocalPTYLaunchRequest) async throws -> AirTTYLocalPTYLaunchResult {
-        let client = AirTTYLocalPTYClient(socketPath: socketPath)
+        let client = AirTTYLocalPTYClient(socketPath: socketPath, stateDirectory: stateDirectory)
         return try await client.createLocalPTY(request)
     }
 }

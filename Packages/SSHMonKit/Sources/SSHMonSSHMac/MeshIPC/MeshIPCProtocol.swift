@@ -48,6 +48,9 @@ public enum MeshIPCError: Error, LocalizedError, Equatable, Sendable {
 public protocol MeshIPCClientProtocol: Sendable {
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus
     func shutdown(timeout: TimeInterval) async throws
+    /// Leaves a cached `upgradeRequired(localNetd)` and sends one hello (P2-11 A,
+    /// `renegotiate()`). Called only after the App replaced the incompatible netd.
+    func renegotiateControl(timeout: TimeInterval) async throws
     func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func loginWithTOTP(serverURL: String, username: String, password: String, totpCode: String?, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus

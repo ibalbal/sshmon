@@ -29,14 +29,26 @@ public struct MeshNetPreferences: Codable, Equatable, Sendable {
     }
 }
 
-public struct MeshDaemonStatus: Codable, Equatable, Sendable {
-    public static let minimumRequiredDaemonVersion = "0.7.9"
+/// A netd restart waiting for its PTY sessions to end, after netd found its
+/// executable replaced (`/v1/status` `pendingRestart`, P2-11 patch F.2).
+public struct MeshPendingRestart: Codable, Equatable, Sendable {
+    public var reason: String
+    public var liveSessions: Int
 
+    public init(reason: String = "binaryReplaced", liveSessions: Int) {
+        self.reason = reason
+        self.liveSessions = liveSessions
+    }
+}
+
+public struct MeshDaemonStatus: Codable, Equatable, Sendable {
     public var running: Bool
     public var hibernated: Bool
     public var version: String
     public var pid: Int
     public var activePTYCount: Int
+    /// Present only while a restart waits for PTY sessions to end.
+    public var pendingRestart: MeshPendingRestart?
     public var loggedIn: Bool
     public var serverUrl: String
     public var signalConnected: Bool
@@ -60,6 +72,7 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
                 version: String = "",
                 pid: Int = 0,
                 activePTYCount: Int = 0,
+                pendingRestart: MeshPendingRestart? = nil,
                 loggedIn: Bool = false,
                 serverUrl: String = "",
                 signalConnected: Bool = false,
@@ -82,6 +95,7 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
         self.version = version
         self.pid = pid
         self.activePTYCount = activePTYCount
+        self.pendingRestart = pendingRestart
         self.loggedIn = loggedIn
         self.serverUrl = serverUrl
         self.signalConnected = signalConnected
@@ -101,45 +115,8 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
         self.receivedGrants = receivedGrants
     }
 
-    public static func isVersionCompatible(
-        _ actual: String,
-        minimum: String = minimumRequiredDaemonVersion
-    ) -> Bool {
-        let actualParts = parseVersionComponents(actual)
-        let minimumParts = parseVersionComponents(minimum)
-        guard !actualParts.isEmpty else { return false }
-        let count = max(actualParts.count, minimumParts.count)
-        for index in 0..<count {
-            let lhs = index < actualParts.count ? actualParts[index] : 0
-            let rhs = index < minimumParts.count ? minimumParts[index] : 0
-            if lhs != rhs {
-                return lhs > rhs
-            }
-        }
-        return true
-    }
-
-    private static func parseVersionComponents(_ raw: String) -> [Int] {
-        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("v") || trimmed.hasPrefix("V") {
-            trimmed.removeFirst()
-        }
-        if let dash = trimmed.firstIndex(of: "-") {
-            trimmed = String(trimmed[..<dash])
-        }
-        guard !trimmed.isEmpty else { return [] }
-        let tokens = trimmed.split(separator: ".", omittingEmptySubsequences: false)
-        var out: [Int] = []
-        out.reserveCapacity(tokens.count)
-        for token in tokens {
-            guard let num = Int(token), num >= 0 else { return [] }
-            out.append(num)
-        }
-        return out
-    }
-
     enum CodingKeys: String, CodingKey {
-        case running, hibernated, version, pid, activePTYCount, loggedIn, serverUrl, signalConnected
+        case running, hibernated, version, pid, activePTYCount, pendingRestart, loggedIn, serverUrl, signalConnected
         case selfNodeId, selfPublicKey, selfNatType, selfPolicy
         case netPrefs, portMapStatus, udpRelayActive, homeRelayId, relayRegions, localForwards
         case user, peers, myShares, receivedGrants
@@ -152,6 +129,7 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
         pid = try c.decodeIfPresent(Int.self, forKey: .pid) ?? 0
         activePTYCount = try c.decodeIfPresent(Int.self, forKey: .activePTYCount) ?? 0
+        pendingRestart = try c.decodeIfPresent(MeshPendingRestart.self, forKey: .pendingRestart)
         loggedIn = try c.decodeIfPresent(Bool.self, forKey: .loggedIn) ?? false
         serverUrl = try c.decodeIfPresent(String.self, forKey: .serverUrl) ?? ""
         signalConnected = try c.decodeIfPresent(Bool.self, forKey: .signalConnected) ?? false
