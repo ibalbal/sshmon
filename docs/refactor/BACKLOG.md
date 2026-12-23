@@ -209,3 +209,16 @@
 - `AirTTYLocalPTYLaunchTypesTests.testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing`（`:749`）：脚本触发的 EOF 和 `forget(.terminating)` 之间存在竞态，偶尔返回 `terminationUnconfirmed(error: daemonUnavailable "PTY stream ended before close verdict")`，与期望的 `error: nil` 不一致（direct 20261223-165120-41247）。需要先确定产品语义：流在拿到判定之前结束，算哪一种结果。再在所有者处统一修正，或者让测试先确定性地等 EOF 处理完。门禁偶发会浪费整轮时间。
 - `P209ProviderLifetimeTests.testMonitorUntilClose`：脚本 socket 报 `unavailable`，随后抛出 `CancellationError`（mas 20261223-171732-92416，P2-05D-2 门禁；本卡没有改 Connection 相关代码，direct 同一提交通过）。
 - **处理方式（Claude 2026-12-23）**：三例都是测试用时长或调度顺序代替确定事件。开一张「门禁确定性」卡（P2-08 之前做），统一审查 SSHMonKit 和 App 中基于时长等待的用例（`waitForCondition`、`AirTTYTestWait` 固定秒数），改为等待所有者发出的事件，或者使用受控时钟。同时给门禁增加「失败用例单独重跑三次」的诊断输出，只用于定位，不作为放行依据。
+
+### 体验发现 12-23 晚（详见 phase-2-evidence/handson-20261223/FINDINGS.md）
+- **H1 终端画面停住** → RENDER-cadence 卡（已派 Codex）。
+- **P1 · DATA-isolation 收口卡**（P2-08 前）：App 测试从 12-08 起持续写入用户真实的 `~/Library/Application Support/AirTTY/`，直到 17 点左右数据根守卫随 netd 卡合入才停止。用户已同意清理：`workbench_bots.json` 中 544 个测试 Bot 已于 18:5x 删除，只保留用户自己的 1 个，备份为 `workbench_bots.json.backup-20261223-before-test-cleanup`。`history.sqlite3`、`workspace.sqlite`、`Snapshots` 同期也被测试写过，没法逐条区分，暂不处理。
+  - 结构性收口：所有 Store 必须由 App 启动时唯一构造的数据根注入，删除隐式默认路径入口，测试默认使用内存存储。`UserDefaults.standard` 的直接写入（`AppAppearanceStore.swift:67`、`SSHSFTPSession.swift:37,47` 等）也纳入数据根；测试宿主与正式 App 共用偏好域 `com.airtty.mac`，测试可能改过用户的偏好。
+  - 加静态检查，禁止新增 `UserDefaults.standard` 和 `FileManager` 默认 Application Support 路径。
+- **P1 · MAC-parity 卡**（RENDER-cadence 之后做，因为搜索高亮会碰到渲染文件）：
+  - H2 本机终端标签没有分屏：分屏只在 `SSHTerminalSession+SplitPanes.swift` 中接线。
+  - H3 搜索不高亮匹配；搜索栏盖住前两行，当前匹配没有滚动到可见位置。
+- **P2**：
+  - H5 会话列表行像调试信息，活动会话的标题显示主机名，需要按 apple-design 打磨；
+  - H6 历史横幅上的「新建 Shell」会新开一个标签，而不是在原位替换；
+  - H7 工具栏菜单按钮的 AX 标签有误。
