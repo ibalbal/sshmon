@@ -151,10 +151,7 @@ extension AppModel {
             isOnline: true,
             cpuPercent: nil,
             sessions: localSessions,
-            routeSource: .host(
-                sessions: wb.localPTYSessions.values.filter(\.isRunning).map { _ in nil },
-                isMesh: false, peerRoute: nil
-            )
+            routeSource: .host(sessions: [], isMesh: false, peerRoute: nil)
         )
 
         let remoteNodes = orderedDockServers.map { server -> WorkbenchNodeItem in

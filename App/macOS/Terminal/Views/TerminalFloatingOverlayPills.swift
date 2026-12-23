@@ -87,14 +87,14 @@ struct TerminalFloatingOverlayPills: View {
                             .transition(.opacity)
                         }
 
-                        if isDisconnectedAfterStart && session.reconnectAction == .start {
+                        if isDisconnectedAfterStart, let command = session.terminal.resumeCommand {
                             Button {
                                 focusPane()
-                                session.reconnect()
+                                command.perform()
                             } label: {
                                 HStack(spacing: 6) {
                                     Image(systemName: "arrow.clockwise")
-                                    Text(tabState.status == .failed ? "连接已中断 · 点击重连" : "会话已结束 · 点击重连")
+                                    Text(command.title)
                                 }
                                 .font(.system(size: 11, weight: .medium))
                                 .padding(.horizontal, 12)
@@ -104,8 +104,8 @@ struct TerminalFloatingOverlayPills: View {
                                 .overlay { Capsule().strokeBorder(mint.opacity(0.55), lineWidth: 0.75) }
                             }
                             .buttonStyle(.plain)
-                            .help("重新连接终端")
-                            .accessibilityLabel("重新连接终端")
+                            .help(command.title)
+                            .accessibilityLabel(command.title)
                             .transition(.opacity)
                         }
 
@@ -159,7 +159,7 @@ struct TerminalFloatingOverlayPills: View {
 
     private func reconnectBanner(_ state: AirTTYConnectionStatus) -> some View {
         AirTTYConnectionStatusView(state: state, host: session.server.displayName) { action in
-            if action == .reconnectNow { session.reconnect() }
+            if action == .reconnectNow { session.retryTransport() }
         }
         .frame(maxWidth: 420)
     }

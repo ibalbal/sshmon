@@ -1,15 +1,10 @@
 import SSHMonCore
 import SwiftUI
 
-/// Compact 3-entity macOS Workbench sidebar (`Bots` / `终端` / `节点`) + `44pt` bottom-left account & Settings footer.
-///
-/// Architectural invariants:
-/// - Total resting height (~`478pt` with 3 Bots, 2 terminals, 5 nodes) fits comfortably inside a 13" MacBook viewport.
-/// - Pending-approvals Inbox renders ONLY when `pendingApprovals.count > 0`; hidden at `0`.
-/// - `编排与触发` (`OrchestrationSidebarSectionView`) is permanently removed from the sidebar.
-/// - Bot-owned terminal sessions are excluded from `终端` unless explicitly promoted/detached.
-/// - Chunky colorful `12×12` pixel sprites appear EXCLUSIVELY on `Bots` rows.
 struct WorkbenchSidebarView: View {
+    let model: AppModel
+    weak var owner: WorkbenchWindowController?
+    @Binding var expanded: Set<UUID>
     let bots: [WorkbenchBot]
     let ownedSessionIDs: Set<UUID>
     let globalAutonomyDefaults: GlobalAutonomyDefaults
@@ -36,7 +31,6 @@ struct WorkbenchSidebarView: View {
     let onArchiveBot: (UUID) -> Void
     let onDeleteBot: (UUID) -> Void
 
-    let onSelectSession: (UUID, UUID) -> Void
     let onCloseSession: (UUID, UUID) -> Void
     let onToggleSortMode: () -> Void
 
@@ -50,20 +44,8 @@ struct WorkbenchSidebarView: View {
     let onOpenAccount: () -> Void
     let onOpenSettings: () -> Void
 
-    private var standaloneSessions: [WorkbenchSidebarSessionEntry] {
-        WorkbenchSidebarOrdering.sortedSessions(
-            from: nodes,
-            excludingSessionIDs: ownedSessionIDs,
-            mode: sessionSortMode
-        )
-    }
-
     private func nodeName(for id: UUID) -> String? {
         nodes.first(where: { $0.id == id })?.name
-    }
-
-    private func standaloneCount(for node: WorkbenchNodeItem) -> Int {
-        node.sessions.filter { !ownedSessionIDs.contains($0.id) }.count
     }
 
     var body: some View {
@@ -113,45 +95,7 @@ struct WorkbenchSidebarView: View {
                         }
                     }
 
-                    // Section 2 — Standalone Terminals (`终端`)
-                    terminalsHeader
-                        .padding(.horizontal, 7)
-                        .padding(.top, 12)
-                        .padding(.bottom, 2)
-
-                    if standaloneSessions.isEmpty {
-                        emptyTerminalsHintRow
-                    } else {
-                        ForEach(standaloneSessions) { entry in
-                            WorkbenchSidebarSessionRow(
-                                entry: entry,
-                                isSelected: selectedBotID == nil && selectedSessionID == entry.id,
-                                onSelect: { onSelectSession(entry.node.id, entry.id) },
-                                onClose: { onCloseSession(entry.node.id, entry.id) }
-                            )
-                        }
-                    }
-
-                    // Section 3 — Infrastructure Nodes (`节点`)
-                    nodesHeader
-                        .padding(.horizontal, 7)
-                        .padding(.top, 12)
-                        .padding(.bottom, 2)
-
-                    ForEach(nodes) { node in
-                        let count = standaloneCount(for: node)
-                        WorkbenchSidebarNodeRow(
-                            node: node,
-                            standaloneSessionCount: count,
-                            isSelected: selectedBotID == nil && selectedNodeID == node.id && (selectedSessionID == nil || count == 0),
-                            onSelectNode: { onSelectNode(node.id) },
-                            onInstantNewShell: { onInstantNewShellForNode(node.id) },
-                            onDispatchBot: { onCreateBot(node.id) },
-                            onOpenSFTP: { onOpenSFTPForNode(node.id) },
-                            onEditNode: { onEditNode(node.id) },
-                            onOpenInNewWindow: { onOpenNodeInNewWindow(node.id) }
-                        )
-                    }
+                    locations
                 }
                 .padding(.horizontal, 6)
                 .padding(.bottom, 10)
@@ -185,7 +129,7 @@ struct WorkbenchSidebarView: View {
                 Image(systemName: "plus")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(AirTTYPalette.Ink.tertiary)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 28, height: 28)
             }
             .buttonStyle(MonitorControlStyle(icon: true, compact: true))
             .help("新建 Bot 并派发任务 (⇧⌘B)")
@@ -215,76 +159,25 @@ struct WorkbenchSidebarView: View {
         .help("创建一个 Bot 并用一句话指派任务 (⇧⌘B)")
     }
 
-    private var terminalsHeader: some View {
+    var nodesHeader: some View {
         HStack(spacing: 5) {
-            Text("终端")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(AirTTYPalette.Ink.tertiary)
-
-            if !standaloneSessions.isEmpty {
-                Text("\(standaloneSessions.count)")
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(AirTTYPalette.Ink.tertiary)
-            }
-
-            Spacer(minLength: 4)
-
-            if standaloneSessions.count >= 2 {
-                Button(action: onToggleSortMode) {
-                    HStack(spacing: 3) {
-                        Image(systemName: sessionSortMode.symbolName)
-                            .font(.system(size: 10, weight: .medium))
-                        Text(verbatim: sessionSortMode.title)
-                            .font(.system(size: 10, weight: .medium))
-                    }
-                    .foregroundStyle(AirTTYPalette.Ink.tertiary)
-                    .padding(.horizontal, 5)
-                    .frame(height: 20)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(WorkbenchPressableStyle(cornerRadius: 4, minHeight: 20))
-                .help("当前：\(sessionSortMode.title)（点击切换为\(sessionSortMode.next.title)）")
-                .accessibilityLabel("切换终端排序方式，当前\(sessionSortMode.title)")
-            }
-        }
-    }
-
-    private var emptyTerminalsHintRow: some View {
-        Button {
-            onInstantNewShellForNode(selectedNodeID)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "terminal")
-                    .font(.system(size: 10.5, weight: .regular))
-                    .foregroundStyle(AirTTYPalette.Ink.tertiary)
-                Text("⌘T 打开终端")
-                    .font(.system(size: 11))
-                    .foregroundStyle(AirTTYPalette.Ink.tertiary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(WorkbenchPressableStyle(cornerRadius: 6, minHeight: 26))
-        .help("在当前节点打开纯终端 (⌘T)")
-    }
-
-    private var nodesHeader: some View {
-        HStack(spacing: 5) {
-            Text("节点")
+            Text("位置")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(AirTTYPalette.Ink.tertiary)
 
             Spacer(minLength: 4)
 
+            Button(action: onToggleSortMode) {
+                Image(systemName: sessionSortMode.symbolName).frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("排序方式，当前\(sessionSortMode.title)")
+            .help("切换为\(sessionSortMode.next.title)排序")
             Button(action: onAddRemoteServer) {
                 Image(systemName: "plus")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(AirTTYPalette.Ink.tertiary)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 28, height: 28)
             }
             .buttonStyle(MonitorControlStyle(icon: true, compact: true))
             .help("添加远端节点…")

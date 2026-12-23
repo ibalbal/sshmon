@@ -41,6 +41,18 @@ extension TerminalCommandPaletteController {
                     model?.openWorkbenchOrchestration(.dagCanvas, in: owner)
                 }
             ))
+            for row in model.managedRows {
+                for command in model.commands(for: row, in: context.workbench?.window ?? context.activeSession?.terminal.window) {
+                    let name = model.sessionName(row)
+                    let node = model.locationName(for: row)
+                    items.append(TerminalPaletteItem(id: "session.\(row.id).\(command.action)", category: .action,
+                        title: "\(command.title) · \(name)", subtitle: node, icon: "terminal",
+                        searchKeywords: "\(command.action) \(node) \(name)", perform: { [weak self] _ in
+                            self?.dismiss()
+                            command.perform()
+                        }))
+                }
+            }
             appendEcosystemActionItems(for: model, into: &items)
         }
         return items
@@ -376,40 +388,6 @@ extension TerminalCommandPaletteController {
                     perform: { [weak self, weak session] _ in
                         self?.dismiss()
                         Task { _ = await session?.requestControl() }
-                    }
-                )
-            )
-        }
-
-        if !session.isDemo && !session.isHistoryOnly {
-            items.append(
-                TerminalPaletteItem(
-                    id: "action.session.detach",
-                    category: .action,
-                    title: "分离会话（保留后台运行）",
-                    subtitle: "关闭当前界面标签并保存存档，保持后台进程继续运行",
-                    icon: "rectangle.portrait.and.arrow.right",
-                    searchKeywords: "detach background 分离 后台 运行",
-                    perform: { [weak self, weak session] _ in
-                        self?.dismiss()
-                        session?.onDetachRequested?()
-                    }
-                )
-            )
-        }
-
-        if !session.isDemo {
-            items.append(
-                TerminalPaletteItem(
-                    id: "action.session.forget",
-                    category: .action,
-                    title: "忘记会话…",
-                    subtitle: "清除该会话的本地历史存档（可选仅删历史或结束进程）",
-                    icon: "trash",
-                    searchKeywords: "forget delete history 忘记 删除 历史 存档",
-                    perform: { [weak self, weak session] _ in
-                        self?.dismiss()
-                        session?.onForgetRequested?()
                     }
                 )
             )

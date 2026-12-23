@@ -42,21 +42,15 @@ extension SSHTerminalSession {
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, let window, self.isPresented, window.isVisible else { return }
             window.contentView?.layoutSubtreeIfNeeded()
-            for pane in self.splitContainer.panes {
-                pane.refreshDimensions()
-                if pane.isAwaitingDeferredAttach {
-                    pane.attachIfDeferred()
-                } else if pane.core == nil {
-                    if pane.isDemo {
-                        pane.showPreview()
-                    } else if pane.status == .idle {
-                        pane.start(focusOnConnect: focus && pane === self.splitContainer.activeSession(fallback: self))
-                    }
-                }
+            let pane = self.splitContainer.displaySession
+            pane.refreshDimensions()
+            if pane.isAwaitingDeferredAttach {
+                pane.attachIfDeferred()
+            } else if pane.core == nil {
+                if pane.isDemo { pane.showPreview() }
+                else if pane.status == .idle { pane.start(focusOnConnect: focus) }
             }
-            if focus {
-                self.splitContainer.activeSession(fallback: self).terminal.requestFocusWhenAttached()
-            }
+            if focus { pane.terminal.requestFocusWhenAttached() }
         }
     }
 
@@ -64,34 +58,15 @@ extension SSHTerminalSession {
         !isDemo && connectionService != nil && connectionError?.code != .policyDenied
     }
 
-    enum ReconnectAction: Equatable, Sendable {
-        case reconnectNow
-        case start
-    }
-
-    var reconnectAction: ReconnectAction? {
-        guard canStartConnection else { return nil }
-        if isHistoryOnly { return .start }
-        if status == .daemonRestarting || isAutoReconnecting { return .reconnectNow }
-        switch status {
-        case .idle, .ended, .failed: return .start
-        default: return nil
-        }
-    }
-
-    func reconnect(focusOnConnect: Bool = true) {
-        switch reconnectAction {
-        case .reconnectNow:
-            core?.reconnectNow()
-        case .start:
-            start(focusOnConnect: focusOnConnect)
-        case nil:
-            break
-        }
+    /// Expedite a running transport's own retry. Never opens a new shell.
+    func retryTransport() {
+        core?.reconnectNow()
     }
 
     func attachIfDeferred() {
-        guard let activeCore = core, activeCore.isAwaitingDeferredAttach else { return }
+        let selected = (owningSplitContainer ?? splitContainer).displaySession
+        guard selected.attachmentTrigger == .selection,
+              let activeCore = selected.core, activeCore.isAwaitingDeferredAttach else { return }
         Task { @MainActor [weak activeCore] in
             _ = await activeCore?.attachIfDeferred()
         }
@@ -140,10 +115,12 @@ extension SSHTerminalSession {
     ) {
         guard !isDemo else { return }
         setHasStarted(true)
+        let plan = MacPaneRestore(read: read, intent: intent, mode: restorationMode, trigger: attachmentTrigger)
+        attachmentTrigger = plan.trigger
         openCore(
             read: read,
-            intent: intent,
-            restorationMode: restorationMode,
+            intent: plan.intent,
+            restorationMode: plan.mode,
             focusOnConnect: false
         )
     }
@@ -267,7 +244,7 @@ extension SSHTerminalSession {
         lastDeliveredQuotaHint = nil
 
         let nextCore = TerminalSessionCore(
-            id: id,
+            id: read?.checkpoint?.sessionID ?? sessionID,
             transport: transport,
             appearance: appearanceStore,
             checkpoints: checkpoints,

@@ -185,12 +185,10 @@ final class SSHShellView: NSView, FloatingDragExcluding {
     var resetFontRequested: (() -> Void)?
     var clearRequested: (() -> Void)?
     var toggleOptionAsMetaRequested: (() -> Void)?
-    var reconnectRequested: (() -> Void)?
     var newTabRequested: (() -> Void)?
     var newTabInCurrentDirectoryRequested: (() -> Void)?
     var closeTabRequested: (() -> Void)?
-    var detachSessionRequested: (() -> Void)?
-    var forgetSessionRequested: (() -> Void)?
+    var sessionCommands: @MainActor () -> [MacSessionCommand] = { [] }
     var requestControlRequested: (() -> Void)?
     var switchTabByDeltaRequested: ((Int) -> Void)?
     var selectTabIndexRequested: ((Int) -> Void)?
@@ -230,7 +228,6 @@ final class SSHShellView: NSView, FloatingDragExcluding {
     var focusPreviousPaneRequested: (() -> Void)?
     var canSplitProvider: (() -> Bool)?
     var hasSplitsProvider: (() -> Bool)?
-    var canReconnectProvider: (() -> Bool)?
     /// Returns sibling split panes participating in Broadcast Input (`⌥⌘I`) in deterministic order
     /// (empty when broadcast is off or there are no splits). Owned by `TerminalSplitContainer` (`05C-D`).
     var broadcastTargetsProvider: (() -> [SSHShellView])?

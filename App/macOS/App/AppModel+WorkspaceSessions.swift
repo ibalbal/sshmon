@@ -198,18 +198,15 @@ extension AppModel {
             },
             closeConfirmation: terminalCloseConfirmation
         )
+        registerRemoteTab(session)
+        return session
+    }
+
+    func registerRemoteTab(_ session: SSHTerminalSession) {
+        let id = session.server.id
         session.onOpenTabInCurrentDirectory = { [weak self, weak session] in
             guard let self, let session else { return }
             self.openTabInCurrentDirectory(from: session.id)
-        }
-        session.onDetachRequested = { [weak self, weak session] in
-            guard let self, let session else { return }
-            self.detachRemoteTab(session.id)
-        }
-        session.onForgetRequested = { [weak self, weak session] in
-            guard let self, let session else { return }
-            let win = session.terminal.window ?? NSApp.keyWindow ?? self.primaryWorkspaceWindow?.window
-            self.requestForgetRemoteTab(session.id, in: win)
         }
         session.onLayoutChanged = { [weak self] in
             self?.persistWorkspaceLayoutManifest()
@@ -259,7 +256,6 @@ extension AppModel {
             terminalSessions.append(session)
         }
         activeTerminalByHost[id] = session.id
-        return session
     }
 
     /// Returns an existing standalone remote session for `id`, or creates a fresh standalone

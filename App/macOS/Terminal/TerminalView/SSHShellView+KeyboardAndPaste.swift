@@ -215,7 +215,7 @@ extension SSHShellView {
         guard acceptsShellInput else {
             if event.modifierFlags.intersection([.command, .control, .option]).isEmpty
                 && (event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter)) {
-                sshmonReconnectSession(nil)
+                sessionCommands().first { $0.action == .attach }?.perform()
                 return
             }
             if event.modifierFlags.contains(.command) {

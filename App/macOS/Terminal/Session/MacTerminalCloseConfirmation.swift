@@ -30,11 +30,6 @@ struct MacConfirmedTermination: Sendable, Equatable {
 ///   invokes no destructive callback.
 @MainActor
 final class MacTerminalCloseConfirmation {
-    enum ForgetDecision: Sendable, Equatable {
-        case historyOnly
-        case terminateAndForget(MacConfirmedTermination)
-    }
-
     typealias SheetPresenter = @MainActor (
         NSAlert,
         NSWindow,
@@ -118,33 +113,18 @@ final class MacTerminalCloseConfirmation {
         return alert
     }
 
-    static func makeForgetAlert(title: String, hasLiveSessions: Bool, isLocal: Bool = false) -> NSAlert {
+    static func makeForgetAlert(title: String, hasLiveSessions: Bool) -> NSAlert {
         let lang = AppLanguageStore.shared
         let alert = NSAlert()
         alert.alertStyle = .warning
-        if hasLiveSessions {
-            alert.messageText = isLocal
-                ? lang.trFormat("忘记本地会话「%@」？", title)
-                : lang.trFormat("忘记会话「%@」？", title)
-            alert.informativeText = lang.tr("历史画面将被删除；可选择仅删除历史并保留后台进程，或同时结束正在运行的进程。")
-            let historyOnlyBtn = alert.addButton(withTitle: lang.tr("仅删除历史"))
-            historyOnlyBtn.keyEquivalent = "\r"
-            let killBtn = alert.addButton(withTitle: lang.tr("结束进程并删除"))
-            killBtn.hasDestructiveAction = true
-            killBtn.keyEquivalent = ""
-            let cancelBtn = alert.addButton(withTitle: lang.tr("取消"))
-            cancelBtn.keyEquivalent = "\u{1b}"
-        } else {
-            alert.messageText = isLocal
-                ? lang.trFormat("删除本地会话「%@」的历史记录？", title)
-                : lang.trFormat("删除会话「%@」的历史记录？", title)
-            alert.informativeText = lang.tr("历史画面将被删除且无法恢复。")
-            let deleteBtn = alert.addButton(withTitle: lang.tr("删除历史"))
-            deleteBtn.hasDestructiveAction = true
-            deleteBtn.keyEquivalent = ""
-            let cancelBtn = alert.addButton(withTitle: lang.tr("取消"))
-            cancelBtn.keyEquivalent = "\u{1b}"
-        }
+        alert.messageText = lang.trFormat("忘记会话「%@」？", title)
+        alert.informativeText = lang.tr(hasLiveSessions
+            ? "将关闭本机显示并删除本地历史，无法恢复。宿主上的进程会继续运行。"
+            : "历史画面将被删除且无法恢复。")
+        let remove = alert.addButton(withTitle: lang.tr("仅删除历史"))
+        remove.hasDestructiveAction = true
+        remove.keyEquivalent = ""
+        alert.addButton(withTitle: lang.tr("取消")).keyEquivalent = "\u{1b}"
         return alert
     }
 
@@ -199,54 +179,11 @@ final class MacTerminalCloseConfirmation {
         }
     }
 
-    func confirmForgetRemoteTab(
-        title: String,
-        liveIdentities: [UUID: TerminalAttachmentIdentity],
-        in preferredWindow: NSWindow?,
-        onDecision: @escaping @MainActor (ForgetDecision) -> Void
-    ) {
-        guard let window = resolveVisibleWindow(preferred: preferredWindow) else { return }
-        let hasLive = !liveIdentities.isEmpty
-        let alert = Self.makeForgetAlert(title: title, hasLiveSessions: hasLive, isLocal: false)
+    func presentManagement(_ alert: NSAlert, in preferred: NSWindow?,
+                           confirmed: @escaping @MainActor () -> Void) {
+        guard let window = resolveVisibleWindow(preferred: preferred) else { return }
         presentSheet(alert, window) { response in
-            if hasLive {
-                switch response {
-                case .alertFirstButtonReturn:
-                    onDecision(.historyOnly)
-                case .alertSecondButtonReturn:
-                    onDecision(.terminateAndForget(MacConfirmedTermination(expectedIdentities: liveIdentities)))
-                default:
-                    break
-                }
-            } else if response == .alertFirstButtonReturn {
-                onDecision(.historyOnly)
-            }
-        }
-    }
-
-    func confirmForgetLocalSession(
-        title: String,
-        sessionID: UUID,
-        liveIdentity: TerminalAttachmentIdentity?,
-        in preferredWindow: NSWindow?,
-        onDecision: @escaping @MainActor (ForgetDecision) -> Void
-    ) {
-        guard let window = resolveVisibleWindow(preferred: preferredWindow) else { return }
-        let hasLive = (liveIdentity != nil)
-        let alert = Self.makeForgetAlert(title: title, hasLiveSessions: hasLive, isLocal: true)
-        presentSheet(alert, window) { response in
-            if let identity = liveIdentity {
-                switch response {
-                case .alertFirstButtonReturn:
-                    onDecision(.historyOnly)
-                case .alertSecondButtonReturn:
-                    onDecision(.terminateAndForget(MacConfirmedTermination(expectedIdentities: [sessionID: identity])))
-                default:
-                    break
-                }
-            } else if response == .alertFirstButtonReturn {
-                onDecision(.historyOnly)
-            }
+            if response == .alertFirstButtonReturn { confirmed() }
         }
     }
 }

@@ -60,40 +60,6 @@ extension AppModel {
         }
     }
 
-    func detachRemoteTab(_ tabID: UUID) {
-        guard let target = session(byTabID: tabID) else { return }
-        Task { @MainActor [weak self] in
-            await target.detach()
-            self?.removeSettledRemoteTab(tabID)
-        }
-    }
-
-    func requestForgetRemoteTab(_ tabID: UUID, in window: NSWindow?) {
-        guard let target = session(byTabID: tabID) else { return }
-        let liveIdentities = captureLiveAttachmentIdentities(for: target)
-        terminalCloseConfirmation.confirmForgetRemoteTab(
-            title: target.tabServerTitle,
-            liveIdentities: liveIdentities,
-            in: window ?? target.terminal.window
-        ) { [weak self] decision in
-            Task { @MainActor [weak self] in
-                switch decision {
-                case .historyOnly:
-                    _ = await self?.forgetRemoteTabHistory(tabID)
-                case .terminateAndForget(let confirmation):
-                    _ = await self?.forgetRemoteTabTerminating(tabID, confirmation: confirmation)
-                }
-            }
-        }
-    }
-
-    @discardableResult
-    func forgetRemoteTabHistory(_ tabID: UUID) async -> TerminalForgetOutcome {
-        await settleRemoteTabPanes(tabID) { pane in
-            await pane.forgetHistoryOnly()
-        }
-    }
-
     private func settleRemoteTabPanes(
         _ tabID: UUID,
         settlePane: (SSHTerminalSession) async -> TerminalForgetOutcome
@@ -120,36 +86,6 @@ extension AppModel {
             return firstFailure
         }
         removeSettledRemoteTab(tabID)
-        return .forgotten
-    }
-
-    @discardableResult
-    func forgetRemoteTabTerminating(
-        _ tabID: UUID,
-        confirmation: MacConfirmedTermination
-    ) async -> TerminalForgetOutcome {
-        await closeRemoteTabConfirmed(tabID, confirmation: confirmation)
-    }
-
-    /// Retries checkpoint removal strictly on the single pane whose deletion failed,
-    /// using ONLY that pane's own `TerminalSessionCore` (`forget(.historyOnly)`), without
-    /// touching sibling split panes or rescanning the checkpoint directory.
-    @discardableResult
-    func retryForgetFailedPane(_ pane: SSHTerminalSession) async -> TerminalForgetOutcome {
-        let outcome = await pane.forgetHistoryOnly()
-        guard outcome == .forgotten else {
-            notifyWorkspaceSessionsChanged()
-            return outcome
-        }
-        if let ownerTab = terminalSessions.first(where: { $0.id == pane.id || $0.splitContainer.contains(pane.id) }) {
-            if ownerTab.splitContainer.hasSplits {
-                ownerTab.splitContainer.removeForgottenPane(pane.id)
-                persistWorkspaceLayoutManifest()
-                notifyWorkspaceSessionsChanged()
-            } else {
-                removeSettledRemoteTab(ownerTab.id)
-            }
-        }
         return .forgotten
     }
 

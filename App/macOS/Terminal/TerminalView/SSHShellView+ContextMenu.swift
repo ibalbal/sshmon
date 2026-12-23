@@ -159,11 +159,10 @@ extension SSHShellView {
         menu.addItem(makeContextMenuItem(tr("编程字体连字"), action: #selector(contextToggleFontLigatures(_:)), state: fontLigaturesEnabled ? .on : .off))
 
         let showControl = canRequestControl
-        let showDetach = detachSessionRequested != nil
-        let showForget = forgetSessionRequested != nil
+        let commands = sessionCommands()
         let linkSummary = linkStatusSummaryProvider?()
         let connectionItem = connectionMenuAction?()
-        if showControl || showDetach || showForget || linkSummary != nil || connectionItem != nil {
+        if showControl || !commands.isEmpty || linkSummary != nil || connectionItem != nil {
             menu.addItem(.separator())
             if let linkSummary {
                 let statusItem = NSMenuItem(title: linkSummary.summary, action: nil, keyEquivalent: "")
@@ -173,12 +172,7 @@ extension SSHShellView {
             if showControl {
                 menu.addItem(makeContextMenuItem(tr("申请控制权"), action: #selector(sshmonRequestControl(_:))))
             }
-            if showDetach {
-                menu.addItem(makeContextMenuItem(tr("分离会话（保留后台运行）"), action: #selector(sshmonDetachSession(_:))))
-            }
-            if showForget {
-                menu.addItem(makeContextMenuItem(tr("忘记会话…"), action: #selector(sshmonForgetSession(_:))))
-            }
+            for command in commands { menu.addItem(command.item()) }
             if let connectionItem {
                 menu.addItem(makeContextMenuItem(connectionItem.title, action: #selector(contextPerformConnectionAction(_:)), representedObject: connectionItem.action))
             }

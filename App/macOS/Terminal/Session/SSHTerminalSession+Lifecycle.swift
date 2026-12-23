@@ -79,6 +79,9 @@ extension SSHTerminalSession {
 
     @discardableResult
     func closeUnattachedPane() async -> TerminalForgetOutcome {
+        if case .removalFailed(let confirmed) = lastLifecycleNotice {
+            return .removalFailed(hostExitConfirmed: confirmed)
+        }
         guard let activeCore = core else {
             lastLifecycleNotice = nil
             resetTransientUIAfterTeardown()
@@ -88,29 +91,14 @@ extension SSHTerminalSession {
             applyForgetOutcome(.targetChanged)
             return .targetChanged
         }
-        if isDemo || activeCore.state.isHistoryOnly {
-            let outcome = await activeCore.forget(.historyOnly)
+        if case .ended(let code, let error) = activeCore.state.link,
+           !isHistoryOnly, error?.code != .sessionNotFound, code == nil || error != nil {
+            let outcome = TerminalForgetOutcome.terminationUnconfirmed(error: error)
             applyForgetOutcome(outcome)
             return outcome
         }
-        if case .ended(let exitCode, let error) = activeCore.state.link {
-            if exitCode != nil && error == nil {
-                let outcome = await activeCore.forget(.historyOnly)
-                applyForgetOutcome(outcome)
-                return outcome
-            }
-            if error?.code == .sessionNotFound {
-                let outcome = await activeCore.forget(.historyOnly)
-                applyForgetOutcome(outcome)
-                return outcome
-            }
-            let outcome: TerminalForgetOutcome = .terminationUnconfirmed(error: error)
-            applyForgetOutcome(outcome)
-            return outcome
-        }
-        let outcome = await activeCore.forget(.historyOnly)
-        applyForgetOutcome(outcome)
-        return outcome
+        await detachSinglePane()
+        return .forgotten
     }
 
     func applyForgetOutcome(_ outcome: TerminalForgetOutcome) {

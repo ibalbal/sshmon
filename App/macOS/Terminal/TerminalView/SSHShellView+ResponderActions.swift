@@ -36,8 +36,8 @@ extension SSHShellView {
         return false
     }
 
-    private var canRequestReconnect: Bool {
-        reconnectRequested != nil && (canReconnectProvider?() == true)
+    var resumeCommand: MacSessionCommand? {
+        sessionCommands().first { $0.action == .attach || $0.action == .reconnectNew }
     }
 
     // MARK: - Context Menu & Main Menu Responder Actions
@@ -157,8 +157,6 @@ extension SSHShellView {
     @objc func sshmonSplitRight(_ sender: Any?) { splitRightRequested?() }
     @objc func sshmonSplitDown(_ sender: Any?) { splitDownRequested?() }
     @objc func sshmonCloseSplitOrTab(_ sender: Any?) { closeTabRequested?() }
-    @objc func sshmonDetachSession(_ sender: Any?) { detachSessionRequested?() }
-    @objc func sshmonForgetSession(_ sender: Any?) { forgetSessionRequested?() }
     @objc func sshmonRequestControl(_ sender: Any?) {
         if let requestControlRequested {
             requestControlRequested()
@@ -178,9 +176,7 @@ extension SSHShellView {
     @objc func sshmonFindPrevious(_ sender: Any?) { findMatch(next: false) }
 
     @objc func sshmonReconnectSession(_ sender: Any?) {
-        if canRequestReconnect {
-            reconnectRequested?()
-        }
+        resumeCommand?.perform()
     }
 
     @objc func sshmonJumpPreviousPrompt(_ sender: Any?) { _ = jumpToPreviousCommandPrompt() }
@@ -267,10 +263,6 @@ extension SSHShellView {
             return closeSplitPaneRequested != nil && (hasSplitsProvider?() ?? false)
         case #selector(sshmonCloseSplitOrTab(_:)):
             return closeTabRequested != nil
-        case #selector(sshmonDetachSession(_:)):
-            return detachSessionRequested != nil
-        case #selector(sshmonForgetSession(_:)):
-            return forgetSessionRequested != nil
         case #selector(sshmonRequestControl(_:)):
             return canRequestControl
         case #selector(sshmonFocusNextPane(_:)), #selector(sshmonFocusPreviousPane(_:)):
@@ -282,7 +274,9 @@ extension SSHShellView {
         case #selector(sshmonZoomReset(_:)):
             return resetFontRequested != nil
         case #selector(sshmonReconnectSession(_:)):
-            return canRequestReconnect
+            guard let command = resumeCommand else { return false }
+            (item as? NSMenuItem)?.title = AppLanguageStore.shared.tr(command.title)
+            return true
         case #selector(contextOpenNewTab(_:)):
             return newTabRequested != nil
         case #selector(contextOpenNewTabInCurrentDirectory(_:)):

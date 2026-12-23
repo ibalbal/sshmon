@@ -10,45 +10,31 @@ struct TerminalConnectionActionButton: View {
     var body: some View {
         let currentStatus = session.tabState.status
         switch currentStatus {
-        case .connecting, .daemonRestarting:
-            let help: LocalizedStringKey = currentStatus == .daemonRestarting
-                ? "连接服务重启中 · 点击关闭终端"
-                : "取消连接"
-            Button { session.stopSinglePane() } label: {
-                if hovered {
-                    Image(systemName: "nosign")
-                        .foregroundStyle(.red)
-                } else {
-                    ProgressView().controlSize(.mini)
-                }
-            }
-            .buttonStyle(MonitorControlStyle(icon: true))
-            .onHover { hovered = $0 }
-            .help(help)
-            .accessibilityLabel(currentStatus == .daemonRestarting ? "关闭终端连接" : "取消连接")
-
+        case .connecting where !session.isHistoryOnly, .daemonRestarting:
+            cancelButton(currentStatus)
         case .connected:
-            Button { session.stopSinglePane() } label: {
-                Image(systemName: hovered ? "nosign" : "powerplug.fill")
-                    .foregroundStyle(hovered ? .red : mint)
+            if let command = session.terminal.sessionCommands().first(where: { [.detach, .closeDisplay].contains($0.action) }) {
+                Button(action: command.perform) {
+                    Image(systemName: hovered ? "nosign" : "powerplug.fill")
+                        .foregroundStyle(hovered ? .red : mint)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .onHover { hovered = $0 }
+                .help(command.title)
+                .accessibilityLabel(command.title)
             }
-            .buttonStyle(MonitorControlStyle(icon: true))
-            .onHover { hovered = $0 }
-            .help("断开当前连接")
-            .accessibilityLabel("断开当前连接")
 
-        case .ended, .failed:
-            Button {
-                session.reconnect()
-            } label: {
-                Image(systemName: hovered ? "powerplug.fill" : "nosign")
-                    .foregroundStyle(hovered ? mint : (currentStatus == .failed ? .red : .orange))
+        case .ended, .failed, .connecting:
+            if let command = session.terminal.resumeCommand {
+                Button(action: command.perform) {
+                    Image(systemName: "arrow.clockwise")
+                        .foregroundStyle(hovered ? mint : secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .onHover { hovered = $0 }
+                .help(command.title)
+                .accessibilityLabel(command.title)
             }
-            .buttonStyle(MonitorControlStyle(icon: true))
-            .onHover { hovered = $0 }
-            .help("重新连接")
-            .accessibilityLabel("重新连接")
-            .disabled(session.reconnectAction != .start)
 
         case .idle, .preview:
             Button(action: connect) {
@@ -61,5 +47,23 @@ struct TerminalConnectionActionButton: View {
             .accessibilityLabel("启动终端")
             .disabled(!session.isDemo && !session.canStartConnection)
         }
+    }
+
+    private func cancelButton(_ currentStatus: SSHTerminalSession.Status) -> some View {
+        let help: LocalizedStringKey = currentStatus == .daemonRestarting
+            ? "连接服务重启中 · 点击关闭终端"
+            : "取消连接"
+        return Button { session.stopSinglePane() } label: {
+            if hovered {
+                Image(systemName: "nosign")
+                    .foregroundStyle(.red)
+            } else {
+                ProgressView().controlSize(.mini)
+            }
+        }
+        .buttonStyle(MonitorControlStyle(icon: true))
+        .onHover { hovered = $0 }
+        .help(help)
+        .accessibilityLabel(currentStatus == .daemonRestarting ? "关闭终端连接" : "取消连接")
     }
 }

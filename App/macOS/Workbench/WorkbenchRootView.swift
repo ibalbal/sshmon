@@ -191,6 +191,7 @@ struct WorkbenchRootView: View {
 
             VStack(spacing: 0) {
                 WorkbenchTopBar(
+                    commandsForTab: model.commandsForTab,
                     activeBot: currentBot,
                     activeNode: activeNode,
                     activeSessionContext: activeSessionContext,

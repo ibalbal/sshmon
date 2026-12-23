@@ -123,11 +123,6 @@ struct TerminalTopToolbar: View {
                                         }
                                         addSameServerTab()
                                     },
-                                    reconnectTab: {
-                                        tab.splitContainer.markAllRead()
-                                        selectTab(tab.id)
-                                        tab.splitContainer.reconnectDisconnectedPanes()
-                                    },
                                     closeOtherTabs: {
                                         let otherIDs = effectiveTabs.filter { $0.id != tab.id }.map(\.id)
                                         if tab.id != session.id {

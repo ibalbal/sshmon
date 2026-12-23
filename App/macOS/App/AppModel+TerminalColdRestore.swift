@@ -48,7 +48,7 @@ extension AppModel {
         // 1. Restore App-level shared Workbench tabs first.
         for tabPlan in plan.workbenchTabs {
             if tabPlan.isLocal {
-                restoreLocalTab(tabPlan)
+                if let leaf = tabPlan.leaves.first { restoreLocalLeaf(leaf, trigger: .selection) }
             } else {
                 _ = restoreRemoteTab(tabPlan, isSelectedInWindow: tabPlan.isForeground)
             }
@@ -144,9 +144,9 @@ extension AppModel {
         window.setFrame(resolved, display: false)
     }
 
-    private func restoreLocalTab(_ tabPlan: MacColdRestorePlan.TabPlan) {
+    func restoreLocalLeaf(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) {
         let wb = workbenchApp
-        guard let leaf = tabPlan.leaves.first, wb.localPTYSessions[leaf.sessionID] == nil else { return }
+        guard wb.localPTYSessions[leaf.sessionID] == nil else { return }
         let request = WorkbenchLaunchRequest(
             nodeID: WorkbenchNodeItem.localMacNodeID,
             directory: leaf.localDirectory ?? "~",
@@ -166,10 +166,12 @@ extension AppModel {
             checkpointing: trustedIdentityProvider.localCheckpointContext(),
             isDirectDaemon: !meshController.usesInProcessEngine
         )
+        let plan = MacPaneRestore(read: leaf.checkpointRead, intent: leaf.openIntent, mode: leaf.restorationMode, trigger: trigger)
+        session.attachmentTrigger = plan.trigger
         registerLocalPTYSession(session)
         if let ptyID = leaf.ptySessionID {
             let offset: UInt64 = {
-                if case .restore(let r) = leaf.openIntent { return r.resumeOffset }
+                if case .restore(let r) = plan.intent { return r.resumeOffset }
                 return 0
             }()
             session.attachExisting(
@@ -177,7 +179,7 @@ extension AppModel {
                 resumeOffset: offset,
                 labels: [:],
                 checkpointRead: leaf.checkpointRead,
-                restorationMode: leaf.restorationMode
+                restorationMode: plan.mode
             )
         } else if let read = leaf.checkpointRead {
             session.attachExisting(
@@ -245,6 +247,11 @@ extension AppModel {
     /// - Every open Workbench window (primary and secondary identically) stores only identity, frame, and selection.
     /// - Every Workspace window stores its own `openTabs`.
     func persistWorkspaceLayoutManifest() {
+        do { try saveSessionLayout() }
+        catch { coldRestoreAppLogger.error("Failed to persist workspace layout manifest: \(error.localizedDescription, privacy: .public)") }
+    }
+
+    func saveSessionLayout() throws {
         guard !isDemo, !isShuttingDown, let accountID = trustedIdentityProvider.activeAccountID else { return }
 
         let wb = workbenchApp
@@ -291,17 +298,13 @@ extension AppModel {
                 windowID: ws.id,
                 frameString: NSStringFromRect(ws.window.frame),
                 selectedNodeID: ws.currentHostID,
-                selectedTabID: ws.terminalSession?.id ?? tabs.first?.tabID,
+                selectedTabID: ws.terminalSession?.layoutPrimary.sessionID ?? tabs.first?.tabID,
                 tabs: tabs
             ))
         }
 
         let manifest = MacWorkspaceLayoutManifest(workbenchTabs: workbenchTabs, windows: windowRecords)
-        do {
-            try workspaceLayoutStore.save(manifest, forAccountID: accountID)
-        } catch {
-            coldRestoreAppLogger.error("Failed to persist workspace layout manifest: \(error.localizedDescription, privacy: .public)")
-        }
+        try workspaceLayoutStore.save(manifest, forAccountID: accountID)
     }
 
     /// Cold-restore persistence inspects session registries directly (independent of stage resolution
@@ -320,13 +323,15 @@ extension AppModel {
               !excludedTabIDs.contains(match.id) else {
             return nil
         }
-        return match.id
+        return match.layoutPrimary.sessionID
     }
 
     private func makeTabRecord(for session: SSHTerminalSession) -> MacWorkspaceLayoutManifest.TabRecord {
+        var tree = session.splitContainer.splitTree
         let leaves = session.splitContainer.panes.map { pane in
-            MacWorkspaceLayoutManifest.LeafRecord(
-                sessionID: pane.id,
+            tree.replaceLeaf(pane.id, with: pane.sessionID)
+            return MacWorkspaceLayoutManifest.LeafRecord(
+                sessionID: pane.sessionID,
                 serverID: pane.server.id,
                 isLocal: pane.server.id == WorkbenchNodeItem.localMacNodeID,
                 ptySessionID: pane.hostedPTYSessionID,
@@ -335,11 +340,12 @@ extension AppModel {
                 splitPaneSlot: pane.splitPaneSlot
             )
         }
+        let primary = session.layoutPrimary
         return MacWorkspaceLayoutManifest.TabRecord(
-            tabID: session.id,
-            serverID: session.server.id,
-            isLocal: session.server.id == WorkbenchNodeItem.localMacNodeID,
-            splitTree: session.splitContainer.splitTree,
+            tabID: primary.sessionID,
+            serverID: primary.server.id,
+            isLocal: primary.server.id == WorkbenchNodeItem.localMacNodeID,
+            splitTree: tree,
             leaves: leaves
         )
     }
@@ -347,6 +353,8 @@ extension AppModel {
     /// Synchronously unbinds & seals every remote and local terminal surface and clears UI registries
     /// so old account titles/directories/snapshots can never reappear across an async hop.
     func sealAndClearRevokedAccountSessionsSynchronously() {
+        sessionCatalog.events?.cancel()
+        sessionCatalog = MacSessionCatalog()
         coldRestoreTask?.cancel()
         coldRestoreTask = nil
         let remoteTabs = terminalSessions
@@ -396,5 +404,15 @@ extension AppModel {
     ) async {
         sealAndClearRevokedAccountSessionsSynchronously()
         await purgeRevokedAccountStorage(login: login, accountID: accountID)
+    }
+}
+
+private extension SSHTerminalSession {
+    /// The persisted tab key must belong to a surviving leaf, even after the first one detached.
+    var layoutPrimary: SSHTerminalSession {
+        let split = splitContainer
+        if split.contains(id) { return self }
+        guard let first = split.panes.first else { preconditionFailure("Cannot persist an empty tab") }
+        return first
     }
 }

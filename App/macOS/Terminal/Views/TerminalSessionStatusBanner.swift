@@ -166,17 +166,15 @@ struct TerminalSessionStatusBanner: View {
         case .historyOnly(let savedAt):
             let text = savedAt.map { "上次画面 · \($0.formatted(date: .omitted, time: .shortened))" } ?? "上次画面 · 只读"
             strip(symbol: "clock.arrow.circlepath", tint: secondary, text: text) {
-                if session.canStartConnection {
-                    actionButton("重新连接", systemImage: "arrow.clockwise") {
-                        session.reconnect(focusOnConnect: true)
-                    }
+                if let command = session.terminal.resumeCommand {
+                    actionButton(command.title, systemImage: "arrow.clockwise", action: command.perform)
                 }
             }
 
         case .lifecycle(let notice):
             switch notice {
             case .closeDenied(let reason):
-                strip(symbol: "lock.slash", tint: MonitorColor.coral, text: "无法结束会话：\(reason)") {
+                strip(symbol: "lock.slash", tint: MonitorColor.coral, text: "仅控制者可结束，可在会话列表结束。\(reason)") {
                     actionButton("知道了", systemImage: "xmark") { session.clearLifecycleNotice() }
                 }
             case .terminationUnconfirmed(let message):
@@ -186,9 +184,8 @@ struct TerminalSessionStatusBanner: View {
             case .removalFailed(let hostExitConfirmed):
                 let msg = hostExitConfirmed ? "进程已结束，但历史存档删除失败" : "历史存档删除失败"
                 strip(symbol: "archivebox", tint: MonitorColor.coral, text: msg) {
-                    actionButton("重试删除存档", systemImage: "trash") {
-                        if let retry = session.onRetryForgetRequested { retry() }
-                        else { Task { _ = await session.forgetHistoryOnly() } }
+                    if let retry = session.terminal.sessionCommands().first(where: { $0.action == .retryRemoval }) {
+                        actionButton("重试删除", systemImage: "trash") { retry.perform() }
                     }
                 }
             case .targetChanged:

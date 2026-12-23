@@ -60,7 +60,7 @@ struct WorkbenchBotEmptyCanvasView: View {
 struct WorkbenchTerminalInlineReconnectBanner: View {
     let message: String
     let isError: Bool
-    let onReconnect: () -> Void
+    let command: MacSessionCommand
 
     private var tint: Color { isError ? MonitorColor.coral : MonitorColor.copper }
 
@@ -75,7 +75,7 @@ struct WorkbenchTerminalInlineReconnectBanner: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 8)
-            Button("重新连接", action: onReconnect)
+            Button(command.title, action: command.perform)
                 .font(.system(size: 11, weight: .semibold))
                 .buttonStyle(.bordered)
                 .controlSize(.small)

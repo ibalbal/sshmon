@@ -296,8 +296,14 @@ extension AppModel {
         pendingPasswordsRevision &+= 1
         isUpdatingServers = true
         Task {
+            do {
+                try await removeTerminalHost(server.id).value
+            } catch {
+                credentialMessage = "主机历史未清理，已保留配置。\(error.localizedDescription)"
+                isUpdatingServers = false
+                return
+            }
             credentialBindingRegistry.performServerDeletion(id: server.id) {}
-            discardTerminal(for: server.id)
             if let connection = connections[server.id] {
                 let result = await connection.prepareCredentialRemoval()
                 credentialMessage = result.message

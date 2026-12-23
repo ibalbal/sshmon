@@ -9,6 +9,7 @@ extension AppModel {
     func wireTerminalFeatureBridges(for session: SSHTerminalSession, hostID: UUID) {
         installGlobalTerminalFocusHandlersIfNeeded()
         let ownerSessionID = session.id
+        bindManagement(to: session.terminal)
 
         session.sftpSessionProvider = { [weak self] in
             self?.sftpSession(for: hostID)
@@ -34,13 +35,6 @@ extension AppModel {
         }
         session.crossServerSessionFactory = { [weak self] targetServer, _, explicitID in
             self?.makeDetachedSplitCompanionSession(for: targetServer.id, explicitID: explicitID)
-        }
-        session.onRetryForgetRequested = { [weak self, weak session] in
-            guard let self, let session else { return }
-            Task { @MainActor [weak self, weak session] in
-                guard let self, let session else { return }
-                await self.retryForgetFailedPane(session)
-            }
         }
         session.onTerminalNotification = { [weak self] payload in
             guard let self else { return }
