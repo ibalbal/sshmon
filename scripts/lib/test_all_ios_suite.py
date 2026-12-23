@@ -106,6 +106,7 @@ def run_on_simulator(
     app_path: str,
     bundle_id: str,
     run_dir: str,
+    selected: str | None = None,
 ) -> tuple[list[tuple[str, str, str, str, str]], bool]:
     print(f"ios-tests: [{label}] preparing {device_name} ({udid})...")
     ensure_simulator_ready(udid)
@@ -137,6 +138,7 @@ def run_on_simulator(
                     "xcrun", "simctl", "launch", "--terminate-running-process", "--console-pty",
                     udid, bundle_id,
                     "--run-ios-unit-tests", f"--test-report={device_report}",
+                    *([f"--only-ios-test={selected}"] if selected is not None else []),
                 ],
                 env={**os.environ, "SIMCTL_CHILD_AIRTTY_DATA_ROOT": root},
                 stdin=subprocess.DEVNULL,
@@ -176,10 +178,10 @@ def run_on_simulator(
                 rows.append(("ios-tests", f"{label}/{line[5:]}", "passed", "", ""))
             elif line.startswith("FAIL\t"):
                 detail = line[5:]
-                name, sep, msg = detail.partition(": ")
+                name, sep, msg = detail.partition("\t")
                 rows.append(("ios-tests", f"{label}/{name}", "failed", "", msg if sep else detail))
 
-    if failed_header < 0 or passed_header <= 0:
+    if failed_header < 0 or passed_header + failed_header <= 0:
         raise ReportError(f"[{label}] malformed or empty report header: PASSED={passed_header} FAILED={failed_header}")
 
     if not rows:
