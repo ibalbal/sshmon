@@ -1,0 +1,6 @@
+Diagnostic excerpt
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SSHMonKit/Tests/Fixtures/TerminalCheckpointClient/main.swift:333:1: error: 'main' attribute cannot be used in a module that contains top-level code
+[445/654] Compiling TerminalCheckpointClient CrashTransaction.swift
+[446/654] Emitting module TerminalSessionBench
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+error: fatalError

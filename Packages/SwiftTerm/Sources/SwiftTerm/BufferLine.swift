@@ -144,32 +144,6 @@ public final class BufferLine: CustomDebugStringConvertible {
         self.renderVersion = 0
     }
 
-    init (snapshotOf other: BufferLine)
-    {
-        fillCharacter = other.fillCharacter
-        isWrapped = other.isWrapped
-        renderMode = other.renderMode
-        images = other.images
-        semanticMarkers = other.semanticMarkers
-        let otherSize = other.dataSize
-        let buf = UnsafeMutableBufferPointer<CharData>.allocate(capacity: otherSize)
-        #if os(Linux) || os(Windows)
-        for i in 0..<otherSize {
-            buf.initializeElement(at: i, to: other.data[i])
-        }
-        #else
-        _ = buf.initialize(fromContentsOf: other.data[0..<otherSize])
-        #endif
-
-        data = buf
-        dataSize = otherSize
-        self.cacheIdentity = other.cacheIdentity
-        self.logicalLineID = other.logicalLineID
-        self.logicalCellOffset = other.logicalCellOffset
-        self.renderVersion = other.renderVersion
-        self.contentGeneration = Self.allocateCacheIdentity()
-    }
-
     deinit {
         data.deinitialize()
         data.deallocate()

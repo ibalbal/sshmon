@@ -154,9 +154,9 @@ class SixelDcsHandler : DcsHandler {
             }
         }
 
-        terminal.tdel?.createImageFromBitmap(source: terminal, bytes: &pixels, width: maxX, height: maxY)
-        if let owner = terminal.stateOwner, !pixels.isEmpty {
-            owner.retireForOffLockRelease(pixels)
+        terminal.tdel.createImageFromBitmap(source: terminal, bytes: &pixels, width: maxX, height: maxY)
+        if !pixels.isEmpty {
+            terminal.stateOwner.retireForOffLockRelease(pixels)
         }
         pixels = []
         data = []

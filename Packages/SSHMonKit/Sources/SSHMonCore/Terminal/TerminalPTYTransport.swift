@@ -23,25 +23,6 @@ public struct TerminalWriteToken: Sendable {
     let isCurrent: @Sendable () -> Bool
 }
 
-/// Capture on the submitting thread, before any platform FIFO or async hop.
-public final class TerminalSessionInputAdmission: Sendable {
-    private let gate = TerminalSessionInputGate()
-
-    public init() {}
-
-    public func observe(_ event: AirTTYTerminalEvent) {
-        gate.observeDeliveredEvent(event)
-        gate.observeParsedEvent(event)
-    }
-
-    public func admit(_ data: Data, forSessionID sessionID: String? = nil) -> TerminalAdmittedInput? {
-        let kind: WriteAdmission.Kind = sessionID == nil ? .user : .reply(generation: nil)
-        guard let admission = gate.captureParsed(kind),
-              sessionID == admission.immediateSessionID else { return nil }
-        return TerminalAdmittedInput(data: data, sessionID: sessionID, token: gate.token(for: admission))
-    }
-}
-
 public struct TerminalAdmittedInput: Sendable {
     let data: Data
     let sessionID: String?

@@ -1,0 +1,149 @@
+Another instance of SwiftPM is already running using '/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/.build', waiting until that process has finished execution...warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+[0/1] Planning build
+Test Suite 'Selected tests' started at 2026-12-23 09:16:18.323.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-23 09:16:18.324.
+Test Suite 'AirTTYPTYHandoffBarrierTests' started at 2026-12-23 09:16:18.324.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testConsumerReentrantWritesDuringAttachedControlChangedAndShellReplacedNeverDeadlock]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testConsumerReentrantWritesDuringAttachedControlChangedAndShellReplacedNeverDeadlock]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testOldInputDiscardedAndConcurrentWriteDuringOpeningBlocksUntilReleased]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testOldInputDiscardedAndConcurrentWriteDuringOpeningBlocksUntilReleased]' passed (0.267 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnconditionalHandoffBarrierBlocksOnQ44RecreatedSession]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnconditionalHandoffBarrierBlocksOnQ44RecreatedSession]' passed (0.270 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnconditionalHandoffBarrierBlocksWithEmptyOldPendingUntilControlChangedConsumed]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnconditionalHandoffBarrierBlocksWithEmptyOldPendingUntilControlChangedConsumed]' passed (0.274 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnwritableOldInputDiscardedStillKeepsHandoffBarrierEvenIfPromotedBeforeConsume]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnwritableOldInputDiscardedStillKeepsHandoffBarrierEvenIfPromotedBeforeConsume]' passed (0.546 seconds).
+Test Suite 'AirTTYPTYHandoffBarrierTests' passed at 2026-12-23 09:16:19.690.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 1.364 (1.366) seconds
+Test Suite 'ConnectionNetdIntegrationTests' started at 2026-12-23 09:16:19.690.
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' started.
+Real netd +1.3375e-05 seconds: building loopback SSH fixture
+Real netd +0.886074042 seconds: loopback SSH fixture built; building netd
+Real netd +2.834503917 seconds: netd built; starting loopback SSH fixture
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionNetdIntegrationTests.swift:25: error: -[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd] : failed - Real netd: Error Domain=ConnectionNetdIntegrationTests Code=1 "ssh failed: 2026/12/23 09:16:23 listen tcp4 127.0.0.1:0: bind: operation not permitted
+" UserInfo={NSLocalizedDescription=ssh failed: 2026/12/23 09:16:23 listen tcp4 127.0.0.1:0: bind: operation not permitted
+}; test cancelled=false
+2026/12/23 09:16:23 listen tcp4 127.0.0.1:0: bind: operation not permitted
+
+
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' failed (3.730 seconds).
+Test Suite 'ConnectionNetdIntegrationTests' failed at 2026-12-23 09:16:23.421.
+	 Executed 1 test, with 1 failure (0 unexpected) in 3.730 (3.731) seconds
+Test Suite 'TerminalCheckpointStoreTests' started at 2026-12-23 09:16:23.421.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion]' started.
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreTests.swift:455: error: -[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreTests.swift:460: error: -[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+Test Case '-[SSHMonCoreTests.TerminalCheckpointStoreTests testCheckpointFileProtectionAndBackupExclusion]' failed (0.009 seconds).
+Test Suite 'TerminalCheckpointStoreTests' failed at 2026-12-23 09:16:23.429.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.009 (0.009) seconds
+Test Suite 'TerminalCheckpointTransactionTests' started at 2026-12-23 09:16:23.429.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation]' started.
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointTransactionTests.swift:216: error: -[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+Test Case '-[SSHMonCoreTests.TerminalCheckpointTransactionTests testD24ProtectionDuringPreparation]' failed (0.019 seconds).
+Test Suite 'TerminalCheckpointTransactionTests' failed at 2026-12-23 09:16:23.448.
+	 Executed 1 test, with 8 failures (0 unexpected) in 0.019 (0.019) seconds
+Test Suite 'TerminalIOPerformancePrimitivesTests' started at 2026-12-23 09:16:23.448.
+Test Case '-[SSHMonCoreTests.TerminalIOPerformancePrimitivesTests testInputDispatcherInvalidateDropsQueuedWorkWithoutDeadlockingBlockedWrite]' started.
+Test Case '-[SSHMonCoreTests.TerminalIOPerformancePrimitivesTests testInputDispatcherInvalidateDropsQueuedWorkWithoutDeadlockingBlockedWrite]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalIOPerformancePrimitivesTests testInputDispatcherPreservesStrictFIFOAndCoalescesResizesWithoutBlockingCaller]' started.
+Test Case '-[SSHMonCoreTests.TerminalIOPerformancePrimitivesTests testInputDispatcherPreservesStrictFIFOAndCoalescesResizesWithoutBlockingCaller]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalIOPerformancePrimitivesTests testOutputCoalescerCoalescesBurstsAndYieldsOnTimeSlice]' started.
+Test Case '-[SSHMonCoreTests.TerminalIOPerformancePrimitivesTests testOutputCoalescerCoalescesBurstsAndYieldsOnTimeSlice]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.TerminalIOPerformancePrimitivesTests testOutputCoalescerDrainsBeforeExitBanner]' started.
+Test Case '-[SSHMonCoreTests.TerminalIOPerformancePrimitivesTests testOutputCoalescerDrainsBeforeExitBanner]' passed (0.000 seconds).
+Test Suite 'TerminalIOPerformancePrimitivesTests' passed at 2026-12-23 09:16:23.452.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'TerminalOutputBackpressureTests' started at 2026-12-23 09:16:23.452.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testAsyncSegmentBatchHoldsInFlightBlocksBarriersAllowsInterleavingAndWaitUntilDrained]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testAsyncSegmentBatchHoldsInFlightBlocksBarriersAllowsInterleavingAndWaitUntilDrained]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testBarriersRunStrictlyAfterPriorSegmentsAndPreventCrossBarrierMerging]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testBarriersRunStrictlyAfterPriorSegmentsAndPreventCrossBarrierMerging]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testBarrierStormPausesAtMaxPendingBarriersPreservesFIFOAndUnblocksOnCancelOrInvalidate]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testBarrierStormPausesAtMaxPendingBarriersPreservesFIFOAndUnblocksOnCancelOrInvalidate]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testCancellationResetAndInvalidateReleaseParkedProducers]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testCancellationResetAndInvalidateReleaseParkedProducers]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testExactHighWaterSuspendsBeforeRequestingNextEvent]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testExactHighWaterSuspendsBeforeRequestingNextEvent]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testFakeTransportDetachAndClosePreserveScriptAndDeliverScriptedVerdicts]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testFakeTransportDetachAndClosePreserveScriptAndDeliverScriptedVerdicts]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testMalformedAndEmptySegmentsPreserveExactOffsetsForCoreValidation]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testMalformedAndEmptySegmentsPreserveExactOffsetsForCoreValidation]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testOversizedSegmentChunkingPreservesOffsetsUnderTwoMiBBudgetAndHoldsDeliveringBytes]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testOversizedSegmentChunkingPreservesOffsetsUnderTwoMiBBudgetAndHoldsDeliveringBytes]' passed (0.260 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testResetAndInvalidateClearQueuedSegmentsAndBarriers]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testResetAndInvalidateClearQueuedSegmentsAndBarriers]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testSegmentCoalescingMergesMatchingContiguousSegmentsAndSplitsOnBoundaries]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testSegmentCoalescingMergesMatchingContiguousSegmentsAndSplitsOnBoundaries]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testStoppedParserBoundsOversizedOutputAndStopsPullingScript]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testStoppedParserBoundsOversizedOutputAndStopsPullingScript]' passed (0.003 seconds).
+Test Suite 'TerminalOutputBackpressureTests' passed at 2026-12-23 09:16:23.720.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.267 (0.269) seconds
+Test Suite 'TerminalSessionB1aTests' started at 2026-12-23 09:16:23.720.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testPublishedInputEmptyOrExpandedOverBudgetDoesNotFollow]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testPublishedInputEmptyOrExpandedOverBudgetDoesNotFollow]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1FinalBarrierSettlesPendingKeysOnce]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1FinalBarrierSettlesPendingKeysOnce]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1KeyExpansionUsesSharedBudgetAndIdlePasteStillFits]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1KeyExpansionUsesSharedBudgetAndIdlePasteStillFits]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1LiveModeAndEmptyKey]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1LiveModeAndEmptyKey]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1RevokedKeysReportEncodedBytesOnly]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR1RevokedKeysReportEncodedBytesOnly]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3AdmissionAcrossHandoff]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3AdmissionAcrossHandoff]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3DaemonRestartQueuesOnlyUserInput]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3DaemonRestartQueuesOnlyUserInput]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3HandoffAndLateReply]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3HandoffAndLateReply]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3PermissionMatrixAndNotices]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR3PermissionMatrixAndNotices]' passed (0.016 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4CoalescesAndFencesLateResults]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4CoalescesAndFencesLateResults]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4ExplicitOnly]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4ExplicitOnly]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4FailureAndSupersession]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4FailureAndSupersession]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4WaitingEndsOnRefusalWithoutGrant]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionB1aTests testR4WaitingEndsOnRefusalWithoutGrant]' passed (0.004 seconds).
+Test Suite 'TerminalSessionB1aTests' passed at 2026-12-23 09:16:23.803.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.081 (0.083) seconds
+Test Suite 'TerminalSessionBarrierBudgetTests' started at 2026-12-23 09:16:23.803.
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testBarrierWaitsForWholeCostWhenOnlyOneByteIsFree]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testBarrierWaitsForWholeCostWhenOnlyOneByteIsFree]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testOversizedControlEndsWithOrderedProtocolErrorInsteadOfNormalEOF]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testOversizedControlEndsWithOrderedProtocolErrorInsteadOfNormalEOF]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testProductionReaderChargesAllControlBarriersAndOutputTogether]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testProductionReaderChargesAllControlBarriersAndOutputTogether]' passed (0.004 seconds).
+Test Suite 'TerminalSessionBarrierBudgetTests' passed at 2026-12-23 09:16:23.815.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.011 (0.012) seconds
+Test Suite 'TerminalSessionDeliveryTests' started at 2026-12-23 09:16:23.815.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testCloseDenialWaitsForFeedbackFrameAndKeepsSeparateVerdict]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testCloseDenialWaitsForFeedbackFrameAndKeepsSeparateVerdict]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testDeliveredEndClosesWritesButOrderedBarrierPreservesPriorLiveEffects]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testDeliveredEndClosesWritesButOrderedBarrierPreservesPriorLiveEffects]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFeedbackFloodCoalescesBeforeMainDeliveryAndAcrossUnconsumedFrames]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFeedbackFloodCoalescesBeforeMainDeliveryAndAcrossUnconsumedFrames]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFinalFrameIncludesDiscardBeforeWriterWakeupReturns]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFinalFrameIncludesDiscardBeforeWriterWakeupReturns]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testProtocolFailureHoldsEndAndPublicDetachUntilReleaseFinishes]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testProtocolFailureHoldsEndAndPublicDetachUntilReleaseFinishes]' passed (0.003 seconds).
+Test Suite 'TerminalSessionDeliveryTests' passed at 2026-12-23 09:16:23.832.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.017 (0.017) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' failed at 2026-12-23 09:16:23.832.
+	 Executed 44 tests, with 11 failures (0 unexpected) in 5.500 (5.508) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 09:16:23.832.
+	 Executed 44 tests, with 11 failures (0 unexpected) in 5.500 (5.509) seconds
+Note: Some test targets reported failures:
+  - SSHMonKitPackageTests (XCTest)
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.

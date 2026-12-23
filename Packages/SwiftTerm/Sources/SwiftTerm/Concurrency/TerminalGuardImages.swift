@@ -43,20 +43,6 @@ final class TerminalGuardImages {
     var virtualNormalByImageID: [UInt32: [UInt32: GuardedVirtualPlacement]] = [:]
     var virtualAltByImageID: [UInt32: [UInt32: GuardedVirtualPlacement]] = [:]
 
-    init(terminal: Terminal) {
-        var ignored: [Any] = []
-        if !terminal.kittyGraphicsState.imagesById.isEmpty {
-            for (imageId, entry) in terminal.kittyGraphicsState.imagesById {
-                didStoreKittyImage(imageId: imageId, payload: entry.payload, replaced: nil, retired: &ignored)
-            }
-        }
-        if !terminal.kittyGraphicsState.placementsByKey.isEmpty {
-            for record in terminal.kittyGraphicsState.placementsByKey.values where record.isVirtual {
-                didRegisterKittyPlacement(record)
-            }
-        }
-    }
-
     var header: TerminalGuardImagesHeader {
         TerminalGuardImagesHeader(
             sourceGeneration: sourceGeneration,
@@ -83,13 +69,10 @@ final class TerminalGuardImages {
     }
 
     /// Stores or replaces a Kitty image resource under lock without ImageIO overhead.
-    /// Pass `predecodedRGBAData` when the caller already holds an immutable `Data` buffer for raw RGBA
-    /// to avoid copying pixel bytes under the guard lock.
     func didStoreKittyImage(
         imageId: UInt32,
         payload: KittyGraphicsPayload,
         replaced: KittyGraphicsImage?,
-        predecodedRGBAData: Data? = nil,
         retired: inout [Any]
     ) {
         if let replaced { retired.append(replaced) }
@@ -120,14 +103,7 @@ final class TerminalGuardImages {
                 pixelWidth: dims.width,
                 pixelHeight: dims.height
             )
-        case .rgba(let bytes, let width, let height):
-            let required = width > 0 && height > 0 ? width * height * 4 : 0
-            let rgbaData: Data
-            if let predecodedRGBAData, required > 0, predecodedRGBAData.count >= required {
-                rgbaData = predecodedRGBAData
-            } else {
-                rgbaData = Data(bytes)
-            }
+        case .rgba(let rgbaData, let width, let height):
             resource = TerminalImageResource(
                 key: key,
                 payload: .rgba(bytes: rgbaData, width: width, height: height, isPremultiplied: false),

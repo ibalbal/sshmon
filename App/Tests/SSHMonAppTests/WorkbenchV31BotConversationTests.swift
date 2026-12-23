@@ -6,10 +6,8 @@ import XCTest
 
 @MainActor
 final class WorkbenchV31BotConversationTests: XCTestCase {
-    func testConversationTurnStreamsAssistantAndSubtaskCardsWithoutPastingIntoShell() async throws {
+    func testConversationTurnStreamsAssistantAndSubtaskCards() async throws {
         let store = WorkbenchBotStore()
-        var pastedToShell = false
-        store.onDeliverInstruction = { _, _ in pastedToShell = true; return true }
         store.onIsViewingConversation = { _ in true }
 
         let bot = store.createBot(
@@ -19,8 +17,9 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
             engine: "claude"
         )
 
-        store.onCustomTurnStream = { _, engine, _, _ in
+        store.onCustomTurnStream = { _, engine, prompt, _ in
             XCTAssertEqual(engine, "claude")
+            XCTAssertTrue(prompt.contains("帮我检查当前仓库改动"))
             return AsyncStream { continuation in
                 continuation.yield(.sessionStarted(ref: "claude-ref-991"))
                 continuation.yield(.progressStep(title: "检查 Git 状态"))
@@ -37,7 +36,6 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
         try await waitUntil { store.bot(id: bot.id)?.status == .completed }
 
         let updated = try XCTUnwrap(store.bot(id: bot.id))
-        XCTAssertFalse(pastedToShell, "Conversation messages MUST NEVER be pasted into bare zsh")
         XCTAssertEqual(updated.primaryCLISessionRef, "claude-ref-991")
         XCTAssertFalse(updated.hasUnreadCompletion, "Viewing conversation marks turn as read")
         XCTAssertEqual(updated.messages.count, 3) // .user, .assistant, .subtask

@@ -1,0 +1,45 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+Building for production...
+[0/9] Write sources
+[0/9] Copying Shaders.metal
+[0/9] Copying LICENSE
+[3/9] /Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/.build/arm64-apple-macosx/release/SwiftTermPackageTests.derived/runner.swift
+[4/9] Write sources
+[6/9] Write swift-version--58304C5D6DBC2206.txt
+[8/10] Compiling SwiftTerm BlockElementRenderer.swift
+[9/11] Compiling SwiftTermTests MacTerminalAccessibilityAndFindBarTests.swift
+[10/12] Compiling SwiftTermPackageTests runner.swift
+[10/12] Write Objects.LinkFileList
+[11/12] Linking SwiftTermPackageTests
+Build complete! (91.16s)
+Test Suite 'Selected tests' started at 2026-12-23 09:10:50.750.
+Test Suite 'SwiftTermPackageTests.xctest' started at 2026-12-23 09:10:50.751.
+Test Suite 'TerminalRenderImagesM2Tests' started at 2026-12-23 09:10:50.751.
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testKittySameIDReplaceDeleteOffLockRetirementAndPredecodedDataPath]' started.
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testKittySameIDReplaceDeleteOffLockRetirementAndPredecodedDataPath]' passed (0.004 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testLargeInvisibleImageTableCopyFrameIsOVisibleUnderHalfMillisecond]' started.
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testLargeInvisibleImageTableCopyFrameIsOVisibleUnderHalfMillisecond]' passed (0.017 seconds).
+Test Suite 'TerminalRenderImagesM2Tests' passed at 2026-12-23 09:10:50.772.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.021 (0.021) seconds
+Test Suite 'TerminalRenderIntegrationLockBenchmarks' started at 2026-12-23 09:10:50.772.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven]' started.
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationLockBenchmarks.swift:115: -[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven] : Test skipped - Metal device unavailable
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven]' skipped (0.014 seconds).
+Test Suite 'TerminalRenderIntegrationLockBenchmarks' passed at 2026-12-23 09:10:50.786.
+	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.014 (0.014) seconds
+Test Suite 'TerminalRenderStateReworkTests' started at 2026-12-23 09:10:50.786.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testKittyCropUsesUVMetadataReusingBackingResourceAndRejectsInvalidCrop]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testKittyCropUsesUVMetadataReusingBackingResourceAndRejectsInvalidCrop]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testStreamingKittyChunkedRGB24UnalignedSplitsDecodeExactRGBAWithLowSliceHold]' started.
+C7-STREAM-CHECK 512x512 RGB24 max_slice=0.5396ms
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testStreamingKittyChunkedRGB24UnalignedSplitsDecodeExactRGBAWithLowSliceHold]' passed (0.013 seconds).
+Test Suite 'TerminalRenderStateReworkTests' passed at 2026-12-23 09:10:50.799.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.013 (0.013) seconds
+Test Suite 'SwiftTermPackageTests.xctest' passed at 2026-12-23 09:10:50.799.
+	 Executed 5 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.047 (0.048) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 09:10:50.799.
+	 Executed 5 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.047 (0.049) seconds
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.

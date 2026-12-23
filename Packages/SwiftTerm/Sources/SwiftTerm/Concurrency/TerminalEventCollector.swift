@@ -9,7 +9,6 @@ import Foundation
 final class TerminalEventCollector: TerminalDelegate {
     private var pending: [TerminalParseEvent] = []
     var alternate = false
-    weak var stateOwner: TerminalStateGuard?
 
     func drain() -> [TerminalParseEvent] {
         defer { pending = [] }
@@ -69,11 +68,11 @@ final class TerminalEventCollector: TerminalDelegate {
     }
 
     func cellSizeInPixels(source: Terminal) -> (width: Int, height: Int)? {
-        stateOwner?.cellSizeInPixelsLocked()
+        source.stateOwner.cellSizeInPixelsLocked()
     }
 
     func createImageFromBitmap(source: Terminal, bytes: inout [UInt8], width: Int, height: Int) {
-        stateOwner?.handleCreateImageFromBitmapLocked(source: source, bytes: &bytes, width: width, height: height)
+        source.stateOwner.handleCreateImageFromBitmapLocked(source: source, bytes: &bytes, width: width, height: height)
     }
 
     func createImage(
@@ -83,7 +82,7 @@ final class TerminalEventCollector: TerminalDelegate {
         height: ImageSizeRequest,
         preserveAspectRatio: Bool
     ) {
-        stateOwner?.handleCreateImageLocked(
+        source.stateOwner.handleCreateImageLocked(
             source: source,
             data: data,
             width: width,

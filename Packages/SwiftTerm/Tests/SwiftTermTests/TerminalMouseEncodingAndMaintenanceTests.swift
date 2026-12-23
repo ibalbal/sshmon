@@ -2,28 +2,6 @@ import XCTest
 @testable import SwiftTerm
 
 final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
-    private final class CapturingDelegate: TerminalDelegate {
-        var sent: [[UInt8]] = []
-        var scrolledPositions: [Int] = []
-        func send(source: Terminal, data: ArraySlice<UInt8>) {
-            sent.append(Array(data))
-        }
-        func scrolled(source: Terminal, yDisp: Int) {
-            scrolledPositions.append(yDisp)
-        }
-        func drainBytes() -> [UInt8] {
-            let result = sent.flatMap { $0 }
-            sent.removeAll()
-            return result
-        }
-    }
-
-    private func makeTerminal(cols: Int = 80, rows: Int = 24) -> (Terminal, CapturingDelegate) {
-        let delegate = CapturingDelegate()
-        let terminal = Terminal(delegate: delegate, options: TerminalOptions(cols: cols, rows: rows, scrollback: 200))
-        return (terminal, delegate)
-    }
-
     private func legacyButtonNumber(_ button: TerminalMouseButton) -> Int {
         switch button {
         case .left: return 0
@@ -34,11 +12,10 @@ final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
     }
 
     private func legacyEncode(
-        on terminal: Terminal,
-        delegate: CapturingDelegate,
+        on state: TerminalStateGuard,
         event: TerminalMouseEvent
     ) -> [UInt8] {
-        _ = delegate.drainBytes()
+        _ = state.drainEvents()
         let shift = event.modifiers.contains(.shift)
         let meta = !event.modifiers.isDisjoint(with: [.alt, .meta])
         let ctrl = event.modifiers.contains(.ctrl)
@@ -46,28 +23,31 @@ final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
         let y = max(0, event.row)
         let px = max(0, event.pixelX ?? x)
         let py = max(0, event.pixelY ?? y)
+        let button = legacyButtonNumber(event.button)
 
-        switch event.action {
-        case .press:
-            let flags = terminal.encodeButton(button: legacyButtonNumber(event.button), release: false, shift: shift, meta: meta, control: ctrl)
-            terminal.sendEvent(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
-        case .release:
-            let flags = terminal.encodeButton(button: legacyButtonNumber(event.button), release: true, shift: shift, meta: meta, control: ctrl)
-            terminal.sendEvent(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
-        case .drag:
-            let flags = terminal.encodeButton(button: legacyButtonNumber(event.button), release: false, shift: shift, meta: meta, control: ctrl)
-            terminal.sendMotion(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
-        case .move:
-            let flags = terminal.encodeButton(button: 0, release: true, shift: shift, meta: meta, control: ctrl)
-            terminal.sendMotion(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
-        case .wheelUp:
-            let flags = terminal.encodeButton(button: 4, release: false, shift: shift, meta: meta, control: ctrl)
-            terminal.sendEvent(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
-        case .wheelDown:
-            let flags = terminal.encodeButton(button: 5, release: false, shift: shift, meta: meta, control: ctrl)
-            terminal.sendEvent(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
+        state.withLock { terminal in
+            switch event.action {
+            case .press:
+                let flags = terminal.encodeButton(button: button, release: false, shift: shift, meta: meta, control: ctrl)
+                terminal.sendEvent(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
+            case .release:
+                let flags = terminal.encodeButton(button: button, release: true, shift: shift, meta: meta, control: ctrl)
+                terminal.sendEvent(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
+            case .drag:
+                let flags = terminal.encodeButton(button: button, release: false, shift: shift, meta: meta, control: ctrl)
+                terminal.sendMotion(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
+            case .move:
+                let flags = terminal.encodeButton(button: 0, release: true, shift: shift, meta: meta, control: ctrl)
+                terminal.sendMotion(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
+            case .wheelUp:
+                let flags = terminal.encodeButton(button: 4, release: false, shift: shift, meta: meta, control: ctrl)
+                terminal.sendEvent(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
+            case .wheelDown:
+                let flags = terminal.encodeButton(button: 5, release: false, shift: shift, meta: meta, control: ctrl)
+                terminal.sendEvent(buttonFlags: flags, x: x, y: y, pixelX: px, pixelY: py)
+            }
         }
-        return delegate.drainBytes()
+        return state.drainReplies().flatMap { $0 }
     }
 
     // MARK: - I-2: Mouse Value Type & Mode Filtering
@@ -79,7 +59,7 @@ final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
         XCTAssertNotEqual(a, b)
         XCTAssertEqual(Set([a, b, a]).count, 2)
 
-        let (terminal, _) = makeTerminal()
+        let terminal = TerminalStateGuard(options: .init(cols: 80, rows: 24, scrollback: 200))
         let allActions: [TerminalMouseEvent] = [
             .init(action: .press, button: .left, col: 2, row: 4),
             .init(action: .release, button: .left, col: 2, row: 4),
@@ -150,7 +130,7 @@ final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
         let buttons: [TerminalMouseButton] = [.left, .middle, .right]
 
         for proto in protocols {
-            let (terminal, delegate) = makeTerminal()
+            let terminal = TerminalStateGuard(options: .init(cols: 80, rows: 24, scrollback: 200))
             terminal.feed(text: "\u{1b}[?1003h" + proto.seq)
 
             for mods in modifierSets {
@@ -158,14 +138,14 @@ final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
                     let press = TerminalMouseEvent(action: .press, button: btn, col: 10, row: 5, modifiers: mods, pixelX: 88, pixelY: 112)
                     XCTAssertEqual(
                         terminal.encode(press),
-                        legacyEncode(on: terminal, delegate: delegate, event: press),
+                        legacyEncode(on: terminal, event: press),
                         "press mismatch for \(proto.name) \(btn) \(mods)"
                     )
 
                     let drag = TerminalMouseEvent(action: .drag, button: btn, col: 14, row: 9, modifiers: mods, pixelX: 120, pixelY: 180)
                     XCTAssertEqual(
                         terminal.encode(drag),
-                        legacyEncode(on: terminal, delegate: delegate, event: drag),
+                        legacyEncode(on: terminal, event: drag),
                         "drag mismatch for \(proto.name) \(btn) \(mods)"
                     )
 
@@ -173,7 +153,7 @@ final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
                     if !proto.isSGR || btn == .left {
                         XCTAssertEqual(
                             terminal.encode(release),
-                            legacyEncode(on: terminal, delegate: delegate, event: release),
+                            legacyEncode(on: terminal, event: release),
                             "release mismatch for \(proto.name) \(btn) \(mods)"
                         )
                     } else {
@@ -195,7 +175,7 @@ final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
                     let event = TerminalMouseEvent(action: wheel, button: .none, col: 7, row: 3, modifiers: mods, pixelX: 60, pixelY: 48)
                     XCTAssertEqual(
                         terminal.encode(event),
-                        legacyEncode(on: terminal, delegate: delegate, event: event),
+                        legacyEncode(on: terminal, event: event),
                         "\(wheel) mismatch for \(proto.name) \(mods)"
                     )
                 }
@@ -203,7 +183,7 @@ final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
                 let move = TerminalMouseEvent(action: .move, button: .none, col: 12, row: 6, modifiers: mods, pixelX: 96, pixelY: 104)
                 XCTAssertEqual(
                     terminal.encode(move),
-                    legacyEncode(on: terminal, delegate: delegate, event: move),
+                    legacyEncode(on: terminal, event: move),
                     "move mismatch for \(proto.name) \(mods)"
                 )
                 if proto.isSGR {
@@ -223,18 +203,18 @@ final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
     }
 
     func testMouseEncodingHighCoordinatesAndSGRPixelFallbackAnd8BitCSI() {
-        let (terminal, delegate) = makeTerminal()
+        let terminal = TerminalStateGuard(options: .init(cols: 80, rows: 24, scrollback: 200))
         terminal.feed(text: "\u{1b}[?1003h")
 
         // X10 clamps high coordinates safely to 255 without crashing (for both encode and sendEvent).
         let high = TerminalMouseEvent(action: .press, button: .left, col: 300, row: 400)
         XCTAssertEqual(terminal.encode(high), [0x1b, 0x5b, 0x4d, 32, 255, 255])
-        XCTAssertEqual(terminal.encode(high), legacyEncode(on: terminal, delegate: delegate, event: high))
+        XCTAssertEqual(terminal.encode(high), legacyEncode(on: terminal, event: high))
 
         // UTF-8 mode matches encodeMouseUtf for coordinates > 94.
         terminal.feed(text: "\u{1b}[?1005h")
         let utfHigh = TerminalMouseEvent(action: .press, button: .left, col: 150, row: 200)
-        XCTAssertEqual(terminal.encode(utfHigh), legacyEncode(on: terminal, delegate: delegate, event: utfHigh))
+        XCTAssertEqual(terminal.encode(utfHigh), legacyEncode(on: terminal, event: utfHigh))
 
         // SGR-Pixel with nil pixels falls back to col/row like sendEvent(buttonFlags:x:y:).
         terminal.feed(text: "\u{1b}[?1016h")
@@ -244,7 +224,7 @@ final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
         // 8-bit CSI (S8C1T: ESC SP G) matches legacy CSI prefix.
         terminal.feed(text: "\u{1b}[?1006h\u{1b} G")
         let sgr8 = TerminalMouseEvent(action: .press, button: .left, col: 4, row: 2)
-        XCTAssertEqual(terminal.encode(sgr8), legacyEncode(on: terminal, delegate: delegate, event: sgr8))
+        XCTAssertEqual(terminal.encode(sgr8), legacyEncode(on: terminal, event: sgr8))
         XCTAssertEqual(terminal.encode(sgr8).first, 0x9b)
     }
 
@@ -384,20 +364,6 @@ final class TerminalMouseEncodingAndMaintenanceTests: XCTestCase {
             stateGuard.selectionSnapshot(),
             "stale normal-screen selection must be cleared when normal scrollback is erased"
         )
-
-        // Standalone Terminal delegate parity: eraseScrollback suppresses `scrolled` during DEC 2026.
-        let (terminal, delegate) = makeTerminal(cols: 40, rows: 10)
-        terminal.feed(text: lines)
-        delegate.scrolledPositions.removeAll()
-        terminal.eraseScrollback()
-        XCTAssertEqual(delegate.scrolledPositions, [0])
-
-        terminal.feed(text: lines)
-        terminal.feed(text: "\u{1b}[?2026h")
-        delegate.scrolledPositions.removeAll()
-        terminal.eraseScrollback()
-        XCTAssertTrue(delegate.scrolledPositions.isEmpty, "DEC 2026 must suppress scrolled callback")
-        terminal.feed(text: "\u{1b}[?2026l")
     }
 
     func testResetModesPreservingHistoryResetsModesAndParserWhileKeepingScrollback() {

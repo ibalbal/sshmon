@@ -6,54 +6,43 @@ import AppKit
 #endif
 
 final class MacTerminalHostContractsAndFocusTests: XCTestCase {
-    private final class FocusCapturingDelegate: TerminalDelegate {
-        var sentPayloads: [[UInt8]] = []
-
-        func send(source: Terminal, data: ArraySlice<UInt8>) {
-            _ = source
-            sentPayloads.append(Array(data))
-        }
-    }
-
     func testTerminalEncodeFocusAndSetTerminalFocusRespectsDEC1004Mode() {
-        let delegate = FocusCapturingDelegate()
-        let terminal = Terminal(delegate: delegate, options: TerminalOptions(cols: 80, rows: 24))
+        let terminal = TerminalStateGuard(options: TerminalOptions(cols: 80, rows: 24))
 
         // DEC 1004 is off by default: pure encoder returns empty and setTerminalFocus writes nothing.
-        XCTAssertFalse(terminal.sendFocus)
-        XCTAssertEqual(terminal.encodeFocus(true), [])
-        XCTAssertEqual(terminal.encodeFocus(false), [])
-        terminal.setTerminalFocus(true)
-        terminal.setTerminalFocus(false)
-        XCTAssertTrue(delegate.sentPayloads.isEmpty)
+        XCTAssertFalse(terminal.withViewportLock { $0.sendFocus })
+        XCTAssertEqual(terminal.withViewportLock { $0.encodeFocus(true) }, [])
+        XCTAssertEqual(terminal.withViewportLock { $0.encodeFocus(false) }, [])
+        terminal.withLock { $0.setTerminalFocus(true) }
+        terminal.withLock { $0.setTerminalFocus(false) }
+        XCTAssertTrue(terminal.drainReplies().isEmpty)
 
         // Enable DEC 1004 (CSI ? 1004 h): CSI I (focus in) and CSI O (focus out).
         terminal.feed(text: "\u{1b}[?1004h")
-        XCTAssertTrue(terminal.sendFocus)
-        let focusIn = terminal.encodeFocus(true)
-        let focusOut = terminal.encodeFocus(false)
+        XCTAssertTrue(terminal.withViewportLock { $0.sendFocus })
+        let focusIn = terminal.withViewportLock { $0.encodeFocus(true) }
+        let focusOut = terminal.withViewportLock { $0.encodeFocus(false) }
         XCTAssertEqual(focusIn, [0x1b, 0x5b, 0x49])
         XCTAssertEqual(focusOut, [0x1b, 0x5b, 0x4f])
 
-        terminal.setTerminalFocus(true)
-        terminal.setTerminalFocus(false)
-        XCTAssertEqual(delegate.sentPayloads, [focusIn, focusOut])
+        terminal.withLock { $0.setTerminalFocus(true) }
+        terminal.withLock { $0.setTerminalFocus(false) }
+        XCTAssertEqual(terminal.drainReplies(), [focusIn, focusOut])
 
         // Disable DEC 1004 (CSI ? 1004 l): writes nothing again.
-        delegate.sentPayloads.removeAll()
         terminal.feed(text: "\u{1b}[?1004l")
-        XCTAssertFalse(terminal.sendFocus)
-        XCTAssertEqual(terminal.encodeFocus(true), [])
-        XCTAssertEqual(terminal.encodeFocus(false), [])
-        terminal.setTerminalFocus(true)
-        XCTAssertTrue(delegate.sentPayloads.isEmpty)
+        XCTAssertFalse(terminal.withViewportLock { $0.sendFocus })
+        XCTAssertEqual(terminal.withViewportLock { $0.encodeFocus(true) }, [])
+        XCTAssertEqual(terminal.withViewportLock { $0.encodeFocus(false) }, [])
+        terminal.withLock { $0.setTerminalFocus(true) }
+        XCTAssertTrue(terminal.drainReplies().isEmpty)
 
         // Re-enable then resetTransientModes(): focus reporting clears cleanly.
         terminal.feed(text: "\u{1b}[?1004h")
-        XCTAssertEqual(terminal.encodeFocus(true), [0x1b, 0x5b, 0x49])
-        terminal.resetTransientModes()
-        XCTAssertFalse(terminal.sendFocus)
-        XCTAssertEqual(terminal.encodeFocus(true), [])
+        XCTAssertEqual(terminal.withViewportLock { $0.encodeFocus(true) }, [0x1b, 0x5b, 0x49])
+        terminal.withLock { $0.resetTransientModes() }
+        XCTAssertFalse(terminal.withViewportLock { $0.sendFocus })
+        XCTAssertEqual(terminal.withViewportLock { $0.encodeFocus(true) }, [])
     }
 
     #if os(macOS)

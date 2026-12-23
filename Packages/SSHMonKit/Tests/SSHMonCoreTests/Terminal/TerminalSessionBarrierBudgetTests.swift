@@ -60,7 +60,9 @@ final class TerminalSessionBarrierBudgetTests: XCTestCase {
         queue.suspend()
         var resumed = false
         defer { if !resumed { queue.resume() } }
-        try await coalescer.enqueueWithBackpressure(Data(repeating: 65, count: 31))
+        try await coalescer.enqueueSegmentWithBackpressure(
+            .init(bytes: Data(repeating: 65, count: 31), kind: .live, offsets: 0..<31, shellGeneration: 1)
+        )
         let attempted = TestAsyncGate()
         let producer = Task {
             try await coalescer.enqueueBarrierWithBackpressure(costBytes: 2, onSuspend: { attempted.signal() }) {}

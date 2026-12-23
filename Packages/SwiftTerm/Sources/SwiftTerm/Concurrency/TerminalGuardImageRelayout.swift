@@ -405,15 +405,13 @@ extension TerminalStateGuard {
     func imagesDidStoreKittyImage(
         imageId: UInt32,
         payload: KittyGraphicsPayload,
-        replaced: KittyGraphicsImage?,
-        predecodedRGBAData: Data? = nil
+        replaced: KittyGraphicsImage?
     ) {
         requireLock()
         owner.images.didStoreKittyImage(
             imageId: imageId,
             payload: payload,
             replaced: replaced,
-            predecodedRGBAData: predecodedRGBAData,
             retired: &owner.retiredResources
         )
     }

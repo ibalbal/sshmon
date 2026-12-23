@@ -1,13 +1,9 @@
 import XCTest
-import SwiftTerm
+@testable import SwiftTerm
 
 final class TerminalKeyEncodingKittyTests: XCTestCase {
-    private final class StubTerminalDelegate: TerminalDelegate {
-        func send(source: Terminal, data: ArraySlice<UInt8>) {}
-    }
-
-    private func makeTerminal(kittyFlags flags: KittyKeyboardFlags = []) -> Terminal {
-        let terminal = Terminal(delegate: StubTerminalDelegate())
+    private func makeTerminal(kittyFlags flags: KittyKeyboardFlags = []) -> TerminalStateGuard {
+        let terminal = TerminalStateGuard()
         if !flags.isEmpty {
             terminal.feed(text: "\u{1B}[>\(flags.rawValue)u")
         }
@@ -351,26 +347,26 @@ final class TerminalKeyEncodingKittyTests: XCTestCase {
 
         // CSI = flags;mode u: OR (mode 2) and subtract (mode 3) (V251)
         terminal.feed(text: "\u{1B}[=1;2u\u{1B}[=2;2u\u{1B}[=1;3u")
-        XCTAssertEqual(terminal.keyboardEnhancementFlags, [.reportEvents])
+        XCTAssertEqual(terminal.withViewportLock { $0.keyboardEnhancementFlags }, [.reportEvents])
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.escape))), [0x1B], "V251a")
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.up), eventType: .release)), ascii("\u{1B}[1;1:3A"), "V251b")
 
         // Reset normal to 0, then verify normal vs alt screen stack isolation (V252)
         terminal.feed(text: "\u{1B}[=0;1u\u{1B}[>1u")
-        XCTAssertFalse(terminal.isCurrentBufferAlternate)
-        XCTAssertEqual(terminal.keyboardEnhancementFlags, [.disambiguate])
+        XCTAssertFalse(terminal.withViewportLock { $0.isCurrentBufferAlternate })
+        XCTAssertEqual(terminal.withViewportLock { $0.keyboardEnhancementFlags }, [.disambiguate])
 
         terminal.feed(text: "\u{1B}[?1049h")
-        XCTAssertTrue(terminal.isCurrentBufferAlternate)
-        XCTAssertEqual(terminal.keyboardEnhancementFlags, [])
+        XCTAssertTrue(terminal.withViewportLock { $0.isCurrentBufferAlternate })
+        XCTAssertEqual(terminal.withViewportLock { $0.keyboardEnhancementFlags }, [])
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.escape))), [0x1B], "V252 alt default legacy")
 
         terminal.feed(text: "\u{1B}[>8u")
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .unicode(0x61), text: "a")), ascii("\u{1B}[97u"), "V252 alt reportAllKeys")
 
         terminal.feed(text: "\u{1B}[?1049l")
-        XCTAssertFalse(terminal.isCurrentBufferAlternate)
-        XCTAssertEqual(terminal.keyboardEnhancementFlags, [.disambiguate])
+        XCTAssertFalse(terminal.withViewportLock { $0.isCurrentBufferAlternate })
+        XCTAssertEqual(terminal.withViewportLock { $0.keyboardEnhancementFlags }, [.disambiguate])
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .unicode(0x61), text: "a")), [0x61], "V252 normal preserved text")
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.escape))), ascii("\u{1B}[27u"), "V252 normal preserved esc")
     }

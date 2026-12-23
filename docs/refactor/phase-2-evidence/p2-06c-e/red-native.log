@@ -1,0 +1,230 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+Building for debugging...
+[0/9] /Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/.build/arm64-apple-macosx/debug/SwiftTermPackageTests.derived/runner.swift
+[1/9] Write sources
+[2/9] Copying Shaders.metal
+[2/9] Copying LICENSE
+[4/9] Write sources
+[6/9] Write swift-version--58304C5D6DBC2206.txt
+[8/138] Compiling SwiftTerm TerminalViewport+Search.swift
+[9/138] Compiling SwiftTerm TerminalViewport.swift
+[10/138] Compiling SwiftTerm EscapeSequenceParser.swift
+[11/138] Compiling SwiftTerm EscapeSequences.swift
+[12/138] Compiling SwiftTerm ExtensionsTerminal.swift
+[13/138] Compiling SwiftTerm File.swift
+[14/138] Compiling SwiftTerm HeadlessTerminal.swift
+[15/138] Compiling SwiftTerm KittyGraphics.swift
+[16/138] Compiling SwiftTerm KittyKeyboardEncoder.swift
+[17/138] Compiling SwiftTerm KittyKeyboardProtocol.swift
+[18/138] Compiling SwiftTerm KittyPlaceholder.swift
+[19/138] Compiling SwiftTerm Pty.swift
+[20/138] Compiling SwiftTerm SearchEngine.swift
+[21/138] Compiling SwiftTerm SearchLineCache.swift
+[22/138] Compiling SwiftTerm SearchOptions.swift
+[23/138] Compiling SwiftTerm SearchService.swift
+[24/138] Compiling SwiftTerm SearchState.swift
+[25/138] Compiling SwiftTerm SelectionService.swift
+[26/138] Compiling SwiftTerm SemanticCommandBlock.swift
+[27/138] Compiling SwiftTerm SemanticLinkHit.swift
+[28/138] Compiling SwiftTerm SemanticShellIntegration.swift
+[29/138] Compiling SwiftTerm SixelDcsHandler.swift
+[30/138] Compiling SwiftTerm TerminalSessionIsolation.swift
+[31/138] Compiling SwiftTerm TerminalSurfaceRenderAccess.swift
+[32/138] Compiling SwiftTerm TerminalSurfaceSubmitter.swift
+[33/138] Compiling SwiftTerm TerminalWindowRenderThread.swift
+[34/138] Compiling SwiftTerm TerminalWindowRunLoopRuntime.swift
+[35/138] Compiling SwiftTerm TerminalViewDeadline.swift
+[36/138] Compiling SwiftTerm Buffer.swift
+[37/138] Compiling SwiftTerm BufferLine.swift
+[38/138] Compiling SwiftTerm BufferSet.swift
+[39/138] Compiling SwiftTerm CharData.swift
+[40/138] Compiling SwiftTerm CharSets.swift
+[41/138] Compiling SwiftTerm CheckpointLines.swift
+[42/138] Compiling SwiftTerm Terminal+KeyEncoding.swift
+[43/138] Compiling SwiftTerm Terminal+MouseEncoding.swift
+[44/138] Compiling SwiftTerm Terminal.swift
+[45/138] Compiling SwiftTerm TerminalKeyEvent.swift
+[46/138] Compiling SwiftTerm TerminalMouseEvent.swift
+[47/138] Compiling SwiftTerm TerminalOptions.swift
+[48/138] Compiling SwiftTerm TerminalSearchTypes.swift
+[49/138] Compiling SwiftTerm UnicodeWidthData.swift
+[50/138] Compiling SwiftTerm Utilities.swift
+[51/138] Compiling SwiftTerm MobileTerminalAccessoryToolbar+Menus.swift
+[52/138] Compiling SwiftTerm MobileTerminalAccessoryToolbar.swift
+[53/138] Compiling SwiftTerm TerminalMetalBufferPool.swift
+[54/138] Compiling SwiftTerm TerminalMetalOffscreenCapture.swift
+[55/138] Compiling SwiftTerm TerminalMetalRenderer.swift
+[56/138] Compiling SwiftTerm TerminalMetalSceneEncoder.swift
+[57/138] Compiling SwiftTerm TerminalColorResolver.swift
+[58/138] Compiling SwiftTerm TerminalCoreTextShaper.swift
+[59/138] Compiling SwiftTerm TerminalFontCache.swift
+[60/138] Compiling SwiftTerm TerminalIMEGeometryBuilder.swift
+[61/138] Compiling SwiftTerm TerminalImagePlacementBuilder.swift
+[62/138] Compiling SwiftTerm TerminalOverlayBuilder.swift
+[63/138] Compiling SwiftTerm TerminalPresentedSnapshotBuilder.swift
+[64/138] Compiling SwiftTerm TerminalRowCache.swift
+[65/138] Emitting module SwiftTerm
+[66/138] Compiling SwiftTerm BlockElementRenderer.swift
+[67/138] Compiling SwiftTerm BoxDrawingRenderer.swift
+[68/138] Compiling SwiftTerm Extensions.swift
+[69/138] Compiling SwiftTerm CoreTextGlyphRasterizer.swift
+[70/138] Compiling SwiftTerm GlyphAtlas.swift
+[71/138] Compiling SwiftTerm MetalColorSpace.swift
+[72/138] Compiling SwiftTerm MetalError.swift
+[73/138] Compiling SwiftTerm MetalPipelineLibrary.swift
+[74/138] Compiling SwiftTerm ProceduralGeometricAndSextantRenderer.swift
+[75/138] Compiling SwiftTerm ProceduralGlyphCanvas.swift
+[76/138] Compiling SwiftTerm ProceduralGlyphRenderer.swift
+[77/138] Compiling SwiftTerm TerminalGPUBackendContracts.swift
+[78/138] Compiling SwiftTerm CheckpointMetadata.swift
+[79/138] Compiling SwiftTerm CheckpointScreen.swift
+[80/138] Compiling SwiftTerm TerminalCheckpoint.swift
+[81/138] Compiling SwiftTerm TerminalPayloads.swift
+[82/138] Compiling SwiftTerm CircularList.swift
+[83/138] Compiling SwiftTerm Colors.swift
+[84/138] Compiling SwiftTerm TerminalAnchoredSelectionTypes.swift
+[85/138] Compiling SwiftTerm TerminalEventCollector.swift
+[86/138] Compiling SwiftTerm TerminalFrameLineBuilder.swift
+[87/138] Compiling SwiftTerm TerminalGuardImageAttachment.swift
+[88/138] Compiling SwiftTerm TerminalGuardImageInsertion.swift
+[89/138] Compiling SwiftTerm TerminalGuardImageRelayout.swift
+[90/138] Compiling SwiftTerm TerminalGPUShaderABI.swift
+[91/138] Compiling SwiftTerm TerminalLayoutContracts.swift
+[92/138] Compiling SwiftTerm TerminalPreeditAndHitTestContracts.swift
+[93/138] Compiling SwiftTerm TerminalPresentationContracts.swift
+[94/138] Compiling SwiftTerm TerminalPresentedSnapshot.swift
+[95/138] Compiling SwiftTerm TerminalRenderPolicyAndDiagnostics.swift
+[96/138] Compiling SwiftTerm TerminalRenderSceneContracts.swift
+[97/138] Compiling SwiftTerm TerminalDisplayCadenceClock.swift
+[98/138] Compiling SwiftTerm TerminalGlyphAtlasManager.swift
+[99/138] Compiling SwiftTerm TerminalGlyphPlacementGeometry.swift
+[100/138] Compiling SwiftTerm TerminalImagePayloadDecoder.swift
+[101/138] Compiling SwiftTerm TerminalImageTextureCache.swift
+[102/138] Compiling SwiftTerm Line.swift
+[103/138] Compiling SwiftTerm LocalProcess.swift
+[104/138] Compiling SwiftTerm MacExtensions.swift
+[105/138] Compiling SwiftTerm MacFindBarView.swift
+[106/138] Compiling SwiftTerm MacTerminalAccessibilityAdapter.swift
+[107/138] Compiling SwiftTerm MacTerminalHostContracts.swift
+[108/138] Compiling SwiftTerm MacTerminalSurfaceHostSupport.swift
+[109/138] Compiling SwiftTerm MacTerminalSurfaceView+Layout.swift
+[110/138] Compiling SwiftTerm MacTerminalSurfaceView+Search.swift
+[111/138] Compiling SwiftTerm MacTerminalSurfaceView.swift
+[112/138] Compiling SwiftTerm Position.swift
+[113/138] Compiling SwiftTerm TerminalGuardImages.swift
+[114/138] Compiling SwiftTerm TerminalGuardPalette.swift
+[115/138] Compiling SwiftTerm TerminalGuardResize.swift
+[116/138] Compiling SwiftTerm TerminalKittyPayloadDecoder.swift
+[117/138] Compiling SwiftTerm TerminalRenderAccess.swift
+[118/138] Compiling SwiftTerm TerminalRenderFrameTypes.swift
+[119/138] Compiling SwiftTerm TerminalRenderInvalidation.swift
+[120/138] Compiling SwiftTerm TerminalRenderSource.swift
+[121/138] Compiling SwiftTerm TerminalSearchCommitTypes.swift
+[122/138] Compiling SwiftTerm TerminalStateGuard+Semantics.swift
+[123/138] Compiling SwiftTerm TerminalStateGuard+Session.swift
+[124/138] Compiling SwiftTerm TerminalStateGuard.swift
+[125/138] Compiling SwiftTerm TerminalRowGeometry.swift
+[126/138] Compiling SwiftTerm TerminalRowMaterializer.swift
+[127/138] Compiling SwiftTerm TerminalRowModel.swift
+[128/138] Compiling SwiftTerm TerminalRowModelTransform.swift
+[129/138] Compiling SwiftTerm TerminalRowShaper.swift
+[130/138] Compiling SwiftTerm TerminalBlinkAndEraseController.swift
+[131/138] Compiling SwiftTerm TerminalFrameScheduler.swift
+[132/138] Compiling SwiftTerm TerminalMetalLayerSwapDriver.swift
+[133/138] Compiling SwiftTerm TerminalRenderDiagnostics.swift
+[134/138] Compiling SwiftTerm TerminalRenderSurface.swift
+[135/138] Compiling SwiftTerm TerminalRenderSurfaceMailbox.swift
+[136/138] Compiling SwiftTerm TerminalRenderSurfaceTypes.swift
+[137/149] Compiling SwiftTerm MobileTerminalHostContracts.swift
+[138/149] Compiling SwiftTerm MobileTerminalTypes.swift
+[139/149] Compiling SwiftTerm MobileTerminalView+Accessibility.swift
+[140/149] Compiling SwiftTerm MobileTerminalView+HardwareKeyboard.swift
+[141/149] Compiling SwiftTerm MobileTerminalView+ScrollPhysics.swift
+[142/149] Compiling SwiftTerm MobileTerminalView+SearchAndText.swift
+[143/149] Compiling SwiftTerm MobileTerminalView+SelectionAndSearch.swift
+[144/149] Compiling SwiftTerm MobileTerminalView+TextInput.swift
+[145/149] Compiling SwiftTerm MobileTerminalView.swift
+[146/149] Compiling SwiftTerm MobileTerminalWindowRenderRegistry.swift
+[147/149] Compiling SwiftTerm resource_bundle_accessor.swift
+[148/203] Compiling SwiftTermTests TerminalRenderIntegrationUXLatencyConditions.swift
+[149/203] Compiling SwiftTermTests TerminalRenderIntegrationUXLatencyHelpers.swift
+[150/203] Compiling SwiftTermTests TerminalRenderIntegrationVisualAndM2Tests.swift
+[151/203] Compiling SwiftTermTests TerminalRenderIsolationRealMetalTests.swift
+[152/203] Compiling SwiftTermTests TerminalRenderStage0Tests.swift
+[153/203] Compiling SwiftTermTests MacTerminalAccessibilityAndFindBarTests.swift
+[154/203] Compiling SwiftTermTests MacTerminalHostContractsAndFocusTests.swift
+[155/203] Compiling SwiftTermTests MacTerminalSurfaceHostTests.swift
+[156/203] Compiling SwiftTermTests MacTerminalSurfaceIdentityAndTokenTests.swift
+[157/203] Compiling SwiftTermTests MacTerminalSurfaceRework2Tests.swift
+[158/203] Compiling SwiftTermTests TerminalProgressReportEventTests.swift
+[159/203] Compiling SwiftTermTests TerminalRenderAccessTests.swift
+[160/203] Compiling SwiftTermTests TerminalRenderFrameTests.swift
+[161/203] Compiling SwiftTermTests TerminalRenderImagesM2Tests.swift
+[162/203] Compiling SwiftTermTests TerminalRenderIntegrationDebugHUD.swift
+[163/203] Compiling SwiftTermTests MobileTerminalHostContractsTests.swift
+[164/203] Compiling SwiftTermTests MobileTerminalMetalHostTests.swift
+[165/203] Compiling SwiftTermTests RenderTestAsyncSignalTests.swift
+[166/203] Compiling SwiftTermTests TerminalCheckpointTests.swift
+[167/203] Compiling SwiftTermTests TerminalEngineConfigurationTests.swift
+[168/203] Compiling SwiftTermTests TerminalFeedBenchmarkTests.swift
+[169/203] Compiling SwiftTermTests TerminalFrameSchedulerTests.swift
+[170/203] Compiling SwiftTermTests TerminalGraphicsLigaturesAndSearchTests.swift
+[171/203] Compiling SwiftTermTests TerminalGuardScrollTests.swift
+[172/203] Compiling SwiftTermTests TerminalImageTextureCacheTests.swift
+[173/207] Compiling SwiftTermTests TerminalRenderIntegrationDiagnosticsAndAccessibilityTests.swift
+[174/207] Compiling SwiftTermTests TerminalRenderIntegrationHost.swift
+[175/207] Compiling SwiftTermTests TerminalRenderIntegrationLockBenchmarks.swift
+[176/207] Compiling SwiftTermTests TerminalRenderIntegrationLockConcurrentBenchmarks.swift
+[177/207] Compiling SwiftTermTests TerminalRenderIntegrationObservers.swift
+[178/207] Emitting module SwiftTermTests
+[179/207] Compiling SwiftTermTests TerminalSearchNavigationTests.swift
+[180/207] Compiling SwiftTermTests TerminalSemanticAndModeTests.swift
+[181/207] Compiling SwiftTermTests TerminalSemanticSnapshotTests.swift
+[182/207] Compiling SwiftTermTests TerminalSessionGuardExtensionTests.swift
+[183/207] Compiling SwiftTermTests TerminalRenderingAndMetalTests.swift
+[184/207] Compiling SwiftTermTests TerminalRowModelReworkTests.swift
+[185/207] Compiling SwiftTermTests TerminalRowModelTests.swift
+[186/207] Compiling SwiftTermTests TerminalRowShapingAndOverlayTests.swift
+[187/207] Compiling SwiftTermTests TerminalRenderStateAndFrameTests.swift
+[188/207] Compiling SwiftTermTests TerminalRenderStateReworkTests.swift
+[189/207] Compiling SwiftTermTests TerminalRenderSurfaceTests.swift
+[190/207] Compiling SwiftTermTests TerminalRenderTestDoubles.swift
+[191/207] Compiling SwiftTermTests TerminalRenderTestFixtures.swift
+[192/207] Compiling SwiftTermTests TerminalKeyEncodingKittyTests.swift
+[193/207] Compiling SwiftTermTests TerminalKeyEncodingTests.swift
+[194/207] Compiling SwiftTermTests TerminalMetalRendererTests.swift
+[195/207] Compiling SwiftTermTests TerminalMouseEncodingAndMaintenanceTests.swift
+[196/207] Compiling SwiftTermTests TerminalPresentedSnapshotTests.swift
+[197/207] Compiling SwiftTermTests TerminalRenderIntegrationPlatformHostTests.swift
+[198/207] Compiling SwiftTermTests TerminalRenderIntegrationPlatformHosts.swift
+[199/207] Compiling SwiftTermTests TerminalRenderIntegrationThreadAndFairnessTests.swift
+[200/207] Compiling SwiftTermTests TerminalRenderIntegrationUXContinuityBenchmarks.swift
+[201/207] Compiling SwiftTermTests TerminalRenderIntegrationUXLatencyBenchmarks.swift
+[202/207] Compiling SwiftTermTests TerminalSessionIsolationTests.swift
+[203/207] Compiling SwiftTermTests TerminalSliceTests.swift
+[204/207] Compiling SwiftTermTests TerminalSyncAndViewportTests.swift
+[205/207] Compiling SwiftTermTests TerminalWindowRenderThreadTests.swift
+[206/209] Compiling SwiftTermPackageTests runner.swift
+[207/209] Emitting module SwiftTermPackageTests
+[207/209] Write Objects.LinkFileList
+[208/209] Linking SwiftTermPackageTests
+Build complete! (16.58s)
+Test Suite 'Selected tests' started at 2026-12-23 09:07:03.316.
+Test Suite 'SwiftTermPackageTests.xctest' started at 2026-12-23 09:07:03.317.
+Test Suite 'TerminalSyncAndViewportTests' started at 2026-12-23 09:07:03.317.
+Test Case '-[SwiftTermTests.TerminalSyncAndViewportTests testOSC9PlainMessageNotifiesOnceAndProgressDoesNotNotify]' started.
+Info: SwiftTerm: Unknown OSC code: 9
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalSyncAndViewportTests.swift:44: error: -[SwiftTermTests.TerminalSyncAndViewportTests testOSC9PlainMessageNotifiesOnceAndProgressDoesNotNotify] : XCTAssertEqual failed: ("[]") is not equal to ("["ready"]")
+Test Case '-[SwiftTermTests.TerminalSyncAndViewportTests testOSC9PlainMessageNotifiesOnceAndProgressDoesNotNotify]' failed (0.097 seconds).
+Test Suite 'TerminalSyncAndViewportTests' failed at 2026-12-23 09:07:03.414.
+	 Executed 1 test, with 1 failure (0 unexpected) in 0.097 (0.097) seconds
+Test Suite 'SwiftTermPackageTests.xctest' failed at 2026-12-23 09:07:03.414.
+	 Executed 1 test, with 1 failure (0 unexpected) in 0.097 (0.097) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 09:07:03.414.
+	 Executed 1 test, with 1 failure (0 unexpected) in 0.097 (0.098) seconds
+Note: Some test targets reported failures:
+  - SwiftTermPackageTests (XCTest)
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.

@@ -4,10 +4,6 @@ import XCTest
 @testable import SwiftTerm
 
 final class TerminalSemanticSnapshotTests: XCTestCase {
-    private final class NullDelegate: TerminalDelegate {
-        func send(source: Terminal, data: ArraySlice<UInt8>) {}
-    }
-
     private func feedAll(_ text: String, into guardState: TerminalStateGuard) -> [TerminalParseEvent] {
         var remaining = Array(text.utf8)[...]
         var events: [TerminalParseEvent] = []
@@ -20,21 +16,21 @@ final class TerminalSemanticSnapshotTests: XCTestCase {
         return events
     }
 
-    func testExistingEngineSemanticDefectsFixed() {
-        let terminal = Terminal(delegate: NullDelegate(), options: TerminalOptions(cols: 5, rows: 6, scrollback: 10))
-        terminal.feed(text: "\u{1b}]133;A\u{07}$ \u{1b}]133;B\u{07}w\r\n\u{1b}]133;C\u{07}abcd中\r\n\u{1b}]133;D;0\u{07}")
-        let beforeReset = terminal.semanticCommandBlocks
-        XCTAssertEqual(beforeReset.count, 1)
-        XCTAssertEqual(terminal.extractCommandOutput(for: beforeReset[0]), "abcd中")
+    func testSemanticOutputAndBlockIdentityAcrossEraseAndReset() throws {
+        let state = TerminalStateGuard(options: .init(cols: 5, rows: 6, scrollback: 10))
+        _ = feedAll("\u{1b}]133;A\u{07}$ \u{1b}]133;B\u{07}w\r\n\u{1b}]133;C\u{07}abcd中\r\n\u{1b}]133;D;0\u{07}", into: state)
+        let before = state.semanticSnapshot()
+        XCTAssertEqual(before.blocks.count, 1)
+        let first = try XCTUnwrap(before.blocks.first)
+        XCTAssertEqual(try state.extractCommandOutput(blockID: first.id, revision: before.revision, includeCommand: false), "abcd中")
 
-        terminal.feed(text: "\u{1b}[2J\u{1b}[HNEW0\r\nNEW1\r\nNEW2\r\n")
-        XCTAssertTrue(terminal.semanticCommandBlocks.isEmpty, "ED 2 must invalidate erased block markers")
+        _ = feedAll("\u{1b}[2J\u{1b}[HNEW0\r\nNEW1\r\nNEW2\r\n", into: state)
+        XCTAssertTrue(state.semanticSnapshot().blocks.isEmpty, "ED 2 must invalidate erased block markers")
 
-        terminal.resetToInitialState()
-        terminal.feed(text: "\u{1b}]133;A\u{07}$ \u{1b}]133;B\u{07}x\r\n\u{1b}]133;C\u{07}ok\r\n\u{1b}]133;D;0\u{07}")
-        let afterReset = terminal.semanticCommandBlocks
-        XCTAssertEqual(afterReset.count, 1)
-        XCTAssertGreaterThan(afterReset[0].id, beforeReset[0].id)
+        _ = feedAll("\u{1b}c\u{1b}]133;A\u{07}$ \u{1b}]133;B\u{07}x\r\n\u{1b}]133;C\u{07}ok\r\n\u{1b}]133;D;0\u{07}", into: state)
+        let after = state.semanticSnapshot()
+        XCTAssertEqual(after.blocks.count, 1)
+        XCTAssertGreaterThan(try XCTUnwrap(after.blocks.first).id, first.id)
     }
 
     func testSingleCompletionTransitionForExplicitDImplicitAAndDuplicateOrphanSuppression() {

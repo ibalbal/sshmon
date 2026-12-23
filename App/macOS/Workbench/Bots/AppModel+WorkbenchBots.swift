@@ -43,9 +43,6 @@ extension AppModel {
         store.onSpawnChildTerminal = { [weak self] nodeID, directory, engine, command in
             self?.spawnOwnedBotSession(on: nodeID, directory: directory, engine: engine, command: command)
         }
-        store.onDeliverInstruction = { [weak self] sessionID, instruction in
-            await self?.deliverInstruction(instruction, toSessionID: sessionID) ?? false
-        }
         store.onRunRemoteShell = { [weak self] nodeID, shellCommand in
             guard let self else { throw SSHError.localPreparationFailed("应用上下文已释放。") }
             return try await self.executeBotRemoteShell(on: nodeID, script: shellCommand, timeout: 300)

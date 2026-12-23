@@ -359,7 +359,7 @@ public class EscapeSequenceParser {
     func dispatchExecute(code: UInt8) {
         guard let terminal = terminal else { return }
         switch code {
-        case 7:    terminal.tdel?.bell(source: terminal)
+        case 7:    terminal.tdel.bell(source: terminal)
         case 8:    terminal.cmdBackspace()
         case 9:    terminal.cmdTab()
         case 10:   terminal.cmdLineFeed()
@@ -529,16 +529,14 @@ public class EscapeSequenceParser {
         case 8:    terminal.oscHyperlink(data)
         case 9:
             if !terminal.oscProgressReport(data) {
-                if terminal.guardedParser {
-                    terminal.tdel?.notify(source: terminal, title: "", body: String(decoding: data, as: UTF8.self))
-                } else { oscHandlerFallback(code, data) }
+                terminal.tdel.notify(source: terminal, title: "", body: String(decoding: data, as: UTF8.self))
             }
         case 10:   terminal.oscSetColors(data, startAt: 0)
         case 11:   terminal.oscSetColors(data, startAt: 1)
         case 12:   terminal.oscSetColors(data, startAt: 2)
         case 52:   terminal.oscClipboard(data)
         case 104:  terminal.oscResetColor(data)
-        case 112:  terminal.tdel?.setCursorColor(source: terminal, color: nil)
+        case 112:  terminal.tdel.setCursorColor(source: terminal, color: nil)
         case 133:  terminal.oscShellIntegration(data)
         case 777:  terminal.oscNotification(data)
         case 1337: terminal.osciTerm2(data)

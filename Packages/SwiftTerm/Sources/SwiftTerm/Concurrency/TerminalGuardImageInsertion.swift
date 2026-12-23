@@ -78,8 +78,7 @@ extension TerminalGuardImages {
         )
     }
 
-    /// Zero-copy RGBA bitmap attachment path for guarded Kitty placements (`predecodedRGBAData`
-    /// already stored in `TerminalGuardImages` or handed directly without `[UInt8]` copies).
+    /// Attach direct Kitty RGBA data without copying its bytes.
     func insertBitmapData(
         terminal: Terminal,
         rgbaData: Data,
@@ -121,7 +120,7 @@ extension TerminalGuardImages {
                     bytes: data,
                     width: width,
                     height: height,
-                    isPremultiplied: context.isPremultipliedBitmap
+                    isPremultiplied: false
                 ),
                 pixelWidth: width,
                 pixelHeight: height
@@ -155,52 +154,6 @@ extension TerminalGuardImages {
             .multipliedReportingOverflow(by: 4)
         guard width > 0, height > 0, !requiredBytes.overflow,
               requiredBytes.partialValue > 0, bytes.count >= requiredBytes.partialValue else {
-            return
-        }
-
-        let context = terminal.kittyPlacementContext
-        if let context {
-            let backingKittyID: UInt32?
-            let inlineResource: TerminalImageResource?
-            if let imageId = context.imageId,
-               kittyResource(for: imageId) != nil {
-                backingKittyID = imageId
-                inlineResource = nil
-            } else {
-                backingKittyID = nil
-                let key = ImageResourceKey(
-                    sourceGeneration: sourceGeneration,
-                    resourceID: allocateResourceID(),
-                    revision: 1
-                )
-                let data = Data(bytes.prefix(requiredBytes.partialValue))
-                inlineResource = TerminalImageResource(
-                    key: key,
-                    payload: .rgba(
-                        bytes: data,
-                        width: width,
-                        height: height,
-                        isPremultiplied: context.isPremultipliedBitmap
-                    ),
-                    pixelWidth: width,
-                    pixelHeight: height
-                )
-                bumpImageRevision()
-            }
-            let effectiveNaturalW = context.croppedNaturalWidth > 0 ? context.croppedNaturalWidth : width
-            let effectiveNaturalH = context.croppedNaturalHeight > 0 ? context.croppedNaturalHeight : height
-            attachPlacement(
-                terminal: terminal,
-                backingKittyImageID: backingKittyID,
-                inlineResource: inlineResource,
-                naturalWidth: effectiveNaturalW,
-                naturalHeight: effectiveNaturalH,
-                widthRequest: context.widthRequest,
-                heightRequest: context.heightRequest,
-                preserveAspectRatio: context.preserveAspectRatio,
-                context: context,
-                metrics: metrics
-            )
             return
         }
 

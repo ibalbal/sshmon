@@ -1,0 +1,73 @@
+# Local regression commands, run from the workspace root
+T=Packages/SwiftTerm/Tests/SwiftTermTests
+env CLANG_MODULE_CACHE_PATH=/private/tmp/airtty-06ce-clang SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/airtty-06ce-spm swift test --disable-sandbox --build-system native --package-path Packages/SwiftTerm --filter TerminalSyncAndViewportTests.testOSC9
+env CLANG_MODULE_CACHE_PATH=/private/tmp/airtty-06ce-clang SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/airtty-06ce-spm swift test --disable-sandbox --build-system native --package-path Packages/SwiftTerm
+AIRTTY_P204_BENCH=1 env CLANG_MODULE_CACHE_PATH=/private/tmp/airtty-06ce-clang SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/airtty-06ce-spm swift test --disable-sandbox --build-system native --package-path Packages/SwiftTerm -c release --filter 'testLockAndFrameCorporaAllSeven|testKittyCrop|testStreamingKitty|testLargeInvisibleImageTable|testKittySameID'
+
+# Test-only paths are disposable. Use a fresh temporary directory for a rerun.
+base=/private/tmp/airtty06ce-kit.2387lQ/run; dir="$base/Packages/SSHMonKit"; mkdir -p "$dir/Tests/Fixtures/TerminalCheckpointClient"; ln -s "$PWD/Packages/SwiftTerm" "$base/Packages/SwiftTerm"
+for entry in mesh scripts; do ln -s "$PWD/$entry" "$base/$entry"; done
+for entry in Package.swift Sources Benchmarks Tests/Fixtures/connection-ssh.go Tests/Fixtures/TerminalCheckpointClient/CrashTransaction.swift; do ln -s "$PWD/Packages/SSHMonKit/$entry" "$dir/$entry"; done
+for target in "$PWD"/Packages/SSHMonKit/Tests/*Tests; do ln -s "$target" "$dir/Tests/"; done
+ln -s "$PWD/Packages/SSHMonKit/Tests/Fixtures/TerminalCheckpointClient/main.swift" "$dir/Tests/Fixtures/TerminalCheckpointClient/Client.swift"
+GOFLAGS=-buildvcs=false GOTOOLCHAIN=local GOPROXY=off GOCACHE=/private/tmp/airtty06ce-kit.2387lQ/run/.build/gocache GOMODCACHE="$HOME/go/pkg/mod" env CLANG_MODULE_CACHE_PATH=/private/tmp/airtty-06ce-clang SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/airtty-06ce-spm swift test --disable-sandbox --build-system native --package-path /private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit --skip GitAndGitHubCLIRunnerTests
+PATH="/opt/homebrew/opt/go@1.25/bin:$PATH" GOFLAGS=-buildvcs=false GOTOOLCHAIN=local GOPROXY=off GOCACHE=/private/tmp/airtty06ce-kit.2387lQ/run/.build/gocache GOMODCACHE="$HOME/go/pkg/mod" env CLANG_MODULE_CACHE_PATH=/private/tmp/airtty-06ce-clang SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/airtty-06ce-spm swift test --disable-sandbox --build-system native --package-path /private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit --skip GitAndGitHubCLIRunnerTests --skip-build --filter 'testRealNetd|testPlanPTYRoundTripAndExecAgainstRealNetd|testR5B07B08BeforeOpeningAndLateHandle|testR4InterruptedCommitAndRecovery|testCheckpointFileProtectionAndBackupExclusion|testD24ProtectionDuringPreparation'
+PATH="/opt/homebrew/opt/go@1.25/bin:$PATH" GOFLAGS=-buildvcs=false GOTOOLCHAIN=local GOPROXY=off GOCACHE=/private/tmp/airtty06ce-kit.2387lQ/run/.build/gocache GOMODCACHE="$HOME/go/pkg/mod" env CLANG_MODULE_CACHE_PATH=/private/tmp/airtty-06ce-clang SWIFTPM_MODULECACHE_OVERRIDE=/private/tmp/airtty-06ce-spm swift test --disable-sandbox --build-system native --package-path /private/tmp/airtty06ce-kit.2387lQ/run/Packages/SSHMonKit --skip GitAndGitHubCLIRunnerTests --skip-build --filter 'testPlanPTYRoundTripAndExecAgainstRealNetd|testCheckpointFileProtectionAndBackupExclusion|testD24ProtectionDuringPreparation|Terminal(IOPerformancePrimitives|OutputBackpressure|SessionBarrierBudget|SessionB1a|SessionDelivery)Tests|AirTTYPTYHandoffBarrierTests'
+
+# Debug ownership and unowned bitmap probes
+mkdir -p /private/tmp/airtty-06ce-ownership
+cat > /private/tmp/airtty-06ce-ownership/verify.swift <<'SWIFT'
+import SwiftTerm
+import Foundation
+final class Spy: TerminalDelegate {
+    func send(source: Terminal, data: ArraySlice<UInt8>) {}
+    var bitmaps = [[UInt8]]()
+    func createImageFromBitmap(source: Terminal, bytes: inout [UInt8], width: Int, height: Int) {
+        bitmaps.append(bytes)
+    }
+}
+let spy = Spy()
+let terminal = Terminal(delegate: spy)
+if CommandLine.arguments.last == "kitty" {
+    terminal.feed(text: "\u{1b}_Ga=T,f=24,s=1,v=1,i=10,q=2;AQID\u{1b}\\\u{1b}_Ga=p,i=10,q=2;\u{1b}\\")
+    precondition(spy.bitmaps == [[1,2,3,255], [1,2,3,255]])
+    print("Kitty direct and cached put RGBA OK")
+} else {
+    let data = try terminal.serializeState()
+    try terminal.restoreState(data)
+    let owner = TerminalStateGuard(terminal: terminal)
+    try withExtendedLifetime(owner) {
+        switch CommandLine.arguments.last {
+        case "serialize": _ = try terminal.serializeState()
+        case "restore": try terminal.restoreState(Data())
+        case "duplicate": _ = TerminalStateGuard(terminal: terminal)
+        default: try owner.restoreState(owner.serializeState()); print("exclusive and guard round trips OK")
+        }
+    }
+}
+SWIFT
+d=/private/tmp/airtty-06ce-ownership; b=Packages/SwiftTerm/.build/debug; rg '/SwiftTerm.build/' "$b/SwiftTermPackageTests.product/Objects.LinkFileList" > "$d/objects"; swiftc -swift-version 5 -target arm64-apple-macosx15.0 -module-cache-path /private/tmp/airtty-06ce-clang -I "$b/Modules" "$d/verify.swift" @"$d/objects" -o "$d/verify" && python3 - <<'PY'
+import subprocess
+for mode,expected in [('roundtrip','round trips OK'),('kitty','RGBA OK'),('serialize','Use TerminalStateGuard.serializeState()'),('restore','Use TerminalStateGuard.restoreState(_:)'),('duplicate','Terminal already has an owner')]:
+    p=subprocess.run(['/private/tmp/airtty-06ce-ownership/verify',mode],capture_output=True,text=True)
+    print(mode,p.returncode,(p.stdout+p.stderr).splitlines()[:2],flush=True)
+    assert expected in p.stdout+p.stderr and (p.returncode==0 if mode in ('roundtrip','kitty') else p.returncode<0)
+PY
+
+# CPU part of release C7. No GPU preparation or presentation.
+d=/private/tmp/airtty-06ce-ownership; b=Packages/SwiftTerm/.build/release; f=$(xcode-select -p)/Platforms/MacOSX.platform/Developer/Library/Frameworks
+rg '/SwiftTerm(Tests)?.build/' "$b/SwiftTermPackageTests.product/Objects.LinkFileList" > "$d/release-objects"
+{ echo 'import Foundation
+import os
+import SwiftTerm
+@testable import SwiftTermTests
+@main struct CPU {
+    @MainActor static func main() async throws {'
+sed -n '146,232p;243,254p' "$T/TerminalRenderIntegrationLockConcurrentBenchmarks.swift" | sed 's/Self.measureCopy/TerminalRenderIntegrationLockBenchmarks.measureCopy/g'
+echo '        print("visible placements", finalFrame.images.visiblePlacements.count, "relayout ns", relayoutNs)
+        precondition(finalFrame.images.visiblePlacements.count >= 2)
+        precondition(copyHoldStats.maxMs <= 0.5 && scrollHoldStats.maxMs <= 0.5 && parseStats.maxMs <= 2)
+    }
+}'
+} > "$d/c7.swift"
+swiftc -O -parse-as-library -swift-version 5 -target arm64-apple-macosx15.0 -module-cache-path /private/tmp/airtty-06ce-clang -I "$b/Modules" -F "$f" -L "$f/../../usr/lib" -Xlinker -rpath -Xlinker "$f/../../usr/lib" -Xlinker -rpath -Xlinker "$f" "$d/c7.swift" @"$d/release-objects" -o "$d/c7" && "$d/c7"

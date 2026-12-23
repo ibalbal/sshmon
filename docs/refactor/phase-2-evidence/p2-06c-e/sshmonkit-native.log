@@ -1,0 +1,6 @@
+Diagnostic excerpt
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SSHMonKit/Benchmarks/TerminalSessionBench/main.swift:472:1: error: statements are not allowed at the top level
+483 | 
+[424/632] Compiling TerminalCheckpointClient CrashTransaction.swift
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+error: fatalError

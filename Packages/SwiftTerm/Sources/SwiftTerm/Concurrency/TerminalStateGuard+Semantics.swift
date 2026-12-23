@@ -244,7 +244,7 @@ extension Terminal {
         let target = bufferFromKind(kind: kind)
         let absRow = row + target.yBase
         guard absRow >= 0, absRow < target.lines.count else { return nil }
-        return guardedParser ? target.lines.existingLine(at: absRow) : target.lines[absRow]
+        return target.lines.existingLine(at: absRow)
     }
 }
 

@@ -1,0 +1,7 @@
+rg exit=1
+rg exit=1
+Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift:107:            parser = Terminal(stateOwner: guardState, options: options)
+Packages/SwiftTerm/Sources/SwiftTerm/Checkpoint/TerminalCheckpoint.swift:223:    public func serializeState() throws -> Data {
+Packages/SwiftTerm/Sources/SwiftTerm/Checkpoint/TerminalCheckpoint.swift:227:    func serializeState(limit: Int) throws -> Data {
+Packages/SwiftTerm/Sources/SwiftTerm/Checkpoint/TerminalCheckpoint.swift:236:    public func restoreState(_ data: Data) throws {
+PASS: All non-allowlisted optional hooks are wired (145 scanned, 132 wired, 13 allowlisted across 756 files).

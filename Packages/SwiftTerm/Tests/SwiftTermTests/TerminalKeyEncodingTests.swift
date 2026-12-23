@@ -1,13 +1,9 @@
 import XCTest
-import SwiftTerm
+@testable import SwiftTerm
 
 final class TerminalKeyEncodingTests: XCTestCase {
-    private final class StubTerminalDelegate: TerminalDelegate {
-        func send(source: Terminal, data: ArraySlice<UInt8>) {}
-    }
-
-    private func makeTerminal() -> Terminal {
-        Terminal(delegate: StubTerminalDelegate())
+    private func makeTerminal() -> TerminalStateGuard {
+        TerminalStateGuard()
     }
 
     private func ascii(_ literal: StaticString) -> [UInt8] {
@@ -88,7 +84,7 @@ final class TerminalKeyEncodingTests: XCTestCase {
 
     func testLegacyCursorKeysNormalApplicationAndModifiers() {
         let terminal = makeTerminal()
-        XCTAssertFalse(terminal.applicationCursor)
+        XCTAssertFalse(terminal.withViewportLock { $0.applicationCursor })
 
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.up))), [0x1B, 0x5B, 0x41], "V14")
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.down))), [0x1B, 0x5B, 0x42], "V15")
@@ -96,7 +92,7 @@ final class TerminalKeyEncodingTests: XCTestCase {
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.left))), [0x1B, 0x5B, 0x44], "V17")
 
         terminal.feed(text: "\u{1B}[?1h")
-        XCTAssertTrue(terminal.applicationCursor)
+        XCTAssertTrue(terminal.withViewportLock { $0.applicationCursor })
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.up))), [0x1B, 0x4F, 0x41], "V18")
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.down))), [0x1B, 0x4F, 0x42], "V19")
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.right))), [0x1B, 0x4F, 0x43], "V20")
@@ -107,7 +103,7 @@ final class TerminalKeyEncodingTests: XCTestCase {
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.right), modifiers: [.ctrl])), [0x1B, 0x5B, 0x31, 0x3B, 0x35, 0x43], "V30")
 
         terminal.feed(text: "\u{1B}[?1l")
-        XCTAssertFalse(terminal.applicationCursor)
+        XCTAssertFalse(terminal.withViewportLock { $0.applicationCursor })
 
         let modified: [(String, TerminalFunctionalKey, TerminalKeyModifiers, [UInt8])] = [
             ("V24 Shift+Up", .up, [.shift], [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x41]),
@@ -224,7 +220,7 @@ final class TerminalKeyEncodingTests: XCTestCase {
 
         // Level 1: CSI > 4;1 m
         terminal.feed(text: "\u{1B}[>4;1m")
-        XCTAssertEqual(terminal.modifyOtherKeys, 1)
+        XCTAssertEqual(terminal.withViewportLock { $0.modifyOtherKeys }, 1)
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.enter), modifiers: [.shift])), ascii("\u{1B}[27;2;13~"), "V99")
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.tab), modifiers: [.shift])), [0x1B, 0x5B, 0x5A], "V101")
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.tab), modifiers: [.ctrl])), ascii("\u{1B}[27;5;9~"), "V102")
@@ -237,7 +233,7 @@ final class TerminalKeyEncodingTests: XCTestCase {
 
         // Level 2: CSI > 4;2 m
         terminal.feed(text: "\u{1B}[>4;2m")
-        XCTAssertEqual(terminal.modifyOtherKeys, 2)
+        XCTAssertEqual(terminal.withViewportLock { $0.modifyOtherKeys }, 2)
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.enter), modifiers: [.shift])), ascii("\u{1B}[27;2;13~"), "V100")
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.tab), modifiers: [.shift])), ascii("\u{1B}[27;2;9~"), "V103")
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.escape), modifiers: [.alt])), ascii("\u{1B}[27;3;27~"), "mok2 Alt+Esc")
@@ -253,7 +249,7 @@ final class TerminalKeyEncodingTests: XCTestCase {
 
         // Reset via CSI > 4;0 m
         terminal.feed(text: "\u{1B}[>4;0m")
-        XCTAssertEqual(terminal.modifyOtherKeys, 0)
+        XCTAssertEqual(terminal.withViewportLock { $0.modifyOtherKeys }, 0)
         XCTAssertEqual(terminal.encode(TerminalKeyEvent(key: .functional(.enter), modifiers: [.shift])), [0x0D], "mok0 reset")
     }
 

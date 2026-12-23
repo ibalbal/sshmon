@@ -3,24 +3,19 @@ import XCTest
 @testable import SSHMonApp
 @testable import SwiftTerm
 
-private final class DummyTerminalDelegate: TerminalDelegate {
-    func send(source: Terminal, data: ArraySlice<UInt8>) {}
-}
-
 @MainActor
 final class TerminalSubagentAndReflowTests: XCTestCase {
 
     // MARK: - 1. tmux DECLRMM Bottom-Left Subagent Pane Scrolling
 
     func testTmuxDECLRMMBottomLeftSubagentPaneScrollsFullWidthLinesWithoutDisappearing() {
-        let delegate = DummyTerminalDelegate()
         let options = TerminalOptions(cols: 80, rows: 30, scrollback: 1000)
-        let term = Terminal(delegate: delegate, options: options)
+        let term = TerminalStateGuard(options: options)
 
         // Enable DECLRMM (?69h), set bottom split rows 16..30, draw vertical pane divider at col 41 (0-based col 40)
-        term.feed(text: "\u{1b}[?69h")
+        feedIntoStateGuard(term, text: "\u{1b}[?69h")
         for row in 16...30 {
-            term.feed(text: "\u{1b}[\(row);41H│")
+            feedIntoStateGuard(term, text: "\u{1b}[\(row);41H│")
         }
 
         // Feed 100 full-width 40-char lines into bottom-left subagent pane (cols 1..40, rows 16..30)
@@ -31,30 +26,30 @@ final class TerminalSubagentAndReflowTests: XCTestCase {
             let leftLine = leftPrefix + String(repeating: "x", count: 40 - leftPrefix.count)
             XCTAssertEqual(leftLine.count, 40)
 
-            term.feed(text: "\u{1b}[16;30r\u{1b}[1;40s\u{1b}[30;1H")
+            feedIntoStateGuard(term, text: "\u{1b}[16;30r\u{1b}[1;40s\u{1b}[30;1H")
             if i.isMultiple(of: 2) {
                 // LF arrives BEFORE CR while cursor is at x == 40 (marginRight + 1 pending-wrap)!
-                term.feed(text: leftLine)
-                XCTAssertEqual(term.buffer.x, 40)
-                XCTAssertTrue(term.buffer.hasPendingWrap)
+                feedIntoStateGuard(term, text: leftLine)
+                XCTAssertEqual(term.withViewportLock { $0.buffer.x }, 40)
+                XCTAssertTrue(term.withViewportLock { $0.buffer.hasPendingWrap })
                 if i < 100 {
-                    term.feed(text: "\n\r")
+                    feedIntoStateGuard(term, text: "\n\r")
                 }
             } else {
-                term.feed(text: leftLine)
+                feedIntoStateGuard(term, text: leftLine)
                 if i < 100 {
                     // Also exercise ESC D (IND) while in pending-wrap at marginRight + 1
-                    term.feed(text: "\u{1b}D\r")
+                    feedIntoStateGuard(term, text: "\u{1b}D\r")
                 }
             }
 
             // Interleave right-pane subagent output (cols 42..80)
             let rightPrefix = String(format: "R-AGENT-%03d:", i)
             let rightLine = rightPrefix + String(repeating: "y", count: 39 - rightPrefix.count)
-            term.feed(text: "\u{1b}[16;30r\u{1b}[42;80s\u{1b}[30;42H")
-            term.feed(text: rightLine)
+            feedIntoStateGuard(term, text: "\u{1b}[16;30r\u{1b}[42;80s\u{1b}[30;42H")
+            feedIntoStateGuard(term, text: rightLine)
             if i < 100 {
-                term.feed(text: "\n\r")
+                feedIntoStateGuard(term, text: "\n\r")
             }
         }
 
@@ -63,7 +58,7 @@ final class TerminalSubagentAndReflowTests: XCTestCase {
         for offset in 0..<15 {
             let row = 15 + offset // 0-based rows 15..29 == 1-based rows 16..30
             let expectedIdx = 86 + offset
-            let fullRow = term.getLine(row: row)?.translateToString(trimRight: false) ?? ""
+            let fullRow = term.withViewportLock { $0.getLine(row: row)?.translateToString(trimRight: false) } ?? ""
             let leftSlice = String(fullRow.prefix(40))
             let divider = String(fullRow.dropFirst(40).prefix(1))
             let rightSlice = String(fullRow.dropFirst(41).prefix(39))
@@ -83,27 +78,26 @@ final class TerminalSubagentAndReflowTests: XCTestCase {
     // MARK: - 2. Startup 80 -> 120 Cols Resize Expands marginRight & Scrolls Long Lines
 
     func testResizeWiderFromDefault80To120ExpandsMarginRightAndScrollsLongLines() {
-        let delegate = DummyTerminalDelegate()
-        let term = Terminal(delegate: delegate, options: TerminalOptions(cols: 80, rows: 25, scrollback: 1000))
-        XCTAssertEqual(term.buffer.marginRight, 79)
+        let term = TerminalStateGuard(options: TerminalOptions(cols: 80, rows: 25, scrollback: 1000))
+        XCTAssertEqual(term.withViewportLock { $0.buffer.marginRight }, 79)
 
-        term.resize(cols: 120, rows: 30)
-        XCTAssertEqual(term.buffer.marginRight, 119, "Resizing wider with DECLRMM off must expand marginRight to newCols - 1")
+        term.withLock { $0.resize(cols: 120, rows: 30) }
+        XCTAssertEqual(term.withViewportLock { $0.buffer.marginRight }, 119, "Resizing wider with DECLRMM off must expand marginRight to newCols - 1")
 
         // Print 40 lines of 100 columns (> old 80-col marginRight!) using `\n\r` so LF fires at col 100.
         for i in 1...40 {
             let prefix = String(format: "WIDE-%02d-", i)
             let payload = prefix + String(repeating: "A", count: 100 - prefix.count)
-            term.feed(text: payload)
+            feedIntoStateGuard(term, text: payload)
             if i < 40 {
-                term.feed(text: "\n\r")
+                feedIntoStateGuard(term, text: "\n\r")
             }
         }
 
         // Last 30 lines (11...40) must appear cleanly on viewport rows 0..<30 without overwriting the bottom line.
         for row in 0..<30 {
             let expected = String(format: "WIDE-%02d-", 11 + row)
-            let text = term.getLine(row: row)?.translateToString(trimRight: true) ?? ""
+            let text = term.withViewportLock { $0.getLine(row: row)?.translateToString(trimRight: true) } ?? ""
             XCTAssertTrue(text.hasPrefix(expected), "Row \(row) expected \(expected), got \(text)")
             XCTAssertEqual(text.count, 100)
         }
@@ -145,32 +139,34 @@ final class TerminalSubagentAndReflowTests: XCTestCase {
     // MARK: - 4. Claude Code Footer Below Cursor Survives Height Shrink & Enlarge
 
     func testSubagentStatusFooterBelowCursorSurvivesHeightShrinkAndEnlarge() {
-        let delegate = DummyTerminalDelegate()
-        let term = Terminal(delegate: delegate, options: TerminalOptions(cols: 90, rows: 25, scrollback: 2000))
+        let term = TerminalStateGuard(options: TerminalOptions(cols: 90, rows: 25, scrollback: 2000))
 
         // Populate history + Claude Code prompt on 0-based row 20 (1-based row 21) and subagent status on 0-based row 23 (1-based row 24)
         for i in 1...18 {
-            term.feed(text: "\u{1b}[\(i);1Houtput-line-\(i)")
+            feedIntoStateGuard(term, text: "\u{1b}[\(i);1Houtput-line-\(i)")
         }
-        term.feed(text: "\u{1b}[21;1H❯ fix ssh resize")
-        term.feed(text: "\u{1b}[22;1H────────────────────────────────────────")
-        term.feed(text: "\u{1b}[24;1H⏵⏵ 2 background agents running · bottom-left active")
+        feedIntoStateGuard(term, text: "\u{1b}[21;1H❯ fix ssh resize")
+        feedIntoStateGuard(term, text: "\u{1b}[22;1H────────────────────────────────────────")
+        feedIntoStateGuard(term, text: "\u{1b}[24;1H⏵⏵ 2 background agents running · bottom-left active")
         // Park cursor back on prompt row 21 (0-based y = 20), ABOVE the subagent footer at y = 23!
-        term.feed(text: "\u{1b}[21;19H")
-        XCTAssertEqual(term.buffer.y, 20)
+        feedIntoStateGuard(term, text: "\u{1b}[21;19H")
+        XCTAssertEqual(term.withViewportLock { $0.buffer.y }, 20)
 
         // Shrink height 25 -> 18, then enlarge back to 25
-        term.resize(cols: 90, rows: 18)
-        let allWhileShrunk = (0..<term.buffer.lines.count)
-            .map { term.buffer.lines[$0].translateToString(trimRight: true) }
+        term.withLock { $0.resize(cols: 90, rows: 18) }
+        let allWhileShrunk = term.readContent { terminal in
+            let lines = terminal.buffer.lines
+            return (0..<lines.count).map { lines[$0].translateToString(trimRight: true) }
+        }
         XCTAssertTrue(
             allWhileShrunk.contains("⏵⏵ 2 background agents running · bottom-left active"),
             "Shrinking terminal height must NEVER pop non-blank subagent status lines below the cursor"
         )
 
-        term.resize(cols: 90, rows: 25)
-        let visibleAfterRestore = (0..<25)
-            .compactMap { term.getLine(row: $0)?.translateToString(trimRight: true) }
+        term.withLock { $0.resize(cols: 90, rows: 25) }
+        let visibleAfterRestore = term.withViewportLock { terminal in
+            (0..<25).compactMap { terminal.getLine(row: $0)?.translateToString(trimRight: true) }
+        }
         XCTAssertTrue(
             visibleAfterRestore.contains("❯ fix ssh resize"),
             "Prompt line must pull smoothly back into viewport when height enlarges"
@@ -184,49 +180,47 @@ final class TerminalSubagentAndReflowTests: XCTestCase {
     // MARK: - 5. Fluid Width Shrink & Enlarge Reflow Preserves Long Lines Including Cursor Line
 
     func testFluidWidthShrinkAndEnlargeReflowPreservesHistoryAndActiveCursorLine() {
-        let delegate = DummyTerminalDelegate()
-        let term = Terminal(delegate: delegate, options: TerminalOptions(cols: 120, rows: 25, scrollback: 2000))
+        let term = TerminalStateGuard(options: TerminalOptions(cols: 120, rows: 25, scrollback: 2000))
 
         let historyLine = (0..<110).map { String($0 % 10) }.joined()
         let cursorLine = "PROMPT_ACTIVE_" + (0..<81).map { Character(UnicodeScalar(65 + ($0 % 26))!) }.map(String.init).joined()
         XCTAssertEqual(historyLine.count, 110)
         XCTAssertEqual(cursorLine.count, 95)
 
-        term.feed(text: historyLine + "\r\n" + cursorLine)
-        XCTAssertEqual(term.buffer.y, 1)
-        XCTAssertEqual(term.buffer.x, 95)
+        feedIntoStateGuard(term, text: historyLine + "\r\n" + cursorLine)
+        XCTAssertEqual(term.withViewportLock { $0.buffer.y }, 1)
+        XCTAssertEqual(term.withViewportLock { $0.buffer.x }, 95)
 
         // Shrink width 120 -> 50: historyLine wraps into 3 rows (50+50+10), cursorLine wraps into 2 rows (50+45)
-        term.resize(cols: 50, rows: 25)
+        term.withLock { $0.resize(cols: 50, rows: 25) }
 
-        let row0 = term.getLine(row: 0)?.translateToString(trimRight: true) ?? ""
-        let row1 = term.getLine(row: 1)?.translateToString(trimRight: true) ?? ""
-        let row2 = term.getLine(row: 2)?.translateToString(trimRight: true) ?? ""
-        let row3 = term.getLine(row: 3)?.translateToString(trimRight: true) ?? ""
-        let row4 = term.getLine(row: 4)?.translateToString(trimRight: true) ?? ""
+        let row0 = term.withViewportLock { $0.getLine(row: 0)?.translateToString(trimRight: true) } ?? ""
+        let row1 = term.withViewportLock { $0.getLine(row: 1)?.translateToString(trimRight: true) } ?? ""
+        let row2 = term.withViewportLock { $0.getLine(row: 2)?.translateToString(trimRight: true) } ?? ""
+        let row3 = term.withViewportLock { $0.getLine(row: 3)?.translateToString(trimRight: true) } ?? ""
+        let row4 = term.withViewportLock { $0.getLine(row: 4)?.translateToString(trimRight: true) } ?? ""
 
         XCTAssertEqual(row0 + row1 + row2, historyLine, "110-char history line must soft-wrap across 3 rows without truncation")
         XCTAssertEqual(row3 + row4, cursorLine, "95-char active cursor line must soft-wrap across 2 rows instead of being truncated at col 50")
-        XCTAssertEqual(term.buffer.y, 4, "Cursor must track onto wrapped continuation row")
-        XCTAssertEqual(term.buffer.x, 45, "Cursor column must track to wrapped offset 95 - 50 = 45")
+        XCTAssertEqual(term.withViewportLock { $0.buffer.y }, 4, "Cursor must track onto wrapped continuation row")
+        XCTAssertEqual(term.withViewportLock { $0.buffer.x }, 45, "Cursor column must track to wrapped offset 95 - 50 = 45")
 
         // Enlarge back 50 -> 120: both lines must unwrap cleanly back to single lines!
-        term.resize(cols: 120, rows: 25)
-        XCTAssertEqual(term.getLine(row: 0)?.translateToString(trimRight: true), historyLine)
-        XCTAssertEqual(term.getLine(row: 1)?.translateToString(trimRight: true), cursorLine)
-        XCTAssertEqual(term.buffer.y, 1)
-        XCTAssertEqual(term.buffer.x, 95)
+        term.withLock { $0.resize(cols: 120, rows: 25) }
+        XCTAssertEqual(term.withViewportLock { $0.getLine(row: 0)?.translateToString(trimRight: true) }, historyLine)
+        XCTAssertEqual(term.withViewportLock { $0.getLine(row: 1)?.translateToString(trimRight: true) }, cursorLine)
+        XCTAssertEqual(term.withViewportLock { $0.buffer.y }, 1)
+        XCTAssertEqual(term.withViewportLock { $0.buffer.x }, 95)
     }
 
     // MARK: - 6. Wide CJK Character Boundary Sanitization in Split Panes
 
     func testWideCJKBoundaryOverwriteCleansOrphanHalfCellsInSplitPane() {
-        let delegate = DummyTerminalDelegate()
-        let term = Terminal(delegate: delegate, options: TerminalOptions(cols: 80, rows: 25, scrollback: 500))
+        let term = TerminalStateGuard(options: TerminalOptions(cols: 80, rows: 25, scrollback: 500))
 
         // Write 6 wide CJK characters ("你好世界测试") starting at 1-based col 37 -> 0-based cols 36..47
-        term.feed(text: "\u{1b}[1;37H你好世界测试")
-        let line = term.buffer.lines[term.buffer.yBase]
+        feedIntoStateGuard(term, text: "\u{1b}[1;37H你好世界测试")
+        let line = term.withViewportLock { BufferLine(from: $0.buffer.lines[$0.buffer.yBase]) }
         XCTAssertEqual(line[36].width, 2) // 你
         XCTAssertEqual(line[37].width, 0)
         XCTAssertEqual(line[38].width, 2) // 好
@@ -243,8 +237,8 @@ final class TerminalSubagentAndReflowTests: XCTestCase {
         XCTAssertEqual(line[46].width, 2, "Untouched '试' at cols 46..47 must remain intact")
 
         // Also test copyFrom across a wide-char split boundary
-        term.feed(text: "\u{1b}[2;37H你好世界测试")
-        let src = term.buffer.lines[term.buffer.yBase + 1]
+        feedIntoStateGuard(term, text: "\u{1b}[2;37H你好世界测试")
+        let src = term.withViewportLock { BufferLine(from: $0.buffer.lines[$0.buffer.yBase + 1]) }
         line.copyFrom(src, srcCol: 39, dstCol: 39, len: 6)
         assertWideCellInvariants(in: line)
     }

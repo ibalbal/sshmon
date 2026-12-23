@@ -205,31 +205,4 @@ extension AppModel {
         )
         return (result.standardOutput, result.standardError, result.exitCode)
     }
-
-    @discardableResult
-    func deliverInstruction(_ rawText: String, toSessionID sessionID: UUID) async -> Bool {
-        let safe = DiffAgentNoteFormatter.sanitizeForTerminal(rawText, allowNewlines: false)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !safe.isEmpty else { return false }
-        if let pty = localPTYSession(for: sessionID), pty.isRunning, pty.isConnected, !pty.isDemo,
-           pty.terminal.acceptsShellInput,
-           let driver = pty.core,
-           let writeTarget = driver.writeTarget {
-            let result = await WorkbenchReviewPaste.deliver(safe, to: driver, target: writeTarget)
-            if case .written = result { return true }
-            return false
-        }
-        if let remote = session(byTabID: sessionID) {
-            let target = remote.splitContainer.displaySession
-            guard target.status == .connected,
-                  !target.isDemo,
-                  target.terminal.acceptsShellInput,
-                  let driver = target.core,
-                  let writeTarget = driver.writeTarget else { return false }
-            let result = await WorkbenchReviewPaste.deliver(safe, to: driver, target: writeTarget)
-            if case .written = result { return true }
-            return false
-        }
-        return false
-    }
 }

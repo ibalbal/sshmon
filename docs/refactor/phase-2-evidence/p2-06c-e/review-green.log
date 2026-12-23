@@ -1,0 +1,64 @@
+/private/tmp/p206ce-ownership.swift:4:9: error: 'Terminal' initializer is inaccessible due to 'internal' protection level
+2 | import SwiftTerm
+3 | func bypass(_ terminal: Terminal, delegate: TerminalDelegate) throws {
+4 |     _ = Terminal(delegate: delegate)
+  |         `- error: 'Terminal' initializer is inaccessible due to 'internal' protection level
+5 |     _ = try terminal.serializeState()
+6 |     try terminal.restoreState(Data())
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:831:5: note: 'init(stateOwner:options:)' declared here
+ 829 |     }
+ 830 |     
+ 831 |     init(stateOwner: TerminalStateGuard, options: TerminalOptions)
+     |     `- note: 'init(stateOwner:options:)' declared here
+ 832 |     {
+ 833 |         installedColors = Color.terminalAppColors
+
+/private/tmp/p206ce-ownership.swift:4:28: error: extra argument 'delegate' in call
+2 | import SwiftTerm
+3 | func bypass(_ terminal: Terminal, delegate: TerminalDelegate) throws {
+4 |     _ = Terminal(delegate: delegate)
+  |                            `- error: extra argument 'delegate' in call
+5 |     _ = try terminal.serializeState()
+6 |     try terminal.restoreState(Data())
+
+/private/tmp/p206ce-ownership.swift:4:17: error: missing arguments for parameters 'stateOwner', 'options' in call
+2 | import SwiftTerm
+3 | func bypass(_ terminal: Terminal, delegate: TerminalDelegate) throws {
+4 |     _ = Terminal(delegate: delegate)
+  |                 `- error: missing arguments for parameters 'stateOwner', 'options' in call
+5 |     _ = try terminal.serializeState()
+6 |     try terminal.restoreState(Data())
+
+/Users/y/data/ios/sshmon-wt/p2-06c-e/Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift:831:5: note: 'init(stateOwner:options:)' declared here
+ 829 |     }
+ 830 |     
+ 831 |     init(stateOwner: TerminalStateGuard, options: TerminalOptions)
+     |     `- note: 'init(stateOwner:options:)' declared here
+ 832 |     {
+ 833 |         installedColors = Color.terminalAppColors
+
+/private/tmp/p206ce-ownership.swift:5:22: error: value of type 'Terminal' has no member 'serializeState'
+3 | func bypass(_ terminal: Terminal, delegate: TerminalDelegate) throws {
+4 |     _ = Terminal(delegate: delegate)
+5 |     _ = try terminal.serializeState()
+  |                      `- error: value of type 'Terminal' has no member 'serializeState'
+6 |     try terminal.restoreState(Data())
+7 |     _ = TerminalStateGuard(terminal: terminal)
+
+/private/tmp/p206ce-ownership.swift:6:18: error: value of type 'Terminal' has no member 'restoreState'
+4 |     _ = Terminal(delegate: delegate)
+5 |     _ = try terminal.serializeState()
+6 |     try terminal.restoreState(Data())
+  |                  `- error: value of type 'Terminal' has no member 'restoreState'
+7 |     _ = TerminalStateGuard(terminal: terminal)
+8 | }
+
+/private/tmp/p206ce-ownership.swift:7:38: error: extra argument 'terminal' in call
+5 |     _ = try terminal.serializeState()
+6 |     try terminal.restoreState(Data())
+7 |     _ = TerminalStateGuard(terminal: terminal)
+  |                                      `- error: extra argument 'terminal' in call
+8 | }
+9 | 
+exit=1

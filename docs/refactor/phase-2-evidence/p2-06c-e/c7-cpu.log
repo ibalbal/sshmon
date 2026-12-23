@@ -1,0 +1,7 @@
+P2-04-BENCH [normal][c7_large_img_parse_slice_hold] issued=18 ok=18 timeout=0 dropped=0 p50=0.5144ms p95=0.9541ms p99=0.9541ms max=0.9541ms budget=2.00ms over=0
+P2-04-BENCH [normal][c7_large_img_concurrent_scroll_wait] issued=17 ok=17 timeout=0 dropped=0 p50=0.5105ms p95=0.6061ms p99=0.6061ms max=0.6061ms budget=2.00ms over=0
+P2-04-BENCH [normal][c7_large_img_concurrent_scroll_hold] issued=17 ok=17 timeout=0 dropped=0 p50=0.0010ms p95=0.0025ms p99=0.0025ms max=0.0025ms budget=0.50ms over=0
+P2-04-BENCH [normal][c7_large_img_copy_wait] issued=18 ok=18 timeout=0 dropped=0 p50=0.4970ms p95=0.5964ms p99=0.5964ms max=0.5964ms budget=2.00ms over=0
+P2-04-BENCH [normal][c7_large_img_copy_hold] issued=18 ok=18 timeout=0 dropped=0 p50=0.0108ms p95=0.0935ms p99=0.0935ms max=0.0935ms budget=0.50ms over=0
+P2-04-BENCH [normal][c7_large_img_copy_offlock] issued=18 ok=18 timeout=0 dropped=0 p50=0.0016ms p95=0.0022ms p99=0.0022ms max=0.0022ms budget=2.00ms over=0
+visible placements 2 relayout ns 129667

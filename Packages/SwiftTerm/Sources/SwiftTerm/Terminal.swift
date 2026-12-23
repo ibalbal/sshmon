@@ -11,9 +11,8 @@
 import Foundation
 
 /**
- * The terminal delegate is a protocol that must be implemented by a class
- * that would provide a user interface for the terminal, and it is used by the
- * `Terminal` to notify of important changes on the underlying terminal
+ * Parser event interface implemented by the guard's internal event collector.
+ * UI and transport consumers read events after the guard releases the parser lock.
  */
 public protocol TerminalDelegate: AnyObject {
     /**
@@ -212,15 +211,7 @@ public protocol TerminalDelegate: AnyObject {
      */
     func notify(source: Terminal, title: String, body: String)
 
-    /**
-     * Invoked when OSC 133 semantic shell integration state changes (prompt/command/output/exit markers).
-     *
-     * The default implementation does nothing.
-     */
-    func semanticCommandStateChanged(source: Terminal)
-
     /// Each OSC 133 marker, including a completion after stream resumption.
-    /// Defaults to the legacy semantic state change callback.
     func semanticMark(source: Terminal, _ mark: TerminalSemanticMark)
 
     /// Invoked once when an OSC 133 command block transitions into `.finished` for the first time.
@@ -296,8 +287,7 @@ public protocol TerminalImage {
  * The terminal is also connected to a backend that is conneted to the client, and data from this
  * client is fed into the emulator by calling the `sendResponse method`
  *
- * The behavior of the terminal is configured by implementing the `TerminalDelegate` protocol
- * that is provided in the constructor call.
+ * TerminalStateGuard owns the parser and collects its events.
  */
 open class Terminal {
     public enum ProgressReportState: Int, Sendable, Equatable {
@@ -350,8 +340,7 @@ open class Terminal {
      */
     public internal(set) var buffer: Buffer
 
-    private(set) var synchronizedWindow: TerminalSyncWindow?
-    public var synchronizedOutputDeadline: ContinuousClock.Instant? { synchronizedWindow?.deadline }
+    public private(set) var synchronizedOutputDeadline: ContinuousClock.Instant?
     private(set) var synchronizedOutputRevision: UInt64 = 0
     private(set) var resizeInterruptedSyncRevision: UInt64 = 0
     private(set) var bufferGeneration: UInt64 = 1
@@ -432,22 +421,11 @@ open class Terminal {
         _ = normalBuffer.semanticTracker.clearActiveBlockOnGenerationAdvance()
         advanceSemanticRevisionIfNeededLocked()
     }
-    weak var stateOwner: TerminalStateGuard? {
-        didSet {
-            normalBuffer.stateOwner = stateOwner
-            altBuffer.stateOwner = stateOwner
-        }
-    }
-    var guardedParser: Bool { stateOwner != nil }
+    unowned let stateOwner: TerminalStateGuard
     var reverseVideo = false
-    private var synchronizedOutputActive: Bool = false
     private var synchronizedOutputCursorHidden: Bool = false
-    private var synchronizedOutputBuffer: Buffer?
-    private var synchronizedOutputBufferIsAlternate: Bool = false
     private var synchronizedOutputDidScroll: Bool = false
     private var pendingDestructiveErase: Bool = false
-    private var activeParseSlice: ArraySlice<UInt8>?
-    private var parseStartedInGroundState: Bool = true
 
     public internal(set) var lastUserInputNanoseconds: UInt64 = 0
 
@@ -455,17 +433,13 @@ open class Terminal {
         lastUserInputNanoseconds = DispatchTime.now().uptimeNanoseconds
     }
 
-    public var isSynchronizedOutputActive: Bool {
-        // Legacy synchronous clients may observe the deadline without a view timer.
-        if !guardedParser && synchronizedOutputActive { expireSynchronizedOutput() }
-        return synchronizedOutputActive
-    }
+    public var isSynchronizedOutputActive: Bool { synchronizedOutputDeadline != nil }
 
     /// True when DECSET 2027 (`CSI ? 2027 h`) Unicode Grapheme Cluster width mode is active.
     public internal(set) var isGraphemeClusterModeEnabled: Bool = false
 
     public var displayCursorHidden: Bool {
-        synchronizedOutputActive ? synchronizedOutputCursorHidden : cursorHidden
+        isSynchronizedOutputActive ? synchronizedOutputCursorHidden : cursorHidden
     }
 
     /// Authoritative cursor-hidden state matching `displayCursorHidden`.
@@ -485,11 +459,11 @@ open class Terminal {
     }
 
     var displayBuffer: Buffer {
-        synchronizedOutputBuffer ?? buffer
+        buffer
     }
 
     var isDisplayBufferAlternate: Bool {
-        synchronizedOutputBuffer != nil ? synchronizedOutputBufferIsAlternate : isCurrentBufferAlternate
+        isCurrentBufferAlternate
     }
     
     public var isCurrentBufferAlternate: Bool {
@@ -568,7 +542,7 @@ open class Terminal {
     var gCharsets: [[UInt8:String]?] = [CharSets.defaultCharset, nil, nil, nil]
     var gcharset: Int = 0
     var reverseWraparound: Bool = false
-    weak var tdel: TerminalDelegate?
+    let tdel = TerminalEventCollector()
     var curAttr: Attribute = CharData.defaultAttr
     var charToIndexMap: [Character:Int32] = [:]
     var indexToCharMap: [Int32: Character] = [:]
@@ -588,14 +562,14 @@ open class Terminal {
     var scrollInvariantRefreshEnd = -1
     private var storedViewport = TerminalViewport()
     var viewport: TerminalViewport {
-        _read { stateOwner?.requireLock(); yield storedViewport }
-        _modify { stateOwner?.requireLock(); yield &storedViewport }
+        _read { stateOwner.requireLock(); yield storedViewport }
+        _modify { stateOwner.requireLock(); yield &storedViewport }
     }
     private var scrolling = false
     var userScrolling: Bool {
-        get { stateOwner?.requireLock(); return scrolling }
+        get { stateOwner.requireLock(); return scrolling }
         set {
-            stateOwner?.requireLock()
+            stateOwner.requireLock()
             scrolling = newValue
             if !scrolling { storedViewport.unseenLinesBelow = 0 }
         }
@@ -693,7 +667,7 @@ open class Terminal {
                 return
             }
             settingFgColor = true
-            tdel?.setForegroundColor(source: self, color: _foregroundColor)
+            tdel.setForegroundColor(source: self, color: _foregroundColor)
             settingFgColor = false
 
             if options.ansi256PaletteStrategy == .base16Lab {
@@ -713,7 +687,7 @@ open class Terminal {
                 return
             }
             settingBgColor = true
-            tdel?.setBackgroundColor(source: self, color: _backgroundColor)
+            tdel.setBackgroundColor(source: self, color: _backgroundColor)
             settingBgColor = false
 
             if options.ansi256PaletteStrategy == .base16Lab {
@@ -750,7 +724,7 @@ open class Terminal {
             }
             cursorColorSource = (_cursorColor == nil) ? .default : .explicit
             settingCursorColor = true
-            tdel?.setCursorColor(source: self, color: _cursorColor)
+            tdel.setCursorColor(source: self, color: _cursorColor)
             settingCursorColor = false
         }
     }
@@ -766,7 +740,7 @@ open class Terminal {
     public func setTerminalFocus(_ focused: Bool) {
         let data = encodeFocus(focused)
         if !data.isEmpty {
-            tdel?.send(source: self, data: data[0...])
+            tdel.send(source: self, data: data[0...])
         }
     }
     
@@ -826,7 +800,7 @@ open class Terminal {
     
     public internal(set) var mouseMode: MouseMode = .off {
         didSet {
-            tdel?.mouseModeChanged (source: self)
+            tdel.mouseModeChanged (source: self)
         }
     }
 
@@ -853,7 +827,7 @@ open class Terminal {
         return (cols, rows)
     }
     
-    public init (delegate: TerminalDelegate, options: TerminalOptions = TerminalOptions.default)
+    init(stateOwner: TerminalStateGuard, options: TerminalOptions)
     {
         installedColors = Color.terminalAppColors
         defaultAnsiColors = Color.setupDefaultAnsiColors(initialColors: installedColors,
@@ -861,7 +835,7 @@ open class Terminal {
                                                          backgroundColor: Color.defaultBackground,
                                                          foregroundColor: Color.defaultForeground)
         ansiColors = defaultAnsiColors
-        tdel = delegate
+        self.stateOwner = stateOwner
         self.options = options
         // This duplicates the setup above, but
         parser = EscapeSequenceParser()
@@ -885,6 +859,8 @@ open class Terminal {
         setupTabStops()
 
         setup()
+        normalBuffer.stateOwner = stateOwner
+        altBuffer.stateOwner = stateOwner
         lastSemanticSignature = computeSemanticRevisionSignature()
     }
 
@@ -991,7 +967,7 @@ open class Terminal {
         paletteDirty = true
         if !settingCursorColor {
             settingCursorColor = true
-            tdel?.setCursorColor(source: self, color: _cursorColor)
+            tdel.setCursorColor(source: self, color: _cursorColor)
             settingCursorColor = false
         }
     }
@@ -1011,7 +987,7 @@ open class Terminal {
         }
         ansiColors = nextAnsi
         if notifyDelegate {
-            tdel?.colorChanged(source: self, idx: nil)
+            tdel.colorChanged(source: self, idx: nil)
         }
     }
     
@@ -1053,7 +1029,7 @@ open class Terminal {
         guard absRow >= 0, absRow < buffer.lines.count else {
             return nil
         }
-        return guardedParser ? buffer.lines.existingLine(at: absRow) : buffer.lines[absRow]
+        return buffer.lines.existingLine(at: absRow)
     }
 
     /// Returns the contents of a line as a BufferLine counting from the begging of the scroll buffer.
@@ -1066,7 +1042,7 @@ open class Terminal {
             return nil
         }
         let index = row - buffer.linesTop
-        return guardedParser ? buffer.lines.existingLine(at: index) : buffer.lines[index]
+        return buffer.lines.existingLine(at: index)
     }
 
     /// Returns the character at the specified column and row, these are zero-based
@@ -1086,7 +1062,7 @@ open class Terminal {
         let wasNormal = buffer === normalBuffer
         let hadImages = normalBuffer.hasAnyImages
         if hadImages {
-            stateOwner?.retireForOffLockRelease(normalBuffer)
+            stateOwner.retireForOffLockRelease(normalBuffer)
         }
         normalBuffer = Buffer(cols: cols, rows: rows, tabStopWidth: tabStopWidth, scrollback: options.scrollback)
         if wasNormal {
@@ -1095,7 +1071,7 @@ open class Terminal {
         viewport = TerminalViewport()
         bumpBufferGeneration()
         if hadImages {
-            stateOwner?.imagesDidMutatePlacements()
+            stateOwner.imagesDidMutatePlacements()
         }
         normalBuffer.scroll = { [weak self] wrapped in self?.scroll(isWrapped: wrapped) }
 
@@ -1140,7 +1116,7 @@ open class Terminal {
         // Since the alt buffer is always cleared when the normal buffer is
         // activated, we want to fill it when switching to it.
         
-        if guardedParser { altBuffer.changeHistorySize(nil) }
+        altBuffer.changeHistorySize(nil)
         altBuffer.fillViewportRows(attribute: fillAttr)
         buffer = altBuffer
         viewport.alternate = .init()
@@ -1160,7 +1136,7 @@ open class Terminal {
         normalBuffer.savedY = max(0, min(normalBuffer.y + dy, newRows - 1))
         
         altBuffer.resize (newCols: newColumns, newRows: newRows)
-        if guardedParser && normalBuffer.yDisp == normalBuffer.yBase { userScrolling = false }
+        if normalBuffer.yDisp == normalBuffer.yBase { userScrolling = false }
 
     }
     public func setup (isReset: Bool = false)
@@ -2024,7 +2000,7 @@ open class Terminal {
     {
         explicitAnsiColorMask = .empty
         ansiColors = defaultAnsiColors
-        tdel?.colorChanged (source: self, idx: nil)
+        tdel.colorChanged (source: self, idx: nil)
     }
     
     func resetColor (_ number: Int)
@@ -2034,7 +2010,7 @@ open class Terminal {
         }
         explicitAnsiColorMask.remove(UInt8(number))
         ansiColors [number] = defaultAnsiColors [number]
-        tdel?.colorChanged(source: self, idx: number)
+        tdel.colorChanged(source: self, idx: number)
     }
     
     func oscResetColor (_ data: ArraySlice<UInt8>)
@@ -2056,7 +2032,7 @@ open class Terminal {
     // Implements OSC 7 ; URL which records the current working directory
     func oscSetCurrentDirectory (_ data: ArraySlice<UInt8>)
     {
-        if !(tdel?.isProcessTrusted(source: self) ?? false) {
+        if !tdel.isProcessTrusted(source: self) {
             return
         }
         var s = String (bytes:data, encoding: .utf8)
@@ -2065,14 +2041,14 @@ open class Terminal {
         }
         if let txt = s {
             hostCurrentDirectory = txt
-            tdel?.hostCurrentDirectoryUpdated (source: self)
+            tdel.hostCurrentDirectoryUpdated (source: self)
         }
     }
     
     // Implements OSC 6 ; URL which records the current document
     func oscSetCurrentDocument (_ data: ArraySlice<UInt8>)
     {
-        if !(tdel?.isProcessTrusted(source: self) ?? false) {
+        if !tdel.isProcessTrusted(source: self) {
             return
         }
         var s = String (bytes:data, encoding: .utf8)
@@ -2081,7 +2057,7 @@ open class Terminal {
         }
         if let txt = s {
             hostCurrentDocument = txt
-            tdel?.hostCurrentDocumentUpdated (source: self)
+            tdel.hostCurrentDocumentUpdated (source: self)
         }
     }
 
@@ -2176,7 +2152,7 @@ open class Terminal {
             return
         }
 
-        tdel?.clipboardCopy(source: self, content: content)
+        tdel.clipboardCopy(source: self, content: content)
     }
     
     // Notifications:
@@ -2191,7 +2167,7 @@ open class Terminal {
         
         let title = parts[1]
         let body = parts.count >= 3 ? parts[2...].joined(separator: ";") : ""
-        tdel?.notify(source: self, title: title, body: body)
+        tdel.notify(source: self, title: title, body: body)
     }
 
     // Semantic shell integration (FinalTerm / iTerm2 / Ghostty / WezTerm):
@@ -2217,12 +2193,12 @@ open class Terminal {
         case "A":
             let implicitCompletion = buffer.semanticTracker.recordPromptStart(in: buffer, row: row, col: col)
             if let implicitCompletion {
-                tdel?.semanticCommandFinished(source: self, implicitCompletion)
+                tdel.semanticCommandFinished(source: self, implicitCompletion)
             }
-            tdel?.semanticMark(source: self, .promptStart)
+            tdel.semanticMark(source: self, .promptStart)
         case "B":
             buffer.semanticTracker.recordCommandStart(in: buffer, row: row, col: col)
-            tdel?.semanticMark(source: self, .commandStart)
+            tdel.semanticMark(source: self, .commandStart)
         case "C":
             buffer.semanticTracker.recordCommandExecuted(
                 in: buffer,
@@ -2230,7 +2206,7 @@ open class Terminal {
                 col: col,
                 characterProvider: { self.getCharacter(for: $0) }
             )
-            tdel?.semanticMark(source: self, .commandExecuted)
+            tdel.semanticMark(source: self, .commandExecuted)
         case "D":
             var exitCode: Int?
             if parts.count >= 2 {
@@ -2240,9 +2216,9 @@ open class Terminal {
                 }
             }
             let completion = buffer.semanticTracker.recordCommandFinished(in: buffer, row: row, col: col, exitCode: exitCode)
-            tdel?.semanticMark(source: self, .commandFinished(exitCode: exitCode))
+            tdel.semanticMark(source: self, .commandFinished(exitCode: exitCode))
             if let completion {
-                tdel?.semanticCommandFinished(source: self, completion)
+                tdel.semanticCommandFinished(source: self, completion)
             }
         default:
             break
@@ -2255,7 +2231,7 @@ open class Terminal {
             return false
         }
 
-        tdel?.progressReport(source: self, report: report)
+        tdel.progressReport(source: self, report: report)
         return true
     }
 
@@ -2372,13 +2348,13 @@ open class Terminal {
             let width = parseDimension (kv, key: "width")
             let height = parseDimension (kv, key: "height")
 
-            tdel?.createImage(source: self, data: imgData, width: width, height: height, preserveAspectRatio: (kv ["preserveAspectRatio"] ?? "1" ) == "1")
+            tdel.createImage(source: self, data: imgData, width: width, height: height, preserveAspectRatio: (kv ["preserveAspectRatio"] ?? "1" ) == "1")
             return
         default:
             break
         }
         
-        tdel?.iTermContent(source: self, content: data)
+        tdel.iTermContent(source: self, content: data)
     }
     
     // OSC 4
@@ -2414,7 +2390,7 @@ open class Terminal {
             if let newColor = Color.parseColor (data [parsePos..<end]) {
                 explicitAnsiColorMask.insert(UInt8(color))
                 ansiColors [color] = newColor
-                tdel?.colorChanged (source: self, idx: color)
+                tdel.colorChanged (source: self, idx: color)
             }
             parsePos = end+1
         }
@@ -2439,9 +2415,9 @@ open class Terminal {
         guard !groups.isEmpty else {
             return
         }
-        let reportedColors = tdel?.getColors(source: self)
-        let queryForeground = reportedColors?.foreground ?? foregroundColor
-        let queryBackground = reportedColors?.background ?? backgroundColor
+        let reportedColors = tdel.getColors(source: self)
+        let queryForeground = reportedColors.foreground
+        let queryBackground = reportedColors.background
         for (offset, text) in groups.enumerated() {
             let target = startAt + offset
             
@@ -2467,15 +2443,15 @@ open class Terminal {
             case 0:
                 foregroundColorSource = .explicit
                 foregroundColor = color
-                tdel?.setForegroundColor(source: self, color: color)
+                tdel.setForegroundColor(source: self, color: color)
             case 1:
                 backgroundColorSource = .explicit
                 backgroundColor = color
-                tdel?.setBackgroundColor(source: self, color: color)
+                tdel.setBackgroundColor(source: self, color: color)
             case 2:
                 cursorColorSource = .explicit
                 cursorColor = color
-                tdel?.setCursorColor(source: self, color: color)
+                tdel.setCursorColor(source: self, color: color)
                 break
             default:
                 break
@@ -2486,8 +2462,8 @@ open class Terminal {
     func oscSetTextBackground (_ data: ArraySlice<UInt8>)
     {
         if data.first == UInt8 (ascii: "?") {
-            let reportedColors = tdel?.getColors(source: self)
-            let queryBackground = reportedColors?.background ?? backgroundColor
+            let reportedColors = tdel.getColors(source: self)
+            let queryBackground = reportedColors.background
             reportColor (oscCode: 11, color: queryBackground)
             return
         }
@@ -2495,7 +2471,7 @@ open class Terminal {
         if let background = Color.parseColor(data) {
             backgroundColorSource = .explicit
             backgroundColor = background
-            tdel?.setBackgroundColor(source: self, color: background)
+            tdel.setBackgroundColor(source: self, color: background)
         }
     }
 
@@ -2504,7 +2480,7 @@ open class Terminal {
         if let cursorColor = Color.parseColor(data) {
             self.cursorColorSource = .explicit
             self.cursorColor = cursorColor
-            tdel?.setCursorColor(source: self, color: cursorColor)
+            tdel.setCursorColor(source: self, color: cursorColor)
         }
     }
 
@@ -2889,8 +2865,8 @@ open class Terminal {
         }
         if !isCurrentBufferAlternate {
             updateFullScreen()
-            if !synchronizedOutputActive {
-                tdel?.scrolled(source: self, yDisp: target.yDisp)
+            if !isSynchronizedOutputActive {
+                tdel.scrolled(source: self, yDisp: target.yDisp)
             }
         }
     }
@@ -3262,7 +3238,7 @@ open class Terminal {
         let rid = pars.count > 0 ? pars [0] : 1
         let _ = pars.count > 1 ? pars [1] : 0
         var result = "0000"
-        if (tdel?.isProcessTrusted(source: self) ?? false) && pars.count > 2 {
+        if tdel.isProcessTrusted(source: self) && pars.count > 2 {
             if let (top, left, bottom, right) = getRectangleFromRequest(pars [2...]) {
                 for row in top...bottom {
                     let line = buffer.lines [row+buffer.yBase]
@@ -3480,9 +3456,6 @@ open class Terminal {
     // list of commans for this escape sequence
     func cmdWindowOptions (_ pars: [Int])
     {
-        guard let tdel = self.tdel else {
-            return
-        }
         switch pars {
         case [1]:
             tdel.windowCommand(source: self, command: .deiconifyWindow)
@@ -3666,7 +3639,7 @@ open class Terminal {
     {
         if options.cursorStyle != style {
             options.cursorStyle = style
-            tdel?.cursorStyleChanged(source: self, newStyle: style)
+            tdel.cursorStyleChanged(source: self, newStyle: style)
         }
     }
     
@@ -3814,7 +3787,7 @@ open class Terminal {
             case 2004:
                 res = bracketedPasteMode ? modeSet : modeReset
             case 2026:
-                res = synchronizedOutputActive ? modeSet : modeReset
+                res = isSynchronizedOutputActive ? modeSet : modeReset
             case 2027:
                 res = isGraphemeClusterModeEnabled ? modeSet : modeReset
             default:
@@ -3960,7 +3933,7 @@ open class Terminal {
         keyboardModeNormal.modifyOtherKeys = 0
         keyboardModeAlt.modifyOtherKeys = 0
         resetAllColors()
-        tdel?.showCursor(source: self)
+        tdel.showCursor(source: self)
         // MIGUEL TODO:
         // TODO: audit any new variables, those in setup might be useful
     }
@@ -4590,7 +4563,6 @@ open class Terminal {
                 if allow80To132 {
                     // DECCOLM
                     resize (cols: 80, rows: rows)
-                    if !guardedParser { tdel?.sizeChanged(source: self) }
                     resetToInitialState()
                 }
             case 4: // DECSCLM - Jump scroll mode
@@ -4665,7 +4637,7 @@ open class Terminal {
                 refresh (startRow: 0, endRow: rows - 1)
                 syncScrollArea ()
                 showCursor ()
-                tdel?.bufferActivated(source: self)
+                tdel.bufferActivated(source: self)
                 
             case 2004: // bracketed paste mode (https://cirw.in/blog/bracketed-paste)
                 bracketedPasteMode = false
@@ -4820,7 +4792,6 @@ open class Terminal {
                 if allow80To132 {
                     resize (cols: 132, rows: rows)
                     resetToInitialState()
-                    if !guardedParser { tdel?.sizeChanged(source: self) }
                 }
             case 4: // Smooth scroll mode
                 smoothScroll = true
@@ -4903,7 +4874,7 @@ open class Terminal {
                 refresh (startRow: 0, endRow: rows - 1)
                 syncScrollArea ()
                 showCursor ()
-                tdel?.bufferActivated(source: self)
+                tdel.bufferActivated(source: self)
                 
             case 2004: // bracketed paste mode (https://cirw.in/blog/bracketed-paste)
                 // TODO: must implement bracketed paste mode
@@ -5397,7 +5368,7 @@ open class Terminal {
      */
     public func sendResponse (text: String)
     {
-        tdel?.send (source: self, data: ([UInt8] (text.utf8))[...])
+        tdel.send (source: self, data: ([UInt8] (text.utf8))[...])
     }
     
     /**
@@ -5419,7 +5390,7 @@ open class Terminal {
                 log ("Do not know how to handle type \(item)")
             }
         }
-        tdel?.send (source: self, data: buffer[...])
+        tdel.send (source: self, data: buffer[...])
     }
     
 #if DEBUG
@@ -5475,16 +5446,7 @@ open class Terminal {
      */
     public func parse (buffer: ArraySlice<UInt8>)
     {
-        stateOwner?.requireLock()
-        let previousSlice = activeParseSlice
-        let previousStartedInGround = parseStartedInGroundState
-        activeParseSlice = buffer
-        parseStartedInGroundState = (parser.currentState == .ground)
-        defer {
-            activeParseSlice = previousSlice
-            parseStartedInGroundState = previousStartedInGround
-            if !guardedParser { advanceSemanticRevisionIfNeededLocked() }
-        }
+        stateOwner.requireLock()
         parser.parse(data: buffer)
     }
      
@@ -5650,7 +5612,7 @@ open class Terminal {
         options.rows = rows
         options.cols = cols
         setup (isReset: true)
-        if wasAlternate && guardedParser { tdel?.bufferActivated(source: self) }
+        if wasAlternate { tdel.bufferActivated(source: self) }
         clearAllKittyImages()
         explicitAnsiColorMask = .empty
         foregroundColorSource = .default
@@ -5662,29 +5624,28 @@ open class Terminal {
         paletteDirty = true
         if !settingFgColor {
             settingFgColor = true
-            tdel?.setForegroundColor(source: self, color: _foregroundColor)
+            tdel.setForegroundColor(source: self, color: _foregroundColor)
             settingFgColor = false
         }
         if !settingBgColor {
             settingBgColor = true
-            tdel?.setBackgroundColor(source: self, color: _backgroundColor)
+            tdel.setBackgroundColor(source: self, color: _backgroundColor)
             settingBgColor = false
         }
         if !settingCursorColor {
             settingCursorColor = true
-            tdel?.setCursorColor(source: self, color: _cursorColor)
+            tdel.setCursorColor(source: self, color: _cursorColor)
             settingCursorColor = false
         }
         rebuildAnsiPalette(notifyDelegate: true)
-        stateOwner?.didResetToInitialState()
+        stateOwner.didResetToInitialState()
         cursorHidden = false
         userScrolling = false
         if wasCursorHidden {
-            tdel?.showCursor(source: self)
+            tdel.showCursor(source: self)
         }
         refresh (startRow: 0, endRow: rows-1)
         syncScrollArea ()
-        if !guardedParser { advanceSemanticRevisionIfNeededLocked() }
     }
 
     // Support for:
@@ -5820,7 +5781,7 @@ open class Terminal {
             if bottomRow == lines.count - 1 {
                 if willBufferBeTrimmed {
                     if buffer.hasAnyImages, let imgs = lines.existingLine(at: 0)?.images {
-                        stateOwner?.retireForOffLockRelease(imgs)
+                        stateOwner.retireForOffLockRelease(imgs)
                     }
                     if !isCurrentBufferAlternate,
                        let evictedMarkers = lines.existingLine(at: 0)?.semanticMarkers,
@@ -5878,9 +5839,7 @@ open class Terminal {
                     buffer.yDisp += 1
                 }
             } else {
-                if hasScrollback || guardedParser {
-                    buffer.linesTop += 1
-                }
+                buffer.linesTop += 1
 
                 // When the buffer is full and the user has scrolled up, keep the text
                 // stable unless ydisp is right at the top
@@ -5942,8 +5901,8 @@ open class Terminal {
          *
          * @event scroll
          */
-        if !synchronizedOutputActive {
-            tdel?.scrolled(source: self, yDisp: buffer.yDisp)
+        if !isSynchronizedOutputActive {
+            tdel.scrolled(source: self, yDisp: buffer.yDisp)
         } else {
             synchronizedOutputDidScroll = true
         }
@@ -5951,7 +5910,7 @@ open class Terminal {
         
     public func emitLineFeed ()
     {
-        tdel?.linefeed(source: self)
+        tdel.linefeed(source: self)
     }
     
     //
@@ -6039,13 +5998,13 @@ open class Terminal {
     
     public func resize (cols: Int, rows: Int)
     {
-        stateOwner?.requireLock()
+        stateOwner.requireLock()
         let newCols = max (cols, MINIMUM_COLS)
         let newRows = max (rows, MINIMUM_ROWS)
         if newCols == self.cols && newRows == self.rows {
             return
         }
-        let hadSyncOutput = synchronizedOutputActive
+        let hadSyncOutput = isSynchronizedOutputActive
         if hadSyncOutput {
             endSynchronizedOutput(notifyDelegate: false)
             resizeInterruptedSyncRevision &+= 1
@@ -6064,11 +6023,10 @@ open class Terminal {
         normalBuffer.setupTabStops (index: oldCols, tabStopWidth: tabStopWidth)
         altBuffer.setupTabStops (index: oldCols, tabStopWidth: tabStopWidth)
         refresh (startRow: 0, endRow: self.rows - 1)
-        if guardedParser { tdel?.sizeChanged(source: self) }
+        tdel.sizeChanged(source: self)
         if hadSyncOutput {
-            tdel?.synchronizedOutputChanged(source: self, active: false)
+            tdel.synchronizedOutputChanged(source: self, active: false)
         }
-        if !guardedParser { advanceSemanticRevisionIfNeededLocked() }
     }
 
     /// Commits buffers resized off-lock on the parser thread under a short guard lock.
@@ -6080,27 +6038,25 @@ open class Terminal {
         newRows: Int,
         remappedYDisp: Int
     ) -> [Any] {
-        stateOwner?.requireLock()
+        stateOwner.requireLock()
         let oldNormal = normalBuffer
         let oldAlt = altBuffer
         let wasAlternate = isCurrentBufferAlternate
         let oldCols = self.cols
-        let hadSyncOutput = synchronizedOutputActive
+        let hadSyncOutput = isSynchronizedOutputActive
         if hadSyncOutput {
             endSynchronizedOutput(notifyDelegate: false)
             resizeInterruptedSyncRevision &+= 1
         }
         stagedNormal.scroll = oldNormal.scroll
         stagedAlt.scroll = oldAlt.scroll
-        stagedNormal.stateOwner = stateOwner
-        stagedAlt.stateOwner = stateOwner
         stagedNormal.yDisp = min(max(0, remappedYDisp), stagedNormal.yBase)
         stagedAlt.yDisp = 0
 
         normalBuffer = stagedNormal
         altBuffer = stagedAlt
         buffer = wasAlternate ? stagedAlt : stagedNormal
-        if guardedParser && normalBuffer.yDisp == normalBuffer.yBase {
+        if normalBuffer.yDisp == normalBuffer.yBase {
             userScrolling = false
         }
         if newCols != oldCols {
@@ -6111,20 +6067,11 @@ open class Terminal {
         options.cols = newCols
         options.rows = newRows
         refresh(startRow: 0, endRow: self.rows - 1)
-        if guardedParser { tdel?.sizeChanged(source: self) }
+        tdel.sizeChanged(source: self)
         if hadSyncOutput {
-            tdel?.synchronizedOutputChanged(source: self, active: false)
+            tdel.synchronizedOutputChanged(source: self, active: false)
         }
-        var retired: [Any] = [oldNormal, oldAlt]
-        if !stagedNormal.offLockRetiredImages.isEmpty {
-            retired.append(contentsOf: stagedNormal.offLockRetiredImages)
-            stagedNormal.offLockRetiredImages.removeAll(keepingCapacity: false)
-        }
-        if !stagedAlt.offLockRetiredImages.isEmpty {
-            retired.append(contentsOf: stagedAlt.offLockRetiredImages)
-            stagedAlt.offLockRetiredImages.removeAll(keepingCapacity: false)
-        }
-        return retired
+        return [oldNormal, oldAlt]
     }
     
     /**
@@ -6137,17 +6084,14 @@ open class Terminal {
     {
         // Only the normal buffer has scrollback, the alt buffer should never have scrollback.
         let trimmed = normalBuffer.changeHistorySizeReturningTrimmedCount(newScrollback)
-        if guardedParser {
-            if normalBuffer.yDisp == normalBuffer.yBase { userScrolling = false }
-            if trimmed > 0 { invalidateNormalOverlaysAfterHistoryTrimLocked() }
-        }
+        if normalBuffer.yDisp == normalBuffer.yBase { userScrolling = false }
+        if trimmed > 0 { invalidateNormalOverlaysAfterHistoryTrimLocked() }
 
         // Update the options to reflect the new scrollback size.
         options.scrollback = newScrollback ?? 0
 
         // Refresh the display to ensure proper rendering after scrollback size change.
         refresh (startRow: 0, endRow: self.rows - 1)
-        if !guardedParser { advanceSemanticRevisionIfNeededLocked() }
     }
 
     /**
@@ -6166,253 +6110,48 @@ open class Terminal {
         // This should call the viewport sync-scroll-area
     }
 
-    /// Checks whether the current synchronous `parse(buffer:)` chunk begins in `.ground` and
-    /// closes every DEC 2026 (`CSI ? ... 2026 h` / `l`, including compound params and 8-bit C1 CSI)
-    /// cleanly outside OSC/DCS/APC/PM/SOS strings.
-    /// When true, no draw/scroll can observe intermediate state before `endSynchronizedOutput()`,
-    /// so we can skip allocating a frozen display snapshot on single-chunk keystroke/TUI frames.
-    private static func hasSelfContainedSyncEnd(in bytes: ArraySlice<UInt8>) -> Bool {
-        let count = bytes.count
-        guard count >= 14 else { return false }
-        let start = bytes.startIndex
-        let end = bytes.endIndex
-        var i = start
-        var inOscString = false
-        var inOtherString = false
-        var sawBegin = false
-        var sawEnd = false
-        var syncActive = false
-
-        while i < end {
-            let b = bytes[i]
-            if inOscString || inOtherString {
-                if inOscString && b == 0x07 { // BEL terminates OSC
-                    inOscString = false
-                    i += 1
-                    continue
-                }
-                if b == 0x9c || b == 0x18 || b == 0x1a { // C1 ST, CAN, SUB
-                    inOscString = false
-                    inOtherString = false
-                    i += 1
-                    continue
-                }
-                if b == 0x1b {
-                    if i + 1 < end && bytes[i + 1] == 0x5c { // ST: ESC backslash
-                        inOscString = false
-                        inOtherString = false
-                        i += 2
-                        continue
-                    }
-                    // Lone ESC at end of buffer leaves string state uncertain
-                    if i + 1 >= end { return false }
-                }
-                i += 1
-                continue
-            }
-
-            // C1 string initiators: DCS(0x90), SOS(0x98), OSC(0x9D), PM(0x9E), APC(0x9F)
-            if b == 0x9d {
-                inOscString = true
-                i += 1
-                continue
-            }
-            if b == 0x90 || b == 0x98 || b == 0x9e || b == 0x9f {
-                inOtherString = true
-                i += 1
-                continue
-            }
-
-            let isCsiStart: Bool
-            var csiCursor = i
-            if b == 0x9b {
-                isCsiStart = true
-                csiCursor = i + 1
-            } else if b == 0x1b {
-                guard i + 1 < end else { return false }
-                let next = bytes[i + 1]
-                if next == 0x5d { // OSC
-                    inOscString = true
-                    i += 2
-                    continue
-                }
-                if next == 0x50 || next == 0x5f || next == 0x5e || next == 0x58 { // DCS, APC, PM, SOS
-                    inOtherString = true
-                    i += 2
-                    continue
-                }
-                if next == 0x5b {
-                    isCsiStart = true
-                    csiCursor = i + 2
-                } else {
-                    isCsiStart = false
-                }
-            } else {
-                isCsiStart = false
-            }
-
-            if isCsiStart {
-                guard csiCursor < end else { return false }
-                let isPrivateDec = (bytes[csiCursor] == 0x3f)
-                if isPrivateDec {
-                    csiCursor += 1
-                }
-                var has2026 = false
-                var currentParam = 0
-                var hasDigits = false
-                var hasIntermediate = false
-                var foundFinal: UInt8? = nil
-
-                while csiCursor < end {
-                    let c = bytes[csiCursor]
-                    if c >= 0x30 && c <= 0x39 {
-                        if currentParam <= 2026 {
-                            currentParam = currentParam * 10 + Int(c - 0x30)
-                        }
-                        hasDigits = true
-                        csiCursor += 1
-                    } else if c == 0x3b { // ';'
-                        if isPrivateDec && !hasIntermediate && hasDigits && currentParam == 2026 {
-                            has2026 = true
-                        }
-                        currentParam = 0
-                        hasDigits = false
-                        csiCursor += 1
-                    } else if c >= 0x20 && c <= 0x2f {
-                        hasIntermediate = true
-                        csiCursor += 1
-                    } else if c >= 0x40 && c <= 0x7e {
-                        if isPrivateDec && !hasIntermediate && hasDigits && currentParam == 2026 {
-                            has2026 = true
-                        }
-                        foundFinal = c
-                        csiCursor += 1
-                        break
-                    } else if c == 0x18 || c == 0x1a { // CAN / SUB aborts CSI
-                        csiCursor += 1
-                        break
-                    } else if c == 0x1b { // ESC restarts sequence
-                        break
-                    } else {
-                        // Other parameter bytes (e.g. ':' or private prefixes)
-                        hasIntermediate = true
-                        csiCursor += 1
-                    }
-                }
-
-                guard let finalByte = foundFinal else {
-                    if csiCursor >= end { return false }
-                    i = csiCursor
-                    continue
-                }
-                if isPrivateDec && !hasIntermediate && has2026 {
-                    if finalByte == 0x68 { // 'h'
-                        sawBegin = true
-                        syncActive = true
-                    } else if finalByte == 0x6c { // 'l'
-                        sawEnd = true
-                        syncActive = false
-                    }
-                }
-                i = csiCursor
-                continue
-            }
-
-            i += 1
-        }
-        return !inOscString && !inOtherString && sawBegin && sawEnd && !syncActive
-    }
-
     func beginSynchronizedOutput ()
     {
-        let wasActive = synchronizedOutputActive
-        if !wasActive {
-            synchronizedOutputCursorHidden = cursorHidden
-            synchronizedOutputDidScroll = false
-        }
-        let skipSnapshotForSameFeed = guardedParser || !wasActive
-            && synchronizedOutputBuffer == nil
-            && parseStartedInGroundState
-            && activeParseSlice.map(Self.hasSelfContainedSyncEnd(in:)) == true
-
-        if !synchronizedOutputActive {
-            synchronizedOutputActive = true
-            if !skipSnapshotForSameFeed {
-                synchronizedOutputBuffer = snapshotBuffer(buffer)
-                synchronizedOutputBufferIsAlternate = isCurrentBufferAlternate
-            }
-        } else if synchronizedOutputBuffer == nil && !skipSnapshotForSameFeed {
-            synchronizedOutputBuffer = snapshotBuffer(buffer)
-            synchronizedOutputBufferIsAlternate = isCurrentBufferAlternate
-        }
-        // Monotonic hard timeout from initial `?2026h` entry: repeated `?2026h` frames must never
-        // extend the deadline indefinitely if a closing `?2026l` was lost.
-        if !wasActive {
-            synchronizedWindow = TerminalSyncWindow(guarded: guardedParser)
-            tdel?.synchronizedOutputChanged(source: self, active: true)
-        }
+        // Only the first DECSET starts the deadline. Repeated frames cannot prolong it.
+        guard !isSynchronizedOutputActive else { return }
+        synchronizedOutputCursorHidden = cursorHidden
+        synchronizedOutputDidScroll = false
+        synchronizedOutputDeadline = .now + .milliseconds(150)
+        tdel.synchronizedOutputChanged(source: self, active: true)
     }
 
     func endSynchronizedOutput (notifyDelegate: Bool = true)
     {
-        guard synchronizedOutputActive else {
+        guard isSynchronizedOutputActive else {
             return
         }
-        let hadSnapshot = synchronizedOutputBuffer != nil
-        let didScrollOrSwitch = synchronizedOutputDidScroll
-            || (hadSnapshot && synchronizedOutputBufferIsAlternate != isCurrentBufferAlternate)
-        synchronizedOutputActive = false
-        synchronizedOutputBuffer = nil
-        synchronizedOutputBufferIsAlternate = false
+        let didScroll = synchronizedOutputDidScroll
+        synchronizedOutputDeadline = nil
         synchronizedOutputDidScroll = false
         pendingDestructiveErase = false
-        synchronizedWindow = nil
         synchronizedOutputRevision &+= 1
-        if hadSnapshot || didScrollOrSwitch || getUpdateRange() == nil {
+        if didScroll || getUpdateRange() == nil {
             refresh (startRow: 0, endRow: rows - 1)
         }
         if notifyDelegate {
-            if hadSnapshot || didScrollOrSwitch {
-                tdel?.scrolled(source: self, yDisp: buffer.yDisp)
+            if didScroll {
+                tdel.scrolled(source: self, yDisp: buffer.yDisp)
             }
-            tdel?.synchronizedOutputChanged(source: self, active: false)
+            tdel.synchronizedOutputChanged(source: self, active: false)
         }
-    }
-
-    private func snapshotBuffer (_ source: Buffer) -> Buffer
-    {
-        Buffer(snapshotOf: source, tabStopWidth: tabStopWidth)
     }
 
     func setViewYDisp (_ newValue: Int)
     {
-        let clampedDisplay = max(0, min(newValue, displayBuffer.yBase))
-        if let syncBuf = synchronizedOutputBuffer {
-            syncBuf.yDisp = clampedDisplay
-            if clampedDisplay >= syncBuf.yBase {
-                buffer.yDisp = buffer.yBase
-                userScrolling = false
-            } else {
-                let distanceFromBottom = syncBuf.yBase - clampedDisplay
-                buffer.yDisp = max(0, buffer.yBase - distanceFromBottom)
-                userScrolling = buffer.yDisp < buffer.yBase
-            }
-        } else {
-            buffer.yDisp = clampedDisplay
-            // Retain a manually inspected viewport while new output arrives.
-            userScrolling = clampedDisplay < buffer.yBase
-        }
+        buffer.yDisp = max(0, min(newValue, buffer.yBase))
+        userScrolling = buffer.yDisp < buffer.yBase
     }
 
-    /// Atomically snaps the viewport to the live bottom and releases history scroll-lock,
-    /// safely reconciling both live and DEC 2026 synchronized-output snapshot buffers.
+    /// Snap the viewport to the live bottom and release history scroll-lock.
     public func scrollToBottom ()
     {
         userScrolling = false
         buffer.yDisp = buffer.yBase
-        if let syncBuf = synchronizedOutputBuffer {
-            syncBuf.yDisp = syncBuf.yBase
-        }
     }
 
     /// Resets transient VT/DEC/Kitty modes (DEC 2026 sync output, DECTCEM hidden cursor,
@@ -6421,7 +6160,7 @@ open class Terminal {
     /// to the live bottom without wiping scrollback history.
     public func resetTransientModes ()
     {
-        let hadSyncOutput = synchronizedOutputActive
+        let hadSyncOutput = isSynchronizedOutputActive
         let wasAltBuffer = isCurrentBufferAlternate
         let wasCursorHidden = cursorHidden
 
@@ -6471,15 +6210,15 @@ open class Terminal {
         refresh(startRow: 0, endRow: max(0, rows - 1))
 
         if wasAltBuffer {
-            tdel?.bufferActivated(source: self)
+            tdel.bufferActivated(source: self)
         }
         if wasCursorHidden {
-            tdel?.showCursor(source: self)
+            tdel.showCursor(source: self)
         }
         if hadSyncOutput {
-            tdel?.synchronizedOutputChanged(source: self, active: false)
+            tdel.synchronizedOutputChanged(source: self, active: false)
         }
-        tdel?.scrolled(source: self, yDisp: buffer.yDisp)
+        tdel.scrolled(source: self, yDisp: buffer.yDisp)
     }
 
     /**
@@ -6502,7 +6241,7 @@ open class Terminal {
         }
         cursorHidden = false
         //refresh (startRow: buffer.y, endRow: buffer.y)
-        tdel?.showCursor (source: self)
+        tdel.showCursor (source: self)
     }
     
     public func hideCursor ()
@@ -6511,7 +6250,7 @@ open class Terminal {
             return
         }
         cursorHidden = true
-        tdel?.hideCursor(source: self)
+        tdel.hideCursor(source: self)
     }
 
     // Encode button and position to characters
@@ -6630,7 +6369,7 @@ open class Terminal {
             pixelX: pixelX,
             pixelY: pixelY
         )
-        tdel?.send(source: self, data: bytes[...])
+        tdel.send(source: self, data: bytes[...])
     }
 
     /**
@@ -6658,13 +6397,13 @@ open class Terminal {
     public func setTitle (text: String)
     {
         terminalTitle = text
-        tdel?.setTerminalTitle(source: self, title: text)
+        tdel.setTerminalTitle(source: self, title: text)
     }
 
     public func setIconTitle (text: String)
     {
         iconTitle = text
-        tdel?.setTerminalIconTitle(source: self, title: text)
+        tdel.setTerminalIconTitle(source: self, title: text)
     }
 
     func reverseIndex ()
@@ -6729,36 +6468,6 @@ open class Terminal {
         } else if buffer.y > 0 {
             buffer.y -= 1
         }
-    }
-    
-    /**
-     * Provides a baseline set of environment variables that would be useful to run the terminal,
-     * you can customzie these accordingly.
-     * - Parameters:
-     *  - termName: desired name for the terminal, if set to nil (the default), it sets it to xterm-256color
-     *  - trueColor: if set to true, sets the COLORTERM variable to truecolor,
-     * - Returns: an array of default environment variables that include TERM set to the specified value, or xterm-256color,
-     * and if trueColor is true, COLORTERM=truecolor, the LANG=en_US.UTF-8 and it mirrors the currently set values
-     * for LOGNAME, USER, DISPLAY, LC_TYPE, USER and HOME.
-     */
-    public static func getEnvironmentVariables (termName: String? = nil, trueColor: Bool = true) -> [String]
-    {
-        var l : [String] = []
-        let t = termName == nil ? "xterm-256color" : termName!
-        l.append ("TERM=\(t)")
-        if trueColor {
-            l.append ("COLORTERM=truecolor")
-        }
-        
-        // Without this, tools like "vi" produce sequences that are not UTF-8 friendly
-        l.append ("LANG=en_US.UTF-8")
-        let env = ProcessInfo.processInfo.environment
-        for x in ["LOGNAME", "USER", "DISPLAY", "LC_TYPE", "USER", "HOME" /* "PATH" */ ] {
-            if env.keys.contains(x) {
-                l.append ("\(x)=\(env[x]!)")
-            }
-        }
-        return l
     }
     
     /// Specified the kind of buffer is being requested from the terminal
@@ -7715,6 +7424,7 @@ public extension TerminalDelegate {
         // nothing
     }
     
+    @discardableResult
     func windowCommand(source: Terminal, command: Terminal.WindowManipulationCommand) -> [UInt8]? {
         // no special handling
         return nil
@@ -7788,13 +7498,6 @@ public extension TerminalDelegate {
     }
     
     func notify(source: Terminal, title: String, body: String) {
-    }
-
-    func semanticCommandStateChanged(source: Terminal) {
-    }
-
-    func semanticMark(source: Terminal, _ mark: TerminalSemanticMark) {
-        semanticCommandStateChanged(source: source)
     }
 
     func semanticCommandFinished(source: Terminal, _ completion: TerminalSemanticCommandFinished) {

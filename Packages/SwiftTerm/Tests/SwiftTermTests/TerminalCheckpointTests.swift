@@ -2,10 +2,8 @@ import XCTest
 @testable import SwiftTerm
 
 final class TerminalCheckpointTests: XCTestCase {
-    private let delegate = TerminalEventCollector()
-
-    private func make(_ rows: Int = 24, _ cols: Int = 80, history: Int = 500) -> Terminal {
-        Terminal(delegate: delegate, options: .init(cols: cols, rows: rows, scrollback: history))
+    private func make(_ rows: Int = 24, _ cols: Int = 80, history: Int = 500) -> TerminalStateGuard {
+        TerminalStateGuard(options: .init(cols: cols, rows: rows, scrollback: history))
     }
 
     func testBenchmark() throws {
@@ -32,68 +30,93 @@ final class TerminalCheckpointTests: XCTestCase {
             XCTAssertEqual(restored.withLock { $0.normalBuffer.yBase }, count)
         }
     }
-    private func compare(_ t: Terminal, _ restored: Terminal) {
-        XCTAssertEqual(t.cols, restored.cols)
-        XCTAssertEqual(t.rows, restored.rows)
-        XCTAssertEqual(t.isCurrentBufferAlternate, restored.isCurrentBufferAlternate)
-        XCTAssertEqual(t.userScrolling, restored.userScrolling)
-        XCTAssertEqual(t.viewport.unseenLinesBelow, restored.viewport.unseenLinesBelow)
-        XCTAssertEqual(t.terminalTitle, restored.terminalTitle)
-        XCTAssertEqual(t.terminalTitleStack, restored.terminalTitleStack)
-        XCTAssertEqual(t.terminalIconStack, restored.terminalIconStack)
-        XCTAssertEqual(t.gCharsets, restored.gCharsets)
-        XCTAssertEqual(t.gLevel, restored.gLevel)
-        XCTAssertEqual(t.currentAttribute, restored.currentAttribute)
-        XCTAssertEqual(t.keyboardEnhancementFlags, restored.keyboardEnhancementFlags)
-        XCTAssertEqual(t.mouseMode, restored.mouseMode)
-        XCTAssertEqual(t.mouseProtocol, restored.mouseProtocol)
-        XCTAssertEqual(t.applicationCursor, restored.applicationCursor)
-        XCTAssertEqual(t.applicationKeypad, restored.applicationKeypad)
-        XCTAssertEqual(t.isGraphemeClusterModeEnabled, restored.isGraphemeClusterModeEnabled)
-        XCTAssertEqual(t.bracketedPasteMode, restored.bracketedPasteMode)
-        XCTAssertEqual(t.cursorHidden, restored.cursorHidden)
-        XCTAssertEqual(t.cursorBlink, restored.cursorBlink)
-        XCTAssertEqual(t.options.cursorStyle, restored.options.cursorStyle)
-        XCTAssertEqual(t.sendFocus, restored.sendFocus)
-        XCTAssertEqual(t.originMode, restored.originMode)
-        XCTAssertEqual(t.wraparound, restored.wraparound)
-        XCTAssertEqual(t.insertMode, restored.insertMode)
-        XCTAssertEqual(t.marginMode, restored.marginMode)
-        XCTAssertEqual(t.isSynchronizedOutputActive, restored.isSynchronizedOutputActive)
-        XCTAssertEqual(t.ansiColors, restored.ansiColors)
-        XCTAssertEqual(t.parser.currentState, restored.parser.currentState)
-        for (a,b) in [(t.normalBuffer, restored.normalBuffer), (t.altBuffer, restored.altBuffer)] {
-            XCTAssertEqual(a.x, b.x)
-            XCTAssertEqual(a.y, b.y)
-            XCTAssertEqual(a.savedX, b.savedX)
-            XCTAssertEqual(a.savedY, b.savedY)
-            XCTAssertEqual(a.savedAttr, b.savedAttr)
-            XCTAssertEqual(a.savedCharset, b.savedCharset)
-            XCTAssertEqual(a.scrollTop, b.scrollTop)
-            XCTAssertEqual(a.scrollBottom, b.scrollBottom)
-            XCTAssertEqual(a.marginLeft, b.marginLeft)
-            XCTAssertEqual(a.marginRight, b.marginRight)
-            XCTAssertEqual(a.tabStops, b.tabStops)
-            XCTAssertEqual(a.yBase, b.yBase)
-            XCTAssertEqual(a.yDisp, b.yDisp)
-            XCTAssertEqual(a.linesTop, b.linesTop)
-            XCTAssertEqual(a.scrollback, b.scrollback)
-            XCTAssertEqual(a.hasPendingWrap, b.hasPendingWrap)
-            XCTAssertEqual(a.lines.count, b.lines.count)
-            for row in 0..<a.lines.count {
-                let left = a.lines[row], right = b.lines[row]
-                XCTAssertEqual(left.isWrapped, right.isWrapped)
-                XCTAssertEqual(left.renderMode, right.renderMode)
-                XCTAssertEqual(left.semanticMarkers, right.semanticMarkers)
-                XCTAssertEqual(left.count, right.count)
-                for i in 0..<left.count {
-                    let l = left[i], r = right[i]
-                    XCTAssertEqual(t.getCharacter(for: l), restored.getCharacter(for: r))
-                    XCTAssertEqual(l.width, r.width)
-                    XCTAssertEqual(l.attribute, r.attribute)
-                    XCTAssertEqual(l.getPayload() as? String, r.getPayload() as? String)
+
+    private struct Cell: Equatable {
+        let character: Character
+        let width: Int8
+        let attribute: Attribute
+        let link: String?
+    }
+
+    private struct Row: Equatable {
+        let wrapped: Bool
+        let mode: BufferLine.RenderLineMode
+        let markers: [BufferLineSemanticMarker]?
+        let cells: [Cell]
+    }
+
+    private func rows(_ state: TerminalStateGuard, screen: KeyPath<Terminal, Buffer>) -> [Row] {
+        state.readContent { terminal in
+            let buffer = terminal[keyPath: screen]
+            return (0..<buffer.lines.count).map { index in
+                let line = buffer.lines[index]
+                let cells = (0..<line.count).map { column in
+                    let cell = line[column]
+                    return Cell(character: terminal.getCharacter(for: cell), width: cell.width,
+                                attribute: cell.attribute, link: cell.getPayload() as? String)
                 }
+                return Row(wrapped: line.isWrapped, mode: line.renderMode, markers: line.semanticMarkers, cells: cells)
             }
+        }
+    }
+
+    private func compare(_ source: TerminalStateGuard, _ restored: TerminalStateGuard) {
+        func check<Value: Equatable>(_ path: KeyPath<Terminal, Value>, line: UInt = #line) {
+            let before = source.withViewportLock { $0[keyPath: path] }
+            let after = restored.withViewportLock { $0[keyPath: path] }
+            XCTAssertEqual(before, after, line: line)
+        }
+        check(\.cols)
+        check(\.rows)
+        check(\.isCurrentBufferAlternate)
+        check(\.userScrolling)
+        check(\.viewport.unseenLinesBelow)
+        check(\.terminalTitle)
+        check(\.terminalTitleStack)
+        check(\.terminalIconStack)
+        check(\.gCharsets)
+        check(\.gLevel)
+        check(\.currentAttribute)
+        check(\.keyboardEnhancementFlags)
+        check(\.mouseMode)
+        check(\.mouseProtocol)
+        check(\.applicationCursor)
+        check(\.applicationKeypad)
+        check(\.isGraphemeClusterModeEnabled)
+        check(\.bracketedPasteMode)
+        check(\.cursorHidden)
+        check(\.cursorBlink)
+        check(\.options.cursorStyle)
+        check(\.sendFocus)
+        check(\.originMode)
+        check(\.wraparound)
+        check(\.insertMode)
+        check(\.marginMode)
+        check(\.isSynchronizedOutputActive)
+        check(\.ansiColors)
+        check(\.parser.currentState)
+        for screen in [\Terminal.normalBuffer, \Terminal.altBuffer] {
+            func checkBuffer<Value: Equatable>(_ path: KeyPath<Buffer, Value>, line: UInt = #line) {
+                check(screen.appending(path: path), line: line)
+            }
+            checkBuffer(\.x)
+            checkBuffer(\.y)
+            checkBuffer(\.savedX)
+            checkBuffer(\.savedY)
+            checkBuffer(\.savedAttr)
+            checkBuffer(\.savedCharset)
+            checkBuffer(\.scrollTop)
+            checkBuffer(\.scrollBottom)
+            checkBuffer(\.marginLeft)
+            checkBuffer(\.marginRight)
+            checkBuffer(\.tabStops)
+            checkBuffer(\.yBase)
+            checkBuffer(\.yDisp)
+            checkBuffer(\.linesTop)
+            checkBuffer(\.scrollback)
+            checkBuffer(\.hasPendingWrap)
+            checkBuffer(\.lines.count)
+            XCTAssertEqual(rows(source, screen: screen), rows(restored, screen: screen))
         }
     }
 
@@ -126,6 +149,9 @@ final class TerminalCheckpointTests: XCTestCase {
             XCTAssertFalse(state.isEmpty)
             try restored.restoreState(state)
             compare(terminal, restored)
+            // Cold restore starts a new output generation. Compare the same boundary on
+            // the live engine so a later OSC 133 C cannot resume the old command.
+            terminal.advanceSemanticOutputGeneration()
             terminal.feed(text: suffix)
             restored.feed(text: suffix)
             compare(terminal, restored)
@@ -149,7 +175,7 @@ final class TerminalCheckpointTests: XCTestCase {
     func testResizedAfterLeavingAlternateScreen() throws {
         let t = make(12, 40)
         t.feed(text: "\u{1b}[?1049h\u{1b}[11;39H\u{1b}7\u{1b}[?1049l")
-        t.resize(cols: 12, rows: 4)
+        t.withLock { $0.resize(cols: 12, rows: 4) }
         let restored = make()
         try restored.restoreState(t.serializeState())
         compare(t, restored)
@@ -161,7 +187,7 @@ final class TerminalCheckpointTests: XCTestCase {
 
     func testDisabledHistoryStaysDisabledAfterRestore() throws {
         let t = make(4, 8)
-        t.changeScrollback(nil)
+        t.withLock { $0.changeScrollback(nil) }
         t.feed(text: String(repeating: "abcd\r\n", count: 12))
         let restored = make()
         try restored.restoreState(t.serializeState())
@@ -201,9 +227,11 @@ final class TerminalCheckpointTests: XCTestCase {
 
     func testNonFinitePromptTimeReportsMetadataEncodingFailure() {
         let source = make()
-        let buffer = source.normalBuffer
-        buffer.semanticTracker.recordPromptStart(
-            in: buffer, row: 0, col: 0, now: Date(timeIntervalSinceReferenceDate: .infinity))
+        source.withLock {
+            let buffer = $0.normalBuffer
+            buffer.semanticTracker.recordPromptStart(
+                in: buffer, row: 0, col: 0, now: Date(timeIntervalSinceReferenceDate: .infinity))
+        }
         XCTAssertThrowsError(try source.serializeState()) {
             XCTAssertEqual($0 as? TerminalCheckpointError, .encodingFailed)
         }
@@ -222,7 +250,7 @@ final class TerminalCheckpointTests: XCTestCase {
     func testTruncationAndVersion() throws {
         let source = make(4, 40, history: 5000)
         for n in 0..<5004 { source.feed(text: "line \(n) value=\(n * 1234567)\r\n") }
-        source.setViewYDisp(4990)
+        source.withLock { $0.setViewYDisp(4990) }
         let full = try source.serializeState()
         let limit = full.count * 2 / 3
         let bytes = try source.serializeState(limit: limit)
@@ -231,12 +259,13 @@ final class TerminalCheckpointTests: XCTestCase {
         XCTAssertGreaterThan(dropped, 0)
         let restored = make()
         try restored.restoreState(bytes)
-        XCTAssertEqual(restored.buffer.linesTop, source.buffer.linesTop + dropped)
-        XCTAssertEqual(restored.buffer.yBase, source.buffer.yBase - dropped)
-        XCTAssertEqual(restored.buffer.yDisp, source.buffer.yDisp - dropped)
-        for row in 0..<restored.buffer.lines.count {
-            XCTAssertEqual(restored.buffer.lines[row].translateToString(),
-                           source.buffer.lines[row + dropped].translateToString())
+        XCTAssertEqual(restored.withViewportLock { $0.buffer.linesTop }, source.withViewportLock { $0.buffer.linesTop } + dropped)
+        XCTAssertEqual(restored.withViewportLock { $0.buffer.yBase }, source.withViewportLock { $0.buffer.yBase } - dropped)
+        XCTAssertEqual(restored.withViewportLock { $0.buffer.yDisp }, source.withViewportLock { $0.buffer.yDisp } - dropped)
+        let count = restored.withViewportLock { $0.buffer.lines.count }
+        for row in 0..<count {
+            XCTAssertEqual(restored.withViewportLock { $0.buffer.lines[row].translateToString() },
+                           source.withViewportLock { $0.buffer.lines[row + dropped].translateToString() })
         }
         var bad = bytes
         bad[4] = 2
@@ -245,7 +274,7 @@ final class TerminalCheckpointTests: XCTestCase {
         }
         XCTAssertThrowsError(try restored.restoreState(bytes.dropLast()))
         XCTAssertThrowsError(try restored.restoreState(Data()))
-        XCTAssertEqual(restored.buffer.linesTop, source.buffer.linesTop + dropped)
+        XCTAssertEqual(restored.withViewportLock { $0.buffer.linesTop }, source.withViewportLock { $0.buffer.linesTop } + dropped)
     }
 
     func testImagesExcluded() throws {
@@ -255,13 +284,13 @@ final class TerminalCheckpointTests: XCTestCase {
         }
         let source = make(5, 10)
         source.feed(text: "ab\u{10eeee}cd")
-        source.buffer.attachImage(Image(), toLineAt: 0)
+        source.withLock { $0.buffer.attachImage(Image(), toLineAt: 0) }
         let restored = make()
         try restored.restoreState(source.serializeState())
-        XCTAssertFalse(restored.buffer.hasAnyImages)
-        XCTAssertNil(restored.buffer.lines[0].images)
-        XCTAssertEqual(restored.buffer.lines[0][2].code, 0)
-        XCTAssertEqual(restored.buffer.lines[0][1].getCharacter(), "b")
+        XCTAssertFalse(restored.withViewportLock { $0.buffer.hasAnyImages })
+        XCTAssertTrue(restored.withViewportLock { $0.buffer.lines[0].images == nil })
+        XCTAssertEqual(restored.withViewportLock { $0.buffer.lines[0][2].code }, 0)
+        XCTAssertEqual(restored.withViewportLock { $0.buffer.lines[0][1].getCharacter() }, "b")
     }
 
     func testInFlightImagesDoNotStorePayloadOrLeakText() throws {
@@ -271,18 +300,18 @@ final class TerminalCheckpointTests: XCTestCase {
             source.feed(text: "x" + prefix + String(repeating: "A", count: 1024))
             let restored = make()
             try restored.restoreState(source.serializeState())
-            XCTAssertTrue(restored.parser._osc.isEmpty)
-            XCTAssertLessThanOrEqual(restored.parser._apc.count, 1)
-            XCTAssertNil(restored.parser.activeDcsHandler)
+            XCTAssertTrue(restored.withViewportLock { $0.parser._osc.isEmpty })
+            XCTAssertLessThanOrEqual(restored.withViewportLock { $0.parser._apc.count }, 1)
+            XCTAssertTrue(restored.withViewportLock { $0.parser.activeDcsHandler == nil })
             restored.feed(text: "AAA" + suffix + "y")
-            XCTAssertEqual(restored.buffer.lines[0].translateToString(trimRight: true), "xy")
-            XCTAssertEqual(restored.terminalTitle, "")
+            XCTAssertEqual(restored.withViewportLock { $0.buffer.lines[0].translateToString(trimRight: true) }, "xy")
+            XCTAssertEqual(restored.withViewportLock { $0.terminalTitle }, "")
         }
     }
 
     func testInvalidMetadataRejectsNegativeHistoryBase() throws {
         let t = make()
-        let meta = CheckpointMetadata(t, viewport: CheckpointViewport(t))
+        let meta = t.withViewportLock { CheckpointMetadata($0, viewport: CheckpointViewport($0)) }
         let data = try JSONEncoder().encode(meta)
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         var screen = try XCTUnwrap(json["normal"] as? [String: Any])

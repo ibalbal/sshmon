@@ -457,22 +457,26 @@ final class TerminalRenderImagesM2Tests: XCTestCase {
         let source = TerminalRenderSource(state: state)
         var frame = TerminalRenderFrame()
 
-        // Verify predecodedRGBAData zero-copy path & single-lookup replacement retirement.
-        let predecoded = Data(repeating: 0x5A, count: 16 * 16 * 4)
-        var retiredCount = 0
-        state.withLock { _ in
+        // Prepare pixels outside the parser lock and inspect the retired resource after unlocking.
+        let rgba = Data(repeating: 0x5A, count: 16 * 16 * 4)
+        let png = makePNGData(width: 8, height: 12, rgba: (10, 200, 30, 255))
+        let retired = state.withLock { _ in
             var retired: [Any] = []
             state.owner.images.didStoreKittyImage(
-                imageId: 55, payload: .rgba(bytes: [UInt8](repeating: 0x01, count: 16 * 16 * 4), width: 16, height: 16),
-                replaced: nil, predecodedRGBAData: predecoded, retired: &retired
-            )
-            state.owner.images.didStoreKittyImage(
-                imageId: 55, payload: .png(makePNGData(width: 8, height: 12, rgba: (10, 200, 30, 255))),
+                imageId: 55, payload: .rgba(bytes: rgba, width: 16, height: 16),
                 replaced: nil, retired: &retired
             )
-            retiredCount = retired.count
+            state.owner.images.didStoreKittyImage(
+                imageId: 55, payload: .png(png), replaced: nil, retired: &retired
+            )
+            return retired
         }
-        XCTAssertEqual(retiredCount, 1, "Replaced resource must be retired off-lock")
+        guard let previous = retired.first as? TerminalImageResource,
+              case .rgba(let pixels, 16, 16, false) = previous.payload else {
+            return XCTFail("Expected the original RGBA resource")
+        }
+        XCTAssertEqual(pixels, rgba)
+        XCTAssertEqual(retired.count, 1, "Replaced resource must be retired off-lock")
         let pngRes = try XCTUnwrap(state.withViewportLock { _ in state.owner.images.kittyResource(for: 55) })
         XCTAssertEqual(pngRes.pixelWidth, 8); XCTAssertEqual(pngRes.pixelHeight, 12)
 

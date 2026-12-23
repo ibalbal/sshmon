@@ -4,28 +4,6 @@ import XCTest
 @testable import SwiftTerm
 
 final class TerminalSyncAndViewportTests: XCTestCase {
-    private final class SpyTerminalDelegate: TerminalDelegate {
-        var sentData: [[UInt8]] = []
-        var showCursorCount = 0
-        var hideCursorCount = 0
-        var syncChanges: [Bool] = []
-        var cursorStyleObservedInCallback: CursorStyle?
-        var scrolledYDisps: [Int] = []
-        var bufferActivatedCount = 0
-
-        func send(source: Terminal, data: ArraySlice<UInt8>) {
-            sentData.append(Array(data))
-        }
-        func showCursor(source: Terminal) { showCursorCount += 1 }
-        func hideCursor(source: Terminal) { hideCursorCount += 1 }
-        func synchronizedOutputChanged(source: Terminal, active: Bool) { syncChanges.append(active) }
-        func cursorStyleChanged(source: Terminal, newStyle: CursorStyle) {
-            cursorStyleObservedInCallback = source.options.cursorStyle
-        }
-        func scrolled(source: Terminal, yDisp: Int) { scrolledYDisps.append(yDisp) }
-        func bufferActivated(source: Terminal) { bufferActivatedCount += 1 }
-    }
-
     private func feedAll(_ text: String, into state: TerminalStateGuard) {
         var input = Array(text.utf8)[...]
         while !input.isEmpty {
@@ -35,61 +13,53 @@ final class TerminalSyncAndViewportTests: XCTestCase {
         }
     }
 
-    func testRepeatedSyncBeginDoesNotExtendMonotonicTimeoutIndefinitely() {
-        let delegate = SpyTerminalDelegate()
-        let terminal = Terminal(delegate: delegate, options: TerminalOptions(cols: 80, rows: 24, scrollback: 200))
-
-        // Enter DEC 2026 with cursor hidden before entry and never send closing ?2026l.
-        terminal.feed(text: "\u{1b}[?25l\u{1b}[?2026hframe-1")
-        XCTAssertTrue(terminal.isSynchronizedOutputActive)
-
-        // Repeatedly re-send ?2026h every 250ms (simulating spinner frames after dropped ?2026l).
-        // Because timeout is strictly monotonic from initial entry (~1.0s), sync output MUST unlock.
-        let unlocked = expectation(description: "DEC 2026 monotonic timeout unlocks")
-        var tick = 0
-        let timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { timer in
-            tick += 1
-            if !terminal.isSynchronizedOutputActive {
-                timer.invalidate()
-                unlocked.fulfill()
-                return
-            }
-            if tick <= 5 {
-                terminal.feed(text: "\u{1b}[?2026h\u{1b}[?25hprompt> ")
-            }
+    func testOSC9PlainMessageNotifiesOnceAndProgressDoesNotNotify() {
+        let terminal = TerminalStateGuard(options: TerminalOptions())
+        terminal.feed(text: "\u{1b}]9;ready\u{07}\u{1b}]9;4;1;42\u{07}")
+        let notifications = terminal.drainEvents().filter {
+            if case .notification = $0 { return true }
+            return false
         }
-        defer { timer.invalidate() }
+        XCTAssertEqual(notifications, [.notification(title: "", body: "ready")])
+    }
 
-        wait(for: [unlocked], timeout: 2.2)
-        XCTAssertFalse(terminal.isSynchronizedOutputActive)
-        XCTAssertFalse(terminal.isCursorHidden)
+    func testRepeatedSyncBeginDoesNotExtendMonotonicTimeoutIndefinitely() throws {
+        let state = TerminalStateGuard()
+        feedAll("\u{1b}[?25l\u{1b}[?2026hframe-1", into: state)
+        let deadline = try XCTUnwrap(state.synchronizedOutputDeadline)
+        feedAll("\u{1b}[?2026h\u{1b}[?25hprompt> ", into: state)
+        XCTAssertEqual(state.synchronizedOutputDeadline, deadline)
+        XCTAssertFalse(state.expireSynchronizedOutput(at: deadline - .nanoseconds(1)))
+        XCTAssertTrue(state.readContent { $0.isCursorHidden })
+        XCTAssertTrue(state.expireSynchronizedOutput(at: deadline))
+        XCTAssertNil(state.synchronizedOutputDeadline)
+        XCTAssertFalse(state.readContent { $0.isCursorHidden })
     }
 
     func testSyncOutputHandlesCompoundParamsAndUnclosedTrailingBeginSafely() {
-        let delegate = SpyTerminalDelegate()
-        let terminal = Terminal(delegate: delegate, options: TerminalOptions(cols: 40, rows: 10, scrollback: 50))
-        terminal.feed(text: "INITIAL PROMPT\r\n")
+        let state = TerminalStateGuard(options: .init(cols: 40, rows: 10, scrollback: 50))
+        let source = TerminalRenderSource(state: state)
+        var frame = TerminalRenderFrame()
+        feedAll("INITIAL PROMPT\r\n", into: state)
+        feedAll("\u{1b}[?25l\u{1b}[?2026;1004hUPDATED\u{1b}[?1004;2026l\u{1b}[?25h", into: state)
+        XCTAssertNil(state.synchronizedOutputDeadline)
+        XCTAssertFalse(state.readContent { $0.isCursorHidden })
+        XCTAssertFalse(state.readContent { $0.sendFocus })
 
-        // Compound `?2026;1004h ... ?1004;2026l` completes synchronously in one chunk.
-        terminal.feed(text: "\u{1b}[?25l\u{1b}[?2026;1004hUPDATED\u{1b}[?1004;2026l\u{1b}[?25h")
-        XCTAssertFalse(terminal.isSynchronizedOutputActive)
-        XCTAssertFalse(terminal.isCursorHidden)
-        XCTAssertFalse(terminal.sendFocus)
+        feedAll("\u{1b}[?25;2026hMID\u{1b}[?2026;25l", into: state)
+        XCTAssertNil(state.synchronizedOutputDeadline)
+        XCTAssertTrue(state.readContent { $0.isCursorHidden })
+        feedAll("\u{1b}[?25h", into: state)
+        XCTAssertTrue(source.copyFrame(into: &frame))
+        let displayed = frame.lines.map(\.identity)
 
-        // Compound `?2026;25l` ends sync AND hides cursor atomically.
-        terminal.feed(text: "\u{1b}[?25;2026hMID\u{1b}[?2026;25l")
-        XCTAssertFalse(terminal.isSynchronizedOutputActive)
-        XCTAssertTrue(terminal.isCursorHidden)
-        terminal.feed(text: "\u{1b}[?25h")
-
-        // Chunk with a closed frame followed by an UNCLOSED frame that erases the screen
-        // must snapshot BEFORE the erase (never freezing a blank post-erase display buffer).
-        terminal.feed(text: "\u{1b}[?2026hBEFORE_ERASE\u{1b}[?2026l\u{1b}[?25;2026h\u{1b}[2J")
-        XCTAssertTrue(terminal.isSynchronizedOutputActive)
-        let frozenText = (0..<terminal.rows)
-            .map { terminal.displayBuffer.lines[terminal.displayBuffer.yDisp + $0].translateToString(trimRight: true) }
-            .joined(separator: "\n")
-        XCTAssertTrue(frozenText.contains("BEFORE_ERASE"), "Frozen sync snapshot must preserve pre-erase content, got: \(frozenText)")
+        // An unclosed second frame must not publish the erase.
+        feedAll("\u{1b}[?2026hBEFORE_ERASE\u{1b}[?2026l\u{1b}[?25;2026h\u{1b}[2J", into: state)
+        XCTAssertNotNil(state.synchronizedOutputDeadline)
+        XCTAssertFalse(source.copyFrame(into: &frame))
+        XCTAssertEqual(frame.lines.map(\.identity), displayed)
+        feedAll("\u{1b}[?2026l", into: state)
+        XCTAssertTrue(source.copyFrame(into: &frame))
     }
 
     @MainActor
@@ -186,44 +156,43 @@ final class TerminalSyncAndViewportTests: XCTestCase {
         XCTAssertTrue(line.contains("RECOVERED"))
     }
 
-    func testResetAndSoftResetAndCursorStyleOrdering() {
-        let delegate = SpyTerminalDelegate()
-        let terminal = Terminal(delegate: delegate, options: TerminalOptions(cols: 80, rows: 24, scrollback: 100))
+    func testResetAndSoftResetAndCursorStyle() {
+        let terminal = TerminalStateGuard(options: TerminalOptions(cols: 80, rows: 24, scrollback: 100))
 
-        // setCursorStyle must update options.cursorStyle BEFORE invoking delegate.
-        terminal.setCursorStyle(.steadyBar)
-        XCTAssertEqual(delegate.cursorStyleObservedInCallback, .steadyBar)
+        terminal.withLock { $0.setCursorStyle(.steadyBar) }
+        XCTAssertEqual(terminal.withViewportLock { $0.options.cursorStyle }, .steadyBar)
 
         // Soft reset must end active DEC 2026 and restore cursor visibility.
         terminal.feed(text: "\u{1b}[?25l\u{1b}[?2026hpartial")
-        XCTAssertTrue(terminal.isSynchronizedOutputActive)
-        terminal.softReset()
-        XCTAssertFalse(terminal.isSynchronizedOutputActive)
-        XCTAssertFalse(terminal.isCursorHidden)
+        XCTAssertTrue(terminal.withViewportLock { $0.isSynchronizedOutputActive })
+        terminal.withLock { $0.softReset() }
+        XCTAssertFalse(terminal.withViewportLock { $0.isSynchronizedOutputActive })
+        XCTAssertFalse(terminal.withViewportLock { $0.isCursorHidden })
 
         // Full reset (RIS ESC c) must restore cursor visibility (not preserve hidden cursor).
         terminal.feed(text: "\u{1b}[?25l")
-        XCTAssertTrue(terminal.isCursorHidden)
+        XCTAssertTrue(terminal.withViewportLock { $0.isCursorHidden })
         terminal.feed(text: "\u{1b}c")
-        XCTAssertFalse(terminal.isCursorHidden)
+        XCTAssertFalse(terminal.withViewportLock { $0.isCursorHidden })
     }
 
     func testCombiningVS16DirtyRangeRemainsViewportRelativeAfterLongScrollback() {
-        let delegate = SpyTerminalDelegate()
-        let terminal = Terminal(delegate: delegate, options: TerminalOptions(cols: 80, rows: 10, scrollback: 200))
+        let terminal = TerminalStateGuard(options: TerminalOptions(cols: 80, rows: 10, scrollback: 200))
         for i in 0..<80 {
             terminal.feed(text: "scroll \(i)\r\n")
         }
-        terminal.clearUpdateRange()
+        terminal.withLock { $0.clearUpdateRange() }
 
         // Print emoji with VS16 variation selector (e.g. ⚠️ = U+26A0 + U+FE0F) when yBase >> rows.
-        XCTAssertGreaterThan(terminal.buffer.yBase, terminal.rows * 5)
-        terminal.feed(text: "\u{26A0}\u{FE0F}")
-        let range = terminal.getUpdateRange()
+        XCTAssertGreaterThan(terminal.withViewportLock { $0.buffer.yBase }, terminal.withViewportLock { $0.rows } * 5)
+        let range = terminal.withLock {
+            $0.feed(text: "\u{26A0}\u{FE0F}")
+            return $0.getUpdateRange()
+        }
         XCTAssertNotNil(range)
         if let range {
             XCTAssertGreaterThanOrEqual(range.startY, 0)
-            XCTAssertLessThan(range.endY, terminal.rows, "Update range must be viewport-relative, not absolute yBase+y")
+            XCTAssertLessThan(range.endY, terminal.withViewportLock { $0.rows }, "Update range must be viewport-relative, not absolute yBase+y")
         }
     }
 
@@ -242,71 +211,40 @@ final class TerminalSyncAndViewportTests: XCTestCase {
         XCTAssertEqual(view.currentLayoutSnapshot.rows, originalRows)
 
         // Buffer.isCursorInViewPort accuracy & changeHistorySize linesTop accounting.
-        let terminal = Terminal(delegate: SpyTerminalDelegate(), options: TerminalOptions(cols: 80, rows: 20, scrollback: 200))
-        let buf = terminal.buffer
-        XCTAssertTrue(buf.isCursorInViewPort)
+        let terminal = TerminalStateGuard(options: TerminalOptions(cols: 80, rows: 20, scrollback: 200))
+        XCTAssertTrue(terminal.withViewportLock { $0.buffer.isCursorInViewPort })
         for i in 0..<120 {
             terminal.feed(text: "hist \(i)\r\n")
         }
-        let linesTopBefore = buf.linesTop
-        buf.changeHistorySize(20)
-        XCTAssertGreaterThan(buf.linesTop, linesTopBefore)
-        XCTAssertTrue(buf.isCursorInViewPort)
+        let linesTopBefore = terminal.withViewportLock { $0.buffer.linesTop }
+        terminal.withLock { $0.changeScrollback(20) }
+        XCTAssertGreaterThan(terminal.withViewportLock { $0.buffer.linesTop }, linesTopBefore)
+        XCTAssertTrue(terminal.withViewportLock { $0.buffer.isCursorInViewPort })
     }
 
     func testSavedCursorYAndMarginModeInsertDeleteRemainBounded() {
-        let delegate = SpyTerminalDelegate()
-        let terminal = Terminal(delegate: delegate, options: TerminalOptions(cols: 40, rows: 10, scrollback: 30))
+        let terminal = TerminalStateGuard(options: TerminalOptions(cols: 40, rows: 10, scrollback: 30))
 
         // Save cursor near bottom, overflow scrollback, shrink history, and resize wider & narrower.
         terminal.feed(text: "\u{1b}[8;5H\u{1b}7")
-        XCTAssertEqual(terminal.buffer.savedY, 7)
+        XCTAssertEqual(terminal.withViewportLock { $0.buffer.savedY }, 7)
         for i in 0..<80 {
             terminal.feed(text: "long wrapped content row \(i) abcdefghijklmnopqrstuvwxyz\r\n")
         }
-        terminal.changeScrollback(15)
-        terminal.resize(cols: 24, rows: 10)
-        terminal.resize(cols: 60, rows: 10)
-        XCTAssertGreaterThanOrEqual(terminal.buffer.savedY, 0)
-        XCTAssertLessThan(terminal.buffer.savedY, terminal.rows)
+        terminal.withLock { $0.changeScrollback(15) }
+        terminal.withLock { $0.resize(cols: 24, rows: 10) }
+        terminal.withLock { $0.resize(cols: 60, rows: 10) }
+        XCTAssertGreaterThanOrEqual(terminal.withViewportLock { $0.buffer.savedY }, 0)
+        XCTAssertLessThan(terminal.withViewportLock { $0.buffer.savedY }, terminal.withViewportLock { $0.rows })
         // Restore cursor (DECRC) must land within the viewport, never drifting out of bounds.
         terminal.feed(text: "\u{1b}8")
-        XCTAssertGreaterThanOrEqual(terminal.buffer.y, 0)
-        XCTAssertLessThan(terminal.buffer.y, terminal.rows)
+        XCTAssertGreaterThanOrEqual(terminal.withViewportLock { $0.buffer.y }, 0)
+        XCTAssertLessThan(terminal.withViewportLock { $0.buffer.y }, terminal.withViewportLock { $0.rows })
 
         // Enable DECLRMM marginMode + scroll region and invoke IL / DL when y > scrollTop.
         terminal.feed(text: "\u{1b}[?69h\u{1b}[2;8r\u{1b}[2;20s\u{1b}[6;5H\u{1b}[3L\u{1b}[3M")
-        XCTAssertGreaterThanOrEqual(terminal.buffer.y, 0)
-        XCTAssertLessThan(terminal.buffer.y, terminal.rows)
-    }
-
-    func testLocalProcessFlushesTrailingOutputBeforeProcessTerminated() {
-        final class ProcessSpy: LocalProcessDelegate {
-            var chunks: [String] = []
-            var terminatedWithText: String?
-            let exp: XCTestExpectation
-            init(exp: XCTestExpectation) { self.exp = exp }
-            func dataReceived(slice: ArraySlice<UInt8>) {
-                chunks.append(String(decoding: slice, as: UTF8.self))
-            }
-            func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
-                terminatedWithText = chunks.joined()
-                exp.fulfill()
-            }
-            func getWindowSize() -> winsize {
-                winsize(ws_row: 24, ws_col: 80, ws_xpixel: 640, ws_ypixel: 320)
-            }
-        }
-
-        let exp = expectation(description: "LocalProcess terminates after flushing output")
-        let spy = ProcessSpy(exp: exp)
-        let proc = LocalProcess(delegate: spy, dispatchQueue: .main)
-        proc.startProcess(executable: "/bin/sh", args: ["-c", "printf 'SWIFTTERM_FLUSH_MARKER_42\\n'"])
-        wait(for: [exp], timeout: 5.0)
-        XCTAssertTrue(
-            spy.terminatedWithText?.contains("SWIFTTERM_FLUSH_MARKER_42") == true,
-            "All buffered PTY output must flush before processTerminated fires"
-        )
+        XCTAssertGreaterThanOrEqual(terminal.withViewportLock { $0.buffer.y }, 0)
+        XCTAssertLessThan(terminal.withViewportLock { $0.buffer.y }, terminal.withViewportLock { $0.rows })
     }
 }
 #endif

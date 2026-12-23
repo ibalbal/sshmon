@@ -9,7 +9,7 @@ import QuartzCore
 /// (P2-00 §5.2.1; P2-05C §2.2(1)).
 ///
 /// Guarantees:
-/// - Zero live `Terminal`, `Buffer`, `MTKView`, or `LocalProcess` references.
+/// - Zero live `Terminal`, `Buffer`, `MTKView` references.
 /// - Zero animation on terminal content, layout, selection, or cursor (`interaction-motion.md` §2).
 /// - Mandatory cross-session physical `CAMetalLayer` isolation and synchronous revocation seal.
 /// - Single owner of `TerminalPresentationState` and monotonic per-group invalidation revisions.

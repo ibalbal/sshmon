@@ -35,8 +35,6 @@ final class WorkbenchBotStore {
     @ObservationIgnored var onEnsureSession: ((UUID, String?) -> UUID?)?
     /// Spawns a child Metal PTY session on `nodeID` with optional interactive CLI engine & shell command.
     @ObservationIgnored var onSpawnChildTerminal: ((_ nodeID: UUID, _ directory: String, _ engine: String?, _ command: String?) -> UUID?)?
-    /// Legacy direct terminal instruction hook (strictly for explicit manual PTY actions, NEVER bare prose chat!).
-    @ObservationIgnored var onDeliverInstruction: (@MainActor (UUID, String) async -> Bool)?
     /// Non-interactive remote SSH buffered shell executor for `BotCLIRunner.runRemoteTurn`.
     @ObservationIgnored var onRunRemoteShell: (@MainActor @Sendable (_ nodeID: UUID, _ shellCommand: String) async throws -> (stdout: String, stderr: String, exitCode: Int32))?
     /// Read-only remote SSH probe executor for `RemoteAgentDiscovery`.

@@ -45,7 +45,7 @@ struct TerminalViewport {
 
 extension Terminal {
     var scrollState: TerminalScrollState {
-        stateOwner?.requireLock()
+        stateOwner.requireLock()
         // The primary screen's scroll lock survives an alternate-screen visit.
         let inspecting = !isCurrentBufferAlternate && userScrolling
         return TerminalScrollState(
@@ -72,14 +72,14 @@ extension Terminal {
     }
 
     var viewportSelection: TerminalSelectionRange? {
-        stateOwner?.requireLock()
+        stateOwner.requireLock()
         return activeOverlay.selection?.offset(by: -buffer.linesTop)
     }
 
     /// Unified in-lock invalidation after normal-buffer history trimming (e.g. dynamic scrollback shrink).
     /// Preserves surviving selections and search hits without rebuilding highlight indices.
     func invalidateNormalOverlaysAfterHistoryTrimLocked() {
-        stateOwner?.requireLock()
+        stateOwner.requireLock()
         let linesTop = normalBuffer.linesTop
         let validUpper = linesTop + normalBuffer.lines.count
         if let selection = viewport.normal.selection,
@@ -90,7 +90,7 @@ extension Terminal {
     }
 
     func viewportHighlights(intersecting rows: Range<Int>) -> [TerminalHighlightRange] {
-        stateOwner?.requireLock()
+        stateOwner.requireLock()
         let overlay = activeOverlay
         guard let search = overlay.search else {
             return overlay.highlights.matches(rows, trimmed: buffer.linesTop - overlay.origin)
@@ -102,7 +102,7 @@ extension Terminal {
     }
 
     func viewportCurrentHighlight(intersecting rows: Range<Int>) -> TerminalHighlightRange? {
-        stateOwner?.requireLock()
+        stateOwner.requireLock()
         guard !rows.isEmpty else { return nil }
         let overlay = activeOverlay
         if let search = overlay.search {
