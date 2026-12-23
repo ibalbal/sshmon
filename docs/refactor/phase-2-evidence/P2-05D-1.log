@@ -1,0 +1,66 @@
+P2-05D-1 / macOS / local checks
+
+Pre-change registration scope check, exit 1
+if sed -n '/func spawnLocalPTYSession(/,/^    }/p' App/macOS/App/AppModel+WorkbenchSessions.swift | rg 'selectedSessionID|\.focus\('; then exit 1; fi
+        wb.selectedSessionID = sessionID
+        session.focus(in: workbenchWindowController?.window)
+
+Pre-change XCTest attempt (excerpt), exit 74
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath /Users/y/data/ios/sshmon-wt/p2-05d-1/.build/XcodeDerivedData -disableAutomaticPackageResolution -skipPackageUpdates -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_SKIP_PREACTION_SYNC=1 GOFLAGS=-buildvcs=false GOPROXY=off "-only-testing:SSHMonAppTests/MacP205CDFix2RegressionTests/testWorkbenchWindowIsolation" "-only-testing:SSHMonAppTests/MacP205CDFix2RegressionTests/test2b_TwoWorkbenchWindowsDistinctTabsRoundTripAndSchemaV1Ignored" test
+xcodebuild: error: Could not resolve package dependencies:
+  <unknown>:0: error: error opening '/Users/y/.cache/clang/ModuleCache/Swift-18Y2CYADWFGX0.swiftmodule' for output: /Users/y/.cache/clang/ModuleCache: Operation not permitted
+<unknown>:0: error: cannot open file '/Users/y/Library/Caches/org.swift.swiftpm/manifests/ManifestLoading/swiftterm.dia' for diagnostics emission (Operation not permitted)
+No XCTest case ran.
+
+Local build prerequisites
+Build of target: 'SSHMonSSHMac' complete! (25.07s)
+Build of target: 'SSHMonPersistence' complete! (1.86s)
+Build of target: 'SSHMonTestSupport' complete! (0.35s)
+
+Swift module, exit 0
+swiftc -Xfrontend -disable-sandbox -swift-version 6 -target arm64-apple-macosx15.0 -module-cache-path .build/modcache -I .build/check/arm64-apple-macosx/debug/Modules -D DEBUG -enable-testing -parse-as-library -module-name SSHMonApp -whole-module-optimization -emit-module -emit-module-path .build/SSHMonApp.swiftmodule $(rg --files App/macOS App/Shared/{ConnectionPrompts,InProcess,Route} -g '*.swift')
+App/macOS/MonitorPanels/Panels/MultiHostStripController.swift:49:99: warning: converting non-Sendable function value to '@MainActor @Sendable @convention(block) () -> Void' may introduce data races
+ 47 |                 if let global { NSEvent.removeMonitor(global) }
+ 48 |             }
+ 49 |             if Thread.isMainThread { removeMainItems() } else { DispatchQueue.main.async(execute: removeMainItems) }
+    |                                                                                                   `- warning: converting non-Sendable function value to '@MainActor @Sendable @convention(block) () -> Void' may introduce data races
+ 50 |         }
+ 51 |     }
+
+Swift test typecheck, exit 0
+swiftc -Xfrontend -disable-sandbox -swift-version 6 -target arm64-apple-macosx15.0 -module-cache-path .build/modcache -I .build/check/arm64-apple-macosx/debug/Modules -I .build -F "$(xcode-select -p)/Platforms/MacOSX.platform/Developer/Library/Frameworks" -I "$(xcode-select -p)/Platforms/MacOSX.platform/Developer/usr/lib" -D DEBUG -enable-testing -parse-as-library -module-name SSHMonAppTests -whole-module-optimization -typecheck $(rg --files App/Tests/SSHMonAppTests -g '*.swift')
+App/Tests/SSHMonAppTests/ObservationAndActivitySnapshotTests.swift:182:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+180 |         session.markRead()
+181 |         pty.emitOutput("\u{1b}[2J\u{1b}[Hdeploy@activity-snap:~$ claude")
+182 |         try await waitForAirTTYTerminalOutput(session, containing: "claude")
+    |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+183 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+184 |         try await waitForAirTTYTerminalState("interactive CLI entered") { session.tabActivityState == .interactiveIdle }
+
+App/Tests/SSHMonAppTests/TerminalTrailingProbeTests.swift:31:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+29 |         // Enter interactive CLI and submit a turn via real core parser + input path.
+30 |         pty.emitOutput("\u{1b}[2J\u{1b}[Hdeploy@trailing-probe:~/repo$ claude")
+31 |         try await waitForAirTTYTerminalOutput(session, containing: "claude")
+   |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+32 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+33 |         try await waitForAirTTYTerminalState("interactive CLI entered") {
+
+App/Tests/SSHMonAppTests/TerminalTrailingProbeTests.swift:38:19: warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+36 | 
+37 |         pty.emitOutput("\u{1b}[2J\u{1b}[H\u{1b}[?25l\u{1b}[>1u❯ run streaming task")
+38 |         try await waitForAirTTYTerminalOutput(session, containing: "run streaming task")
+   |                   `- warning: result of call to 'waitForAirTTYTerminalOutput(_:containing:timeout:)' is unused [#NoUsage]
+39 |         core.send(.key(TerminalKeyEvent(key: .functional(.enter), text: "\r")))
+40 |         pty.emitOutput("\u{1b}[2J\u{1b}[H\u{1b}[?25h" + String(repeating: "streaming chunk ", count: 35) + "\r\n")
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+
+Post-change registration scope check, exit 0
+Removed symbols, rg exit 1 (0 matches)
+rg -n '\b(workbenchState|workbenchWindowController|AppModelWorkbenchStorage|isPrimaryWindow|registerWorkbenchWindow|restorePrimaryWorkbenchWindow|restoreSecondaryWorkbenchWindow|activeWorkbenchVisibleHostID|selectLocalWorkbenchNode|wireLocalPTYSessionCallbacks|onDidPromoteSession|selectBotSession|makeLocalPTYCheckpointStore|openDiffHandler|drillTerminalHandler|mergeOrPRHandler)\b|WorkbenchState\(\)|\b(diffReview|sourceControl|autopilot|orchestration)Store\(for:' App -g '*.swift'
+Mixed-owner references, rg exit 1 (0 matches)
+rg -n 'workbenchApp\.(selected\w+|sidebar\w+|lastLaunchNotice|\w+Presented)|\.state\.(localPTYSessions|localSessions|localPTYRevision|brokerCoordinator|\w+Store)\b' App -g '*.swift'
+./scripts/check-unwired-hooks.sh, exit 0
+PASS: All non-allowlisted optional hooks are wired (141 scanned, 128 wired, 13 allowlisted across 756 files).
+
+83 tracked Swift edits. All <= 500 lines.
