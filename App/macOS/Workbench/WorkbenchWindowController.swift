@@ -223,7 +223,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
         func recordSession(id: UUID?) {
             guard let id else { return }
             if let remote = model.session(byTabID: id) {
-                remoteByID[remote.id] = remote
+                remoteByID[remote.tabID] = remote
             } else if let tab = model.workbenchApp.localTabs[id] {
                 for pane in tab.panes { localByID[pane.id] = pane }
             }
@@ -237,7 +237,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
             recordSession(id: bot.sessionForDisplay(selected: state.selectedSessionID))
         }
         for session in model.terminalSessions where session.splitContainer.panes.contains(where: { $0.terminal.window === window }) {
-            remoteByID[session.id] = session
+            remoteByID[session.tabID] = session
         }
         for local in model.workbenchApp.localPTYSessions.values where local.terminal.window === window {
             localByID[local.id] = local
@@ -248,13 +248,14 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
 
         model.syncWorkbenchPresentedRemoteSession(to: nil, in: state)
         model.syncWorkbenchPresentedSFTP(for: nil, in: state)
-        for session in displayedRemotes where !model.isSessionPresentedElsewhere(session.id, excludingWorkbench: self) {
+        for session in displayedRemotes where !model.isSessionPresentedElsewhere(session.tabID, excludingWorkbench: self) {
             session.isPresented = false
             session.inputFocused = false
             session.splitContainer.syncInputFocus(windowIsKey: false)
             session.unbindPresentedSurface()
         }
-        for local in displayedLocals where !model.isSessionPresentedElsewhere(local.id, excludingWorkbench: self) {
+        for local in displayedLocals {
+            guard let tab = local.tab, !model.isSessionPresentedElsewhere(tab.id, excludingWorkbench: self) else { continue }
             local.unbindPresentedSurface()
         }
         if !model.isShuttingDown && (!displayedRemotes.isEmpty || !displayedLocals.isEmpty) {

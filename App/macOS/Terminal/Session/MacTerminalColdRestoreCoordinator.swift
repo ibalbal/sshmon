@@ -213,11 +213,7 @@ final class MacTerminalColdRestoreCoordinator {
     ) -> MacColdRestorePlan.TabPlan? {
         guard tab.isLocal || knownServerIDs.contains(tab.serverID) else { return nil }
         var leafPlans: [MacColdRestorePlan.LeafPlan] = []
-        let orderedLeaves = tab.leaves.isEmpty
-            ? [MacWorkspaceLayoutManifest.LeafRecord(sessionID: tab.tabID, serverID: tab.serverID, isLocal: tab.isLocal)]
-            : tab.leaves
-
-        for leaf in orderedLeaves {
+        for leaf in tab.leaves {
             guard leaf.isLocal || knownServerIDs.contains(leaf.serverID) else { continue }
             guard claimedSessionIDs.insert(leaf.sessionID).inserted else { continue }
             let expectedHostNodeID = peerNodeIDByServerID[leaf.serverID] ?? identityProvider.selfNodeID
@@ -269,11 +265,9 @@ final class MacTerminalColdRestoreCoordinator {
         if splitTree.leaves.isEmpty, let firstLeaf = leafPlans.first {
             splitTree = TerminalSplitTree(leaf: firstLeaf.sessionID)
         }
-        // A local tab has its own identity. A remote tab is identified by its primary
-        // pane, so when that pane is gone the first surviving pane identifies it.
-        let tabID = tab.isLocal || leafPlans.contains(where: { $0.sessionID == tab.tabID }) ? tab.tabID : leafPlans[0].sessionID
+        // Every tab, local or remote, keeps its persisted identity whichever leaves survive.
         return MacColdRestorePlan.TabPlan(
-            tabID: tabID,
+            tabID: tab.tabID,
             serverID: tab.serverID,
             isLocal: tab.isLocal,
             isForeground: isForeground,

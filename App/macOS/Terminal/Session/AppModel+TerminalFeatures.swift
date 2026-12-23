@@ -113,14 +113,11 @@ extension AppModel {
     /// Raise a stage already showing this session without reselecting its node or resetting Bot mode.
     @discardableResult
     func focusDisplayedWorkbenchTerminal(tabID: UUID?, paneID: UUID?) -> Bool {
-        guard let id = tabID ?? paneID else { return false }
-        let root = terminalSessions.first { $0.id == id || $0.splitContainer.contains(id) }
+        let root = tabID.flatMap(session(byTabID:)) ?? paneID.flatMap(remoteTab(containingPane:))
         let local = tabID.flatMap { workbenchApp.localTabs[$0] } ?? paneID.flatMap(workbenchApp.localTab(containingPane:))
+        guard let shownTabID = root?.tabID ?? local?.id else { return false }
         let mounted = root?.splitContainer.displaySession.terminal.window ?? local?.displaySession.terminal.window
-        let candidates = workbenchWindows.filter { window in
-            let stage = resolveWorkbenchStage(in: window.state)
-            return stage.displayedTabID == (root?.id ?? local?.id ?? id) || stage.terminalSessionID == id
-        }
+        let candidates = workbenchWindows.filter { resolveWorkbenchStage(in: $0.state).displayedTabID == shownTabID }
         guard let owner = candidates.first(where: { $0.window === mounted })
                 ?? NSApp.orderedWindows.lazy.compactMap({ window in candidates.first { $0.window === window } }).first
                 ?? candidates.first else { return false }
@@ -148,8 +145,8 @@ extension AppModel {
         if let workspace = matchingWorkspaceWindow(hostID: hostID, tabID: tabID, paneID: paneID) {
             let targetTab = resolveTargetTab(in: workspace.openTabs, hostID: hostID, tabID: tabID, paneID: paneID)
             if let targetTab {
-                if workspace.terminalSession?.id != targetTab.id {
-                    workspace.selectTab(targetTab.id)
+                if workspace.terminalSession?.tabID != targetTab.tabID {
+                    workspace.selectTab(targetTab.tabID)
                 }
                 let targetPaneID = paneID ?? targetTab.splitContainer.firstWaitingApprovalPane?.id ?? targetTab.splitContainer.focusedSessionID
                 targetTab.splitContainer.focus(targetPaneID, makeFirstResponder: false)
@@ -165,8 +162,8 @@ extension AppModel {
         }
 
         let resolvedHostID = hostID
-            ?? tabID.flatMap { id in terminalSessions.first(where: { $0.id == id || $0.splitContainer.contains(id) })?.server.id }
-            ?? paneID.flatMap { id in terminalSessions.first(where: { $0.splitContainer.contains(id) })?.server.id }
+            ?? tabID.flatMap { session(byTabID: $0)?.server.id }
+            ?? paneID.flatMap { remoteTab(containingPane: $0)?.server.id }
         guard let resolvedHostID else { return }
 
         if resolvedHostID == WorkbenchNodeItem.localMacNodeID {
@@ -185,7 +182,7 @@ extension AppModel {
         let wb: WorkbenchWindowController
         if let targetTab {
             wb = workbenchRouter.ensureWindow(selecting: resolvedHostID, preferred: preferred, focus: true)
-            selectWorkbenchSession(nodeID: resolvedHostID, sessionID: paneID ?? targetTab.id, in: wb)
+            selectWorkbenchSession(nodeID: resolvedHostID, sessionID: targetTab.tabID, in: wb)
             let focusPaneID = paneID ?? targetTab.splitContainer.firstWaitingApprovalPane?.id ?? targetTab.splitContainer.focusedSessionID
             targetTab.splitContainer.focus(focusPaneID, makeFirstResponder: true)
             targetTab.splitContainer.displaySession.markRead()
@@ -231,7 +228,7 @@ extension AppModel {
         tabID: UUID?,
         paneID: UUID?
     ) -> SSHTerminalSession? {
-        if let tabID, let exact = tabs.first(where: { $0.id == tabID || $0.splitContainer.contains(tabID) }) {
+        if let tabID, let exact = tabs.first(where: { $0.tabID == tabID }) {
             return exact
         }
         if let paneID, let owner = tabs.first(where: { $0.splitContainer.contains(paneID) }) {

@@ -110,12 +110,12 @@ extension AppModel {
         if let ownerWorkspace = workspaceWindows.first(where: { $0.hasOpenTab(tabID) }) {
             ownerWorkspace.removeClosedTabFromWindow(tabID)
         }
-        if let idx = terminalSessions.firstIndex(where: { $0.id == tabID }) {
+        if let idx = terminalSessions.firstIndex(where: { $0.tabID == tabID }) {
             terminalSessions.remove(at: idx)
         }
         discardSFTPSessions(forSessionID: tabID)
         if let hostID, activeTerminalByHost[hostID] == tabID {
-            activeTerminalByHost[hostID] = standaloneSessions(for: hostID).last?.id
+            activeTerminalByHost[hostID] = standaloneSessions(for: hostID).last?.tabID
         }
         workbenchApp.botStore?.removeClosedSession(tabID)
         let owned = workbenchApp.botStore?.ownedSessionIDs ?? []
@@ -124,7 +124,7 @@ extension AppModel {
             if state.selectedSessionID == tabID {
                 let fallbackID = hostID.flatMap {
                     WorkbenchStageResolution.fallbackStandaloneSessionID(
-                        from: sessions(for: $0).map(\.id),
+                        from: sessions(for: $0).map(\.tabID),
                         botOwnedSessionIDs: owned
                     )
                 }

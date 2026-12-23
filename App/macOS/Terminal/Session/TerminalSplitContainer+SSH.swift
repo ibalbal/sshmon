@@ -2,9 +2,11 @@ import AppKit
 import SSHMonCore
 
 extension TerminalSplitContainer where Pane == SSHTerminalSession {
-    convenience init(primarySession primary: SSHTerminalSession) {
+    /// `id` names the tab and never one of its panes, so the tab keeps it when its
+    /// first pane is closed, replaced or restored as a different leaf.
+    convenience init(id: UUID, primarySession primary: SSHTerminalSession) {
         self.init(
-            id: primary.id,
+            id: id,
             root: primary,
             make: { [weak primary] source, slot in
                 primary?.newSplitPane(from: source, on: source.server, slot: slot)
@@ -130,8 +132,9 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
     }
 
     func stopAllCompanionsAndReset() {
+        guard let primarySession else { return }
         let currentCompanions = Array(ownedPanes.values)
-        restoreSplitLayout(tree: TerminalSplitTree(leaf: id), companions: [])
+        restoreSplitLayout(tree: TerminalSplitTree(leaf: primarySession.id), companions: [])
         for companion in currentCompanions {
             companion.isPresented = false
             companion.inputFocused = false

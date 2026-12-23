@@ -121,7 +121,13 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
     var splitTree: TerminalSplitTree { tree }
     var rootNode: TerminalSplitTree.Node? { tree.root }
     var leafIDs: [UUID] { tree.leaves }
-    var focusedSessionID: UUID { tree.focused ?? tree.leaves.first ?? id }
+    /// A pane ID. The tree always holds at least one leaf, so this never falls back to the tab.
+    var focusedSessionID: UUID {
+        guard let paneID = tree.focused ?? tree.leaves.first else {
+            preconditionFailure("TerminalSplitContainer has no leaves")
+        }
+        return paneID
+    }
     var paneCount: Int { tree.leaves.count }
     var hasSplits: Bool { tree.leaves.count > 1 }
     var canSplit: Bool { tree.leaves.count < TerminalSplitTree.maxLeaves }

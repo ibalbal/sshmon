@@ -63,14 +63,14 @@ struct TerminalAppearanceMenuButton: View {
                 .disabled(activeSession.isRequestingControl)
             }
             Button {
-                openTabInCurrentDirectory(session.id)
+                openTabInCurrentDirectory(session.tabID)
             } label: {
                 Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
             }
             Divider()
         } else if activeTabState.status == .preview {
             Button {
-                openTabInCurrentDirectory(session.id)
+                openTabInCurrentDirectory(session.tabID)
             } label: {
                 Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
             }

@@ -139,6 +139,14 @@ extension SSHTerminalSession {
         return companion
     }
 
+    /// Hosts the tab `id` after its first pane's host is removed. The tab keeps its
+    /// identity, so selections, registries and bot bindings that name it stay valid.
+    func hostTab(_ id: UUID) {
+        owningSplitContainer = nil
+        configureTerminalCallbacks()
+        _splitContainer = TerminalSplitContainer(id: id, primarySession: self)
+    }
+
     func wireCompanionSplitSession(_ companion: SSHTerminalSession) {
         let container = splitContainer
         companion._splitContainer = nil
@@ -153,7 +161,7 @@ extension SSHTerminalSession {
                 let enriched = TerminalNotificationPayload(
                     kind: payload.kind,
                     hostID: payload.hostID,
-                    tabID: self.id,
+                    tabID: self.tabID,
                     paneID: payload.paneID,
                     hostName: payload.hostName,
                     title: payload.title,

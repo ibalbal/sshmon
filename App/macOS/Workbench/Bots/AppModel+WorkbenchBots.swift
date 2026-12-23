@@ -332,7 +332,7 @@ extension AppModel {
             )
         }
         return WorkbenchStageResolution.fallbackStandaloneSessionID(
-            from: sessions(for: nodeID).map(\.id),
+            from: sessions(for: nodeID).map(\.tabID),
             botOwnedSessionIDs: owned
         )
     }

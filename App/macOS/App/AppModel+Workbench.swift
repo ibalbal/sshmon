@@ -170,11 +170,11 @@ extension AppModel {
 
             let mappedSessions = sessions(for: server.id).map { term -> WorkbenchSessionItem in
                 let ownedInVisibleWindow = term.isPresented
-                    || workspaceWindows.contains(where: { $0.isOpenInDock && $0.hasOpenTab(term.id) })
+                    || workspaceWindows.contains(where: { $0.isOpenInDock && $0.hasOpenTab(term.tabID) })
                 // The tab reports the pane it shows; its anchor pane may have been replaced in place.
                 let shown = term.splitContainer.displaySession
                 let isAlive = shown.status == .connected || shown.status == .connecting || shown.status == .preview
-                let pending = approvalsBySession[term.id]?.first
+                let pending = term.splitContainer.leafIDs.lazy.compactMap { approvalsBySession[$0]?.first }.first
                 let inferredAgent = Self.inferAgentKind(from: shown.activeCommand)
                 let completedUnread = term.splitContainer.anyCompletedUnreadTask
                 let turnState = Self.mapTurnState(
@@ -184,7 +184,7 @@ extension AppModel {
                 )
                 let isOffline = !shown.isDemo && (shown.status == .failed || (shown.canvasState.hasStarted && shown.status == .ended))
                 return WorkbenchSessionItem(
-                    id: term.id,
+                    id: term.tabID,
                     nodeID: server.id,
                     title: term.splitContainer.displaySession.tabInlineContext ?? cleanLabel(server.displayName),
                     directory: term.splitContainer.displaySession.remoteDirectory,

@@ -63,7 +63,7 @@ extension ApplicationDelegate {
         guard let model, !model.isUpdatingServers else { return }
         if let workspace = keyWorkspaceController() {
             if let activeTab = workspace.terminalSession {
-                workspace.openTabInCurrentDirectory(from: activeTab.id)
+                workspace.openTabInCurrentDirectory(from: activeTab.tabID)
             } else {
                 workspace.addSameServerTab()
             }
@@ -88,7 +88,7 @@ extension ApplicationDelegate {
                 return
             }
             if workspace.openTabs.count > 1, let activeTab = workspace.terminalSession {
-                workspace.closeTab(activeTab.id)
+                workspace.closeTab(activeTab.tabID)
                 return
             }
             if !isShellResponder && workspace.sftpSession != nil && !workspace.openTabs.isEmpty {

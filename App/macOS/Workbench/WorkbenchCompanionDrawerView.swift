@@ -49,7 +49,7 @@ struct WorkbenchCompanionDrawerView: View {
     }
 
     private var activeTimelineSessionID: String {
-        if let remote = activeRemoteTerminal { return remote.id.uuidString }
+        if let remote = activeRemoteTerminal { return remote.tabID.uuidString }
         if let local = activeLocalSession { return local.id.uuidString }
         return model.isDemo ? "session-demo-m5" : ""
     }

@@ -13,10 +13,10 @@ extension SSHTerminalSession {
         closeTab: @escaping (UUID) -> Void,
         selectTab: @escaping (UUID) -> Void
     ) {
-        let sessionID = session.id
+        let tabID = session.tabID
         if let openTabInCurrentDirectory {
             session.onOpenTabInCurrentDirectory = {
-                openTabInCurrentDirectory(sessionID)
+                openTabInCurrentDirectory(tabID)
             }
         }
         session.onTabShortcut = { action in
@@ -24,15 +24,15 @@ extension SSHTerminalSession {
             case .newSameServerTab:
                 addSameServerTab()
             case .closeCurrentTab:
-                closeTab(sessionID)
+                closeTab(tabID)
             case .stepTab(let delta):
                 let list = tabsProvider()
                 guard list.count > 1,
-                      let currentIdx = list.firstIndex(where: { $0.id == sessionID }) else { return }
+                      let currentIdx = list.firstIndex(where: { $0.tabID == tabID }) else { return }
                 let nextIdx = (currentIdx + delta % list.count + list.count) % list.count
                 let target = list[nextIdx]
                 target.splitContainer.markAllRead()
-                selectTab(target.id)
+                selectTab(target.tabID)
             case .selectIndex(let oneBased):
                 let list = tabsProvider()
                 guard !list.isEmpty else { return }
@@ -40,7 +40,7 @@ extension SSHTerminalSession {
                 guard list.indices.contains(targetIdx) else { return }
                 let target = list[targetIdx]
                 target.splitContainer.markAllRead()
-                selectTab(target.id)
+                selectTab(target.tabID)
             }
         }
     }

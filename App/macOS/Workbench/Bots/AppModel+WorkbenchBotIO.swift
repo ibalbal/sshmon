@@ -54,7 +54,7 @@ extension AppModel {
         }
         if isDemo { created.showPreview() }
         notifyWorkspaceSessionsChanged()
-        return created.id
+        return created.tabID
     }
 
     /// Bots are bound to tabs. Every tab, local or remote, reports its panes' finished

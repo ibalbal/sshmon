@@ -235,7 +235,7 @@ extension AppModel {
             guard let pane = makeTerminalSession(for: server) else { throw MacSessionError.unavailable }
             pane.attachmentTrigger = .request
             pane.startRestored(read: read, intent: intent, restorationMode: mode)
-            ref = .init(tabID: pane.id, paneID: pane.sessionID)
+            ref = .init(tabID: pane.tabID, paneID: pane.sessionID)
         }
         try focusDirectoryTab(ref, in: preferred)
         persistWorkspaceLayoutManifest()

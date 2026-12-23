@@ -128,7 +128,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate, MacWindowRend
     }
 
     func hasOpenTab(_ tabID: UUID) -> Bool {
-        openTabs.contains(where: { $0.id == tabID }) || terminalSession?.id == tabID
+        openTabs.contains(where: { $0.tabID == tabID }) || terminalSession?.tabID == tabID
     }
 
     func containsHost(_ hostID: UUID) -> Bool {

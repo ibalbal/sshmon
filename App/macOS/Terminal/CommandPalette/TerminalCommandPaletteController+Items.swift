@@ -64,15 +64,15 @@ extension TerminalCommandPaletteController {
 
         if let model = context.model {
             for ws in model.workspaceWindows {
-                for tab in ws.openTabs where seenTabs.insert(tab.id).inserted {
+                for tab in ws.openTabs where seenTabs.insert(tab.tabID).inserted {
                     candidateTabs.append(tab)
                 }
             }
-            for tab in model.terminalSessions where seenTabs.insert(tab.id).inserted {
+            for tab in model.terminalSessions where seenTabs.insert(tab.tabID).inserted {
                 candidateTabs.append(tab)
             }
         } else {
-            for tab in context.tabs where seenTabs.insert(tab.id).inserted {
+            for tab in context.tabs where seenTabs.insert(tab.tabID).inserted {
                 candidateTabs.append(tab)
             }
         }
@@ -83,7 +83,7 @@ extension TerminalCommandPaletteController {
                 let topic = pane.activeCommand.isEmpty ? "AI 终端等待确认" : pane.activeCommand
                 items.append(
                     TerminalPaletteItem(
-                        id: "approval.\(tab.id.uuidString).\(pane.id.uuidString)",
+                        id: "approval.\(tab.tabID.uuidString).\(pane.id.uuidString)",
                         category: .approval,
                         title: "AI 待拍板 · \(serverLabel)",
                         subtitle: "\(topic) · \(pane.fullRemoteDirectory.isEmpty ? pane.server.host : pane.fullRemoteDirectory)",
@@ -98,10 +98,10 @@ extension TerminalCommandPaletteController {
                             let selectTab = self.context.selectTab
                             self.dismiss()
                             if let model {
-                                model.focusTerminalTarget(hostID: pane.server.id, tabID: tab.id, paneID: pane.id, in: workbench)
+                                model.focusTerminalTarget(hostID: pane.server.id, tabID: tab.tabID, paneID: pane.id, in: workbench)
                             } else {
                                 tab.splitContainer.focus(pane.id, makeFirstResponder: true)
-                                selectTab?(tab.id)
+                                selectTab?(tab.tabID)
                             }
                         }
                     )
@@ -120,7 +120,7 @@ extension TerminalCommandPaletteController {
 
             items.append(
                 TerminalPaletteItem(
-                    id: "tab.\(tab.id.uuidString)",
+                    id: "tab.\(tab.tabID.uuidString)",
                     category: .tab,
                     title: "切换标签 · \(titleText)",
                     subtitle: subtitleParts.joined(separator: " · "),
@@ -131,7 +131,7 @@ extension TerminalCommandPaletteController {
                         guard let self else { return }
                         let selectTab = self.context.selectTab
                         self.dismiss()
-                        selectTab?(tab.id)
+                        selectTab?(tab.tabID)
                     }
                 )
             )

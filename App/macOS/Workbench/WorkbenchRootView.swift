@@ -100,9 +100,7 @@ struct WorkbenchRootView: View {
         botPaneIDs: Set<UUID> = []
     ) -> WorkbenchPendingApproval? {
         if let remote = remoteTerminal,
-           let match = approvals.first(where: {
-               $0.sessionID == remote.id || remote.splitContainer.contains($0.sessionID)
-           }) {
+           let match = approvals.first(where: { remote.splitContainer.contains($0.sessionID) }) {
             return match
         }
         // An approval names the pane that asked, so it matches any pane of the shown tab.
@@ -114,7 +112,7 @@ struct WorkbenchRootView: View {
 
     var activeSessionItem: WorkbenchSessionItem? {
         if let remote = activeRemoteTerminal {
-            return activeNode.sessions.first(where: { $0.id == remote.id })
+            return activeNode.sessions.first(where: { $0.id == remote.tabID })
         }
         return activeLocalSession
     }

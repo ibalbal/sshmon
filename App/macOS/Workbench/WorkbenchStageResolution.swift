@@ -141,43 +141,20 @@ enum WorkbenchStageAccessibility {
 enum WorkbenchStageResolution {
     static let minimumBotSplitStageWidth: CGFloat = 860
 
+    /// A remote tab named by its own identity, with the pane it displays.
     struct RemoteTabDescriptor: Equatable, Hashable, Sendable {
         let tabID: UUID
         let serverID: UUID
         let allServerIDs: Set<UUID>
-        let paneIDs: Set<UUID>
         let displayedPaneID: UUID
-
-        init(
-            tabID: UUID,
-            serverID: UUID,
-            allServerIDs: Set<UUID>? = nil,
-            paneIDs: Set<UUID>? = nil,
-            displayedPaneID: UUID? = nil
-        ) {
-            self.tabID = tabID
-            self.serverID = serverID
-            self.allServerIDs = allServerIDs ?? [serverID]
-            let resolvedPane = displayedPaneID ?? tabID
-            var panes = paneIDs ?? [tabID]
-            panes.insert(tabID)
-            panes.insert(resolvedPane)
-            self.paneIDs = panes
-            self.displayedPaneID = resolvedPane
-        }
 
         @MainActor
         init(session: SSHTerminalSession) {
             let container = session.splitContainer
-            let displayed = container.displaySession.id
-            var panes = Set(container.leafIDs)
-            panes.insert(session.id)
-            panes.insert(displayed)
-            self.tabID = session.id
+            self.tabID = container.id
             self.serverID = session.server.id
             self.allServerIDs = container.allServerIDs
-            self.paneIDs = panes
-            self.displayedPaneID = displayed
+            self.displayedPaneID = container.displaySession.id
         }
     }
 
@@ -275,7 +252,7 @@ enum WorkbenchStageResolution {
 
         guard validRemoteHostIDs.contains(selectedNodeID),
               let match = displayableRemoteTabs.first(where: { tab in
-                  (tab.tabID == selectedID || tab.paneIDs.contains(selectedID))
+                  tab.tabID == selectedID
                       && (tab.serverID == selectedNodeID || tab.allServerIDs.contains(selectedNodeID))
                       && isStandaloneSession(tab.tabID, botOwnedSessionIDs: owned)
               }) else {
@@ -316,15 +293,15 @@ enum WorkbenchStageResolution {
     }
 
     private static func resolveTerminal(
-        for sessionID: UUID,
+        for tabID: UUID,
         localTabs: [UUID: UUID],
         remoteTabs: [RemoteTabDescriptor]
     ) -> WorkbenchStageTerminal? {
-        if let tab = remoteTabs.first(where: { $0.tabID == sessionID || $0.paneIDs.contains(sessionID) }) {
+        if let tab = remoteTabs.first(where: { $0.tabID == tabID }) {
             return .remote(tabID: tab.tabID, paneID: tab.displayedPaneID)
         }
-        if let paneID = localTabs[sessionID] {
-            return .local(tabID: sessionID, paneID: paneID)
+        if let paneID = localTabs[tabID] {
+            return .local(tabID: tabID, paneID: paneID)
         }
         return nil
     }

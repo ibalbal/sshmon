@@ -107,10 +107,10 @@ struct WorkbenchCommandRouter {
         let controller = ensureWindow(selecting: hostID, preferred: preferred, inNewWindow: inNewWindow, focus: false)
         controller.state.selectedBotID = nil
         controller.state.selectedNodeID = hostID
-        controller.state.selectedSessionID = session.id
+        controller.state.selectedSessionID = session.tabID
         controller.state.reconcileCompanionTab(isLocal: false)
         model.selectedID = hostID
-        model.setActiveTerminalTab(session.id)
+        model.setActiveTerminalTab(session.tabID)
         controller.present(focus: focus)
         model.notifyWorkspaceSessionsChanged()
         return controller

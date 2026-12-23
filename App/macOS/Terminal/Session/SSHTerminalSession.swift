@@ -126,8 +126,11 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         didSet { terminal.openSFTPRequested = onOpenSFTP }
     }
 
+    /// `tabID` names the tab this session opens as. A companion joins another tab
+    /// (`wireCompanionSplitSession`) and drops its own.
     init(
         id: UUID = UUID(),
+        tabID: UUID = UUID(),
         instanceNumber: Int = 1,
         server: ServerDefinition,
         isDemo: Bool,
@@ -243,7 +246,7 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         configureTerminalCallbacks()
         terminal.setAccessibilityLabel("\(cleanLabel(server.displayName)) 交互终端")
         refreshDimensions()
-        _ = self.splitContainer
+        _splitContainer = TerminalSplitContainer(id: tabID, primarySession: self)
     }
 
     func installCore(_ nextCore: TerminalSessionCore?) {

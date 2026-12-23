@@ -31,41 +31,34 @@ extension AppModel {
     // MARK: - Session Presentation Tracking
 
     func isSessionPresentedOutsideWorkbench(
-        _ sessionID: UUID,
+        _ tabID: UUID,
         excluding excludedController: WorkbenchWindowController? = nil
     ) -> Bool {
-        isSessionPresentedElsewhere(sessionID, excludingWorkbench: excludedController)
+        isSessionPresentedElsewhere(tabID, excludingWorkbench: excludedController)
     }
 
+    /// Whether another window shows the tab `tabID` (local or remote).
     func isSessionPresentedElsewhere(
-        _ sessionID: UUID,
+        _ tabID: UUID,
         excludingWorkbench excludedWorkbench: WorkbenchWindowController? = nil,
         excludingWorkspace excludedWorkspace: WorkspaceWindowController? = nil
     ) -> Bool {
+        let panes: [any TerminalSplitPane] = session(byTabID: tabID)?.splitContainer.panes
+            ?? workbenchApp.localTabs[tabID]?.panes ?? []
         if workbenchWindows.contains(where: { controller in
             guard controller !== excludedWorkbench && controller.isOpenInDock else { return false }
-            if controller.state.presentedRemoteSessionID == sessionID
-                || resolveWorkbenchStage(in: controller.state).displayedTabID == sessionID {
-                return true
-            }
-            if let remote = session(byTabID: sessionID),
-               remote.splitContainer.panes.contains(where: { $0.terminal.window === controller.window }) {
-                return true
-            }
-            if let tab = workbenchApp.localTab(containingPane: sessionID),
-               tab.panes.contains(where: { $0.terminal.window === controller.window }) {
-                return true
-            }
-            return false
+            return controller.state.presentedRemoteSessionID == tabID
+                || resolveWorkbenchStage(in: controller.state).displayedTabID == tabID
+                || panes.contains { $0.terminal.window === controller.window }
         }) {
             return true
         }
         if workspaceWindows.contains(where: {
-            $0 !== excludedWorkspace && $0.isOpenInDock && $0.terminalSession?.id == sessionID
+            $0 !== excludedWorkspace && $0.isOpenInDock && $0.terminalSession?.tabID == tabID
         }) {
             return true
         }
-        if let strip, strip.session.terminalExpanded, strip.session.activeTerminalTabID == sessionID {
+        if let strip, strip.session.terminalExpanded, strip.session.activeTerminalTabID == tabID {
             return true
         }
         return false
@@ -237,18 +230,12 @@ extension AppModel {
         } else if states[nodeID] != nil {
             wb.reconcileCompanionTab(isLocal: false)
             selectedID = nodeID
-            let resolvedRoot = terminalSessions.first(where: { $0.id == sessionID || $0.splitContainer.contains(sessionID) })
-            let rootTabID = resolvedRoot?.id ?? sessionID
-            wb.selectedSessionID = rootTabID
-            setActiveTerminalTab(rootTabID)
-            if let resolvedRoot {
-                resolvedRoot.splitContainer.markAllRead()
-                if resolvedRoot.id != sessionID {
-                    resolvedRoot.splitContainer.focus(sessionID, makeFirstResponder: false)
-                }
-            }
+            // A remote selection names a tab too; callers holding a pane focus it first.
+            wb.selectedSessionID = sessionID
+            setActiveTerminalTab(sessionID)
+            session(byTabID: sessionID)?.splitContainer.markAllRead()
             syncWorkbenchPresentedRemoteSession(
-                to: visibleWin != nil ? rootTabID : nil,
+                to: visibleWin != nil ? sessionID : nil,
                 in: wb,
                 activateIn: visibleWin,
                 focus: true

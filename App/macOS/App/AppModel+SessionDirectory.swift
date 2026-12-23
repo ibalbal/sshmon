@@ -223,14 +223,14 @@ extension AppModel {
             }
         }
         for tab in terminalSessions {
-            let window = workspaceWindows.first { $0.hasOpenTab(tab.id) }?.id.uuidString
+            let window = workspaceWindows.first { $0.hasOpenTab(tab.tabID) }?.id.uuidString
             for pane in tab.splitContainer.panes {
                 var failed: Bool?
                 var denial: String?
                 if case .removalFailed(let confirmed) = pane.lastLifecycleNotice { failed = confirmed }
                 if case .closeDenied(let reason) = pane.lastLifecycleNotice { denial = reason }
                 add(pane.core, attachment: pane.directoryAttachment, pty: pane.hostedPTYSessionID,
-                    ref: .init(windowID: window, tabID: tab.id, paneID: pane.sessionID),
+                    ref: .init(windowID: window, tabID: tab.tabID, paneID: pane.sessionID),
                     server: pane.server.id, failure: failed, denial: denial)
             }
         }
@@ -271,7 +271,7 @@ extension AppModel {
             return (tab.id, tab.focusedSessionID == ref.paneID)
         }
         guard let tab = session(byTabID: ref.tabID) else { return nil }
-        return (tab.id, tab.splitContainer.focusedSession?.sessionID == ref.paneID)
+        return (tab.tabID, tab.splitContainer.focusedSession?.sessionID == ref.paneID)
     }
 
     func directoryWorkingDirectory(_ ref: TerminalOpenTabRef) -> String? {

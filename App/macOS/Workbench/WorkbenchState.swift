@@ -157,16 +157,17 @@ final class WorkbenchAppState {
         localTabs.values.first { $0.contains(paneID) }
     }
 
-    /// The session a bot binds for the pane that reported an event or asked for approval:
-    /// a local pane's tab, or the remote session itself.
+    /// The session a bot binds for the requester that reported an event or asked for
+    /// approval: a local pane's tab. Broker requests come only from local panes and
+    /// bots, and a bot names itself.
     func boundSessionID(forPane paneID: UUID) -> UUID {
         localTab(containingPane: paneID)?.id ?? paneID
     }
 
-    /// The panes whose approvals belong to a bot: those of its local tabs, its remote
-    /// sessions, and the bot's own requests.
+    /// The requesters whose approvals belong to a bot: the panes of its local tabs and
+    /// the bot itself.
     func paneIDs(boundTo bot: WorkbenchBot) -> Set<UUID> {
-        Set(bot.sessionIDs.flatMap { localTabs[$0]?.leafIDs ?? [$0] } + [bot.id])
+        Set(bot.sessionIDs.flatMap { localTabs[$0]?.leafIDs ?? [] } + [bot.id])
     }
     @ObservationIgnored var brokerCoordinator: WorkbenchBrokerCoordinator?
     @ObservationIgnored var diffReviewStore: DiffReviewStore?

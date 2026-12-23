@@ -272,7 +272,7 @@ extension AppModel {
             created.queueInitialDirectory(dir)
         }
         targetState.reconcileCompanionTab(isLocal: false)
-        targetState.selectedSessionID = created.id
+        targetState.selectedSessionID = created.tabID
         targetState.lastLaunchNotice = nil
         selectedID = request.nodeID
         if let cmd = request.resolvedCommand {
@@ -281,7 +281,7 @@ extension AppModel {
         if !resolvedController.window.isVisible {
             resolvedController.present(focus: true)
         }
-        syncWorkbenchPresentedRemoteSession(to: created.id, in: targetState, activateIn: resolvedController.window, focus: true)
+        syncWorkbenchPresentedRemoteSession(to: created.tabID, in: targetState, activateIn: resolvedController.window, focus: true)
         resolvedController.updateWindowTitle()
         persistWorkspaceLayoutManifest()
         notifyWorkspaceSessionsChanged()
@@ -305,8 +305,9 @@ extension AppModel {
         if let tab = workbenchApp.localTab(containingPane: approval.sessionID) {
             tab.focus(approval.sessionID, makeFirstResponder: false)
             selectWorkbenchSession(nodeID: WorkbenchNodeItem.localMacNodeID, sessionID: tab.id, in: target)
-        } else {
-            selectWorkbenchSession(nodeID: approval.nodeID, sessionID: approval.sessionID, in: target)
+        } else if let tab = remoteTab(containingPane: approval.sessionID) {
+            tab.splitContainer.focus(approval.sessionID, makeFirstResponder: false)
+            selectWorkbenchSession(nodeID: approval.nodeID, sessionID: tab.tabID, in: target)
         }
     }
 
