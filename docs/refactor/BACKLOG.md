@@ -225,3 +225,4 @@
 - **P2 · RENDER-cadence 复审遗留**（Codex 12-23）：
   - 刷新率降到 30 Hz 后，期限计时器仍沿用上次实测的 120 Hz 周期（`TerminalFrameScheduler.swift:150-156,349-365`）。
   - GPU 暂时失败时的退避最长 250 ms，故障恢复阶段做不到「2 个刷新周期 + 50ms」。
+- **P2 · P2-07 失焦后松键丢失**（返工 1 独立复核，2026-12-24）：Mac 在 Kitty reportEvents 下按住已发往终端的键，切走焦点，再回到同一会话后松开。SSHShellView.swift:345 的 resignFirstResponder 会清空按键路由，远端可能收不到 release。后续需保证原会话收到配对的松开事件，同时避免把 release 送到其他会话。

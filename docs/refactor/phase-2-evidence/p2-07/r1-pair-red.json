@@ -1,0 +1,90 @@
+{
+  "devices" : [
+    {
+      "architecture" : "arm64",
+      "deviceId" : "redacted",
+      "deviceName" : "My Mac",
+      "modelName" : "MacBook Pro",
+      "osBuildNumber" : "25G72",
+      "osVersion" : "26.6",
+      "platform" : "macOS"
+    }
+  ],
+  "testNodes" : [
+    {
+      "children" : [
+        {
+          "children" : [
+            {
+              "children" : [
+                {
+                  "children" : [
+                    {
+                      "name" : "XCTAssertEqual failed: (\"TerminalScrollState(topLine: 89, bottomLine: 89, isUserScrolling: false, unseenLinesBelow: 0, scrollbackLimit: 10000)\") is not equal to (\"TerminalScrollState(topLine: 65, bottomLine: 89, isUserScrolling: true, unseenLinesBelow: 0, scrollbackLimit: 10000)\")",
+                      "nodeType" : "Failure Message",
+                      "sourceLocation" : {
+                        "filePath" : "/tmp/airtty07.IvksG3/App/Tests/SSHMonAppTests/TerminalKeyboardAndTypingTests.swift",
+                        "lineNumber" : 50
+                      }
+                    },
+                    {
+                      "name" : "XCTAssertEqual failed: (\"[8 bytes]\") is not equal to (\"[]\")",
+                      "nodeType" : "Failure Message",
+                      "sourceLocation" : {
+                        "filePath" : "/tmp/airtty07.IvksG3/App/Tests/SSHMonAppTests/TerminalKeyboardAndTypingTests.swift",
+                        "lineNumber" : 51
+                      }
+                    }
+                  ],
+                  "duration" : "0.47s",
+                  "durationInSeconds" : 0.47268593311309814,
+                  "name" : "testLocalPageUpRepeatAfterShiftReleaseStaysInHistory()",
+                  "nodeIdentifier" : "TerminalKeyboardAndTypingTests/testLocalPageUpRepeatAfterShiftReleaseStaysInHistory()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/TerminalKeyboardAndTypingTests/testLocalPageUpRepeatAfterShiftReleaseStaysInHistory",
+                  "nodeType" : "Test Case",
+                  "result" : "Failed"
+                },
+                {
+                  "children" : [
+                    {
+                      "name" : "XCTAssertEqual failed: (\"[\"\\u{1B}[A\", \"\\u{1B}[1;1:2A\"]\") is not equal to (\"[\"\\u{1B}[A\", \"\\u{1B}[1;1:2A\", \"\\u{1B}[1;1:3A\"]\")",
+                      "nodeType" : "Failure Message",
+                      "sourceLocation" : {
+                        "filePath" : "/tmp/airtty07.IvksG3/App/Tests/SSHMonAppTests/TerminalKeyboardAndTypingTests.swift",
+                        "lineNumber" : 64
+                      }
+                    }
+                  ],
+                  "duration" : "0.081s",
+                  "durationInSeconds" : 0.08053898811340332,
+                  "name" : "testRemoteArrowReleaseDuringIMEPreeditReachesKitty()",
+                  "nodeIdentifier" : "TerminalKeyboardAndTypingTests/testRemoteArrowReleaseDuringIMEPreeditReachesKitty()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/TerminalKeyboardAndTypingTests/testRemoteArrowReleaseDuringIMEPreeditReachesKitty",
+                  "nodeType" : "Test Case",
+                  "result" : "Failed"
+                }
+              ],
+              "name" : "TerminalKeyboardAndTypingTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/TerminalKeyboardAndTypingTests",
+              "nodeType" : "Test Suite",
+              "result" : "Failed"
+            }
+          ],
+          "name" : "SSHMonAppTests",
+          "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests",
+          "nodeType" : "Unit test bundle",
+          "result" : "Failed"
+        }
+      ],
+      "name" : "SSHMon",
+      "nodeType" : "Test Plan",
+      "result" : "Failed"
+    }
+  ],
+  "testPlanConfigurations" : [
+    {
+      "configurationId" : "1",
+      "configurationName" : "Test Scheme Action"
+    }
+  ]
+}
