@@ -1,0 +1,49 @@
+import SwiftUI
+import SSHMonCore
+@main struct Runner: App {
+    @State var fixture: MobileIOSFeatureVerificationSuite.DirectoryFixture?
+    @State var model: MobileAppModel?
+    let args = ProcessInfo.processInfo.arguments
+    var body: some Scene {
+        WindowGroup {
+            if let f = fixture, let m = model {
+                CockpitTerminalsView()
+                    .environment(m).environment(m.authStore).environment(m.fleetStore)
+                    .environment(m.cockpitStore).environment(m.orchestrationStore)
+                    .environment(f.store)
+                    .environment(\.dynamicTypeSize, args.contains("ax") ? .accessibility1 : .large)
+                    .preferredColorScheme(args.contains("dark") ? .dark : .light)
+            } else {
+                Text("AirTTY").task {
+                    do {
+                        let f = try MobileIOSFeatureVerificationSuite.DirectoryFixture()
+                        let m = MobileAppModel(autoBootstrap: false, terminalAppearanceStore: f.appearance,
+                            terminalCheckpointStore: f.checkpoints, terminalLayoutStore: f.store.layoutStore,
+                            authKeychainStore: MobileKeychainStore(service: "directory-sim",
+                                backend: MobileIOSFeatureVerificationSuite.IsolatedMemoryKeychainBackend()))
+                        let offline = args.contains("offline")
+                        f.peers = [f.peer("mac", online: !offline)]
+                        try await f.host("发布检查")
+                        if args.contains("guest") { try await f.host("访客任务", guest: true) }
+                        await f.store.activateVerifiedAccount(f.trust)
+                        let hosted = try await f.seed("发布检查")
+                        if offline { await f.store.detachSession(id: hosted.id) }
+                        let direct = try await f.seed(nil)
+                        direct.title = "数据库备份"
+                        await f.store.detachSession(id: direct.id)
+                        if args.contains("retry"), let row = f.store.recoverySnapshot.historyEntries.first,
+                           let target = f.store.managementTarget(row) {
+                            let dir = f.root.appendingPathComponent("cp").path
+                            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir)
+                            await f.store.manage(.forgetHistory, target: target)
+                            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir)
+                        }
+                        if args.contains("missing") { f.store.directory.missingSession = true }
+                        model = m
+                        fixture = f
+                    } catch { print(error) }
+                }
+            }
+        }
+    }
+}

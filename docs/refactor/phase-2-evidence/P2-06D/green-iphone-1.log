@@ -1,0 +1,24 @@
+PASS 06D Q2 unopened terminate deletes checkpoint
+PASS 06D offline history resumes in the same pane and Core
+PASS 06D unverified node is absent, direct host ownership persisted
+PASS 06D unique verified deep link, search and host rename
+PASS 06D C8 C15 Q2 open and unopened forget, host purge and layout isolation
+PASS 06D guest tab only, no rename or revoke, guest termination
+PASS 06D missing link prompts without creating a session
+PASS 06D rejected termination keeps history, authoritative absence has no exit code
+PASS 06D new attachment invalidates earlier empty host list
+PASS 06D transport EOF with live owner listing reattaches in place
+PASS 06D open termination retries local deletion without killing replacement
+PASS 06D unreadable local checkpoint warns and still observes live PTY
+PASS 06D forget has no combined terminate action
+PASS Wave 0 Contracts: Core visibility, focus, presentation events, search owner, snippets, scroll lock & history-only active forget
+PASS 06C-C #2: archive/needs-you separation, EOF/policyDenied/unconfirmed-exit close rules & search/copy parity
+PASS 06C-C #3: Visibility-based deferred attach (unfocused visible triggers, hidden does not) & iPad 1210pt compact header/notice height guard
+PASS 06C-D #3: Silent cold restoration launches ONLY foreground visible panes; hidden tab defers attach; corrupt checkpoint cleans & falls back resumeOffset 0
+PASS 06C-D #4: Logout revokes live Cores, clears presentedSnapshot/checkpoints/layout, and Account B sees zero Account A data
+PASS 06C-D #5 (P2-0506-confirm-target + 06C-C #1-#4): Confirmation target binding, single-owner clearCloseOutcome, offline history, manual reconnect & unopened forget
+PASS 06C-D Rework 1 #2 (P1): View-layer Cmd+W and Close/Forget confirmation buttons deliver forget(.terminating(expecting:)) to Core
+PASS 06C-D Rework 1 #3 (P1): Checkpoint read failure returns .removalFailed(hostExitConfirmed: false), surfaces inline retry, and distinguishes .notFound
+PASS 06C-D Fix 2 #1 (P1): Unopened checkpoint removal failure retains owning Core across retries until IO recovers, and logout cleans up
+FAILED 0
+AttributeGraph cycle count 0

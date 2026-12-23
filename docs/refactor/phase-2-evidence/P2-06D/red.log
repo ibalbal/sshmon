@@ -1,0 +1,5 @@
+FAIL 06D Q2 unopened terminate deletes checkpoint host and local history must both be removed
+FAIL 06D offline history resumes in the same pane and Core original pane is still history-only
+FAIL 06D unverified node is absent, direct host ownership persisted unknown node exposed
+FAIL 06D forget has no combined terminate action unexpected destructive alternative
+FAILED 4

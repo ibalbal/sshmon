@@ -1,0 +1,6 @@
+App/iOS/Fleet/List/FleetSearchTabView.swift:52:                                    TerminalActiveSessionRow(session: sess) {
+App/iOS/Terminal/TerminalLauncherRows.swift:11:struct TerminalActiveSessionRow<Session: MobileTerminalSessionDriving>: View {
+App/iOS/Terminal/TerminalWorkspaceView.swift:4:struct MobileTerminalWorkspaceView: View {
+App/iOS/Terminal/TerminalPreviews.swift:100:        MobileTerminalWorkspaceView()
+App/iOS/Terminal/TerminalRecoveryActionModifiers.swift:5:/// removal-retry feedback shared by `CockpitTerminalsView` and `MobileTerminalWorkspaceView`.
+App/iOS/Terminal/TerminalRecoveryActionModifiers.swift:228:/// or a transient recovery error message for `CockpitTerminalsView` and `MobileTerminalWorkspaceView`.
