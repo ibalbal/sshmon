@@ -1,3 +1,4 @@
+import SSHMonShared
 import Darwin
 import Foundation
 import XCTest
@@ -131,13 +132,11 @@ final class M2SFTPFilesAndPortForwardTests: XCTestCase {
 
     @MainActor
     func testTerminalForwardUsesConnectionServiceAndClearsOwnedRules() async throws {
-        let defaultsName = "airtty.test.ephemeral-forward.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
-        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let defaults = AirTTYPreferences()
         let service = FakeConnectionService()
         let server = ServerDefinition(host: "host.example", username: "alice", usesSSHConfig: false)
         let model = AppModel(
-            isDemo: false, autoLaunchMeshDaemon: false, customDefaults: defaults,
+            isDemo: false, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: defaults),
             initialServers: [server], connectionService: service
         )
         let owner = UUID()

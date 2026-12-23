@@ -105,13 +105,12 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
         #endif
 
         // 2. Self-node exclusion + silent remote peer sync without starting monitoring
-        let suiteName = "com.sshmon.tests.silentsync.\(UUID().uuidString)"
-        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+        let testDefaults = AirTTYPreferences()
 
         let controller = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempRoot.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: inprocDir,
             defaults: testDefaults
@@ -130,7 +129,7 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
             isDemo: false,
             sharedDirectory: tempRoot.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: false,
-            customDefaults: testDefaults,
+            dataRoot: .memory(defaults: testDefaults),
             customMeshController: controller,
             initialServers: [ghostSelfServer]
         )

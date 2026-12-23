@@ -1,3 +1,4 @@
+import SSHMonShared
 #if !SSHMON_MAS
 import Darwin
 import Foundation
@@ -38,11 +39,10 @@ final class AirTTYNetdSingleInstanceTests: XCTestCase {
     private func controller(
         _ scratch: Scratch, netd: URL, startupTimeout: Duration = .seconds(10), recovery: AirTTYRecoveryPauses = AirTTYRecoveryPauses(holding: true)
     ) throws -> MeshDaemonController {
-        let suiteName = "com.airtty.tests.netd-single.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        addTeardownBlock { @MainActor in defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
         return MeshDaemonController(
             isDemo: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: scratch.socketPath,
             customStateDirectory: scratch.stateDirectory,
             defaults: defaults,

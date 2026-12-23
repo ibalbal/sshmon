@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import SSHMonSSHMac
 import XCTest
@@ -11,7 +12,6 @@ final class P209MacMaterialWriteTests: XCTestCase {
     private let store = RW1MacSecretStore()
     private let service = FakeConnectionService()
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    private let suiteName = "com.sshmon.material.\(UUID().uuidString)"
     private let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nfixture\n-----END OPENSSH PRIVATE KEY-----\n"
     private var model: AppModel!
 
@@ -28,7 +28,7 @@ final class P209MacMaterialWriteTests: XCTestCase {
             enclave: SecureEnclaveKeyManager(provider: SoftwareP256EnclaveTestProvider())
         )
         model = AppModel(isDemo: false, sharedDirectory: directory, autoLaunchMeshDaemon: false,
-                         customDefaults: try XCTUnwrap(UserDefaults(suiteName: suiteName)), initialServers: [],
+                         initialServers: [],
                          connectionService: service, sshMaterialStorage: storage)
         service.fakeMaintenance.scriptKeygenResults([.success(.init(
             publicKey: "ssh-ed25519 fixture", privateKeyPEM: pem, privateKeyPath: "",
@@ -39,7 +39,6 @@ final class P209MacMaterialWriteTests: XCTestCase {
     override func tearDown() async throws {
         await model?.shutdown()
         model = nil
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: directory)
     }
 

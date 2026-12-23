@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class WorkbenchV31BotConversationTests: XCTestCase {
     func testConversationTurnStreamsAssistantAndSubtaskCards() async throws {
-        let store = WorkbenchBotStore()
+        let store = WorkbenchBotStore(persistence: nil, defaults: nil)
         store.onIsViewingConversation = { _ in true }
 
         let bot = store.createBot(
@@ -52,7 +52,7 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
     }
 
     func testManualAndAutoChildTerminalSyncRedactsSecretsAndDeduplicates() async throws {
-        let store = WorkbenchBotStore()
+        let store = WorkbenchBotStore(persistence: nil, defaults: nil)
         var viewingChat = false
         store.onIsViewingConversation = { _ in viewingChat }
 
@@ -208,7 +208,7 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
         try Data(legacyJSON.utf8).write(to: fileURL)
 
         let persistence = WorkbenchBotPersistence(fileURL: fileURL)
-        let store = WorkbenchBotStore(persistence: persistence)
+        let store = WorkbenchBotStore(persistence: persistence, defaults: nil)
         let loaded = try XCTUnwrap(store.bot(id: botID))
         XCTAssertEqual(loaded.primaryNodeID, primary)
         XCTAssertEqual(loaded.connectedNodeIDs, [secondary])
@@ -218,7 +218,7 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
     }
 
     func testQuotaLimitStreamEventAndManualCancel() async throws {
-        let store = WorkbenchBotStore()
+        let store = WorkbenchBotStore(persistence: nil, defaults: nil)
         let bot = store.createBot(
             name: "额度测试",
             primaryNodeID: WorkbenchNodeItem.localMacNodeID,

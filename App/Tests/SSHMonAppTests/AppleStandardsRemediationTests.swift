@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import Observation
@@ -22,9 +23,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
 
     @MainActor
     func testAppModelObservationFiresForPanelDefaultsAndPendingPasswords() async throws {
-        let suiteName = "com.sshmon.tests.remediation.appmodel.\(UUID().uuidString)"
-        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+        let suiteDefaults = AirTTYPreferences()
 
         let sharedDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sshmon-remediation-\(UUID().uuidString)", isDirectory: true)
@@ -36,7 +35,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
             isDemo: false,
             sharedDirectory: sharedDir,
             autoLaunchMeshDaemon: false,
-            customDefaults: suiteDefaults,
+            dataRoot: .memory(defaults: suiteDefaults),
             initialServers: [serverA, serverB]
         )
 
@@ -130,9 +129,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
 
     @MainActor
     func testMeshPolicyRefreshTokenIncrementsOnAuthDenialCancellationAndIPCFailure() async throws {
-        let suiteName = "com.sshmon.tests.remediation.mesh.\(UUID().uuidString)"
-        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+        let suiteDefaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sshmon-mesh-policy-\(UUID().uuidString)", isDirectory: true)
@@ -143,6 +140,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
         let controller = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: ipcClient,
@@ -284,8 +282,8 @@ final class AppleStandardsRemediationTests: XCTestCase {
         XCTAssertTrue(NSApp.mainMenu === customMenu, "applicationDidBecomeActive with nil model must not overwrite NSApp.mainMenu")
         await testModel.shutdown()
 
-        // 2. AppModel(isDemo: false, customDefaults: suiteDefaults) must not overwrite UserDefaults.standard["app.appearance.v1"].
-        let standardDefaults = UserDefaults.standard
+        // 2. AppModel(isDemo: false, dataRoot: .memory(defaults: suiteDefaults)) must not overwrite AirTTYDataRoot.process.defaults["app.appearance.v1"].
+        let standardDefaults = AirTTYDataRoot.process.defaults
         let originalStandardValue = standardDefaults.object(forKey: "app.appearance.v1")
         let originalStoreValue = AppAppearanceStore.shared.value
         defer {
@@ -300,9 +298,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
         AppAppearanceStore.shared.set(.dark)
         standardDefaults.set(PanelAppearance.dark.rawValue, forKey: "app.appearance.v1")
 
-        let suiteName = "com.sshmon.tests.remediation.appearance.\(UUID().uuidString)"
-        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+        let suiteDefaults = AirTTYPreferences()
         suiteDefaults.set(PanelAppearance.light.rawValue, forKey: "app.appearance.v1")
 
         let tempDir = FileManager.default.temporaryDirectory
@@ -313,14 +309,14 @@ final class AppleStandardsRemediationTests: XCTestCase {
             isDemo: false,
             sharedDirectory: tempDir,
             autoLaunchMeshDaemon: false,
-            customDefaults: suiteDefaults,
+            dataRoot: .memory(defaults: suiteDefaults),
             initialServers: []
         )
         XCTAssertEqual(isolatedModel.appAppearance, .light)
         XCTAssertEqual(
             standardDefaults.string(forKey: "app.appearance.v1"),
             PanelAppearance.dark.rawValue,
-            "AppModel initialized with customDefaults must never overwrite UserDefaults.standard['app.appearance.v1']"
+            "AppModel initialized with customDefaults must never overwrite AirTTYDataRoot.process.defaults['app.appearance.v1']"
         )
         await isolatedModel.shutdown()
     }

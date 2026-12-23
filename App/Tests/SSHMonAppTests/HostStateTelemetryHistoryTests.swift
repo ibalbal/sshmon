@@ -11,7 +11,7 @@ final class HostStateTelemetryHistoryTests: XCTestCase {
 
     func testApplyPopulatesCPUAndMemoryHistoryAcrossSamplesAndSkipsDuplicateTimestamps() throws {
         let server = ServerDefinition(name: "mac-studio", host: "10.0.0.20", username: "ops")
-        let state = HostState(server: server)
+        let state = HostState(server: server, defaults: .init())
         let t0 = Date(timeIntervalSince1970: 1_732_360_000)
 
         // Warm-up sample: CPU delta nil, Memory 25%
@@ -73,7 +73,7 @@ final class HostStateTelemetryHistoryTests: XCTestCase {
 
     func testApplyTrimsSamplesOlderThanSixtySeconds() throws {
         let server = ServerDefinition(name: "linux-prod", host: "10.0.0.21", username: "root")
-        let state = HostState(server: server)
+        let state = HostState(server: server, defaults: .init())
         let t0 = Date(timeIntervalSince1970: 1_732_361_000)
         let offsets: [TimeInterval] = [0, 15, 35, 60, 62]
 
@@ -100,7 +100,7 @@ final class HostStateTelemetryHistoryTests: XCTestCase {
 
     func testRebootResetsHistoryAndInvalidateConnectionRetainsHistory() throws {
         let server = ServerDefinition(name: "edge-box", host: "10.0.0.22", username: "admin")
-        let state = HostState(server: server)
+        let state = HostState(server: server, defaults: .init())
         let t0 = Date(timeIntervalSince1970: 1_732_362_000)
 
         state.apply(makeSnapshot(

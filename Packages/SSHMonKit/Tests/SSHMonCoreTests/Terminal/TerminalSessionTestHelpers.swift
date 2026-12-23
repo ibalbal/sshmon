@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import Observation
 import os
@@ -359,9 +360,7 @@ func durationToSeconds(_ duration: Duration) -> Double {
 
 @MainActor
 func makeIsolatedAppearance(scrollbackLines: Int = 10_000) -> TerminalAppearanceStore {
-    let suite = "airtty.terminal.test.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite) ?? .standard
-    defaults.removePersistentDomain(forName: suite)
+    let defaults = AirTTYPreferences()
     let store = TerminalAppearanceStore(defaults: defaults)
     store.scrollbackLines = scrollbackLines
     return store

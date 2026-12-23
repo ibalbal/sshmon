@@ -65,7 +65,7 @@ extension MeshAppTests {
             reason: .revoked, detail: .init(revokedAt: Date(timeIntervalSince1970: 1))
         )
         service.scriptErrors([denied], for: .openSFTP)
-        let session = SSHSFTPSession(server: peerServer, isDemo: false, connectionService: service)
+        let session = SSHSFTPSession(defaults: .init(), server: peerServer, isDemo: false, connectionService: service)
         defer { session.stop() }
 
         session.activate()

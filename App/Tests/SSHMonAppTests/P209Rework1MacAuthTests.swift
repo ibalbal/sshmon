@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import SSHMonSSHMac
 import SSHMonTestSupport
@@ -10,21 +11,18 @@ import XCTest
 /// operation that issued the prompt. Secrets live in in-memory stores; the real Keychain is never touched.
 @MainActor
 final class P209Rework1MacAuthTests: XCTestCase {
-    private var suiteName = ""
-    private var defaults: UserDefaults!
+    private var defaults: AirTTYPreferences!
     private var sharedDirectory: URL!
 
     override func setUp() async throws {
         let restore = SSHIdentityRegistry.shared.makeRestorer()
         addTeardownBlock { restore() }
-        suiteName = "com.sshmon.tests.rw1-mac-auth.\(UUID().uuidString)"
-        defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults = AirTTYPreferences()
         sharedDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("rw1-mac-auth-\(UUID().uuidString.prefix(8))", isDirectory: true)
     }
 
     override func tearDown() async throws {
-        defaults.removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: sharedDirectory)
     }
 
@@ -34,7 +32,7 @@ final class P209Rework1MacAuthTests: XCTestCase {
     ) throws -> (AppModel, SSHIdentityProfile, AirTTYConnectionTarget, AirTTYAuthSnapshot, RW1Box<Set<String>>) {
         let model = AppModel(
             isDemo: false, sharedDirectory: sharedDirectory, autoLaunchMeshDaemon: false,
-            customDefaults: defaults, initialServers: []
+            dataRoot: .memory(defaults: defaults), initialServers: []
         )
         let profile = try model.saveIdentity(
             SSHIdentityProfile(name: "rw1-profile-\(UUID().uuidString.prefix(6))", username: "ops", authentication: authentication),

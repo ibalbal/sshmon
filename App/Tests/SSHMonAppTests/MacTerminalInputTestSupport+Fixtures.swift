@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import os
@@ -385,9 +386,7 @@ func makeRealCoreForInputTests(
     let tempDir = FileManager.default.temporaryDirectory
         .appendingPathComponent("airtty-05c-c-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-    let suite = "com.airtty.test.05cc.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: suite)!
-    defaults.removePersistentDomain(forName: suite)
+    let defaults = AirTTYPreferences()
     let appearance = TerminalAppearanceStore(defaults: defaults)
     appearance.scrollbackLines = scrollbackLines
     let checkpoints = TerminalCheckpointStore(directory: tempDir)

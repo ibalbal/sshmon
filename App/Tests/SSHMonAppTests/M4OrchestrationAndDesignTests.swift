@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import SwiftUI
@@ -9,18 +10,12 @@ import XCTest
 final class M4OrchestrationAndDesignTests: XCTestCase {
     private static let fixedNowMs: Int64 = 1_765_000_000_000
 
-    private func makeIsolatedDefaults() throws -> (UserDefaults, String) {
-        let suite = "com.sshmon.tests.m4orch.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        return (defaults, suite)
-    }
 
     // MARK: - N4 Entry Placement Persistence
 
     @MainActor
     func testEntryPlacementDefaultsToSidebarBottomCollapsedAndPersistsToggle() throws {
-        let (defaults, suite) = try makeIsolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = AirTTYPreferences()
 
         let store = OrchestrationWorkbenchStore(
             backend: .demo(nowProvider: { Self.fixedNowMs }),

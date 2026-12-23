@@ -1,3 +1,4 @@
+import SSHMonShared
 import Darwin
 import Foundation
 import SSHMonTestSupport
@@ -137,10 +138,8 @@ extension MacDaemonLifecycleTests {
         let ipc = SequencedUpgradeIPCClient(statuses: (1...7).map {
             MeshDaemonStatus(running: true, pid: $0)
         })
-        let suiteName = "com.airtty.tests.daemon-link.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, ipcClient: ipc, defaults: defaults)
+        let defaults = AirTTYPreferences()
+        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, dataRoot: AirTTYDataRoot.process.paths, ipcClient: ipc, defaults: defaults)
         addTeardownBlock { @MainActor in await controller.shutdown() }
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
         controller.startObservingDaemonLink { states }
@@ -183,12 +182,11 @@ extension MacDaemonLifecycleTests {
             .appendingPathComponent("at-missing-\(UUID().uuidString.prefix(8))", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: tempDir) }
         let missingNetd = tempDir.appendingPathComponent("sshmon-netd")
-        let suiteName = "com.airtty.tests.daemon-link-ensure-failure.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
         let pauses = AirTTYRecoveryPauses(holding: true)
         let controller = MeshDaemonController(
             isDemo: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("c.sock").path,
             customStateDirectory: tempDir,
             ipcClient: ipc,
@@ -233,10 +231,8 @@ extension MacDaemonLifecycleTests {
         let ipc = SequencedUpgradeIPCClient(statuses: (1...3).map {
             MeshDaemonStatus(running: true, pid: $0)
         })
-        let suiteName = "com.airtty.tests.daemon-link-operation-error.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, ipcClient: ipc, defaults: defaults)
+        let defaults = AirTTYPreferences()
+        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, dataRoot: AirTTYDataRoot.process.paths, ipcClient: ipc, defaults: defaults)
         addTeardownBlock { @MainActor in await controller.shutdown() }
         let message = MeshIPCError.daemonUnavailable.localizedDescription
         controller.setBanner(message, isError: true, source: .operation)
@@ -261,10 +257,8 @@ extension MacDaemonLifecycleTests {
     @MainActor
     func testDaemonLinkObservationStopsBeforeShutdownCanTriggerANewEnsure() async throws {
         let ipc = SequencedUpgradeIPCClient(statuses: [MeshDaemonStatus(running: true)])
-        let suiteName = "com.airtty.tests.daemon-link-shutdown.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, ipcClient: ipc, defaults: defaults)
+        let defaults = AirTTYPreferences()
+        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, dataRoot: AirTTYDataRoot.process.paths, ipcClient: ipc, defaults: defaults)
         addTeardownBlock { @MainActor in await controller.shutdown() }
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
         let (subscriptions, subscribed) = AsyncStream<Void>.makeStream()

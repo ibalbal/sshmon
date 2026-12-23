@@ -17,6 +17,7 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
         )
 
         let demoSession = SSHSFTPSession(
+            defaults: .init(),
             server: testServer, isDemo: true
         )
         demoSession.activate()
@@ -42,6 +43,7 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
         try await client.performHandshake()
 
         let session = SSHSFTPSession(
+            defaults: .init(),
             server: testServer, isDemo: false
         )
         await session.attachConnectedClientForTesting(client, currentDirectory: "/remote")
@@ -94,7 +96,7 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
         let mockServer = ControllableSocketSFTPServer()
         mockServer.setHoldDataTransfers(true)
         let client = try mockServer.startClient(endError: error)
-        let session = SSHSFTPSession(server: ServerDefinition(host: "fixture"), isDemo: false)
+        let session = SSHSFTPSession(defaults: .init(), server: ServerDefinition(host: "fixture"), isDemo: false)
         defer {
             session.stop()
             mockServer.stop()
@@ -131,6 +133,7 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
             id: UUID(), name: "prod-ql", host: "10.0.0.12", port: 22, username: "deploy"
         )
         let session = SSHSFTPSession(
+            defaults: .init(),
             server: server, isDemo: true
         )
         session.activate()

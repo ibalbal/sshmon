@@ -122,7 +122,7 @@ extension TerminalAIActivityStateTests {
         XCTAssertEqual(stateInvalidations.count, 1)
 
         // Mount both TerminalTabChip and TerminalBottomStatusBar against the same session to verify unified rendering
-        let hostState = HostState(server: server, isDemo: true)
+        let hostState = HostState(server: server, isDemo: true, defaults: .init())
         let combined = VStack(spacing: 0) {
             TerminalTabChip(
                 tab: session,

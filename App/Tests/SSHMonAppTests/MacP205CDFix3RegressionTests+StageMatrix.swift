@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import SSHMonTestSupport
@@ -302,7 +303,7 @@ extension MacP205CDFix3RegressionTests {
         try await waitForAirTTYTerminalState("local palette target") {
             model.captureActiveWorkbenchWriteTarget(in: peer.state, window: peer.window)?.sessionID == standaloneLocal.id
         }
-        let palette = TerminalCommandPaletteController()
+        let palette = TerminalCommandPaletteController(snippetStore: TerminalSnippetStore(defaults: .init()))
         // Palette delivery uses immediate writes. PTY write histories don't publish Observation changes.
         palette.present(model: model, in: peer, showPanel: false)
         palette.dispatchCommandToTerminal("echo local", execute: true)
@@ -378,14 +379,11 @@ extension MacP205CDFix3RegressionTests {
         let model: AppModel
         let service: FakeConnectionService
         let stateDir: URL
-        let suiteName: String
-        let defaults: UserDefaults
+        let defaults: AirTTYPreferences
     }
 
     func makeHarness(servers: [ServerDefinition]) throws -> Harness {
-        let suiteName = "com.airtty.tests.fix3.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
+        let defaults = AirTTYPreferences()
         let stateDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("airtty-fix3-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
@@ -393,6 +391,7 @@ extension MacP205CDFix3RegressionTests {
         let meshCtrl = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: stateDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: stateDir,
             defaults: defaults
@@ -412,16 +411,15 @@ extension MacP205CDFix3RegressionTests {
             isDemo: false,
             sharedDirectory: stateDir.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
+            dataRoot: .memory(defaults: defaults),
             customMeshController: meshCtrl,
             initialServers: servers,
             connectionService: service
         )
-        return Harness(model: model, service: service, stateDir: stateDir, suiteName: suiteName, defaults: defaults)
+        return Harness(model: model, service: service, stateDir: stateDir, defaults: defaults)
     }
 
     func cleanupHarness(_ harness: Harness) {
-        harness.defaults.removePersistentDomain(forName: harness.suiteName)
         if FileManager.default.fileExists(atPath: harness.stateDir.path) {
             do { try FileManager.default.removeItem(at: harness.stateDir) } catch {
                 XCTFail("Failed to remove temp state dir: \(error)")

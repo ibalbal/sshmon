@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import SwiftUI
@@ -115,9 +116,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
 
     @MainActor
     func testTwoStepTOTPModalStateSeparationErrorAndValidCompletion() async throws {
-        let suiteName = "com.sshmon.tests.auth2fa.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-auth2fa-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -128,6 +127,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
         let controller = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: client,
@@ -185,9 +185,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
     @MainActor
     func testSidebarAccountModalSheetPresentsTwoFactorModalAndAutoSubmitsOnPaste() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.sshmon.tests.sidebarsheet2fa.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-sidebar2fa-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -197,13 +195,14 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
             isDemo: false,
             sharedDirectory: tempDir,
             autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
+            dataRoot: .memory(defaults: defaults),
             initialServers: []
         )
         let backend = TwoFactorAuthMockBackend(expectedUser: "secops", expectedPassword: "StrongPassword#1", validTOTP: "482910")
         let mesh = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("mesh-state", isDirectory: true),
             ipcClient: InProcessMeshIPCClient(meshCall: backend.meshCall),

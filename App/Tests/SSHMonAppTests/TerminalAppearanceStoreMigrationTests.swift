@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import SSHMonTestSupport
@@ -10,12 +11,6 @@ import XCTest
 
 final class TerminalAppearanceStoreMigrationTests: XCTestCase {
 
-    private func makeIsolatedDefaults() throws -> (defaults: UserDefaults, suiteName: String) {
-        let suiteName = "com.airtty.tests.p205b.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        return (defaults, suiteName)
-    }
 
     private func makeLocalRequest(directory: String = "~/workspace/airtty") -> WorkbenchLaunchRequest {
         WorkbenchLaunchRequest(
@@ -31,7 +26,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         request: WorkbenchLaunchRequest? = nil,
         isDemo: Bool,
         isDark: Bool = true,
-        defaults: UserDefaults = .standard,
+        defaults: AirTTYPreferences,
         appearanceStore: TerminalAppearanceStore
     ) -> LocalPTYSession {
         let dir = FileManager.default.temporaryDirectory
@@ -56,15 +51,14 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
     @MainActor
     func testB1_AppModelOwnsSingleTerminalAppearanceStoreAndInjectsIntoAllSessions() async throws {
         _ = NSApplication.shared
-        let (defaults, suiteName) = try makeIsolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let serverA = ServerDefinition(name: "b1-host-a", host: "203.0.113.10", username: "deploy")
         let serverB = ServerDefinition(name: "b1-host-b", host: "203.0.113.11", username: "ops")
         let model = AppModel(
             isDemo: false,
             autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
+            dataRoot: .memory(defaults: defaults),
             initialServers: [serverA, serverB],
             connectionService: FakeConnectionService()
         )
@@ -103,8 +97,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
     @MainActor
     func testB2_GlobalAppearanceSyncAcrossRemoteLocalSplitCompanionAndNewlyOpenedSessions() throws {
         _ = NSApplication.shared
-        let (defaults, suiteName) = try makeIsolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let store = TerminalAppearanceStore(defaults: defaults)
         let serverA = ServerDefinition(name: "b2-remote-a", host: "203.0.113.20", username: "deploy")
@@ -292,8 +285,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
     @MainActor
     func testB3_PerSessionTemporaryZoomPreservesRelativeDeltaAndResetsToStoreFontSize() throws {
         _ = NSApplication.shared
-        let (defaults, suiteName) = try makeIsolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let store = TerminalAppearanceStore(defaults: defaults)
         XCTAssertEqual(store.fontSize, 13)
@@ -387,8 +379,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
     @MainActor
     func testB4_PlatformFivePreferencesRemainIndependentOfAppearanceStore() throws {
         _ = NSApplication.shared
-        let (defaults, suiteName) = try makeIsolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let store = TerminalAppearanceStore(defaults: defaults)
         let versionBefore = store.version
@@ -405,7 +396,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertFalse(SSHTerminalAppearance.preferredCopyOnSelect(defaults: defaults))
         XCTAssertFalse(SSHTerminalAppearance.preferredConfirmMultilinePaste(defaults: defaults))
 
-        // LocalPTYSession still reads platform 5 preferences from its UserDefaults without mutating Store
+        // LocalPTYSession still reads platform 5 preferences from its AirTTYPreferences without mutating Store
         let local = makeLocalSession(
             request: makeLocalRequest(),
             isDemo: false,
@@ -445,8 +436,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
     @MainActor
     func testB5_HostAndConnectionSettingsRemainIndependentOfAppearanceStore() throws {
         _ = NSApplication.shared
-        let (defaults, suiteName) = try makeIsolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let store = TerminalAppearanceStore(defaults: defaults)
         let versionBefore = store.version
@@ -471,17 +461,17 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertTrue(companion.shellIntegrationAutoInject)
 
         XCTAssertEqual(store.version, versionBefore, "Host/connection settings must not mutate TerminalAppearanceStore")
-        let storeKeys = (defaults.persistentDomain(forName: suiteName) ?? [:]).keys.filter { $0.hasPrefix("airtty.terminal.") }
+        let storeKeys = defaults.isolatedValues.keys.filter { $0.hasPrefix("airtty.terminal.") }
         XCTAssertTrue(storeKeys.isEmpty)
     }
 
-    // MARK: - B6: Demo mode TerminalAppearanceStore is isolated from UserDefaults.standard
+    // MARK: - B6: Demo mode TerminalAppearanceStore is isolated from AirTTYDataRoot.process.defaults
 
     @MainActor
     func testB6_DemoModeStoreIsCompletelyIsolatedFromUserDefaultsStandard() async throws {
         _ = NSApplication.shared
-        let standard = UserDefaults.standard
-        let beforeSnapshot = standard.dictionaryRepresentation().filter {
+        let standard = AirTTYDataRoot.process.defaults
+        let beforeSnapshot = standard.isolatedValues.filter {
             $0.key.hasPrefix("airtty.terminal.") || $0.key.hasPrefix("terminal.")
         }
 
@@ -492,6 +482,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
             request: makeLocalRequest(),
             isDemo: true,
             isDark: true,
+            defaults: .init(),
             appearanceStore: demoModel.terminalAppearanceStore
         )
         let standaloneDemoStore = makeTestAppearanceStore()
@@ -504,6 +495,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
             request: makeLocalRequest(),
             isDemo: true,
             isDark: true,
+            defaults: .init(),
             appearanceStore: standaloneDemoStore
         )
         defer {
@@ -541,23 +533,23 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
 
         await demoModel.shutdown()
 
-        let afterSnapshot = standard.dictionaryRepresentation().filter {
+        let afterSnapshot = standard.isolatedValues.filter {
             $0.key.hasPrefix("airtty.terminal.") || $0.key.hasPrefix("terminal.")
         }
         XCTAssertEqual(
             Set(afterSnapshot.keys),
             Set(beforeSnapshot.keys),
-            "Demo mode must never add or remove terminal appearance keys in UserDefaults.standard"
+            "Demo mode must never add or remove terminal appearance keys in AirTTYDataRoot.process.defaults"
         )
         for (key, beforeVal) in beforeSnapshot {
             guard let afterVal = afterSnapshot[key] else {
-                XCTFail("Demo mode unexpectedly removed UserDefaults.standard key \(key)")
+                XCTFail("Demo mode unexpectedly removed AirTTYDataRoot.process.defaults key \(key)")
                 continue
             }
             XCTAssertEqual(
                 String(describing: afterVal),
                 String(describing: beforeVal),
-                "Demo mode must never modify UserDefaults.standard key \(key)"
+                "Demo mode must never modify AirTTYDataRoot.process.defaults key \(key)"
             )
         }
     }
@@ -579,8 +571,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
     @MainActor
     func testB8_ClampingBoundariesMatchStoreContractAcrossSessions() throws {
         _ = NSApplication.shared
-        let (defaults, suiteName) = try makeIsolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let store = TerminalAppearanceStore(defaults: defaults)
         let server = ServerDefinition(name: "b8-clamp", host: "203.0.113.80", username: "deploy")
@@ -648,8 +639,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
     @MainActor
     func testB9_LegacyAppearanceKeysAreIgnoredAndNeverWritten() throws {
         _ = NSApplication.shared
-        let (defaults, suiteName) = try makeIsolatedDefaults()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         // Seed all 8 legacy Store-replaced keys
         defaults.set(19.0, forKey: "terminal.fontSize.v1")
@@ -735,19 +725,19 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         try FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
 
         let previousAppearance = AppAppearanceStore.shared.value
-        let previousAppearanceKey = UserDefaults.standard.object(forKey: "app.appearance.v1")
+        let previousAppearanceKey = AirTTYDataRoot.process.defaults.object(forKey: "app.appearance.v1")
         defer {
             AppAppearanceStore.shared.set(previousAppearance)
             if let previousAppearanceKey {
-                UserDefaults.standard.set(previousAppearanceKey, forKey: "app.appearance.v1")
+                AirTTYDataRoot.process.defaults.set(previousAppearanceKey, forKey: "app.appearance.v1")
             } else {
-                UserDefaults.standard.removeObject(forKey: "app.appearance.v1")
+                AirTTYDataRoot.process.defaults.removeObject(forKey: "app.appearance.v1")
             }
         }
 
         let serverA = ServerDefinition(name: "prod-api-01", host: "203.0.113.10", username: "deploy")
         let serverB = ServerDefinition(name: "prod-db-02", host: "203.0.113.20", username: "postgres")
-        let hostState = HostState(server: serverA, isDemo: true)
+        let hostState = HostState(server: serverA, isDemo: true, defaults: .init())
         let size = CGSize(width: 1200, height: 760)
 
         func makeRemoteSession() -> SSHTerminalSession {
@@ -772,6 +762,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
                 request: request,
                 isDemo: true,
                 isDark: isDark,
+                defaults: .init(),
                 appearanceStore: makeTestAppearanceStore()
             )
             local.start()

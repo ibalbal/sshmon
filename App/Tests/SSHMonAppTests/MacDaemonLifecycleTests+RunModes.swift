@@ -1,3 +1,4 @@
+import SSHMonShared
 #if !SSHMON_MAS
 import Foundation
 import os
@@ -31,9 +32,11 @@ extension MacDaemonLifecycleTests {
         addTeardownBlock { try? FileManager.default.removeItem(at: scratch) }
         return MeshDaemonController(
             isDemo: false, autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: scratch.appendingPathComponent("c.sock").path,
             customStateDirectory: scratch.appendingPathComponent("state", isDirectory: true),
-            ipcClient: ipc, netdURLProvider: { scratch.appendingPathComponent("missing-netd") },
+            ipcClient: ipc, defaults: .init(),
+            netdURLProvider: { scratch.appendingPathComponent("missing-netd") },
             launchAgentController: DaemonLaunchAgentController(service: AirTTYMockLaunchAgentService(bundled: false, status: .notFound)),
             recoveryDelay: recovery.wait
         )
@@ -290,8 +293,10 @@ extension MacDaemonLifecycleTests {
         ipc.failNextStatus(with: .daemonUnavailable)
         let controller = MeshDaemonController(
             isDemo: false, autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: netd.socket.path, customStateDirectory: netd.stateDirectory,
-            ipcClient: ipc, netdURLProvider: { netd.executable },
+            ipcClient: ipc, defaults: .init(),
+            netdURLProvider: { netd.executable },
             launchAgentController: DaemonLaunchAgentController(service: agent)
         )
         addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }

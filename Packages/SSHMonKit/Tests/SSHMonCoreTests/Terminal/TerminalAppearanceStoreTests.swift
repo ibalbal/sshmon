@@ -1,3 +1,4 @@
+import SSHMonShared
 import XCTest
 import SSHMonCore
 
@@ -5,9 +6,7 @@ import SSHMonCore
 final class TerminalAppearanceStoreTests: XCTestCase {
     // Preference assertions from TerminalArchitectureUpgradeTests, with the §7 scrollback minimum.
     func testDefaultsIgnoreLegacyPreferences() throws {
-        let suite = "TerminalAppearanceTests.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = AirTTYPreferences()
         defaults.set(18, forKey: "terminal.fontSize.v1")
         defaults.set(false, forKey: "terminal.fontLigatures.v1")
         defaults.set(50_000, forKey: "terminal.scrollbackLimit.v1")
@@ -30,9 +29,7 @@ final class TerminalAppearanceStoreTests: XCTestCase {
     }
 
     func testClampOnReadAndWriteAndOnlyVersionEffectiveChanges() throws {
-        let suite = "TerminalAppearanceTests.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = AirTTYPreferences()
         defaults.set(500, forKey: "airtty.terminal.scrollbackLines")
         defaults.set(3, forKey: "airtty.terminal.fontSize")
         defaults.set(9, forKey: "airtty.terminal.lineHeightMultiplier")
@@ -61,9 +58,7 @@ final class TerminalAppearanceStoreTests: XCTestCase {
     }
 
     func testEveryFieldIncrementsVersionAndPersists() throws {
-        let suite = "TerminalAppearanceTests.\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = AirTTYPreferences()
         let store = TerminalAppearanceStore(defaults: defaults)
         store.fontFamily = "Menlo"
         XCTAssertEqual(store.version, 1)
@@ -88,7 +83,7 @@ final class TerminalAppearanceStoreTests: XCTestCase {
         XCTAssertEqual(store.version, 10)
         store.scrollbackLines = 50_000
         XCTAssertEqual(store.version, 11)
-        let keys = try XCTUnwrap(defaults.persistentDomain(forName: suite)).keys
+        let keys = defaults.isolatedValues.keys
         XCTAssertEqual(keys.count, 10)
         XCTAssertTrue(keys.allSatisfy { $0.hasPrefix("airtty.terminal.") })
         let fresh = TerminalAppearanceStore(defaults: defaults)

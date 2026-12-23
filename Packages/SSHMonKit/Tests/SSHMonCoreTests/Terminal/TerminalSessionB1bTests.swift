@@ -1,3 +1,4 @@
+import SSHMonShared
 #if DEBUG
 import XCTest
 import SwiftTerm
@@ -183,7 +184,7 @@ final class TerminalSessionB1bTests: XCTestCase {
     }
 
     func testR9AppearanceAndFollow() async throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let defaults = AirTTYPreferences()
         let store = TerminalAppearanceStore(defaults: defaults)
         XCTAssertTrue(store.scrollToBottomOnInput)
         store.scrollToBottomOnInput = false

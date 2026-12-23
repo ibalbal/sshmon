@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import XCTest
 @testable import SSHMonApp
@@ -7,14 +8,12 @@ final class WorkbenchShellTests: XCTestCase {
     @MainActor
     func testThisMacIsAlwaysPinnedFirstEvenWithoutRemoteServers() async {
         _ = NSApplication.shared
-        let suiteName = "com.airtty.tests.workbench.nodes.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let model = AppModel(
             isDemo: false,
             autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
+            dataRoot: .memory(defaults: defaults),
             initialServers: []
         )
         let nodes = model.workbenchNodes

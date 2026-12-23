@@ -110,7 +110,7 @@ final class MacDaemonLifecycleTests: XCTestCase {
         XCTAssertEqual(clearItem.keyEquivalent, "k")
         XCTAssertEqual(clearItem.action, #selector(SSHShellView.sshmonClearScrollback(_:)))
 
-        let defaultController = MeshDaemonController(isDemo: true)
+        let defaultController = MeshDaemonController(isDemo: true, dataRoot: AirTTYDataRoot.process.paths, defaults: .init())
         XCTAssertEqual(defaultController.controlSocketPath, AirTTYDataPaths.current().controlSocketPath)
     }
 

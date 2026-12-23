@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import SSHMonTestSupport
@@ -22,9 +23,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
     @MainActor
     func testMetalDefaultFallbackLigaturesScrollbackOSC52PolicyAndVisualBell() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.sshmon.tests.term.upgrade.\(UUID().uuidString)"
-        let isolatedDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
+        let isolatedDefaults = AirTTYPreferences()
 
         let server = ServerDefinition(name: "gpu-edge", host: "10.0.0.42", username: "deploy")
 
@@ -240,7 +239,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "dev-box", host: "10.0.8.15", username: "deploy")
         let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
-        let sftp = SSHSFTPSession(server: server, isDemo: true)
+        let sftp = SSHSFTPSession(defaults: .init(), server: server, isDemo: true)
         defer {
             session.stop()
             sftp.stop()

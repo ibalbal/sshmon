@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Combine
 import Darwin
@@ -19,15 +20,14 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let suiteName = "com.sshmon.tests.netdlog.\(UUID().uuidString)"
-        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+        let testDefaults = AirTTYPreferences()
 
         let stateDir = tempDir.appendingPathComponent("mesh-state", isDirectory: true)
         let sockPath = tempDir.appendingPathComponent("ctrl.sock").path
         let controller = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: sockPath,
             customStateDirectory: stateDir,
             defaults: testDefaults
@@ -85,9 +85,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         addTeardownBlock { try FileManager.default.removeItem(at: tempDir) }
 
-        let suiteName = "com.sshmon.tests.netdproc.\(UUID().uuidString)"
-        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+        let testDefaults = AirTTYPreferences()
 
         let doneMarker = tempDir.appendingPathComponent("wrote-128kb.done")
         let heavyNetd = try AirTTYFakeNetd(preamble: """
@@ -133,6 +131,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         let failController = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: true,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("fail.sock").path,
             customStateDirectory: failStateDir,
             ipcClient: alwaysDownIPC,
@@ -155,7 +154,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
     @MainActor
     func testNotificationUserInfoParsesUUIDAndAppModelBringsTargetHostFront() async throws {
         _ = NSApplication.shared
-        let options = RuntimeOptions(isDemo: true)
+        let options = RuntimeOptions(isDemo: true, defaults: .init())
         var receivedHostIDs: [UUID] = []
         options.onSelectHostNotification = { receivedHostIDs.append($0) }
 
@@ -198,16 +197,14 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let suiteName = "com.sshmon.tests.workspace.columns.\(UUID().uuidString)"
-        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+        let testDefaults = AirTTYPreferences()
 
         let serverA = ServerDefinition(name: "prod-alpha", host: "10.0.0.11", username: "ops", authentication: .agent, usesSSHConfig: false)
         let serverB = ServerDefinition(name: "prod-beta", host: "10.0.0.12", username: "ops", authentication: .agent, usesSSHConfig: false)
 
         let model1 = AppModel(
             isDemo: false, sharedDirectory: tempDir, autoLaunchMeshDaemon: false,
-            customDefaults: testDefaults, initialServers: [serverA, serverB]
+            dataRoot: .memory(defaults: testDefaults), initialServers: [serverA, serverB]
         )
 
         let workspace1 = try XCTUnwrap(model1.openWorkspaceTerminal(for: serverA.id))
@@ -257,7 +254,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
 
         let model2 = AppModel(
             isDemo: false, sharedDirectory: tempDir, autoLaunchMeshDaemon: false,
-            customDefaults: testDefaults, initialServers: [serverA, serverB]
+            dataRoot: .memory(defaults: testDefaults), initialServers: [serverA, serverB]
         )
         let workspace2 = WorkspaceWindowController(model: model2, initialHostID: serverA.id)
         XCTAssertEqual(workspace2.customMonitorWidth, 316)

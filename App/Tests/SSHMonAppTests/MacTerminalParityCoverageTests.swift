@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Carbon.HIToolbox
 import Foundation
@@ -299,10 +300,7 @@ final class MacTerminalParityCoverageTests: XCTestCase {
         XCTAssertEqual(SemanticCommandGutterView.formatDuration(120), "2m")
 
         // SSHTerminalAppearance preferences & normalization parity.
-        let suiteName = "com.airtty.tests.parity.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         SSHTerminalAppearance.savePreferredOptionAsMeta(true, defaults: defaults)
         SSHTerminalAppearance.savePreferredConfirmMultilinePaste(false, defaults: defaults)
@@ -320,9 +318,8 @@ final class MacTerminalParityCoverageTests: XCTestCase {
         XCTAssertEqual(SSHTerminalAppearance.clampScrollbackLimit(500), 1_000)
         XCTAssertEqual(SSHTerminalAppearance.clampScrollbackLimit(999_999), 100_000)
 
-        let (demoStore, demoSuite) = SSHTerminalAppearance.makeEphemeralDemoStore()
+        let demoStore = TerminalAppearanceStore(defaults: .init())
         XCTAssertEqual(demoStore.scrollbackLines, 10_000)
-        SSHTerminalAppearance.discardEphemeralDemoStore(suiteName: demoSuite)
 
         // TerminalContainer reclaim & detach parity.
         let containerA = TerminalContainer(terminal: shell)

@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import SSHMonTestSupport
@@ -34,7 +35,6 @@ extension MacColdRestoreAndLifecycleTests {
                 XCTFail("Failed to remove temp state dir: \(error)")
             }
         }
-        defer { harness.defaults.removePersistentDomain(forName: harness.suiteName) }
         let model = harness.model
         let service = harness.service
         let accountA = try XCTUnwrap(model.trustedIdentityProvider.activeAccountID)
@@ -267,7 +267,6 @@ extension MacColdRestoreAndLifecycleTests {
                 XCTFail("Failed to remove temp state dir: \(error)")
             }
         }
-        defer { harness.defaults.removePersistentDomain(forName: harness.suiteName) }
         let model = harness.model
         let service = harness.service
 
@@ -367,10 +366,8 @@ extension MacColdRestoreAndLifecycleTests {
         service: FakeConnectionService? = nil,
         sharedStateDir: URL? = nil,
         closeConfirmation: MacTerminalCloseConfirmation = MacTerminalCloseConfirmation()
-    ) throws -> (model: AppModel, service: FakeConnectionService, stateDir: URL, suiteName: String, defaults: UserDefaults) {
-        let suiteName = "com.airtty.tests.coldrestore.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
+    ) throws -> (model: AppModel, service: FakeConnectionService, stateDir: URL, defaults: AirTTYPreferences) {
+        let defaults = AirTTYPreferences()
 
         let stateDir = sharedStateDir ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("airtty-coldrestore-\(UUID().uuidString)", isDirectory: true)
@@ -380,6 +377,7 @@ extension MacColdRestoreAndLifecycleTests {
         let meshCtrl = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: stateDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: stateDir,
             defaults: defaults
@@ -402,13 +400,13 @@ extension MacColdRestoreAndLifecycleTests {
             isDemo: false,
             sharedDirectory: stateDir.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
+            dataRoot: .memory(defaults: defaults),
             customMeshController: meshCtrl,
             initialServers: servers,
             connectionService: connService,
             terminalCloseConfirmation: closeConfirmation
         )
-        return (model, connService, stateDir, suiteName, defaults)
+        return (model, connService, stateDir, defaults)
     }
 
     func scheduleDirectoryCleanup(_ url: URL) {

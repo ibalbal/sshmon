@@ -270,6 +270,7 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
             request: request,
             isDemo: true,
             isDark: true,
+            defaults: .init(),
             appearanceStore: makeTestAppearanceStore(),
             connectionService: nil,
             localPTYLauncher: nil,

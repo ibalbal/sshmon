@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import SSHMonSSHMac
 import XCTest
@@ -6,19 +7,16 @@ import XCTest
 
 @MainActor
 final class P209PullMacTests: XCTestCase {
-    private let suite = "P209PullMacTests.\(UUID())"
+    private let defaults = AirTTYPreferences()
     private let store = RW1MacSecretStore()
     private let service = FakeConnectionService()
 
     private func load(_ server: ServerDefinition? = nil, jump: SSHJumpChannel? = nil) throws -> AppModel {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         if let server {
             defaults.set(try JSONEncoder().encode([server]), forKey: "servers.v1")
             if let jump { defaults.set(try JSONEncoder().encode([jump]), forKey: "ssh.jump-channels.v1") }
-            let name = suite
-            addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
         }
-        return AppModel(isDemo: false, autoLaunchMeshDaemon: false, customDefaults: defaults,
+        return AppModel(isDemo: false, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: defaults),
                         connectionService: service, sshMaterialStorage: .init(interactive: store, silent: store))
     }
 

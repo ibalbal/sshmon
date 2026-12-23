@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import XCTest
@@ -79,7 +80,7 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
         XCTAssertEqual(loaded.map(\.id), [comment.id])
         let unavailable = LazyWorkspaceDiffCommentPersistence(databaseURL: nil)
         do { try await unavailable.upsertComment(comment); XCTFail("Missing production URL must fail") } catch {}
-        let demo = LazyWorkspaceDiffCommentPersistence(databaseURL: nil, isDemo: true)
+        let demo = InMemoryDiffCommentPersistence()
         try await demo.upsertComment(comment)
     }
 
@@ -285,10 +286,8 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
     }
 
     @MainActor
-    private func makeDefaults() -> UserDefaults {
-        let suite = "m3-security-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+    private func makeDefaults() -> AirTTYPreferences {
+        let defaults = AirTTYPreferences()
         return defaults
     }
 

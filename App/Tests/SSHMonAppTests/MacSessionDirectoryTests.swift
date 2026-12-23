@@ -11,7 +11,6 @@ extension MacColdRestoreAndLifecycleTests {
                                     usesSSHConfig: false, peerNodeID: "peer", isPeerSelfHost: true)
         let h = try makeIsolatedTestHarness(servers: [peer])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
         let service = h.service.fakePTYSessions
         let info = directoryFixture()
@@ -53,7 +52,6 @@ extension MacColdRestoreAndLifecycleTests {
         let peer = ServerDefinition(name: "Studio", host: "peer.test", username: "ops",
                                     usesSSHConfig: false, peerNodeID: "peer", isPeerSelfHost: true)
         let h = try makeIsolatedTestHarness(servers: [peer])
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         scheduleDirectoryCleanup(h.stateDir)
         let model = h.model
         let session = try XCTUnwrap(model.makeTerminalSession(for: peer.id))
@@ -114,7 +112,6 @@ extension MacColdRestoreAndLifecycleTests {
         let b = ServerDefinition(name: "Remove", host: "remove.test", username: "alice", usesSSHConfig: false)
         let h = try makeIsolatedTestHarness(servers: [a, b])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let root = try XCTUnwrap(h.model.makeTerminalSession(for: a.id))
         root.shellIntegrationAutoInject = false
         let keep = try await openAirTTYTestTerminal(root, using: h.service, route: testRoute)
@@ -176,7 +173,6 @@ extension MacColdRestoreAndLifecycleTests {
                                     usesSSHConfig: false, peerNodeID: "peer", isPeerSelfHost: true)
         let h = try makeIsolatedTestHarness(servers: [peer], closeConfirmation: sheets)
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let service = h.service.fakePTYSessions
         var original = directoryFixture()
         await service.insert(original, peerNodeID: "peer")
@@ -200,7 +196,6 @@ extension MacColdRestoreAndLifecycleTests {
         let server = ServerDefinition(name: "Keep", host: "keep.test", username: "alice", usesSSHConfig: false)
         let h = try makeIsolatedTestHarness(servers: [server])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let root = try XCTUnwrap(h.model.makeTerminalSession(for: server.id))
         root.shellIntegrationAutoInject = false
         let first = try await openAirTTYTestTerminal(root, using: h.service, route: testRoute)
@@ -231,7 +226,6 @@ extension MacColdRestoreAndLifecycleTests {
         let server = ServerDefinition(name: "Local", host: "studio.test", username: "alice", usesSSHConfig: false)
         let h = try makeIsolatedTestHarness(servers: [server])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
         let root = try XCTUnwrap(model.makeTerminalSession(for: server.id))
         root.shellIntegrationAutoInject = false
@@ -269,7 +263,6 @@ extension MacColdRestoreAndLifecycleTests {
                                     usesSSHConfig: false, peerNodeID: "peer", isPeerSelfHost: true)
         let h = try makeIsolatedTestHarness(servers: [peer])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
         let visitor = directoryFixture(visitor: true)
         await h.service.fakePTYSessions.insert(visitor)
@@ -295,7 +288,6 @@ extension MacColdRestoreAndLifecycleTests {
         let server = ServerDefinition(name: "Keep", host: "keep.test", username: "alice", usesSSHConfig: false)
         let h = try makeIsolatedTestHarness(servers: [server])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
         let session = try XCTUnwrap(model.makeTerminalSession(for: server.id))
         session.shellIntegrationAutoInject = false
@@ -321,7 +313,6 @@ extension MacColdRestoreAndLifecycleTests {
         let b = ServerDefinition(name: "Keep", host: "keep.test", username: "alice", usesSSHConfig: false)
         let h = try makeIsolatedTestHarness(servers: [a, b])
         scheduleDirectoryCleanup(h.stateDir)
-        defer { h.defaults.removePersistentDomain(forName: h.suiteName) }
         let model = h.model
         let root = try XCTUnwrap(model.makeTerminalSession(for: a.id))
         root.shellIntegrationAutoInject = false

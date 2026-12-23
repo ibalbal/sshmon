@@ -204,7 +204,7 @@ final class AirTTYWorkbenchPromptScreenshotTests: XCTestCase {
         let host = try XCTUnwrap(model.states[server.id])
         let session = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
         session.showPreview()
-        let files = SSHSFTPSession(server: server, isDemo: true)
+        let files = SSHSFTPSession(defaults: .init(), server: server, isDemo: true)
         files.status = .failed
         files.currentPath = "/home/deploy"
         files.entries = [

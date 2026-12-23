@@ -1,3 +1,4 @@
+import SSHMonShared
 #if !SSHMON_MAS
 import Darwin
 import Dispatch
@@ -38,13 +39,12 @@ final class AirTTYNetdKillTests: XCTestCase {
         let sshProcess = Process()
         let endpoint = try await startSSH(sshProcess, executable: sshFixture, in: scratch)
 
-        let defaultsName = "com.airtty.tests.netd-kill.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        let defaults = AirTTYPreferences()
         addTeardownBlock { @MainActor in
-            defaults.removePersistentDomain(forName: defaultsName)
         }
         let daemon = MeshDaemonController(
             isDemo: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: scratch.appendingPathComponent("netd.sock").path,
             customStateDirectory: scratch.appendingPathComponent("state", isDirectory: true),
             defaults: defaults,
@@ -293,11 +293,11 @@ final class AirTTYNetdKillTests: XCTestCase {
                     XCTAssertNotEqual(epoch, replacement)
                 }
                 let events = await recordAuthorizationEvents(service)
-                let state = HostState(server: server)
+                let state = HostState(server: server, defaults: .init())
                 state.useSavedCredentials = true
                 let fleet = ConnectionController(model: state, service: service, credentialBindingRegistry: registry, credentialStore: store)
                 let ssh = terminal(server, service: service)
-                let files = SSHSFTPSession(server: server, isDemo: false, connectionService: service, useSavedCredentials: { false })
+                let files = SSHSFTPSession(defaults: .init(), server: server, isDemo: false, connectionService: service, useSavedCredentials: { false })
                 XCTAssertEqual(store.passwordReads, round - 1)
                 fleet.connect()
                 try await waitForAirTTYTerminalState("explicit saved Fleet authorization") {
@@ -330,11 +330,11 @@ final class AirTTYNetdKillTests: XCTestCase {
         _ service: ConnectionClient, _ server: ServerDefinition, _ registry: AirTTYCredentialBindingRegistry,
         _ store: R2CountingMacStore, _ trace: URL, cancel: Bool
     ) async throws {
-        let state = HostState(server: server)
+        let state = HostState(server: server, defaults: .init())
         state.useSavedCredentials = true
         let fleet = ConnectionController(model: state, service: service, credentialBindingRegistry: registry, credentialStore: store)
         let ssh = terminal(server, service: service)
-        let files = SSHSFTPSession(server: server, isDemo: false, connectionService: service, useSavedCredentials: { false })
+        let files = SSHSFTPSession(defaults: .init(), server: server, isDemo: false, connectionService: service, useSavedCredentials: { false })
         addTeardownBlock { @MainActor in
             files.stop()
             await ssh.shutdown()
@@ -516,13 +516,12 @@ final class AirTTYNetdKillTests: XCTestCase {
         if traceAuthentication { process.environment = ["AIRTTY_R2_FIXTURE_AUTH_TRACE": "1"] }
         let endpoint = try await startSSH(process, executable: fixtures.appendingPathComponent("connection-ssh"), in: scratch)
 
-        let defaultsName = "com.airtty.tests.netd-\(scenario).\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        let defaults = AirTTYPreferences()
         addTeardownBlock { @MainActor in
-            defaults.removePersistentDomain(forName: defaultsName)
         }
         let daemon = MeshDaemonController(
             isDemo: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: scratch.appendingPathComponent("netd.sock").path,
             customStateDirectory: scratch.appendingPathComponent("state", isDirectory: true),
             defaults: defaults,

@@ -1,3 +1,4 @@
+import SSHMonShared
 import Foundation
 import SSHMonSSHMac
 import XCTest
@@ -9,16 +10,14 @@ import XCTest
 @MainActor
 final class P209R2MacRegistryIdentityTests: XCTestCase {
     func testProfileUsernameIsLiveAtLaunchAndAProfileEditRetiresTheSnapshot() async throws {
-        let suite = "com.airtty.tests.p209-registry-identity.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = AirTTYPreferences()
         let profile = SSHIdentityProfile(name: "deploy", username: "deploy", authentication: .password)
         defaults.set(try JSONEncoder().encode([profile]), forKey: SSHIdentityRegistry.userDefaultsKey)
         var server = ServerDefinition(name: "app", host: "10.0.0.31", authentication: .password, usesSSHConfig: false)
         server.identityID = profile.id
 
         let model = AppModel(
-            isDemo: false, autoLaunchMeshDaemon: false, customDefaults: defaults, initialServers: [server]
+            isDemo: false, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: defaults), initialServers: [server]
         )
         defer { SSHIdentityRegistry.shared.remove(id: profile.id) }
         let registry = model.credentialBindingRegistry

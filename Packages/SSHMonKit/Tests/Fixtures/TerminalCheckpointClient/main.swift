@@ -1,3 +1,4 @@
+import SSHMonShared
 #if os(macOS)
 import Darwin
 import Foundation
@@ -366,9 +367,7 @@ struct TerminalCheckpointClientMain {
         let store = TerminalCheckpointStore(directory: URL(fileURLWithPath: cfg.checkpointDir, isDirectory: true))
         guard let login = store.signIn(account: cfg.accountID) else { failAndExit("checkpoint sign-in failed") }
         let context = TerminalCheckpointContext(login: login, hostNodeID: cfg.hostNodeID, policy: .persist)
-        let suite = "airtty.cpclient.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite) ?? .standard
-        defaults.removePersistentDomain(forName: suite)
+        let defaults = AirTTYPreferences()
         let appearance = TerminalAppearanceStore(defaults: defaults); appearance.scrollbackLines = 5_000
         let core = TerminalSessionCore(
             id: cfg.sessionID, transport: transport, appearance: appearance,

@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import XCTest
@@ -61,9 +62,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
 
     @MainActor
     func testSSHConfigImportIntoAppModelWithKeychainKeyAndDeduplication() async throws {
-        let suiteName = "com.sshmon.tests.mas.sshimport.\(UUID().uuidString)"
-        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+        let suiteDefaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sshmon-mas-import-\(UUID().uuidString)", isDirectory: true)
@@ -120,7 +119,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
 
         let model = AppModel(
             isDemo: false, sharedDirectory: sharedDir, autoLaunchMeshDaemon: false,
-            customDefaults: suiteDefaults, initialServers: []
+            dataRoot: .memory(defaults: suiteDefaults), initialServers: []
         )
 
         let first = model.importSSHConfigHosts(parsed, selectedIDs: ["prod-api", "staging-db"])
@@ -184,7 +183,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         await model.shutdown()
 
         let reloaded = AppModel(
-            isDemo: false, sharedDirectory: sharedDir, autoLaunchMeshDaemon: false, customDefaults: suiteDefaults
+            isDemo: false, sharedDirectory: sharedDir, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: suiteDefaults)
         )
         XCTAssertEqual(reloaded.servers.count, 5)
         if importedAccount != nil {
@@ -218,7 +217,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         await reloaded.shutdown()
 
         let afterDelete = AppModel(
-            isDemo: false, sharedDirectory: sharedDir, autoLaunchMeshDaemon: false, customDefaults: suiteDefaults
+            isDemo: false, sharedDirectory: sharedDir, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: suiteDefaults)
         )
         XCTAssertTrue(afterDelete.servers.isEmpty)
         await afterDelete.shutdown()
@@ -289,11 +288,9 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
     func testDefaultServerURLMigration() async throws {
         // Verify default server URL & legacy https://mesh.sshmon.app migration
         XCTAssertEqual(MeshDaemonController.defaultServerURL, "https://api.sshmon.com")
-        let suiteName = "sshmon.test.defaulturl.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
         defaults.set("https://mesh.sshmon.app", forKey: "mesh.server-url.v1")
-        let migrated = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, defaults: defaults)
+        let migrated = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, dataRoot: AirTTYDataRoot.process.paths, defaults: defaults)
         XCTAssertEqual(migrated.serverURLInput, "https://api.sshmon.com")
         await migrated.shutdown()
     }
@@ -407,9 +404,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
     @MainActor
     func testDirectEditionUsesExternalNetdInsteadOfSandboxedInProcessBridge() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.sshmon.tests.direct.netd.\(UUID().uuidString)"
-        let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
+        let suiteDefaults = AirTTYPreferences()
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-direct-engine-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -419,7 +414,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
             isDemo: false,
             sharedDirectory: tempDir.appendingPathComponent("shared", isDirectory: true),
             autoLaunchMeshDaemon: true,
-            customDefaults: suiteDefaults,
+            dataRoot: .memory(defaults: suiteDefaults),
             initialServers: []
         )
         defer { Task { await model.shutdown() } }
@@ -435,6 +430,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         let controller = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
             ipcClient: InProcessMeshIPCClient(meshCall: restrictedBackend.meshCall),

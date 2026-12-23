@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import Observation
@@ -17,14 +18,13 @@ extension MacOSOptimizationRegressionTests {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let suiteName = "com.sshmon.tests.settings.\(UUID().uuidString)"
-        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+        let testDefaults = AirTTYPreferences()
 
         let server = ServerDefinition(name: "edge-01", host: "10.0.1.5", username: "root", authentication: .agent, usesSSHConfig: false)
         let isolatedMesh = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("mesh-state", isDirectory: true),
             defaults: testDefaults
@@ -33,7 +33,7 @@ extension MacOSOptimizationRegressionTests {
             isDemo: false,
             sharedDirectory: tempDir,
             autoLaunchMeshDaemon: false,
-            customDefaults: testDefaults,
+            dataRoot: .memory(defaults: testDefaults),
             customMeshController: isolatedMesh,
             initialServers: [server]
         )
@@ -76,7 +76,7 @@ extension MacOSOptimizationRegressionTests {
         XCTAssertTrue(PanelHeaderStatusDot.shouldRunPeriodicTimer(for: hostState))
         XCTAssertTrue(PanelFooterTimestamp.shouldRunPeriodicTimer(for: hostState))
 
-        let demoState = HostState(server: server, isDemo: true)
+        let demoState = HostState(server: server, isDemo: true, defaults: .init())
         demoState.isMonitoring = true
         XCTAssertFalse(PanelHeaderStatusDot.shouldRunPeriodicTimer(for: demoState))
         XCTAssertFalse(PanelFooterTimestamp.shouldRunPeriodicTimer(for: demoState))

@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import Foundation
 import SSHMonTestSupport
@@ -38,9 +39,7 @@ final class MacSingleAuthMultiplexingTests: XCTestCase {
             ]
         )
 
-        let suiteName = "com.airtty.tests.singleauth.\(engine.rawValue).\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = AirTTYPreferences()
 
         let visibleWindow = NSWindow(
             contentRect: NSRect(x: 100, y: 100, width: 420, height: 280),
@@ -59,7 +58,7 @@ final class MacSingleAuthMultiplexingTests: XCTestCase {
         let model = AppModel(
             isDemo: false,
             autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
+            dataRoot: .memory(defaults: defaults),
             initialServers: [server],
             connectionService: service,
             terminalCloseConfirmation: autoConfirm

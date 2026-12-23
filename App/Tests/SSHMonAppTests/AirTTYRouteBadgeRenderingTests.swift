@@ -1,3 +1,4 @@
+import SSHMonShared
 import AppKit
 import SwiftUI
 import XCTest
@@ -17,10 +18,8 @@ final class AirTTYRouteBadgeRenderingTests: XCTestCase {
             ServerDefinition(name: "Build Runner", host: "", username: "", peerNodeID: "peer-demo-relay", isPeerSelfHost: true),
             ServerDefinition(name: "backup.studio", host: "203.0.113.12", username: "ops"),
         ]
-        let suite = "com.airtty.tests.routes.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let model = AppModel(isDemo: true, autoLaunchMeshDaemon: false, customDefaults: defaults, initialServers: servers)
+        let defaults = AirTTYPreferences()
+        let model = AppModel(isDemo: true, autoLaunchMeshDaemon: false, dataRoot: .memory(defaults: defaults), initialServers: servers)
         addTeardownBlock { @MainActor in await model.shutdown() }
         let session = try XCTUnwrap(model.createAdditionalTerminalSession(for: servers[0].id))
         session.showPreview()

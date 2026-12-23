@@ -282,6 +282,7 @@ final class SFTPStagingAndAutoReconnectTests: XCTestCase {
     func testExternalEditSurfacesDisconnectWithoutReopeningOrRetrying() async throws {
         let service = FakeConnectionService()
         let session = SSHSFTPSession(
+            defaults: .init(),
             server: ServerDefinition(host: "fixture", username: "deploy"),
             isDemo: false, connectionService: service
         )
