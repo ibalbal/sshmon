@@ -211,3 +211,9 @@
 ### P2 · NETD-single-instance 遗留（Claude 2026-12-23）
 - 「立即重启」横幅（pendingRestart / target=localNetd）目前只在组网页显示。05D-2 合入后，改为在工作台窗口全局可见。当 App 已更新而 netd 还在等待重启时，用户必须能在任意窗口看到原因。
 - 正在建立的会话预约失败时，没有触发 `SealIfIdle` 的重新判断，pendingRestart 可能要等到下一个会话结束才会推进。
+
+### P2 · 05D-2 / netd 最终审查遗留（Claude 2026-12-23）
+- **删除失败行的角色**（05D-2 返工第 7 项，移出本卡）：Directory 为未验证宿主生成的 retryRemoval 行，`callerRole` 硬编码为 `.owner`。目前这类行只有 retryRemoval 一个动作，不会提权，但不符合 C14。修法：`TerminalRemovalFailure` 记录角色，需要 Claude 先修订接口；06D 合入后再做。
+- **netd 程序文件被移走后又移回原 inode**：指纹不变，检测器不会把它当作「重新出现」。
+- **建立 `--exit-with-parent` 管道与设置 CLOEXEC 分成了两步**：如果此时并发拉起其他进程，管道写端可能泄漏给对方，App 崩溃后 EOF 会延迟到达。
+- 在 Xcode 界面里直接运行 App 测试会立即停止，因为没有 `TEST_RUNNER_AIRTTY_DATA_ROOT`。需要在 scheme 或 test plan 里配置一个按运行生成的临时根目录（注意 sun_path 长度）。
