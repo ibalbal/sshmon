@@ -1,0 +1,17 @@
+rg -nU '\ballowRead\b' $(cat docs/refactor/phase-2-evidence/gate-determinism/terminal-delivery/fixtures-before.log)
+exit 1 matches 0
+rg -nU '\.emitOutput\([^\n]*\n(?:[ ]*}\n)?[ ]*await \w+\.waitUntilParserIdle\(' $(cat docs/refactor/phase-2-evidence/gate-determinism/terminal-delivery/fixtures-before.log)
+exit 1 matches 0
+rg -nU '\.emitOutput\([^\n]*\n[ ]*\w+\.emitOutput\([^\n]*\n[ ]*await \w+\.waitUntilParserIdle\(' $(cat docs/refactor/phase-2-evidence/gate-determinism/terminal-delivery/fixtures-before.log)
+exit 1 matches 0
+449 App/Tests/SSHMonAppTests/MacTerminalInputTestSupport+Fixtures.swift
+352 App/Tests/SSHMonAppTests/M3DiffAndSourceControlSecurityTests.swift
+468 App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift
+448 App/Tests/SSHMonAppTests/MacTerminalBroadcastTargetAndViewportTests.swift
+365 App/Tests/SSHMonAppTests/MacTerminalInputIMEAccessibilityTests+DeliveryAndHost.swift
+352 App/Tests/SSHMonAppTests/MacTerminalInputIMEAccessibilityTests.swift
+486 App/Tests/SSHMonAppTests/MacTerminalSelectionScrollLinksTests.swift
+250 App/Tests/SSHMonAppTests/TerminalCopyAndWorkspaceTests.swift
+173 App/Tests/SSHMonAppTests/TerminalKeyboardAndTypingTests.swift
+158 App/Tests/SSHMonAppTests/TerminalSplitAndPasteSanitizationTests.swift
+115 App/Tests/SSHMonAppTests/TerminalTabsAndInputMethodTests.swift

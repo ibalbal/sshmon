@@ -1,0 +1,4 @@
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testBurstOutputIncludesLastMultibyteLineAndModeChange]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testBurstOutputIncludesLastMultibyteLineAndModeChange]' passed (0.155 seconds).
+** TEST SUCCEEDED **
+exit=0

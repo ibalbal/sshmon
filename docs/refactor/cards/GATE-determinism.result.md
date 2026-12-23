@@ -608,3 +608,59 @@ App 的所有额外 -only-testing 选择器、构建参数、循环、诊断输�
 **自查**　未新增或修改锁体。未引入关联对象、单例、全局表、反射、扩展挂状态或 swizzle。无场景标志、环境分支、生产测试特例、didSet 对账、可选依赖回退、并存旧路径、吞错、暂态游标或靠 sleep/yield 证明顺序。断言针对真实磁盘、登录失效和会话封存。未改确认目标或迁移产品文件。
 
 **边界**　未跑全量门禁。等待覆盖正常 shutdown，不承诺强制结束进程或磁盘 I/O 本身失败时一定删除成功。临时目录批量回收按要求留在 P2，本补项无其他待裁定事项。
+
+## 2026-12-24 补项 · MAS 假终端输出送达与选区裁剪
+
+**现场和根因**　MAS 20261224-074204-48821 高负载下，两个用例写入 1,150 行后都把已回收行的锚点判成了 applied。ControlledTerminalPTYTransport.emitOutput 计算 UTF-8 字节范围后只将事件 yield 到 AsyncStream。TerminalSessionStreamReader.swift:34 起才逐个取出并提交给合并器。TerminalSessionParserDriver.swift:338–354 的 drainIdle 只等待已进入合并器、解析队列和 writer 的工作。流里仍有未读事件时，下游可能已经空闲，历史尚未裁剪。
+
+**修复**　`App/Tests/SSHMonAppTests/MacTerminalInputTestSupport+Fixtures.swift:156–167` 增加唯一的 `ControlledTerminalPTYTransport.waitForOutput(in:)`。在锁内只读一次 currentOffset，锁外通过现有 waitForAirTTYTerminalState 注册 Observation，等 `core.metrics.parsedOffset >= end` 再执行原有 waitUntilParserIdle。前者是解析器已消化的传输字节偏移，来自 TerminalSessionParserDriver.swift:248–251、451，由 TerminalSessionCore.swift:31–34、424–469 发布。使用该值能排除合成文本字节。30 秒只防挂死，超时报目标与实际偏移。没有新增 Core 状态、生产接口或测试分支，也没更改选择、裁剪、IME 和粘贴行为。
+
+### 先扫描，再迁移
+
+[证据目录](../phase-2-evidence/gate-determinism/terminal-delivery/) 中 initial-scan.log、fixtures-before.log 和 calls-before.log 为改前清单。先扫描 MacTerminal 系列，再按夹具类型和工厂覆盖整个 App 测试目录，命中 17 个候选文件。
+
+```sh
+rg -n 'emitOutput\(|waitUntilParserIdle\(' App/Tests/SSHMonAppTests/MacTerminal*.swift
+rg -l 'ControlledTerminalPTYTransport|makeRealCoreForInputTests' App/Tests | sort
+rg -nH 'emitOutput\(|waitUntilParserIdle\(' $(cat docs/refactor/phase-2-evidence/gate-determinism/terminal-delivery/fixtures-before.log)
+```
+
+下表是全部使用方改动，均在 `App/Tests/SSHMonAppTests/`。13 个原用例的 23 次等待，加新增用例 1 次，共 24 处。[migration.tsv](../phase-2-evidence/gate-determinism/terminal-delivery/migration.tsv) 逐条记录接收者、行号和测试名。
+
+|文件|改动行|场景|
+|---|---|---|
+|MacTerminalBroadcastTargetAndViewportTests.swift|281、320、407|初始内容、1,150 行裁剪、滚动历史|
+|MacTerminalInputIMEAccessibilityTests.swift|24、161、173（新增）|中日韩宽字符及换行、1,150 行裁剪、突发输出末行|
+|MacTerminalInputIMEAccessibilityTests+DeliveryAndHost.swift|115、116、144|分别等两块目标面板和观察者的粘贴模式|
+|MacTerminalSelectionScrollLinksTests.swift|152、248|双击、三击及扩展选区|
+|MacAppStoreSandboxComplianceTests.swift|30|进程内终端首屏|
+|M3DiffAndSourceControlSecurityTests.swift|105、126|Review 粘贴模式开关|
+|TerminalCopyAndWorkspaceTests.swift|199|OSC 52 查询不能覆盖剪贴板|
+|TerminalKeyboardAndTypingTests.swift|98、117、132、136、144、170|Kitty、modifyOtherKeys、DEC 2026|
+|TerminalSplitAndPasteSanitizationTests.swift|46、66|括号粘贴及 Kitty 模式|
+|TerminalTabsAndInputMethodTests.swift|41|中文输入和 Kitty 协议|
+
+保留直接等可见事件的用法，包括 StageMatrix 等括号粘贴启用、OSC 52 等剪贴板变化、隐藏光标等视图状态。其余直接 drain 用于键盘或粘贴写出、绑定、选择和滚动操作，前面没有待确认的 fixture 输出。MacSessionDirectoryReviewTests 的 handle 是另一种传输。调用点复核见 calls-after.log。没有删除生产符号，移除了上述旧等待组合和临时注入的 allowRead，零命中命令及退出码见 symbols.log。
+
+### RED、GREEN 与负载
+
+- 新用例 testBurstOutputIncludesLastMultibyteLineAndModeChange 连发 8,192 段中文日志和含 emoji 的末行及括号粘贴转义，断言屏幕和模式都已更新。旧等待自然单跑通过（red.log 是首次基线），两条现场用例及新用例各加压 5 次也都通过（baseline.log）。未把这些记录算作 RED。
+- **RED**　在测试夹具流读取边界临时阻塞 output 交付，直到两条断言结束才放行，见 red-injection.diff。旧 drain 仍返回，粘贴模式与末行同时失败，1 项 2 处失败、退出码 65，见 held-red.log。故障注入只用于证明顺序窗口，已移除。
+- **GREEN**　新等待下，MAS Debug 的 14 个定向用例全部通过，0 失败，1.231 秒，见 green.log。原两项的 .rejectedTrimmed 和不得按行号回退等断言保持原样。
+- **加压**　`python3 -B .build/td-stress.py` 启动 12 个独立 CPU 工作进程，全部就绪后运行 `xcodebuild ... -test-iterations 20 -only-testing:... -only-testing:... test-without-building`。所有进程在测试期间保持运行，9.18 秒合计使用 78.74 秒 CPU 时间。一分钟负载 13.21→24.03，未复刻现场约 100。finally 关闭自有管道并逐个 wait，两轮负载的工作进程均为 12/12 正常退出，存活 0。未操作其他进程。见 baseline-load.log、load.log、stress.log 和 verification.log。
+
+|MAS 定向压力测试|连续通过|
+|---|---:|
+|MacTerminalBroadcastTargetAndViewportTests.testRejectedAnchoredSelectionClearsSelectionWithoutFallingBackToRowNumber|20/20|
+|MacTerminalInputIMEAccessibilityTests.testAnchoredSelectionUsesPresentedSnapshotRejectsTrimmedAndHandlesCJKReverseSoftWrap|20/20|
+
+全部命令、选择器与负载脚本在 [commands.txt](../phase-2-evidence/gate-determinism/terminal-delivery/commands.txt)。每次 xcodebuild 均先 `export TEST_RUNNER_AIRTTY_DATA_ROOT="$(mktemp -d /tmp/airtty-app.XXXXXX)"`，测试 TMPDIR 和 CFFIXED_USER_HOME 同根。沿用前项无版本库操作的临时工程，SSHMON_MAS_BUILD=YES，禁用签名。
+
+|静态检查|输出|
+|---|---|
+|bash scripts/check-go-file-size.sh|PASS，394 文件、69 既有例外|
+|bash .build/standards-apple-novcs.sh|PASS，28 条提示。临时副本沿用 rg 扫描替代 Git 枚举，IP 模式零命中，范围与受跟踪文件可能不同|
+|bash scripts/check-unwired-hooks.sh|PASS，135 项，123 已接线、12 已允许|
+|bash scripts/check-data-isolation.sh|PASS|
+
+**自查与边界**　唯一新增的锁体为 fixture 第 159 行的 `stateLock.withLock { $0.currentOffset }`，无框架调用、回调或通知。11 个 Swift 测试文件最大 486 行。无关联对象、全局表、反射、单例、swizzle、环境特例、场景标志、重复状态、didSet 修补、可选依赖回退、吞错、暂态游标、按时长猜测、重试或放宽断言。另改本报告、证据及 `docs/refactor/BACKLOG.md`。Real Metal 跨会话迁移超时只登记 P2，未改未跑。未运行全量门禁，本补项无其他未完成项。

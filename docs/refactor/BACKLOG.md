@@ -4,6 +4,7 @@
 
 | 日期 | 发现者 | 位置 | 问题 | 建议阶段 |
 | --- | --- | --- | --- | --- |
+| 2026-12-24 | GATE-determinism 补项 | `SwiftTermTests.TerminalRenderIsolationRealMetalTests/testRealMetal100CrossSessionMigrationsAndWindowMovesZeroWrongSessionPixels` | MAS 20261224-074204-48821 现场机器负载约 100 时超时。单独核查跨会话迁移、跨窗口移动的帧呈现等待及超时诊断，保留零错会话像素断言。 | P2 |
 | 2026-12-24 | GATE-determinism 补项 | 测试夹具及运行器的 `$TMPDIR` | 测试结束后大量临时目录未清理。现场估算 `airtty-cp-test` 约 5.7 万个、`TemporaryDirectory` 约 2.5 万个。按创建者定位来源，在所属任务退出且写入结束后回收本轮目录，覆盖异常退出路径，避免误删并行作业。 | P2 |
 | 2026-12-08 | Claude（审 P0-01） | `mesh/server/signal.go` 重连补发 / `handlers_inbox.go` | WS 重连补发判断过期用墙钟，HTTP 路径用 `SetClockForTest` 注入时钟，两处时钟来源不一致（P0-01 测试失败的根因）。审批链统一用服务端时钟源 | P3（3.3 审批链） |
 | 2026-12-08 | Claude（审 P0-01） | `mesh/netd/tun_bypass_darwin.go:50-54` 与 `tun_bypass_darwin_test.go:34` | 包级可变测试钩子 `darwinSandboxCheckFn` 被测试改写时，其他测试残留的 magicsock 拨号 goroutine 仍在读 → `go test -race` 报 DATA RACE（`TestDarwinSandboxPhysicalBindAndSysctlRouting`）。迁入 `mesh/conn/bypass` 时改为依赖注入，删除包级测试钩子 | P1（1.3） |
