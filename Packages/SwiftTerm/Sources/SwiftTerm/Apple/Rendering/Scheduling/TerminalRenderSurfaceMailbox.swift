@@ -15,12 +15,8 @@ final class TerminalSurfaceMailbox: Sendable {
         var pendingDeviceGeneration: UInt64?
         var pendingAsyncFailureSubmissionID: UInt64 = 0
         var waitingForInFlightRelease: Bool = false
-        var droppedTracker = TerminalDroppedPresentationTracker(
-            fastRetryCount: 3, baseDelay: .milliseconds(16), maxDelay: .milliseconds(500)
-        )
-        var pendingDroppedPresentationRetry: Bool = false
-        var pendingDroppedPresentationWasEffective: Bool = false
-        var pendingDroppedPresentationBackoffDeadline: ContinuousClock.Instant?
+        var lastDroppedSubmissionID: UInt64 = 0
+        var lastNonScreenSuccessID: UInt64 = 0
         var boundTicket: TerminalRenderAccessTicket?
         var activeBindingIdentity: TerminalBindingIdentity = .unbound
         var onBindingIdentityChanged: (@Sendable (TerminalBindingIdentity) -> Void)?
@@ -43,10 +39,8 @@ final class TerminalSurfaceMailbox: Sendable {
         let deviceGeneration: UInt64?
         let asyncFailureID: UInt64
         let completedSuccessID: UInt64
-        let droppedPresentationRetry: Bool
-        let droppedPresentationWasEffective: Bool
-        let droppedPresentationBackoffDeadline: ContinuousClock.Instant?
-        let hasUnpresentedTarget: Bool
+        let droppedID: UInt64
+        let acknowledgedID: UInt64
     }
 
     let storage: OSAllocatedUnfairLock<State>
@@ -85,9 +79,8 @@ final class TerminalSurfaceMailbox: Sendable {
     var latestPresentation: TerminalPresentationState { storage.withLock { $0.presentation } }
     var latestPolicy: TerminalSurfacePolicyState { storage.withLock { $0.policy } }
     var lastInputEventMediaTime: CFTimeInterval? { storage.withLock { $0.lastInputEventMediaTime } }
-    var lastCompletedSuccessSubmissionID: UInt64 { storage.withLock { $0.lastCompletedSuccessSubmissionID } }
     var lastPresentedSubmissionID: UInt64 { storage.withLock { $0.lastPresentedSubmissionID } }
-    var hasUnpresentedTarget: Bool { storage.withLock { $0.droppedTracker.hasUnpresentedTarget } }
+    var lastAcknowledgedID: UInt64 { storage.withLock { max($0.lastPresentedSubmissionID, $0.lastNonScreenSuccessID) } }
     var hasActiveGPUWork: Bool { storage.withLock { !$0.activeSubmissionIDs.isEmpty } }
     var surfaceInFlightCount: Int { storage.withLock { $0.activeSubmissionIDs.count } }
     var recentSubmissionRecords: [TerminalSubmissionCorrelationRecord] { storage.withLock { $0.submissionRecords.allRecords } }
@@ -134,15 +127,6 @@ final class TerminalSurfaceMailbox: Sendable {
             box.policy = policy
             box.presentation.interaction.isFocused = policy.isFocused
             box.presentation.accessibility = policy.accessibility
-            if wasRenderable && !nowRenderable {
-                box.droppedTracker.noteHidden()
-                box.pendingDroppedPresentationRetry = false
-                box.pendingDroppedPresentationBackoffDeadline = nil
-            } else if !wasRenderable && nowRenderable, box.droppedTracker.noteBecameVisible() {
-                box.pendingDroppedPresentationRetry = true
-                box.pendingDroppedPresentationWasEffective = box.droppedTracker.targetWasEffective
-                box.pendingDroppedPresentationBackoffDeadline = nil
-            }
             return (true, !wasRenderable && nowRenderable, wasRenderable && !nowRenderable, nowRenderable)
         }
     }
@@ -161,19 +145,12 @@ final class TerminalSurfaceMailbox: Sendable {
             let rebind = box.pendingRebind; box.pendingRebind = nil
             if rebind != nil { box.pendingCrossSessionTransition = false }
             let devGen = box.pendingDeviceGeneration; box.pendingDeviceGeneration = nil
-            let droppedRetry = box.pendingDroppedPresentationRetry
-            let droppedEffective = box.pendingDroppedPresentationWasEffective
-            let droppedBackoff = box.pendingDroppedPresentationBackoffDeadline
-            box.pendingDroppedPresentationRetry = false
-            box.pendingDroppedPresentationWasEffective = false
-            box.pendingDroppedPresentationBackoffDeadline = nil
             return DrainedControl(
                 rebind: rebind, policy: box.policy, deviceGeneration: devGen,
                 asyncFailureID: box.pendingAsyncFailureSubmissionID,
                 completedSuccessID: box.lastCompletedSuccessSubmissionID,
-                droppedPresentationRetry: droppedRetry, droppedPresentationWasEffective: droppedEffective,
-                droppedPresentationBackoffDeadline: droppedBackoff,
-                hasUnpresentedTarget: box.droppedTracker.hasUnpresentedTarget
+                droppedID: box.lastDroppedSubmissionID,
+                acknowledgedID: max(box.lastPresentedSubmissionID, box.lastNonScreenSuccessID)
             )
         }
     }
@@ -190,9 +167,6 @@ final class TerminalSurfaceMailbox: Sendable {
             box.activeSubmissionIDs.insert(id)
             box.inFlightSubmitTimes[id] = submitTime
             box.inFlightGPUSignposts[id] = SendableSignpostState(state: gpuSignpost)
-            box.droppedTracker.noteSubmitted(
-                sceneRevision: token.sceneRevision, isEffective: correlation.isEffectiveContentChange
-            )
             let record = TerminalSubmissionCorrelationRecord(
                 token: token, correlation: correlation, presentedSnapshot: snapshot,
                 gpuCompleted: false, isCrossSessionClear: isCrossSessionClear
@@ -265,7 +239,7 @@ final class TerminalSurfaceMailbox: Sendable {
             let (snapshot, presSp) = box.submissionRecords.takePresentation(id)
             guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else { return (false, presSp, nil) }
             if event.succeeded {
-                _ = box.droppedTracker.noteRealPresentation(sceneRevision: event.token.sceneRevision)
+                box.lastNonScreenSuccessID = max(box.lastNonScreenSuccessID, id)
                 if event.kind == .simulator, let snapshot, event.token.sceneRevision >= box.publishedSceneRevision {
                     box.publishedSnapshot = snapshot; box.publishedSceneRevision = event.token.sceneRevision
                 }
@@ -314,11 +288,6 @@ final class TerminalSurfaceMailbox: Sendable {
             )
             if mergedEvent.presentedTime > 0 && corr.nonScreenCompletionKind == nil {
                 box.lastPresentedSubmissionID = max(box.lastPresentedSubmissionID, id)
-                if box.droppedTracker.noteRealPresentation(sceneRevision: event.token.sceneRevision) {
-                    box.pendingDroppedPresentationRetry = false
-                    box.pendingDroppedPresentationWasEffective = false
-                    box.pendingDroppedPresentationBackoffDeadline = nil
-                }
                 var newlyPublished: TerminalPresentedSnapshot?
                 if let snapshot, event.token.sceneRevision >= box.publishedSceneRevision {
                     box.publishedSnapshot = snapshot; box.publishedSceneRevision = event.token.sceneRevision; newlyPublished = snapshot
@@ -334,19 +303,8 @@ final class TerminalSurfaceMailbox: Sendable {
                 return (true, latency, false, true, presSp, box.submissionRecords[id], mergedEvent, newlyPublished, newlyPublished != nil ? box.onPresentedSnapshot : nil)
             }
             if var rec = box.submissionRecords[id] { rec.correlation.presentedTime = 0; box.submissionRecords[id] = rec }
-            let wasAsyncFail = id <= box.pendingAsyncFailureSubmissionID && id > box.lastCompletedSuccessSubmissionID
-            var wakeRetry = false
-            if !wasAsyncFail && box.droppedTracker.hasUnpresentedTarget && id > box.lastPresentedSubmissionID {
-                let drop = box.droppedTracker.noteDropped(
-                    sceneRevision: event.token.sceneRevision, wasEffective: corr.isEffectiveContentChange, at: now
-                )
-                if drop.shouldRetry {
-                    box.pendingDroppedPresentationRetry = true
-                    box.pendingDroppedPresentationWasEffective = box.droppedTracker.targetWasEffective
-                    box.pendingDroppedPresentationBackoffDeadline = drop.retryDeadline
-                    wakeRetry = box.policy.isRenderable
-                }
-            }
+            box.lastDroppedSubmissionID = max(box.lastDroppedSubmissionID, id)
+            let wakeRetry = box.policy.isRenderable && id > box.lastPresentedSubmissionID
             return (true, nil, wakeRetry, false, presSp, box.submissionRecords[id], mergedEvent, nil, nil)
         }
         if let sp = out.presSp { diagnostics.signposter.endInterval(.presented, sp.state) }
@@ -357,29 +315,27 @@ final class TerminalSurfaceMailbox: Sendable {
         return (out.wake, out.realPresent)
     }
 
-    /// Retry a missing presentation even when no new output arrives. GPU capacity is already free.
-    func handleMissingPresentationWatchdog(
+    /// Close diagnostics for a missing callback. Only the surface decides about retry.
+    func recordMissingPresentation(
         upToSubmissionID: UInt64, now: ContinuousClock.Instant, diagnostics: TerminalRenderDiagnostics
-    ) -> (wasEffective: Bool, retryDeadline: ContinuousClock.Instant?)? {
-        let out = storage.withLock { box -> (retry: (Bool, ContinuousClock.Instant?)?, signposts: [SendableSignpostState], dropEvent: TerminalGPUPresentedEvent?) in
-            guard !box.isClosed, box.droppedTracker.hasUnpresentedTarget, upToSubmissionID > box.lastPresentedSubmissionID else { return (nil, [], nil) }
+    ) {
+        let out = storage.withLock { box -> (signposts: [SendableSignpostState], dropEvent: TerminalGPUPresentedEvent?) in
+            guard !box.isClosed, upToSubmissionID > box.lastPresentedSubmissionID else { return ([], nil) }
             let signposts = box.submissionRecords.drainPresentations(through: upToSubmissionID)
             var dropEvent: TerminalGPUPresentedEvent?
             if var rec = box.submissionRecords[upToSubmissionID] {
                 rec.correlation.presentedTime = 0; box.submissionRecords[upToSubmissionID] = rec
                 dropEvent = TerminalGPUPresentedEvent(token: rec.token, presentedTime: 0, callbackInvokedTime: now, correlation: rec.correlation)
             }
-            let drop = box.droppedTracker.noteDropped(sceneRevision: box.droppedTracker.targetSceneRevision, wasEffective: box.droppedTracker.targetWasEffective, at: now)
-            return (drop.shouldRetry ? (box.droppedTracker.targetWasEffective, drop.retryDeadline) : nil, signposts, dropEvent)
+            return (signposts, dropEvent)
         }
         for sp in out.signposts { diagnostics.signposter.endInterval(.presented, sp.state) }
         if let event = out.dropEvent { diagnostics.recordPresentation(event: event, inputToPresentDuration: nil) }
-        return out.retry
     }
 
     static func resetDroppedPresentationState(_ box: inout State) {
-        box.droppedTracker.reset(); box.pendingDroppedPresentationRetry = false
-        box.pendingDroppedPresentationWasEffective = false; box.pendingDroppedPresentationBackoffDeadline = nil
+        box.lastDroppedSubmissionID = 0
+        box.lastNonScreenSuccessID = 0
     }
     static func drainAllSignposts(_ box: inout State) -> ([SendableSignpostState], [SendableSignpostState]) {
         let gpu = Array(box.inFlightGPUSignposts.values)

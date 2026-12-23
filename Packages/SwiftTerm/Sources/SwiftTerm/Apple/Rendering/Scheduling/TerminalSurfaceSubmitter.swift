@@ -414,8 +414,7 @@ struct TerminalSurfaceSubmitter {
             sessionSwitchClearColor: flags.sessionSwitchClearColor, presentation: presentation,
             decision: decision, reasons: reasons, targetSize: targetSize
         )
-        if resolved.didBuild { flags.needsPresentation = true }
-        guard flags.needsPresentation, let scene = resolved.scene, scene.hasRenderAccess, let ctx = resolved.context else {
+        guard flags.demand.isReady, let scene = resolved.scene, scene.hasRenderAccess, let ctx = resolved.context else {
             return .noScene(didBuild: resolved.didBuild, didTransform: resolved.didTransform)
         }
         switch prepareResourcesWithDiagnostics(for: scene) {
@@ -433,7 +432,7 @@ struct TerminalSurfaceSubmitter {
         case .deviceInvalidated:
             return .failed(outcome: .deviceInvalidated, didBuild: resolved.didBuild, didTransform: resolved.didTransform, isDeviceInvalidated: true, isFatal: false)
         case .fatalShaderError(let message):
-            diagnostics.recordFailedSubmission(); flags.needsPresentation = false
+            diagnostics.recordFailedSubmission(); flags.demand.stopAfterFatalError()
             return .failed(outcome: .fatalError(message), didBuild: resolved.didBuild, didTransform: resolved.didTransform, isDeviceInvalidated: false, isFatal: true)
         }
     }

@@ -194,12 +194,14 @@ struct TerminalEraseCoalescingController: Sendable {
 /// Reset ONLY after an actual successful GPU completion (B6.4 — never reset on submit alone).
 struct TerminalRetryBackoffController: Sendable {
     let baseDelay: Duration
+    let immediateRetries: Int
     let maxDelay: Duration
 
     private(set) var consecutiveFailures: Int = 0
     private var retryNotBefore: ContinuousClock.Instant?
 
-    init(baseDelay: Duration = .milliseconds(8), maxDelay: Duration = .milliseconds(250)) {
+    init(baseDelay: Duration = .milliseconds(8), maxDelay: Duration = .milliseconds(250), immediateRetries: Int = 0) {
+        self.immediateRetries = immediateRetries
         self.baseDelay = baseDelay
         self.maxDelay = maxDelay
     }
@@ -207,7 +209,8 @@ struct TerminalRetryBackoffController: Sendable {
     @discardableResult
     mutating func recordFailure(at now: ContinuousClock.Instant) -> ContinuousClock.Instant {
         consecutiveFailures += 1
-        let shift = min(consecutiveFailures - 1, 10)
+        guard consecutiveFailures > immediateRetries else { return now }
+        let shift = min(consecutiveFailures - immediateRetries - 1, 10)
         let multiplier = UInt64(1 << shift)
         let baseNs = TerminalTimingRingBuffer.nanoseconds(from: baseDelay)
         let maxNs = TerminalTimingRingBuffer.nanoseconds(from: maxDelay)
@@ -236,120 +239,5 @@ struct TerminalRetryBackoffController: Sendable {
         }
         retryNotBefore = nil
         return (false, nil)
-    }
-}
-
-/// Tracks the latest unpresented target scene revision without any permanent frame-dropping cap (B6.1).
-///
-/// Behavior:
-/// - First `fastRetryCount` (3) dropped presentations retry immediately on the next display-link tick.
-/// - Subsequent drops enter bounded exponential backoff (`baseDelay`..`maxDelay`) — NEVER dropping permanently.
-/// - Only cleared when a real non-zero `presentedTime > 0` confirms `sceneRevision >= targetSceneRevision`.
-/// - Pauses retry timer while hidden (`noteHidden`) and proactively retries immediately on visibility resume.
-struct TerminalDroppedPresentationTracker: Sendable {
-    let fastRetryCount: Int
-    let baseDelay: Duration
-    let maxDelay: Duration
-
-    private(set) var targetSceneRevision: UInt64 = 0
-    private(set) var targetWasEffective: Bool = false
-    private(set) var droppedAttempts: Int = 0
-    private var retryNotBefore: ContinuousClock.Instant?
-
-    init(
-        fastRetryCount: Int = 3,
-        baseDelay: Duration = .milliseconds(16),
-        maxDelay: Duration = .milliseconds(500)
-    ) {
-        self.fastRetryCount = max(1, fastRetryCount)
-        self.baseDelay = baseDelay
-        self.maxDelay = maxDelay
-    }
-
-    var hasUnpresentedTarget: Bool { targetSceneRevision > 0 }
-
-    mutating func noteSubmitted(sceneRevision: UInt64, isEffective: Bool) {
-        if sceneRevision > targetSceneRevision {
-            targetSceneRevision = sceneRevision
-            // Fresh scene gets fresh fast-retry budget while keeping any pending effective flag.
-            droppedAttempts = 0
-            retryNotBefore = nil
-        }
-        if isEffective {
-            targetWasEffective = true
-        }
-    }
-
-    /// Clears the target ONLY when `presentedSceneRevision >= targetSceneRevision`.
-    /// An older in-flight submission presenting NEVER clears a newer unpresented target (B6.1).
-    @discardableResult
-    mutating func noteRealPresentation(sceneRevision: UInt64) -> Bool {
-        guard targetSceneRevision > 0, sceneRevision >= targetSceneRevision else {
-            return false
-        }
-        reset()
-        return true
-    }
-
-    /// Records a `presentedTime == 0` drop. Returns whether immediate fast retry applies and any backoff deadline.
-    mutating func noteDropped(
-        sceneRevision: UInt64,
-        wasEffective: Bool,
-        at now: ContinuousClock.Instant
-    ) -> (shouldRetry: Bool, isFastRetry: Bool, retryDeadline: ContinuousClock.Instant?) {
-        if sceneRevision > targetSceneRevision {
-            targetSceneRevision = sceneRevision
-        }
-        if wasEffective {
-            targetWasEffective = true
-        }
-        guard targetSceneRevision > 0 else {
-            return (false, false, nil)
-        }
-        droppedAttempts += 1
-        if droppedAttempts <= fastRetryCount {
-            retryNotBefore = nil
-            return (true, true, nil)
-        }
-        let backoffStep = droppedAttempts - fastRetryCount - 1
-        let shift = min(backoffStep, 10)
-        let multiplier = UInt64(1 << shift)
-        let baseNs = TerminalTimingRingBuffer.nanoseconds(from: baseDelay)
-        let maxNs = TerminalTimingRingBuffer.nanoseconds(from: maxDelay)
-        let scaled = baseNs.multipliedReportingOverflow(by: multiplier)
-        let delayNs = scaled.overflow ? maxNs : min(maxNs, scaled.partialValue)
-        let deadline = now.advanced(by: .nanoseconds(Int64(min(delayNs, UInt64(Int64.max)))))
-        retryNotBefore = deadline
-        return (true, false, deadline)
-    }
-
-    mutating func noteHidden() {
-        retryNotBefore = nil
-    }
-
-    /// Resets backoff and returns whether an unpresented target must proactively retry on becoming visible.
-    @discardableResult
-    mutating func noteBecameVisible() -> Bool {
-        droppedAttempts = 0
-        retryNotBefore = nil
-        return targetSceneRevision > 0
-    }
-
-    mutating func evaluate(at now: ContinuousClock.Instant) -> (isBackedOff: Bool, deadline: ContinuousClock.Instant?) {
-        guard targetSceneRevision > 0, let deadline = retryNotBefore else {
-            return (false, nil)
-        }
-        if now < deadline {
-            return (true, deadline)
-        }
-        retryNotBefore = nil
-        return (false, nil)
-    }
-
-    mutating func reset() {
-        targetSceneRevision = 0
-        targetWasEffective = false
-        droppedAttempts = 0
-        retryNotBefore = nil
     }
 }

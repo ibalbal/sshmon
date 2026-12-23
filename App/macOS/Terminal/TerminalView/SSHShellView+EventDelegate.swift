@@ -46,7 +46,6 @@ extension SSHShellView {
         }
         let resolvedClear = clearColor ?? SSHTerminalAppearance.presentationBuilder.clearColor(for: appearanceInput)
         self.surfaceHost?.bind(source: driver.renderSource, clearColor: resolvedClear)
-        self.surfaceHost?.updateSurfacePolicy(currentSurfacePolicy())
         recomputeLayoutAndCommitIfNeeded(force: true)
     }
 
@@ -59,7 +58,6 @@ extension SSHShellView {
             let resolvedClear = clearColor ?? SSHTerminalAppearance.presentationBuilder.clearColor(for: appearanceInput)
             surfaceHost.bind(source: driver.renderSource, clearColor: resolvedClear)
         }
-        surfaceHost.updateSurfacePolicy(currentSurfacePolicy())
         recomputeLayoutAndCommitIfNeeded(force: true)
     }
 
@@ -87,7 +85,6 @@ extension SSHShellView {
         }
         let resolvedClear = SSHTerminalAppearance.presentationBuilder.clearColor(for: appearanceInput)
         surfaceHost.bind(source: driver.renderSource, clearColor: resolvedClear)
-        surfaceHost.updateSurfacePolicy(currentSurfacePolicy())
         recomputeLayoutAndCommitIfNeeded(force: true)
     }
 
@@ -100,6 +97,7 @@ extension SSHShellView {
         surfaceHost?.eventDelegate = nil
         surfaceHost = nextHost
         nextHost.eventDelegate = self
+        nextHost.updateInteraction(.focus(window?.isKeyWindow == true && ownsInputResponder, at: .now))
         if let hostedView = nextHost.hostedSurfaceView, hostedView.superview !== self {
             CATransaction.begin()
             CATransaction.setDisableActions(true)

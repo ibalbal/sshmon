@@ -17,8 +17,9 @@ final class MacWindowRenderHost: MacWindowRenderThreadProviding {
     private(set) var windowRenderThread: TerminalWindowRenderThread?
     private weak var window: NSWindow?
     private var observers: [NotificationObserverToken] = []
-    private var installedCadenceWindowNumber: Int?
-    private var installedCadenceScreenNumber: UInt32?
+    private weak var cadenceRoot: NSView?
+    private var applicationIsActive = NSApp.isActive
+    private let panes = NSHashTable<MacTerminalSurfaceView>.weakObjects()
     private var isInvalidated = false
 
     init(window: NSWindow, label: String) {
@@ -37,6 +38,7 @@ final class MacWindowRenderHost: MacWindowRenderThreadProviding {
     }
 
     var displayMaxRefreshRateHz: Int {
+        guard applicationIsActive, window?.occlusionState.contains(.visible) == true else { return 30 }
         let fps = window?.screen?.maximumFramesPerSecond
             ?? NSScreen.main?.maximumFramesPerSecond
             ?? 60
@@ -44,17 +46,37 @@ final class MacWindowRenderHost: MacWindowRenderThreadProviding {
     }
 
     func refreshDisplayCadence(for view: NSView) {
-        guard !isInvalidated, let thread = windowRenderThread, let hostWindow = view.window else {
-            return
+        guard let window, view.window === window, !isInvalidated else { return }
+        installClockIfNeeded(in: window)
+        if let pane = view as? MacTerminalSurfaceView {
+            panes.add(pane)
+            publishWindowPolicy(in: window, to: [pane])
         }
-        let screenNumber = Self.screenNumber(for: hostWindow.screen)
-        if installedCadenceWindowNumber == hostWindow.windowNumber,
-           installedCadenceScreenNumber == screenNumber {
-            return
+    }
+
+    private func installClockIfNeeded(in window: NSWindow) {
+        guard let root = window.contentView, root !== cadenceRoot else { return }
+        cadenceRoot = root
+        windowRenderThread?.installCadenceClock(for: root)
+    }
+
+    // macOS inactivity is a pacing hint, unlike suspension in the background on iOS.
+    // The pane supplies only its local attachment, focus, accessibility and pixel geometry.
+    private func publishWindowPolicy(in window: NSWindow, to views: [MacTerminalSurfaceView]) {
+        let rate = displayMaxRefreshRateHz
+        let minimized = window.isMiniaturized
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        for pane in views {
+            guard pane.window === window else {
+                panes.remove(pane)
+                continue
+            }
+            var policy = pane.surfacePolicy
+            policy.isWindowMinimized = minimized
+            policy.displayMaxRefreshRateHz = rate
+            policy.isLowPowerModeEnabled = lowPower
+            pane.updateSurfacePolicy(policy)
         }
-        installedCadenceWindowNumber = hostWindow.windowNumber
-        installedCadenceScreenNumber = screenNumber
-        thread.installCadenceClock(for: view)
     }
 
     func captureOffscreen(
@@ -76,8 +98,8 @@ final class MacWindowRenderHost: MacWindowRenderThreadProviding {
         }
         isInvalidated = true
         observers.removeAll()
-        installedCadenceWindowNumber = nil
-        installedCadenceScreenNumber = nil
+        cadenceRoot = nil
+        panes.removeAllObjects()
         let thread = windowRenderThread
         windowRenderThread = nil
         if let thread {
@@ -92,21 +114,39 @@ final class MacWindowRenderHost: MacWindowRenderThreadProviding {
     // MARK: - Private Helpers
 
     private func installWindowObservers(for window: NSWindow) {
-        let refresh: @MainActor () -> Void = { [weak self] in
-            guard let self, let contentView = self.window?.contentView else { return }
-            self.installedCadenceScreenNumber = nil
-            self.refreshDisplayCadence(for: contentView)
-        }
-        observers = [
-            NotificationObserverToken(
-                name: NSWindow.didChangeScreenNotification,
-                object: window
-            ) { _ in Task { @MainActor in refresh() } },
-            NotificationObserverToken(
-                name: NSWindow.didChangeBackingPropertiesNotification,
-                object: window
-            ) { _ in Task { @MainActor in refresh() } }
+        let windowEvents: [Notification.Name] = [
+            NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
+            NSWindow.didDeminiaturizeNotification, NSWindow.didResizeNotification,
+            NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification
         ]
+        let appEvents = [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification]
+        observers = (windowEvents + appEvents).map { name in
+            NotificationObserverToken(name: name, object: appEvents.contains(name) ? NSApp : window) { [weak self] _ in
+                // AppKit delivers these lifecycle notifications on the main thread.
+                MainActor.assumeIsolated { self?.windowDidChange(name) }
+            }
+        }
+    }
+
+    private func windowDidChange(_ name: Notification.Name) {
+        guard let window else { return }
+        installClockIfNeeded(in: window)
+        switch name {
+        case NSApplication.didBecomeActiveNotification: applicationIsActive = true
+        case NSApplication.didResignActiveNotification: applicationIsActive = false
+        default: break
+        }
+        publishWindowPolicy(in: window, to: panes.allObjects)
+        for pane in panes.allObjects {
+            guard let shell = pane.eventDelegate as? SSHShellView else { continue }
+            switch name {
+            case NSWindow.didMiniaturizeNotification: shell.cancelMomentumScrolling()
+            case NSWindow.didDeminiaturizeNotification: shell.handleWindowDeminiaturized()
+            case NSWindow.didChangeOcclusionStateNotification:
+                if window.occlusionState.contains(.visible) { shell.notifyViewport() }
+            default: break
+            }
+        }
     }
 
     private static func makeMetalRenderer(label: String) -> TerminalMetalRenderer? {
@@ -122,12 +162,5 @@ final class MacWindowRenderHost: MacWindowRenderThreadProviding {
             )
             return nil
         }
-    }
-
-    private static func screenNumber(for screen: NSScreen?) -> UInt32? {
-        guard let number = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-            return nil
-        }
-        return number.uint32Value
     }
 }

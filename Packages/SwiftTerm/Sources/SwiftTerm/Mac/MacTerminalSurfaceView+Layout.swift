@@ -11,23 +11,25 @@ extension MacTerminalSurfaceView {
 
     open override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        updatePaneAttachment()
         synchronizeWindowRenderThreadAttachment()
-        updateVisibilityAndBackingGeometry(notifyLayoutDelegate: true)
+        handleBoundsGeometryChanged(boundsSize: bounds.size)
     }
 
     open override func viewDidHide() {
         super.viewDidHide()
-        updateVisibilityPolicyOnly()
+        updatePaneAttachment()
     }
 
     open override func viewDidUnhide() {
         super.viewDidUnhide()
-        updateVisibilityAndBackingGeometry(notifyLayoutDelegate: false)
+        updatePaneAttachment()
+        handleBoundsGeometryChanged(boundsSize: bounds.size)
     }
 
     open override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        updateVisibilityAndBackingGeometry(notifyLayoutDelegate: true)
+        handleBoundsGeometryChanged(boundsSize: bounds.size)
         resolvedRenderThreadProvider()?.refreshDisplayCadence(for: self)
     }
 
@@ -142,13 +144,18 @@ extension MacTerminalSurfaceView {
 
     func synchronizeWindowRenderThreadAttachment() {
         let provider = resolvedRenderThreadProvider()
-        let targetThread = provider?.windowRenderThread
+        let targetThread = window == nil ? nil : provider?.windowRenderThread
         if targetThread != nil {
             syncCurrentMetalLayerGeometry(boundsSize: bounds.size, backingScale: currentBackingScale())
         }
         handoffCoordinator.setDesiredThread(targetThread)
         if targetThread != nil {
-            provider?.refreshDisplayCadence(for: self)
+            if let provider {
+                var policy = surfacePolicy
+                policy.displayMaxRefreshRateHz = provider.displayMaxRefreshRateHz
+                updateSurfacePolicy(policy)
+                provider.refreshDisplayCadence(for: self)
+            }
         }
     }
 
@@ -273,42 +280,10 @@ extension MacTerminalSurfaceView {
         eventDelegate?.terminalView(self, didChangeLayout: nextSnapshot)
     }
 
-    private func updateVisibilityPolicyOnly() {
-        let isVisible = window != nil && !isHiddenOrHasHiddenAncestor
-        var nextPolicy = surfacePolicy
-        nextPolicy.isVisible = isVisible
-        nextPolicy.isWindowMinimized = window?.isMiniaturized ?? false
-        updateSurfacePolicy(nextPolicy)
-    }
-
-    private func updateVisibilityAndBackingGeometry(notifyLayoutDelegate: Bool) {
-        let provider = resolvedRenderThreadProvider()
-        let scale = currentBackingScale()
-        syncCurrentMetalLayerGeometry(boundsSize: bounds.size, backingScale: scale)
-
-        let refreshHz = provider?.displayMaxRefreshRateHz
-            ?? window?.screen?.maximumFramesPerSecond
-            ?? surfacePolicy.displayMaxRefreshRateHz
-
-        var nextPolicy = surfacePolicy
-        nextPolicy.isVisible = window != nil && !isHiddenOrHasHiddenAncestor
-        nextPolicy.isWindowMinimized = window?.isMiniaturized ?? false
-        nextPolicy.displayMaxRefreshRateHz = max(1, refreshHz)
-
-        if let nextSnapshot = computeLayoutSnapshot(boundsSize: bounds.size, backingScale: scale) {
-            nextPolicy.drawableSize = nextSnapshot.drawableSize
-            if hasGeometryChanged(for: nextSnapshot) {
-                var nextLayoutPresentation = presentationState.layout
-                nextLayoutPresentation.layout = nextSnapshot
-                applyLayout(nextLayoutPresentation)
-                if notifyLayoutDelegate {
-                    eventDelegate?.terminalView(self, didChangeLayout: nextSnapshot)
-                }
-            }
-        } else {
-            nextPolicy.drawableSize = .zero
-        }
-        updateSurfacePolicy(nextPolicy)
+    private func updatePaneAttachment() {
+        var policy = surfacePolicy
+        policy.isVisible = window != nil && !isHiddenOrHasHiddenAncestor
+        updateSurfacePolicy(policy)
     }
 
     // MARK: - Canonical Top-Down <-> AppKit Coordinate Conversions
