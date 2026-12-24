@@ -202,6 +202,29 @@ extension MacColdRestoreAndLifecycleTests {
         await model.shutdown()
     }
 
+    /// Opening a Bot's own approval from the inbox shows that Bot's conversation, where
+    /// the approval bar for the request is.
+    func testBotsOwnApprovalOpensItsConversation() async throws {
+        _ = NSApplication.shared
+        let h = try makeIsolatedTestHarness(servers: [])
+        scheduleDirectoryCleanup(h.stateDir)
+        let model = h.model
+        let bot = model.workbenchBotStore.createBot(name: "Asks", primaryNodeID: reworkMac)
+        let wb = model.workbenchRouter.ensureWindow(selecting: reworkMac, focus: false)
+        XCTAssertNil(wb.state.selectedBotID)
+        let now = Date()
+        let approval = WorkbenchPendingApproval(id: "bot-own", requester: .bot(bot.id), nodeID: reworkMac,
+            nodeTitle: "This Mac", agentKind: .claude, toolName: "Bash", commandPreview: "make release",
+            targetPath: nil, riskTier: .tierB, createdAt: now, expiresAt: now.addingTimeInterval(300))
+        XCTAssertTrue(model.enqueueWorkbenchApproval(approval))
+        model.focusWorkbenchApproval(approval, in: wb)
+        XCTAssertEqual(wb.state.selectedBotID, bot.id)
+        XCTAssertEqual(wb.state.botStageMode, .conversation)
+        XCTAssertEqual(WorkbenchRootView.matchingApproval(in: model.allWorkbenchPendingApprovals, remoteTerminal: nil,
+            localPaneIDs: [], botRequesters: model.requesters(boundTo: bot))?.id, approval.id)
+        await model.shutdown()
+    }
+
     /// The typed identities encode as the bare UUIDs did: a manifest saved after the
     /// migration has the same bytes as one saved before it, so no data migration exists.
     func testLayoutManifestBytesAreUnchangedByTypedIdentity() throws {

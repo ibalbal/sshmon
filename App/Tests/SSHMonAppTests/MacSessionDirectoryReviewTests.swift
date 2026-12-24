@@ -71,9 +71,22 @@ extension MacColdRestoreAndLifecycleTests {
         let opened = try XCTUnwrap(model.directoryPane(ref))
         XCTAssertEqual(opened.core?.id, a.id.rawValue)
         _ = try await waitForAirTTYTerminalOutput(opened, containing: "private screen A")
+        // The tab the pane left no longer answers for it, so a write bound to the reopened
+        // pane reaches that pane and not the old core the tab still anchors.
+        XCTAssertNil(model.session(byTabID: originalTab)?.splitContainer.session(for: a.id))
+        XCTAssertTrue(model.remoteTab(containingPane: a.id) === model.session(byTabID: ref.tabID))
         if live {
             let resumed = try await nextAirTTYTestEvent(h.service.openedPTYHandles, "A resumed")
             XCTAssertEqual(resumed.ptySessionID, handle.ptySessionID)
+            try await waitForAirTTYTerminalState("reopened A writable") { opened.core?.writeTarget != nil }
+            let target = try XCTUnwrap(opened.core?.writeTarget)
+            let (writes, received) = AsyncStream<Data>.makeStream()
+            defer { received.finish() }
+            resumed.setWriteAction { received.yield($0) }
+            let outcome = await model.deliverTextToBoundWorkbenchTerminal("note for reopened A", target: target)
+            guard case .written = outcome else { return XCTFail("Bound paste must reach the reopened pane, got \(outcome)") }
+            let payload = try await nextAirTTYTestEvent(writes, "reopened A receives the note")
+            XCTAssertTrue(String(decoding: payload, as: UTF8.self).contains("note for reopened A"))
         } else {
             XCTAssertTrue(opened.isHistoryOnly)
             XCTAssertEqual(h.service.openedPTYRequests.count, 2)
