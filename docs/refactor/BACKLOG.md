@@ -291,3 +291,5 @@
   - 夹具在 `AirTTYNetdLifecycleTestSupport.swift:258–269` 用阻塞方式打开 gate，这段时间里收不到 stdin EOF。
   - 更好的做法：改用非阻塞 FIFO，直接复用 `SpawnedDaemonHandle.swift:66–81` 已有的退出事件，删掉退出码文件和目录监听。
   - 另外 `AirTTYNetdLifecycleTestSupport.swift:105–112,321–325`：kickstart 抛错时也会被记录，之后假客户端照样返回 8801，可能导致假通过。应答是否就绪要单独控制。
+- **P2 · 崩溃后上次画面缺尾段**（2026-12-24，P2-08c）：随 App 模式下强杀 App，恢复的「上次画面 · 只读」缺少强杀前约 15 秒的输出，且无缺口提示（证据 `phase-2-evidence/p2-08/e2e-mac.md`）。查存档写入节奏，决定是缩短间隔还是提示「最后 N 秒可能缺失」。
+- **P2 · 后台运行提示不可发现**（2026-12-24，P2-08c）：`NetdNoticeCallout` 只在 设置 → 组网与协作 中渲染（`MeshNetworkView.swift:203`），主窗口看不到「允许后台运行，会话才能保留」。建议在状态栏给出入口；需先出原型。
