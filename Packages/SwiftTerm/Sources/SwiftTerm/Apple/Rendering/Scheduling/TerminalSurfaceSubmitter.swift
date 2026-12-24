@@ -29,7 +29,6 @@ struct TerminalSurfaceSubmitter {
         let inputEventMediaTime: CFTimeInterval?
         let displayLinkWaitDuration: Duration?
         let isEffectiveContentChange: Bool
-        let isClearingForSessionSwitch: Bool
         let submissionID: UInt64
         let skipResourcePrepare: Bool
     }
@@ -186,7 +185,7 @@ struct TerminalSurfaceSubmitter {
             deviceGeneration: token.deviceGeneration,
             submittedTime: submitInstant,
             submittedMediaTime: submitMedia,
-            inputEventMediaTime: context.isClearingForSessionSwitch ? nil : context.inputEventMediaTime,
+            inputEventMediaTime: frameContext.isCrossSessionClear ? nil : context.inputEventMediaTime,
             displayLinkCallbackMediaTime: context.cadenceTick.flatMap { $0.timestamp > 0 ? $0.timestamp : nil },
             displayLinkTargetPresentationTime: context.cadenceTick.flatMap { $0.targetTimestamp > 0 ? $0.targetTimestamp : nil },
             displayLinkWaitDuration: context.displayLinkWaitDuration,
@@ -199,8 +198,8 @@ struct TerminalSurfaceSubmitter {
             token: token,
             correlation: correlation,
             ticket: context.scene.renderTicket,
-            snapshot: context.isClearingForSessionSwitch ? nil : context.scene.presentedSnapshot,
-            isCrossSessionClear: context.isClearingForSessionSwitch,
+            snapshot: frameContext.isCrossSessionClear ? nil : context.scene.presentedSnapshot,
+            isCrossSessionClear: frameContext.isCrossSessionClear,
             submitTime: submitInstant,
             gpuSignpost: gpuSp,
             presentSignpost: presSp, diagnostics: diagnostics
@@ -312,12 +311,13 @@ struct TerminalSurfaceSubmitter {
 
     func resolveScene(
         state: inout SceneResolveState, bindingTracker: TerminalRenderBindingTracker,
-        rowModel: any TerminalRowModeling, frame: TerminalRenderFrame, hasCompleteFrame: Bool,
-        isClearingForSessionSwitch: Bool, sessionSwitchClearColor: TerminalLinearColor?,
+        rowModel: any TerminalRowModeling, frame: TerminalRenderFrame, sessionSwitchClearColor: TerminalLinearColor?,
         presentation: TerminalPresentationState, decision: TerminalSchedulerDecision,
         reasons: RenderInvalidationReasons, targetSize: TerminalPixelSize
     ) -> ResolvedScene {
-        if isClearingForSessionSwitch && !hasCompleteFrame {
+        // DEC 2026 may withhold the first copy across multiple binds. Only a complete
+        // frame from this session can replace the target background.
+        guard let provenance = bindingTracker.frameProvenance else {
             let clearCtx = bindingTracker.captureContext(deviceGeneration: gpuBackend.deviceGeneration, isCrossSessionClear: true)
             guard clearCtx.sourceID != 0, clearCtx.isStillEligible(against: sessionGate) else {
                 return ResolvedScene(scene: nil, context: nil, didBuild: false, didTransform: false, isHeldPreErase: false)
@@ -349,8 +349,7 @@ struct TerminalSurfaceSubmitter {
             let scene: TerminalRenderScene? = (reasons.contains(.surface) || decision.blinkPhaseChanged) ? held : nil
             return ResolvedScene(scene: scene, context: scene != nil ? heldCtx : nil, didBuild: false, didTransform: false, isHeldPreErase: true)
         }
-        guard hasCompleteFrame, let provenance = bindingTracker.frameProvenance,
-              provenance.isStillEligible(against: sessionGate) else {
+        guard provenance.isStillEligible(against: sessionGate) else {
             return ResolvedScene(scene: nil, context: nil, didBuild: false, didTransform: false, isHeldPreErase: false)
         }
         state.heldPreEraseScene = nil; state.heldPreEraseContext = nil
@@ -410,7 +409,6 @@ struct TerminalSurfaceSubmitter {
         cache.clear()
         let resolved = resolveScene(
             state: &sceneState, bindingTracker: bindingTracker, rowModel: rowModel, frame: frame,
-            hasCompleteFrame: flags.hasCompleteFrame, isClearingForSessionSwitch: flags.isClearingForSessionSwitch,
             sessionSwitchClearColor: flags.sessionSwitchClearColor, presentation: presentation,
             decision: decision, reasons: reasons, targetSize: targetSize
         )

@@ -69,7 +69,7 @@ public struct TerminalRenderBindingTracker: Equatable, Sendable {
         let previous = appliedSourceID
         let crossSession = (previous != targetSourceID) || mailboxObservedCrossSession || (targetSourceID == 0 && previous != 0)
         appliedSourceID = targetSourceID; appliedBindingGeneration = targetBindingGeneration; appliedSurfaceGeneration = targetSurfaceGeneration
-        if crossSession { frameProvenance = nil }
+        if crossSession { clearFrameProvenance() }
         return TerminalRenderRebindDecision(
             previousAppliedSourceID: previous, targetSourceID: targetSourceID,
             targetBindingGeneration: targetBindingGeneration, targetSurfaceGeneration: targetSurfaceGeneration, isCrossSession: crossSession
@@ -119,11 +119,14 @@ struct TerminalBoundFrameCapture {
         copy: (any TerminalFrameProviding, inout TerminalRenderFrame) -> Bool
     ) -> TerminalValidatedCopyOutcome {
         guard source.sourceID == context.sourceID, context.isStillEligible(against: gate) else { return .invalidatedBeforeCopy }
-        let changed = copy(source, &frame)
-        guard !frame.isAccessRevoked, frame.renderTicket?.isVisible != false, context.isStillEligible(against: gate) else {
-            frame = TerminalRenderFrame()
+        // A rebind can invalidate this read without invalidating the last complete
+        // frame. Only applyRebind knows whether the session itself changed.
+        var candidate = frame
+        let changed = copy(source, &candidate)
+        guard !candidate.isAccessRevoked, candidate.renderTicket?.isVisible != false, context.isStillEligible(against: gate) else {
             return .invalidatedDuringCopy
         }
+        frame = candidate
         return .copied(changed: changed, context: context)
     }
 }
