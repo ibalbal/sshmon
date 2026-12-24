@@ -213,6 +213,7 @@ struct BenchReport: Codable {
     let streamLinesPerSecPerSession: Int
     let modes: [String: BenchModeResult]
     let notes: [String]
+    let pipeline: BenchPipeline
 }
 
 struct BenchModeResult: Codable {
@@ -235,6 +236,7 @@ struct CatBenchResult: Codable {
     let maxFrameIntervalMs: Double
     let p95FrameIntervalMs: Double
     let metalFramesDrawn: Int
+    let render: RenderFrameBench
 }
 
 struct ScrollBenchResult: Codable {
@@ -254,6 +256,10 @@ struct ScrollBenchResult: Codable {
     let metalAvgFPS: Double
     let metalWorst1sFPS: Double
     let metalMaxIntervalMs: Double
+    let render: RenderFrameBench
+    let chipInvalidations: Int
+    let statePublishDelta: Int
+    let chipReader: String
 }
 
 struct ConcurrentBenchResult: Codable {

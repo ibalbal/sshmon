@@ -29,19 +29,21 @@ extension TerminalPerformanceBaselineBench {
         )
         try await Task.sleep(for: .milliseconds(300))
 
+        // Same order as the Phase 0 report: the 100,000-line scrollback is resident
+        // before the five-session memory sample.
+        let (scrollResult, fallbackB, fpsB) = try await runScrollBench(
+            kind: kind,
+            scrollLines: scrollLines,
+            scrollSeconds: scrollSeconds,
+            fallbackFPS: fallbackFPS
+        )
+        try await Task.sleep(for: .milliseconds(300))
+
         let concurrentResult = try await runConcurrentBench(
             kind: kind,
             concurrentCount: concurrentCount,
             concurrentSeconds: concurrentSeconds,
             streamLinesPerSec: streamLinesPerSec,
-            fallbackFPS: fallbackFPS
-        )
-        try await Task.sleep(for: .milliseconds(300))
-
-        let (scrollResult, fallbackB, fpsB) = try await runScrollBench(
-            kind: kind,
-            scrollLines: scrollLines,
-            scrollSeconds: scrollSeconds,
             fallbackFPS: fallbackFPS
         )
         try await Task.sleep(for: .milliseconds(300))
@@ -83,7 +85,7 @@ extension TerminalPerformanceBaselineBench {
 
         try await Task.sleep(for: .milliseconds(100))
         vsyncA.reset()
-        let framesBefore = sessA.presentedFrameCount()
+        let renderSampler = RenderFrameSampler(surface: sessA.surfaceView)
 
         let catSuffix = String(UUID().uuidString.prefix(8))
         let doneCatToken = "__CAT_DONE_\(catSuffix)__"
@@ -101,6 +103,7 @@ extension TerminalPerformanceBaselineBench {
             duration: catDuration,
             targetFPS: vsyncA.targetFPS
         )
+        let render = renderSampler.finish(duration: catDuration)
         let catResult = CatBenchResult(
             elapsedSeconds: catDuration,
             throughputMiBPerSec: (payloadBytes / (1024.0 * 1024.0)) / catDuration,
@@ -110,7 +113,8 @@ extension TerminalPerformanceBaselineBench {
             vsyncDropRatePercent: catStats.dropRatePercent,
             maxFrameIntervalMs: catStats.maxIntervalMs,
             p95FrameIntervalMs: catStats.p95IntervalMs,
-            metalFramesDrawn: max(0, sessA.presentedFrameCount() - framesBefore)
+            metalFramesDrawn: render.presentedFrames,
+            render: render
         )
         return (catResult, usingMetal, cols, rows, vsyncA.isTimerFallback, vsyncA.targetFPS)
     }
@@ -166,15 +170,19 @@ extension TerminalPerformanceBaselineBench {
             scrollSteps += 1
         }
 
+        let publishBefore = Int(sessB.core?.statePublishCount ?? 0)
+        let (chipCounter, chipReader) = armChipCounter(for: sessB)
         let scrollStart = CACurrentMediaTime()
         vsyncB.reset()
-        let framesBefore = sessB.presentedFrameCount()
+        let renderSampler = RenderFrameSampler(surface: sessB.surfaceView)
         while CACurrentMediaTime() - scrollStart < scrollSeconds {
             try await Task.sleep(for: .milliseconds(50))
+            renderSampler.record()
         }
         viewB.applySmoothScroll(pixelDeltaY: 0, began: false, ended: true)
         let scrollEnd = CACurrentMediaTime()
         vsyncB.stop()
+        chipCounter.stop()
 
         let scrollElapsed = max(0.001, scrollEnd - scrollStart)
         let vsyncScrollStats = computeFrameStats(
@@ -182,7 +190,7 @@ extension TerminalPerformanceBaselineBench {
             duration: scrollElapsed,
             targetFPS: vsyncB.targetFPS
         )
-        let metalFrames = max(0, sessB.presentedFrameCount() - framesBefore)
+        let render = renderSampler.finish(duration: scrollElapsed)
         let scrollResult = ScrollBenchResult(
             fillElapsedSeconds: fillElapsed,
             scrollbackLinesActual: actualYBase,
@@ -196,10 +204,14 @@ extension TerminalPerformanceBaselineBench {
             vsyncP95IntervalMs: vsyncScrollStats.p95IntervalMs,
             vsyncP99IntervalMs: vsyncScrollStats.p99IntervalMs,
             vsyncMaxIntervalMs: vsyncScrollStats.maxIntervalMs,
-            metalFramesDrawn: metalFrames,
-            metalAvgFPS: Double(metalFrames) / scrollElapsed,
-            metalWorst1sFPS: vsyncScrollStats.worst1sFPS,
-            metalMaxIntervalMs: vsyncScrollStats.maxIntervalMs
+            metalFramesDrawn: render.presentedFrames,
+            metalAvgFPS: render.presentedAvgFPS,
+            metalWorst1sFPS: render.presentedWorst1sFPS,
+            metalMaxIntervalMs: render.maxPresentedIntervalMs,
+            render: render,
+            chipInvalidations: chipCounter.invalidations,
+            statePublishDelta: Int(sessB.core?.statePublishCount ?? 0) - publishBefore,
+            chipReader: chipReader
         )
         return (scrollResult, vsyncB.isTimerFallback, vsyncB.targetFPS)
     }
@@ -216,6 +228,7 @@ extension TerminalPerformanceBaselineBench {
         let gridSize = NSSize(width: 1400, height: 760)
         let windowC = makeBenchWindow(size: gridSize, title: "AirTTY Bench C [\(kind.label)] x\(concurrentCount)")
         let containerC = NSView(frame: NSRect(origin: .zero, size: gridSize))
+        let renderBridge = installRenderBridge(on: windowC, label: windowC.title)
         windowC.contentView = containerC
 
         var sessionsC: [ManagedBenchSession] = []
@@ -223,6 +236,7 @@ extension TerminalPerformanceBaselineBench {
         defer {
             vsyncC.stop()
             for s in sessionsC { s.stop() }
+            renderBridge.invalidate()
             windowC.contentView = nil
             windowC.close()
         }

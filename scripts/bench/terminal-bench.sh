@@ -5,7 +5,8 @@
 #
 # Measures three reproducible metrics inside the real hosted `SSH Mon.app`
 # process (via opt-in `TerminalPerformanceBaselineBench` XCTest target), across
-# BOTH local PTY (`LocalPTYSession`) and SSH (`SSHTerminalSession`):
+# BOTH netd-hosted local PTY (`LocalPTYSession` + `MacTerminalSurfaceView`) and
+# SSH (`SSHTerminalSession` + the same surface and window render thread):
 #
 #   (a) 50 MiB text `cat` throughput & dropped frames:
 #       - Generates a deterministic 50 MiB (52,428,800 bytes) ASCII log file
@@ -13,9 +14,8 @@
 #       - Runs `cat <file> && printf '\n<sentinel>\n'` inside an on-screen
 #         1120x680 Metal-enabled `SSHShellView` window.
 #       - Records wall-clock duration, throughput (MiB/s), main-thread
-#         `CADisplayLink` VSync dropped frames (interval > 1.5 * targetPeriod),
-#         P95/max main-thread frame interval (ms), and `MTKViewDelegate.draw(in:)`
-#         frame count via a zero-prod-change forwarding proxy.
+#         `CADisplayLink` stalls (interval > 1.5 * targetPeriod), and frames the
+#         window render thread actually presented (`presentedFrames`).
 #
 #   (b) 100,000-line scrollback continuous 10s scroll FPS:
 #       - Sets `changeScrollback(100_000)` and fills 100,000 numbered lines via
@@ -23,9 +23,9 @@
 #       - Drives `SSHShellView.smoothScroll(pixelDeltaY:began:ended:)` on every
 #         `CADisplayLink` VSync tick for 10s (bouncing between top & bottom at
 #         +/-140pt/tick).
-#       - Records average FPS, worst 1-second bucket FPS, worst instantaneous
-#         FPS (1 / maxDt), dropped frames, P95/P99/max frame interval (ms), and
-#         Metal `draw(in:)` average/worst-1s FPS.
+#       - Records main-thread scroll-step FPS and the render thread's presented
+#         FPS (average and worst 1s). On a 60 Hz panel the bench still requests
+#         a 120 Hz cadence and reports the rate the display link delivers.
 #
 #   (c) 5 concurrent streaming sessions — App RSS memory & CPU:
 #       - Opens 5 live side-by-side panes in a 1400x760 window; each runs a
@@ -63,7 +63,7 @@
 #   --lines-per-sec <int>         Lines/sec per concurrent session (default: 2000)
 #   --skip-build                  Use existing DerivedData test bundle (`test-without-building`)
 #   --out <path>                  Markdown output file
-#                                 (default: docs/refactor/phase-0-evidence/terminal-baseline.md)
+#                                 (default: docs/refactor/phase-2-evidence/p2-08/bench/terminal-bench.md)
 #   -h, --help                    Show this help text
 
 set -euo pipefail
@@ -85,7 +85,7 @@ CONCURRENT_SESSIONS="5"
 CONCURRENT_SECONDS="10"
 LINES_PER_SEC="2000"
 SKIP_BUILD=0
-OUT_MD="$ROOT/docs/refactor/phase-0-evidence/terminal-baseline.md"
+OUT_MD="$ROOT/docs/refactor/phase-2-evidence/p2-08/bench/terminal-bench.md"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -116,11 +116,15 @@ while [[ $# -gt 0 ]]; do
 done
 
 TMP_DIR="$(mktemp -d /tmp/airtty-term-bench.XXXXXX)"
+DATA_ROOT=""
 SSHD_PID=""
 cleanup() {
   if [[ -n "$SSHD_PID" ]] && kill -0 "$SSHD_PID" 2>/dev/null; then
     kill "$SSHD_PID" 2>/dev/null || true
     wait "$SSHD_PID" 2>/dev/null || true
+  fi
+  if [[ "$DATA_ROOT" == /tmp/airtty-app.* || "$DATA_ROOT" == /private/tmp/airtty-app.* ]]; then
+    rm -rf "$DATA_ROOT"
   fi
   rm -rf "$TMP_DIR"
 }
@@ -223,6 +227,25 @@ export CFFIXED_USER_HOME="$ROOT/.build/xcode-user"
 export SSHMON_SKIP_PREACTION_SYNC=1
 mkdir -p "$CLANG_MODULE_CACHE_PATH" "$CFFIXED_USER_HOME"
 
+# Same fixture and isolated data root as scripts/test-all.sh step_macos_app.
+# xcodebuild forwards TEST_RUNNER_* into the test host with the prefix removed.
+FIXTURE_DIR="$TMP_DIR/netd-fixture"
+echo "==> Building netd fixture from source into ${FIXTURE_DIR}..."
+bash "$ROOT/scripts/build-netd-fixture.sh" "$FIXTURE_DIR"
+unset AIRTTY_NETD_KILL_FIXTURE_DIR
+export TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="$FIXTURE_DIR"
+DATA_ROOT="$(mktemp -d /tmp/airtty-app.XXXXXX)"
+export TEST_RUNNER_AIRTTY_DATA_ROOT="$DATA_ROOT"
+export TEST_RUNNER_CFFIXED_USER_HOME="$DATA_ROOT"
+export TEST_RUNNER_TMPDIR="$DATA_ROOT"
+echo "App test data root: $DATA_ROOT"
+echo "netd fixture: $TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR"
+
+if ioreg -n Root -d1 -a 2>/dev/null | plutil -extract IOConsoleUsers.0.CGSSessionScreenIsLocked raw - 2>/dev/null | grep -qx true; then
+  echo "error: the screen is locked; the bench window cannot present frames. Unlock the Mac and rerun." >&2
+  exit 2
+fi
+
 XCODE_ACTION="test"
 if (( SKIP_BUILD == 1 )); then
   XCODE_ACTION="test-without-building"
@@ -262,8 +285,14 @@ xcodebuild -project SSHMon.xcodeproj -scheme SSHMon \
   "CLANG_MODULE_CACHE_PATH=$CLANG_MODULE_CACHE_PATH" \
   -only-testing:SSHMonAppTests/TerminalPerformanceBaselineBench/testRunTerminalPerformanceBaselineWhenRequested \
   "$XCODE_ACTION" >"$LOG_OUT" 2>&1 || {
-    echo "FAIL: xcodebuild benchmark run failed. Tail of log:" >&2
-    tail -n 80 "$LOG_OUT" >&2
+    echo "FAIL: xcodebuild benchmark run failed." >&2
+    mkdir -p "$(dirname "$OUT_MD")"
+    if [[ -n "$DATA_ROOT" && -f "$DATA_ROOT/mesh/netd.log" ]]; then
+      cp "$DATA_ROOT/mesh/netd.log" "$(dirname "$OUT_MD")/netd-failure.log" || true
+    fi
+    grep '\[AIRTTY-BENCH\]' "$LOG_OUT" >&2 || true
+    echo "Tail of log:" >&2
+    tail -n 40 "$LOG_OUT" >&2
     exit 1
   }
 
@@ -284,7 +313,7 @@ CPU_CORES="$(sysctl -n hw.ncpu 2>/dev/null || echo unknown)"
 MEM_GB="$(python3 -B -c "import subprocess; print(int(subprocess.check_output(['sysctl','-n','hw.memsize']).strip()) // (1024**3))")"
 OS_VER="$(sw_vers -productVersion 2>/dev/null || echo unknown)"
 OS_BUILD="$(sw_vers -buildVersion 2>/dev/null || echo unknown)"
-GIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+GIT_SHA="n/a"
 DISPLAY_INFO="$(system_profiler SPDisplaysDataType 2>/dev/null | awk -F': ' '/Display Type|Resolution|UI Looks like|Main Display|Chipset Model/{gsub(/^ +/,"",$1); printf "%s=%s; ",$1,$2}' || echo unavailable)"
 
 python3 -B - "$JSON_OUT" "$OUT_MD" "$HW_MODEL" "$CPU_BRAND" "$CPU_CORES" "$MEM_GB" "$OS_VER" "$OS_BUILD" "$GIT_SHA" "$SSH_TARGET_DESC" "$DISPLAY_INFO" <<'PYEOF'
@@ -295,9 +324,9 @@ data = json.loads(pathlib.Path(json_path).read_text(encoding="utf-8"))
 modes = data.get("modes", {})
 
 lines = [
-    "# Terminal Performance Baseline (Phase 0 · P0-02)",
+    "# Terminal Performance Run (Phase 2 · P2-08a)",
     "",
-    "> 供阶段 2（终端层：解析移出主线程、共享行模型、Metal 渲染、本机 PTY 迁入 `netd`）前后对比。",
+    "> 与 `docs/refactor/phase-0-evidence/terminal-baseline.md` 同设备、同 Debug 构建、同数据集。",
     "> 原始 JSON 数据同目录保存于 `" + pathlib.Path(md_path).with_suffix(".json").name + "`。",
     "",
     "## 1. 测试环境",
@@ -305,7 +334,7 @@ lines = [
     "| 项目 | 值 |",
     "| --- | --- |",
     f"| 采集时间 (UTC) | `{data['timestampISO8601']}` |",
-    f"| 基线提交 | `{git_sha}` |",
+    f"| 提交 | `{git_sha}` |",
     f"| 构建配置 | `Debug`（Hosted `SSH Mon.app` via `xcodebuild`, `SSHMON_MAS_BUILD=NO`） |",
     f"| 机型 | `{hw_model}` |",
     f"| CPU | `{cpu_brand}`（{cpu_cores} 核） |",
@@ -323,10 +352,8 @@ lines = [
     "  # 指定外部真实远端 SSH 主机：",
     "  # ./scripts/bench/terminal-bench.sh --ssh-host <host> --ssh-user <user> --ssh-key ~/.ssh/id_ed25519",
     "  ```",
-    "- **宿主与零产品代码侵入**：通过 `App/Tests/SSHMonAppTests/TerminalPerformanceBaselineBench.swift`（仅在 `TEST_RUNNER_AIRTTY_RUN_TERMINAL_BENCH=1` 时激活）在真实 `SSH Mon.app` 宿主进程内分别创建可见 `NSWindow`（`1120×680` 单窗 / `1400×760` 五窗格）与真实 `LocalPTYSession`（`forkpty`，**无** `TerminalOutputCoalescer`）及 `SSHTerminalSession`（Go `sshcore` 原生通道 + `TerminalOutputCoalescer`）。",
-    "- **帧率与掉帧采集**：",
-    "  - 主线程 `CADisplayLink`（`window.displayLink`，`preferredFrameRateRange = 60...maxFPS`）：连续回调间隔 `dt > 1.5 × (1/targetFPS)` 记为掉帧，掉帧数累加 `max(1, round(dt / targetPeriod) - 1)`，直接反映主线程解析阻塞。",
-    "  - `MTKViewDelegate` 转发代理：在不改动 `SwiftTerm` 的前提下记录每次 `MTKView.draw(in:)` 时间戳，统计真实 GPU 绘制帧数与 FPS。",
+    "- **宿主**：`TerminalPerformanceBaselineBench` 在真实 `SSH Mon.app` 内打开可见窗口。本机是 netd 托管的 `LocalPTYSession`，SSH 是 `SSHTerminalSession`。两者都用 `MacTerminalSurfaceView` 和窗口上的 `MacWindowRenderHost` 渲染线程。",
+    "- **帧率**：主线程 `CADisplayLink` 只衡量主线程阻塞。滚动帧率取渲染线程 `presentedFrames`（`MTLDrawable.presentedTime`）。无 ProMotion 时策略请求 120 Hz，并记下屏幕实际刷新率。",
     f"- **三组负载**：",
     f"  - **(a) 50 MiB `cat`**：确定性 `{data['payloadBytes']:,}` 字节（`{data['payloadBytes']/(1024*1024):.2f} MiB`，80 B/行）ASCII 日志文件，发送 `cat <file> && printf '\\n<sentinel>\\n'` 至终端末行命中哨兵。",
     f"  - **(b) 100,000 行 scrollback 滚动**：设置 `changeScrollback({data['scrollLinesTarget']:,})` 并经会话 `awk` 灌满 `{data['scrollLinesTarget']:,}` 行，随后在每个 `CADisplayLink` tick 调用 `SSHShellView.smoothScroll(pixelDeltaY: ±140pt)` 往返持续滚动 `{data['scrollSecondsTarget']:.0f}` 秒；分别输出平均 FPS、最差 1 秒窗口 FPS 与最差瞬时 FPS（`1 / maxDt`）。",
@@ -336,7 +363,7 @@ lines = [
     "",
     "### (a) `cat` 50 MiB 文本文件耗时与掉帧",
     "",
-    "| 会话模式 | 渲染器 | 网格 (col×row) | 耗时 (s) | 吞吐 (MiB/s) | 目标 Hz | VSync 回调数 | VSync 掉帧数 | 掉帧率 (%) | P95 帧间隔 (ms) | 最大主线程阻塞 (ms) | Metal `draw()` 帧数 |",
+    "| 会话模式 | 渲染器 | 网格 (col×row) | 耗时 (s) | 吞吐 (MiB/s) | 目标 Hz | VSync 回调数 | VSync 掉帧数 | 掉帧率 (%) | P95 帧间隔 (ms) | 最大主线程阻塞 (ms) | 上屏帧数 |",
     "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
 ]
 
@@ -357,7 +384,7 @@ lines += [
     "",
     "### (b) 100,000 行 scrollback 持续滚动 10 秒 FPS",
     "",
-    "| 会话模式 | 灌满耗时 (s) | 实际 `yBase` | 滚动步数 | VSync 平均 FPS | VSync 最差 1s FPS | 最差瞬时 FPS | VSync 掉帧 | P95 / P99 / Max (ms) | Metal 平均 FPS | Metal 最差 1s FPS | Metal `draw()` 总帧数 |",
+    "| 会话模式 | 灌满耗时 (s) | 实际 `yBase` | 滚动步数 | 主线程步进 FPS | 主线程最差 1s | 最差瞬时 FPS | 主线程掉帧 | P95 / P99 / Max (ms) | 上屏平均 FPS | 上屏最差 1s | 上屏帧数 |",
     "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |",
 ]
 
