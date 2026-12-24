@@ -1,0 +1,38 @@
+# MAC-restore-control · App 重启后恢复的终端都是只读：控制租约随存档持久化（P1，Grok 执行）
+
+**不要使用任何 MCP 工具、记忆工具、技能或子代理。**命令被拒绝时不要重试，直接继续。开始前先读：
+- `/Users/y/data/ios/sshmon/docs/refactor/cards/AGY-CODE-RULES.md`（违反即退回；含数据隔离硬规则）
+- `.claude/skills/emil-write-swift/SKILL.md`
+
+工作区：`/Users/y/data/ios/sshmon-wt/mac-restore-control`。只改：
+- `Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpoint*.swift`（**不含** `TerminalCheckpointPermits.swift`、`TerminalCheckpointStore*.swift`、`TerminalCheckpointCatalog.swift`）、`TerminalSessionCheckpointScheduler.swift`、`TerminalSessionRestoration.swift`、`AirTTYLocalPTYSessionController.swift`、`Connection/AirTTYPTYCloseTracker.swift`，及其测试；
+- `App/macOS/Terminal/Session/MacTerminalColdRestoreCoordinator.swift`、`App/iOS/Stores/TerminalStore+ColdRestore.swift`、`App/iOS/Stores/TerminalStore+Recovery.swift`，及 `App/Tests/**` 中相关测试；
+- `docs/refactor/cards/P2-00-interface.md` 第 971 行（只改这一条语义）、`docs/refactor/cards/MAC-restore-control.result.md`。
+需要改别的文件才能结构性修复时，停下写质询。不要运行 git，不要读 `.git`。所有命令都在前台运行并等待完成。
+
+## 现象（Claude 在签名版 C 上实测，证据 `docs/refactor/phase-2-evidence/p2-08/e2e-mac.md`「强退复测」）
+`kill -9` App 后重开：shell 进程与输出完全连续，但标签显示「正在旁观 · 只读 / 申请控制」，必须手动点才能输入。App 每次重启（崩溃、更新、退出再开）所有恢复的终端都这样。
+
+## 根因（Claude 读代码确认）
+- 冷恢复一律 `.observe`、`controlLease: nil`：`MacTerminalColdRestoreCoordinator.swift:305-310`、`322-327`，`AirTTYLocalPTYSessionController.swift:229`，`TerminalSessionRestoration.swift:372`，iOS `TerminalStore+ColdRestore.swift:165`、`TerminalStore+Recovery.swift:55`。来源是 P2-00 契约 `P2-00-interface.md:971`。
+- netd 早已支持「带有效租约的续接恢复为控制者」：`mesh/ptyhost/attach_leg.go:78-94`。控制者断开后租约仍有效（`detach.go:13-16` 不清租约）；租约按调用方身份匹配，不绑定进程实例（`close_verdict.go:37-70`）。任何其他设备申请或接管控制都会换发新租约，旧租约自动失效——所以用旧租约续接**不可能抢走别人的控制权**。
+- App 进程内重连已经用这条路径：`AirTTYPTYControlState.runningResumeOptions`（`AirTTYPTYCloseTracker.swift:99-127`）。缺的只是：租约只在内存里，存档里没有。
+
+## 契约改动（Claude 定）
+`P2-00-interface.md:971` 改为：「冷恢复使用存档中的控制租约：存档记录了本端作为控制者时的租约，则以 `.auto` + 该租约续接——租约仍有效即恢复为控制者，已失效则由 netd 给旁观者；存档没有租约则 `.observe`。冷恢复从不发送 `claim_control`。成功恢复画面、成功附着、恢复控制权仍是三个独立事实。」其余各条（不隐式 `requestControl()` 等）不变。
+
+## 要求
+1. `TerminalCheckpoint` 增加可选 `controlLease`（本端确认是 controller 且有非空租约时才写；变为 observer、收到新租约、会话结束时随下一次存档更新）。格式版本直接升级，不保留旧格式兼容（项目无已发布用户）。
+2. 「由存档得到续接参数」只写一处（SSHMonKit），复用 `runningResumeOptions` 的同一规则；Mac 与 iOS 的冷恢复全部调用它，删除各处手写的 `.observe, controlLease: nil`。
+3. 存档的写入与撤权语义不变（账号切换时存档照旧删除，租约随之消失）。
+4. 删除被取代的代码，报告列出删除的符号。
+
+## 测试（确定性，只等事件，不用 sleep；优先真实 netd 进程用例）
+- 本端为控制者 → 存档含租约 → 模拟 App 重启（新的 Core 与连接，同一调用方身份）冷恢复 → 角色为 controller，输入写入同一 shell。
+- 两次重启之间另一调用方接管了控制 → 冷恢复为 observer，原控制者不被降级。
+- 存档时本端为 observer → 存档无租约 → 冷恢复为 observer。
+- 冷恢复从不发送 `claim_control`（断言发出的帧）。
+- 跑修改包的全量 `swift test`；App 定向测试用 `.build/grok-tools/xctest.sh direct -only-testing:...`；收尾 `./scripts/test-all.sh --only app` 与 `--only standards`。
+
+## 报告
+`docs/refactor/cards/MAC-restore-control.result.md`：唯一的续接参数构造点；删除的符号；测试命令与 summary；改动文件清单；质询。
