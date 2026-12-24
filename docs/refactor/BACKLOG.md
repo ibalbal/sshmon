@@ -268,3 +268,6 @@
 - **出现 1 次 · `MacDaemonLifecycleTests.testWithAppRelaunchesAChildThatExited76AtOnce`**（direct 20261224-100509-54717；单独重跑 3/3 通过）：期望退出码 76 之后不退避，实际记了 1.0 秒退避。猜测：App 察觉 netd 退出有两个来源，连接断开和进程退出码。如果连接断开先被当作崩溃处理，就会先退避，等退出码 76 到达时已经晚了。这是「两个来源」型竞态，用户影响是 netd 自我升级时偶尔多等 1 秒。
 - **出现 1 次 · Go `TestReplacedExecutableExitsWithBinaryReplaced`、`TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap`**（render-rebind direct 20261224-090338-35028，该次运行因源码中途变化已作废；单独重跑均为 3/3 通过）。
 - **出现 2 次 · SSHMonKit `testRealSocketHandoffUnderFullL2PreservesStrictFIFOForConcurrentWrites` / ConnectionPTYSessionsTests FIFO 交接**（mas 20261223-223220-10323、direct 20261224-085426-5065）：两次都发生在其他代理并行加压时。下次在机器空闲时再出现就开卡。
+- **P2 · 「回到最新」计数的两处小重复**（P2-07 gatefix 第 2 轮审查，2026-12-24）：
+  - 封顶数同时写在 `JumpToLatestHint.countCeiling` 和文案键 `"999+ 行新输出"` 里。
+  - `.newLines(count:capped:)` 中的 `capped` 可以从 `count` 推导出来。这是 Claude 卡片里的设计，应改为只带 `count`，再由一个计算属性判断是否封顶。
