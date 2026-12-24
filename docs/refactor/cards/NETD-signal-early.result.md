@@ -88,3 +88,130 @@ ok  sshmon/mesh/netd/cmd/sshmon-netd  274.978s
 ## 质询 / 未完成
 
 无质询。未做全量 `./scripts/test-all.sh`（卡要求的是 `--only go` 和 `--only standards`）。修复前的 RED 输出没有记下来。
+
+## 返工 1
+
+上一轮把可取消的等锁放进 `Config.Context`，nil 再回退成 `context.Background()`，并且 `Start` 失败后如果 `Close` 期间才收到信号会返回 0。返工改成：ctx 只作为 `NewDaemon` 的参数，用完即丢；`Start` 的错误一律向外返回；等锁的重试直接 `select` 上下文和 `time.After`；取消测试用 `synctest.Wait` 确认已经堵在重试里。没有在产品代码里加进程测试用的同步屏障。
+
+`Start` 看不到信号 ctx（ctx 不进 `Daemon`）。所以「信号让 Start 半途停住」不会变成 `Start` 的返回值。采用的语义：`Start` 返回了错误就返回这个错误，哪怕此时信号已经到了；退出码 0 只发生在 `Start` 还没返回错误的时候——等锁被取消（`NewDaemon` 返回 `context.Canceled`，没有 daemon），或者锁已经拿到、`Start` 尚未调用时 ctx 已取消（唯一的 `defer` 里 `Close`，再返回 nil）。信号若赶在一次成功的 `Start` 进行中到达，走和运行中一样的退出：`select` 看到 ctx，`Close`，退出 0。
+
+### 1. ctx 作为参数
+
+删除 `Config.Context`（原 `daemon_startup.go:40`）。`NewDaemon(ctx context.Context, cfg Config)`（`daemon_startup.go:47`）把 ctx 只传给 `acquireStateDirLock`（`daemon_startup.go:51`），不写入 `cfg`，因此也不会进 `d.cfg`。
+
+`acquireStateDirLock`（`state_lock.go:44`）删掉 `ctx == nil` 时换成 `context.Background()` 的回退（原 `state_lock.go:46-48`）。ctx 为空会在 `ctx.Err()` 处 panic。
+
+调用点 60 处，全部迁完。`NewDaemon(` 命中 62 行：1 行是函数定义，1 行是 `e2e_integration_test.go:257` 的错误文案，其余 60 行都是调用。
+
+- 进程入口：`main.go:173` 传入 `signal.NotifyContext` 的 ctx。
+- 嵌入式引擎：`mesh_engine.go:103` 的 `startDaemon(ctx)` 在 `mesh_engine.go:107` 把 ctx 交给 `NewDaemon`。`ensureDaemon`（`mesh_engine.go:152`）和 `restartDaemon`（`mesh_engine.go:185`）把自己已有的 ctx 传下去。`EnsureDaemon` / `getDaemonForPeer` 没有调用方 ctx，仍用 `context.Background()`。
+- 测试：有 `*testing.T` 的调用改成 `t.Context()`。
+
+字段残留：`cfg.Context`、`Config.Context`、`Context context.Context` 在 `mesh/` 下无命中。`grep -rn "Config{" mesh | grep Context` 这条管道命令未被执行；同一行同时出现 `Config{` 和 `Context` 的，是 `NewDaemon(t.Context(), Config{...})` 这种新调用，不是结构体字段。`Context:` 在 `mesh/netd` 里只剩 `DialContext`、`NetDialContext`、`BaseContext`。
+
+### 2. 不吞掉 Start 的错误
+
+`runDaemonCmd`（`main.go:124`）改成命名返回值。`NewDaemon` 成功之后只注册一次 `defer`（`main.go:192-204`）调用 `d.Close`：`err != nil` 时保留原错误；`err == nil` 时才采用 `Close` 的错误，然后再看 `BinaryReplaced`（退出 76）。
+
+`Start` 失败（`main.go:211-213`）直接 `return err`。信号若在这次 `Close` 期间才到，不再把结果改成 nil。`Close` 今天的实现固定返回 nil（`daemon.go:463`），所以这条路径实际送出的就是 `Start` 的错误。
+
+信号在 `Start` 之前：`NewDaemon` 返回 `context.Canceled` 时还没有 daemon（`main.go:185-187`），返回 nil；已经有 daemon 但还没调用 `Start`（`main.go:208-210`）则靠同一个 `defer` 收尾后返回 nil。`--exit-with-parent` 和 `ShutdownCh` 仍走原来的 `select`（`main.go:223-225`）。
+
+### 3. 计时器
+
+`lockWithin`（`state_lock.go:91-95`）改为：
+
+```go
+select {
+case <-ctx.Done():
+    return ctx.Err()
+case <-time.After(lockRetryInterval):
+}
+```
+
+删掉 `time.NewTimer`、`timer.Stop` 和 `<-timer.C`。`state_lock.go` 里这三处都不再出现。
+
+### 4. 确定性测试
+
+`TestCancelledLockWaitDoesNotTakeTheLock`（`state_lock_test.go:113`）包进 `synctest.Test`。waiter 启动后 `synctest.Wait()`（`state_lock_test.go:144`）返回时，它已经堵在重试的 `select` 上（`flock` 带 `LOCK_NB`，立刻得到「锁被持有」，随后才堵在气泡内的 `ctx.Done()` 和 `time.After` 上）。然后再取消，第二次 `Wait`（`state_lock_test.go:161`）确认 waiter 已结束。真实 flock 可以放进气泡：它不长期停在系统调用里。没有改用 sleep。
+
+`TestLockWaitForeverOutlastsAFiniteWaitAndTakesOver` 里的 150ms 仍是「有限等待必须走到截止时间」的断言，不是为了碰调度。
+
+### 删除的符号
+
+- 字段 `Config.Context`
+- `acquireStateDirLock` 里 `ctx == nil` 回退到 `context.Background()`
+- `lockWithin` 里的 `timer`、`timer.Stop`、排空 `timer.C`
+
+没有新增导出符号。`NewDaemon` 的签名从 `NewDaemon(cfg Config)` 改为 `NewDaemon(ctx context.Context, cfg Config)`，旧签名无残留。
+
+```
+rg -n 'cfg\.Context|Context[[:space:]]+context\.Context' mesh/netd/daemon_startup.go
+rg -n 'if ctx == nil' mesh/netd/state_lock.go
+rg -n 'NewTimer\(lockRetryInterval\)|timer\.Stop' mesh/netd/state_lock.go
+```
+
+三处均为零命中。
+
+### 测试
+
+Go 为 `/opt/homebrew/opt/go@1.25/bin/go`（go1.25.14），`GOPATH` / `GOMODCACHE` 为 `.build/gopath`，`GOCACHE` 为 `.build/gocache`，`GOFLAGS=-mod=readonly`。模块根是 `mesh/`。
+
+没有单独的修复前 RED 日志。`synctest` 用例是对着新的 `lockWithin` 写的，第一次 `-race -count=1` 即通过。
+
+```
+go test -race -count=1 -timeout 90s -run TestCancelledLockWaitDoesNotTakeTheLock ./netd/
+ok  sshmon/mesh/netd  1.695s
+```
+
+`state_lock_test.go` 三个相关测试 `-race -count=200`：
+
+```
+go test -race -count=200 -timeout 30m -run 'TestCancelledLockWaitDoesNotTakeTheLock|TestLockWaitForeverOutlastsAFiniteWaitAndTakesOver|TestSecondDaemonForStateDirFailsBeforeBindingSocket' ./netd/
+ok  sshmon/mesh/netd  51.296s
+```
+
+进程用例 `-race -count=50`：
+
+```
+go test -race -count=50 -timeout 30m -run 'TestSecondDaemonExitsWithoutTouchingTheRunningOne|TestSIGTERMAfterTheSocketIsPublishedExitsZeroAndRemovesIt|TestSIGTERMWhileWaitingForTheLockExitsZeroWithoutTakingOver' ./netd/cmd/sshmon-netd/
+ok  sshmon/mesh/netd/cmd/sshmon-netd  274.228s
+```
+
+门禁（结论都是 PARTIAL，因为 `--only` 没跑其余步骤；退出码 0，失败用例 0）：
+
+- `./scripts/test-all.sh --only go`  
+  summary：`.build/test-all/20261224-150745-72075/summary.txt`  
+  go-vet PASS，go-test 2132 passed / 0 failed，go-race 1230 passed / 0 failed，required-tests PASS。
+- `./scripts/test-all.sh --only standards`  
+  summary：`.build/test-all/20261224-150745-72073/summary.txt`  
+  apple-standards、data-isolation、unwired-hooks、go-file-size 全 PASS。
+
+### 改动文件
+
+- `mesh/netd/daemon_startup.go`
+- `mesh/netd/state_lock.go`
+- `mesh/netd/state_lock_test.go`
+- `mesh/netd/cmd/sshmon-netd/main.go`
+- `mesh/mobile/mesh_engine.go`
+- 测试调用点：`mesh/netd/daemon_restart_test.go`、`daemon_restart_confirm_test.go`、`daemon_status_test.go`、`snapshots_signal_test.go`、`local_forwards_lan_test.go`、`upgrade_architecture_test.go`、`machine_id_test.go`、`p2p_fastpath_test.go`、`peers_snapshot_pending_test.go`、`pty_windows_test.go`、`pty_sessions_test.go`、`pty_sessions_multi_test.go`、`host_ssh_test.go`、`security_netd_test.go`、`relay_only_test.go`、`relay_only_integration_test.go`、`conn_environment_test.go`、`net_prefs_test.go`、`netd_test.go`、`mesh/e2e_integration_test.go`、`mesh/connsvc/stream_pty_demo_test.go`、`mesh/internal/testkit/e2e/conn_selftest_test.go`
+
+未改 `App/`。未提交。
+
+### 锁
+
+没有新增 Go mutex。`lockWithin` 在持锁之前等待；抢到之后若 ctx 已取消，仍是关掉该 fd 再返回，不写 holder PID。持锁期间没有新增外部调用。
+
+### 自查（AGY 第 2 节）
+
+- 绕过所有权：无。ctx 只活在等锁的调用栈上，不进 `Daemon`。
+- 豁免与特例：无新布尔、无环境变量分支、无测试专用生产路径。进程测试没有同步屏障。
+- 事后对账：无。
+- 可选依赖 + 回退：删掉了。nil ctx 不再换成 `Background`。
+- 吞错：`Start` 的错误不再因为收尾时出现信号而变成 nil。等锁失败时 `_ = file.Close()` 仍是原路径（关掉 fd 即放锁）。
+- 暂态拼凑：无。拥有 daemon 之后只有一处 `Close`。
+- 测试补丁：取消用例不再靠 150ms 碰调度。`synctest.Wait` 证明 waiter 堵在重试里。
+
+### 质询 / 未完成（返工 1）
+
+无质询。未做不带 `--only` 的全量 `./scripts/test-all.sh`。用户点名的 `grep -rn "Config{" mesh | grep -n Context` 管道没有跑成；字段是否还在，以上面的 `rg` 为准。
