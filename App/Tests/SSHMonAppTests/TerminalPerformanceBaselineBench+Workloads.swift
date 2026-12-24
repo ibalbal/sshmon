@@ -29,21 +29,21 @@ extension TerminalPerformanceBaselineBench {
         )
         try await Task.sleep(for: .milliseconds(300))
 
-        // Same order as the Phase 0 report: the 100,000-line scrollback is resident
-        // before the five-session memory sample.
-        let (scrollResult, fallbackB, fpsB) = try await runScrollBench(
-            kind: kind,
-            scrollLines: scrollLines,
-            scrollSeconds: scrollSeconds,
-            fallbackFPS: fallbackFPS
-        )
-        try await Task.sleep(for: .milliseconds(300))
-
+        // Phase 0 order: (c) five sessions before (b) 100k scrollback, so the scrollback
+        // allocator high-water mark does not inflate the five-session memory sample.
         let concurrentResult = try await runConcurrentBench(
             kind: kind,
             concurrentCount: concurrentCount,
             concurrentSeconds: concurrentSeconds,
             streamLinesPerSec: streamLinesPerSec,
+            fallbackFPS: fallbackFPS
+        )
+        try await Task.sleep(for: .milliseconds(300))
+
+        let (scrollResult, fallbackB, fpsB) = try await runScrollBench(
+            kind: kind,
+            scrollLines: scrollLines,
+            scrollSeconds: scrollSeconds,
             fallbackFPS: fallbackFPS
         )
         try await Task.sleep(for: .milliseconds(300))
