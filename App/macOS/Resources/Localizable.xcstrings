@@ -40039,6 +40039,23 @@
         }
       }
     },
+    "锁定历史滚屏" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lock Scrollback"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "锁定历史滚屏"
+          }
+        }
+      }
+    },
     "错误 ↑ %llu / ↓ %llu · 丢包 ↑ %llu / ↓ %llu" : {
       "extractionState" : "manual",
       "localizations" : {

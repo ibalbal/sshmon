@@ -304,7 +304,7 @@ struct TerminalTopStrip<Session: MobileTerminalSessionDriving>: View {
                         activeSession.toggleScrollbackLock()
                     } label: {
                         Label(
-                            activeSession.state.scroll.isUserScrolling ? "回到最新输出" : "锁定历史滚屏",
+                            activeSession.state.scroll.isUserScrolling ? "回到最新" : "锁定历史滚屏",
                             systemImage: activeSession.state.scroll.isUserScrolling ? "arrow.down.to.line.compact" : "lock"
                         )
                     }
