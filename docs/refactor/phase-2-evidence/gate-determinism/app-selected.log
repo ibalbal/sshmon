@@ -1,0 +1,59 @@
+Test Case '-[SSHMonAppTests.AirTTYLocalPTYLaunchClientTests testLocalPTYSessionDemoModeRunsThroughTerminalSessionCoreWithoutSpawningProcess]' started.
+Test Case '-[SSHMonAppTests.AirTTYLocalPTYLaunchClientTests testLocalPTYSessionDemoModeRunsThroughTerminalSessionCoreWithoutSpawningProcess]' passed (0.149 seconds).
+Test Case '-[SSHMonAppTests.AirTTYLocalPTYLaunchClientTests testWorkbenchLocalTerminalPaneSurfacesPlainShellLinkFailureWithRetryBanner]' started.
+Test Case '-[SSHMonAppTests.AirTTYLocalPTYLaunchClientTests testWorkbenchLocalTerminalPaneSurfacesPlainShellLinkFailureWithRetryBanner]' passed (0.028 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.177 (0.178) seconds
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' started.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.367 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testAutopilotStorePreventsDoubleStartCleansUpOrphanedRunAndCancelsTasks]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testAutopilotStorePreventsDoubleStartCleansUpOrphanedRunAndCancelsTasks]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testToggleBotAutoTriggerSafelyRelooksUpAfterConcurrentShrink]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testToggleBotAutoTriggerSafelyRelooksUpAfterConcurrentShrink]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testSidebarAccountModalSheetPresentsTwoFactorModalAndAutoSubmitsOnPaste]' started.
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testSidebarAccountModalSheetPresentsTwoFactorModalAndAutoSubmitsOnPaste]' passed (0.996 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testAppModelPrivacyRedactionAndImmediateDebouncedPushOnStateChange]' started.
+Test Case '-[SSHMonAppTests.MeshAppTests testAppModelPrivacyRedactionAndImmediateDebouncedPushOnStateChange]' passed (0.079 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testOneClickPeerSelfAndSubnetChannelAndDeepLinkAndArchiveRoundTrip]' started.
+Test Case '-[SSHMonAppTests.MeshAppTests testOneClickPeerSelfAndSubnetChannelAndDeepLinkAndArchiveRoundTrip]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testPlanAAdaptiveSyncLoopAdjustsInterval15sTo3sAndPersistsToggle]' started.
+Test Case '-[SSHMonAppTests.MeshAppTests testPlanAAdaptiveSyncLoopAdjustsInterval15sTo3sAndPersistsToggle]' passed (0.002 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.089 (0.090) seconds
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testEdgeDockHoverRevealsAndRetractsWithoutClosingPinnedDetail]' started.
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testEdgeDockHoverRevealsAndRetractsWithoutClosingPinnedDetail]' passed (1.506 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testSidebarRowHoverPreviewsAndAllowsMovingIntoMonitoring]' started.
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testSidebarRowHoverPreviewsAndAllowsMovingIntoMonitoring]' passed (1.526 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 3.031 (3.032) seconds
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testExternalEditorInPlaceAndAtomicRenameAutoReuploadDebouncingAndStopCleanup]' started.
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testExternalEditorInPlaceAndAtomicRenameAutoReuploadDebouncingAndStopCleanup]' passed (1.659 seconds).
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testQuickLookSelectionSwitchingMultiWatchStopAndSymlinkSwapDefense]' started.
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testQuickLookSelectionSwitchingMultiWatchStopAndSymlinkSwapDefense]' passed (0.486 seconds).
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testSystemSleepPreventionDuringQueuedRunningCancelledCompletedAndStoppedTransfers]' started.
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testSystemSleepPreventionDuringQueuedRunningCancelledCompletedAndStoppedTransfers]' passed (0.016 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 2.161 (2.164) seconds
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testQuickLookAndExternalEditStampOwnerRecordAndPreserveOwnerAcrossSlotPruning]' started.
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testQuickLookAndExternalEditStampOwnerRecordAndPreserveOwnerAcrossSlotPruning]' passed (0.168 seconds).
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testDetachingThreeColumnWorkspaceHandsOffBothTerminalAndSFTPAndPreservesCustomColumnOrder]' started.
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testDetachingThreeColumnWorkspaceHandsOffBothTerminalAndSFTPAndPreservesCustomColumnOrder]' passed (0.695 seconds).
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testFollowTerminalLongPathAutoFollowAndDemoFileOperations]' started.
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testFollowTerminalLongPathAutoFollowAndDemoFileOperations]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testMacClientOptimizationsTabShortcutsMultilinePasteRecursiveFolderDragAndOpsBridge]' started.
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testMacClientOptimizationsTabShortcutsMultilinePasteRecursiveFolderDragAndOpsBridge]' passed (0.508 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 1.209 (1.210) seconds
+Test Case '-[SSHMonAppTests.ServerSpritePersistenceTests testSavingDisplayNamePreservesLiveSSHAndSFTPSessions]' started.
+Test Case '-[SSHMonAppTests.ServerSpritePersistenceTests testSavingDisplayNamePreservesLiveSSHAndSFTPSessions]' passed (0.388 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSettingsWindowButtonsDynamicTitleAndLastPaneRestoration]' started.
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSettingsWindowButtonsDynamicTitleAndLastPaneRestoration]' passed (1.768 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward]' started.
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward]' passed (0.014 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testConversationTurnStreamsAssistantAndSubtaskCards]' started.
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testConversationTurnStreamsAssistantAndSubtaskCards]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testDemoFixturesSeedRichMultiTurnMessagesAndSimulateStreaming]' started.
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testDemoFixturesSeedRichMultiTurnMessagesAndSimulateStreaming]' passed (0.412 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testQuotaLimitStreamEventAndManualCancel]' started.
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testQuotaLimitStreamEventAndManualCancel]' passed (0.004 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.417 (0.419) seconds
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testFooterHasZeroSyncFileSystemCallAndLocalSamplerUpdatesAsync]' started.
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testFooterHasZeroSyncFileSystemCallAndLocalSamplerUpdatesAsync]' passed (0.004 seconds).
+	 Executed 25 tests, with 0 failures (0 unexpected) in 11.797 (11.813) seconds
+	 Executed 25 tests, with 0 failures (0 unexpected) in 11.797 (11.814) seconds
+** TEST SUCCEEDED **

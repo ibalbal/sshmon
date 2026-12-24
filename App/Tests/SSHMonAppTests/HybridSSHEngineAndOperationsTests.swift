@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import SSHMonShared
 import Foundation
 import XCTest
@@ -78,9 +79,7 @@ final class HybridSSHEngineAndOperationsTests: XCTestCase {
         )
         for srv in [nativeServer, openSSHServer] {
             writer.save(server: srv, connect: false, reveal: false)
-            for _ in 0..<50 where writer.isUpdatingServers {
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            try await waitForAirTTYTerminalState("server update finishes") { !writer.isUpdatingServers }
         }
         await writer.shutdown()
 

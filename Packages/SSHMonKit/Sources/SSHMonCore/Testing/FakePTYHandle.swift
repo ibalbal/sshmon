@@ -385,7 +385,9 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
                     _ = closeTracker.resolveDenied(requestID: requestID)
                     return (.sent(requestID: requestID), true, false)
                 }
-                closeTracker.markHostExitAccepted()
+                // Only PTYFrameExit is a verdict. Bare EOF and read failures leave
+                // the request pending, just like the wire reader in AirTTYPTYActivity.
+                if _exitCode != nil && exitErrors.isEmpty { closeTracker.markHostExitAccepted() }
                 return (.sent(requestID: requestID), false, true)
             }
         }

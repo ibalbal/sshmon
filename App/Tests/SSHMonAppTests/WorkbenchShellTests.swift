@@ -366,7 +366,7 @@ final class WorkbenchShellTests: XCTestCase {
 
         workspace.window.layoutIfNeeded()
         workbench.window.layoutIfNeeded()
-        try await Task.sleep(for: .milliseconds(60))
+        workbench.window.displayIfNeeded()
 
         XCTAssertTrue(session.isPresented)
         XCTAssertNotNil(session.terminal.superview)

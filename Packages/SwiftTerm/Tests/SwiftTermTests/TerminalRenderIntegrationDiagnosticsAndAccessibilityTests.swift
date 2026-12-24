@@ -316,7 +316,6 @@ final class TerminalRenderIntegrationDiagnosticsAndAccessibilityTests: XCTestCas
         surface.updatePolicy(policy)
         host.setPaneVisible(false, at: 0)
         windowThread.drainWakeupsSync()
-        await RenderTestOneShotTimer.wait(duration: .milliseconds(50))
         let beforeResume = backend.presentedRecordCount
         host.setPaneVisible(true, at: 0)
         policy.isVisible = true

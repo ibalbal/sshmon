@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import Foundation
 import XCTest
@@ -170,9 +171,7 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
 
         // Deleting synced server records dismissal so subsequent sync does not re-add it
         model.delete(server: syncedRemote)
-        for _ in 0..<40 where model.isUpdatingServers {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitForAirTTYTerminalState("server update finishes") { !model.isUpdatingServers }
         model.reconcileMeshPeerServers()
         XCTAssertFalse(model.servers.contains { $0.peerNodeID == "node-tokyo-linux" })
 

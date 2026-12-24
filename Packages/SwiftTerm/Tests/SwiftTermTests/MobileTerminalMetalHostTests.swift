@@ -117,31 +117,6 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         return layout
     }
 
-    private func waitForCondition(
-        timeout: TimeInterval = 5.0,
-        driving thread: TerminalWindowRenderThread? = nil,
-        _ predicate: @MainActor () -> Bool
-    ) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        var tickIndex: UInt64 = 1
-        while !predicate() {
-            if Date() >= deadline { return false }
-            if let thread {
-                let now = CACurrentMediaTime()
-                let tick = TerminalDisplayCadenceTick(
-                    timestamp: now, targetTimestamp: now + (1.0 / 60.0),
-                    duration: 1.0 / 60.0, tickIndex: tickIndex
-                )
-                tickIndex &+= 1
-                _ = thread.deliverCadenceTickSync(tick)
-            }
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { continuation.resume() }
-            }
-        }
-        return true
-    }
-
     private func activeMetalLayers(in view: UIView) -> [CAMetalLayer] {
         (view.layer.sublayers ?? []).compactMap { $0 as? CAMetalLayer }
     }
@@ -167,7 +142,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         feed("SESSION-A-ONLY\r\n", into: guardA)
         host.bind(to: sourceA, clearColor: TerminalLinearColor(r: 0.8, g: 0.05, b: 0.05, a: 1.0))
 
-        let renderedA = await waitForCondition { host.presentedSnapshot?.visibleText().contains("SESSION-A-ONLY") == true }
+        let renderedA = await waitForDisplayFrame { host.presentedSnapshot?.visibleText().contains("SESSION-A-ONLY") == true }
         XCTAssertTrue(renderedA, "Session A must render via Metal and publish presentedSnapshot")
         #if targetEnvironment(simulator)
         XCTAssertEqual(host.renderDiagnostics.presentedFrames, 0)
@@ -188,7 +163,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         XCTAssertFalse(activeMetalLayers(in: view).first === layerA)
 
         feed("\u{1B}[?2026l", into: guardB)
-        let renderedB = await waitForCondition { host.presentedSnapshot?.visibleText().contains("PENDING-B-ONLY") == true }
+        let renderedB = await waitForDisplayFrame { host.presentedSnapshot?.visibleText().contains("PENDING-B-ONLY") == true }
         XCTAssertTrue(renderedB, "Session B must render after DEC 2026 completes")
         XCTAssertFalse(host.presentedSnapshot?.visibleText().contains("SESSION-A-ONLY") ?? true)
 
@@ -202,7 +177,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         let thread2 = registry.renderThread(for: window2)
         XCTAssertFalse(thread1 === thread2)
         XCTAssertFalse(thread1.ownedGPUBackend === thread2.ownedGPUBackend)
-        let migrated = await waitForCondition { thread1.attachedPaneCount == 0 && thread2.attachedPaneCount == 1 }
+        let migrated = await waitForDisplayFrame { thread1.attachedPaneCount == 0 && thread2.attachedPaneCount == 1 }
         XCTAssertTrue(migrated)
 
         guardB.revokeRenderAccess()
@@ -210,7 +185,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
 
         // Detach from window -> attachedPaneCount == 0 and zero GPU submissions while unmounted.
         view.removeFromSuperview()
-        let detached = await waitForCondition { thread2.attachedPaneCount == 0 }
+        let detached = await waitForDisplayFrame { thread2.attachedPaneCount == 0 }
         XCTAssertTrue(detached)
         XCTAssertFalse(host.visibilityState.isMountedInWindow)
         XCTAssertFalse(host.visibilityState.isVisible)
@@ -248,7 +223,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         feed(initialLines, into: guardState)
         view.bind(to: TerminalRenderSource(state: guardState), clearColor: .black)
 
-        let ready = await waitForCondition(driving: thread) { view.presentedSnapshot?.visibleText().contains("ROW-00") == true }
+        let ready = await waitForDisplayFrame(driving: thread) { view.presentedSnapshot?.visibleText().contains("ROW-00") == true }
         XCTAssertTrue(ready)
         let snap1 = try XCTUnwrap(view.presentedSnapshot)
         let row0Line = try XCTUnwrap(snap1.visibleLines.first(where: { $0.text.contains("ROW-00") }))
@@ -261,7 +236,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
             XCTFail("Expected valid anchored selection to apply")
         }
 
-        let handlesReady = await waitForCondition(driving: thread) { view.presentedSnapshot?.selection != nil }
+        let handlesReady = await waitForDisplayFrame(driving: thread) { view.presentedSnapshot?.selection != nil }
         XCTAssertTrue(handlesReady)
         view.layoutSelectionHandles()
         XCTAssertFalse(view.startSelectionHandle.isHidden)
@@ -271,7 +246,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         // Evict anchor row by overflowing small scrollback -> MUST return .rejectedTrimmed.
         let overflow = (8..<60).map { "OVERFLOW-\($0)" }.joined(separator: "\r\n")
         feed("\r\n" + overflow, into: guardState)
-        let afterTrim = await waitForCondition(driving: thread) { view.presentedSnapshot?.visibleText().contains("OVERFLOW-59") == true }
+        let afterTrim = await waitForDisplayFrame(driving: thread) { view.presentedSnapshot?.visibleText().contains("OVERFLOW-59") == true }
         XCTAssertTrue(afterTrim)
         let snap2 = try XCTUnwrap(view.presentedSnapshot)
         let newExtentHit = try XCTUnwrap(snap2.hitTest(point: TerminalPoint(x: 20, y: 20)))
@@ -280,7 +255,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
 
         // Switch to alternate screen -> bufferGeneration changes -> MUST return .rejectedBufferChanged.
         feed("\u{1B}[?1049hALT-SCREEN\r\n", into: guardState)
-        let afterAlt = await waitForCondition(driving: thread) { view.presentedSnapshot?.visibleText().contains("ALT-SCREEN") == true }
+        let afterAlt = await waitForDisplayFrame(driving: thread) { view.presentedSnapshot?.visibleText().contains("ALT-SCREEN") == true }
         XCTAssertTrue(afterAlt)
         let snap3 = try XCTUnwrap(view.presentedSnapshot)
         let altHit = try XCTUnwrap(snap3.hitTest(point: TerminalPoint(x: 12, y: 12)))
@@ -304,7 +279,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         feed("\u{1B}[?25lprompt> ", into: guardState)
         view.bind(to: TerminalRenderSource(state: guardState), clearColor: .black)
 
-        let ready = await waitForCondition(driving: thread) { view.presentedSnapshot?.visibleText().contains("prompt>") == true }
+        let ready = await waitForDisplayFrame(driving: thread) { view.presentedSnapshot?.visibleText().contains("prompt>") == true }
         XCTAssertTrue(ready)
 
         view.setMarkedText("nihao", selectedRange: NSRange(location: 0, length: 5))
@@ -313,7 +288,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         XCTAssertTrue(receiver.texts.isEmpty && receiver.keys.isEmpty)
 
         _ = try syncLayoutAndPolicy(for: view, stateGuard: nil, revision: 2, ime: composition)
-        let preeditReady = await waitForCondition(driving: thread) { view.presentedSnapshot?.preeditGeometry?.text == "nihao" }
+        let preeditReady = await waitForDisplayFrame(driving: thread) { view.presentedSnapshot?.preeditGeometry?.text == "nihao" }
         XCTAssertTrue(preeditReady)
         let snap = try XCTUnwrap(view.presentedSnapshot)
         let preeditGeo = try XCTUnwrap(snap.preeditGeometry)
@@ -392,7 +367,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         XCTAssertEqual(view.subRowPixelOffset, 0)
 
         // Alternate-screen vertical scroll emits mouse wheel when mouse reporting is enabled, or arrows otherwise.
-        let rendered = await waitForCondition(driving: registry.renderThread(for: window)) { view.presentedSnapshot != nil }
+        let rendered = await waitForDisplayFrame(driving: registry.renderThread(for: window)) { view.presentedSnapshot != nil }
         XCTAssertTrue(rendered)
         let snap = try XCTUnwrap(view.presentedSnapshot)
         let targetLine = try XCTUnwrap(snap.visibleLines.first)
@@ -484,7 +459,7 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         feed("VOICEOVER-LINE-1\r\nVOICEOVER-LINE-2", into: guardState)
         view.bind(to: TerminalRenderSource(state: guardState), clearColor: .black)
 
-        let a11yReady = await waitForCondition(driving: thread) { view.presentedSnapshot?.visibleText().contains("VOICEOVER-LINE-2") == true }
+        let a11yReady = await waitForDisplayFrame(driving: thread) { view.presentedSnapshot?.visibleText().contains("VOICEOVER-LINE-2") == true }
         XCTAssertTrue(a11yReady)
         let elements = try XCTUnwrap(view.accessibilityElements as? [UIAccessibilityElement])
         let labels = elements.compactMap(\.accessibilityLabel)

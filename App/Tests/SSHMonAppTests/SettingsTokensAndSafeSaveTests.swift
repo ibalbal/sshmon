@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import Foundation
 import SwiftUI
@@ -312,11 +313,14 @@ final class SettingsTokensAndSafeSaveTests: XCTestCase {
         XCTAssertEqual(window.title, SettingsView.windowTitle(for: .connection, globalPage: .panels))
 
         // Switching pane updates settingsWindow.title dynamically via SettingsView callback.
-        model1.settingsRoute = .identities
-        for _ in 0..<30 {
-            if window.title == SettingsView.windowTitle(for: .identities, globalPage: .panels) { break }
-            try await Task.sleep(for: .milliseconds(15))
+        let titles = AsyncStream<String>.makeStream()
+        let observation = window.observe(\.title, options: [.new]) { _, change in
+            if let title = change.newValue { titles.continuation.yield(title) }
         }
+        defer { observation.invalidate(); titles.continuation.finish() }
+        let expectedTitle = SettingsView.windowTitle(for: .identities, globalPage: .panels)
+        model1.settingsRoute = .identities
+        try await nextAirTTYTestEvent(titles.stream, "identities window title") { $0 == expectedTitle }
         XCTAssertEqual(window.title, SettingsView.windowTitle(for: .identities, globalPage: .panels))
 
         // Persist `.channels` as the last viewed pane.
@@ -433,11 +437,7 @@ final class SettingsTokensAndSafeSaveTests: XCTestCase {
     }
 
     private func waitUntilIdle(_ model: AppModel) async throws {
-        for _ in 0..<100 {
-            if !model.isUpdatingServers { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Timed out waiting for model.isUpdatingServers to clear")
+        try await waitForAirTTYTerminalState("server update finishes") { !model.isUpdatingServers }
     }
 
     private func resolvedSRGB(_ color: Color, in appearance: NSAppearance) -> (Double, Double, Double) {

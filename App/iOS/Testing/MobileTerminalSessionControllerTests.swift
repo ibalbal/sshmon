@@ -28,19 +28,20 @@ public enum MobileTerminalSessionControllerTests {
         public var allPassed: Bool { failed.isEmpty }
     }
 
-    public static func runAll() async -> Report {
+    public static func runAll(selected: String?) async -> Report {
         var passed = 0
         var passedNames: [String] = []
         var failures: [String] = []
 
         func checkAsync(_ name: String, _ body: @MainActor () async throws -> Void) async {
+            guard selected == nil || selected == "[06C-B] \(name)" else { return }
             do {
                 try await body()
                 passed += 1
                 passedNames.append(name)
                 print("[06C-B PASS] \(name)")
             } catch {
-                failures.append("\(name): \(error)")
+                failures.append("\(name)\t\(error)")
                 print("[06C-B FAIL] \(name): \(error)")
             }
         }

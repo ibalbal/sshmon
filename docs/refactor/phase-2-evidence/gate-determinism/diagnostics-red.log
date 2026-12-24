@@ -1,0 +1,47 @@
+test_app_case (__main__.GateDiagnosticsTests) ... ERROR
+test_go_nested_selector_and_race (__main__.GateDiagnosticsTests) ... ERROR
+test_original_failure_survives_all_retry_outcomes (__main__.GateDiagnosticsTests) ... 
+======================================================================
+ERROR: test_app_case (__main__.GateDiagnosticsTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/y/data/ios/sshmon-wt/gate-determinism/scripts/lib/test_gate_diagnostics.py", line 57, in test_app_case
+    from test_all_diagnostics import selection
+ModuleNotFoundError: No module named 'test_all_diagnostics'
+
+======================================================================
+ERROR: test_go_nested_selector_and_race (__main__.GateDiagnosticsTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/y/data/ios/sshmon-wt/gate-determinism/scripts/lib/test_gate_diagnostics.py", line 52, in test_go_nested_selector_and_race
+    from test_all_diagnostics import selection
+ModuleNotFoundError: No module named 'test_all_diagnostics'
+
+======================================================================
+ERROR: test_original_failure_survives_all_retry_outcomes (__main__.GateDiagnosticsTests) (statuses=['passed', 'passed', 'passed'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/y/data/ios/sshmon-wt/gate-determinism/scripts/lib/test_gate_diagnostics.py", line 27, in test_original_failure_survives_all_retry_outcomes
+    import test_all_diagnostics as diagnostic
+ModuleNotFoundError: No module named 'test_all_diagnostics'
+
+======================================================================
+ERROR: test_original_failure_survives_all_retry_outcomes (__main__.GateDiagnosticsTests) (statuses=['failed', 'failed', 'failed'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/y/data/ios/sshmon-wt/gate-determinism/scripts/lib/test_gate_diagnostics.py", line 27, in test_original_failure_survives_all_retry_outcomes
+    import test_all_diagnostics as diagnostic
+ModuleNotFoundError: No module named 'test_all_diagnostics'
+
+======================================================================
+ERROR: test_original_failure_survives_all_retry_outcomes (__main__.GateDiagnosticsTests) (statuses=['passed', 'failed', 'missing'])
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/y/data/ios/sshmon-wt/gate-determinism/scripts/lib/test_gate_diagnostics.py", line 27, in test_original_failure_survives_all_retry_outcomes
+    import test_all_diagnostics as diagnostic
+ModuleNotFoundError: No module named 'test_all_diagnostics'
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.006s
+
+FAILED (errors=5)

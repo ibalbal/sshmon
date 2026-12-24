@@ -2,6 +2,7 @@ package sshcore
 
 import (
 	"context"
+	"log"
 	"time"
 )
 
@@ -193,7 +194,13 @@ func (p *Pool) waitFlight(ctx context.Context, a dialPlan, o *BusinessOwner, own
 		s.flight = f
 	}
 	f.participants[w] = struct{}{}
+	participants := len(f.participants)
 	p.mu.Unlock()
+	// Observe coalescing at admission, before a prompt can settle the flight.
+	// No host, account, session identifier or credential enters the daemon log.
+	if !leader {
+		log.Printf("sshcore: shared dial participants=%d", participants)
+	}
 	if abandon != nil {
 		abandon()
 	}

@@ -61,10 +61,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
             remember: false
         )
         model.save(server: serverA, connect: false, password: stagedPassword, reveal: false)
-        for _ in 0..<50 {
-            if !model.isUpdatingServers && model.hasPendingPassword { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitForAirTTYTerminalState("server update settles") { !model.isUpdatingServers && model.hasPendingPassword }
         XCTAssertEqual(passwordChanges.count, 1, "Staging a pending password must invalidate hasPendingPassword")
         XCTAssertTrue(model.hasPendingPassword)
 

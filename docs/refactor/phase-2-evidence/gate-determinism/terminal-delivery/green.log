@@ -1,0 +1,36 @@
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testReviewPasteRequiresBracketedModeForMultilineAndFramesExactlyOnce]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testReviewPasteRequiresBracketedModeForMultilineAndFramesExactlyOnce]' passed (0.064 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessTerminalStreamAndDebouncedResizeOnSSHShellView]' started.
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessTerminalStreamAndDebouncedResizeOnSSHShellView]' passed (0.143 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalBroadcastTargetAndViewportTests testPasteDoesNotScrollViewportWhenScrollToBottomOnInputIsDisabled]' started.
+Test Case '-[SSHMonAppTests.MacTerminalBroadcastTargetAndViewportTests testPasteDoesNotScrollViewportWhenScrollToBottomOnInputIsDisabled]' passed (0.039 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalBroadcastTargetAndViewportTests testRejectedAnchoredSelectionClearsSelectionWithoutFallingBackToRowNumber]' started.
+Test Case '-[SSHMonAppTests.MacTerminalBroadcastTargetAndViewportTests testRejectedAnchoredSelectionClearsSelectionWithoutFallingBackToRowNumber]' passed (0.067 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.105 (0.106) seconds
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testAnchoredSelectionUsesPresentedSnapshotRejectsTrimmedAndHandlesCJKReverseSoftWrap]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testAnchoredSelectionUsesPresentedSnapshotRejectsTrimmedAndHandlesCJKReverseSoftWrap]' passed (0.094 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testBurstOutputIncludesLastMultibyteLineAndModeChange]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testBurstOutputIncludesLastMultibyteLineAndModeChange]' passed (0.161 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testWorkbenchReviewPasteTargetedDeliveryAndB1Regressions]' started.
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testWorkbenchReviewPasteTargetedDeliveryAndB1Regressions]' passed (0.130 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.384 (0.385) seconds
+Test Case '-[SSHMonAppTests.MacTerminalSelectionScrollLinksTests testDoubleAndTripleClickAutoCopySelectsFreshWordAndLineWithoutCopyingStaleSelection]' started.
+Test Case '-[SSHMonAppTests.MacTerminalSelectionScrollLinksTests testDoubleAndTripleClickAutoCopySelectsFreshWordAndLineWithoutCopyingStaleSelection]' passed (0.061 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalSelectionScrollLinksTests testShiftSingleClickExtendsExistingSelectionForwardAndBackward]' started.
+Test Case '-[SSHMonAppTests.MacTerminalSelectionScrollLinksTests testShiftSingleClickExtendsExistingSelectionForwardAndBackward]' passed (0.060 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.122 (0.123) seconds
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testSafeWriteOnlyOSC52PolicyAndEndToEndCoreCallback]' started.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testSafeWriteOnlyOSC52PolicyAndEndToEndCoreCallback]' passed (0.045 seconds).
+Test Case '-[SSHMonAppTests.TerminalKeyboardAndTypingTests testHiddenCursorAndDEC2026SyncModeReflectCoreModesWithoutLiveTerminalAccess]' started.
+Test Case '-[SSHMonAppTests.TerminalKeyboardAndTypingTests testHiddenCursorAndDEC2026SyncModeReflectCoreModesWithoutLiveTerminalAccess]' passed (0.064 seconds).
+Test Case '-[SSHMonAppTests.TerminalKeyboardAndTypingTests testShiftKeyCombinationsAcrossKittyModifyOtherKeysStandardVTAndFocusRing]' started.
+Test Case '-[SSHMonAppTests.TerminalKeyboardAndTypingTests testShiftKeyCombinationsAcrossKittyModifyOtherKeysStandardVTAndFocusRing]' passed (0.184 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.248 (0.250) seconds
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testCorePasteInBracketedPasteAndKittyModesNeverEmitsNestedEndMarker]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testCorePasteInBracketedPasteAndKittyModesNeverEmitsNestedEndMarker]' passed (0.065 seconds).
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testChineseInputMethodMarkedTextLifecycleAndKittySafety]' started.
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testChineseInputMethodMarkedTextLifecycleAndKittySafety]' passed (0.054 seconds).
+	 Executed 14 tests, with 0 failures (0 unexpected) in 1.231 (1.242) seconds
+	 Executed 14 tests, with 0 failures (0 unexpected) in 1.231 (1.243) seconds
+** TEST SUCCEEDED **
+exit=0

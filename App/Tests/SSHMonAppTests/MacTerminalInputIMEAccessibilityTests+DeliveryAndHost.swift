@@ -112,8 +112,8 @@ extension MacTerminalInputIMEAccessibilityTests {
         // 2. Enable bracketed paste on core1 & core2; deliver using target1 writes ONLY to core1 (never core2).
         transport1.emitOutput("\u{1b}[?2004h")
         transport2.emitOutput("\u{1b}[?2004h")
-        await core1.waitUntilParserIdle()
-        await core2.waitUntilParserIdle()
+        try await transport1.waitForOutput(in: core1)
+        try await transport2.waitForOutput(in: core2)
 
         let okResult = await WorkbenchReviewPaste.deliver("check designated delivery\nsecond line", to: core1, target: target1)
         guard case .written(let writtenBytes) = okResult else {
@@ -141,7 +141,7 @@ extension MacTerminalInputIMEAccessibilityTests {
             removeTemporaryDirectory(dir3)
         }
         obsTransport.emitOutput("\u{1b}[?2004h")
-        await obsCore.waitUntilParserIdle()
+        try await obsTransport.waitForOutput(in: obsCore)
         let capturedBeforeDemote = try XCTUnwrap(obsCore.writeTarget)
 
         obsTransport.emitControl(.observer, writeMode: "exclusive")

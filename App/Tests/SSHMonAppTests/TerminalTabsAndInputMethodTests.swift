@@ -38,7 +38,7 @@ final class TerminalTabsAndInputMethodTests: XCTestCase {
 
         // Enable Kitty keyboard mode and verify marked text stays purely in presentation until commit.
         transport.emitOutput("\u{1b}[>1u")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         transport.resetWrites()
 
         XCTAssertFalse(shell.hasMarkedText())

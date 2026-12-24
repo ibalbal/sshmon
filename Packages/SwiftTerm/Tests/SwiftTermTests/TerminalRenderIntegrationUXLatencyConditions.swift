@@ -324,8 +324,8 @@ extension TerminalRenderIntegrationUXLatencyBenchmarks {
             await host.ensureForegroundKeyWindowAsync()
             let floodTimer = floodTarget.map { startBackgroundFlood(on: $0) }
             defer { floodTimer?.cancel() }
-            if floodTarget != nil {
-                await RenderTestOneShotTimer.wait(duration: .milliseconds(40))
+            if let floodTarget {
+                await floodTarget.feedAsync(bytes: floodChunk)
             }
 
             // Echo (1,000 random-phase samples; discrete baseline for continuous & sibling_flood, CADisplayLink continuous baseline for same_flood)

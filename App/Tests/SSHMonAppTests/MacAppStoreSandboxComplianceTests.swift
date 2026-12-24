@@ -27,7 +27,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
 
         let banner = "inproc-mas-ready$ echo ok\r\n"
         transport.emitOutput(banner)
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         let text = await terminalScreenText(of: core)
         XCTAssertTrue(text.contains("inproc-mas-ready$ echo ok"))
 
@@ -175,7 +175,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         )
         for extra in [bookmarkServer, keychainURIServer] {
             model.save(server: extra, connect: false, reveal: false)
-            await waitUntilServerUpdateFinishes(model)
+            try await waitUntilServerUpdateFinishes(model)
         }
         await model.shutdown()
 
@@ -204,7 +204,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
 
         for server in reloaded.servers {
             reloaded.delete(server: server)
-            await waitUntilServerUpdateFinishes(reloaded)
+            try await waitUntilServerUpdateFinishes(reloaded)
         }
         XCTAssertTrue(reloaded.servers.isEmpty, "delete(server:) failed: \(reloaded.credentialMessage)")
         XCTAssertTrue(reloaded.states.isEmpty)
@@ -439,8 +439,8 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
     }
 
     @MainActor
-    private func waitUntilServerUpdateFinishes(_ model: AppModel) async {
-        for _ in 0..<80 where model.isUpdatingServers { try? await Task.sleep(for: .milliseconds(10)) }
+    private func waitUntilServerUpdateFinishes(_ model: AppModel) async throws {
+        try await waitForAirTTYTerminalState("server update finishes") { !model.isUpdatingServers }
     }
 }
 

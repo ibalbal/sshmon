@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import SSHMonShared
 import AppKit
 import Darwin
@@ -134,10 +135,7 @@ final class MeshAppTests: XCTestCase {
         let initialCount = model.servers.count
 
         model.addOrSelectPeerSelfServer(peerNode)
-        for _ in 0..<40 {
-            if !model.isUpdatingServers && model.servers.count == initialCount + 1 { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await waitForAirTTYTerminalState("server update settles") { !model.isUpdatingServers && model.servers.count == initialCount + 1 }
         XCTAssertEqual(model.servers.count, initialCount + 1)
         let addedSelf = try XCTUnwrap(model.servers.first { $0.peerNodeID == peerNode.id && $0.isPeerSelfHost })
         XCTAssertEqual(addedSelf.host, "peer.local")
@@ -156,7 +154,9 @@ final class MeshAppTests: XCTestCase {
         let parsed = try XCTUnwrap(MeshShareLinkParser.parse(shareURL))
         model.handleMeshShareLink(parsed)
         XCTAssertEqual(model.settingsRoute, .mesh)
-        try await Task.sleep(for: .milliseconds(40))
+        try await waitForAirTTYTerminalState("share grant received") {
+            model.meshController.status.receivedGrants.contains { $0.code == "AT-7K9P-3M2W" }
+        }
         XCTAssertTrue(model.meshController.status.receivedGrants.contains { $0.code == "AT-7K9P-3M2W" })
 
         let subnetA = ServerDefinition(
@@ -344,9 +344,7 @@ final class MeshAppTests: XCTestCase {
         // New server restoreAtLaunch persists even before async session creation completes
         model.applyRestoreAtLaunchPreference(hostID: customDraft.id, enabled: true)
         model.save(server: customDraft, connect: false, reveal: false)
-        for _ in 0..<50 where model.isUpdatingServers {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitForAirTTYTerminalState("server update finishes") { !model.isUpdatingServers }
         XCTAssertTrue(model.restoreHostIDs.contains(customDraft.id))
 
         // 5. Export & import archive round-trips identities + jumpChannels + servers cleanly
@@ -360,9 +358,7 @@ final class MeshAppTests: XCTestCase {
             identityID: savedIdentity.id
         )
         model.saveJumpChannel(jump)
-        for _ in 0..<50 where model.isUpdatingServers {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitForAirTTYTerminalState("server update finishes") { !model.isUpdatingServers }
 
         let exportedData = try model.exportConfigurationData()
 

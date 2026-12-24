@@ -264,19 +264,19 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         }
         XCTAssertTrue(service.openedPTYRequests.isEmpty)
         #else
-        try await waitForCondition("plain shell link failure surfaces banner") {
+        try await waitForAirTTYTerminalState("plain shell link failure surfaces banner") {
             session.linkError == expectedError
         }
         XCTAssertEqual(pane.primaryBanner, .linkFailed(expectedError))
 
         // Retrying plain shell succeeds and natural exit surfaces .exited(0) banner.
         session.restart(injectHookEnv: false)
-        try await waitForCondition("restarted plain shell attaches") { session.isConnected }
+        try await waitForAirTTYTerminalState("restarted plain shell attaches") { session.isConnected }
         XCTAssertNil(pane.primaryBanner)
         let handle = try XCTUnwrap(service.ptyHandles[service.openedPTYRequests[1].sessionID])
         handle.scriptExitCode(0)
         handle.finishOutput()
-        try await waitForCondition("exited plain shell surfaces exited banner") {
+        try await waitForAirTTYTerminalState("exited plain shell surfaces exited banner") {
             pane.primaryBanner == .exited(0)
         }
         #endif
@@ -414,49 +414,15 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         }
         XCTAssertTrue(service.openedPTYRequests.isEmpty)
         #else
-        try await waitForCondition("local session attaches") { session.isConnected }
+        try await waitForAirTTYTerminalState("local session attaches") { session.isConnected }
         let handle = try XCTUnwrap(service.ptyHandles[service.openedPTYRequests[0].sessionID])
         handle.emitOutput("Current session\r\n45% left\r\nResets in 1h 30m\r\n")
-        try await waitForCondition("quota coordinator receives passive terminal snapshot") {
+        try await waitForAirTTYTerminalState("quota coordinator receives passive terminal snapshot") {
             quotaCoordinator.snapshotsByAgent[.claude]?.fiveHour?.remainingPercent == 45
         }
         XCTAssertTrue(capturedChunk?.contains("45% left") == true)
         #endif
         await session.detach()
-    }
-
-    private func waitForCondition(
-        _ label: String,
-        timeout: Duration = .seconds(5),
-        _ predicate: @escaping @MainActor () -> Bool
-    ) async throws {
-        try await withAirTTYTestDeadline(label, timeout: timeout) { @MainActor in
-            while !predicate() {
-                try Task.checkCancellation()
-                let slot = OSAllocatedUnfairLock<(cont: CheckedContinuation<Void, Never>?, done: Bool)>(initialState: (nil, false))
-                let wake: @Sendable () -> Void = {
-                    let cont = slot.withLock { s -> CheckedContinuation<Void, Never>? in
-                        guard !s.done else { return nil }
-                        s.done = true; let c = s.cont; s.cont = nil; return c
-                    }
-                    cont?.resume()
-                }
-                await withTaskCancellationHandler {
-                    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                        let already = slot.withLock { s -> Bool in
-                            if s.done { return true }
-                            s.cont = cont; return false
-                        }
-                        if already { cont.resume(); return }
-                        withObservationTracking {
-                            if predicate() { wake() }
-                        } onChange: {
-                            Task { @MainActor in wake() }
-                        }
-                    }
-                } onCancel: { wake() }
-            }
-        }
     }
 }
 

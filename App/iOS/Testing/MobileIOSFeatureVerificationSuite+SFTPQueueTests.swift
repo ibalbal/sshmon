@@ -60,30 +60,34 @@ extension MobileIOSFeatureVerificationSuite {
     private static func verifyTransferQueueCoreAndRetryOverlap() async throws {
         let queue = MobileSFTPTransferQueue(maxConcurrent: 2)
         let tracker = ConcurrencyTracker()
+        let (first, second, third) = (AsyncGate(), AsyncGate(), AsyncGate())
         let (g1, g2, g3) = (AsyncGate(), AsyncGate(), AsyncGate())
 
         let j1 = queue.enqueue(direction: .upload, fileName: "a.bin", remotePath: "/tmp/a.bin", totalBytes: 512) { report in
-            tracker.enter("j1"); defer { tracker.leave() }; report(64, 512); try await g1.wait()
+            tracker.enter("j1"); first.open(); defer { tracker.leave() }; report(64, 512); try await g1.wait()
         }
         let j2 = queue.enqueue(direction: .download, fileName: "b.bin", remotePath: "/tmp/b.bin", totalBytes: 256) { report in
-            tracker.enter("j2"); defer { tracker.leave() }; report(128, 256); try await g2.wait(); report(256, 256)
+            tracker.enter("j2"); second.open(); defer { tracker.leave() }; report(128, 256); try await g2.wait(); report(256, 256)
         }
         let j3 = queue.enqueue(direction: .upload, fileName: "c.bin", remotePath: "/tmp/c.bin", totalBytes: 128) { report in
-            tracker.enter("j3"); defer { tracker.leave() }; try await g3.wait(); report(128, 128)
+            tracker.enter("j3"); third.open(); defer { tracker.leave() }; try await g3.wait(); report(128, 128)
         }
         guard queue.runningCount == 2, queue.queuedCount == 1, queue.item(for: j3)?.state == .queued else {
             throw TestFailure("Expected 2 running + 1 queued immediately after enqueueing 3 jobs")
         }
-        try await waitUntil("j1/j2 start") { tracker.hasStarted("j1") && tracker.hasStarted("j2") }
+        try await first.wait()
+        try await second.wait()
         guard tracker.peak == 2, !tracker.hasStarted("j3") else { throw TestFailure("Expected peak 2") }
 
         queue.cancel(id: j1)
         guard queue.item(for: j1)?.state == .cancelled, queue.item(for: j2)?.state == .running else {
             throw TestFailure("Cancelling j1 did not preserve sibling j2")
         }
-        try await waitUntil("j3 promotes") { tracker.hasStarted("j3") }
+        try await third.wait()
         g2.open(); g3.open()
-        try await waitUntil("j2/j3 finish") { queue.isIdle }
+        try await MobileTerminalSessionControllerTests.waitUntil(description: "j2/j3 finish") {
+            queue.completedCount == 2 && queue.isIdle
+        }
         guard queue.item(for: j2)?.state == .completed, queue.item(for: j2)?.fraction == 1.0,
               queue.item(for: j3)?.state == .completed, tracker.peak == 2, queue.retainedJobCount == 1 else {
             throw TestFailure("Expected j2/j3 completed with jobs dropped (retained=\(queue.retainedJobCount))")
@@ -91,30 +95,32 @@ extension MobileIOSFeatureVerificationSuite {
 
         // Same-item cancel + immediate retry must NOT overlap while attempt 1 is still unwinding,
         // while a distinct sibling job can still fill the spare slot.
-        let unwindGate = AsyncGate()
+        let unwindGate = AsyncGate(), attemptStarted = AsyncGate()
         let attemptCount = OSAllocatedUnfairLock(initialState: 0)
         let activeSameID = OSAllocatedUnfairLock(initialState: (cur: 0, peak: 0))
         let rID = queue.enqueue(direction: .download, fileName: "same.bin", remotePath: "/tmp/same.bin", totalBytes: 32) { _ in
             let n = attemptCount.withLock { c -> Int in c += 1; return c }
             activeSameID.withLock { s in s.cur += 1; s.peak = max(s.peak, s.cur) }
             defer { activeSameID.withLock { $0.cur -= 1 } }
-            if n == 1 { try await unwindGate.wait(ignoreCancellation: true); throw CancellationError() }
+            if n == 1 { attemptStarted.open(); try await unwindGate.wait(ignoreCancellation: true); throw CancellationError() }
         }
-        try await waitUntil("rID attempt 1 starts") { attemptCount.withLock { $0 == 1 } }
+        try await attemptStarted.wait()
         queue.cancel(id: rID)
         guard queue.retry(id: rID), queue.item(for: rID)?.state == .queued else {
             throw TestFailure("Expected immediate retry of unwinding rID to stay queued")
         }
-        let siblingRan = OSAllocatedUnfairLock(initialState: false)
+        let siblingRan = AsyncGate()
         _ = queue.enqueue(direction: .upload, fileName: "sib.bin", remotePath: "/tmp/sib.bin", totalBytes: 8) { _ in
-            siblingRan.withLock { $0 = true }
+            siblingRan.open()
         }
-        try await waitUntil("sibling runs while rID unwinds") { siblingRan.withLock { $0 } }
+        try await siblingRan.wait()
         guard attemptCount.withLock({ $0 == 1 }) else {
             throw TestFailure("Same-item retry overlapped before attempt 1 finished unwinding")
         }
         unwindGate.open()
-        try await waitUntil("rID retry finishes") { queue.isIdle }
+        try await MobileTerminalSessionControllerTests.waitUntil(description: "rID retry finishes") {
+            queue.completedCount == 4 && queue.isIdle
+        }
         guard queue.item(for: rID)?.state == .completed, activeSameID.withLock({ $0.peak == 1 }) else {
             throw TestFailure("Expected rID retry completion with peak overlap 1")
         }
@@ -228,14 +234,6 @@ extension MobileIOSFeatureVerificationSuite {
         let pemOut = MobileSFTPSyntaxHighlighter.redactSecrets(in: pemBomb)
         guard pemOut == "[REDACTED_PRIVATE_KEY]", ContinuousClock.now - pemStart < .milliseconds(250) else {
             throw TestFailure("Repeated unclosed PEM redaction was slow or incomplete")
-        }
-    }
-
-    private static func waitUntil(_ label: String, timeoutMs: Int = 1500, condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .milliseconds(timeoutMs)
-        while !condition() {
-            if ContinuousClock.now >= deadline { throw TestFailure("Timed out waiting for \(label)") }
-            try await Task.sleep(for: .milliseconds(5))
         }
     }
 }

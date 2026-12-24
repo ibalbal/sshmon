@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import Darwin
 import Foundation
@@ -68,7 +69,7 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
         XCTAssertTrue(session.isPreventingSystemSleep, "Sleep assertion must remain active while remaining transfer runs")
 
         mockServer.setHoldDataTransfers(false)
-        try await waitUntil(timeoutSeconds: 3.0) {
+        try await waitForAirTTYTerminalState("SFTP transfers stopped") {
             !session.transfers.contains(where: \.isActive)
         }
         XCTAssertFalse(session.isPreventingSystemSleep, "Sleep assertion must release as soon as all active transfers finish")
@@ -215,18 +216,7 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
         XCTAssertEqual(st.st_mode & 0o777, 0o600, "Expected 0600 permissions on \(path)", file: file, line: line)
     }
 
-    @MainActor
-    func waitUntil(
-        timeoutSeconds: TimeInterval,
-        condition: @MainActor @escaping () -> Bool
-    ) async throws {
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        while Date() < deadline {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        XCTAssertTrue(condition(), "Timed out waiting for expected condition")
-    }
+
 }
 
 private final class ControllableSocketSFTPServer: @unchecked Sendable {

@@ -1,0 +1,16 @@
+/Users/y/data/ios/sshmon-wt/gate-determinism/.build/diagnostics.wuWoqt
+swift-sshmonkit: 1 passed, 0 failed, 0 skipped
+swift-sshmonkit: 1 passed, 0 failed, 0 skipped
+swift-sshmonkit: 1 passed, 0 failed, 0 skipped
+go-test: 1 passed, 0 failed, 0 skipped
+go-test: 1 passed, 0 failed, 0 skipped
+go-test: 1 passed, 0 failed, 0 skipped
+macos-app: 1 passed, 0 failed, 0 skipped
+macos-app: destination macOS 26.6 arm64
+macos-app: 1 passed, 0 failed, 0 skipped
+macos-app: destination macOS 26.6 arm64
+macos-app: 1 passed, 0 failed, 0 skipped
+macos-app: destination macOS 26.6 arm64
+- [go-test] sshmon/mesh/sshcore/TestScopeParticipants 单独重跑 0/3 失败 (passed, passed, passed)  diagnostics/go-test/1/
+- [macos-app] SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce 单独重跑 0/3 失败 (passed, passed, passed)  diagnostics/macos-app/1/
+- [swift-sshmonkit] SSHMonCoreTests.P209ProviderLifetimeTests/testMonitorUntilClose 单独重跑 0/3 失败 (passed, passed, passed)  diagnostics/swift-sshmonkit/1/

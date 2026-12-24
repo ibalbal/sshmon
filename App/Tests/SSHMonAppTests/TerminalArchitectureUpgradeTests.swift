@@ -93,7 +93,8 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         XCTAssertTrue(session.terminal.isVisualBellFlashing)
         XCTAssertTrue(session.bellActive)
 
-        try await Task.sleep(for: .milliseconds(160))
+        let flash = try XCTUnwrap(session.terminal.visualBellTask)
+        await flash.value
         XCTAssertFalse(session.terminal.isVisualBellFlashing, "Visual bell flash must auto-clear after ~120ms")
     }
 
@@ -255,9 +256,9 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
             "/home/deploy/src/main.rs"
         )
 
-        var capturedLineJump: (URL, SFTPEditorJumpLocation?)?
+        let jumps = AsyncStream<(URL, SFTPEditorJumpLocation?)>.makeStream()
         sftp.externalEditManager.lineAwareApplicationOpener = { fileURL, _, location in
-            capturedLineJump = (fileURL, location)
+            jumps.continuation.yield((fileURL, location))
         }
 
         #if !SSHMON_MAS
@@ -292,17 +293,14 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         XCTAssertEqual(fileHit, .file(path: "/home/deploy/deploy.sh", line: 18, column: 4))
         XCTAssertTrue(session.handleSemanticLinkHit(fileHit, rawLink: "./deploy.sh:18:4", params: [:]))
 
-        let deadline = Date().addingTimeInterval(2.5)
-        while capturedLineJump == nil && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        let opened = try XCTUnwrap(capturedLineJump)
+        let opened = try await nextAirTTYTestEvent(jumps.stream, "editor jump")
         XCTAssertEqual(opened.0.lastPathComponent, "deploy.sh")
         XCTAssertEqual(opened.1, SFTPEditorJumpLocation(line: 18, column: 4))
 
         // Trigger localhost semantic link click (`http://localhost:5173/preview?hot=1`) -> inline prompt -> 1-click forward & browser open!
         var openedBrowserURLs: [URL] = []
-        session.terminal.browserOpener = { openedBrowserURLs.append($0) }
+        let openedURL = AsyncStream<URL>.makeStream()
+        session.terminal.browserOpener = { openedBrowserURLs.append($0); openedURL.continuation.yield($0) }
         session.ephemeralPortForwarder = { remotePort, _ in
             XCTAssertEqual(remotePort, 5173)
             return 55173
@@ -315,10 +313,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         XCTAssertTrue(openedBrowserURLs.isEmpty, "Must prompt for 1-click forward before opening unforwarded localhost")
 
         session.confirmPendingLocalhostForward()
-        let forwardDeadline = Date().addingTimeInterval(2.0)
-        while openedBrowserURLs.isEmpty && Date() < forwardDeadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await nextAirTTYTestEvent(openedURL.stream, "forward opens browser")
         XCTAssertEqual(openedBrowserURLs.first?.absoluteString, "http://127.0.0.1:55173/preview?hot=1")
         XCTAssertEqual(session.overlayState.activeEphemeralForwards.first?.localPort, 55173)
 

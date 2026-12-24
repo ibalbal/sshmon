@@ -1,0 +1,15 @@
+test_failed_row_with_zero_runner_exit_is_still_a_failure (__main__.GateDiagnosticsTests) ... FAIL
+
+======================================================================
+FAIL: test_failed_row_with_zero_runner_exit_is_still_a_failure (__main__.GateDiagnosticsTests)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/y/data/ios/sshmon-wt/gate-determinism/scripts/lib/test_gate_diagnostics.py", line 62, in test_failed_row_with_zero_runner_exit_is_still_a_failure
+    self.assertIn("结论: FAIL", summary)
+AssertionError: '结论: FAIL' not found in '# AirTTY test-all summary\n运行目录: /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/tmp4cmc88b6\n命令: ?\n开始: -    结束: -    总耗时: 0m00s\n选择: 全量（默认）\n轨道: ? — \n构建配置: ?\n工具链: ?\n\n结论: PASS\n标记: 无\n退出码: 0\n\n## 源码状态（范围: 仓库全部路径，排除 docs/ 与 *.md；另记被忽略的构建输入）\n[开始] HEAD None\n[开始] git status --short（源码范围）None 项，sha256 None\n[开始] 暂存差异 sha256 None\n[开始] 未暂存差异 sha256 None\n[开始] 未跟踪源码 None 个，内容 sha256 None\n[开始] 被忽略的构建输入 None\n[结束] HEAD None\n[结束] git status --short（源码范围）None 项，sha256 None\n[结束] 暂存差异 sha256 None\n[结束] 未暂存差异 sha256 None\n[结束] 未跟踪源码 None 个，内容 sha256 None\n[结束] 被忽略的构建输入 None\n源码一致性: 一致\n\n## netd 夹具\n来源: 本次运行从当前源码构建\n构建目录: \n传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): \nsshmon-netd: 本次构建 sha256 absent\nsshmon-netd: 传给测试 sha256 absent  （与本次构建不同）\nconnection-ssh: 本次构建 sha256 absent\nconnection-ssh: 传给测试 sha256 absent  （与本次构建不同）\nSSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。\n\n## 步骤\n步骤                结果           退出码    开始                   耗时       说明\ngo-test           PASS         0      -                    -        go test -count=1 -json ./...\n日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult\n\n## 测试计数（解析自测试输出）\ngo-test: 通过 0，失败 1，跳过 0\n\n## 必跑真实进程用例\n未评估（required-tests 步骤未执行）\n\n## 跳过项\n### 无测试包（0）\n### 环境跳过（0）\n### 默认关闭的基准（0）\n### 其他跳过（测试内无条件跳过，需人工确认）（0）\n### 未选择的步骤（0）\n\n## 失败用例（1）\n- [go-test] pkg/TestX — \n\n## 单独重跑诊断（不改变首次结论）\n- [go-test] 无重跑记录\n'
+
+----------------------------------------------------------------------
+Ran 1 test in 0.003s
+
+FAILED (failures=1)
+PASS 0
