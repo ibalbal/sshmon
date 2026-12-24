@@ -11,7 +11,7 @@ Claude 通过 computer-use（后台 app_* 工具）在 hands-on 构建中操作�
 | ⌘F 搜索、Esc | ✅ | 用户亲测 |
 | vim | ✅ | 方向键、插入、Esc、`:wq` 均正常，退出后备用屏恢复干净 |
 | Kitty 键盘协议 | ✅ | 探测脚本 `/tmp/airtty-kitty-probe.py`：`CSI > 1 u` 后查询返回 `?1u`；Esc→`CSI 27u`，a→`a`，ctrl+d→`CSI 100;5u`，shift+tab→`CSI 9;2u`；`CSI < u` 弹出后普通输入恢复 |
-| 粘贴确认 | ❌ P1 | 用户实测：本机标签页粘贴多行文本没有任何反应。根因：`LocalPTYSession` 没有接线 `multilinePasteRequested` / `pasteDeliveryFeedback`（本机宿主只接了 18 个回调，SSH 宿主接了约 45 个），多行粘贴被拒绝，提示也无处显示。→ 卡 MAC-host-binding（统一宿主接线） |
+| 粘贴确认 | ✅（复测） | 首测 ❌ P1：本机标签多行粘贴无反应（`LocalPTYSession` 未接 `multilinePasteRequested` / `pasteDeliveryFeedback`）。→ 卡 MAC-host-binding 统一宿主接线，合入 `a701c7ad`。2026-12-24 用户在签名版 C（`.build/HandsOnSignedC`）新开本机标签复测：多行粘贴正常。 |
 | htop | ✅ | 颜色、CPU 条、进程列表、F 键栏正常，q 退出后画面恢复 |
 | tmux | ✅ | 启动、底部状态栏、预输入、⌃B % 分屏正常，kill-session 后画面恢复 |
 | 中文输入法 | ✅ | 用户在本机标签页输入「你好 我觉得你可以的」，上屏正确 |
