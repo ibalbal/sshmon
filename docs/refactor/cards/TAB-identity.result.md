@@ -237,3 +237,19 @@ rg -n "layoutPrimary|init\(primarySession|TerminalSplitContainer\(primarySession
   - `AppModel+WorkbenchBotIO.swift:76-84` 的吞错早已在 BACKLOG（「命令输出读取过期即丢」），没有重复登记。
 - BACKLOG 中已标记修复的两条：「netd 诊断标签 `tabId`」「远端分屏窗格的审批归属」。
 - 端口转发的 owner 令牌和 `AirTTYTerminalAttachment.requestContext.owner` 仍是通用 UUID 所有者令牌。传给它们的是 `pane.id.rawValue`（`AppModel+TerminalFeatures.swift:11`、`SSHTerminalSession+Connection.swift:211`），这两个类型没有改。
+
+### 返工 1 补充：Codex 复审的两个 P1（2026-12-24）
+- **远端首窗格离开后，用原 ID 重开，绑定粘贴被拒**
+  - 修法：在拥有者 `TerminalSplitContainer` 处定一条规则：一个窗格属于这个标签，当且仅当它是该标签分屏树的叶子。`session(for:)` 先检查 `tree.leaves.contains`，再依次查 `ownedPanes` 和锚点；`contains` 就是 `session(for:) != nil`；`focusedSession` 改为 `tree.focused.flatMap(session(for:)) ?? panes.first`，去掉了 `?? primarySession` 回退。`panes`、`companions`、`displaySession` 都由这几个派生，互相一致，也没有递归。`WorkbenchM3Wiring` 没有改动。
+  - 先查 `ownedPanes` 的原因：已离开的锚点 UUID 回到同一标签时（例如会话列表按窗格 ID 重开存档），标签应当返回新加入的窗格，而不是已关闭的锚点。
+  - `TerminalSplitTreeMigrationTests` 的 A4 用例原先断言「复用已关闭锚点的 UUID 会被拒绝」，这条断言保护的正是这个缺陷，已改为验证新窗格加入，并且查询返回的是新窗格。
+  - 测试：在 `MacSessionDirectoryReviewTests.exerciseRemovedPrimary` 里补充验证：旧标签的 `session(for: a.id)` 返回 nil；`remoteTab(containingPane:)` 指向新标签；`deliverTextToBoundWorkbenchTerminal` 返回 `.written`，新 PTY 收到了内容。
+- **收件箱里点 Bot 自己发起的审批没有反应**
+  - 修法：`focusWorkbenchApproval` 按请求方分支处理。`.bot(id)` 调用 `selectWorkbenchBot(id, stageMode: .conversation, in:)`，对话页的审批条（`requesters(boundTo:)` 含 `.bot`）会显示这条审批。原先那条提前返回已删除。
+  - 测试：`TabIdentityRework1Tests.testBotsOwnApprovalOpensItsConversation`，断言点击后选中该 Bot、舞台为对话模式，并且审批条匹配到这条审批。
+- **RED**：
+  - 拿掉修复后，粘贴测试在第 87 行失败，结果为 `rejected(wrongSession)`，第 76 行旧标签也仍返回旧窗格（`rw1b-red2.log`）。
+  - 拿掉修复后，Bot 审批测试失败，`selectedBotID == nil`（`rw1b-red.log`）。
+- **GREEN**：
+  - 相关 25 个类共 204 个用例，0 失败（`rw1b-green3.log`）。
+  - iOS 构建 SUCCEEDED，四项检查全部 PASS（`rw1b-*.log`）。
