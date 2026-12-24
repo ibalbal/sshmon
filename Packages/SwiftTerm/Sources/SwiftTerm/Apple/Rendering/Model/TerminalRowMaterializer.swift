@@ -28,9 +28,9 @@ enum TerminalRowMaterializer {
         let linkMod = overlaySignature.linkModifierActive
 
         let cells = template.cells
-        var resolvedColors: [TerminalColorResolver.ResolvedCellColors] = []
+        var foregrounds: [TerminalLinearColor] = []
         var bgLuminances: [Float] = []
-        resolvedColors.reserveCapacity(cells.count)
+        foregrounds.reserveCapacity(cells.count)
         bgLuminances.reserveCapacity(cells.count)
 
         var backgroundQuads: [TerminalPreparedQuad] = []
@@ -59,7 +59,7 @@ enum TerminalRowMaterializer {
 
         for cell in cells {
             let colors = colorResolver.resolveCellColors(cell.attribute)
-            resolvedColors.append(colors)
+            var foreground = colors.foreground
 
             if colors.drawsBackgroundQuad {
                 if runStartCol != nil, runEndCol == cell.col, runColor == colors.background {
@@ -88,7 +88,11 @@ enum TerminalRowMaterializer {
                     ? colorResolver.currentSearchHighlightColor
                     : colorResolver.searchHighlightColor
                 bgResolved = MetalColorSpace.compositeLinearOver(src: overlay, dst: bgResolved)
+                if !colors.isInvisible {
+                    foreground = colorResolver.searchForeground(foreground, over: bgResolved)
+                }
             }
+            foregrounds.append(foreground)
             bgLuminances.append(bgResolved.relativeLuminance)
 
             let isHovered = hoveredLinkCols.map { $0.overlaps(cellRange) } ?? false
@@ -167,7 +171,7 @@ enum TerminalRowMaterializer {
         glyphs.reserveCapacity(template.glyphs.count)
         for gt in template.glyphs {
             let idx = gt.cellIndex
-            let fgColor = gt.isColorHint ? .white : resolvedColors[idx].foreground
+            let fgColor = gt.isColorHint ? .white : foregrounds[idx]
             let bgLum = bgLuminances[idx]
             let glyphClip = intersectClip(gt.decClipRect, overlaySignature.rowLocalClipRect)
             glyphs.append(

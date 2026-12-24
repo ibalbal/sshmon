@@ -10,7 +10,7 @@ import XCTest
 
 extension AirTTYLocalPTYLaunchClientTests {
     func testLocalPTYLaunchSpecNormalizesCommandArgvAndMinimalEnvWithoutLeakingSecrets() throws {
-        let sessionID = UUID()
+        let sessionID = TerminalPaneID()
         let request = WorkbenchLaunchRequest(
             nodeID: WorkbenchNodeItem.localMacNodeID,
             directory: "/tmp",
@@ -32,7 +32,7 @@ extension AirTTYLocalPTYLaunchClientTests {
         )
 
         XCTAssertTrue(built.requiresManagedCreate)
-        XCTAssertEqual(built.sessionID, sessionID)
+        XCTAssertEqual(built.sessionID, sessionID.rawValue)
         XCTAssertEqual(built.cwd, LocalPTYLaunchSpec.resolveWorkingDirectory("/tmp"))
         XCTAssertEqual(built.command, "/bin/zsh")
         XCTAssertEqual(built.args, ["-l", "-i", "-c", "claude"])
@@ -48,7 +48,7 @@ extension AirTTYLocalPTYLaunchClientTests {
 
         // Plain default login shell has requiresManagedCreate == false and omits AIRTTY_WORKSPACE_ROOT.
         let plain = LocalPTYLaunchSpec.buildRequest(
-            sessionID: UUID(),
+            sessionID: TerminalPaneID(),
             launchRequest: WorkbenchLaunchRequest(
                 nodeID: WorkbenchNodeItem.localMacNodeID,
                 directory: "~",
@@ -68,7 +68,7 @@ extension AirTTYLocalPTYLaunchClientTests {
 
         // Explicit executable + argv preserves exact argument boundaries without shell wrapping.
         let explicit = LocalPTYLaunchSpec.buildExecutableRequest(
-            sessionID: UUID(),
+            sessionID: TerminalPaneID(),
             cwd: "/tmp",
             executablePath: "/usr/bin/env",
             args: ["FOO=bar baz", "echo", "hello world"],

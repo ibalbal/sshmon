@@ -5,7 +5,7 @@ final class TerminalSessionDirectoryTests: XCTestCase {
     private typealias Actions = Set<TerminalSessionAction>
     private let instant = ContinuousClock.now
     private let date = Date(timeIntervalSince1970: 100)
-    private let ref = TerminalOpenTabRef(windowID: "window", tabID: UUID(), paneID: UUID())
+    private let ref = TerminalOpenTabRef(windowID: "window", tabID: TerminalTabID(), paneID: TerminalPaneID())
     private func key(_ node: String = "peer") -> TerminalSessionKey {
         .hosted(accountID: "a", hostNodeID: node, ptySessionID: "p")
     }
@@ -165,7 +165,7 @@ final class TerminalSessionDirectoryTests: XCTestCase {
         let tab = TerminalOpenTab(key: key(), ref: ref, state: .attached, attachedAt: instant)
         let denial = TerminalSessionDenial(reason: "observer")
         let result = rows(["peer": .listed(.owner, [info(), info()], requestedAt: instant), "mac": .listed(.owner, [info()], requestedAt: instant)],
-            tabs: [.init(key: key(), ref: .init(tabID: UUID()), state: .history, attachedAt: nil), tab],
+            tabs: [.init(key: key(), ref: .init(tabID: TerminalTabID()), state: .history, attachedAt: nil), tab],
             archives: [newest, archive(key()), archive(other), archive(key("unverified"))], denials: [key(): denial])
         XCTAssertEqual(result[.active]?.count, 2)
         XCTAssertNil(result[.lastScreen]?.first)
@@ -204,7 +204,7 @@ final class TerminalSessionDirectoryTests: XCTestCase {
 
     func testExitWinsOverFailedPaneInBothOrdersDespiteLiveHostList() throws {
         let hosts: [String: TerminalHostListResult] = ["peer": .listed(.owner, [info()], requestedAt: instant)]
-        let other = TerminalOpenTabRef(windowID: ref.windowID, tabID: ref.tabID, paneID: UUID())
+        let other = TerminalOpenTabRef(windowID: ref.windowID, tabID: ref.tabID, paneID: TerminalPaneID())
         let failed = TerminalOpenTab(key: key(), ref: other, state: .failed, attachedAt: nil)
         let exited = TerminalOpenTab(key: key(), ref: ref, state: .exited(exitCode: 7), attachedAt: nil)
         let result = rows(hosts, tabs: [failed, exited])
@@ -218,7 +218,7 @@ final class TerminalSessionDirectoryTests: XCTestCase {
 
     func testEquivalentPanesHaveStableFocusTarget() {
         let hosts: [String: TerminalHostListResult] = ["peer": .listed(.owner, [info()], requestedAt: instant)]
-        let other = TerminalOpenTabRef(windowID: ref.windowID, tabID: ref.tabID, paneID: UUID())
+        let other = TerminalOpenTabRef(windowID: ref.windowID, tabID: ref.tabID, paneID: TerminalPaneID())
         let first = TerminalOpenTab(key: key(), ref: ref, state: .attached, attachedAt: instant)
         let second = TerminalOpenTab(key: key(), ref: other, state: .attached, attachedAt: instant)
         XCTAssertEqual(rows(hosts, tabs: [first, second]), rows(hosts, tabs: [second, first]))

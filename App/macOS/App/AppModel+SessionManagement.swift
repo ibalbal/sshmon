@@ -130,7 +130,7 @@ extension AppModel {
         case .reconnectNew:
             guard let server = serverID(for: current), server == WorkbenchNodeItem.localMacNodeID || states[server] != nil
             else { throw MacSessionError.unavailable }
-            workbenchRouter.openInstantShell(on: server, in: preferred)
+            try await startShellReplacing(current.openTab, on: server, in: preferred)
         case .detach, .closeDisplay:
             guard let ref = row.openTab, let core = target.core else { throw MacSessionError.changed }
             if let pane = directoryPane(ref) {
@@ -172,8 +172,10 @@ extension AppModel {
         guard directoryCore(ref) != nil else { throw MacSessionError.changed }
         // Commit the leaf selection before any window is brought forward.
         let leaf = directoryPane(ref)
+        let local = directoryLocalPane(ref)
         if let leaf { session(byTabID: ref.tabID)?.splitContainer.focus(leaf.id, makeFirstResponder: false) }
-        if focusDisplayedWorkbenchTerminal(tabID: ref.tabID, paneID: leaf?.id) { return }
+        if let local { workbenchApp.localTabs[ref.tabID]?.focus(local.id, makeFirstResponder: false) }
+        if focusDisplayedWorkbenchTerminal(tabID: ref.tabID, paneID: leaf?.id ?? local?.id) { return }
         if let owner = workspaceWindows.first(where: { $0.hasOpenTab(ref.tabID) }) {
             owner.selectTab(ref.tabID)
             owner.bringToFront()
@@ -196,15 +198,16 @@ extension AppModel {
                     pane.startRestored(read: nil, intent: .restore(.init(ptySessionID: pty, resumeOffset: 0,
                         attachIntent: .observe, controlLease: nil)), restorationMode: .automatic)
                 } else {
-                    workbenchApp.localPTYSessions[ref.tabID]?.attachExisting(ptySessionID: pty)
+                    directoryLocalPane(ref)?.attachExisting(ptySessionID: pty)
                 }
             } else { throw MacSessionError.changed }
             try focusDirectoryTab(ref, in: preferred)
             return
         }
         guard let server = serverID(for: row), connectionService != nil else { throw MacSessionError.unavailable }
-        let id = row.checkpoint?.sessionID ?? UUID()
-        guard !terminalSessions.contains(where: { tab in tab.splitContainer.panes.contains { $0.sessionID == id } }),
+        // An archive reopens as the pane it was: the checkpoint carries the pane's UUID.
+        let id = row.checkpoint.map { TerminalPaneID($0.sessionID) } ?? TerminalPaneID()
+        guard remoteTab(containingPane: id) == nil,
               workbenchApp.localPTYSessions[id] == nil else { throw MacSessionError.changed }
         let mode: TerminalRestorationMode
         let intent: AirTTYTerminalOpenIntent
@@ -227,13 +230,13 @@ extension AppModel {
             openIntent: intent, restorationMode: mode, ptySessionID: pty)
         let ref: TerminalOpenTabRef
         if local {
-            restoreLocalLeaf(leaf, trigger: .request)
-            ref = .init(tabID: id)
+            guard let tabID = restoreLocalLeaf(leaf, trigger: .request) else { throw MacSessionError.changed }
+            ref = .init(tabID: tabID, paneID: id)
         } else {
-            guard let pane = makeTerminalSession(for: server) else { throw MacSessionError.unavailable }
+            guard let pane = makeTerminalSession(for: server, explicitID: id) else { throw MacSessionError.unavailable }
             pane.attachmentTrigger = .request
             pane.startRestored(read: read, intent: intent, restorationMode: mode)
-            ref = .init(tabID: pane.id, paneID: pane.sessionID)
+            ref = .init(tabID: pane.tabID, paneID: pane.id)
         }
         try focusDirectoryTab(ref, in: preferred)
         persistWorkspaceLayoutManifest()
@@ -295,8 +298,8 @@ extension AppModel {
                 persistWorkspaceLayoutManifest()
                 notifyWorkspaceSessionsChanged()
             } else { removeSettledRemoteTab(ref.tabID) }
-        } else if ref.paneID == nil {
-            settleLocalPTYForgetOutcome(.forgotten, sessionID: ref.tabID)
+        } else if let local = directoryLocalPane(ref) {
+            settleLocalPTYForgetOutcome(.forgotten, sessionID: local.id)
         }
     }
 }

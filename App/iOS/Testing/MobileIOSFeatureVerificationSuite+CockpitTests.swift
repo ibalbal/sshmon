@@ -16,7 +16,7 @@ extension MobileIOSFeatureVerificationSuite {
             defer { try? FileManager.default.removeItem(at: tempDir) }
             let store = TerminalWorkspaceLayoutStore(directoryURL: tempDir)
             let s1 = UUID(), s2 = UUID()
-            var tree = TerminalSplitTree(leaf: s1)
+            var tree = MobileSplitTree(leaf: s1)
             tree.split(s1, axis: .horizontal, inserting: s2, before: false)
             let hint1 = TerminalWorkspaceLayoutSnapshot.SessionHint(
                 sessionID: s1, title: "This Mac", subtitle: "Mac Studio", serverID: nil,

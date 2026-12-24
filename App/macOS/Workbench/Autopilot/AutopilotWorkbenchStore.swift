@@ -1,4 +1,5 @@
 import Foundation
+import SSHMonCore
 import Observation
 
 @MainActor
@@ -401,7 +402,7 @@ final class AutopilotPanelState {
         if let acceptanceReport { action(acceptanceReport) }
     }
 
-    func drillTerminal(using action: (UUID?) -> Void) {
+    func drillTerminal(using action: (TerminalTabID?) -> Void) {
         action(acceptanceReport?.primarySessionID)
     }
 

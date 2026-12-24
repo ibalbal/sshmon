@@ -9,7 +9,7 @@ import UIKit
 
 extension MobileIOSFeatureVerificationSuite {
     private static func makeSplitTestStore(
-        maxLeaves: Int = TerminalSplitTree.maxLeaves,
+        maxLeaves: Int = MobileSplitTree.maxLeaves,
         deliverBroadcastInput: @escaping @MainActor (MobileTerminalSessionController, TerminalInput) -> Void = { $0.send($1) }
     ) throws -> (store: TerminalStore, cpDir: URL) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("airtty-split-\(UUID().uuidString)", isDirectory: true)
@@ -116,7 +116,7 @@ extension MobileIOSFeatureVerificationSuite {
             let (s1, _) = makeSplitSession(title: "prod-01", store: store)
             guard store.registerSession(s1), !store.registerSession(s1), store.sessions.count == 1,
                   s1.workspaceDelegate === store,
-                  store.splitTree == TerminalSplitTree(leaf: s1.id), store.selectedSessionID == s1.id, store.activeSession === s1 else {
+                  store.splitTree == MobileSplitTree(leaf: s1.id), store.selectedSessionID == s1.id, store.activeSession === s1 else {
                 throw TestFailure("registerSession did not deduplicate, wire workspaceDelegate, and initialize splitTree")
             }
             store.selectedSessionID = UUID()
@@ -180,7 +180,7 @@ extension MobileIOSFeatureVerificationSuite {
         }
 
         await checkAsync("P2-06A A3: Device leaf caps reject without extra sessions and nested 8-leaf replacement preserves topology") {
-            let expectedCap = UIDevice.current.userInterfaceIdiom == .pad ? TerminalSplitTree.maxLeaves : 2
+            let expectedCap = UIDevice.current.userInterfaceIdiom == .pad ? MobileSplitTree.maxLeaves : 2
             guard TerminalStore(
                 appearanceStore: TerminalAppearanceStore.makeIsolated(),
                 windowRenderProvider: MobileTerminalWindowRenderRegistry(),
@@ -208,7 +208,7 @@ extension MobileIOSFeatureVerificationSuite {
             }
             guard ipadStore.focusSession(id: list[0].id), ipadStore.selectSession(list[8].id),
                   let afterRoot = ipadStore.splitTree?.root else { throw TestFailure("Full 8-leaf replace returned false") }
-            func matchesReplaced(_ lhs: TerminalSplitTree.Node, _ rhs: TerminalSplitTree.Node) -> Bool {
+            func matchesReplaced(_ lhs: MobileSplitTree.Node, _ rhs: MobileSplitTree.Node) -> Bool {
                 switch (lhs, rhs) {
                 case let (.leaf(a), .leaf(b)): return (a == list[0].id ? list[8].id : a) == b
                 case let (.split(idA, axA, fA, sA, rA), .split(idB, axB, fB, sB, rB)): return idA == idB && axA == axB && abs(rA - rB) < 1e-9 && matchesReplaced(fA, fB) && matchesReplaced(sA, sB)

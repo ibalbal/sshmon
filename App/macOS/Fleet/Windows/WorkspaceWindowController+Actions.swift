@@ -15,9 +15,9 @@ extension WorkspaceWindowController {
         currentHostID = selectedTab.server.id
         terminalSession = selectedTab
         for tab in tabs {
-            tab.isPresented = (tab.id == selectedTab.id)
+            tab.isPresented = (tab.tabID == selectedTab.tabID)
         }
-        model.setActiveTerminalTab(selectedTab.id)
+        model.setActiveTerminalTab(selectedTab.tabID)
         renderContentIfNeeded()
         syncWorkspaceUI(animated: false)
         if window.isMiniaturized {
@@ -38,15 +38,15 @@ extension WorkspaceWindowController {
         let target: SSHTerminalSession
         if let explicitSession {
             target = explicitSession
-            if !openTabs.contains(where: { $0.id == explicitSession.id }) {
+            if !openTabs.contains(where: { $0.tabID == explicitSession.tabID }) {
                 openTabs.append(explicitSession)
             }
-        } else if let existingInWindow = openTabs.first(where: { $0.id == model.activeTerminalByHost[hostID] && $0.server.id == hostID })
+        } else if let existingInWindow = openTabs.first(where: { $0.tabID == model.activeTerminalByHost[hostID] && $0.server.id == hostID })
             ?? openTabs.first(where: { $0.server.id == hostID }) {
             target = existingInWindow
         } else if let created = model.obtainTerminalSessionForWorkspace(hostID: hostID, in: self) {
             target = created
-            if !openTabs.contains(where: { $0.id == target.id }) {
+            if !openTabs.contains(where: { $0.tabID == target.tabID }) {
                 openTabs.append(target)
             }
         } else {
@@ -58,7 +58,7 @@ extension WorkspaceWindowController {
         terminalSession?.splitContainer.syncInputFocus(windowIsKey: false)
         terminalSession = target
         target.isPresented = true
-        model.setActiveTerminalTab(target.id)
+        model.setActiveTerminalTab(target.tabID)
 
         if sftpSession != nil, sftpSession?.server.id != hostID,
            let nextSFTP = model.sftpSession(for: hostID) {
@@ -89,27 +89,27 @@ extension WorkspaceWindowController {
         sftpSession = resolved
         resolved.isPresented = true
 
-        if let hostTab = openTabs.first(where: { $0.id == model.activeTerminalByHost[hostID] && $0.server.id == hostID })
+        if let hostTab = openTabs.first(where: { $0.tabID == model.activeTerminalByHost[hostID] && $0.server.id == hostID })
             ?? openTabs.first(where: { $0.server.id == hostID }) {
             terminalSession?.isPresented = false
             terminalSession?.splitContainer.syncInputFocus(windowIsKey: false)
             terminalSession = hostTab
             hostTab.isPresented = true
-            model.setActiveTerminalTab(hostTab.id)
+            model.setActiveTerminalTab(hostTab.tabID)
         }
 
         presentWindow(focusTerminal: false)
         resolved.activate()
     }
 
-    func selectTab(_ tabID: UUID) {
-        guard let target = openTabs.first(where: { $0.id == tabID }) else { return }
+    func selectTab(_ tabID: TerminalTabID) {
+        guard let target = openTabs.first(where: { $0.tabID == tabID }) else { return }
         currentHostID = target.server.id
         terminalSession?.isPresented = false
         terminalSession?.splitContainer.syncInputFocus(windowIsKey: false)
         terminalSession = target
         target.isPresented = true
-        model.setActiveTerminalTab(target.id)
+        model.setActiveTerminalTab(target.tabID)
 
         if sftpSession != nil, sftpSession?.server.id != target.server.id,
            let switchedSFTP = model.sftpSession(for: target.server.id) {
@@ -135,24 +135,24 @@ extension WorkspaceWindowController {
         } else {
             openTabs.append(created)
         }
-        selectTab(created.id)
+        selectTab(created.tabID)
     }
 
-    func openTabInCurrentDirectory(from sourceTabID: UUID) {
-        let sourceTab = openTabs.first(where: { $0.id == sourceTabID }) ?? terminalSession
+    func openTabInCurrentDirectory(from sourceTabID: TerminalTabID) {
+        let sourceTab = openTabs.first(where: { $0.tabID == sourceTabID }) ?? terminalSession
         let hostID = sourceTab?.server.id ?? currentHostID
         guard let created = model.createAdditionalTerminalSession(for: hostID) else { return }
         if let dir = sourceTab?.currentWorkingDirectoryForNewTab {
             created.queueInitialDirectory(dir)
         }
-        if let sourceIdx = openTabs.firstIndex(where: { $0.id == sourceTabID }) {
+        if let sourceIdx = openTabs.firstIndex(where: { $0.tabID == sourceTabID }) {
             openTabs.insert(created, at: sourceIdx + 1)
         } else if let lastIdx = openTabs.lastIndex(where: { $0.server.id == hostID }) {
             openTabs.insert(created, at: lastIdx + 1)
         } else {
             openTabs.append(created)
         }
-        selectTab(created.id)
+        selectTab(created.tabID)
     }
 
     func openServerTab(_ serverID: UUID) {
@@ -161,11 +161,11 @@ extension WorkspaceWindowController {
 
     func stepTab(by delta: Int) {
         guard openTabs.count > 1 else { return }
-        let currentIdx = terminalSession.flatMap { active in openTabs.firstIndex(where: { $0.id == active.id }) } ?? 0
+        let currentIdx = terminalSession.flatMap { active in openTabs.firstIndex(where: { $0.tabID == active.tabID }) } ?? 0
         let nextIdx = (currentIdx + delta % openTabs.count + openTabs.count) % openTabs.count
         let target = openTabs[nextIdx]
         target.splitContainer.markAllRead()
-        selectTab(target.id)
+        selectTab(target.tabID)
     }
 
     func selectTabAtShortcutIndex(_ oneBased: Int) {
@@ -174,7 +174,7 @@ extension WorkspaceWindowController {
         guard openTabs.indices.contains(targetIdx) else { return }
         let target = openTabs[targetIdx]
         target.splitContainer.markAllRead()
-        selectTab(target.id)
+        selectTab(target.tabID)
     }
 
     func toggleSFTP() {
@@ -225,18 +225,18 @@ extension WorkspaceWindowController {
 
     /// Prompts for confirmation bound to the session's live attachment identity when closing an
     /// individual tab (`⌘W`), delegating confirm-target termination & tab removal to `AppModel`.
-    func requestCloseTab(_ tabID: UUID) {
-        guard openTabs.contains(where: { $0.id == tabID }) else { return }
+    func requestCloseTab(_ tabID: TerminalTabID) {
+        guard openTabs.contains(where: { $0.tabID == tabID }) else { return }
         model.requestCloseRemoteTab(tabID, in: window)
     }
 
-    func closeTab(_ tabID: UUID) {
+    func closeTab(_ tabID: TerminalTabID) {
         requestCloseTab(tabID)
     }
 
     /// Removes a tab whose termination/forget has already settled (`.forgotten`) in `AppModel`.
-    func removeClosedTabFromWindow(_ tabID: UUID) {
-        guard let idx = openTabs.firstIndex(where: { $0.id == tabID }) else { return }
+    func removeClosedTabFromWindow(_ tabID: TerminalTabID) {
+        guard let idx = openTabs.firstIndex(where: { $0.tabID == tabID }) else { return }
         let removed = openTabs.remove(at: idx)
         removed.isPresented = false
         removed.inputFocused = false
@@ -251,9 +251,9 @@ extension WorkspaceWindowController {
             }
             return
         }
-        if terminalSession?.id == tabID {
+        if terminalSession?.tabID == tabID {
             let next = openTabs[min(max(0, idx - 1), openTabs.count - 1)]
-            selectTab(next.id)
+            selectTab(next.tabID)
         } else {
             syncWorkspaceUI(animated: false)
         }
@@ -341,19 +341,19 @@ extension WorkspaceWindowController {
         guard !hasCleanedUp else { return }
         hasCleanedUp = true
         presentation.finish()
-        var detachedByID: [UUID: SSHTerminalSession] = [:]
+        var detachedByID: [TerminalTabID: SSHTerminalSession] = [:]
         var detachedTabs: [SSHTerminalSession] = []
-        for tab in openTabs where detachedByID[tab.id] == nil {
-            detachedByID[tab.id] = tab
+        for tab in openTabs where detachedByID[tab.tabID] == nil {
+            detachedByID[tab.tabID] = tab
             detachedTabs.append(tab)
         }
-        if let active = terminalSession, detachedByID[active.id] == nil {
-            detachedByID[active.id] = active
+        if let active = terminalSession, detachedByID[active.tabID] == nil {
+            detachedByID[active.tabID] = active
             detachedTabs.append(active)
         }
         openTabs.removeAll()
         terminalSession = nil
-        for tab in detachedTabs where !model.isSessionPresentedElsewhere(tab.id, excludingWorkspace: self) {
+        for tab in detachedTabs where !model.isSessionPresentedElsewhere(tab.tabID, excludingWorkspace: self) {
             tab.isPresented = false
             tab.inputFocused = false
             tab.splitContainer.syncInputFocus(windowIsKey: false)
@@ -396,7 +396,7 @@ extension WorkspaceWindowController {
             tab.isPresented = false
             tab.inputFocused = false
             tab.stop()
-            model.removeIdleDuplicateSessionIfUnused(tab.id)
+            model.removeIdleDuplicateSessionIfUnused(tab.tabID)
         }
         if let sftp = sftpSession {
             sftp.isPresented = false

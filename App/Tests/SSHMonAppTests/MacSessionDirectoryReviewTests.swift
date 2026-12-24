@@ -58,21 +58,35 @@ extension MacColdRestoreAndLifecycleTests {
         else { model.meshController.status.peers = [.init(node: .init(id: "peer", name: "Studio", online: false, allowHostPTY: true))] }
         await model.refreshSessions(on: "peer")
         let old = try XCTUnwrap(model.directoryRows.first { $0.openTab?.paneID == a.id })
+        let originalTab = a.tabID
         try await model.manage(.detach, target: model.managementTarget(old))
         XCTAssertEqual(a.splitContainer.leafIDs, [b.id])
         let detached = try XCTUnwrap(model.directoryRows.first { $0.id == old.id })
         XCTAssertNil(detached.openTab)
-        XCTAssertEqual(detached.checkpoint?.sessionID, a.id)
+        XCTAssertEqual(detached.checkpoint?.sessionID, a.id.rawValue)
         try await model.manage(live ? .attach : .viewHistory, target: model.managementTarget(detached))
         let ref = try XCTUnwrap(model.directoryRows.first { $0.id == old.id }?.openTab)
-        XCTAssertNotEqual(ref.tabID, a.id)
+        XCTAssertNotEqual(ref.tabID, originalTab)
         XCTAssertEqual(ref.paneID, a.id)
         let opened = try XCTUnwrap(model.directoryPane(ref))
-        XCTAssertEqual(opened.core?.id, a.id)
+        XCTAssertEqual(opened.core?.id, a.id.rawValue)
         _ = try await waitForAirTTYTerminalOutput(opened, containing: "private screen A")
+        // The tab the pane left no longer answers for it, so a write bound to the reopened
+        // pane reaches that pane and not the old core the tab still anchors.
+        XCTAssertNil(model.session(byTabID: originalTab)?.splitContainer.session(for: a.id))
+        XCTAssertTrue(model.remoteTab(containingPane: a.id) === model.session(byTabID: ref.tabID))
         if live {
             let resumed = try await nextAirTTYTestEvent(h.service.openedPTYHandles, "A resumed")
             XCTAssertEqual(resumed.ptySessionID, handle.ptySessionID)
+            try await waitForAirTTYTerminalState("reopened A writable") { opened.core?.writeTarget != nil }
+            let target = try XCTUnwrap(opened.core?.writeTarget)
+            let (writes, received) = AsyncStream<Data>.makeStream()
+            defer { received.finish() }
+            resumed.setWriteAction { received.yield($0) }
+            let outcome = await model.deliverTextToBoundWorkbenchTerminal("note for reopened A", target: target)
+            guard case .written = outcome else { return XCTFail("Bound paste must reach the reopened pane, got \(outcome)") }
+            let payload = try await nextAirTTYTestEvent(writes, "reopened A receives the note")
+            XCTAssertTrue(String(decoding: payload, as: UTF8.self).contains("note for reopened A"))
         } else {
             XCTAssertTrue(opened.isHistoryOnly)
             XCTAssertEqual(h.service.openedPTYRequests.count, 2)
@@ -82,10 +96,9 @@ extension MacColdRestoreAndLifecycleTests {
         let account = try XCTUnwrap(model.trustedIdentityProvider.activeAccountID)
         let layout = try XCTUnwrap(model.workspaceLayoutStore.load(forAccountID: account))
         XCTAssertEqual(Set(layout.workbenchTabs.flatMap(\.leaves).map(\.sessionID)), [a.id, b.id])
-        XCTAssertEqual(Set(layout.workbenchTabs.map(\.tabID)), [a.id, b.id])
-        for tab in layout.workbenchTabs {
-            XCTAssertEqual(tab.splitTree.leaves, [tab.tabID])
-        }
+        // The tab the first pane left keeps its identity; the reopened pane gets its own tab.
+        let leavesByTab = Dictionary(uniqueKeysWithValues: layout.workbenchTabs.map { ($0.tabID, $0.splitTree.leaves) })
+        XCTAssertEqual(leavesByTab, [originalTab: [b.id], ref.tabID: [a.id]])
         await model.shutdown()
     }
 
@@ -127,10 +140,10 @@ extension MacColdRestoreAndLifecycleTests {
         handle.emitOutput("historic screen\r\n")
         _ = try await waitForAirTTYTerminalOutput(session, containing: "historic screen")
         await session.detach()
-        model.removeSettledRemoteTab(session.id)
+        model.removeSettledRemoteTab(session.tabID)
         let account = try XCTUnwrap(model.trustedIdentityProvider.activeLogin)
         let archives = try await model.terminalCheckpointStore.all(for: account)
-        let read = try XCTUnwrap(archives.first { $0.checkpoint?.sessionID == session.id })
+        let read = try XCTUnwrap(archives.first { $0.checkpoint?.sessionID == session.id.rawValue })
         let restored = try XCTUnwrap(model.makeTerminalSession(for: server.id, explicitID: session.id))
         restored.startRestored(read: read, intent: .new, restorationMode: .historyOnly)
         let core = try XCTUnwrap(restored.core)
@@ -138,7 +151,7 @@ extension MacColdRestoreAndLifecycleTests {
         let info = try await h.service.fakePTYSessions.list()
         await h.service.fakePTYSessions.insert(try XCTUnwrap(info.first), peerNodeID: "peer")
         await model.refreshSessions(on: "peer")
-        let row = try XCTUnwrap(model.directoryRows.first { $0.openTab?.tabID == session.id })
+        let row = try XCTUnwrap(model.directoryRows.first { $0.openTab?.tabID == restored.tabID })
         XCTAssertTrue(restored.isHistoryOnly)
         XCTAssertTrue(row.actions.contains(.attach))
         XCTAssertEqual(h.service.openedPTYRequests.count, 1)
@@ -178,11 +191,12 @@ extension MacColdRestoreAndLifecycleTests {
             isDemo: false, isDark: true, defaults: h.defaults, appearanceStore: model.terminalAppearanceStore,
             connectionService: nil, localPTYLauncher: nil, checkpoints: model.terminalCheckpointStore
         )
-        model.registerLocalPTYSession(session)
+        let tabID = TerminalTabID()
+        model.registerLocalPTYSession(session, as: tabID)
         session.controller.startCustomTransport(ControlledTerminalPTYTransport())
         try await waitForAirTTYTerminalState("local attached") { session.isConnected && session.isRunning }
         let controller = model.workbenchRouter.ensureWindow(selecting: mac)
-        model.selectWorkbenchSession(nodeID: mac, sessionID: session.id, in: controller)
+        model.selectWorkbenchSession(nodeID: mac, sessionID: tabID, in: controller)
         controller.window.appearance = NSAppearance(named: .darkAqua)
         let root = try XCTUnwrap(controller.window.contentView)
         root.layoutSubtreeIfNeeded()

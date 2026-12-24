@@ -210,9 +210,7 @@ public final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegat
         searchField.placeholderString = "查找输出…"
         searchField.delegate = self
         searchField.translatesAutoresizingMaskIntoConstraints = false
-        searchField.sendsSearchStringImmediately = true
-        searchField.target = self
-        searchField.action = #selector(searchFieldAction)
+        // Text edits already emit a query via controlTextDidChange. Only Return navigates.
         searchField.setAccessibilityLabel("查找终端输出")
         searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -260,13 +258,16 @@ public final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegat
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(stack)
+        let preferredWidth = searchField.widthAnchor.constraint(equalToConstant: 180)
+        preferredWidth.priority = .defaultHigh
+        preferredWidth.isActive = true
 
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
+
             previousButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 24),
             previousButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
             nextButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 24),
@@ -297,7 +298,7 @@ public final class TerminalFindBarView: NSVisualEffectView, NSSearchFieldDelegat
         button.action = #selector(optionChanged)
     }
 
-    @objc private func searchFieldAction() {
+    private func searchFieldAction() {
         if let event = NSApp.currentEvent, event.modifierFlags.contains(.shift) {
             onFindPrevious?()
         } else {

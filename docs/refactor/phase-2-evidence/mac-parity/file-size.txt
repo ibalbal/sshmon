@@ -1,0 +1,1 @@
+PASS: Go file size limits (394 non-test files scanned, 69 legacy exceptions).

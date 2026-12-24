@@ -72,7 +72,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
 
         XCTAssertFalse(session.isRunning, "Demo preview must never claim a running local shell")
         XCTAssertTrue(session.isDemo)
-        let item = session.toSessionItem()
+        let item = session.toSessionItem(tabID: TerminalTabID())
         XCTAssertTrue(item.isDemoPreview)
         let core = try XCTUnwrap(session.core)
         try await waitForAirTTYTerminalState("demo output rendered") {
@@ -99,7 +99,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
             }
         }
 
-        let paneID = UUID()
+        let paneID = TerminalPaneID()
         let service = FakeConnectionService(defaultRoute: AirTTYRoute(
             kind: .local, engine: nil, via: nil, rttMs: 0, bypassTUN: false,
             interface: nil, peerService: nil, observedAt: Date()
@@ -135,8 +135,8 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         }
         #else
         XCTAssertEqual(launcher.requests.count, 2)
-        XCTAssertEqual(launcher.requests[0].sessionID, paneID)
-        XCTAssertEqual(launcher.requests[1].sessionID, paneID, "Hook UUID must stay identical to pane ID across restart")
+        XCTAssertEqual(launcher.requests[0].sessionID, paneID.rawValue)
+        XCTAssertEqual(launcher.requests[1].sessionID, paneID.rawValue, "Hook UUID must stay identical to pane ID across restart")
         XCTAssertEqual(launcher.requests[0].env["AIRTTY_WORKSPACE_ROOT"], expectedRoot)
         XCTAssertEqual(launcher.requests[1].env["AIRTTY_WORKSPACE_ROOT"], expectedRoot)
         #endif
@@ -297,7 +297,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
             }
         }
 
-        let paneID = UUID()
+        let paneID = TerminalPaneID()
         let route = AirTTYRoute(
             kind: .local, engine: nil, via: nil, rttMs: 0, bypassTUN: false,
             interface: nil, peerService: nil, observedAt: Date()
@@ -351,7 +351,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         }
         #else
         // Closing while creation result is indeterminate keeps tab and shows background-list prompt.
-        let closeOutcome = await session.closeUnattachedTab()
+        let closeOutcome = await session.closeUnattachedPane()
         XCTAssertEqual(closeOutcome, .terminationUnconfirmed(error: nil))
         guard case .lifecycle(.terminationUnconfirmed(let msg)) = pane.primaryBanner else {
             return XCTFail("Expected terminationUnconfirmed banner, got \(String(describing: pane.primaryBanner))")
@@ -404,7 +404,7 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         var capturedChunk: String?
         session.onOutputChunk = { text in
             capturedChunk = text
-            quotaCoordinator.ingestTerminalText(text, agentKind: .claude, nodeID: "local", sessionID: session.id, immediate: true)
+            quotaCoordinator.ingestTerminalText(text, agentKind: .claude, nodeID: "local", paneID: session.id, immediate: true)
         }
         session.start(injectHookEnv: false)
         #if SSHMON_MAS

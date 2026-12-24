@@ -12,7 +12,7 @@ extension AppModel {
         directory: String? = nil,
         engine: String? = nil,
         command: String? = nil
-    ) -> UUID? {
+    ) -> TerminalTabID? {
         installDefaultWorkbenchHooksIfNeeded()
         let trimmedDir = directory?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedDir = (trimmedDir?.isEmpty == false) ? trimmedDir! : "~"
@@ -27,16 +27,13 @@ extension AppModel {
         let shared = workbenchApp
         if nodeID == WorkbenchNodeItem.localMacNodeID {
             if let spawnedID = shared.onSpawnLocalPTYSession?(request) {
-                if let pty = shared.localPTYSessions[spawnedID] {
-                    attachBotCommandSyncHook(toLocal: pty)
-                }
                 persistWorkspaceLayoutManifest()
                 return spawnedID
             }
             guard isDemo else { return nil }
             let agentKind = engine.flatMap { WorkbenchAgentKind(rawValue: $0.lowercased()) }
             let item = WorkbenchSessionItem(
-                id: UUID(), nodeID: WorkbenchNodeItem.localMacNodeID,
+                id: TerminalTabID(), nodeID: WorkbenchNodeItem.localMacNodeID,
                 title: agentKind?.shortName ?? "zsh", directory: resolvedDir,
                 statusText: "演示模式（本地子终端预览）",
                 isConnected: true, isDetached: false, hasUnreadOutput: false,
@@ -55,51 +52,25 @@ extension AppModel {
         if let cmd = trimmedCmd, !cmd.isEmpty, !isDemo {
             created.sendShellCommand(cmd, execute: true)
         }
-        attachBotCommandSyncHook(toRemote: created)
         if isDemo { created.showPreview() }
         notifyWorkspaceSessionsChanged()
-        return created.id
+        return created.tabID
     }
 
-    func attachBotCommandSyncHook(toLocal session: LocalPTYSession) {
-        let existing = session.onCommandFinished
-        let sessionID = session.id
-        var lastSyncedBlockID: UInt64 = 0
-        session.onCommandFinished = { [weak self, weak session] completion in
-            existing?(completion)
-            guard let self, let session, let core = session.core,
-                  !core.state.modes.alternateScreen,
-                  completion.blockID != lastSyncedBlockID else { return }
-            lastSyncedBlockID = completion.blockID
-            Task { @MainActor [weak self, weak core] in
-                guard let self, let core else { return }
-                await self.syncCompletedBlockFromCore(core, completion: completion, sessionID: sessionID)
-            }
-        }
-    }
-
-    func attachBotCommandSyncHook(toRemote session: SSHTerminalSession) {
-        let pane = session.splitContainer.displaySession
-        let existing = pane.onCommandFinished
-        let sessionID = session.id
-        var lastSyncedBlockID: UInt64 = 0
-        pane.onCommandFinished = { [weak self, weak pane] completion in
-            existing?(completion)
-            guard let self, let pane, let core = pane.core,
-                  !core.state.modes.alternateScreen,
-                  completion.blockID != lastSyncedBlockID else { return }
-            lastSyncedBlockID = completion.blockID
-            Task { @MainActor [weak self, weak core] in
-                guard let self, let core else { return }
-                await self.syncCompletedBlockFromCore(core, completion: completion, sessionID: sessionID)
-            }
+    /// Bots are bound to tabs. Every tab, local or remote, reports its panes' finished
+    /// commands here; the bot bound to the tab, if any, records them.
+    func syncBotCommandCompletion(_ event: TerminalTabCommandCompletion) {
+        guard workbenchBotStore.bot(owningSession: event.tabID) != nil else { return }
+        Task { @MainActor [weak self, weak core = event.core] in
+            guard let self, let core else { return }
+            await self.syncCompletedBlockFromCore(core, completion: event.completion, sessionID: event.tabID)
         }
     }
 
     private func syncCompletedBlockFromCore(
         _ core: TerminalSessionCore,
         completion: TerminalCommandCompletion,
-        sessionID: UUID
+        sessionID: TerminalTabID
     ) async {
         let rawOutput: String
         do {
@@ -122,10 +93,10 @@ extension AppModel {
         )
     }
 
-    func captureSanitizedTerminalExcerpt(for sessionID: UUID) async -> WorkbenchBotStore.TerminalExcerptCapture? {
+    func captureSanitizedTerminalExcerpt(for sessionID: TerminalTabID) async -> WorkbenchBotStore.TerminalExcerptCapture? {
         let resolvedCore: TerminalSessionCore?
         let activeCmd: String?
-        if let pty = localPTYSession(for: sessionID) {
+        if let pty = workbenchApp.localTabs[sessionID]?.displaySession {
             resolvedCore = pty.core
             activeCmd = pty.launchCommand
         } else if let remote = session(byTabID: sessionID) {

@@ -13,8 +13,8 @@ struct WorkbenchBotConversationView: View {
     let canSplit: Bool
     let onSendSuggestion: (String) -> Void
     let onOpenInteractiveCLI: () -> Void
-    let onViewTerminal: (UUID?) -> Void
-    let onSplitTerminal: (UUID?) -> Void
+    let onViewTerminal: (TerminalTabID?) -> Void
+    let onSplitTerminal: (TerminalTabID?) -> Void
     let onOpenRemoteTerminal: () -> Void
     let onRetryQuota: () -> Void
     let onSwitchEngineQuota: (String) -> Void

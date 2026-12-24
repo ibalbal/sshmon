@@ -63,7 +63,7 @@ extension ApplicationDelegate {
         guard let model, !model.isUpdatingServers else { return }
         if let workspace = keyWorkspaceController() {
             if let activeTab = workspace.terminalSession {
-                workspace.openTabInCurrentDirectory(from: activeTab.id)
+                workspace.openTabInCurrentDirectory(from: activeTab.tabID)
             } else {
                 workspace.addSameServerTab()
             }
@@ -88,7 +88,7 @@ extension ApplicationDelegate {
                 return
             }
             if workspace.openTabs.count > 1, let activeTab = workspace.terminalSession {
-                workspace.closeTab(activeTab.id)
+                workspace.closeTab(activeTab.tabID)
                 return
             }
             if !isShellResponder && workspace.sftpSession != nil && !workspace.openTabs.isEmpty {
@@ -99,6 +99,16 @@ extension ApplicationDelegate {
             return
         }
         effectiveKeyWindow?.performClose(sender)
+    }
+
+    @objc func sshmonSplitRight(_ sender: Any?) {
+        guard let controller = keyWorkbenchController() else { return }
+        model?.workbenchRouter.splitActivePane(axis: .horizontal, in: controller)
+    }
+
+    @objc func sshmonSplitDown(_ sender: Any?) {
+        guard let controller = keyWorkbenchController() else { return }
+        model?.workbenchRouter.splitActivePane(axis: .vertical, in: controller)
     }
 
     @objc func focusPreviousSplitPane(_ sender: Any?) {
@@ -260,10 +270,11 @@ extension ApplicationDelegate {
             menuItem.title = "检查器标签 \(menuItem.tag)"
             return false
         case #selector(focusPreviousSplitPane(_:)), #selector(focusNextSplitPane(_:)):
-            guard let model, let wb = keyWorkbenchController(),
-                  let remoteID = model.resolveWorkbenchStage(in: wb.state).remoteTabID,
-                  let remote = model.session(byTabID: remoteID) else { return false }
-            return remote.splitContainer.hasSplits
+            guard let model, let wb = keyWorkbenchController() else { return false }
+            return model.workbenchRouter.splitCommands(in: wb.state)?.hasSplits == true
+        case #selector(SSHShellView.sshmonSplitRight(_:)), #selector(SSHShellView.sshmonSplitDown(_:)):
+            guard let model, let wb = keyWorkbenchController() else { return false }
+            return model.workbenchRouter.splitCommands(in: wb.state)?.canSplit == true
         case #selector(selectPreviousWorkspaceTab(_:)), #selector(selectNextWorkspaceTab(_:)):
             if let workspace = keyWorkspaceController() { return workspace.openTabs.count > 1 }
             guard let model, let state = keyWorkbenchController()?.state else { return false }
@@ -280,9 +291,7 @@ extension ApplicationDelegate {
     private func validateSmartCloseMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if let workbench = keyWorkbenchController(), let model {
             let stage = model.resolveWorkbenchStage(in: workbench.state)
-            if let remoteID = stage.remoteTabID,
-               let remote = model.session(byTabID: remoteID),
-               remote.splitContainer.hasSplits {
+            if model.workbenchRouter.splitCommands(in: workbench.state)?.hasSplits == true {
                 menuItem.title = tr("关闭当前分屏")
             } else if stage.terminal != nil {
                 menuItem.title = tr("关闭标签页")

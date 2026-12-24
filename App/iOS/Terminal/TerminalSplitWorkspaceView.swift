@@ -12,7 +12,7 @@ public struct TerminalSplitWorkspaceLayout: Equatable, Sendable {
 
     public struct PaneFrame: Equatable, Sendable { public let sessionID: UUID; public let rect: CGRect }
     public struct DividerFrame: Equatable, Sendable {
-        public let splitID: UUID; public let axis: TerminalSplitTree.Axis
+        public let splitID: UUID; public let axis: MobileSplitTree.Axis
         public let ratio: Double; public let availableSpan: CGFloat; public let rect: CGRect
     }
 
@@ -31,7 +31,7 @@ public struct TerminalSplitWorkspaceLayout: Equatable, Sendable {
     public static func compute(
         viewportSize: CGSize, isPresenting: Bool, isCompactWidth: Bool,
         companionPane: TerminalStore.CompanionPaneKind?, companionFraction: Double,
-        splitTree: TerminalSplitTree?, activeSessionID: UUID?, validSessionIDs: Set<UUID>
+        splitTree: MobileSplitTree?, activeSessionID: UUID?, validSessionIDs: Set<UUID>
     ) -> TerminalSplitWorkspaceLayout {
         guard isPresenting, viewportSize.width.isFinite, viewportSize.height.isFinite,
               viewportSize.width >= minimumPaneDimension, viewportSize.height >= minimumPaneDimension else { return .empty }
@@ -69,7 +69,7 @@ public struct TerminalSplitWorkspaceLayout: Equatable, Sendable {
     }
 
     private static func visit(
-        node: TerminalSplitTree.Node, in rect: CGRect, validSessionIDs: Set<UUID>,
+        node: MobileSplitTree.Node, in rect: CGRect, validSessionIDs: Set<UUID>,
         panes: inout [PaneFrame], dividers: inout [DividerFrame]
     ) -> Bool {
         guard rect.width >= minimumPaneDimension, rect.height >= minimumPaneDimension else { return false }
@@ -282,7 +282,7 @@ private struct SplitDividerHandle: View {
     private static let snapDetents: [Double] = [1.0 / 3.0, 0.5, 2.0 / 3.0]
     private static let snapThreshold: Double = 0.022
 
-    let axis: TerminalSplitTree.Axis
+    let axis: MobileSplitTree.Axis
     let currentRatio: Double
     let availableSpan: CGFloat
     let onDragActiveChanged: (Bool) -> Void

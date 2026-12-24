@@ -139,11 +139,15 @@ extension SSHShellView {
         notifyViewport()
     }
 
-    func returnToLatest() {
+    private func alignViewportToRows() {
         cancelMomentumScrolling()
         scrollAccumulator.reset()
         subrowOffset = 0
         surfaceHost?.updateSubrowOffset(0)
+    }
+
+    func returnToLatest() {
+        alignViewportToRows()
         driver?.scroll(.toBottom)
         (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
         notifyViewport()
@@ -151,10 +155,7 @@ extension SSHShellView {
 
     func scrollToHistoryTop() {
         guard !isAlternateScreen else { return }
-        cancelMomentumScrolling()
-        scrollAccumulator.reset()
-        subrowOffset = 0
-        surfaceHost?.updateSubrowOffset(0)
+        alignViewportToRows()
         driver?.scroll(.toLine(0))
         showScrollIndicator()
         fadeScrollIndicator()
@@ -164,10 +165,7 @@ extension SSHShellView {
 
     func scrollByPages(_ pages: Int) {
         guard !isAlternateScreen, pages != 0 else { return }
-        cancelMomentumScrolling()
-        scrollAccumulator.reset()
-        subrowOffset = 0
-        surfaceHost?.updateSubrowOffset(0)
+        alignViewportToRows()
         driver?.scroll(.pages(pages))
         showScrollIndicator()
         fadeScrollIndicator()
@@ -183,9 +181,6 @@ extension SSHShellView {
 
     func dismissFindBar() {
         surfaceHost?.setFindBarVisible(false)
-        Task { @MainActor [weak self] in
-            _ = await self?.performSearch(nil)
-        }
     }
 
     func findMatch(next: Bool) {
@@ -198,6 +193,7 @@ extension SSHShellView {
     @discardableResult
     func performSearch(_ query: TerminalSearchQuery?) async -> TerminalSearchSummary? {
         guard let driver else { return nil }
+        alignViewportToRows()
         currentSearchQuery = query
         let summary = await driver.search(query)
         applySearchSummaryIfFresh(summary)
@@ -213,7 +209,7 @@ extension SSHShellView {
         guard let generation = explicitGeneration ?? currentSearchSummary?.generation else {
             return nil
         }
-        cancelMomentumScrolling()
+        alignViewportToRows()
         let summary = await driver.moveSearch(direction, generation: generation)
         applySearchSummaryIfFresh(summary)
         return summary

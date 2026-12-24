@@ -5,6 +5,10 @@ import SSHMonCore
 import SwiftTerm
 import UIKit
 
+/// An iOS terminal session is one tab and its only pane, so the split layout names
+/// sessions by their UUID.
+public typealias MobileSplitTree = TerminalSplitLayout<UUID>
+
 @Observable
 @MainActor
 public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
@@ -30,7 +34,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
     public enum CompanionPaneKind: String, Codable, CaseIterable, Sendable { case telemetry, diff, sftp }
 
     struct WorkspaceLayout: Equatable {
-        var splitTree: TerminalSplitTree?
+        var splitTree: MobileSplitTree?
         var companionPane: CompanionPaneKind?
         var companionFraction: Double = 0.50
         var isCompactWidth = false
@@ -39,7 +43,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
     }
 
     public static var defaultMaxTerminalLeaves: Int {
-        UIDevice.current.userInterfaceIdiom == .pad ? TerminalSplitTree.maxLeaves : 2
+        UIDevice.current.userInterfaceIdiom == .pad ? MobileSplitTree.maxLeaves : 2
     }
 
     public let snippets: TerminalSnippetStore
@@ -94,7 +98,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
         self.windowRenderProvider = windowRenderProvider
         self.checkpoints = checkpoints
         self.layoutStore = layoutStore
-        self.maxTerminalLeaves = min(TerminalSplitTree.maxLeaves, max(1, maxTerminalLeaves))
+        self.maxTerminalLeaves = min(MobileSplitTree.maxLeaves, max(1, maxTerminalLeaves))
         self.connectionServiceProvider = connectionServiceProvider ?? { try MobileBridgeClient.connectionClient() }
         self.hostViewFactory = hostViewFactory
         self.platformAdapter = platformAdapter
@@ -138,7 +142,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
         sessions.append(session)
         recordLayoutHint(for: session)
         if layout.splitTree == nil {
-            updateLayout { $0.splitTree = TerminalSplitTree(leaf: session.id); if presentWorkspace { $0.isPresenting = true } }
+            updateLayout { $0.splitTree = MobileSplitTree(leaf: session.id); if presentWorkspace { $0.isPresenting = true } }
         } else {
             if select { _ = selectSession(session.id) }
             if presentWorkspace { isPresentingWorkspace = true }
@@ -196,10 +200,10 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
 
     @discardableResult
     public func duplicateSessionIntoSplit(
-        _ source: MobileTerminalSessionController, axis: TerminalSplitTree.Axis = .horizontal
+        _ source: MobileTerminalSessionController, axis: MobileSplitTree.Axis = .horizontal
     ) -> MobileTerminalSessionController? {
         guard sessions.contains(where: { $0.id == source.id }) else { return nil }
-        if layout.splitTree == nil { updateLayout { $0.splitTree = TerminalSplitTree(leaf: source.id) } }
+        if layout.splitTree == nil { updateLayout { $0.splitTree = MobileSplitTree(leaf: source.id) } }
         guard let targetID = layout.splitTree?.leaves.contains(source.id) == true ? source.id : selectedSessionID,
               let dup = splitNewSession(from: targetID, axis: axis, makeSession: {
                   self.makeLiveController(
@@ -223,7 +227,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
         case .splitDown: _ = duplicateSessionIntoSplit(session, axis: .vertical)
         case .equalizeSplits: equalizeSplits()
         case .focusSplitNeighbor(let direction):
-            let mapped: TerminalSplitTree.Direction = switch direction {
+            let mapped: MobileSplitTree.Direction = switch direction {
             case .left: .left
             case .right: .right
             case .up: .up
@@ -291,7 +295,7 @@ public final class TerminalStore: MobileTerminalSessionWorkspaceDelegate {
             if var tree = next.splitTree, tree.leaves.contains(id) {
                 tree.remove(id)
                 if tree.root != nil { next.splitTree = tree }
-                else if let fallback = sessions.last { next.splitTree = TerminalSplitTree(leaf: fallback.id) }
+                else if let fallback = sessions.last { next.splitTree = MobileSplitTree(leaf: fallback.id) }
                 else { next.splitTree = nil }
             } else if sessions.isEmpty { next.splitTree = nil }
             if sessions.isEmpty { next.companionPane = nil; next.isPresenting = false }

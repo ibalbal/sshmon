@@ -8,14 +8,14 @@ import SSHMonSSHMac
 final class TerminalActivityAssertion {
     static let shared = TerminalActivityAssertion()
 
-    private var activeSessionIDs: Set<UUID> = []
+    private var activeSessionIDs: Set<TerminalPaneID> = []
     private var activityToken: NSObjectProtocol?
 
     private init() {}
 
     var isActive: Bool { activityToken != nil }
 
-    func setActive(_ sessionID: UUID, active: Bool) {
+    func setActive(_ sessionID: TerminalPaneID, active: Bool) {
         if active {
             activeSessionIDs.insert(sessionID)
         } else {

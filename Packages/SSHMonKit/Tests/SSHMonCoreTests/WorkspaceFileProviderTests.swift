@@ -7,7 +7,7 @@ final class WorkspaceFileProviderTests: XCTestCase {
     func testScopeAndSessionKeyAndEntryRoundTrip() throws {
         let hostID = UUID()
         let wsID = UUID()
-        let sessID = UUID()
+        let sessID = TerminalTabID()
 
         let defaultKey = SFTPSessionKey.host(hostID)
         XCTAssertTrue(defaultKey.isHostDefault)

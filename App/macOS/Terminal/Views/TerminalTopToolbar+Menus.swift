@@ -65,7 +65,7 @@ struct TerminalFindActionButton: View {
 /// Isolated split & broadcast menu button supporting both same-server and cross-server splits.
 struct TerminalSplitMenuButton: View {
     let activeSession: SSHTerminalSession
-    let splitContainer: TerminalSplitContainer
+    let splitContainer: TerminalSplitContainer<SSHTerminalSession>
     var availableServers: [ServerDefinition] = []
     let mint: Color
     let secondary: Color

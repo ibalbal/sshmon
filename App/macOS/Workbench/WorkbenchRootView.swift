@@ -76,49 +76,43 @@ struct WorkbenchRootView: View {
 
     var activeLocalSession: WorkbenchSessionItem? {
         _ = state.app.localPTYRevision
-        guard let id = stageContent.localSessionID else { return nil }
+        guard let id = stageContent.localTabID else { return nil }
         return state.app.localSessions.first(where: { $0.id == id })
     }
 
     var activeLocalPTYSession: LocalPTYSession? {
-        stageContent.localSessionID.flatMap { model.localPTYSession(for: $0) }
+        stageContent.localTabID.flatMap { model.workbenchApp.localTabs[$0]?.displaySession }
     }
 
     var activePendingApproval: WorkbenchPendingApproval? {
         Self.matchingApproval(
             in: model.allWorkbenchPendingApprovals,
             remoteTerminal: activeRemoteTerminal,
-            localSession: activeLocalSession,
-            bot: activeBot
+            localPaneIDs: stageContent.localTabID.flatMap { model.workbenchApp.localTabs[$0]?.leafIDs } ?? [],
+            botRequesters: activeBot.map { model.requesters(boundTo: $0) } ?? []
         )
     }
 
     static func matchingApproval(
         in approvals: [WorkbenchPendingApproval],
         remoteTerminal: SSHTerminalSession?,
-        localSession: WorkbenchSessionItem?,
-        bot: WorkbenchBot? = nil
+        localPaneIDs: [TerminalPaneID],
+        botRequesters: Set<WorkbenchAgentRequester> = []
     ) -> WorkbenchPendingApproval? {
         if let remote = remoteTerminal,
-           let match = approvals.first(where: {
-               $0.sessionID == remote.id || remote.splitContainer.contains($0.sessionID)
-           }) {
+           let match = approvals.first(where: { $0.requester.paneID.map(remote.splitContainer.contains) == true }) {
             return match
         }
-        if let local = localSession,
-           let match = approvals.first(where: { $0.sessionID == local.id }) {
+        // An approval names the pane that asked, so it matches any pane of the shown tab.
+        if let match = approvals.first(where: { $0.requester.paneID.map(localPaneIDs.contains) == true }) {
             return match
         }
-        if let bot {
-            let owned = Set(bot.sessionIDs)
-            return approvals.first { owned.contains($0.sessionID) || $0.sessionID == bot.id }
-        }
-        return nil
+        return approvals.first { botRequesters.contains($0.requester) }
     }
 
     var activeSessionItem: WorkbenchSessionItem? {
         if let remote = activeRemoteTerminal {
-            return activeNode.sessions.first(where: { $0.id == remote.id })
+            return activeNode.sessions.first(where: { $0.id == remote.tabID })
         }
         return activeLocalSession
     }
@@ -270,7 +264,7 @@ struct WorkbenchRootView: View {
                             activeNode: activeNode,
                             activeHostState: activeHostState,
                             activeRemoteTerminal: activeRemoteTerminal,
-                            activeLocalSession: activeLocalSession,
+                            stage: stage,
                             onOpenRemoteTerminal: { serverID in
                                 _ = model.workbenchRouter.openTerminal(for: serverID, in: ownerWindow)
                             },

@@ -47,7 +47,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
 
         // 4. Close Terminal tab ONLY while SFTP is open -> keeps SFTP inspector open in WorkbenchWindow
         let openedTerm = try XCTUnwrap(model.existingTerminalSession(for: hostID))
-        model.requestCloseRemoteTab(openedTerm.id, in: nil)
+        model.requestCloseRemoteTab(openedTerm.tabID, in: nil)
         XCTAssertNil(model.existingTerminalSession(for: hostID))
         XCTAssertTrue(workbench.state.companionVisible)
         XCTAssertEqual(workbench.state.companionTab, .files)
@@ -115,7 +115,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let secondTab = try XCTUnwrap(model.createAdditionalTerminalSession(for: hostID))
         secondTab.publishVerifiedDirectory("/var/log")
         XCTAssertEqual(sftp.currentPath, "/var/log")
-        model.setActiveTerminalTab(terminal.id)
+        model.setActiveTerminalTab(terminal.tabID)
         try await waitForAirTTYTerminalState("SFTP navigation") { sftp.currentPath == "/etc/nginx" }
         XCTAssertEqual(sftp.currentPath, "/etc/nginx")
 
@@ -337,18 +337,18 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let hostTabs = model.sessions(for: hostID)
         XCTAssertEqual(hostTabs.count, 2)
         let secondTab = try XCTUnwrap(hostTabs.last)
-        XCTAssertEqual(workbench.state.selectedSessionID, secondTab.id)
+        XCTAssertEqual(workbench.state.selectedSessionID, secondTab.tabID)
 
         workbench.window.contentView?.layoutSubtreeIfNeeded()
         secondTab.onTabShortcut?(.stepTab(-1))
-        XCTAssertEqual(workbench.state.selectedSessionID, firstTab.id)
+        XCTAssertEqual(workbench.state.selectedSessionID, firstTab.tabID)
 
         firstTab.onTabShortcut?(.selectIndex(9)) // Cmd+9 jumps to last tab
-        XCTAssertEqual(workbench.state.selectedSessionID, secondTab.id)
+        XCTAssertEqual(workbench.state.selectedSessionID, secondTab.tabID)
 
         secondTab.onTabShortcut?(.closeCurrentTab) // Cmd+W closes only active tab
         XCTAssertEqual(model.sessions(for: hostID).map(\.id), [firstTab.id])
-        XCTAssertEqual(workbench.state.selectedSessionID, firstTab.id)
+        XCTAssertEqual(workbench.state.selectedSessionID, firstTab.tabID)
 
         // 4. Monitoring -> Terminal closed-loop command dispatch
         model.runTerminalCommand(for: hostID, command: "docker logs -f --tail 100 'api-server'", execute: true)

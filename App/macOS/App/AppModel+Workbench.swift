@@ -54,8 +54,8 @@ extension AppModel {
         return coordinator
     }
 
-    func localPTYSession(for id: UUID) -> LocalPTYSession? {
-        workbenchApp.localPTYSessions[id]
+    func localPTYSession(for paneID: TerminalPaneID) -> LocalPTYSession? {
+        workbenchApp.localPTYSessions[paneID]
     }
 
     var resolvedWorkbenchIsDark: Bool {
@@ -102,14 +102,14 @@ extension AppModel {
 
     /// Resolves the remote root-tab `SSHTerminalSession.id` currently displayed on stage in `state`
     /// via `WorkbenchStageResolution`.
-    func activeWorkbenchRemoteSessionID(in state: WorkbenchState) -> UUID? {
+    func activeWorkbenchRemoteSessionID(in state: WorkbenchState) -> TerminalTabID? {
         resolveWorkbenchStage(in: state).remoteTabID
     }
 
     /// Resolves the local `This Mac` session ID currently displayed on stage in `state`
     /// via `WorkbenchStageResolution`.
-    func activeWorkbenchLocalSessionID(in state: WorkbenchState) -> UUID? {
-        resolveWorkbenchStage(in: state).localSessionID
+    func activeWorkbenchLocalSessionID(in state: WorkbenchState) -> TerminalTabID? {
+        resolveWorkbenchStage(in: state).localTabID
     }
 
     /// Unified execution-node directory with **`This Mac`** always pinned first (`.local`),
@@ -119,10 +119,17 @@ extension AppModel {
         _ = statusRevision
         let wb = workbenchApp
         _ = wb.localPTYRevision
-        let approvalsBySession = Dictionary(grouping: allWorkbenchPendingApprovals, by: \.sessionID)
+        // An approval names the pane that asked; a Bot's own request shows on no tab item.
+        var approvalsByPane: [TerminalPaneID: WorkbenchPendingApproval] = [:]
+        for approval in allWorkbenchPendingApprovals {
+            guard let paneID = approval.requester.paneID, approvalsByPane[paneID] == nil else { continue }
+            approvalsByPane[paneID] = approval
+        }
 
         let localSessions = wb.localSessions.map { session in
-            let pending = approvalsBySession[session.id]?.first ?? session.pendingApproval
+            // The tab item shows an approval from any of its panes.
+            let paneIDs = wb.localTabs[session.id]?.leafIDs ?? []
+            let pending = paneIDs.lazy.compactMap { approvalsByPane[$0] }.first ?? session.pendingApproval
             return WorkbenchSessionItem(
                 id: session.id,
                 nodeID: WorkbenchNodeItem.localMacNodeID,
@@ -168,27 +175,29 @@ extension AppModel {
 
             let mappedSessions = sessions(for: server.id).map { term -> WorkbenchSessionItem in
                 let ownedInVisibleWindow = term.isPresented
-                    || workspaceWindows.contains(where: { $0.isOpenInDock && $0.hasOpenTab(term.id) })
-                let isAlive = term.status == .connected || term.status == .connecting || term.status == .preview
-                let pending = approvalsBySession[term.id]?.first
-                let inferredAgent = Self.inferAgentKind(from: term.activeCommand)
+                    || workspaceWindows.contains(where: { $0.isOpenInDock && $0.hasOpenTab(term.tabID) })
+                // The tab reports the pane it shows; its anchor pane may have been replaced in place.
+                let shown = term.splitContainer.displaySession
+                let isAlive = shown.status == .connected || shown.status == .connecting || shown.status == .preview
+                let pending = term.splitContainer.leafIDs.lazy.compactMap { approvalsByPane[$0] }.first
+                let inferredAgent = Self.inferAgentKind(from: shown.activeCommand)
                 let completedUnread = term.splitContainer.anyCompletedUnreadTask
                 let turnState = Self.mapTurnState(
                     term.tabActivityState,
                     hasPendingApproval: pending != nil,
                     hasCompletedUnreadTask: completedUnread
                 )
-                let isOffline = !term.isDemo && (term.status == .failed || (term.canvasState.hasStarted && term.status == .ended))
+                let isOffline = !shown.isDemo && (shown.status == .failed || (shown.canvasState.hasStarted && shown.status == .ended))
                 return WorkbenchSessionItem(
-                    id: term.id,
+                    id: term.tabID,
                     nodeID: server.id,
                     title: term.splitContainer.displaySession.tabInlineContext ?? cleanLabel(server.displayName),
                     directory: term.splitContainer.displaySession.remoteDirectory,
-                    statusText: term.statusText,
-                    isConnected: term.status == .connected || term.status == .preview,
+                    statusText: shown.statusText,
+                    isConnected: shown.status == .connected || shown.status == .preview,
                     isDetached: isAlive && !ownedInVisibleWindow,
                     hasUnreadOutput: term.splitContainer.anyUnreadOutput || completedUnread,
-                    launchCommand: term.activeCommand.isEmpty ? nil : term.activeCommand,
+                    launchCommand: shown.activeCommand.isEmpty ? nil : shown.activeCommand,
                     agentKind: inferredAgent,
                     turnState: turnState,
                     pendingApproval: pending,
@@ -222,12 +231,12 @@ extension AppModel {
     /// Combines structured broker approvals with terminal screen-probe `TerminalApprovalRegistry` entries.
     var allWorkbenchPendingApprovals: [WorkbenchPendingApproval] {
         var combined = workbenchApp.pendingApprovals
-        let coveredSessions = Set(combined.map(\.sessionID))
-        for entry in TerminalApprovalRegistry.shared.entries where !coveredSessions.contains(entry.paneID) {
+        let coveredPanes = Set(combined.compactMap(\.requester.paneID))
+        for entry in TerminalApprovalRegistry.shared.entries where !coveredPanes.contains(entry.paneID) {
             combined.append(
                 WorkbenchPendingApproval(
                     id: "probe-\(entry.paneID.uuidString)",
-                    sessionID: entry.paneID,
+                    requester: .pane(entry.paneID),
                     nodeID: entry.serverID,
                     nodeTitle: cleanLabel(entry.serverTitle),
                     agentKind: Self.inferAgentKind(from: entry.topic) ?? .other,

@@ -5,7 +5,7 @@ import SSHMonCore
 struct TerminalTopToolbar: View {
     let session: SSHTerminalSession
     let activeSession: SSHTerminalSession
-    let splitContainer: TerminalSplitContainer
+    let splitContainer: TerminalSplitContainer<SSHTerminalSession>
     let workspaceHostID: UUID
     let effectiveTabs: [SSHTerminalSession]
     let availableServers: [ServerDefinition]
@@ -20,10 +20,10 @@ struct TerminalTopToolbar: View {
     let reduceMotion: Bool
     let toggleMonitorCollapsed: () -> Void
     let toggleSFTP: () -> Void
-    let selectTab: (UUID) -> Void
-    let closeTab: (UUID) -> Void
+    let selectTab: (TerminalTabID) -> Void
+    let closeTab: (TerminalTabID) -> Void
     let addSameServerTab: () -> Void
-    let openTabInCurrentDirectory: (UUID) -> Void
+    let openTabInCurrentDirectory: (TerminalTabID) -> Void
     let openServerTab: (UUID) -> Void
     let connect: () -> Void
     let collapse: () -> Void
@@ -57,13 +57,13 @@ struct TerminalTopToolbar: View {
             for t in effectiveTabs { counts[t.server.id, default: 0] += 1 }
             return counts
         }()
-        let sameServerOrdinals: [UUID: Int] = {
+        let sameServerOrdinals: [TerminalTabID: Int] = {
             var seenPerServer: [UUID: Int] = [:]
-            var ordinals: [UUID: Int] = [:]
+            var ordinals: [TerminalTabID: Int] = [:]
             for t in effectiveTabs {
                 let next = (seenPerServer[t.server.id] ?? 0) + 1
                 seenPerServer[t.server.id] = next
-                ordinals[t.id] = next
+                ordinals[t.tabID] = next
             }
             return ordinals
         }()
@@ -88,10 +88,10 @@ struct TerminalTopToolbar: View {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 2) {
-                            ForEach(Array(effectiveTabs.enumerated()), id: \.element.id) { index, tab in
+                            ForEach(Array(effectiveTabs.enumerated()), id: \.element.tabID) { index, tab in
                                 if index > 0 {
                                     let prevTab = effectiveTabs[index - 1]
-                                    let hideDivider = (prevTab.id == session.id) || (tab.id == session.id)
+                                    let hideDivider = (prevTab.tabID == session.tabID) || (tab.tabID == session.tabID)
                                     lineSeparator
                                         .opacity(hideDivider ? 0 : 0.85)
                                         .frame(width: 1, height: 13)
@@ -101,11 +101,11 @@ struct TerminalTopToolbar: View {
                                     chipWidth: chipWidth,
                                     totalTabCount: effectiveTabs.count,
                                     sameServerTabCount: serverTabCounts[tab.server.id] ?? 1,
-                                    sameServerOrdinal: sameServerOrdinals[tab.id] ?? 1,
+                                    sameServerOrdinal: sameServerOrdinals[tab.tabID] ?? 1,
                                     isWorkspaceServer: tab.server.id == workspaceHostID,
                                     hasMultipleServersInBar: hasMultipleServersInBar,
                                     shortcutLabel: shortcutLabel(forIndex: index, total: effectiveTabs.count),
-                                    isSelected: tab.id == session.id,
+                                    isSelected: tab.tabID == session.tabID,
                                     isDark: isDark,
                                     mint: mint,
                                     primaryText: primaryText,
@@ -113,33 +113,33 @@ struct TerminalTopToolbar: View {
                                     reduceMotion: reduceMotion,
                                     select: {
                                         tab.splitContainer.markAllRead()
-                                        selectTab(tab.id)
+                                        selectTab(tab.tabID)
                                     },
-                                    openTabInCurrentDirectory: { openTabInCurrentDirectory(tab.id) },
+                                    openTabInCurrentDirectory: { openTabInCurrentDirectory(tab.tabID) },
                                     addSameServerTab: {
-                                        if tab.id != session.id {
+                                        if tab.tabID != session.tabID {
                                             tab.splitContainer.markAllRead()
-                                            selectTab(tab.id)
+                                            selectTab(tab.tabID)
                                         }
                                         addSameServerTab()
                                     },
                                     closeOtherTabs: {
-                                        let otherIDs = effectiveTabs.filter { $0.id != tab.id }.map(\.id)
-                                        if tab.id != session.id {
+                                        let otherIDs = effectiveTabs.filter { $0.tabID != tab.tabID }.map(\.tabID)
+                                        if tab.tabID != session.tabID {
                                             tab.splitContainer.markAllRead()
-                                            selectTab(tab.id)
+                                            selectTab(tab.tabID)
                                         }
                                         for otherID in otherIDs { closeTab(otherID) }
                                     },
-                                    close: { closeTab(tab.id) }
+                                    close: { closeTab(tab.tabID) }
                                 )
-                                .id(tab.id)
+                                .id(tab.tabID)
                             }
                         }
                         .padding(.vertical, 5)
                     }
                     .frame(maxWidth: tabsContentWidth, alignment: .leading)
-                    .onChange(of: session.id) { _, activeID in
+                    .onChange(of: session.tabID) { _, activeID in
                         session.splitContainer.markAllRead()
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
                             proxy.scrollTo(activeID, anchor: .center)

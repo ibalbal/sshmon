@@ -50,71 +50,46 @@ extension WorkbenchTopBar {
                 .frame(width: 1, height: 12)
                 .padding(.horizontal, 1)
 
-            Menu {
-                Button(action: onInstantNewShell) {
-                    Label("新建终端  ⌘T", systemImage: "terminal")
-                }
-                Button(action: onNewTabInCurrentDirectory) {
-                    Label("在当前路径新建标签页  ⇧⌘T", systemImage: "plus.rectangle.on.folder")
-                }
-                .disabled(activeRemoteTerminal == nil && activeLocalPTY == nil)
-                Divider()
-                Button(action: onCreateNewBot) {
-                    Label("新建 Bot  ⇧⌘B", systemImage: "sparkles")
-                }
-                Button(action: onOpenQuickLauncher) {
-                    Label("自定义目录与命令…  ⌥⌘T", systemImage: "slider.horizontal.below.rectangle")
-                }
-                Divider()
-                Button(action: onNewWindow) {
-                    Label("新窗口  ⌘N", systemImage: "macwindow.badge.plus")
-                }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .frame(width: 20, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("新建终端 / 新建 Bot / 新窗口")
-            .accessibilityLabel("更多新建选项")
+            WorkbenchNewSessionMenu(
+                canOpenInCurrentDirectory: activeRemoteTerminal != nil || activeLocalPTY != nil,
+                onInstantNewShell: onInstantNewShell, onNewTabInCurrentDirectory: onNewTabInCurrentDirectory,
+                onCreateNewBot: onCreateNewBot, onOpenQuickLauncher: onOpenQuickLauncher, onNewWindow: onNewWindow)
         }
         .padding(.trailing, 2)
     }
 
+    private var activeSplit: (any TerminalSplitCommands)? {
+        if let remote = activeRemoteTerminal { return remote.splitContainer }
+        return activeLocalPTY?.tab
+    }
+
     @ViewBuilder
     private var splitPaneControl: some View {
-        if let remote = activeRemoteTerminal {
-            let splitContainer = remote.splitContainer
-            let focusedPane = splitContainer.activeSession(fallback: remote)
-            let servers = availableServers.isEmpty ? [remote.server] : availableServers
+        if let splitContainer = activeSplit {
             Menu {
-                Button { _ = splitContainer.split(axis: .horizontal, from: focusedPane.id) } label: {
+                Button { splitContainer.splitFocused(.horizontal) } label: {
                     Label("向右分屏  ⌘D", systemImage: "rectangle.split.2x1")
                 }
                 .disabled(!splitContainer.canSplit)
 
-                Button { _ = splitContainer.split(axis: .vertical, from: focusedPane.id) } label: {
+                Button { splitContainer.splitFocused(.vertical) } label: {
                     Label("向下分屏  ⇧⌘D", systemImage: "rectangle.split.1x2")
                 }
                 .disabled(!splitContainer.canSplit)
 
-                if servers.count > 1 && splitContainer.canSplit {
+                if let remote = activeRemoteTerminal, availableServers.count > 1 && splitContainer.canSplit {
                     Divider()
                     Menu("跨主机向右分屏") {
-                        ForEach(servers) { server in
+                        ForEach(availableServers) { server in
                             Button(cleanLabel(server.displayName)) {
-                                _ = splitContainer.split(axis: .horizontal, from: focusedPane.id, server: server)
+                                remote.splitContainer.split(axis: .horizontal, server: server)
                             }
                         }
                     }
                     Menu("跨主机向下分屏") {
-                        ForEach(servers) { server in
+                        ForEach(availableServers) { server in
                             Button(cleanLabel(server.displayName)) {
-                                _ = splitContainer.split(axis: .vertical, from: focusedPane.id, server: server)
+                                remote.splitContainer.split(axis: .vertical, server: server)
                             }
                         }
                     }
@@ -122,11 +97,13 @@ extension WorkbenchTopBar {
 
                 if splitContainer.hasSplits {
                     Divider()
-                    Toggle(isOn: Binding(
-                        get: { splitContainer.isBroadcastInputEnabled },
-                        set: { splitContainer.setBroadcastInputEnabled($0) }
-                    )) {
-                        Label("广播输入到所有分屏  ⌥⌘I", systemImage: "dot.radiowaves.left.and.right")
+                    if let remote = activeRemoteTerminal {
+                        Toggle(isOn: Binding(
+                            get: { remote.splitContainer.isBroadcastInputEnabled },
+                            set: { remote.splitContainer.setBroadcastInputEnabled($0) }
+                        )) {
+                            Label("广播输入到所有分屏  ⌥⌘I", systemImage: "dot.radiowaves.left.and.right")
+                        }
                     }
                     Button { splitContainer.focusPreviousPane() } label: {
                         Label("聚焦上一分屏  ⌥⌘←", systemImage: "arrow.left.square")
@@ -135,13 +112,15 @@ extension WorkbenchTopBar {
                         Label("聚焦下一分屏  ⌥⌘→", systemImage: "arrow.right.square")
                     }
                     Divider()
-                    Button(role: .destructive) { remote.requestCloseSplitPane(focusedPane.id) } label: {
+                    Button(role: .destructive) { splitContainer.requestClosePane(nil, in: nil) } label: {
                         Label("关闭当前分屏", systemImage: "xmark.rectangle")
                     }
                 }
             } label: {
-                Image(systemName: splitContainer.isBroadcastInputEnabled ? "dot.radiowaves.left.and.right" : "rectangle.split.2x1")
-                    .font(.system(size: 12.5, weight: .regular))
+                WorkbenchMenuSymbol(
+                    systemName: activeRemoteTerminal?.splitContainer.isBroadcastInputEnabled == true
+                        ? "dot.radiowaves.left.and.right" : "rectangle.split.2x1",
+                    label: "分屏菜单", pointSize: 12.5)
                     .foregroundStyle(splitContainer.hasSplits ? MonitorColor.text : MonitorColor.secondary)
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
@@ -149,18 +128,13 @@ extension WorkbenchTopBar {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("分屏与广播输入 (⌘D / ⇧⌘D / ⌥⌘I)")
+            .help(activeRemoteTerminal == nil ? "分屏 (⌘D / ⇧⌘D)" : "分屏与广播输入 (⌘D / ⇧⌘D / ⌥⌘I)")
             .accessibilityLabel("分屏菜单")
         } else {
-            Button {} label: {
-                Image(systemName: "rectangle.split.2x1")
-                    .font(.system(size: 12.5, weight: .regular))
-                    .foregroundStyle(MonitorColor.secondary)
-            }
-            .buttonStyle(MonitorControlStyle(icon: true))
-            .disabled(true)
-            .help("打开远端终端后可分屏 (⌘D / ⇧⌘D)")
-            .accessibilityLabel("分屏（当前不可用）")
+            Image(systemName: "rectangle.split.2x1")
+                .foregroundStyle(.tertiary)
+                .frame(width: 28, height: 28)
+                .help("打开终端后可分屏 (⌘D / ⇧⌘D)")
         }
     }
 
@@ -194,8 +168,7 @@ extension WorkbenchTopBar {
             Divider()
             terminalThemeAndFontMenu
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .regular))
+            WorkbenchMenuSymbol(systemName: "ellipsis", label: "更多操作", pointSize: 13)
                 .foregroundStyle(MonitorColor.secondary)
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
@@ -210,7 +183,7 @@ extension WorkbenchTopBar {
     @ViewBuilder
     private var terminalThemeAndFontMenu: some View {
         if let remote = activeRemoteTerminal {
-            let focused = remote.splitContainer.activeSession(fallback: remote)
+            let focused = remote.splitContainer.displaySession
             appearanceSubmenus(
                 currentTheme: focused.canvasState.colorTheme,
                 currentFont: focused.fontFamily,
@@ -276,5 +249,49 @@ extension WorkbenchTopBar {
         }
         Divider()
         Button("清屏  ⌥⌘K", action: onClear)
+    }
+}
+
+/// The chevron beside "+" in the toolbar. Its accessible name comes from the label
+/// itself, so the borderless pop-up button carries it instead of the symbol's name.
+struct WorkbenchNewSessionMenu: View {
+    let canOpenInCurrentDirectory: Bool
+    let onInstantNewShell: () -> Void
+    let onNewTabInCurrentDirectory: () -> Void
+    let onCreateNewBot: () -> Void
+    let onOpenQuickLauncher: () -> Void
+    let onNewWindow: () -> Void
+
+    var body: some View {
+        Menu {
+            Button(action: onInstantNewShell) {
+                Label("新建终端  ⌘T", systemImage: "terminal")
+            }
+            Button(action: onNewTabInCurrentDirectory) {
+                Label("在当前路径新建标签页  ⇧⌘T", systemImage: "plus.rectangle.on.folder")
+            }
+            .disabled(!canOpenInCurrentDirectory)
+            Divider()
+            Button(action: onCreateNewBot) {
+                Label("新建 Bot  ⇧⌘B", systemImage: "sparkles")
+            }
+            Button(action: onOpenQuickLauncher) {
+                Label("自定义目录与命令…  ⌥⌘T", systemImage: "slider.horizontal.below.rectangle")
+            }
+            Divider()
+            Button(action: onNewWindow) {
+                Label("新窗口  ⌘N", systemImage: "macwindow.badge.plus")
+            }
+        } label: {
+            WorkbenchMenuSymbol(systemName: "chevron.down", label: "更多新建选项", pointSize: 10, weight: .medium)
+                .foregroundStyle(MonitorColor.secondary)
+                .frame(width: 20, height: 28)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("新建终端 / 新建 Bot / 新窗口")
+        .accessibilityLabel("更多新建选项")
     }
 }

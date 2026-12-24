@@ -1,0 +1,79 @@
+Test Case '-[SSHMonAppTests.AirTTYLocalPTYLaunchClientTests testLocalPTYSessionRestartUsesCurrentSurfaceLayoutDimensions]' passed (0.133 seconds).
+Test Case '-[SSHMonAppTests.AirTTYLocalPTYLaunchClientTests testLocalPTYSessionStartAndRestartPreservePaneHookUUIDAndWorkspaceRoot]' passed (0.013 seconds).
+Test Case '-[SSHMonAppTests.AirTTYLocalPTYLaunchClientTests testWorkbenchLocalTerminalPaneSurfacesReconciledExitWithoutRetryAndUnconfirmedClose]' passed (0.004 seconds).
+Test Suite 'AirTTYLocalPTYLaunchClientTests' passed at 2026-12-23 19:57:56.170.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.150 (0.151) seconds
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testSendShellCommandRoutesToActiveCompanionDisplaySessionAfterSplitSwitchOrPrimaryClose]' passed (0.093 seconds).
+Test Suite 'AppleStandardsRemediationTests' passed at 2026-12-23 19:57:56.263.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.093 (0.093) seconds
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testCloseDetachForgetStateMachineAndConfirmTargetBinding]' passed (0.773 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testColdRestoreFiveTenThousandLineSessionsDeferredBackgroundHostNodeVerificationCorruptAndHistoryOnly]' passed (7.492 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testLocalNestedLayoutColdRestore]' passed (1.517 seconds).
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testRemoteSearchAcrossScreens]' passed (1.025 seconds).
+Test Suite 'MacColdRestoreAndLifecycleTests' passed at 2026-12-23 19:58:07.071.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 10.807 (10.808) seconds
+Test Case '-[SSHMonAppTests.MacP205CDFix1RegressionTests testA_UnconfirmedTeardownAndInvisibleWindowNeverTerminateLiveProcess]' passed (0.567 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix1RegressionTests testB_SecondaryWorkbenchWindowDiffAndCIDeliverOnlyToSecondarySession]' passed (0.864 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix1RegressionTests testC_RetryForgetOnFailedSplitPanePreservesSiblingPaneHistory]' passed (0.574 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix1RegressionTests testD1_ColdRestoreTriggeredByVerifiedAccountActivationOncePerActivation]' passed (1.091 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix1RegressionTests testD2_MultiWindowSaveAndColdRestoreRoundTrip]' passed (1.978 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix1RegressionTests testD3_CrossServerSplitColdRestoreUsesFactoryAndRestoresScreen]' passed (1.095 seconds).
+Test Case '-[SSHMonAppTests.MacP205CDFix1RegressionTests testE_OrphanLivePTYNotAutoReattachedOnColdRestore]' passed (0.404 seconds).
+Test Suite 'MacP205CDFix1RegressionTests' passed at 2026-12-23 19:58:13.646.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 6.572 (6.574) seconds
+Test Case '-[SSHMonAppTests.MacParityTests testLocalCommandsLimitAndClose]' passed (0.142 seconds).
+Test Case '-[SSHMonAppTests.MacParityTests testLocalMenuAndSearchLayout]' passed (0.090 seconds).
+Test Suite 'MacParityTests' passed at 2026-12-23 19:58:13.879.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.233 (0.233) seconds
+Test Case '-[SSHMonAppTests.MacSingleAuthMultiplexingTests testSingleAuthMultiplexingOverOpenSSHFallbackEngine]' passed (0.508 seconds).
+Test Case '-[SSHMonAppTests.MacSingleAuthMultiplexingTests testSingleAuthMultiplexingOverSSHCoreEngine]' passed (0.466 seconds).
+Test Suite 'MacSingleAuthMultiplexingTests' passed at 2026-12-23 19:58:14.854.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.974 (0.974) seconds
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testSearchNavigationRoutesThroughDriverAndIgnoresSupersededSummary]' passed (0.003 seconds).
+Test Suite 'MacTerminalInputIMEAccessibilityTests' passed at 2026-12-23 19:58:14.857.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Case '-[SSHMonAppTests.MacTerminalParityCoverageTests testAllKeyboardShortcutsOptionAsMetaShiftPagingAndDisconnectedReconnect]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalParityCoverageTests testMouseForwardingLinkContextMenusStickyBannerAndOSC52ConfirmToast]' passed (0.010 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalParityCoverageTests testVisualBellDurationFormattingAppearancePreferencesAndContainerReclaim]' passed (0.004 seconds).
+Test Suite 'MacTerminalParityCoverageTests' passed at 2026-12-23 19:58:14.880.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.022 (0.023) seconds
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testCommandPaletteSnippetsCrossServerSplitsBroadcastInputAndPersistentSessionModes]' passed (0.072 seconds).
+Test Suite 'TerminalArchitectureUpgradeTests' passed at 2026-12-23 19:58:14.952.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.072 (0.073) seconds
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testFindFieldCountsAsTerminalInputFocus]' passed (0.010 seconds).
+Test Suite 'TerminalCoreEmulationTests' passed at 2026-12-23 19:58:14.963.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.010 (0.010) seconds
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testClosePrimaryPanePreservesSurvivingCompanionOnSinglePaneStopAndDirectorySync]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testPreferenceTogglesSyncImmediatelyToCompanionPanesInDemoMode]' passed (0.028 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testSplitDividerGrabNSViewCleansUpDragAndCursorWithoutLeakingCursorStack]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testUnreadOutputBellAndCompletedTaskAggregateAndClearAcrossCompanionPanes]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testWorkspaceWindowControllerActiveConnectionsAndInputFocusAcrossSurvivingCompanion]' passed (0.091 seconds).
+Test Suite 'TerminalSplitPolishTests' passed at 2026-12-23 19:58:15.101.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.137 (0.138) seconds
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA10_ClosingNonPrimaryMovesFocusToSiblingEdgeAndOnlyLastPaneClosesTab]' passed (0.012 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA11_BroadcastInputAndCommandDeliverOncePerTargetWithoutEchoingSource]' passed (0.083 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA12_SinglePaneDisablesBroadcastAndKeepsControlsConsistent]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA13_CloseAndStopAllDeallocateCompanionsWithoutDoubleStop]' passed (0.064 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA14_SplitTreeCodableRoundTripAndInvalidLayoutRejection]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA15_DividerDragDoubleClickTinyWindowSafetyAndSplitTreeViewRendering]' passed (0.055 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA16_SameHostSplitReusesConnectionServiceAndCredentialsWithoutExtraAuth]' passed (0.079 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA1_InitialSingleLeafMatchesPrimaryAndFocused]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA2_HorizontalAndVerticalSplitsPreserveReadingOrderAxesAndFocus]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA3_AsymmetricNestedGeometricNeighborMatchesSharedTreeWhileNextPrevStayReadingOrder]' passed (0.011 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA4_EightLeafCapAndInvalidOrDuplicateSplitsCreateZeroOrphanCompanions]' passed (0.024 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA5_RatioBoundariesAndSingleDividerReset]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA6_SameHostSplitInheritsCurrentlyFocusedPaneWorkingDirectory]' passed (0.011 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA7_CrossHostSplitIsolatesDirectoryJumpHostAndSessionCallbacks]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA8_FocusConsistencyAcrossShortcutsRouterMenuActionsAndFirstResponder]' passed (0.166 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA9_ClosingPrimaryPreservesSurvivingCompanionsWithoutResurrectingPrimary]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testCaptureP205AAfterScreenshotsWhenRequested]' passed (0.001 seconds).
+Test Suite 'TerminalSplitTreeMigrationTests' passed at 2026-12-23 19:58:15.644.
+	 Executed 17 tests, with 0 failures (0 unexpected) in 0.539 (0.543) seconds
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testInstantShellCloseTabFirstAndSingleWindowRouting]' passed (0.347 seconds).
+Test Suite 'WorkbenchWave2RedesignTests' passed at 2026-12-23 19:58:15.992.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.347 (0.348) seconds
+Test Suite 'SSHMonAppTests.xctest' passed at 2026-12-23 19:58:15.992.
+	 Executed 48 tests, with 0 failures (0 unexpected) in 19.958 (19.973) seconds
+Test Suite 'Selected tests' passed at 2026-12-23 19:58:15.992.
+	 Executed 48 tests, with 0 failures (0 unexpected) in 19.958 (19.973) seconds
+** TEST SUCCEEDED **

@@ -13,7 +13,7 @@ struct MobileTerminalEntry: Identifiable {
     let activity: TerminalActivity
 
     var id: TerminalSessionKey { row.id }
-    var openSessionID: UUID? { row.openTab?.paneID }
+    var openSessionID: UUID? { row.openTab?.paneID?.rawValue }
     var isPeerOffline: Bool { row.liveness == .unknownOffline }
     var isShareGuest: Bool { row.callerRole == .owner && row.hostInfo?.opener.kind == .share }
     var shareExpiresAt: Date? { row.hostInfo?.opener.shareExpiresAt }
@@ -100,7 +100,8 @@ extension TerminalStore {
         }
         let tabs = sessions.compactMap { session -> TerminalOpenTab? in
             guard let key = session.directoryKey(account: verifiedAccountID) else { return nil }
-            return TerminalOpenTab(key: key, ref: .init(tabID: session.id, paneID: session.id),
+            // An iOS session is one tab and its only pane: both names carry its UUID.
+            return TerminalOpenTab(key: key, ref: .init(tabID: TerminalTabID(session.id), paneID: TerminalPaneID(session.id)),
                                    state: session.directoryState,
                                    attachedAt: directory.attachments[session.id]?.attachedAt(in: session.core),
                                    serverID: session.serverID?.uuidString)
@@ -113,7 +114,7 @@ extension TerminalStore {
         func entries(_ group: TerminalSessionGroup) -> [MobileTerminalEntry] {
             rows[group, default: []].compactMap { row in
                 guard row.callerRole == .owner || row.openTab != nil || row.removalFailure != nil else { return nil }
-                let tab = row.openTab?.paneID.flatMap { session(for: $0) }
+                let tab = row.openTab?.paneID.flatMap { session(for: $0.rawValue) }
                 let hint = row.checkpoint.flatMap { layoutHintsBySessionID[$0.sessionID] }
                 let info = row.hostInfo
                 let node: String

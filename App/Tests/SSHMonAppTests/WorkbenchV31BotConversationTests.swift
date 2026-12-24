@@ -58,7 +58,7 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
         store.onIsViewingConversation = { _ in viewingChat }
 
         var spawnedCommand: String?
-        let childSID = UUID()
+        let childSID = TerminalTabID()
         store.onSpawnChildTerminal = { _, _, _, cmd in
             spawnedCommand = cmd
             return childSID

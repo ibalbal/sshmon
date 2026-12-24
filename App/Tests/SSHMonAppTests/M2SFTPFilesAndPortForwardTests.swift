@@ -112,10 +112,10 @@ final class M2SFTPFilesAndPortForwardTests: XCTestCase {
 
         // Per-tab `.workspace(hostID:, workspaceID:, sessionID:)` is cleaned up when tab is removed.
         let tab = try XCTUnwrap(model.createAdditionalTerminalSession(for: hostID))
-        let tabKey = SFTPSessionKey.workspace(hostID: hostID, workspaceID: wsA, sessionID: tab.id)
+        let tabKey = SFTPSessionKey.workspace(hostID: hostID, workspaceID: wsA, sessionID: tab.tabID)
         _ = try XCTUnwrap(model.sftpSession(for: tabKey))
         XCTAssertNotNil(model.existingSFTPSession(for: tabKey))
-        model.removeIdleDuplicateSessionIfUnused(tab.id)
+        model.removeIdleDuplicateSessionIfUnused(tab.tabID)
         XCTAssertNil(model.existingSFTPSession(for: tabKey), "Closing a terminal tab must release its scoped SFTP session")
 
         // Discarding one workspace leaves sibling & host default alive.

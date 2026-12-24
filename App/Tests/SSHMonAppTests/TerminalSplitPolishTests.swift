@@ -25,7 +25,7 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertTrue(container.displaySession === companion1)
 
         // Close original primarySession (P) -> split tree collapses to .leaf(C1)
-        primary.requestCloseSplitPane(primary.id)
+        primary.splitContainer.requestClosePane(primary.id)
         XCTAssertFalse(container.hasSplits)
         XCTAssertEqual(container.paneCount, 1)
         XCTAssertEqual(container.panes.count, 1)
@@ -200,7 +200,7 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertTrue(controller.hasActiveConnections)
 
         // Close original primary pane (liveTab) -> surviving companion remains connected!
-        liveTab.requestCloseSplitPane(liveTab.id)
+        liveTab.splitContainer.requestClosePane(liveTab.id)
         XCTAssertNotEqual(liveTab.status, .connected)
         XCTAssertEqual(companion.status, .connected)
         XCTAssertEqual(liveTab.splitContainer.activeConnectionCount, 1)

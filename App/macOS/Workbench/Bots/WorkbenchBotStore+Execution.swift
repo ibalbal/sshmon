@@ -185,7 +185,7 @@ extension WorkbenchBotStore {
         prompt: String,
         concreteEngine: String,
         assistantMessageID: UUID,
-        linkedSessionID: UUID?,
+        linkedSessionID: TerminalTabID?,
         runID: UUID
     ) async {
         defer {
@@ -276,7 +276,7 @@ extension WorkbenchBotStore {
         assistantMessageID: UUID,
         engine: String,
         nodeID: UUID,
-        linkedSessionID: UUID?,
+        linkedSessionID: TerminalTabID?,
         runID: UUID
     ) async {
         var activeTools: [String: UUID] = [:]
@@ -308,7 +308,7 @@ extension WorkbenchBotStore {
         activeToolMessageIDs: inout [String: UUID],
         engine: String,
         nodeID: UUID,
-        linkedSessionID: UUID?,
+        linkedSessionID: TerminalTabID?,
         runID: UUID,
         now: Date = Date()
     ) {

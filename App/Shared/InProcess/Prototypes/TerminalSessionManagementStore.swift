@@ -2,6 +2,9 @@ import Foundation
 import SSHMonCore
 import SwiftUI
 
+/// Prototype fixtures name panes by plain UUIDs; they are never live tabs or panes.
+typealias TerminalSessionManagementSplitTree = TerminalSplitLayout<UUID>
+
 @MainActor
 @Observable
 final class TerminalSessionManagementStore {
@@ -12,7 +15,7 @@ final class TerminalSessionManagementStore {
     var selectedRemoteSessionID: UUID?
     var launchTabs: [TerminalSessionManagementTabFixture]
     var selectedLaunchTabID: UUID
-    var splitTree: TerminalSplitTree
+    var splitTree: TerminalSessionManagementSplitTree
     var panesByID: [UUID: TerminalSessionManagementPaneFixture]
     var companionPane: TerminalSessionManagementCompanionKind = .diff
     var activeConfirmation: TerminalSessionManagementConfirmation?
@@ -34,7 +37,7 @@ final class TerminalSessionManagementStore {
 
     var focusedPaneID: UUID? { splitTree.focused }
     var paneCount: Int { splitTree.leaves.count }
-    var canSplitMore: Bool { paneCount < TerminalSplitTree.maxLeaves }
+    var canSplitMore: Bool { paneCount < TerminalSessionManagementSplitTree.maxLeaves }
 
     func selectLaunchTab(_ id: UUID) {
         selectedLaunchTabID = id
@@ -89,7 +92,7 @@ final class TerminalSessionManagementStore {
         )
     }
 
-    func splitFocusedPane(axis: TerminalSplitTree.Axis) {
+    func splitFocusedPane(axis: TerminalSessionManagementSplitTree.Axis) {
         guard canSplitMore, let focused = splitTree.focused else { return }
         let newID = UUID()
         let nextIndex = paneCount + 1

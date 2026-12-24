@@ -8,7 +8,7 @@ struct TerminalAppearanceMenuButton: View {
     let activeSession: SSHTerminalSession
     let mint: Color
     let secondary: Color
-    let openTabInCurrentDirectory: (UUID) -> Void
+    let openTabInCurrentDirectory: (TerminalTabID) -> Void
 
     var body: some View {
         let activeTabState = activeSession.tabState
@@ -63,14 +63,14 @@ struct TerminalAppearanceMenuButton: View {
                 .disabled(activeSession.isRequestingControl)
             }
             Button {
-                openTabInCurrentDirectory(session.id)
+                openTabInCurrentDirectory(session.tabID)
             } label: {
                 Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
             }
             Divider()
         } else if activeTabState.status == .preview {
             Button {
-                openTabInCurrentDirectory(session.id)
+                openTabInCurrentDirectory(session.tabID)
             } label: {
                 Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
             }

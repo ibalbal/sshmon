@@ -246,6 +246,16 @@ final class TerminalRowModelReworkTests: XCTestCase {
             XCTAssertEqual(model.underlyingCoreTextCreateCount, ctBaseline, "CoreText called during \(step)")
             XCTAssertEqual(model.metrics.shapedRows, metricBaseline, "metrics.shapedRows incremented during \(step)")
         }
+        // Glyphs carry no column; locate one by its pen X inside the cell's pixel span.
+        let cellWidthPx = Float(presentation.layout.layout.cellMetrics.widthPixels)
+        func glyph(atColumn col: Int, in scene: TerminalRenderScene) -> TerminalPreparedGlyph? {
+            let minX = Float(col) * cellWidthPx
+            return scene.rows[0].content.glyphs.first { $0.originX >= minX && $0.originX < minX + cellWidthPx }
+        }
+        // Col 5 ('b') is selected but outside both search hits, so its ink is never search-adjusted.
+        let plainCol = 5
+        // Col 0 ('a') lies inside hitA, where the search readability rule may replace the ink.
+        let highlightedCol = 0
 
         // 1. Selection add & drag
         frame.selection = TerminalSelectionRange(startRow: 0, startCol: 0, endRow: 0, endCol: 6)
@@ -269,7 +279,9 @@ final class TerminalRowModelReworkTests: XCTestCase {
         presentation.appearance.defaultForeground = .black
         let sLight = model.buildScene(frame: frame, presentation: presentation, sessionID: 1, bindingGeneration: 1, sceneRevision: 4)
         assertZeroReshaping("theme switch")
-        XCTAssertNotEqual(sLight.rows[0].content.glyphs.first?.color, baseScene.rows[0].content.glyphs.first?.color)
+        // Same overlays before and after, so any ink change outside the hits comes from the theme alone.
+        XCTAssertNotNil(glyph(atColumn: plainCol, in: sLight))
+        XCTAssertNotEqual(glyph(atColumn: plainCol, in: sLight)?.color, glyph(atColumn: plainCol, in: sSearch)?.color)
 
         // 4. OSC palette change
         frame.palette.revision += 1
@@ -277,7 +289,18 @@ final class TerminalRowModelReworkTests: XCTestCase {
         frame.palette.foregroundSource = .explicit
         let sPal = model.buildScene(frame: frame, presentation: presentation, sessionID: 1, bindingGeneration: 1, sceneRevision: 5)
         assertZeroReshaping("OSC palette change")
-        XCTAssertEqual(sPal.rows[0].content.glyphs.first?.color, MetalColorSpace.linearColor(from: frame.palette.foreground, alpha: 1.0))
+        let paletteInk = MetalColorSpace.linearColor(from: frame.palette.foreground, alpha: 1.0)
+        let plainGlyph = try XCTUnwrap(glyph(atColumn: plainCol, in: sPal))
+        XCTAssertEqual(plainGlyph.color, paletteInk, "OSC palette foreground applies immediately outside search hits")
+        // Inside a hit the ink must stay readable on the composited fill (WCAG 4.5:1). The green ink
+        // is below that on this fill, so this also proves the readability rule actually engaged.
+        let hitGlyph = try XCTUnwrap(glyph(atColumn: highlightedCol, in: sPal))
+        // A neutral grey whose relative luminance equals the glyph's composited background luminance.
+        func contrast(_ ink: TerminalLinearColor, againstLuminance fill: Float) -> Float {
+            MetalColorSpace.contrastRatio(ink, TerminalLinearColor(r: fill, g: fill, b: fill, a: 1))
+        }
+        XCTAssertLessThan(contrast(paletteInk, againstLuminance: hitGlyph.backgroundLuminance), 4.5)
+        XCTAssertGreaterThanOrEqual(contrast(hitGlyph.color, againstLuminance: hitGlyph.backgroundLuminance), 4.5)
 
         // 5. System accentColor change + hovered link with modifier active
         let neonAccent = TerminalFrameColor(red8: 255, green8: 40, blue8: 180)

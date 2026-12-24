@@ -35,10 +35,12 @@ final class WorkbenchQuotaCoordinator {
     @ObservationIgnored private let localCLIDiscoveryLoader: (@Sendable () async -> [DetectedAgentCLI])?
     @ObservationIgnored private var lastLocalCLIProbeAt: Date?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
-    @ObservationIgnored private var pendingBuffers: [UUID: PendingChunk] = [:]
-    @ObservationIgnored private var debounceTasks: [UUID: Task<Void, Never>] = [:]
+    /// Keyed by the pane whose output is buffered (`nil` for text from no pane).
+    @ObservationIgnored private var pendingBuffers: [TerminalPaneID?: PendingChunk] = [:]
+    @ObservationIgnored private var debounceTasks: [TerminalPaneID?: Task<Void, Never>] = [:]
     /// Fired when a passive terminal parse detects an exhausted window or rate-limit banner.
-    @ObservationIgnored var onQuotaExhausted: ((UUID, AgentQuotaSnapshot, [String]) -> Void)?
+    /// Reports the pane whose output showed the exhaustion; its tab's owner resolves the Bot.
+    @ObservationIgnored var onQuotaExhausted: ((TerminalPaneID, AgentQuotaSnapshot, [String]) -> Void)?
 
     private struct PendingChunk {
         var agentKind: CanonicalAgentKind
@@ -243,16 +245,16 @@ final class WorkbenchQuotaCoordinator {
         _ text: String,
         agentKind: CanonicalAgentKind,
         nodeID: String? = nil,
-        sessionID: UUID? = nil,
+        paneID: TerminalPaneID? = nil,
         immediate: Bool = false,
         now: Date = Date()
     ) {
         guard Self.containsQuotaHint(text) else { return }
         if immediate {
-            parseAndApply(text: text, agentKind: agentKind, nodeID: nodeID, sessionID: sessionID, now: now)
+            parseAndApply(text: text, agentKind: agentKind, nodeID: nodeID, paneID: paneID, now: now)
             return
         }
-        let key = sessionID ?? UUID(uuidString: "00000000-0000-4000-8000-000000000000")!
+        let key = paneID
         var combined = (pendingBuffers[key]?.text ?? "") + "\n" + text
         if combined.utf8.count > AgentQuotaTextParser.maxInputBytes {
             combined = String(combined.suffix(AgentQuotaTextParser.maxInputBytes))
@@ -271,7 +273,7 @@ final class WorkbenchQuotaCoordinator {
                 text: chunk.text,
                 agentKind: chunk.agentKind,
                 nodeID: chunk.nodeID,
-                sessionID: sessionID,
+                paneID: paneID,
                 now: Date()
             )
         }
@@ -282,7 +284,7 @@ final class WorkbenchQuotaCoordinator {
         text: String,
         agentKind: CanonicalAgentKind,
         nodeID: String? = nil,
-        sessionID: UUID? = nil,
+        paneID: TerminalPaneID? = nil,
         now: Date = Date()
     ) -> AgentQuotaSnapshot? {
         guard let parsed = AgentQuotaTextParser.parse(
@@ -302,9 +304,9 @@ final class WorkbenchQuotaCoordinator {
                 _ = cleanNode
             }
         }
-        if parsed.isAnyWindowExhausted || parsed.source == .terminalRateLimit, let sessionID {
+        if parsed.isAnyWindowExhausted || parsed.source == .terminalRateLimit, let paneID {
             let healthy = healthyEngines(excluding: agentKind.rawValue, now: now)
-            onQuotaExhausted?(sessionID, parsed, healthy)
+            onQuotaExhausted?(paneID, parsed, healthy)
         }
         return parsed
     }

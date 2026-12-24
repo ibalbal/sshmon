@@ -14,15 +14,15 @@ private typealias Color = SwiftUI.Color
 struct TerminalStageView: View {
     let session: SSHTerminalSession
     private let canvasState: SSHTerminalSession.CanvasViewState
-    private let splitContainer: TerminalSplitContainer
+    private let splitContainer: TerminalSplitContainer<SSHTerminalSession>
     let hostState: HostState
     var tabs: [SSHTerminalSession] = []
     var availableServers: [ServerDefinition] = []
     var toggleSFTP: () -> Void = {}
-    var selectTab: (UUID) -> Void = { _ in }
-    var closeTab: (UUID) -> Void = { _ in }
+    var selectTab: (TerminalTabID) -> Void = { _ in }
+    var closeTab: (TerminalTabID) -> Void = { _ in }
     var addSameServerTab: () -> Void = {}
-    var openTabInCurrentDirectory: ((UUID) -> Void)?
+    var openTabInCurrentDirectory: ((TerminalTabID) -> Void)?
     var openServerTab: (UUID) -> Void = { _ in }
     var stepSession: ((Int) -> Void)?
     var selectSessionIndex: ((Int) -> Void)?
@@ -37,10 +37,10 @@ struct TerminalStageView: View {
         tabs: [SSHTerminalSession] = [],
         availableServers: [ServerDefinition] = [],
         toggleSFTP: @escaping () -> Void = {},
-        selectTab: @escaping (UUID) -> Void = { _ in },
-        closeTab: @escaping (UUID) -> Void = { _ in },
+        selectTab: @escaping (TerminalTabID) -> Void = { _ in },
+        closeTab: @escaping (TerminalTabID) -> Void = { _ in },
         addSameServerTab: @escaping () -> Void = {},
-        openTabInCurrentDirectory: ((UUID) -> Void)? = nil,
+        openTabInCurrentDirectory: ((TerminalTabID) -> Void)? = nil,
         openServerTab: @escaping (UUID) -> Void = { _ in },
         stepSession: ((Int) -> Void)? = nil,
         selectSessionIndex: ((Int) -> Void)? = nil,
@@ -64,7 +64,7 @@ struct TerminalStageView: View {
     }
 
     private var activePaneSession: SSHTerminalSession {
-        splitContainer.activeSession(fallback: session)
+        splitContainer.displaySession
     }
 
     private var effectiveTabs: [SSHTerminalSession] {
@@ -162,7 +162,7 @@ struct TerminalStageView: View {
 
                 ZStack(alignment: .bottomTrailing) {
                     if splitContainer.hasSplits, let rootNode = splitContainer.rootNode {
-                        TerminalSplitTreeView(
+                        SSHSplitTreeView(
                             node: rootNode,
                             splitContainer: splitContainer,
                             isDark: isDark,
@@ -212,11 +212,11 @@ struct TerminalStageView: View {
         .onChange(of: colorScheme) { _, next in
             splitContainer.refreshAllPaneAppearances(isDark: next == .dark)
         }
-        .onChange(of: session.id) { _, _ in
+        .onChange(of: session.tabID) { _, _ in
             splitContainer.refreshAllPaneAppearances(isDark: colorScheme == .dark)
             bindTabShortcuts()
         }
-        .onChange(of: tabs.map(\.id)) { _, _ in bindTabShortcuts() }
+        .onChange(of: tabs.map(\.tabID)) { _, _ in bindTabShortcuts() }
         .onAppear {
             splitContainer.refreshAllPaneAppearances(isDark: colorScheme == .dark)
             bindTabShortcuts()
@@ -224,9 +224,9 @@ struct TerminalStageView: View {
     }
 
     private func bindTabShortcuts() {
-        let sessionID = session.id
+        let tabID = session.tabID
         if let openTabInCurrentDirectory {
-            session.onOpenTabInCurrentDirectory = { openTabInCurrentDirectory(sessionID) }
+            session.onOpenTabInCurrentDirectory = { openTabInCurrentDirectory(tabID) }
         }
         session.onOpenSFTP = toggleSFTP
         if session.onOpenCommandPalette == nil {
@@ -246,7 +246,7 @@ struct TerminalStageView: View {
             case .newSameServerTab:
                 addSameServerTab()
             case .closeCurrentTab:
-                closeTab(session.id)
+                closeTab(session.tabID)
             case .stepTab(let delta):
                 if let stepSession {
                     stepSession(delta)
@@ -254,11 +254,11 @@ struct TerminalStageView: View {
                 }
                 let list = effectiveTabs
                 guard list.count > 1,
-                      let currentIdx = list.firstIndex(where: { $0.id == session.id }) else { return }
+                      let currentIdx = list.firstIndex(where: { $0.tabID == session.tabID }) else { return }
                 let nextIdx = (currentIdx + delta % list.count + list.count) % list.count
                 let target = list[nextIdx]
                 target.splitContainer.markAllRead()
-                selectTab(target.id)
+                selectTab(target.tabID)
             case .selectIndex(let oneBased):
                 if let selectSessionIndex {
                     selectSessionIndex(oneBased)
@@ -270,7 +270,7 @@ struct TerminalStageView: View {
                 guard list.indices.contains(targetIdx) else { return }
                 let target = list[targetIdx]
                 target.splitContainer.markAllRead()
-                selectTab(target.id)
+                selectTab(target.tabID)
             }
         }
     }

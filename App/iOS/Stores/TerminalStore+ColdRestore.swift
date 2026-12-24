@@ -135,8 +135,8 @@ extension TerminalStore {
 
         let validIDs = Set(sessions.map(\.id))
         let finalTree = pruneSplitTree(prunedTree, keeping: validIDs)
-            ?? (preferredActive.flatMap { validIDs.contains($0) ? TerminalSplitTree(leaf: $0) : nil })
-            ?? sessions.first.map { TerminalSplitTree(leaf: $0.id) }
+            ?? (preferredActive.flatMap { validIDs.contains($0) ? MobileSplitTree(leaf: $0) : nil })
+            ?? sessions.first.map { MobileSplitTree(leaf: $0.id) }
         updateLayout(persist: false) { next in
             next.splitTree = finalTree
             next.companionPane = savedLayout.companionPane
@@ -285,7 +285,7 @@ extension TerminalStore {
         peerListProvider().first(where: { $0.node.id == nodeID })?.node.displayName
     }
 
-    func pruneSplitTree(_ tree: TerminalSplitTree?, keeping validIDs: Set<UUID>) -> TerminalSplitTree? {
+    func pruneSplitTree(_ tree: MobileSplitTree?, keeping validIDs: Set<UUID>) -> MobileSplitTree? {
         guard var pruned = tree else { return nil }
         for leaf in pruned.leaves where !validIDs.contains(leaf) {
             pruned.remove(leaf)

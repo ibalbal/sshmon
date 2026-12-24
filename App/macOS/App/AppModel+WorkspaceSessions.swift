@@ -15,15 +15,27 @@ extension AppModel {
         let owned = workbenchApp.botStore?.ownedSessionIDs ?? []
         return terminalSessions.filter {
             $0.server.id == id
-                && WorkbenchStageResolution.isStandaloneSession($0.id, botOwnedSessionIDs: owned)
+                && WorkbenchStageResolution.isStandaloneSession($0.tabID, botOwnedSessionIDs: owned)
         }
     }
 
-    func session(byTabID tabID: UUID) -> SSHTerminalSession? {
-        terminalSessions.first { $0.id == tabID }
+    func session(byTabID tabID: TerminalTabID) -> SSHTerminalSession? {
+        terminalSessions.first { $0.tabID == tabID }
     }
 
-    func setActiveTerminalTab(_ tabID: UUID) {
+    /// The remote tab holding a pane. Tabs are looked up by their own identity in
+    /// `session(byTabID:)`; a tab ID never names one of its panes.
+    func remoteTab(containingPane paneID: TerminalPaneID) -> SSHTerminalSession? {
+        terminalSessions.first { $0.splitContainer.contains(paneID) }
+    }
+
+    /// The tab holding a pane, local or remote. Pane-level reports (quota, approvals,
+    /// events) reach tab-level owners only through this lookup; a pane in no tab has none.
+    func tabID(containingPane paneID: TerminalPaneID) -> TerminalTabID? {
+        workbenchApp.localTab(containingPane: paneID)?.id ?? remoteTab(containingPane: paneID)?.tabID
+    }
+
+    func setActiveTerminalTab(_ tabID: TerminalTabID) {
         guard let session = session(byTabID: tabID) else { return }
         let hostID = session.server.id
         let changed = (activeTerminalByHost[hostID] != tabID)
@@ -33,18 +45,18 @@ extension AppModel {
         }
     }
 
-    func removeIdleDuplicateSessionIfUnused(_ tabID: UUID) {
-        guard let idx = terminalSessions.firstIndex(where: { $0.id == tabID }) else { return }
+    func removeIdleDuplicateSessionIfUnused(_ tabID: TerminalTabID) {
+        guard let idx = terminalSessions.firstIndex(where: { $0.tabID == tabID }) else { return }
         let target = terminalSessions[idx]
         target.stop()
         terminalSessions.remove(at: idx)
         discardSFTPSessions(forSessionID: tabID)
         if activeTerminalByHost[target.server.id] == tabID {
-            activeTerminalByHost[target.server.id] = standaloneSessions(for: target.server.id).last?.id
+            activeTerminalByHost[target.server.id] = standaloneSessions(for: target.server.id).last?.tabID
         }
     }
 
-    func openTabInCurrentDirectory(from sourceTabID: UUID) {
+    func openTabInCurrentDirectory(from sourceTabID: TerminalTabID) {
         guard let source = session(byTabID: sourceTabID) else { return }
         if let ownerWorkspace = workspaceWindows.first(where: { $0.hasOpenTab(sourceTabID) }) {
             ownerWorkspace.openTabInCurrentDirectory(from: sourceTabID)
@@ -77,9 +89,9 @@ extension AppModel {
         selectedID = hostID
         if let workspace = workspaceWindows.last(where: { $0.isOpenInDock && $0.containsHost(hostID) }) {
             if workspace.currentHostID != hostID,
-               let matchingTab = workspace.openTabs.first(where: { $0.id == activeTerminalByHost[hostID] && $0.server.id == hostID })
+               let matchingTab = workspace.openTabs.first(where: { $0.tabID == activeTerminalByHost[hostID] && $0.server.id == hostID })
                 ?? workspace.openTabs.first(where: { $0.server.id == hostID }) {
-                workspace.selectTab(matchingTab.id)
+                workspace.selectTab(matchingTab.tabID)
             }
             workspace.bringToFront()
             NSApp.activate(ignoringOtherApps: true)
@@ -91,7 +103,7 @@ extension AppModel {
 
     func obtainTerminalSessionForWorkspace(hostID: UUID, in target: WorkspaceWindowController) -> SSHTerminalSession? {
         if let existing = existingTerminalSession(for: hostID) {
-            let ownedElsewhere = workspaceWindows.contains { $0 !== target && $0.hasOpenTab(existing.id) }
+            let ownedElsewhere = workspaceWindows.contains { $0 !== target && $0.hasOpenTab(existing.tabID) }
             if !ownedElsewhere {
                 return existing
             }
@@ -162,7 +174,8 @@ extension AppModel {
 
     func makeTerminalSession(
         for id: UUID,
-        explicitID: UUID? = nil,
+        explicitID: TerminalPaneID? = nil,
+        tabID: TerminalTabID = TerminalTabID(),
         instanceNumber explicitInstance: Int? = nil
     ) -> SSHTerminalSession? {
         guard !isShuttingDown, let state = states[id] else { return nil }
@@ -176,7 +189,8 @@ extension AppModel {
         }
         let serverDef = state.server
         let session = SSHTerminalSession(
-            id: explicitID ?? UUID(),
+            id: explicitID ?? TerminalPaneID(),
+            tabID: tabID,
             instanceNumber: instance,
             server: serverDef,
             isDemo: isDemo,
@@ -204,9 +218,10 @@ extension AppModel {
 
     func registerRemoteTab(_ session: SSHTerminalSession) {
         let id = session.server.id
+        session.splitContainer.onPaneCommandFinished = { [weak self] in self?.syncBotCommandCompletion($0) }
         session.onOpenTabInCurrentDirectory = { [weak self, weak session] in
             guard let self, let session else { return }
-            self.openTabInCurrentDirectory(from: session.id)
+            self.openTabInCurrentDirectory(from: session.tabID)
         }
         session.onLayoutChanged = { [weak self] in
             self?.persistWorkspaceLayoutManifest()
@@ -214,7 +229,7 @@ extension AppModel {
         session.didConnect = { [weak self, weak session] in
             guard let self else { return }
             self.start(id, automatic: true, reveal: false)
-            if let tabID = session?.id {
+            if let tabID = session?.tabID {
                 for scoped in self.existingSFTPSessions(forHost: id, sessionID: tabID) where scoped.isLiveFollowingActive {
                     scoped.followTerminalPath(silentIfUnavailable: true)
                 }
@@ -225,27 +240,27 @@ extension AppModel {
         }
         session.shouldLiveSyncDirectory = { [weak self, weak session] in
             guard let self, let session else { return false }
-            if self.existingSFTPSessions(forHost: id, sessionID: session.id).contains(where: \.isLiveFollowingActive) {
+            if self.existingSFTPSessions(forHost: id, sessionID: session.tabID).contains(where: \.isLiveFollowingActive) {
                 return true
             }
-            return self.existingTerminalSession(for: id)?.id == session.id
+            return self.existingTerminalSession(for: id) === session
                 && self.existingSFTPSession(for: id)?.isLiveFollowingActive == true
         }
         session.onRemoteDirectoryChanged = { [weak self, weak session] dir in
             guard let self, let session else { return }
-            for scoped in self.existingSFTPSessions(forHost: id, sessionID: session.id) {
+            for scoped in self.existingSFTPSessions(forHost: id, sessionID: session.tabID) {
                 scoped.handleTerminalDirectoryChanged(dir, verified: true)
             }
-            if self.existingTerminalSession(for: id)?.id == session.id {
+            if self.existingTerminalSession(for: id) === session {
                 self.existingSFTPSession(for: id)?.handleTerminalDirectoryChanged(dir, verified: true)
             }
         }
         session.onHeuristicDirectoryChanged = { [weak self, weak session] dir in
             guard let self, let session else { return }
-            for scoped in self.existingSFTPSessions(forHost: id, sessionID: session.id) {
+            for scoped in self.existingSFTPSessions(forHost: id, sessionID: session.tabID) {
                 scoped.handleTerminalDirectoryChanged(dir, verified: false)
             }
-            if self.existingTerminalSession(for: id)?.id == session.id {
+            if self.existingTerminalSession(for: id) === session {
                 self.existingSFTPSession(for: id)?.handleTerminalDirectoryChanged(dir, verified: false)
             }
         }
@@ -255,7 +270,7 @@ extension AppModel {
         } else {
             terminalSessions.append(session)
         }
-        activeTerminalByHost[id] = session.id
+        activeTerminalByHost[id] = session.tabID
     }
 
     /// Returns an existing standalone remote session for `id`, or creates a fresh standalone
@@ -275,7 +290,7 @@ extension AppModel {
     func existingTerminalSession(for id: UUID) -> SSHTerminalSession? {
         let standalone = standaloneSessions(for: id)
         if let activeID = activeTerminalByHost[id],
-           let match = standalone.first(where: { $0.id == activeID }) {
+           let match = standalone.first(where: { $0.tabID == activeID }) {
             return match
         }
         return standalone.first
@@ -293,7 +308,7 @@ extension AppModel {
         sftpSessions[.host(id)]
     }
 
-    func existingSFTPSession(for id: UUID, workspaceID: UUID?, sessionID: UUID? = nil) -> SSHSFTPSession? {
+    func existingSFTPSession(for id: UUID, workspaceID: UUID?, sessionID: TerminalTabID? = nil) -> SSHSFTPSession? {
         sftpSessions[SFTPSessionKey(hostID: id, workspaceID: workspaceID, sessionID: sessionID)]
     }
 
@@ -301,11 +316,11 @@ extension AppModel {
         sftpSessions.compactMap { $0.key.hostID == hostID ? $0.value : nil }
     }
 
-    func existingSFTPSessions(forHost hostID: UUID, sessionID: UUID) -> [SSHSFTPSession] {
+    func existingSFTPSessions(forHost hostID: UUID, sessionID: TerminalTabID) -> [SSHSFTPSession] {
         sftpSessions.compactMap { ($0.key.hostID == hostID && $0.key.sessionID == sessionID) ? $0.value : nil }
     }
 
-    func discardSFTPSessions(forSessionID sessionID: UUID) {
+    func discardSFTPSessions(forSessionID sessionID: TerminalTabID) {
         let keys = sftpSessions.keys.filter { $0.sessionID == sessionID }
         for key in keys {
             sftpSessions.removeValue(forKey: key)?.stop()
@@ -319,7 +334,7 @@ extension AppModel {
     func sftpSession(
         for id: UUID,
         workspaceID: UUID?,
-        sessionID: UUID? = nil,
+        sessionID: TerminalTabID? = nil,
         rootAnchorPath: String? = nil,
         isLockedToRoot: Bool = false
     ) -> SSHSFTPSession? {

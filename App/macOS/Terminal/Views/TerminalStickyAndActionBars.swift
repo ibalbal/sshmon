@@ -88,7 +88,7 @@ struct TerminalStickyCommandBannerSlot: View {
 
 /// Prominent safety banner displayed whenever `⌥⌘I` Broadcast Input is active across split panes.
 struct TerminalBroadcastSafetySlot: View {
-    let splitContainer: TerminalSplitContainer
+    let splitContainer: TerminalSplitContainer<SSHTerminalSession>
     let isDark: Bool
     let primaryText: Color
     let lineSeparator: Color

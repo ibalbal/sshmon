@@ -21,7 +21,7 @@ final class WorkbenchV3RedesignTests: XCTestCase {
             name: "升级 API",
             goal: "灰度发布 v3",
             targetNodeIDs: [server.id],
-            initialSessionID: botSession.id
+            initialSessionID: botSession.tabID
         )
 
         // Manual `claude` in pure terminal stays in `终端` without spawning a duplicate Bot!
@@ -31,18 +31,18 @@ final class WorkbenchV3RedesignTests: XCTestCase {
             excludingSessionIDs: model.workbenchBotStore.ownedSessionIDs,
             mode: .byStatus
         )
-        XCTAssertEqual(standalone.map(\.id), [manualClaudeSession.id])
+        XCTAssertEqual(standalone.map(\.id), [manualClaudeSession.tabID])
         XCTAssertEqual(model.standaloneSessionCount(for: server.id), 1)
 
         // Promote/detach Bot-owned session -> now visible in standalone `终端`!
-        let detached = model.workbenchBotStore.detachSessionToStandalone(botSession.id, from: bot.id)
+        let detached = model.workbenchBotStore.detachSessionToStandalone(botSession.tabID, from: bot.id)
         XCTAssertTrue(detached)
         let afterPromote = WorkbenchSidebarOrdering.sortedSessions(
             from: model.workbenchNodes,
             excludingSessionIDs: model.workbenchBotStore.ownedSessionIDs,
             mode: .byNode
         )
-        XCTAssertEqual(Set(afterPromote.map(\.id)), Set([botSession.id, manualClaudeSession.id]))
+        XCTAssertEqual(Set(afterPromote.map(\.id)), Set([botSession.tabID, manualClaudeSession.tabID]))
         XCTAssertEqual(model.standaloneSessionCount(for: server.id), 2)
     }
 
@@ -132,7 +132,10 @@ final class WorkbenchV3RedesignTests: XCTestCase {
         let model = AppModel(isDemo: true)
         defer { Task { await model.shutdown() } }
 
-        let sid = UUID()
+        let sid = TerminalTabID()
+        let asking = model.makeLocalPane(.init(nodeID: WorkbenchNodeItem.localMacNodeID, directory: "~",
+                                               preset: .loginShell, customCommand: ""))
+        model.registerLocalPTYSession(asking, as: sid)
         let bot = model.workbenchBotStore.createBot(
             name: "发布 Bot",
             targetNodeIDs: [WorkbenchNodeItem.localMacNodeID],
@@ -142,7 +145,7 @@ final class WorkbenchV3RedesignTests: XCTestCase {
 
         let now = Date()
         let tierC = WorkbenchPendingApproval(
-            id: "c1", sessionID: sid, nodeID: WorkbenchNodeItem.localMacNodeID,
+            id: "c1", requester: .pane(asking.id), nodeID: WorkbenchNodeItem.localMacNodeID,
             nodeTitle: "This Mac", agentKind: .claude, toolName: "Bash",
             commandPreview: "rm -rf /", targetPath: "/", riskTier: .tierC,
             createdAt: now, expiresAt: now.addingTimeInterval(120)
@@ -155,7 +158,7 @@ final class WorkbenchV3RedesignTests: XCTestCase {
         )
 
         let tierB = WorkbenchPendingApproval(
-            id: "b1", sessionID: sid, nodeID: WorkbenchNodeItem.localMacNodeID,
+            id: "b1", requester: .pane(asking.id), nodeID: WorkbenchNodeItem.localMacNodeID,
             nodeTitle: "This Mac", agentKind: .claude, toolName: "Bash",
             commandPreview: "go test ./...", targetPath: "~/repo", riskTier: .tierB,
             createdAt: now, expiresAt: now.addingTimeInterval(120)
@@ -193,13 +196,13 @@ final class WorkbenchV3RedesignTests: XCTestCase {
 
         // Passive exhaustion routing: default `same_engine_resume` -> `.pausedQuota` w/ ScheduledResumeTask.
         let store = WorkbenchBotStore(persistence: nil, defaults: nil)
-        let sidSame = UUID()
+        let sidSame = TerminalTabID()
         let botSame = store.createBot(
             name: "SameEngine", goal: "跑迁移",
             targetNodeIDs: [WorkbenchNodeItem.localMacNodeID],
             engine: "claude", initialSessionID: sidSame
         )
-        let sidFailover = UUID()
+        let sidFailover = TerminalTabID()
         let botFailover = store.createBot(
             name: "Failover", goal: "跑测试",
             targetNodeIDs: [WorkbenchNodeItem.localMacNodeID],
@@ -207,29 +210,33 @@ final class WorkbenchV3RedesignTests: XCTestCase {
         )
         store.updateQuotaStrategy(.failoverChain, for: botFailover.id)
 
-        realCoord.onQuotaExhausted = { sid, parsed, healthy in
-            _ = store.handleQuotaExhausted(sessionID: sid, snapshot: parsed, healthyEngines: healthy)
+        // The coordinator reports panes; the tab holding each pane decides the Bot.
+        let sidManual = TerminalTabID()
+        let paneSame = TerminalPaneID(), paneFailover = TerminalPaneID(), paneManual = TerminalPaneID()
+        let tabOfPane = [paneSame: sidSame, paneFailover: sidFailover, paneManual: sidManual]
+        realCoord.onQuotaExhausted = { pane, parsed, healthy in
+            guard let tab = tabOfPane[pane] else { return XCTFail("Unknown pane") }
+            _ = store.handleQuotaExhausted(tabID: tab, snapshot: parsed, healthyEngines: healthy)
         }
         let banner = "You've hit your limit · resets in 2h 14m"
-        realCoord.ingestTerminalText(banner, agentKind: .claude, sessionID: sidSame, immediate: true)
+        realCoord.ingestTerminalText(banner, agentKind: .claude, paneID: paneSame, immediate: true)
         XCTAssertEqual(store.bot(id: botSame.id)?.status, .pausedQuota)
         XCTAssertEqual(store.bot(id: botSame.id)?.resumeTask?.status, .queued)
         XCTAssertEqual(store.bot(id: botSame.id)?.resumeTask?.engine, "claude")
 
         // Failover Bot switches automatically to healthy alternate engine (`codex`) and keeps `.working`!
-        realCoord.ingestTerminalText(banner, agentKind: .claude, sessionID: sidFailover, immediate: true)
+        realCoord.ingestTerminalText(banner, agentKind: .claude, paneID: paneFailover, immediate: true)
         XCTAssertEqual(store.bot(id: botFailover.id)?.status, .working)
         XCTAssertEqual(store.bot(id: botFailover.id)?.activeEngine, "codex")
 
         // v3 Low fix #1: offline `.manual` strategy placeholder sets `resumeAtUnixMs == 0`.
-        let sidManual = UUID()
         let botManual = store.createBot(
             name: "Manual", goal: "手动排查",
             primaryNodeID: WorkbenchNodeItem.localMacNodeID,
             engine: "agy", initialSessionID: sidManual
         )
         store.updateQuotaStrategy(.manual, for: botManual.id)
-        realCoord.ingestTerminalText(banner, agentKind: .agy, sessionID: sidManual, immediate: true)
+        realCoord.ingestTerminalText(banner, agentKind: .agy, paneID: paneManual, immediate: true)
         XCTAssertEqual(store.bot(id: botManual.id)?.status, .pausedQuota)
         XCTAssertEqual(store.bot(id: botManual.id)?.resumeTask?.status, .pausedManual)
         XCTAssertEqual(store.bot(id: botManual.id)?.resumeTask?.resumeAtUnixMs, 0)

@@ -6,9 +6,10 @@ import Foundation
 public struct SFTPSessionKey: Hashable, Codable, Sendable {
     public let hostID: UUID
     public let workspaceID: UUID?
-    public let sessionID: UUID?
+    /// The terminal tab an SFTP view follows.
+    public let sessionID: TerminalTabID?
 
-    public init(hostID: UUID, workspaceID: UUID? = nil, sessionID: UUID? = nil) {
+    public init(hostID: UUID, workspaceID: UUID? = nil, sessionID: TerminalTabID? = nil) {
         self.hostID = hostID
         self.workspaceID = workspaceID
         self.sessionID = sessionID
@@ -21,12 +22,12 @@ public struct SFTPSessionKey: Hashable, Codable, Sendable {
     public static func workspace(
         hostID: UUID,
         workspaceID: UUID,
-        sessionID: UUID? = nil
+        sessionID: TerminalTabID? = nil
     ) -> SFTPSessionKey {
         SFTPSessionKey(hostID: hostID, workspaceID: workspaceID, sessionID: sessionID)
     }
 
-    public static func session(hostID: UUID, sessionID: UUID) -> SFTPSessionKey {
+    public static func session(hostID: UUID, sessionID: TerminalTabID) -> SFTPSessionKey {
         SFTPSessionKey(hostID: hostID, workspaceID: nil, sessionID: sessionID)
     }
 

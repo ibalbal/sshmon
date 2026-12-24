@@ -1,0 +1,34 @@
+Workspace root. Isolated Xcode wrapper at .build/run (source directories linked, signing preactions removed, offline Go cache, VCS discovery disabled).
+set -eu
+export CFFIXED_USER_HOME="$PWD/.build/home" TEST_RUNNER_CFFIXED_USER_HOME="$PWD/.build/home"
+export TEST_RUNNER_AIRTTY_DATA_ROOT="$(mktemp -d /tmp/airtty-parity.XXXXXX)"
+export TEST_RUNNER_PARITY_EVIDENCE="$PWD/docs/refactor/phase-2-evidence/mac-parity"
+export GOPROXY=off GOFLAGS=-buildvcs=false
+xcodebuild -project .build/parity/SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination 'platform=macOS' -derivedDataPath "$PWD/.build/DD" -disableAutomaticPackageResolution -skipPackageUpdates -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=0 -only-testing:SSHMonAppTests/MacParityTests "$@" test
+
+RED
+bash .build/run
+Contrast and overscan fixtures (MacParityTests always included)
+bash .build/run -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests/testLocalNestedLayoutColdRestore
+bash .build/run -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests/testRemoteSearchAcrossScreens -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests/testLocalNestedLayoutColdRestore
+GREEN
+bash .build/run -only-testing:SSHMonAppTests/TerminalSplitTreeMigrationTests -only-testing:SSHMonAppTests/MacTerminalParityCoverageTests -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests/testColdRestoreFiveTenThousandLineSessionsDeferredBackgroundHostNodeVerificationCorruptAndHistoryOnly -only-testing:SSHMonAppTests/WorkbenchWave2RedesignTests/testInstantShellCloseTabFirstAndSingleWindowRouting -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests/testLocalNestedLayoutColdRestore -only-testing:SSHMonAppTests/TerminalSplitPolishTests -only-testing:SSHMonAppTests/MacP205CDFix1RegressionTests -only-testing:SSHMonAppTests/TerminalArchitectureUpgradeTests/testCommandPaletteSnippetsCrossServerSplitsBroadcastInputAndPersistentSessionModes -only-testing:SSHMonAppTests/AppleStandardsRemediationTests/testSendShellCommandRoutesToActiveCompanionDisplaySessionAfterSplitSwitchOrPrimaryClose -only-testing:SSHMonAppTests/AirTTYLocalPTYLaunchClientTests/testWorkbenchLocalTerminalPaneSurfacesReconciledExitWithoutRetryAndUnconfirmedClose -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests/testRemoteSearchAcrossScreens -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests/testCloseDetachForgetStateMachineAndConfirmTargetBinding -only-testing:SSHMonAppTests/MacSingleAuthMultiplexingTests -only-testing:SSHMonAppTests/MacTerminalInputIMEAccessibilityTests/testSearchNavigationRoutesThroughDriverAndIgnoresSupersededSummary -only-testing:SSHMonAppTests/TerminalCoreEmulationTests/testFindFieldCountsAsTerminalInputFocus -only-testing:SSHMonAppTests/AirTTYLocalPTYLaunchClientTests/testLocalPTYSessionStartAndRestartPreservePaneHookUUIDAndWorkspaceRoot -only-testing:SSHMonAppTests/AirTTYLocalPTYLaunchClientTests/testLocalPTYSessionRestartUsesCurrentSurfaceLayoutDimensions
+
+bash .build/standards — commands and local substitution for step 6
+set -eu
+e=docs/refactor/phase-2-evidence/mac-parity
+bash scripts/check-go-file-size.sh > "$e/file-size.txt" 2>&1
+bash scripts/check-unwired-hooks.sh > "$e/unwired.txt" 2>&1
+python3 - <<'PY'
+from pathlib import Path
+p=Path('scripts/check-apple-standards.sh').read_text()
+p=p.replace('ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"','ROOT="$PWD"')
+i=p.index('if git rev-parse')
+j=p.index('    if [[ -n "$ip_matches"',i)
+p=p[:i]+r"""if true; then
+    echo 'MAC-parity: scanning source paths using rg without a VCS index'
+    ip_matches="$(rg --no-ignore -c '139\.224\.[0-9]+\.[0-9]+|139, *224, *[0-9]+, *[0-9]+' App Packages Config mesh SSHMon.xcodeproj scripts -g '!check-apple-standards.sh' -g '!**/.build/**' -g '!**/.git/**' || [[ $? == 1 ]])"
+"""+p[j:]
+Path('.build/apple.sh').write_text(p)
+PY
+bash .build/apple.sh > "$e/apple-standards.txt" 2>&1

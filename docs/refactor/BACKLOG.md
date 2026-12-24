@@ -238,10 +238,19 @@
   - App 里其余只有图标的无边框菜单按钮，可能有同样的 VoiceOver 朗读问题（读成图标名），需要全面扫一遍。
   - 已结束的会话很多时（最坏情况下 40 个），列表很长。可以考虑把「已结束」默认折叠，或只显示最近 N 个。
 - **P2 · 窗口不在屏幕上却仍被判为可渲染时，空闲状态下仍会重试（RENDER-idle 遗留，12-23）**：在锁屏、或窗口被 order out 但遮挡状态没有及时更新时，Metal 每一帧都回报 `presentedTime == 0`（确认丢帧）。B6 于是以最长 500ms 的退避间隔无限重试同一帧，每个窗格空闲时约每秒提交 2 次，违反「空闲零提交」。应由 `MacWindowRenderHost` 这个可见性所有者把窗口状态判为不可见；需要先实测锁屏和 order out 时遮挡通知能不能到达。
-- **P1 · Bot 命令完成同步只在新建 Bot 终端时安装（原有问题，SESSION-list 终审时发现，12-23）**：`attachBotCommandSyncHook(toLocal:/toRemote:)`（`App/macOS/Workbench/Bots/AppModel+WorkbenchBotIO.swift:64-97`）只在新建 Bot 终端的调用点挂接，而且是链式包裹现有闭包 `onCommandFinished`。冷恢复、分屏新窗格、原位替换后的窗格都没有挂接，命令完成后不会同步进 Bot 对话。主线上就是这样，不是 SESSION-list 引入的。
+- ✅ **（BOT-sync 已修，12-23）P1 · Bot 命令完成同步只在新建 Bot 终端时安装（原有问题，SESSION-list 终审时发现，12-23）**：`attachBotCommandSyncHook(toLocal:/toRemote:)`（`App/macOS/Workbench/Bots/AppModel+WorkbenchBotIO.swift:64-97`）只在新建 Bot 终端的调用点挂接，而且是链式包裹现有闭包 `onCommandFinished`。冷恢复、分屏新窗格、原位替换后的窗格都没有挂接，命令完成后不会同步进 Bot 对话。主线上就是这样，不是 SESSION-list 引入的。
   - 结构修法：由 Bot 绑定的所有者在窗格加入已绑定的标签时统一订阅，按「窗格 → 标签 → Bot」换算，删除各调用点的挂接和闭包链。
   - 测试 `WorkbenchTabIdentityTests.swift:67` 目前是手动挂接，修好后改为验证真实路径。
   - 安排在 P2-08 之前，单独开一张小卡。
+- ✅ **（TAB-identity 返工 1 已修，12-24：PTY 的启动标签属于窗格，改名为 `paneId`）P2 · netd 诊断标签 `"tabId"` 仍写窗格 ID**（TAB-identity 遗留，12-23）：发给 netd 的诊断字段应改为标签 UUID 或改名为 paneId；不影响功能。
+
+### BOT-sync 遗留（2026-12-23）
+- **P1 · 命令输出读取过期即丢**：`syncCompletedBlockFromCore`（`AppModel+WorkbenchBotIO.swift`）在主线程跳转后才调 `core.commandOutput(blockID:revision:)`；期间只要有新输出（例如下一条命令或提示符重绘），`TerminalStateGuard.extractCommandOutput` 就抛 `.stale`，`catch { return }` 静默丢弃这次同步。用户连续快速跑命令时 Bot 会漏记。结构性修法：由 core 在发出完成事件时（解析队列内、同一 revision）一并取出输出，完成事件直接携带摘要，删除 App 侧的二次读取与吞错。涉及 `SSHMonCore` 的 `TerminalCommandCompletion` 契约，需 Claude 接口卡。
+- ✅ **（TAB-identity 返工 1 已修，12-24：两个函数已删除，`AppModel.requesters(boundTo:)` / `bot(requesting:)` 按「窗格 → 标签（本机或远端）→ Bot」解析）P2 · 远端分屏窗格的审批归属**：`WorkbenchAppState.paneIDs(boundTo:)` / `boundSessionID(forPane:)` 对远端只认标签主会话 ID，远端分屏窗格发出的审批不会归到 Bot（命令同步已按标签归属，不受影响）。
+
+### TAB-identity 返工 1 遗留（2026-12-24）
+- **P2 · Bot 归属在异步读取期间可能改绑**：`syncBotCommandCompletion`（`AppModel+WorkbenchBotIO.swift:62-68`）在同步阶段按标签查到 Bot，然后才异步读取命令输出；`syncCompletedBlockFromCore` 写入时又按标签查一次。在这两次查询之间，标签如果被解绑或改绑到别的 Bot，输出会记到新的 Bot 名下。窗口很窄，而且需要用户恰好在命令完成的那一刻改绑，定为 P2。**以后再评估**：与上面的「命令输出读取过期即丢」一起做；由 core 在完成事件里直接带上输出后，异步窗口就不存在了。
+- **P2 · 布局清单仍接受旧写入**：`MacWorkspaceLayoutStore.swift:213-217` 只校验 schemaVersion == 2，所以类型化之前写下的清单也会照常读入。旧代码在 `TabRecord.tabID` 里写过窗格 ID，恢复后它会成为标签 ID。类型化之后，这只会让某个标签沿用一个曾经是窗格的 UUID；新类型之间不会再混用，也没有数据丢失。按「无正式用户」原则，可以直接把 schemaVersion 升到 3 并丢弃旧清单。**以后再评估**：下一次改布局清单的结构时一并处理。
 
 ### GATE-determinism 吊销清理复审遗留（2026-12-24，Claude 裁定 P2）
 - **P2 启动时清扫已吊销账号的残留**：退出流程原有的 5 秒超时（`ApplicationDelegate.swift:359–363`）、崩溃或断电都可能打断吊销清理，使旧账号的检查点和布局留在本机。Codex 判为 P0；Claude 改判 P2：残留的是用户本机、本人旧账号的数据，不会交给他人，也不算数据丢失，且清理在吊销时就已开始，超过 5 秒只会出现在磁盘极端缓慢时。结构性解法是启动时以幂等方式清扫非当前账号的残留，不要去延长或取消退出超时。
@@ -252,3 +261,9 @@
 - **P2 · 复制中途设备换代后可能停在同会话的旧内容**：复制过程中 GPU 设备换代时，候选帧被丢弃，`.content` 也被消耗掉，之后只会触发 `.surface`，旧帧的来源被改记成新代际（`TerminalRenderSurface.swift:364–378,464–471`、`TerminalSessionIsolation.swift:79–83`）。如果之后没有新输出，画面会一直停在这个会话稍旧的内容上。Codex 判为 P1。Claude 改判 P2，理由：只有在复制的那一瞬间恰好发生 GPU 切换（双显卡切换、显示器重新配置）才会出现；显示的是同一会话的内容，不会给错人；下一次有输出就会恢复。结构性修法：复制作废时不消耗本次的内容需求，让下一拍重新复制。
 - 遮挡时仍可能退避重提交背景帧：这是原有机制，见上方 RENDER-idle 遗留里「窗口不在屏幕上却仍被判为可渲染」一条，不重复记。
 - **P2 · TerminalRowModelReworkTests 第 284 行两侧都要 `XCTUnwrap`**（叠卡测试修正复核，2026-12-24）：`sSearch` 一侧找不到字形时，不相等断言仍可能通过。
+- **P2 · MAS 本机面板的提示不一致**（叠卡 mas 门禁修正，2026-12-24）：在 MAS 版本里，新建本机面板时提示的是策略拒绝（`.policyDenied`）；冷恢复出来的本机面板走 `AirTTYLocalPTYSessionController.attachViaConnectionService` 中 `connectionService == nil` 的分支，提示的却是「本地连接服务尚未就绪」（`.daemonUnavailable`），而 MAS 版本根本没有本机终端。两处应统一成同一个结论，并告诉用户本机终端需要单独安装的组件（见 MAS 裁定 B）。
+
+### 门禁偶发用例登记（2026-12-24 起；规则：同一用例第二次出现就开卡查根因）
+- **出现 1 次 · `MacDaemonLifecycleTests.testWithAppRelaunchesAChildThatExited76AtOnce`**（direct 20261224-100509-54717；单独重跑 3/3 通过）：期望退出码 76 之后不退避，实际记了 1.0 秒退避。猜测：App 察觉 netd 退出有两个来源，连接断开和进程退出码。如果连接断开先被当作崩溃处理，就会先退避，等退出码 76 到达时已经晚了。这是「两个来源」型竞态，用户影响是 netd 自我升级时偶尔多等 1 秒。
+- **出现 1 次 · Go `TestReplacedExecutableExitsWithBinaryReplaced`、`TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap`**（render-rebind direct 20261224-090338-35028，该次运行因源码中途变化已作废；单独重跑均为 3/3 通过）。
+- **出现 2 次 · SSHMonKit `testRealSocketHandoffUnderFullL2PreservesStrictFIFOForConcurrentWrites` / ConnectionPTYSessionsTests FIFO 交接**（mas 20261223-223220-10323、direct 20261224-085426-5065）：两次都发生在其他代理并行加压时。下次在机器空闲时再出现就开卡。

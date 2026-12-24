@@ -31,7 +31,7 @@ extension SSHTerminalSession {
     func activate(in window: NSWindow, focus: Bool = false) {
         setHasStarted(true)
         rebindPresentedSurfaceIfNeeded()
-        let initialTargetPane = splitContainer.activeSession(fallback: self)
+        let initialTargetPane = splitContainer.displaySession
         if focus {
             initialTargetPane.terminal.requestFocusWhenAttached()
         }
@@ -64,7 +64,7 @@ extension SSHTerminalSession {
     }
 
     func attachIfDeferred() {
-        let selected = (owningSplitContainer ?? splitContainer).displaySession
+        let selected = splitContainer.displaySession
         guard selected.attachmentTrigger == .selection,
               let activeCore = selected.core, activeCore.isAwaitingDeferredAttach else { return }
         Task { @MainActor [weak activeCore] in
@@ -194,8 +194,9 @@ extension SSHTerminalSession {
             let checkpointing = checkpointingProvider()
             updateCheckpointPolicyNote(for: checkpointing)
             let hostingResolver = hostingResolverProvider()
+            // The PTY belongs to this pane, which can later host or join another tab.
             let labels: [String: String] = [
-                "tabId": id.uuidString,
+                "paneId": id.uuidString,
                 "serverId": server.id.uuidString,
                 "paneSlot": String(splitPaneSlot)
             ]
@@ -207,7 +208,7 @@ extension SSHTerminalSession {
                 name: tabServerTitle,
                 labels: labels,
                 credentialSource: credentialSource,
-                requestContext: .init(source: .foreground, owner: id)
+                requestContext: .init(source: .foreground, owner: id.rawValue)
             )
             installAndStartCore(
                 transport: attachment,
@@ -244,7 +245,7 @@ extension SSHTerminalSession {
         lastDeliveredQuotaHint = nil
 
         let nextCore = TerminalSessionCore(
-            id: read?.checkpoint?.sessionID ?? sessionID,
+            id: id.rawValue,
             transport: transport,
             appearance: appearanceStore,
             checkpoints: checkpoints,

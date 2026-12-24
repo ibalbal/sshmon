@@ -230,7 +230,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         XCTAssertEqual(workspace1.presentation.monitorWidth, 316, accuracy: 0.5)
         XCTAssertEqual(workspace1.presentation.sftpWidth, 392, accuracy: 0.5)
 
-        let firstTabID = try XCTUnwrap(workspace1.openTabs.first?.id)
+        let firstTabID = try XCTUnwrap(workspace1.openTabs.first?.tabID)
         workspace1.selectTab(firstTabID)
         XCTAssertEqual(workspace1.presentation.monitorWidth, 316, accuracy: 0.5)
         XCTAssertEqual(workspace1.presentation.sftpWidth, 392, accuracy: 0.5)

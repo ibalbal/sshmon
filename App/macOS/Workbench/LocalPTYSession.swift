@@ -10,7 +10,9 @@ import SwiftTerm
 @MainActor
 @Observable
 final class LocalPTYSession: Identifiable {
-    let id: UUID
+    @ObservationIgnored weak var tab: TerminalSplitContainer<LocalPTYSession>?
+    /// The pane's identity, also its PTY, Hook and archive identity.
+    let id: TerminalPaneID
     let directory: String
     let launchCommand: String?
     let agentKind: WorkbenchAgentKind?
@@ -46,7 +48,6 @@ final class LocalPTYSession: Identifiable {
     @ObservationIgnored var onStateChanged: (@MainActor () -> Void)?
     @ObservationIgnored var onNewTabRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onNewTabInCurrentDirectoryRequested: (@MainActor () -> Void)?
-    @ObservationIgnored var onCloseRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onSwitchTabByDeltaRequested: (@MainActor (Int) -> Void)?
     @ObservationIgnored var onSelectTabIndexRequested: (@MainActor (Int) -> Void)?
     @ObservationIgnored var onOpenCommandPaletteRequested: (@MainActor () -> Void)?
@@ -54,7 +55,7 @@ final class LocalPTYSession: Identifiable {
     @ObservationIgnored var onCommandFinished: (@MainActor (TerminalCommandCompletion) -> Void)?
 
     init(
-        id: UUID = UUID(),
+        id: TerminalPaneID = TerminalPaneID(),
         request: WorkbenchLaunchRequest,
         isDemo: Bool,
         isDark: Bool,
@@ -96,7 +97,7 @@ final class LocalPTYSession: Identifiable {
         #endif
 
         self.controller = AirTTYLocalPTYSessionController(
-            id: id,
+            id: id.rawValue,
             displayName: fallbackTitle,
             appearanceStore: appearanceStore,
             checkpoints: checkpoints,
@@ -270,7 +271,7 @@ final class LocalPTYSession: Identifiable {
         _ = additionalEnv
         _ = injectHookEnv
         return AirTTYLocalPTYLaunchRequest(
-            sessionID: id,
+            sessionID: id.rawValue,
             cwd: LocalPTYLaunchSpec.resolveWorkingDirectory(directory),
             size: liveSize
         )
@@ -328,7 +329,7 @@ final class LocalPTYSession: Identifiable {
         }
         return await controller.forget(.terminating(expecting: expected))
     }
-    @discardableResult func closeUnattachedTab() async -> TerminalForgetOutcome {
+    @discardableResult func closeUnattachedPane() async -> TerminalForgetOutcome {
         if case .removalFailed(let confirmed) = lastLifecycleNotice {
             return .removalFailed(hostExitConfirmed: confirmed)
         }
@@ -378,9 +379,10 @@ final class LocalPTYSession: Identifiable {
         }
     }
 
-    func toSessionItem(pendingApproval: WorkbenchPendingApproval? = nil) -> WorkbenchSessionItem {
+    /// The sidebar row of tab `tabID` while this pane is the one it displays.
+    func toSessionItem(tabID: TerminalTabID, pendingApproval: WorkbenchPendingApproval? = nil) -> WorkbenchSessionItem {
         WorkbenchSessionItem(
-            id: id,
+            id: tabID,
             nodeID: WorkbenchNodeItem.localMacNodeID,
             title: title,
             directory: workingDirectory,
@@ -459,9 +461,6 @@ final class LocalPTYSession: Identifiable {
         terminal.clearRequested = { [weak self] in self?.clearScreen() }
         terminal.newTabRequested = { [weak self] in self?.onNewTabRequested?() }
         terminal.newTabInCurrentDirectoryRequested = { [weak self] in self?.onNewTabInCurrentDirectoryRequested?() }
-        terminal.closeTabRequested = { [weak self] in self?.onCloseRequested?() }
-
-
         terminal.requestControlRequested = { [weak self] in
             Task { @MainActor [weak self] in _ = await self?.requestControl() }
         }

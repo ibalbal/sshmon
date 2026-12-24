@@ -26,37 +26,57 @@ extension AppModel {
     }
 
     @discardableResult
-    func spawnLocalPTYSession(_ request: WorkbenchLaunchRequest) -> UUID? {
+    func spawnLocalPTYSession(_ request: WorkbenchLaunchRequest) -> TerminalTabID? {
         guard !isDemo else { return nil }
-        let session = LocalPTYSession(
-            request: request,
-            isDemo: false,
-            isDark: resolvedWorkbenchIsDark,
-            defaults: defaults,
-            appearanceStore: terminalAppearanceStore,
-            connectionService: connectionService,
-            localPTYLauncher: resolveLocalPTYLauncher(),
-            checkpoints: terminalCheckpointStore,
-            checkpointing: trustedIdentityProvider.localCheckpointContext(),
-            isDirectDaemon: !meshController.usesInProcessEngine
-        )
-        registerLocalPTYSession(session)
+        let session = makeLocalPane(request)
+        let tabID = TerminalTabID()
+        registerLocalPTYSession(session, as: tabID)
         launchOrRestartLocalPTY(session, restart: false)
-        return session.id
+        return tabID
     }
 
-    func registerLocalPTYSession(_ session: LocalPTYSession) {
-        workbenchApp.register(session)
-        let sessionID = session.id
-        session.onStateChanged = { [weak self, weak session] in
-            guard let self, let session else { return }
-            let state = self.workbenchApp
-            if let idx = state.localSessions.firstIndex(where: { $0.id == session.id }) {
-                let pending = state.localSessions[idx].pendingApproval
-                state.localSessions[idx] = session.toSessionItem(pendingApproval: pending)
+    /// Registers a tab under the identity the caller owns: a fresh one for a new tab,
+    /// the persisted one on cold restore. A tab's identity never names a pane, because a
+    /// pane's ID is also its archive identity and can come back as a new tab after it was
+    /// replaced in this one.
+    func registerLocalPTYSession(_ session: LocalPTYSession, as tabID: TerminalTabID) {
+        let tab = TerminalSplitContainer(
+            id: tabID,
+            root: session,
+            make: { [weak self] source, _ in
+                self?.makeLocalPane(.init(nodeID: WorkbenchNodeItem.localMacNodeID,
+                                          directory: source.workingDirectory, preset: .loginShell, customCommand: ""))
+            },
+            install: { [weak self] pane in self?.bindLocalPane(pane, tabID: tabID) },
+            launch: { [weak self] pane, source in
+                self?.launchOrRestartLocalPTY(pane, restart: false)
+                pane.focus(in: source.terminal.window)
+            },
+            confirmation: terminalCloseConfirmation,
+            closeTab: { [weak self] id, window in self?.requestCloseLocalPTYSession(id, in: window) },
+            changed: { [weak self] in
+                self?.refreshLocalTab(tabID)
+                self?.persistWorkspaceLayoutManifest()
             }
-            state.localPTYRevision &+= 1
-        }
+        )
+        tab.onPaneCommandFinished = { [weak self] in self?.syncBotCommandCompletion($0) }
+        workbenchApp.localTabs[tabID] = tab
+        bindLocalPane(session, tabID: tabID)
+        workbenchApp.localSessions.append(session.toSessionItem(tabID: tabID))
+        workbenchApp.localPTYRevision &+= 1
+    }
+
+    func refreshLocalTab(_ tabID: TerminalTabID) {
+        let state = workbenchApp
+        guard let tab = state.localTabs[tabID],
+              let idx = state.localSessions.firstIndex(where: { $0.id == tabID }) else { return }
+        state.localSessions[idx] = tab.displaySession.toSessionItem(tabID: tabID, pendingApproval: state.localSessions[idx].pendingApproval)
+        state.localPTYRevision &+= 1
+    }
+
+    private func bindLocalPane(_ session: LocalPTYSession, tabID: TerminalTabID) {
+        session.tab = workbenchApp.localTabs[tabID]
+        session.onStateChanged = { [weak self] in self?.refreshLocalTab(tabID) }
         let owner = { [weak self, weak session] in
             self?.workbenchWindow(for: session?.terminal.window)
         }
@@ -71,9 +91,6 @@ extension AppModel {
                 in: controller,
                 directory: session.workingDirectory
             )
-        }
-        session.onCloseRequested = { [weak self] in
-            self?.requestCloseLocalPTYSession(sessionID)
         }
         bindManagement(to: session.terminal)
         session.onSwitchTabByDeltaRequested = { [weak self] delta in
@@ -90,18 +107,13 @@ extension AppModel {
         }
         session.onOutputChunk = { [weak self, weak session] text in
             guard let self, let session else { return }
-            let botEngine = self.workbenchApp.botStore?.bot(owningSession: sessionID)?.canonicalAgentKind
+            let botEngine = session.tab.flatMap { self.workbenchApp.botStore?.bot(owningSession: $0.id) }?.canonicalAgentKind
             let kind = botEngine ?? session.agentKind?.canonicalKind ?? .claude
-            self.workbenchQuotaCoordinator.ingestTerminalText(
-                text,
-                agentKind: kind,
-                nodeID: "local",
-                sessionID: sessionID
-            )
+            self.workbenchQuotaCoordinator.ingestTerminalText(text, agentKind: kind, nodeID: "local", paneID: session.id)
         }
     }
 
-    func restartLocalPTYSession(_ sessionID: UUID, in controller: WorkbenchWindowController?) {
+    func restartLocalPTYSession(_ sessionID: TerminalPaneID, in controller: WorkbenchWindowController?) {
         guard !isDemo, let session = workbenchApp.localPTYSessions[sessionID] else { return }
         if session.requiresFreshSessionForNewLaunch {
             launchWorkbenchSession(session.launchRequest, in: controller)
@@ -128,31 +140,26 @@ extension AppModel {
 
     /// `⌘W` / close-tab on a local session: requires explicit user confirmation through
     /// `MacTerminalCloseConfirmation` whenever a live attachment exists (`P2-0506-confirm-target`).
-    func requestCloseLocalPTYSession(_ sessionID: UUID, in controller: WorkbenchWindowController? = nil) {
+    private func requestCloseLocalPTYSession(_ sessionID: TerminalPaneID, in window: NSWindow?) {
         guard let session = workbenchApp.localPTYSessions[sessionID] else {
-            removeLocalPTYTabMetadata(sessionID)
             return
         }
         if session.isDemo {
             Task { @MainActor [weak self] in
                 await session.detach()
-                self?.workbenchApp.localPTYSessions.removeValue(forKey: sessionID)
-                self?.removeLocalPTYTabMetadata(sessionID)
+                self?.settleLocalPTYForgetOutcome(.forgotten, sessionID: sessionID)
             }
             return
         }
         if let identity = session.currentAttachmentIdentity {
-            let preferredWindow = controller?.window ?? session.terminal.window ?? NSApp.keyWindow
-            terminalCloseConfirmation.confirmCloseLocalSession(
-                title: session.title,
-                sessionID: sessionID,
-                identity: identity,
-                in: preferredWindow
-            ) { [weak self] confirmation in
+            let preferredWindow = window ?? session.terminal.window ?? NSApp.keyWindow
+            let confirmed: @MainActor (MacConfirmedTermination) -> Void = { [weak self] confirmation in
                 Task { @MainActor [weak self] in
                     await self?.closeLocalPTYSession(sessionID, confirmation: confirmation)
                 }
             }
+            terminalCloseConfirmation.confirmCloseLocalSession(title: session.title, sessionID: sessionID,
+                identity: identity, in: preferredWindow, onConfirm: confirmed)
             return
         }
         Task { @MainActor [weak self] in
@@ -162,11 +169,10 @@ extension AppModel {
 
     @discardableResult
     func closeLocalPTYSession(
-        _ sessionID: UUID,
+        _ sessionID: TerminalPaneID,
         confirmation: MacConfirmedTermination
     ) async -> TerminalForgetOutcome {
         guard let session = workbenchApp.localPTYSessions[sessionID] else {
-            removeLocalPTYTabMetadata(sessionID)
             return .forgotten
         }
         let outcome = await session.terminateAndForget(confirmed: confirmation)
@@ -175,20 +181,24 @@ extension AppModel {
     }
 
     @discardableResult
-    func closeUnattachedLocalPTYSession(_ sessionID: UUID) async -> TerminalForgetOutcome {
+    func closeUnattachedLocalPTYSession(_ sessionID: TerminalPaneID) async -> TerminalForgetOutcome {
         guard let session = workbenchApp.localPTYSessions[sessionID] else {
-            removeLocalPTYTabMetadata(sessionID)
             return .forgotten
         }
-        let outcome = await session.closeUnattachedTab()
+        let outcome = await session.closeUnattachedPane()
         settleLocalPTYForgetOutcome(outcome, sessionID: sessionID)
         return outcome
     }
 
-    func settleLocalPTYForgetOutcome(_ outcome: TerminalForgetOutcome, sessionID: UUID) {
+    func settleLocalPTYForgetOutcome(_ outcome: TerminalForgetOutcome, sessionID: TerminalPaneID) {
         if outcome == .forgotten {
-            workbenchApp.localPTYSessions.removeValue(forKey: sessionID)
-            removeLocalPTYTabMetadata(sessionID)
+            guard let tab = workbenchApp.localTab(containingPane: sessionID) else { return }
+            if tab.hasSplits {
+                tab.removeSettledPane(sessionID)
+                return
+            }
+            workbenchApp.localTabs.removeValue(forKey: tab.id)
+            removeLocalPTYTabMetadata(tab.id)
             persistWorkspaceLayoutManifest()
         } else {
             workbenchApp.localPTYRevision &+= 1
@@ -203,7 +213,7 @@ extension AppModel {
         wb.quotaCoordinator?.stop()
         wb.botStore?.shutdownAllTurns()
         let sessions = Array(wb.localPTYSessions.values)
-        wb.localPTYSessions.removeAll()
+        wb.localTabs.removeAll()
         await withTaskGroup(of: Void.self) { group in
             for session in sessions {
                 group.addTask {
@@ -240,7 +250,7 @@ extension AppModel {
             targetState.selectedSessionID = spawnedID
             targetState.lastLaunchNotice = nil
             if resolvedController.window.isVisible {
-                localPTYSession(for: spawnedID)?.focus(in: resolvedController.window)
+                workbenchApp.localTabs[spawnedID]?.displaySession.focus(in: resolvedController.window)
             }
             resolvedController.updateWindowTitle()
             persistWorkspaceLayoutManifest()
@@ -256,7 +266,7 @@ extension AppModel {
             created.queueInitialDirectory(dir)
         }
         targetState.reconcileCompanionTab(isLocal: false)
-        targetState.selectedSessionID = created.id
+        targetState.selectedSessionID = created.tabID
         targetState.lastLaunchNotice = nil
         selectedID = request.nodeID
         if let cmd = request.resolvedCommand {
@@ -265,37 +275,43 @@ extension AppModel {
         if !resolvedController.window.isVisible {
             resolvedController.present(focus: true)
         }
-        syncWorkbenchPresentedRemoteSession(to: created.id, in: targetState, activateIn: resolvedController.window, focus: true)
+        syncWorkbenchPresentedRemoteSession(to: created.tabID, in: targetState, activateIn: resolvedController.window, focus: true)
         resolvedController.updateWindowTitle()
         persistWorkspaceLayoutManifest()
         notifyWorkspaceSessionsChanged()
     }
 
-    private func spawnDemoSession(_ request: WorkbenchLaunchRequest) -> UUID? {
+    private func spawnDemoSession(_ request: WorkbenchLaunchRequest) -> TerminalTabID? {
         guard isDemo else { return nil }
-        let session = LocalPTYSession(
-            request: request,
-            isDemo: true,
-            isDark: resolvedWorkbenchIsDark,
-            defaults: defaults,
-            appearanceStore: terminalAppearanceStore,
-            connectionService: nil,
-            localPTYLauncher: nil,
-            checkpoints: terminalCheckpointStore,
-            checkpointing: nil,
-            isDirectDaemon: false
-        )
-        registerLocalPTYSession(session)
+        let session = makeLocalPane(request)
+        let tabID = TerminalTabID()
+        registerLocalPTYSession(session, as: tabID)
         session.start()
-        return session.id
+        return tabID
     }
 
     // MARK: - Approvals
 
     func focusWorkbenchApproval(_ approval: WorkbenchPendingApproval, in controller: WorkbenchWindowController? = nil) {
-        if focusDisplayedWorkbenchTerminal(tabID: approval.sessionID, paneID: nil) { return }
+        // An approval belongs to its requester. A Bot's own request opens the Bot's
+        // conversation, whose approval bar shows it; a pane's request selects the pane's tab.
+        let paneID: TerminalPaneID
+        switch approval.requester {
+        case .bot(let botID):
+            selectWorkbenchBot(botID, stageMode: .conversation, in: workbenchRouter.ensureWindow(preferred: controller))
+            return
+        case .pane(let id):
+            paneID = id
+        }
+        if focusDisplayedWorkbenchTerminal(tabID: nil, paneID: paneID) { return }
         let target = workbenchRouter.ensureWindow(preferred: controller)
-        selectWorkbenchSession(nodeID: approval.nodeID, sessionID: approval.sessionID, in: target)
+        if let tab = workbenchApp.localTab(containingPane: paneID) {
+            tab.focus(paneID, makeFirstResponder: false)
+            selectWorkbenchSession(nodeID: WorkbenchNodeItem.localMacNodeID, sessionID: tab.id, in: target)
+        } else if let tab = remoteTab(containingPane: paneID) {
+            tab.splitContainer.focus(paneID, makeFirstResponder: false)
+            selectWorkbenchSession(nodeID: approval.nodeID, sessionID: tab.tabID, in: target)
+        }
     }
 
     @discardableResult
@@ -332,7 +348,8 @@ extension AppModel {
         for idx in wb.localSessions.indices {
             let local = wb.localSessions[idx]
             if local.pendingApproval?.id == approval.id
-                || (local.id == approval.sessionID && local.pendingApproval != nil) {
+                || (approval.requester.paneID.map { wb.localTabs[local.id]?.contains($0) == true } == true
+                    && local.pendingApproval != nil) {
                 wb.localSessions[idx] = WorkbenchSessionItem(
                     id: local.id,
                     nodeID: local.nodeID,
@@ -352,15 +369,15 @@ extension AppModel {
                 )
             }
         }
-        if approval.id.hasPrefix("probe-") {
-            TerminalApprovalRegistry.shared.remove(paneID: approval.sessionID)
+        if approval.id.hasPrefix("probe-"), let paneID = approval.requester.paneID {
+            TerminalApprovalRegistry.shared.remove(paneID: paneID)
         }
         wb.onResolveApproval?(approval, effectiveDecision)
     }
 
     // MARK: - Private Helpers
 
-    private func removeLocalPTYTabMetadata(_ sessionID: UUID) {
+    private func removeLocalPTYTabMetadata(_ sessionID: TerminalTabID) {
         let wb = workbenchApp
         wb.localSessions.removeAll { $0.id == sessionID }
         wb.botStore?.removeClosedSession(sessionID)

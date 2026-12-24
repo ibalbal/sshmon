@@ -119,17 +119,17 @@ extension MacOSOptimizationRegressionTests {
         XCTAssertEqual(workspace.openTabs.count, 2)
         let tab1 = workspace.openTabs[0]
         let tab2 = workspace.openTabs[1]
-        XCTAssertEqual(workspace.terminalSession?.id, tab2.id)
+        XCTAssertEqual(workspace.terminalSession?.tabID, tab2.tabID)
 
         let cmd1Item = try XCTUnwrap(windowMenu.items.first {
             $0.action == #selector(ApplicationDelegate.selectWorkspaceTabByNumber(_:)) && $0.tag == 1
         })
         XCTAssertTrue(delegate.validateMenuItem(cmd1Item))
         delegate.selectWorkspaceTabByNumber(cmd1Item)
-        XCTAssertEqual(workspace.terminalSession?.id, tab1.id)
+        XCTAssertEqual(workspace.terminalSession?.tabID, tab1.tabID)
 
         delegate.selectNextWorkspaceTab(nil)
-        XCTAssertEqual(workspace.terminalSession?.id, tab2.id)
+        XCTAssertEqual(workspace.terminalSession?.tabID, tab2.tabID)
 
         XCTAssertNil(workspace.sftpSession)
         delegate.toggleWorkspaceSFTPColumn(nil)

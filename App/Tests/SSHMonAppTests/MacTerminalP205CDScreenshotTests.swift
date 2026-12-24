@@ -46,8 +46,8 @@ final class MacTerminalP205CDScreenshotTests: XCTestCase {
         state.sidebarVisible = true
         state.companionVisible = false
         state.selectedNodeID = servers[0].id
-        state.selectedSessionID = termSession.id
-        demoModel.setActiveTerminalTab(termSession.id)
+        state.selectedSessionID = termSession.tabID
+        demoModel.setActiveTerminalTab(termSession.tabID)
 
         // 1. Dark Workbench with Split Panes (quiet normal chrome).
         try renderSwiftUI(

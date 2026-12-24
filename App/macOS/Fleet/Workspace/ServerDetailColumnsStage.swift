@@ -11,10 +11,10 @@ struct ServerDetailColumnsStage: View {
     var toggleSFTP: () -> Void
     var collapseSFTP: () -> Void
     var toggleMonitorCollapsed: () -> Void
-    var selectTerminalTab: (UUID) -> Void
-    var closeTerminalTab: (UUID) -> Void
+    var selectTerminalTab: (TerminalTabID) -> Void
+    var closeTerminalTab: (TerminalTabID) -> Void
     var addSameServerTab: () -> Void
-    var openTabInCurrentDirectory: (UUID) -> Void
+    var openTabInCurrentDirectory: (TerminalTabID) -> Void
     var openServerTab: (UUID) -> Void
     var onColumnWidthsAdjusted: ((CGFloat?, CGFloat?) -> Void)?
 
@@ -26,8 +26,8 @@ struct ServerDetailColumnsStage: View {
     init(activeState: HostState, presentation: ServerDetailPresentation, previewActions: PanelPreviewActions?,
          isStandardWindow: Bool, connectTerminal: @escaping () -> Void, collapseTerminal: @escaping () -> Void,
          toggleSFTP: @escaping () -> Void, collapseSFTP: @escaping () -> Void, toggleMonitorCollapsed: @escaping () -> Void,
-         selectTerminalTab: @escaping (UUID) -> Void, closeTerminalTab: @escaping (UUID) -> Void,
-         addSameServerTab: @escaping () -> Void, openTabInCurrentDirectory: @escaping (UUID) -> Void,
+         selectTerminalTab: @escaping (TerminalTabID) -> Void, closeTerminalTab: @escaping (TerminalTabID) -> Void,
+         addSameServerTab: @escaping () -> Void, openTabInCurrentDirectory: @escaping (TerminalTabID) -> Void,
          openServerTab: @escaping (UUID) -> Void, onColumnWidthsAdjusted: ((CGFloat?, CGFloat?) -> Void)?) {
         self.activeState = activeState; self.presentation = presentation; self.previewActions = previewActions
         self.isStandardWindow = isStandardWindow; self.connectTerminal = connectTerminal; self.collapseTerminal = collapseTerminal

@@ -101,7 +101,7 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         let manifest = MacWorkspaceLayoutManifest(
             workbenchTabs: [
                 MacWorkspaceLayoutManifest.TabRecord(
-                    tabID: tab1Primary.id,
+                    tabID: tab1Primary.tabID,
                     serverID: serverMain.id,
                     isLocal: false,
                     splitTree: tab1Primary.splitContainer.splitTree,
@@ -111,14 +111,14 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
                     ]
                 ),
                 MacWorkspaceLayoutManifest.TabRecord(
-                    tabID: tab2Bg.id,
+                    tabID: tab2Bg.tabID,
                     serverID: serverMain.id,
                     isLocal: false,
                     splitTree: TerminalSplitTree(leaf: tab2Bg.id),
                     leaves: [.init(sessionID: tab2Bg.id, serverID: serverMain.id, isLocal: false, ptySessionID: pty3ID, instanceNumber: 2)]
                 ),
                 MacWorkspaceLayoutManifest.TabRecord(
-                    tabID: tab4Ended.id,
+                    tabID: tab4Ended.tabID,
                     serverID: serverEnded.id,
                     isLocal: false,
                     splitTree: TerminalSplitTree(leaf: tab4Ended.id),
@@ -128,14 +128,14 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
             windows: [
                 .workbench(
                     selectedNodeID: serverMain.id,
-                    selectedTabID: tab1Primary.id
+                    selectedTabID: tab1Primary.tabID
                 ),
                 .workspace(
                     selectedNodeID: serverMain.id,
-                    selectedTabID: tab3Corrupt.id,
+                    selectedTabID: tab3Corrupt.tabID,
                     tabs: [
                         MacWorkspaceLayoutManifest.TabRecord(
-                            tabID: tab3Corrupt.id,
+                            tabID: tab3Corrupt.tabID,
                             serverID: serverMain.id,
                             isLocal: false,
                             splitTree: TerminalSplitTree(leaf: tab3Corrupt.id),
@@ -156,7 +156,7 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
             .appendingPathComponent("\(tab3Corrupt.id.uuidString).checkpoint")
         XCTAssertTrue(FileManager.default.fileExists(atPath: corruptURL.path))
         let corruptCheckpoint = TerminalCheckpoint(
-            sessionID: tab3Corrupt.id,
+            sessionID: tab3Corrupt.id.rawValue,
             ptySessionID: pty4ID,
             streamOffset: 900,
             shellGeneration: 1,
@@ -213,15 +213,15 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         await reader.model.coldRestoreTask?.value
 
         // Multi-window selection isolation: Workbench selectedSessionID must stay tab1Primary (NOT overwritten by Workspace window's tab3Corrupt).
-        XCTAssertEqual(reader.model.workbenchWindows.map(\.state.selectedSessionID), [tab1Primary.id])
+        XCTAssertEqual(reader.model.workbenchWindows.map(\.state.selectedSessionID), [tab1Primary.tabID])
         XCTAssertEqual(reader.model.workspaceWindows.count, 1)
-        XCTAssertEqual(reader.model.workspaceWindows.first?.terminalSession?.id, tab3Corrupt.id)
+        XCTAssertEqual(reader.model.workspaceWindows.first?.terminalSession?.tabID, tab3Corrupt.tabID)
 
-        let restoredTab1 = try XCTUnwrap(reader.model.session(byTabID: tab1Primary.id))
+        let restoredTab1 = try XCTUnwrap(reader.model.session(byTabID: tab1Primary.tabID))
         let restoredSplit = try XCTUnwrap(restoredTab1.splitContainer.session(for: tab1Split.id))
-        let restoredTab2 = try XCTUnwrap(reader.model.session(byTabID: tab2Bg.id))
-        let restoredTab3 = try XCTUnwrap(reader.model.session(byTabID: tab3Corrupt.id))
-        let restoredTab4 = try XCTUnwrap(reader.model.session(byTabID: tab4Ended.id))
+        let restoredTab2 = try XCTUnwrap(reader.model.session(byTabID: tab2Bg.tabID))
+        let restoredTab3 = try XCTUnwrap(reader.model.session(byTabID: tab3Corrupt.tabID))
+        let restoredTab4 = try XCTUnwrap(reader.model.session(byTabID: tab4Ended.tabID))
 
         // Foreground tab1 (2 panes) and foreground workspace tab3 restore checkpoint & attach immediately.
         let tab1Text = try await waitForAirTTYTerminalOutput(restoredTab1, containing: "S1-line-10000", timeout: .seconds(5))
@@ -265,6 +265,9 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         XCTAssertFalse(readerService.openedPTYRequests.contains { $0.resume?.ptySessionID == pty5ID })
         let searchSummary = await restoredTab4.terminal.performSearch(TerminalSearchQuery(text: "S5-line-9999"))
         XCTAssertGreaterThanOrEqual(searchSummary?.matchCount ?? 0, 1)
+        try await MacParityTests.checkSearch(restoredTab4.terminal, restoredTab4.surfaceView,
+            XCTUnwrap(restoredTab4.core), query: "S5-line-1", evidence: "history-search")
+        XCTAssertFalse(restoredTab4.terminal.acceptsShellInput)
         let newShell = try XCTUnwrap(restoredTab4.terminal.resumeCommand)
         XCTAssertEqual(newShell.action, .reconnectNew)
         XCTAssertEqual(newShell.title, "新建 Shell")
@@ -317,7 +320,7 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         let oldHandle = try await openAirTTYTestTerminal(tabA, using: service, route: testRoute)
         let capturedOldIdentity = try XCTUnwrap(tabA.currentAttachmentIdentity)
 
-        model.requestCloseRemoteTab(tabA.id, in: visibleWindow)
+        model.requestCloseRemoteTab(tabA.tabID, in: visibleWindow)
         let confirmAfterReplacement = try XCTUnwrap(pendingAlertCompletion)
         pendingAlertCompletion = nil
 
@@ -335,7 +338,7 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         try await waitForAirTTYTerminalState("targetChanged surfaced") {
             tabA.lastLifecycleNotice == .targetChanged
         }
-        XCTAssertNotNil(model.session(byTabID: tabA.id), "Tab must remain open on .targetChanged")
+        XCTAssertNotNil(model.session(byTabID: tabA.tabID), "Tab must remain open on .targetChanged")
         XCTAssertFalse(replacementHandle.isClosed, "Replacement shell must NOT be terminated when target changed")
 
         // 2B. Host `.denied` (observer tries to close): keeps tab, attachment, and checkpoint.
@@ -347,12 +350,12 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
             role: .observer, writeMode: "exclusive", controllerDeviceName: "iPad Pro", controlLease: nil
         )))
         try await waitForAirTTYTerminalState("observer mode") { tabObserver.isObserverReadOnly }
-        model.requestCloseRemoteTab(tabObserver.id, in: visibleWindow)
+        model.requestCloseRemoteTab(tabObserver.tabID, in: visibleWindow)
         try await waitForAirTTYTerminalState("closeDenied surfaced") {
             if case .closeDenied = tabObserver.lastLifecycleNotice { return true }
             return false
         }
-        XCTAssertNotNil(model.session(byTabID: tabObserver.id), "Tab must stay open when host denies close")
+        XCTAssertNotNil(model.session(byTabID: tabObserver.tabID), "Tab must stay open when host denies close")
 
         // 2C. `.terminationUnconfirmed` (EOF / transport error before close verdict): keeps tab & checkpoint.
         let tabUnconfirmed = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
@@ -364,9 +367,9 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         unconfHandle.scriptExitError(AirTTYConnError(code: .unreachable, message: "network dropped"))
         unconfHandle.finishOutput()
         try await waitForAirTTYTerminalState("failed link") { tabUnconfirmed.status == .failed }
-        let unconfOutcome = await model.closeUnattachedRemoteTab(tabUnconfirmed.id)
+        let unconfOutcome = await model.closeUnattachedRemoteTab(tabUnconfirmed.tabID)
         if case .terminationUnconfirmed = unconfOutcome {
-            XCTAssertNotNil(model.session(byTabID: tabUnconfirmed.id), "Tab must stay open when host exit is unconfirmed")
+            XCTAssertNotNil(model.session(byTabID: tabUnconfirmed.tabID), "Tab must stay open when host exit is unconfirmed")
         } else {
             XCTFail("Expected .terminationUnconfirmed, got \(unconfOutcome)")
         }
@@ -381,9 +384,9 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         endedHandle.scriptExitCode(0)
         endedHandle.finishOutput()
         try await waitForAirTTYTerminalState("ended") { tabEnded.status == .ended }
-        let endedOutcome = await model.closeUnattachedRemoteTab(tabEnded.id)
+        let endedOutcome = await model.closeUnattachedRemoteTab(tabEnded.tabID)
         XCTAssertEqual(endedOutcome, .forgotten)
-        XCTAssertNil(model.session(byTabID: tabEnded.id))
+        XCTAssertNil(model.session(byTabID: tabEnded.tabID))
 
         // 2E. Detach keeps host process alive (`detachCount == 1`, `isClosed == false`) and writes final checkpoint.
         let tabDetach = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
@@ -396,8 +399,8 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         XCTAssertFalse(detachHandle.isClosed)
         let login = try XCTUnwrap(model.trustedIdentityProvider.activeLogin)
         let savedReads = try await model.terminalCheckpointStore.all(for: login)
-        XCTAssertTrue(savedReads.contains { $0.checkpoint?.sessionID == tabEnded.id }, "Closing an ended pane must keep history")
-        XCTAssertTrue(savedReads.contains { $0.checkpoint?.sessionID == tabDetach.id }, "Detach must persist final checkpoint")
+        XCTAssertTrue(savedReads.contains { $0.checkpoint?.sessionID == tabEnded.id.rawValue }, "Closing an ended pane must keep history")
+        XCTAssertTrue(savedReads.contains { $0.checkpoint?.sessionID == tabDetach.id.rawValue }, "Detach must persist final checkpoint")
 
         // 2F. Cancel never means termination. Only history deletion is offered.
         let alert = MacTerminalCloseConfirmation.makeForgetAlert(title: "prod-web", hasLiveSessions: true)

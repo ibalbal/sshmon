@@ -122,8 +122,9 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
             }
         }
     }
-    public var sessionIDs: [UUID]
-    public var activeSessionID: UUID?
+    /// The tabs the Bot owns: tab-level, so pane replacement never unbinds them.
+    public var sessionIDs: [TerminalTabID]
+    public var activeSessionID: TerminalTabID?
     public var activeEngine: String
     public var primaryCLISessionRef: String?
     public var terminalLinks: [WorkbenchBotTerminalLink]
@@ -167,8 +168,8 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
         workingDirectory: String = "~",
         connectedNodeIDs: [UUID] = [],
         targetNodeIDs: [UUID] = [],
-        sessionIDs: [UUID] = [],
-        activeSessionID: UUID? = nil,
+        sessionIDs: [TerminalTabID] = [],
+        activeSessionID: TerminalTabID? = nil,
         activeEngine: String = "auto",
         primaryCLISessionRef: String? = nil,
         terminalLinks: [WorkbenchBotTerminalLink] = [],
@@ -257,8 +258,8 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
             workingDirectory: try c.decodeIfPresent(String.self, forKey: .workingDirectory) ?? "~",
             connectedNodeIDs: explicitConnected,
             targetNodeIDs: legacyTargets,
-            sessionIDs: try c.decodeIfPresent([UUID].self, forKey: .sessionIDs) ?? [],
-            activeSessionID: try c.decodeIfPresent(UUID.self, forKey: .activeSessionID),
+            sessionIDs: try c.decodeIfPresent([TerminalTabID].self, forKey: .sessionIDs) ?? [],
+            activeSessionID: try c.decodeIfPresent(TerminalTabID.self, forKey: .activeSessionID),
             activeEngine: try c.decodeIfPresent(String.self, forKey: .activeEngine) ?? "auto",
             primaryCLISessionRef: try c.decodeIfPresent(String.self, forKey: .primaryCLISessionRef),
             terminalLinks: try c.decodeIfPresent([WorkbenchBotTerminalLink].self, forKey: .terminalLinks) ?? [],
@@ -442,10 +443,10 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
         }
     }
 
-    private static func deduplicated(_ ids: [UUID], excluding excluded: UUID? = nil) -> [UUID] {
-        var seen = Set<UUID>()
+    private static func deduplicated<ID: Hashable>(_ ids: [ID], excluding excluded: ID? = nil) -> [ID] {
+        var seen = Set<ID>()
         if let excluded { seen.insert(excluded) }
-        var result: [UUID] = []
+        var result: [ID] = []
         result.reserveCapacity(ids.count)
         for id in ids where seen.insert(id).inserted {
             result.append(id)
@@ -454,8 +455,8 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
     }
 
     private static func deduplicatedTerminalLinks(_ links: [WorkbenchBotTerminalLink]) -> [WorkbenchBotTerminalLink] {
-        var order: [UUID] = []
-        var bySession: [UUID: WorkbenchBotTerminalLink] = [:]
+        var order: [TerminalTabID] = []
+        var bySession: [TerminalTabID: WorkbenchBotTerminalLink] = [:]
         for link in links {
             if bySession[link.sessionID] == nil {
                 order.append(link.sessionID)

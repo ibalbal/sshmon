@@ -3,7 +3,7 @@ import SwiftUI
 
 /// One child CLI terminal tab entry displayed inside a Bot's `32pt` header bar.
 struct WorkbenchBotMachineTab: Identifiable, Equatable {
-    let id: UUID // sessionID
+    let id: TerminalTabID
     let nodeID: UUID
     let label: String
     let engineBadge: String?
@@ -37,7 +37,7 @@ struct WorkbenchBotHeaderBar: View {
     let detectedCLIsForNode: (UUID) -> [DetectedAgentCLI]
     let onProbeNode: (UUID) -> Void
     let onSelectConversation: () -> Void
-    let onSelectSession: (UUID) -> Void
+    let onSelectSession: (TerminalTabID) -> Void
     let onOpenChildCLI: (OpenChildCLITerminalDraft) -> Void
     let onToggleSplit: () -> Void
     let onOpenStepsGraph: () -> Void

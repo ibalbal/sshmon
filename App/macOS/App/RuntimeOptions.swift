@@ -1,4 +1,5 @@
 import SSHMonShared
+import SSHMonCore
 import AppKit
 import Observation
 import ServiceManagement
@@ -13,8 +14,8 @@ struct TerminalNotificationPayload: Equatable, Sendable {
 
     let kind: Kind
     let hostID: UUID
-    let tabID: UUID?
-    let paneID: UUID?
+    let tabID: TerminalTabID?
+    let paneID: TerminalPaneID?
     let hostName: String
     let title: String
     let body: String
@@ -38,7 +39,7 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
     private(set) var cooldownSeconds: Double = 300
     @ObservationIgnored var policyDidChange: (() -> Void)?
     @ObservationIgnored var onSelectHostNotification: ((UUID) -> Void)?
-    @ObservationIgnored var onSelectTerminalNotification: ((UUID, UUID?, UUID?) -> Void)?
+    @ObservationIgnored var onSelectTerminalNotification: ((UUID, TerminalTabID?, TerminalPaneID?) -> Void)?
     @ObservationIgnored var terminalNotificationSinkForTesting: ((TerminalNotificationPayload) -> Void)?
     let isDemo: Bool
     @ObservationIgnored private let defaults: AirTTYPreferences
@@ -166,7 +167,7 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
             info["paneID"] = paneID.uuidString
         }
         content.userInfo = info
-        let reqID = "sshmon.term.\(payload.kind.rawValue).\(payload.paneID ?? payload.hostID).\(UUID().uuidString.prefix(8))"
+        let reqID = "sshmon.term.\(payload.kind.rawValue).\(payload.paneID?.rawValue ?? payload.hostID).\(UUID().uuidString.prefix(8))"
         try? await center.add(UNNotificationRequest(identifier: reqID, content: content, trigger: nil))
     }
 
@@ -178,16 +179,14 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
         }()
         guard let hostID = resolvedHostID else { return }
 
-        let tabID: UUID? = {
-            if let uuid = userInfo["tabID"] as? UUID { return uuid }
-            if let raw = userInfo["tabID"] as? String { return UUID(uuidString: raw) }
+        // The notification's user info is a string boundary: it names the tab and pane.
+        func identity(_ key: String) -> UUID? {
+            if let uuid = userInfo[key] as? UUID { return uuid }
+            if let raw = userInfo[key] as? String { return UUID(uuidString: raw) }
             return nil
-        }()
-        let paneID: UUID? = {
-            if let uuid = userInfo["paneID"] as? UUID { return uuid }
-            if let raw = userInfo["paneID"] as? String { return UUID(uuidString: raw) }
-            return nil
-        }()
+        }
+        let tabID = identity("tabID").map(TerminalTabID.init)
+        let paneID = identity("paneID").map(TerminalPaneID.init)
 
         if tabID != nil || paneID != nil || userInfo["kind"] != nil {
             if let onSelectTerminalNotification {

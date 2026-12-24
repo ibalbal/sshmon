@@ -180,8 +180,8 @@ extension WorkbenchRootView {
                 botChildTerminalPane(bot: bot, terminal: terminal, isSplitPane: false)
             }
 
-        case .localTerminal(let sessionID):
-            terminalCanvasSlot(for: .local(sessionID: sessionID))
+        case .localTerminal(let tabID, let paneID):
+            terminalCanvasSlot(for: .local(tabID: tabID, paneID: paneID))
 
         case .remoteTerminal(let tabID, let paneID):
             terminalCanvasSlot(for: .remote(tabID: tabID, paneID: paneID))
@@ -278,14 +278,9 @@ extension WorkbenchRootView {
                 .accessibilityIdentifier(WorkbenchStageAccessibility.terminalIdentifier(for: paneID))
             }
 
-        case .local(let sessionID):
-            if let localPTY = model.localPTYSession(for: sessionID) {
-                WorkbenchLocalTerminalPane(
-                    activeSession: localPTY,
-                    onRestartSession: { model.restartLocalPTYSession(localPTY.id, in: ownerWindow) }
-                )
-                .equatable()
-                .accessibilityIdentifier(WorkbenchStageAccessibility.terminalIdentifier(for: sessionID))
+        case .local(let sessionID, _):
+            if let tab = model.workbenchApp.localTabs[sessionID] {
+                WorkbenchLocalTerminalStage(tab: tab) { model.restartLocalPTYSession($0, in: ownerWindow) }
             }
         }
     }

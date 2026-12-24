@@ -112,9 +112,9 @@ struct WorkbenchLaunchRequest: Equatable, Sendable {
 /// Active main-stage view mode when a `WorkbenchBot` is selected.
 enum WorkbenchBotStageMode: Equatable, Hashable, Sendable {
     case conversation
-    case terminal(UUID)
+    case terminal(TerminalTabID)
 
-    var terminalSessionID: UUID? {
+    var terminalSessionID: TerminalTabID? {
         if case .terminal(let id) = self { return id }
         return nil
     }
@@ -146,7 +146,17 @@ final class WorkbenchAppState {
     var localSessions: [WorkbenchSessionItem] = []
     var workspaceAllowedRules: Set<String> = []
 
-    @ObservationIgnored var localPTYSessions: [UUID: LocalPTYSession] = [:]
+    var localTabs: [TerminalTabID: TerminalSplitContainer<LocalPTYSession>] = [:]
+    var localPTYSessions: [TerminalPaneID: LocalPTYSession] {
+        Dictionary(uniqueKeysWithValues: localTabs.values.flatMap { $0.panes }.map { ($0.id, $0) })
+    }
+
+    /// The tab holding a pane. Tabs are looked up by their own identity in `localTabs`;
+    /// a tab ID never names one of its panes.
+    func localTab(containingPane paneID: TerminalPaneID) -> TerminalSplitContainer<LocalPTYSession>? {
+        localTabs.values.first { $0.contains(paneID) }
+    }
+
     @ObservationIgnored var brokerCoordinator: WorkbenchBrokerCoordinator?
     @ObservationIgnored var diffReviewStore: DiffReviewStore?
     let sourceControlStore = SourceControlStore()
@@ -158,15 +168,11 @@ final class WorkbenchAppState {
     @ObservationIgnored var quotaCoordinator: WorkbenchQuotaCoordinator?
     @ObservationIgnored var defaultHooksInstalled = false
     /// Optional plug-in point to spawn a local `This Mac` PTY session.
-    @ObservationIgnored var onSpawnLocalPTYSession: ((WorkbenchLaunchRequest) -> UUID?)?
+    @ObservationIgnored var onSpawnLocalPTYSession: ((WorkbenchLaunchRequest) -> TerminalTabID?)?
     /// Optional plug-in point to forward approval resolution to the loopback Approval Broker.
     @ObservationIgnored var onResolveApproval: ((WorkbenchPendingApproval, WorkbenchApprovalDecision) -> Void)?
 
-    func register(_ session: LocalPTYSession) {
-        localPTYSessions[session.id] = session
-        localSessions.append(session.toSessionItem())
-        localPTYRevision &+= 1
-    }
+
 }
 
 /// Selection, presentation and layout belong to a single window.
@@ -194,7 +200,8 @@ final class WorkbenchState {
     var createBotInitialDirectory: String = "~"
     var botDirectoryEditTargetID: UUID?
     var selectedNodeID: UUID = WorkbenchNodeItem.localMacNodeID
-    var selectedSessionID: UUID?
+    /// The tab this window shows.
+    var selectedSessionID: TerminalTabID?
     var sidebarVisible = true
     var companionVisible = false
     var companionTab: WorkbenchCompanionTab = .diff
@@ -229,7 +236,7 @@ final class WorkbenchState {
     @ObservationIgnored var layoutLoaded = false
     /// Tracks the remote `SSHTerminalSession.id` currently presented inside this window
     /// so `isPresented` transitions stay atomic on session switch, close, and reopen.
-    @ObservationIgnored var presentedRemoteSessionID: UUID?
+    @ObservationIgnored var presentedRemoteSessionID: TerminalTabID?
     /// Tracks the server ID whose `SSHSFTPSession` is currently presented inside the inspector.
     @ObservationIgnored var presentedSFTPHostID: UUID?
 

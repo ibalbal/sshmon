@@ -30,13 +30,13 @@ final class WorkbenchBotStore {
     @ObservationIgnored var activeRunIDs: [UUID: UUID] = [:]
     @ObservationIgnored var activeRunTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var cancelledRunIDs: Set<UUID> = []
-    @ObservationIgnored var lastSyncedSignatures: [UUID: String] = [:]
+    @ObservationIgnored var lastSyncedSignatures: [TerminalTabID: String] = [:]
 
     /// Legacy/fallback callback invoked when a Bot needs a plain PTY session opened on `nodeID`.
     @ObservationIgnored var onBotRemoved: ((UUID) -> Void)?
-    @ObservationIgnored var onEnsureSession: ((UUID, String?) -> UUID?)?
+    @ObservationIgnored var onEnsureSession: ((UUID, String?) -> TerminalTabID?)?
     /// Spawns a child Metal PTY session on `nodeID` with optional interactive CLI engine & shell command.
-    @ObservationIgnored var onSpawnChildTerminal: ((_ nodeID: UUID, _ directory: String, _ engine: String?, _ command: String?) -> UUID?)?
+    @ObservationIgnored var onSpawnChildTerminal: ((_ nodeID: UUID, _ directory: String, _ engine: String?, _ command: String?) -> TerminalTabID?)?
     /// Non-interactive remote SSH buffered shell executor for `BotCLIRunner.runRemoteTurn`.
     @ObservationIgnored var onRunRemoteShell: (@MainActor @Sendable (_ nodeID: UUID, _ shellCommand: String) async throws -> (stdout: String, stderr: String, exitCode: Int32))?
     /// Read-only remote SSH probe executor for `RemoteAgentDiscovery`.
@@ -44,7 +44,7 @@ final class WorkbenchBotStore {
     /// Fetches optional `airtty-hook-bridge` environment variables from the loopback Approval Broker.
     @ObservationIgnored var onFetchBrokerEnv: ((_ sessionID: UUID, _ workspaceRoot: String?) async -> [String: String])?
     /// Captures recent sanitized viewport/OSC-133 excerpt from an active local or remote terminal.
-    @ObservationIgnored var onCaptureTerminalExcerpt: (@MainActor (_ sessionID: UUID) async -> TerminalExcerptCapture?)?
+    @ObservationIgnored var onCaptureTerminalExcerpt: (@MainActor (_ sessionID: TerminalTabID) async -> TerminalExcerptCapture?)?
     /// Optional test/injection seam returning a custom `AsyncStream<BotCLIStreamEvent>` for a turn.
     @ObservationIgnored var onCustomTurnStream: ((_ bot: WorkbenchBot, _ concreteEngine: String, _ prompt: String, _ runID: UUID) -> AsyncStream<BotCLIStreamEvent>?)?
     /// Returns true if the user is actively viewing `botID`'s main `对话` thread.
@@ -94,8 +94,8 @@ final class WorkbenchBotStore {
 
     /// All terminal `Session` UUIDs currently scoped inside non-archived Bots
     /// (hidden from the standalone `终端` sidebar section unless explicitly detached/promoted).
-    var ownedSessionIDs: Set<UUID> {
-        var ids = Set<UUID>()
+    var ownedSessionIDs: Set<TerminalTabID> {
+        var ids = Set<TerminalTabID>()
         for bot in bots where !bot.status.isArchived {
             for sid in bot.sessionIDs { ids.insert(sid) }
             for link in bot.terminalLinks { ids.insert(link.sessionID) }
@@ -108,7 +108,7 @@ final class WorkbenchBotStore {
         return bots.first { $0.id == id }
     }
 
-    func bot(owningSession sessionID: UUID) -> WorkbenchBot? {
+    func bot(owningSession sessionID: TerminalTabID) -> WorkbenchBot? {
         bots.first {
             !$0.status.isArchived
                 && ($0.sessionIDs.contains(sessionID) || $0.terminalLinks.contains(where: { $0.sessionID == sessionID }))
@@ -162,7 +162,7 @@ final class WorkbenchBotStore {
         engine: String = "auto",
         approvalMode: ApprovalMode? = nil,
         quotaStrategy: QuotaExhaustedStrategy? = nil,
-        initialSessionID: UUID? = nil,
+        initialSessionID: TerminalTabID? = nil,
         initialTerminalLink: WorkbenchBotTerminalLink? = nil,
         spriteID: PixelSpriteID? = nil,
         now: Date = Date()
@@ -225,7 +225,7 @@ final class WorkbenchBotStore {
         goal: String,
         nodeID: UUID,
         directory: String?,
-        existingSessionID: UUID? = nil,
+        existingSessionID: TerminalTabID? = nil,
         engine: String = "auto",
         now: Date = Date()
     ) -> WorkbenchBot {
@@ -265,7 +265,7 @@ final class WorkbenchBotStore {
     /// Adds another execution node (and optionally its newly created session) to an existing multi-node Bot.
     func attachNode(
         _ nodeID: UUID,
-        sessionID: UUID? = nil,
+        sessionID: TerminalTabID? = nil,
         nodeName: String? = nil,
         engine: String? = nil,
         directory: String? = nil,
@@ -301,7 +301,7 @@ final class WorkbenchBotStore {
 
     /// Detaches/promotes a Bot-owned session so it appears in the standalone `终端` sidebar section.
     @discardableResult
-    func detachSessionToStandalone(_ sessionID: UUID, from botID: UUID, now: Date = Date()) -> Bool {
+    func detachSessionToStandalone(_ sessionID: TerminalTabID, from botID: UUID, now: Date = Date()) -> Bool {
         guard let idx = bots.firstIndex(where: { $0.id == botID }),
               bots[idx].sessionIDs.contains(sessionID) else { return false }
         bots[idx].sessionIDs.removeAll { $0 == sessionID }
@@ -315,7 +315,7 @@ final class WorkbenchBotStore {
         return true
     }
 
-    func removeClosedSession(_ sessionID: UUID, now: Date = Date()) {
+    func removeClosedSession(_ sessionID: TerminalTabID, now: Date = Date()) {
         var mutated = false
         let nowMs = WorkbenchBot.nowUnixMs(now)
         lastSyncedSignatures.removeValue(forKey: sessionID)

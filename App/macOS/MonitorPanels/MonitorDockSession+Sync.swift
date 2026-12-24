@@ -3,7 +3,7 @@ import SSHMonCore
 
 extension MonitorDockSession {
     func resolvedVisibleTabs() -> [SSHTerminalSession] {
-        var seen = Set<UUID>()
+        var seen = Set<TerminalTabID>()
         var result: [SSHTerminalSession] = []
         for tabID in visibleTerminalTabIDs where seen.insert(tabID).inserted {
             if let tab = model.session(byTabID: tabID), ids.contains(tab.server.id) {
@@ -11,12 +11,12 @@ extension MonitorDockSession {
             }
         }
         if visibleTerminalTabIDs.count != result.count {
-            visibleTerminalTabIDs = result.map(\.id)
+            visibleTerminalTabIDs = result.map(\.tabID)
         }
         return result
     }
 
-    func ensureHostTabsVisible(_ id: UUID, preferredTabID: UUID? = nil) {
+    func ensureHostTabsVisible(_ id: UUID, preferredTabID: TerminalTabID? = nil) {
         guard ids.contains(id) else { return }
         var hostSessions = model.standaloneSessions(for: id)
         if hostSessions.isEmpty, let created = model.prepareSharedTerminal(for: id) {
@@ -26,20 +26,20 @@ extension MonitorDockSession {
             model.session(byTabID: $0)?.server.id == id
         }
         if !alreadyHasVisibleTabForHost {
-            for session in hostSessions where !visibleTerminalTabIDs.contains(session.id) {
-                visibleTerminalTabIDs.append(session.id)
+            for session in hostSessions where !visibleTerminalTabIDs.contains(session.tabID) {
+                visibleTerminalTabIDs.append(session.tabID)
             }
         }
         if let preferred = preferredTabID,
-           hostSessions.contains(where: { $0.id == preferred }) {
+           hostSessions.contains(where: { $0.tabID == preferred }) {
             activeTerminalTabID = preferred
             model.setActiveTerminalTab(preferred)
         } else if let current = activeTerminalTabID,
-                  hostSessions.contains(where: { $0.id == current }) {
+                  hostSessions.contains(where: { $0.tabID == current }) {
             model.setActiveTerminalTab(current)
         } else if let active = model.existingTerminalSession(for: id) ?? hostSessions.last {
-            activeTerminalTabID = active.id
-            model.setActiveTerminalTab(active.id)
+            activeTerminalTabID = active.tabID
+            model.setActiveTerminalTab(active.tabID)
         }
     }
 
@@ -55,12 +55,12 @@ extension MonitorDockSession {
             created.queueInitialDirectory(initialDirectory)
         }
         if let lastSameHostIdx = visibleTerminalTabIDs.lastIndex(where: { model.session(byTabID: $0)?.server.id == id }) {
-            visibleTerminalTabIDs.insert(created.id, at: lastSameHostIdx + 1)
+            visibleTerminalTabIDs.insert(created.tabID, at: lastSameHostIdx + 1)
         } else {
-            visibleTerminalTabIDs.append(created.id)
+            visibleTerminalTabIDs.append(created.tabID)
         }
-        activeTerminalTabID = created.id
-        model.setActiveTerminalTab(created.id)
+        activeTerminalTabID = created.tabID
+        model.setActiveTerminalTab(created.tabID)
         terminalOpenHostIDs.insert(id)
         interaction.choose(id, hold: true, now: now)
         interaction.setTerminalExpanded(true, now: now)
@@ -69,7 +69,7 @@ extension MonitorDockSession {
         activateTerminal?()
     }
 
-    func openTabInCurrentDirectory(from sourceTabID: UUID) {
+    func openTabInCurrentDirectory(from sourceTabID: TerminalTabID) {
         guard let sourceTab = model.session(byTabID: sourceTabID),
               ids.contains(sourceTab.server.id),
               let created = model.createAdditionalTerminalSession(for: sourceTab.server.id) else { return }
@@ -78,15 +78,15 @@ extension MonitorDockSession {
         }
         let hostID = sourceTab.server.id
         if let sourceIdx = visibleTerminalTabIDs.firstIndex(of: sourceTabID) {
-            visibleTerminalTabIDs.insert(created.id, at: sourceIdx + 1)
+            visibleTerminalTabIDs.insert(created.tabID, at: sourceIdx + 1)
         } else if let lastSameHostIdx = visibleTerminalTabIDs.lastIndex(where: { model.session(byTabID: $0)?.server.id == hostID }) {
-            visibleTerminalTabIDs.insert(created.id, at: lastSameHostIdx + 1)
+            visibleTerminalTabIDs.insert(created.tabID, at: lastSameHostIdx + 1)
         } else {
-            visibleTerminalTabIDs.append(created.id)
+            visibleTerminalTabIDs.append(created.tabID)
         }
         let previousHost = previewID
-        activeTerminalTabID = created.id
-        model.setActiveTerminalTab(created.id)
+        activeTerminalTabID = created.tabID
+        model.setActiveTerminalTab(created.tabID)
         terminalOpenHostIDs.insert(hostID)
         interaction.choose(hostID, hold: true, now: now)
         interaction.setTerminalExpanded(true, now: now)
@@ -102,15 +102,15 @@ extension MonitorDockSession {
     func openServerTerminalTab(_ serverID: UUID) {
         guard ids.contains(serverID) else { return }
         let existingVisibleForHost = resolvedVisibleTabs().filter { $0.server.id == serverID }
-        if let target = existingVisibleForHost.first(where: { $0.id == model.existingTerminalSession(for: serverID)?.id })
+        if let target = existingVisibleForHost.first(where: { $0.tabID == model.existingTerminalSession(for: serverID)?.tabID })
             ?? existingVisibleForHost.last {
-            selectTerminalTab(target.id)
+            selectTerminalTab(target.tabID)
         } else {
             openTerminal(serverID)
         }
     }
 
-    func selectTerminalTab(_ tabID: UUID) {
+    func selectTerminalTab(_ tabID: TerminalTabID) {
         guard let tab = model.session(byTabID: tabID), ids.contains(tab.server.id) else { return }
         if !visibleTerminalTabIDs.contains(tabID) {
             visibleTerminalTabIDs.append(tabID)
@@ -130,7 +130,7 @@ extension MonitorDockSession {
         activateTerminal?()
     }
 
-    func closeTerminalTab(_ tabID: UUID) {
+    func closeTerminalTab(_ tabID: TerminalTabID) {
         let currentIndex = visibleTerminalTabIDs.firstIndex(of: tabID)
         let closedHostID = model.session(byTabID: tabID)?.server.id
         visibleTerminalTabIDs.removeAll { $0 == tabID }
@@ -150,7 +150,7 @@ extension MonitorDockSession {
         }
         let nextTab: SSHTerminalSession
         if let currentActive = activeTerminalTabID,
-           let stillActive = remaining.first(where: { $0.id == currentActive }) {
+           let stillActive = remaining.first(where: { $0.tabID == currentActive }) {
             nextTab = stillActive
         } else if let idx = currentIndex {
             let clamped = min(max(0, idx - 1), remaining.count - 1)
@@ -159,8 +159,8 @@ extension MonitorDockSession {
             nextTab = remaining[remaining.count - 1]
         }
         let previousHost = previewID
-        activeTerminalTabID = nextTab.id
-        model.setActiveTerminalTab(nextTab.id)
+        activeTerminalTabID = nextTab.tabID
+        model.setActiveTerminalTab(nextTab.tabID)
         terminalOpenHostIDs.insert(nextTab.server.id)
         interaction.choose(nextTab.server.id, hold: true, now: now)
         interaction.setTerminalExpanded(true, now: now)

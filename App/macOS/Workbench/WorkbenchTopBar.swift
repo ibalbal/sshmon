@@ -43,13 +43,13 @@ private struct WorkbenchWindowDragArea: NSViewRepresentable {
 /// - Adaptive traffic-light leading inset (`0pt` in full-screen, `68pt` windowed).
 /// - Trailing controls are strictly borderless monochrome SF Symbols (`28×28pt` hit targets).
 struct WorkbenchTopBar: View {
-    let commandsForTab: (UUID) -> [MacSessionCommand]
+    let commandsForTab: (TerminalTabID) -> [MacSessionCommand]
     let activeBot: WorkbenchBot?
     let activeNode: WorkbenchNodeItem
     let activeSessionContext: String?
     let activeNodeSessions: [WorkbenchSidebarSessionEntry]
     let allSessions: [WorkbenchSidebarSessionEntry]
-    let selectedSessionID: UUID?
+    let selectedSessionID: TerminalTabID?
     let activeRemoteTerminal: SSHTerminalSession?
     let activeLocalPTY: LocalPTYSession?
     let availableServers: [ServerDefinition]
@@ -61,8 +61,8 @@ struct WorkbenchTopBar: View {
     let onToggleSidebar: () -> Void
     let onToggleCompanion: () -> Void
     let onOpenInbox: () -> Void
-    let onSelectSession: (UUID, UUID) -> Void
-    let onCloseSession: (UUID, UUID) -> Void
+    let onSelectSession: (UUID, TerminalTabID) -> Void
+    let onCloseSession: (UUID, TerminalTabID) -> Void
     let onInstantNewShell: () -> Void
     let onCreateNewBot: () -> Void
     let onNewTabInCurrentDirectory: () -> Void
@@ -116,7 +116,7 @@ struct WorkbenchTopBar: View {
                 }
 
                 if let terminal = activeRemoteTerminal {
-                    let pane = terminal.splitContainer.activeSession(fallback: terminal)
+                    let pane = terminal.splitContainer.displaySession
                     if !pane.isAutoReconnecting && pane.status != .daemonRestarting {
                         RouteBadgeView(source: pane.routeSource, destination: pane.tabServerTitle)
                             .fixedSize()

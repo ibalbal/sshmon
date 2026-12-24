@@ -96,7 +96,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
         // Closing that tab in-place must also fire observation immediately.
         withObservationTracking { _ = model.workspaceTerminalOpenHostIDs } onChange: { terminalChanges.count += 1 }
         let tabB = try XCTUnwrap(workspace.openTabs.first { $0.server.id == hostB })
-        workspace.closeTab(tabB.id)
+        workspace.closeTab(tabB.tabID)
         XCTAssertEqual(model.workspaceWindows.count, 1)
         XCTAssertEqual(terminalChanges.count, 3, "Closing a tab inside an existing workspace window must invalidate workspaceTerminalOpenHostIDs")
         XCTAssertEqual(model.workspaceTerminalOpenHostIDs, [hostA])
@@ -206,7 +206,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
         XCTAssertFalse(primaryBuffer1.contains("echo switched_to_companion"))
 
         // 2. After closing the primary pane, sendShellCommand on primary still routes to surviving companion.
-        primary.requestCloseSplitPane(primary.id)
+        primary.splitContainer.requestClosePane(primary.id)
         XCTAssertEqual(primary.splitContainer.paneCount, 1)
         XCTAssertTrue(primary.splitContainer.displaySession === companion)
 
@@ -231,7 +231,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
             livePrimary.stop()
             liveCompanion.stop()
         }
-        livePrimary.requestCloseSplitPane(livePrimary.id)
+        livePrimary.splitContainer.requestClosePane(livePrimary.id)
 
         let companionHandle = try await openAirTTYTestTerminal(liveCompanion, using: service, route: route)
         companionHandle.emitOutput("ready$ ")
