@@ -226,3 +226,52 @@ GREEN（macOS）：`.build/test-all/20261224-112251-19200/summary.txt`
 
 - `docs/refactor/design/jump-to-latest/FLOW.md:83` 仍是旧的两句说明。本轮只改了产品和目录，没有改设计文档。
 - 未提交。未改 `docs/refactor/TASKS.md`。
+
+## 第 3 轮
+
+按卡片做，没有另起方案。iOS「更多」菜单滚屏项改回已有目录键，并给「锁定历史滚屏」补两端译文。
+
+### 改动
+
+- `App/iOS/Terminal/TerminalTabStrip.swift:307`：用户正在滚屏时的菜单标题从「回到最新输出」改为「回到最新」。该键两端目录已有，英文是 `Jump to Latest`（`App/iOS/Resources/Localizable.xcstrings:50`，`App/macOS/Resources/Localizable.xcstrings:50`）。未滚屏时仍是「锁定历史滚屏」。
+- macOS 目录原先没有「锁定历史滚屏」，英文用指定的 `Lock Scrollback`。
+- `App/iOS/Resources/Localizable.xcstrings:13187-13203`：新键「锁定历史滚屏」，`extractionState: manual`，en `Lock Scrollback`（`:13193`），zh-Hans「锁定历史滚屏」。
+- `App/macOS/Resources/Localizable.xcstrings:40042-40058`：同一条，en `Lock Scrollback`（`:40048`）。
+
+`App` 下检索「回到最新输出」零命中。会话里 `grep -rn` 无法获批，这条是工作区检索，范围是 `App`。`docs/refactor/design/jump-to-latest/FLOW.md:83` 仍有这四个字，是设计说明，不在 `App`，本轮没有改。
+
+没有删除符号。没有新增测试；缺的是目录条目，不是一条会失败的行为断言。
+
+### 测试
+
+- `./scripts/test-all.sh --only app,ios`
+  - `.build/test-all/20261224-115325-45430/summary.txt`
+  - 结论 PARTIAL，退出码 0（`--only` 标 PARTIAL）
+  - macos-app PASS，600 通过，0 失败
+  - ios-tests PASS，169 通过，0 失败（iPhone 84、iPad 84）
+  - ios-build、netd-fixture、required-tests（本轨道已执行项）PASS
+- `./scripts/test-all.sh --only standards`
+  - `.build/test-all/20261224-115725-48064/summary.txt`
+  - 结论 PARTIAL，退出码 0
+  - apple-standards、data-isolation、unwired-hooks、go-file-size：PASS
+  - 目录：macOS 0/2604 缺 en，iOS 0/846 缺 en（各比第 2 轮多 1 条，就是「锁定历史滚屏」）
+
+### 第 3 轮改动文件
+
+- `App/iOS/Terminal/TerminalTabStrip.swift`
+- `App/iOS/Resources/Localizable.xcstrings`
+- `App/macOS/Resources/Localizable.xcstrings`
+
+### 自查（AGY §2）
+
+- 关联对象、新单例、扩展偷挂状态、反射、swizzle：无。
+- 场景布尔 / `isTesting` / 预览分支：无。菜单仍按已有的 `isUserScrolling` 选两个目录键。
+- `didSet` 对账、双路径、过渡开关：无。旧文案「回到最新输出」已从产品代码去掉。
+- `try?`、空 catch：无。
+- 为测试加的 `sleep`、放宽断言：无。
+- 新增或修改的锁：无。
+
+### 质询 / 未完成
+
+- `docs/refactor/design/jump-to-latest/FLOW.md:83` 仍写「回到最新输出」。不在本轮文件范围内。
+- 未提交。未改 `docs/refactor/TASKS.md`。

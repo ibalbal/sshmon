@@ -271,3 +271,7 @@
 - **P2 · 「回到最新」计数的两处小重复**（P2-07 gatefix 第 2 轮审查，2026-12-24）：
   - 封顶数同时写在 `JumpToLatestHint.countCeiling` 和文案键 `"999+ 行新输出"` 里。
   - `.newLines(count:capped:)` 中的 `capped` 可以从 `count` 推导出来。这是 Claude 卡片里的设计，应改为只带 `count`，再由一个计算属性判断是否封顶。
+- **P2 · 终端状态的观察粒度太粗**（P2-07 gatefix Codex 审查，2026-12-24）：
+  - 标签提示 `TerminalTabChip.swift:290` 读 `tabActivitySubtitle`。经 `controllerDeviceName`、`isObserverReadOnly`（`SSHTerminalSession+StateForwarding.swift:110,121`）读的是整份 `core.state`，所以滚动（`TerminalScrollPublication.swift:53` 里的 `withMutation(\.state)`）也会让标签重算。
+  - 这个问题早于 P2-07，不过同族的读取方很多。根治办法：在 Core 里按用途拆出细粒度的可观察投影（参照 `historyOutputCount` / `isHistoryOnly` 的做法），读取方只读自己那份。
+  - 和 P2-08 的性能复测一起评估。
