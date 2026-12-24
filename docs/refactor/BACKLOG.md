@@ -268,6 +268,7 @@
 - **出现 2 次（同族）· `MacDaemonLifecycleTests` App 与 netd 进程交接的时机** → **开卡查根因：DAEMON-handoff-timing**。两次都是单独重跑 3/3 通过：
   - 20261224-100509-54717：`testWithAppRelaunchesAChildThatExited76AtOnce`，多出 1.0 秒退避。
   - 20261224-115919-54879：`testChildWithSessionsStaysUntilIdleThenLaunchdTakesOver`，等「launchd 接管」超过 90 秒。
+- **出现 1 次 · Go `mesh/conn TestProxyCommandStderrSanitizedBounded`**（mas 20261224-140335-99687；单独重跑 3/3 通过）：这次拿到的错误只是 `EOF`，没有附上 stderr。推测是 stdout 先读到 EOF，stderr 那边还没收集完，错误就已经返回了，也就是两个读取端之间的先后竞态。对用户的影响：ProxyCommand 失败时，诊断信息偶尔会缺少原因。不涉及泄密。
 - **出现 1 次 · Go `TestReplacedExecutableExitsWithBinaryReplaced`、`TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap`**（render-rebind direct 20261224-090338-35028，该次运行因源码中途变化已作废；单独重跑均为 3/3 通过）。
 - **出现 2 次 · SSHMonKit `testRealSocketHandoffUnderFullL2PreservesStrictFIFOForConcurrentWrites` / ConnectionPTYSessionsTests FIFO 交接**（mas 20261223-223220-10323、direct 20261224-085426-5065）：两次都发生在其他代理并行加压时。下次在机器空闲时再出现就开卡。
 - **P2 · 「回到最新」计数的两处小重复**（P2-07 gatefix 第 2 轮审查，2026-12-24）：
