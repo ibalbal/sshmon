@@ -257,3 +257,14 @@
 - **P2 启动时清扫已吊销账号的残留**：退出流程原有的 5 秒超时（`ApplicationDelegate.swift:359–363`）、崩溃或断电都可能打断吊销清理，使旧账号的检查点和布局留在本机。Codex 判为 P0；Claude 改判 P2：残留的是用户本机、本人旧账号的数据，不会交给他人，也不算数据丢失，且清理在吊销时就已开始，超过 5 秒只会出现在磁盘极端缓慢时。结构性解法是启动时以幂等方式清扫非当前账号的残留，不要去延长或取消退出超时。
 - **P2 身份切换改为同步**：账号状态变化时直接完成身份切换，去掉异步观察窗口，`shutdown()` 就不需要先对一次账号。
 - **P2 `waitForOutput(in:)` 不适用于偏移重定位场景**（GATE-determinism 送达等待复审，2026-12-24）：新 PTY、恢复或 `streamGap` 会让 `parsedOffset` 重新定位（`TerminalSessionEventHandler.swift:188,336–383`），这时只比较 `>=` 可能提前通过或一直等到超时。现有 23 处都不涉及重定位；以后跨越这些场景的测试要改用明确的状态等待。
+
+### RENDER-rebind-sync 复审遗留（2026-12-24，Claude 裁定 P2）
+- **P2 · 复制中途设备换代后可能停在同会话的旧内容**：复制过程中 GPU 设备换代时，候选帧被丢弃，`.content` 也被消耗掉，之后只会触发 `.surface`，旧帧的来源被改记成新代际（`TerminalRenderSurface.swift:364–378,464–471`、`TerminalSessionIsolation.swift:79–83`）。如果之后没有新输出，画面会一直停在这个会话稍旧的内容上。Codex 判为 P1。Claude 改判 P2，理由：只有在复制的那一瞬间恰好发生 GPU 切换（双显卡切换、显示器重新配置）才会出现；显示的是同一会话的内容，不会给错人；下一次有输出就会恢复。结构性修法：复制作废时不消耗本次的内容需求，让下一拍重新复制。
+- 遮挡时仍可能退避重提交背景帧：这是原有机制，见上方 RENDER-idle 遗留里「窗口不在屏幕上却仍被判为可渲染」一条，不重复记。
+- **P2 · TerminalRowModelReworkTests 第 284 行两侧都要 `XCTUnwrap`**（叠卡测试修正复核，2026-12-24）：`sSearch` 一侧找不到字形时，不相等断言仍可能通过。
+- **P2 · MAS 本机面板的提示不一致**（叠卡 mas 门禁修正，2026-12-24）：在 MAS 版本里，新建本机面板时提示的是策略拒绝（`.policyDenied`）；冷恢复出来的本机面板走 `AirTTYLocalPTYSessionController.attachViaConnectionService` 中 `connectionService == nil` 的分支，提示的却是「本地连接服务尚未就绪」（`.daemonUnavailable`），而 MAS 版本根本没有本机终端。两处应统一成同一个结论，并告诉用户本机终端需要单独安装的组件（见 MAS 裁定 B）。
+
+### 门禁偶发用例登记（2026-12-24 起；规则：同一用例第二次出现就开卡查根因）
+- **出现 1 次 · `MacDaemonLifecycleTests.testWithAppRelaunchesAChildThatExited76AtOnce`**（direct 20261224-100509-54717；单独重跑 3/3 通过）：期望退出码 76 之后不退避，实际记了 1.0 秒退避。猜测：App 察觉 netd 退出有两个来源，连接断开和进程退出码。如果连接断开先被当作崩溃处理，就会先退避，等退出码 76 到达时已经晚了。这是「两个来源」型竞态，用户影响是 netd 自我升级时偶尔多等 1 秒。
+- **出现 1 次 · Go `TestReplacedExecutableExitsWithBinaryReplaced`、`TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap`**（render-rebind direct 20261224-090338-35028，该次运行因源码中途变化已作废；单独重跑均为 3/3 通过）。
+- **出现 2 次 · SSHMonKit `testRealSocketHandoffUnderFullL2PreservesStrictFIFOForConcurrentWrites` / ConnectionPTYSessionsTests FIFO 交接**（mas 20261223-223220-10323、direct 20261224-085426-5065）：两次都发生在其他代理并行加压时。下次在机器空闲时再出现就开卡。

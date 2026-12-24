@@ -330,17 +330,28 @@ extension MacColdRestoreAndLifecycleTests {
         XCTAssertEqual(restored.panes.map(\.workingDirectory), leaves.compactMap(\.localDirectory))
         XCTAssertEqual(reader.model.workbenchApp.localSessions.count, 1)
         XCTAssertEqual(reader.model.workbenchWindows.first?.state.selectedSessionID, restored.id)
+        #if SSHMON_MAS
+        // MAS ships without a local terminal: restored local panes keep their layout but never open a PTY.
+        XCTAssertTrue(service.openedPTYRequests.isEmpty, "MAS sandbox must never open a local PTY")
+        for pane in restored.panes {
+            guard case .daemonUnavailable = pane.createFailure else {
+                return XCTFail("Expected MAS restored pane to report no local service, got \(String(describing: pane.createFailure))")
+            }
+        }
+        #else
         for _ in ids {
             _ = try await nextAirTTYTestEvent(service.openedPTYHandles, "local pane restored")
         }
         XCTAssertEqual(Set(service.openedPTYRequests.compactMap { $0.resume?.ptySessionID }), Set(leaves.compactMap(\.ptySessionID)))
         XCTAssertEqual(service.openedPTYRequests.count, 3)
+        #endif
         reader.model.settleLocalPTYForgetOutcome(.forgotten, sessionID: ids[0])
         let plan = await reader.model.coldRestoreCoordinator.buildRestorePlan(knownServerIDs: [], peerNodeIDByServerID: [:])
         tree.remove(ids[0])
         XCTAssertEqual(plan?.workbenchTabs.first?.splitTree, tree)
         XCTAssertEqual(plan?.workbenchTabs.first?.tabID, tabID, "Losing a pane keeps the tab's identity")
         XCTAssertEqual(plan?.windows.first?.selectedTabID, tabID)
+        #if !SSHMON_MAS
         let window = try XCTUnwrap(reader.model.workbenchWindows.first)
         window.present(focus: false)
         let pane = try XCTUnwrap(restored.session(for: ids[1]))
@@ -357,6 +368,7 @@ extension MacColdRestoreAndLifecycleTests {
         XCTAssertFalse(replacement.isClosed)
         XCTAssertTrue(pane.isConnected)
         XCTAssertEqual(restored.leafIDs, [ids[1], ids[2]])
+        #endif
         await reader.model.shutdown()
         await writer.model.shutdown()
     }
