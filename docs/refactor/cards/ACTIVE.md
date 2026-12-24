@@ -30,5 +30,6 @@
 | RENDER-idle 呈现看门狗从 GPU 完成起算 | — | — | ✅ 合入 473238cf（direct 20261223-221207-52848 / mas 20261223-224946-59387 PASS；Codex APPROVE） | 2026-12-23 |
 | DATA-isolation 单一数据根 | — | — | ✅ 合入 a11f2339（direct 20261223-225742-76686 / mas 20261223-230614-99950 PASS；返工 1 轮，Codex 复审 APPROVE） | 2026-12-23 |
 | GATE-determinism 门禁确定性 | — | — | ✅ 合入 8c2c24d4（direct 20261224-082053-33019 / mas 20261224-081323-13427 PASS；补：锁屏预检、吊销清理单一所有者、送达等待） | 2026-12-24 |
-| 叠卡 MAC-parity → SESSION-list → BOT-sync → TAB-identity | Claude 子代理 | `sshmon-wt/tab-identity`（栈顶） | 🔄 TAB-identity 返工 1（标签 / 窗格 ID 类型化）Codex APPROVE；栈顶双轨门禁中 | 2026-12-24 |
-| P2-07 接线（滚动 / 回到最新） | Codex | `sshmon-wt/p2-07-wire` | 🔄 返工 1 Codex APPROVE；等叠卡合入后合并主线、门禁 | 2026-12-24 |
+| 叠卡 MAC-parity → SESSION-list → BOT-sync → TAB-identity | — | — | ✅ 合入 89c0db2b（direct 20261224-101425-72184 / mas 20261224-095700-36797 PASS；TAB-identity 返工 1 改为标签 / 窗格 ID 类型化） | 2026-12-24 |
+| RENDER-rebind-sync 同步输出期间重绑必呈现 | — | — | ✅ 合入 322de66b（direct 20261224-091621-59982 / mas 20261224-092354-76357 PASS） | 2026-12-24 |
+| P2-07 接线（滚动 / 回到最新） | Codex | `sshmon-wt/p2-07-wire` | 🔄 返工 1 Codex APPROVE；已合并主线，双轨门禁中 | 2026-12-24 |
