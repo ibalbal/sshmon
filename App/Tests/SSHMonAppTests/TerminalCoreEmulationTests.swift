@@ -224,13 +224,13 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         pty.emitOutput("copy this log line\r\n")
         _ = try await waitForAirTTYTerminalOutput(session, containing: "copy this log line")
         session.terminal.selectAll(nil)
-        XCTAssertTrue(session.canCopy)
+        XCTAssertTrue(session.host.overlay.canCopy)
         pty.emitOutput("new log arrived\r\n")
         _ = try await waitForAirTTYTerminalOutput(session, containing: "new log arrived")
         let selected = await session.core?.selectedText()
         XCTAssertNotNil(selected, "Streaming logs must not erase a user's selection")
         session.terminal.selectNone()
-        XCTAssertFalse(session.canCopy)
+        XCTAssertFalse(session.host.overlay.canCopy)
     }
 
     @MainActor
@@ -342,7 +342,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
 
         // When user explicitly opts into right-click mouse reporting, plain right-click goes to TUI,
         // while Shift+Right-Click or Option+Right-Click still opens the context menu.
-        session.toggleAllowRightClickMouseReporting()
+        session.host.toggleAllowRightClickMouseReporting()
         XCTAssertNil(terminal.menu(for: rightClick))
         let shiftRightClick = try XCTUnwrap(NSEvent.mouseEvent(
             with: .rightMouseDown, location: NSPoint(x: 40, y: 40), modifierFlags: [.shift],

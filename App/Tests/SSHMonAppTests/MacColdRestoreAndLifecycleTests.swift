@@ -230,7 +230,7 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         XCTAssertTrue(splitText.contains("S2-line-10000"))
 
         // Zero "已恢复会话" toast/banner on normal restore.
-        XCTAssertNil(restoredTab1.overlayState.statusToastMessage)
+        XCTAssertNil(restoredTab1.host.overlay.statusToastMessage)
         XCTAssertNil(restoredTab1.lastLifecycleNotice)
 
         // Corrupt checkpoint file cleaned on disk by TerminalSessionCore and resumed from offset 0 without spawning a duplicate new shell.

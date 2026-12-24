@@ -142,7 +142,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate, MacWindowRende
         preview.onInputFocusChanged = { [weak self] _ in
             guard let self, let terminal = self.presentedTerminal else { return }
             let focused = self.preview.isKeyWindow && terminal.terminal.ownsInputResponder
-            if terminal.inputFocused != focused { terminal.inputFocused = focused }
+            if terminal.host.inputFocused != focused { terminal.host.inputFocused = focused }
             self.session.refreshTerminalFocus()
         }
         session.resetDockPosition = { [weak self] in self?.resetPosition() }
@@ -354,7 +354,7 @@ final class MultiHostStripController: NSObject, NSWindowDelegate, MacWindowRende
         }
         session.tick()
         let focused = session.terminalInputFocused
-        if let terminal = presentedTerminal, terminal.inputFocused != focused { terminal.inputFocused = focused }
+        if let terminal = presentedTerminal, terminal.host.inputFocused != focused { terminal.host.inputFocused = focused }
         reconcileTimerSchedule()
     }
 }

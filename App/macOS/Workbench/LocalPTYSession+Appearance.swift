@@ -10,11 +10,7 @@ extension LocalPTYSession {
         SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: isDarkAppearance)
     }
     var fontFamily: String { SSHTerminalAppearance.normalizedFontFamily(appearanceStore.fontFamily) }
-    var temporaryFontSizeDelta: CGFloat {
-        get { host.temporaryFontSizeDelta }
-        set { if host.temporaryFontSizeDelta != newValue { host.temporaryFontSizeDelta = newValue } }
-    }
-    var fontSize: CGFloat { SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize, delta: temporaryFontSizeDelta) }
+    var fontSize: CGFloat { SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize, delta: host.temporaryFontSizeDelta) }
     var fontLigaturesEnabled: Bool { appearanceStore.ligaturesEnabled }
     var scrollbackLimit: Int { appearanceStore.scrollbackLines }
     var visualBellEnabled: Bool { appearanceStore.visualBell }
@@ -73,7 +69,7 @@ extension LocalPTYSession {
         MacTerminalConfigurationSync.apply(
             to: terminal,
             store: appearanceStore,
-            temporaryFontSizeDelta: temporaryFontSizeDelta,
+            temporaryFontSizeDelta: host.temporaryFontSizeDelta,
             isDarkAppearance: isDarkAppearance,
             forceLayout: forceLayout
         )

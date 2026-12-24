@@ -349,7 +349,7 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
 
         retry.action()
         try await waitForAirTTYTerminalState("reconnect error displayed") {
-            session.overlayState.statusToastMessage?.contains("Reconnect command failed") == true
+            session.host.overlay.statusToastMessage?.contains("Reconnect command failed") == true
         }
         XCTAssertEqual(service.recordedReconnectSessionIDs, [handle.sessionID])
         XCTAssertEqual(service.openedPTYRequests.count, 1)

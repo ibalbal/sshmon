@@ -42,7 +42,6 @@ final class LocalPTYSession: Identifiable {
     @ObservationIgnored var broadcastPasteBarrier: TerminalBroadcastPasteBarrier? = nil
     @ObservationIgnored let launchRequest: WorkbenchLaunchRequest
     @ObservationIgnored private let fallbackTitle: String
-    @ObservationIgnored private weak var boundCore: TerminalSessionCore?
     @ObservationIgnored private var lastObservedBellCount: UInt64 = 0
     @ObservationIgnored private var accessibilityObservation: NotificationObserverToken?
 
@@ -351,8 +350,7 @@ final class LocalPTYSession: Identifiable {
     func clearLifecycleNotice() { controller.clearLifecycleNotice() }
 
     func revokeRenderAccessAndUnbind() {
-        terminal.unbind()
-        boundCore = nil
+        host.detach()
         Task { @MainActor [weak self] in await self?.controller.detach() }
     }
 
@@ -413,10 +411,9 @@ final class LocalPTYSession: Identifiable {
 
     private func syncTerminalDriverBinding() {
         guard let nextCore = controller.core else { return }
-        if boundCore !== nextCore {
-            boundCore = nextCore
+        if host.boundCore !== nextCore {
             lastObservedBellCount = 0
-            terminal.bind(driver: nextCore, surfaceHost: surfaceView)
+            host.bind(driver: nextCore, surfaceHost: surfaceView)
         }
         if let bellCount = nextCore.state.bellCount as UInt64?, bellCount > lastObservedBellCount {
             lastObservedBellCount = bellCount

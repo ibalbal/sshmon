@@ -196,7 +196,7 @@ extension SSHTerminalSession {
             return
         }
         if existingBoundLocalPortProvider == nil,
-           let existing = overlayState.activeEphemeralForwards.first(where: { $0.remotePort == remotePort }) {
+           let existing = linkChrome.activeEphemeralForwards.first(where: { $0.remotePort == remotePort }) {
             let rewritten = Self.rewriteLocalhostURL(url, localPort: existing.localPort)
             terminal.browserOpener(rewritten)
             showStatusToast("已通过本地转发 127.0.0.1:\(existing.localPort) 打开")
@@ -208,7 +208,7 @@ extension SSHTerminalSession {
             showStatusToast("已通过已有端口转发 127.0.0.1:\(boundPort) 打开")
             return
         }
-        overlayState.pendingLocalhostForward = PendingLocalhostForwardRequest(
+        linkChrome.pendingLocalhostForward = PendingLocalhostForwardRequest(
             originalURL: url,
             remotePort: remotePort,
             displayURLText: url.absoluteString
@@ -216,19 +216,19 @@ extension SSHTerminalSession {
     }
 
     func confirmPendingLocalhostForward() {
-        guard let pending = overlayState.pendingLocalhostForward else { return }
-        overlayState.pendingLocalhostForward = nil
+        guard let pending = linkChrome.pendingLocalhostForward else { return }
+        linkChrome.pendingLocalhostForward = nil
         startEphemeralLocalhostForwardAndOpen(url: pending.originalURL, remotePort: pending.remotePort)
     }
 
     func openPendingLocalhostDirectly() {
-        guard let pending = overlayState.pendingLocalhostForward else { return }
-        overlayState.pendingLocalhostForward = nil
+        guard let pending = linkChrome.pendingLocalhostForward else { return }
+        linkChrome.pendingLocalhostForward = nil
         terminal.browserOpener(pending.originalURL)
     }
 
     func dismissPendingLocalhostForward() {
-        overlayState.pendingLocalhostForward = nil
+        linkChrome.pendingLocalhostForward = nil
     }
 
     func startEphemeralLocalhostForwardAndOpen(url: URL, remotePort: Int) {
@@ -251,8 +251,8 @@ extension SSHTerminalSession {
                     remotePort: remotePort,
                     localURL: rewritten
                 )
-                self.overlayState.activeEphemeralForwards.removeAll { $0.remotePort == remotePort }
-                self.overlayState.activeEphemeralForwards.append(entry)
+                self.linkChrome.activeEphemeralForwards.removeAll { $0.remotePort == remotePort }
+                self.linkChrome.activeEphemeralForwards.append(entry)
                 self.terminal.browserOpener(rewritten)
                 self.showStatusToast("已转发 127.0.0.1:\(boundLocalPort) → 远端 :\(remotePort) 并打开浏览器")
             } catch {

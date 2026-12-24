@@ -26,8 +26,10 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     let surfaceView: MacTerminalSurfaceView
     let canvasState: CanvasViewState
     let dimensionsState = ViewportDimensionsState()
-    /// Shared terminal-host state. SSH-only overlay fields (reconnect, port forwards) live on the same object.
+    /// Shared terminal-host state: paste, copy, toast, OSC 52, sticky banner, and input preferences.
     let host: MacTerminalHostBinding
+    /// SSH reconnect and port-forward state. This session is the only owner.
+    let linkChrome = LinkChrome()
     let tabState = TerminalTabState()
 
     var directoryAttachment: TerminalOpenTab.Attachment?

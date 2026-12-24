@@ -11,7 +11,7 @@ struct TerminalFloatingOverlayPills: View {
     let reduceMotion: Bool
     let focusPane: () -> Void
 
-    private var overlayState: SSHTerminalSession.ViewportOverlayState { session.overlayState }
+    private var hostOverlay: MacTerminalOverlayState { session.host.overlay }
     private var tabState: TerminalTabState { session.tabState }
     private var canvasState: SSHTerminalSession.CanvasViewState { session.canvasState }
 
@@ -21,8 +21,8 @@ struct TerminalFloatingOverlayPills: View {
 
     private var hasAnyVisiblePill: Bool {
         isDisconnectedAfterStart
-            || overlayState.copiedBannerVisible
-            || overlayState.statusToastMessage != nil
+            || hostOverlay.copiedBannerVisible
+            || hostOverlay.statusToastMessage != nil
             || session.recoveryNotice != nil
             || session.streamDenial != nil
             || session.discardedInputNotice != nil
@@ -44,7 +44,7 @@ struct TerminalFloatingOverlayPills: View {
                 VStack(alignment: .trailing, spacing: 8) {
                     connectionFeedback
                     HStack(spacing: 8) {
-                        if let toast = overlayState.statusToastMessage {
+                        if let toast = hostOverlay.statusToastMessage {
                             HStack(spacing: 5.5) {
                                 Image(systemName: "sparkles")
                                     .font(.system(size: 10, weight: .semibold))
@@ -61,7 +61,7 @@ struct TerminalFloatingOverlayPills: View {
                             .transition(.opacity)
                         }
 
-                        if overlayState.copiedBannerVisible {
+                        if hostOverlay.copiedBannerVisible {
                             HStack(spacing: 5) {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 10, weight: .bold))
@@ -137,7 +137,7 @@ struct TerminalFloatingOverlayPills: View {
             .frame(maxWidth: 420)
         } else if tabState.status == .daemonRestarting, let notice = session.recoveryNotice {
             reconnectBanner(notice)
-        } else if overlayState.isAutoReconnecting {
+        } else if session.isAutoReconnecting {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 if let notice = session.recoveryNotice { reconnectBanner(notice) }
             }

@@ -74,14 +74,14 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
     func syncInputFocus(windowIsKey: Bool) {
         for pane in panes {
             let paneFocused = windowIsKey && pane.terminal.ownsInputResponder
-            if pane.inputFocused != paneFocused {
-                pane.inputFocused = paneFocused
+            if pane.host.inputFocused != paneFocused {
+                pane.host.inputFocused = paneFocused
             }
         }
         if let primarySession {
             let anyFocused = windowIsKey && ownsInputResponder
-            if primarySession.inputFocused != anyFocused {
-                primarySession.inputFocused = anyFocused
+            if primarySession.host.inputFocused != anyFocused {
+                primarySession.host.inputFocused = anyFocused
             }
         }
     }
@@ -106,7 +106,7 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
         restoreSplitLayout(tree: TerminalSplitTree(leaf: primarySession.id), companions: [])
         for companion in currentCompanions {
             companion.isPresented = false
-            companion.inputFocused = false
+            companion.host.inputFocused = false
             companion.stopSinglePane()
             companion.owningSplitContainer = nil
         }
@@ -133,7 +133,7 @@ extension SSHTerminalSession: TerminalSplitPane {
     func syncSplitFocus(windowIsKey: Bool) { _splitContainer?.syncInputFocus(windowIsKey: windowIsKey) }
 
     func didLeaveSplit() {
-        inputFocused = false
+        host.inputFocused = false
         if owningSplitContainer != nil {
             isPresented = false
             owningSplitContainer = nil

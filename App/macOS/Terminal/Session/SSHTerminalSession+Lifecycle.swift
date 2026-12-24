@@ -128,7 +128,7 @@ extension SSHTerminalSession {
     /// Synchronous logout / account-switch revocation (`P2-05C.plan.md` §2.2(4)):
     /// unbinds surface immediately (clearing snapshots & layers) and clears all displayed account state.
     func revokeRenderAccessAndUnbind() {
-        terminal.unbind()
+        host.detach()
         if let active = core {
             installCore(nil)
             Task { @MainActor in await active.detach() }
@@ -167,15 +167,18 @@ extension SSHTerminalSession {
     }
 
     func resetTransientUIAfterTeardown() {
-        overlayState.activeEphemeralForwards.removeAll()
+        linkChrome.activeEphemeralForwards.removeAll()
         onCleanupEphemeralPortForwards?()
         fallbackOwnedSFTPSession?.stop()
         TerminalApprovalRegistry.shared.remove(paneID: id)
         bellToken = UUID(); bellTask?.cancel(); bellTask = nil
+        // Stop and forget leave the shell bound, so a pending OSC 52 request would still
+        // write the clipboard. Drop it here. Core replacement and render revocation go
+        // through `host.bind` / `host.detach`, which clear the same chrome in one place.
         host.cancelTransientChrome()
         bellActive = false
-        overlayState.pendingLocalhostForward = nil
-        overlayState.reconnectStartedAt = nil
+        linkChrome.pendingLocalhostForward = nil
+        linkChrome.reconnectStartedAt = nil
         broadcastPasteBarrier = nil
         terminal.cancelPendingFocusRequest()
         terminal.cancelPendingResizeWork()

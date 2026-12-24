@@ -83,8 +83,8 @@ extension TerminalSplitTreeMigrationTests {
         XCTAssertTrue(window.makeFirstResponder(pane2.terminal))
         XCTAssertEqual(container.focusedSessionID, pane2.id)
         container.syncInputFocus(windowIsKey: true)
-        XCTAssertTrue(pane2.inputFocused)
-        XCTAssertFalse(pane3.inputFocused)
+        XCTAssertTrue(pane2.host.inputFocused)
+        XCTAssertFalse(pane3.host.inputFocused)
 
         let optCmdRight = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [.command, .option], timestamp: 0,

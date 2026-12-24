@@ -3,43 +3,6 @@ import Foundation
 import SSHMonCore
 
 extension SSHTerminalSession {
-    var overlayState: ViewportOverlayState { host.overlay }
-
-    var inputFocused: Bool {
-        get { host.inputFocused }
-        set { if host.inputFocused != newValue { host.inputFocused = newValue } }
-    }
-
-    var temporaryFontSizeDelta: CGFloat {
-        get { host.temporaryFontSizeDelta }
-        set { if host.temporaryFontSizeDelta != newValue { host.temporaryFontSizeDelta = newValue } }
-    }
-
-    var optionAsMeta: Bool {
-        get { host.optionAsMeta }
-        set { host.applyOptionAsMeta(newValue, persist: false, propagate: false) }
-    }
-
-    var confirmMultilinePaste: Bool {
-        get { host.confirmMultilinePaste }
-        set { host.applyConfirmMultilinePaste(newValue, persist: false, propagate: false) }
-    }
-
-    var copyOnSelect: Bool {
-        get { host.copyOnSelect }
-        set { host.applyCopyOnSelect(newValue, persist: false, propagate: false) }
-    }
-
-    var allowMouseReporting: Bool {
-        get { host.allowMouseReporting }
-        set { host.applyAllowMouseReporting(newValue, persist: false, propagate: false) }
-    }
-
-    var allowRightClickMouseReporting: Bool {
-        get { host.allowRightClickMouseReporting }
-        set { host.applyAllowRightClickMouseReporting(newValue, persist: false, propagate: false) }
-    }
-
     /// Shared shell callbacks. Safe to call again when this session takes over a tab.
     func installHostBindings() {
         host.directory = { [weak self] in self?.ownWorkingDirectoryForNewTab }

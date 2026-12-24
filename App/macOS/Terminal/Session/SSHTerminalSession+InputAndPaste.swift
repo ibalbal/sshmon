@@ -45,32 +45,10 @@ extension SSHTerminalSession {
         }
     }
 
-    func toggleOptionAsMeta() { host.toggleOptionAsMeta() }
-
-    func toggleConfirmMultilinePaste() { host.toggleConfirmMultilinePaste() }
-
-    func toggleCopyOnSelect() { host.toggleCopyOnSelect() }
-
     func toggleAllowOSC52Clipboard() {
         let next: TerminalOSC52Policy = (osc52Policy == .block) ? .allow : .block
         setOSC52Policy(next)
     }
-
-    func toggleAllowMouseReporting() { host.toggleAllowMouseReporting() }
-
-    func toggleAllowRightClickMouseReporting() { host.toggleAllowRightClickMouseReporting() }
-
-    func resetTerminalState() { host.resetTerminalState() }
-
-    func flashCopiedBanner() { host.flashCopiedBanner() }
-
-    func stageMultilinePaste(_ pending: PendingTerminalPaste) { host.stageMultilinePaste(pending) }
-
-    func confirmPendingMultilinePaste(disableFuturePrompts: Bool = false) {
-        host.confirmPendingMultilinePaste(disableFuturePrompts: disableFuturePrompts)
-    }
-
-    func cancelPendingMultilinePaste() { host.cancelPendingMultilinePaste() }
 
     func queueInitialDirectory(_ directory: String) {
         let trimmed = directory.trimmingCharacters(in: .whitespacesAndNewlines)

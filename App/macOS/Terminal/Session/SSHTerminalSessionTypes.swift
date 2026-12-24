@@ -95,12 +95,6 @@ extension SSHTerminalSession {
 
     typealias TerminalOSC52Policy = SSHMonCore.TerminalOSC52Policy
 
-    struct PendingOSC52ClipboardRequest: Equatable, Sendable {
-        let text: String
-        let byteCount: Int
-        let preview: String
-    }
-
     struct PendingLocalhostForwardRequest: Equatable, Sendable {
         let originalURL: URL
         let remotePort: Int
@@ -134,20 +128,15 @@ extension SSHTerminalSession {
         var rows = 24
     }
 
-    /// Isolates transient scroll/overlay/reconnect/paste/toast UI state from tab strip & canvas structure.
+    /// SSH reconnect and port-forward chrome. Paste, copy, toast, OSC 52, and the sticky
+    /// banner live on `MacTerminalHostBinding.overlay` instead.
     @MainActor
     @Observable
-    final class ViewportOverlayState {
-        var canCopy = false
-        var copiedBannerVisible = false
-        var statusToastMessage: String?
+    final class LinkChrome {
         var reconnectStartedAt: ContinuousClock.Instant?
         var isAutoReconnecting: Bool { reconnectStartedAt != nil }
-        var pendingMultilinePaste: PendingTerminalPaste?
-        var pendingOSC52Clipboard: PendingOSC52ClipboardRequest?
         var pendingLocalhostForward: PendingLocalhostForwardRequest?
         var activeEphemeralForwards: [EphemeralPortForward] = []
-        var stickyCommandBanner: TerminalStickyCommandBanner?
     }
 
     static let maxActiveCommandLength = TerminalSessionPresentation.maxActiveCommandLength

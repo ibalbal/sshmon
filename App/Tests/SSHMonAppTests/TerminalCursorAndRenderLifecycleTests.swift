@@ -157,7 +157,7 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         }
 
         // Manual resetTerminalState() must recover stuck cursor + sync output + modes cleanly while preserving scrollback.
-        session.resetTerminalState()
+        session.host.resetTerminalState()
         try await waitForAirTTYTerminalState("modes recovered") {
             !view.isAlternateScreen && !view.isCursorHidden && !core.state.modes.mouseReportingEnabled
         }
@@ -298,8 +298,8 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         let pillsInvalidations = CounterBox()
         withObservationTracking {
             _ = core.historyOutputCount
-            _ = session.overlayState.copiedBannerVisible
-            _ = session.overlayState.isAutoReconnecting
+            _ = session.host.overlay.copiedBannerVisible
+            _ = session.linkChrome.isAutoReconnecting
         } onChange: {
             pillsInvalidations.count += 1
         }

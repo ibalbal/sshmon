@@ -80,17 +80,17 @@ final class TerminalSplitPolishTests: XCTestCase {
         let companion = try XCTUnwrap(primary.splitRight())
 
         // 1. toggleOptionAsMeta
-        let expectedMeta = !primary.optionAsMeta
-        primary.toggleOptionAsMeta()
-        XCTAssertEqual(primary.optionAsMeta, expectedMeta)
-        XCTAssertEqual(companion.optionAsMeta, expectedMeta)
+        let expectedMeta = !primary.host.optionAsMeta
+        primary.host.toggleOptionAsMeta()
+        XCTAssertEqual(primary.host.optionAsMeta, expectedMeta)
+        XCTAssertEqual(companion.host.optionAsMeta, expectedMeta)
         XCTAssertEqual(companion.terminal.optionAsMetaKey, expectedMeta)
 
         // 2. toggleCopyOnSelect
-        let expectedCopy = !primary.copyOnSelect
-        primary.toggleCopyOnSelect()
-        XCTAssertEqual(primary.copyOnSelect, expectedCopy)
-        XCTAssertEqual(companion.copyOnSelect, expectedCopy)
+        let expectedCopy = !primary.host.copyOnSelect
+        primary.host.toggleCopyOnSelect()
+        XCTAssertEqual(primary.host.copyOnSelect, expectedCopy)
+        XCTAssertEqual(companion.host.copyOnSelect, expectedCopy)
         XCTAssertEqual(companion.terminal.copyOnSelectEnabled, expectedCopy)
 
         // 3. toggleAllowOSC52Clipboard
@@ -100,35 +100,38 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertEqual(companion.allowOSC52Clipboard, expectedOSC52)
         XCTAssertEqual(companion.terminal.allowOSC52ClipboardEnabled, expectedOSC52)
 
-        // 4. toggleConfirmMultilinePaste (also clears staged multiline paste on companion)
+        // 4. Turning confirmation off leaves a paste that is already waiting.
         companion.showPreview()
         try await waitForAirTTYTerminalState("demo companion writeTarget ready") {
             companion.writeTarget != nil
         }
         let boundTarget = try XCTUnwrap(companion.writeTarget)
-        companion.stageMultilinePaste(MacTerminalPastePipeline.makePendingPaste(sanitized: "echo one\necho two", target: boundTarget))
-        XCTAssertNotNil(companion.pendingMultilinePaste)
-        primary.toggleConfirmMultilinePaste()
-        XCTAssertFalse(primary.confirmMultilinePaste)
-        XCTAssertFalse(companion.confirmMultilinePaste)
+        let waiting = MacTerminalPastePipeline.makePendingPaste(sanitized: "echo one\necho two", target: boundTarget)
+        companion.host.stageMultilinePaste(waiting)
+        XCTAssertEqual(companion.host.overlay.pendingMultilinePaste, waiting)
+        primary.host.toggleConfirmMultilinePaste()
+        XCTAssertFalse(primary.host.confirmMultilinePaste)
+        XCTAssertFalse(companion.host.confirmMultilinePaste)
         XCTAssertFalse(companion.terminal.confirmMultilinePasteEnabled)
-        XCTAssertNil(companion.pendingMultilinePaste)
+        XCTAssertEqual(companion.host.overlay.pendingMultilinePaste, waiting)
+        companion.host.cancelPendingMultilinePaste()
+        XCTAssertNil(companion.host.overlay.pendingMultilinePaste)
 
         // 5. toggleAllowMouseReporting & toggleAllowRightClickMouseReporting
-        let expectedMouse = !primary.allowMouseReporting
-        primary.toggleAllowMouseReporting()
-        XCTAssertEqual(companion.allowMouseReporting, expectedMouse)
+        let expectedMouse = !primary.host.allowMouseReporting
+        primary.host.toggleAllowMouseReporting()
+        XCTAssertEqual(companion.host.allowMouseReporting, expectedMouse)
         XCTAssertEqual(companion.terminal.allowMouseReporting, expectedMouse)
 
-        let expectedRightClick = !primary.allowRightClickMouseReporting
-        primary.toggleAllowRightClickMouseReporting()
-        XCTAssertEqual(companion.allowRightClickMouseReporting, expectedRightClick)
+        let expectedRightClick = !primary.host.allowRightClickMouseReporting
+        primary.host.toggleAllowRightClickMouseReporting()
+        XCTAssertEqual(companion.host.allowRightClickMouseReporting, expectedRightClick)
         XCTAssertEqual(companion.terminal.allowRightClickMouseReporting, expectedRightClick)
 
         // Toggling via companion terminal menu callback also keeps primary and companion in sync
         companion.terminal.toggleOptionAsMetaRequested?()
-        XCTAssertEqual(primary.optionAsMeta, !expectedMeta)
-        XCTAssertEqual(companion.optionAsMeta, !expectedMeta)
+        XCTAssertEqual(primary.host.optionAsMeta, !expectedMeta)
+        XCTAssertEqual(companion.host.optionAsMeta, !expectedMeta)
     }
 
     // MARK: - 3. Aggregate Unread Output, Bell & Completed Task Across Split Panes
@@ -215,12 +218,12 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertTrue(companion.terminal.ownsInputResponder)
 
         liveTab.splitContainer.syncInputFocus(windowIsKey: true)
-        XCTAssertTrue(companion.inputFocused)
-        XCTAssertTrue(liveTab.inputFocused)
+        XCTAssertTrue(companion.host.inputFocused)
+        XCTAssertTrue(liveTab.host.inputFocused)
 
         liveTab.splitContainer.syncInputFocus(windowIsKey: false)
-        XCTAssertFalse(companion.inputFocused)
-        XCTAssertFalse(liveTab.inputFocused)
+        XCTAssertFalse(companion.host.inputFocused)
+        XCTAssertFalse(liveTab.host.inputFocused)
 
         // Once surviving companion disconnects, activeConnectionCount drops to 0 and windowShouldClose allows immediate close
         companion.stopSinglePane()

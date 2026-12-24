@@ -142,7 +142,7 @@ struct TerminalInlineActionPromptsSlot: View {
                 lineSeparator: lineSeparator
             )
 
-            if let localhostReq = session.overlayState.pendingLocalhostForward {
+            if let localhostReq = session.linkChrome.pendingLocalhostForward {
                 HStack(spacing: 8) {
                     Image(systemName: "point.3.connected.trianglepath.dotted")
                         .font(.system(size: 11, weight: .semibold))

@@ -60,12 +60,8 @@ extension SSHTerminalSession {
         if let explicitDark = lastExplicitIsDarkAppearance {
             companion.refreshAppearance(isDark: explicitDark)
         }
-        companion.optionAsMeta = optionAsMeta
-        companion.confirmMultilinePaste = confirmMultilinePaste
-        companion.copyOnSelect = copyOnSelect
+        companion.host.adoptPreferences(from: host)
         companion.shellIntegrationAutoInject = shellIntegrationAutoInject
-        companion.allowMouseReporting = allowMouseReporting
-        companion.allowRightClickMouseReporting = allowRightClickMouseReporting
         companion.refreshDimensions()
         return companion
     }

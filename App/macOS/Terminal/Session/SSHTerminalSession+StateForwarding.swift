@@ -33,27 +33,12 @@ extension SSHTerminalSession {
         set { if dimensionsState.rows != newValue { dimensionsState.rows = newValue } }
     }
 
-    var canCopy: Bool {
-        get { overlayState.canCopy }
-        set { if overlayState.canCopy != newValue { overlayState.canCopy = newValue } }
-    }
-
     var allowOSC52Clipboard: Bool {
         get { osc52Policy != .block }
         set { setOSC52Policy(newValue ? .allow : .block) }
     }
 
-    var copiedBannerVisible: Bool {
-        get { overlayState.copiedBannerVisible }
-        set { if overlayState.copiedBannerVisible != newValue { overlayState.copiedBannerVisible = newValue } }
-    }
-
-    var isAutoReconnecting: Bool { overlayState.isAutoReconnecting }
-
-    var pendingMultilinePaste: PendingTerminalPaste? {
-        get { overlayState.pendingMultilinePaste }
-        set { if overlayState.pendingMultilinePaste != newValue { overlayState.pendingMultilinePaste = newValue } }
-    }
+    var isAutoReconnecting: Bool { linkChrome.isAutoReconnecting }
 
     var remoteDirectory: String {
         get { tabState.remoteDirectory }
@@ -144,7 +129,7 @@ extension SSHTerminalSession {
         }
     }
 
-    var reconnectStartedAt: ContinuousClock.Instant? { overlayState.reconnectStartedAt }
+    var reconnectStartedAt: ContinuousClock.Instant? { linkChrome.reconnectStartedAt }
     var reconnectWaitDuration: Duration? { reconnectStartedAt.map { $0.duration(to: .now) } }
 
     var recoveryNotice: AirTTYConnectionStatus? {

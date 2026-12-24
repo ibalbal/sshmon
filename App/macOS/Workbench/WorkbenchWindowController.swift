@@ -250,7 +250,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
         model.syncWorkbenchPresentedSFTP(for: nil, in: state)
         for session in displayedRemotes where !model.isSessionPresentedElsewhere(session.tabID, excludingWorkbench: self) {
             session.isPresented = false
-            session.inputFocused = false
+            session.host.inputFocused = false
             session.splitContainer.syncInputFocus(windowIsKey: false)
             session.unbindPresentedSurface()
         }

@@ -34,12 +34,4 @@ extension LocalPTYSession: MacTerminalBroadcastBarrierOwning {
         host.attach(shell: terminal, offersSFTP: false)
         terminal.broadcastBarrierOwner = self
     }
-
-    func confirmPendingMultilinePaste(disableFuturePrompts: Bool = false) {
-        host.confirmPendingMultilinePaste(disableFuturePrompts: disableFuturePrompts)
-    }
-
-    func cancelPendingMultilinePaste() {
-        host.cancelPendingMultilinePaste()
-    }
 }

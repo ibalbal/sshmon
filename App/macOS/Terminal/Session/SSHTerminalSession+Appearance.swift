@@ -8,7 +8,7 @@ extension SSHTerminalSession {
 
     var fontFamily: String { SSHTerminalAppearance.normalizedFontFamily(appearanceStore.fontFamily) }
     var fontSize: CGFloat {
-        SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize, delta: temporaryFontSizeDelta)
+        SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize, delta: host.temporaryFontSizeDelta)
     }
     var lineHeightMultiplier: CGFloat { CGFloat(appearanceStore.lineHeightMultiplier) }
     var fontLigaturesEnabled: Bool { appearanceStore.ligaturesEnabled }
@@ -116,8 +116,8 @@ extension SSHTerminalSession {
 
     func syncAppearanceFromStore() {
         let dark = resolvedAppIsDark()
-        if appearanceStore.osc52Policy == .block, overlayState.pendingOSC52Clipboard != nil {
-            overlayState.pendingOSC52Clipboard = nil
+        if appearanceStore.osc52Policy == .block, host.overlay.pendingOSC52Clipboard != nil {
+            host.overlay.pendingOSC52Clipboard = nil
         }
         let nextTheme = SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: dark)
         if colorTheme != nextTheme { colorTheme = nextTheme }
@@ -159,7 +159,7 @@ extension SSHTerminalSession {
         MacTerminalConfigurationSync.apply(
             to: terminal,
             store: appearanceStore,
-            temporaryFontSizeDelta: temporaryFontSizeDelta,
+            temporaryFontSizeDelta: host.temporaryFontSizeDelta,
             isDarkAppearance: isDark ?? resolvedAppIsDark(),
             forceLayout: forceLayout
         )

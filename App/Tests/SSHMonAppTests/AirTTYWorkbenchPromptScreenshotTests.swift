@@ -242,13 +242,13 @@ final class AirTTYWorkbenchPromptScreenshotTests: XCTestCase {
         session.streamDenial = nil
         host.streamDenial = nil
         session.status = .connecting
-        session.overlayState.reconnectStartedAt = .now - .seconds(8)
+        session.linkChrome.reconnectStartedAt = .now - .seconds(8)
         try capture(TerminalStageView(session: session, hostState: host, connect: {}), to: directory
             .appendingPathComponent("reconnecting.png"))
         session.status = .daemonRestarting
         try capture(TerminalStageView(session: session, hostState: host, connect: {}), to: directory
             .appendingPathComponent("service-restarting.png"))
-        session.overlayState.reconnectStartedAt = nil
+        session.linkChrome.reconnectStartedAt = nil
         session.status = .connected
         try capture(TerminalStageView(session: session, hostState: host, connect: {}), to: directory
             .appendingPathComponent("new-session.png"))

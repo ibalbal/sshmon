@@ -81,8 +81,7 @@ extension SSHShellView {
             } else {
                 let expanded = (path as NSString).expandingTildeInPath
                 if FileManager.default.fileExists(atPath: expanded) {
-                    let openTitle = line.map { AppLanguageStore.shared.trFormat("打开文件 (:%lld)", $0) } ?? tr("打开文件")
-                    menu.addItem(makeContextMenuItem(openTitle, action: #selector(contextOpenSemanticLink(_:)), representedObject: hit))
+                    menu.addItem(makeContextMenuItem(tr("打开文件"), action: #selector(contextOpenSemanticLink(_:)), representedObject: hit))
                 }
                 menu.addItem(makeContextMenuItem(tr("复制路径"), action: #selector(contextCopyLink(_:)), representedObject: path))
             }

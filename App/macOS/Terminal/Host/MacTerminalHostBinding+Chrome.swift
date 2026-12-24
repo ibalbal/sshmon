@@ -68,7 +68,7 @@ extension MacTerminalHostBinding {
             .replacingOccurrences(of: "\r", with: " ↵ ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let preview = String(cleanLabel(singleLine).prefix(80))
-        overlay.pendingOSC52Clipboard = SSHTerminalSession.PendingOSC52ClipboardRequest(
+        overlay.pendingOSC52Clipboard = PendingOSC52ClipboardRequest(
             text: text,
             byteCount: byteCount,
             preview: preview.isEmpty ? "(\(byteCount) B)" : preview
@@ -114,88 +114,4 @@ extension MacTerminalHostBinding {
         )
     }
 
-    func toggleOptionAsMeta() {
-        applyOptionAsMeta(!optionAsMeta, persist: true, propagate: true)
-    }
-
-    func applyOptionAsMeta(_ value: Bool, persist: Bool, propagate: Bool) {
-        let changed = optionAsMeta != value
-        if changed { optionAsMeta = value }
-        if shell?.optionAsMetaKey != value { shell?.optionAsMetaKey = value }
-        propagateAndSave(changed: changed, persist: persist, propagate: propagate, save: {
-            SSHTerminalAppearance.savePreferredOptionAsMeta(value, defaults: preferenceDefaults)
-        }, applyPeer: { $0.applyOptionAsMeta(value, persist: false, propagate: false) })
-    }
-
-    func toggleConfirmMultilinePaste() {
-        applyConfirmMultilinePaste(!confirmMultilinePaste, persist: true, propagate: true)
-    }
-
-    func applyConfirmMultilinePaste(_ value: Bool, persist: Bool, propagate: Bool) {
-        let changed = confirmMultilinePaste != value
-        if changed { confirmMultilinePaste = value }
-        if shell?.confirmMultilinePasteEnabled != value { shell?.confirmMultilinePasteEnabled = value }
-        if !value, overlay.pendingMultilinePaste != nil {
-            overlay.pendingMultilinePaste = nil
-        }
-        propagateAndSave(changed: changed, persist: persist, propagate: propagate, save: {
-            SSHTerminalAppearance.savePreferredConfirmMultilinePaste(value, defaults: preferenceDefaults)
-        }, applyPeer: { $0.applyConfirmMultilinePaste(value, persist: false, propagate: false) })
-    }
-
-    func toggleCopyOnSelect() {
-        applyCopyOnSelect(!copyOnSelect, persist: true, propagate: true)
-    }
-
-    func applyCopyOnSelect(_ value: Bool, persist: Bool, propagate: Bool) {
-        let changed = copyOnSelect != value
-        if changed { copyOnSelect = value }
-        if shell?.copyOnSelectEnabled != value { shell?.copyOnSelectEnabled = value }
-        propagateAndSave(changed: changed, persist: persist, propagate: propagate, save: {
-            SSHTerminalAppearance.savePreferredCopyOnSelect(value, defaults: preferenceDefaults)
-        }, applyPeer: { $0.applyCopyOnSelect(value, persist: false, propagate: false) })
-    }
-
-    func toggleAllowMouseReporting() {
-        applyAllowMouseReporting(!allowMouseReporting, persist: true, propagate: true)
-    }
-
-    func applyAllowMouseReporting(_ value: Bool, persist: Bool, propagate: Bool) {
-        let changed = allowMouseReporting != value
-        if changed { allowMouseReporting = value }
-        if shell?.allowMouseReporting != value { shell?.allowMouseReporting = value }
-        propagateAndSave(changed: changed, persist: persist, propagate: propagate, save: {
-            SSHTerminalAppearance.savePreferredAllowMouseReporting(value, defaults: preferenceDefaults)
-        }, applyPeer: { $0.applyAllowMouseReporting(value, persist: false, propagate: false) })
-    }
-
-    func toggleAllowRightClickMouseReporting() {
-        applyAllowRightClickMouseReporting(!allowRightClickMouseReporting, persist: true, propagate: true)
-    }
-
-    func applyAllowRightClickMouseReporting(_ value: Bool, persist: Bool, propagate: Bool) {
-        let changed = allowRightClickMouseReporting != value
-        if changed { allowRightClickMouseReporting = value }
-        if shell?.allowRightClickMouseReporting != value { shell?.allowRightClickMouseReporting = value }
-        propagateAndSave(changed: changed, persist: persist, propagate: propagate, save: {
-            SSHTerminalAppearance.savePreferredRightClickMouseReporting(value, defaults: preferenceDefaults)
-        }, applyPeer: { $0.applyAllowRightClickMouseReporting(value, persist: false, propagate: false) })
-    }
-
-    private func propagateAndSave(
-        changed: Bool,
-        persist: Bool,
-        propagate: Bool,
-        save: () -> Void,
-        applyPeer: (MacTerminalHostBinding) -> Void
-    ) {
-        if propagate {
-            for peer in peerHosts() where peer !== self {
-                applyPeer(peer)
-            }
-        }
-        guard changed, persist, persistsPreferences else { return }
-        save()
-        NotificationCenter.default.post(name: SSHTerminalSession.preferencesDidChangeNotification, object: self)
-    }
 }

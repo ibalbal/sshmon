@@ -164,7 +164,7 @@ extension SSHTerminalSession {
         lastControlClaimError = nil
         lastLifecycleNotice = nil
         sessionSnapshot = nil
-        overlayState.reconnectStartedAt = nil
+        linkChrome.reconnectStartedAt = nil
         focusOnNextConnection = focusOnConnect
         startupSettledAttachmentIdentity = nil
         lastSettledSemanticBlockID = 0
@@ -258,7 +258,7 @@ extension SSHTerminalSession {
             platformCallbacks: makePlatformCallbacks()
         )
         installCore(nextCore)
-        terminal.bind(driver: nextCore, surfaceHost: surfaceView)
+        host.bind(driver: nextCore, surfaceHost: surfaceView)
         observeCore(nextCore)
         nextCore.start()
         applyCoreStateProjection(nextCore)
@@ -301,14 +301,14 @@ extension SSHTerminalSession {
             switch state.link {
             case .restored:
                 status = state.isHistoryOnly ? .ended : .connecting
-                overlayState.reconnectStartedAt = nil
+                linkChrome.reconnectStartedAt = nil
             case .connecting:
                 status = .connecting
-                overlayState.reconnectStartedAt = nil
+                linkChrome.reconnectStartedAt = nil
             case .reconnecting(let attempt, _):
                 status = .connecting
-                if overlayState.reconnectStartedAt == nil {
-                    overlayState.reconnectStartedAt = .now
+                if linkChrome.reconnectStartedAt == nil {
+                    linkChrome.reconnectStartedAt = .now
                 }
                 if sessionSnapshot?.state != .reconnecting(attempt: attempt) {
                     sessionSnapshot = AirTTYSessionSnapshot(
@@ -319,11 +319,11 @@ extension SSHTerminalSession {
             case .daemonRestarting:
                 status = .daemonRestarting
                 sessionSnapshot = nil
-                overlayState.reconnectStartedAt = nil
+                linkChrome.reconnectStartedAt = nil
                 captureSemanticBaselineIfNeeded(from: observedCore)
             case .attached(let info):
                 status = .connected
-                overlayState.reconnectStartedAt = nil
+                linkChrome.reconnectStartedAt = nil
                 connectionError = nil
                 streamDenial = nil
                 if sessionSnapshot?.route != info.route || sessionSnapshot?.state != .connected {
@@ -349,7 +349,7 @@ extension SSHTerminalSession {
                 }
                 deliverQueuedStartupCommandsIfWritable(observedCore, attachedInfo: info)
             case .ended(let exitCode, let error):
-                overlayState.reconnectStartedAt = nil
+                linkChrome.reconnectStartedAt = nil
                 sessionSnapshot = nil
                 connectionError = error
                 if let error, error.code == .policyDenied || error.reason != nil {
