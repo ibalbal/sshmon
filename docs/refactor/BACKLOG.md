@@ -261,3 +261,4 @@
 - **P2 · 复制中途设备换代后可能停在同会话的旧内容**：复制过程中 GPU 设备换代时，候选帧被丢弃，`.content` 也被消耗掉，之后只会触发 `.surface`，旧帧的来源被改记成新代际（`TerminalRenderSurface.swift:364–378,464–471`、`TerminalSessionIsolation.swift:79–83`）。如果之后没有新输出，画面会一直停在这个会话稍旧的内容上。Codex 判为 P1。Claude 改判 P2，理由：只有在复制的那一瞬间恰好发生 GPU 切换（双显卡切换、显示器重新配置）才会出现；显示的是同一会话的内容，不会给错人；下一次有输出就会恢复。结构性修法：复制作废时不消耗本次的内容需求，让下一拍重新复制。
 - 遮挡时仍可能退避重提交背景帧：这是原有机制，见上方 RENDER-idle 遗留里「窗口不在屏幕上却仍被判为可渲染」一条，不重复记。
 - **P2 · TerminalRowModelReworkTests 第 284 行两侧都要 `XCTUnwrap`**（叠卡测试修正复核，2026-12-24）：`sSearch` 一侧找不到字形时，不相等断言仍可能通过。
+- **P2 · MAS 本机面板的提示不一致**（叠卡 mas 门禁修正，2026-12-24）：在 MAS 版本里，新建本机面板时提示的是策略拒绝（`.policyDenied`）；冷恢复出来的本机面板走 `AirTTYLocalPTYSessionController.attachViaConnectionService` 中 `connectionService == nil` 的分支，提示的却是「本地连接服务尚未就绪」（`.daemonUnavailable`），而 MAS 版本根本没有本机终端。两处应统一成同一个结论，并告诉用户本机终端需要单独安装的组件（见 MAS 裁定 B）。
