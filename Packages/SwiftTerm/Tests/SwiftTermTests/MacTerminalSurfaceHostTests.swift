@@ -236,9 +236,7 @@ final class MacTerminalSurfaceHostTests: XCTestCase {
                 // While target session is frozen inside DEC 2026, fresh layer displays target clear color
                 // and offscreen capture / snapshot MUST remain nil (zero stale A-session leakage).
                 XCTAssertEqual(freshLayer.backgroundColor, TerminalMetalLayerSwapDriver.cgColor(from: targetClear))
-                if !useDoubleBind {
-                    XCTAssertGreaterThan(view.renderDiagnostics.submittedFrames, submitsBeforeBind, "Step \(step): clear frame must submit")
-                }
+                XCTAssertGreaterThan(view.renderDiagnostics.submittedFrames, submitsBeforeBind, "Step \(step): clear frame must submit")
                 XCTAssertNil(view.latestPresentedSnapshot)
                 XCTAssertNil(try captureOffscreenSync(from: view), "Step \(step): DEC 2026 must never leak prior session via offscreen capture")
 
