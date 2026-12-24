@@ -147,7 +147,7 @@ final class DaemonLaunchAgentController {
 
     /// Registers the bundled agent unless launchd already has it enabled or
     /// waiting for the user's approval, then reports that status. `.notFound`
-    /// is an agent that was never registered. A failed registration throws;
+    /// may be an agent that was never registered. A failed registration throws;
     /// the caller shows the system's text.
     func ensureRegistered() throws -> DaemonLaunchAgentStatus {
         #if SSHMON_MAS
