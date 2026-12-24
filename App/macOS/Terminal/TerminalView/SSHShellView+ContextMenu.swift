@@ -62,21 +62,30 @@ extension SSHShellView {
             menu.addItem(makeContextMenuItem(tr("打开链接"), action: #selector(contextOpenLink(_:)), representedObject: validURL))
             menu.addItem(makeContextMenuItem(tr("复制链接地址"), action: #selector(contextCopyLink(_:)), representedObject: validURL.absoluteString))
         case .localhost(let url, let port):
-            menu.addItem(makeContextMenuItem(
-                AppLanguageStore.shared.trFormat("一键端口转发并在浏览器打开 (:%lld)", port),
-                action: #selector(contextOpenSemanticLink(_:)),
-                representedObject: hit
-            ))
+            if openLocalhostDirectRequested != nil {
+                menu.addItem(makeContextMenuItem(
+                    AppLanguageStore.shared.trFormat("一键端口转发并在浏览器打开 (:%lld)", port),
+                    action: #selector(contextOpenSemanticLink(_:)),
+                    representedObject: hit
+                ))
+            }
             menu.addItem(makeContextMenuItem(tr("直接在本机打开链接"), action: #selector(contextOpenLocalhostDirect(_:)), representedObject: url))
             menu.addItem(makeContextMenuItem(tr("复制链接地址"), action: #selector(contextCopyLink(_:)), representedObject: url.absoluteString))
         case .file(let path, let line, _):
-            let editTitle = line.map { AppLanguageStore.shared.trFormat("在本地编辑器打开远程文件 (:%lld)", $0) }
-                ?? tr("在本地编辑器打开远程文件")
-            menu.addItem(makeContextMenuItem(editTitle, action: #selector(contextOpenSemanticLink(_:)), representedObject: hit))
             if openRemoteFileInQuickLookRequested != nil {
+                let editTitle = line.map { AppLanguageStore.shared.trFormat("在本地编辑器打开远程文件 (:%lld)", $0) }
+                    ?? tr("在本地编辑器打开远程文件")
+                menu.addItem(makeContextMenuItem(editTitle, action: #selector(contextOpenSemanticLink(_:)), representedObject: hit))
                 menu.addItem(makeContextMenuItem(tr("快速预览远程文件"), action: #selector(contextPreviewRemoteFile(_:)), representedObject: path))
+                menu.addItem(makeContextMenuItem(tr("复制远程文件路径"), action: #selector(contextCopyLink(_:)), representedObject: path))
+            } else {
+                let expanded = (path as NSString).expandingTildeInPath
+                if FileManager.default.fileExists(atPath: expanded) {
+                    let openTitle = line.map { AppLanguageStore.shared.trFormat("打开文件 (:%lld)", $0) } ?? tr("打开文件")
+                    menu.addItem(makeContextMenuItem(openTitle, action: #selector(contextOpenSemanticLink(_:)), representedObject: hit))
+                }
+                menu.addItem(makeContextMenuItem(tr("复制路径"), action: #selector(contextCopyLink(_:)), representedObject: path))
             }
-            menu.addItem(makeContextMenuItem(tr("复制远程文件路径"), action: #selector(contextCopyLink(_:)), representedObject: path))
         }
         menu.addItem(.separator())
     }

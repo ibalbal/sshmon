@@ -9,10 +9,13 @@ struct WorkbenchLocalTerminalStage: View {
         if let node = tab.rootNode {
             TerminalSplitTreeView(node: node, splitContainer: tab, mint: .accentColor,
                                   lineSeparator: Color(nsColor: .separatorColor)) { pane in
-                WorkbenchLocalTerminalPane(activeSession: pane) {
-                    restart(pane.id)
+                VStack(spacing: 0) {
+                    LocalTerminalHostChrome(host: pane.host, splitContainer: tab)
+                    WorkbenchLocalTerminalPane(activeSession: pane) {
+                        restart(pane.id)
+                    }
+                    .equatable()
                 }
-                .equatable()
                 .overlay {
                     if tab.hasSplits && tab.focusedSessionID == pane.id {
                         Rectangle().strokeBorder(Color.accentColor, lineWidth: 1.5).allowsHitTesting(false)

@@ -45,139 +45,32 @@ extension SSHTerminalSession {
         }
     }
 
-    func toggleOptionAsMeta() {
-        optionAsMeta.toggle()
-        terminal.optionAsMetaKey = optionAsMeta
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.optionAsMeta != optionAsMeta {
-                companion.optionAsMeta = optionAsMeta
-                companion.terminal.optionAsMetaKey = optionAsMeta
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredOptionAsMeta(optionAsMeta, defaults: appearanceStore.defaults)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
-    }
+    func toggleOptionAsMeta() { host.toggleOptionAsMeta() }
 
-    func toggleConfirmMultilinePaste() {
-        confirmMultilinePaste.toggle()
-        terminal.confirmMultilinePasteEnabled = confirmMultilinePaste
-        if !confirmMultilinePaste { pendingMultilinePaste = nil }
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.confirmMultilinePaste != confirmMultilinePaste {
-                companion.confirmMultilinePaste = confirmMultilinePaste
-                companion.terminal.confirmMultilinePasteEnabled = confirmMultilinePaste
-                if !confirmMultilinePaste { companion.pendingMultilinePaste = nil }
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredConfirmMultilinePaste(confirmMultilinePaste, defaults: appearanceStore.defaults)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
-    }
+    func toggleConfirmMultilinePaste() { host.toggleConfirmMultilinePaste() }
 
-    func toggleCopyOnSelect() {
-        copyOnSelect.toggle()
-        terminal.copyOnSelectEnabled = copyOnSelect
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.copyOnSelect != copyOnSelect {
-                companion.copyOnSelect = copyOnSelect
-                companion.terminal.copyOnSelectEnabled = copyOnSelect
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredCopyOnSelect(copyOnSelect, defaults: appearanceStore.defaults)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
-    }
+    func toggleCopyOnSelect() { host.toggleCopyOnSelect() }
 
     func toggleAllowOSC52Clipboard() {
         let next: TerminalOSC52Policy = (osc52Policy == .block) ? .allow : .block
         setOSC52Policy(next)
     }
 
-    func toggleAllowMouseReporting() {
-        allowMouseReporting.toggle()
-        terminal.allowMouseReporting = allowMouseReporting
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.allowMouseReporting != allowMouseReporting {
-                companion.allowMouseReporting = allowMouseReporting
-                companion.terminal.allowMouseReporting = allowMouseReporting
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredAllowMouseReporting(allowMouseReporting, defaults: appearanceStore.defaults)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
-    }
+    func toggleAllowMouseReporting() { host.toggleAllowMouseReporting() }
 
-    func toggleAllowRightClickMouseReporting() {
-        allowRightClickMouseReporting.toggle()
-        terminal.allowRightClickMouseReporting = allowRightClickMouseReporting
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.allowRightClickMouseReporting != allowRightClickMouseReporting {
-                companion.allowRightClickMouseReporting = allowRightClickMouseReporting
-                companion.terminal.allowRightClickMouseReporting = allowRightClickMouseReporting
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredRightClickMouseReporting(allowRightClickMouseReporting, defaults: appearanceStore.defaults)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
-    }
+    func toggleAllowRightClickMouseReporting() { host.toggleAllowRightClickMouseReporting() }
 
-    func resetTerminalState() {
-        terminal.resetTerminalModesPreservingHistory()
-        terminal.window?.makeFirstResponder(terminal)
-    }
+    func resetTerminalState() { host.resetTerminalState() }
 
-    func flashCopiedBanner() {
-        copiedBannerTask?.cancel()
-        if !copiedBannerVisible { copiedBannerVisible = true }
-        let token = UUID()
-        copiedBannerToken = token
-        copiedBannerTask = Task { @MainActor [weak self] in
-            defer {
-                if let self, self.copiedBannerToken == token { self.copiedBannerTask = nil }
-            }
-            do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
-            guard let self, !Task.isCancelled, self.copiedBannerToken == token else { return }
-            if self.copiedBannerVisible { self.copiedBannerVisible = false }
-        }
-    }
+    func flashCopiedBanner() { host.flashCopiedBanner() }
 
-    func stageMultilinePaste(_ pending: PendingTerminalPaste) {
-        pendingMultilinePaste = pending
-    }
+    func stageMultilinePaste(_ pending: PendingTerminalPaste) { host.stageMultilinePaste(pending) }
 
     func confirmPendingMultilinePaste(disableFuturePrompts: Bool = false) {
-        guard let staged = pendingMultilinePaste else { return }
-        pendingMultilinePaste = nil
-        if disableFuturePrompts && confirmMultilinePaste {
-            confirmMultilinePaste = false
-            terminal.confirmMultilinePasteEnabled = false
-            if let companions = _splitContainer?.companions {
-                for companion in companions where companion.confirmMultilinePaste {
-                    companion.confirmMultilinePaste = false
-                    companion.terminal.confirmMultilinePasteEnabled = false
-                    companion.pendingMultilinePaste = nil
-                }
-            }
-            if !isDemo {
-                SSHTerminalAppearance.savePreferredConfirmMultilinePaste(false, defaults: appearanceStore.defaults)
-                NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-            }
-        }
-        Task { @MainActor [weak self] in
-            _ = await self?.terminal.confirmPendingMultilinePaste(staged)
-        }
+        host.confirmPendingMultilinePaste(disableFuturePrompts: disableFuturePrompts)
     }
 
-    func cancelPendingMultilinePaste() {
-        pendingMultilinePaste = nil
-        terminal.window?.makeFirstResponder(terminal)
-    }
+    func cancelPendingMultilinePaste() { host.cancelPendingMultilinePaste() }
 
     func queueInitialDirectory(_ directory: String) {
         let trimmed = directory.trimmingCharacters(in: .whitespacesAndNewlines)

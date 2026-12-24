@@ -75,7 +75,7 @@ struct SSHSplitTreeView: View {
             )
 
             TerminalStickyCommandBannerSlot(
-                session: paneSession,
+                host: paneSession.host,
                 isDark: isDark,
                 primaryText: primaryText,
                 secondary: secondary,

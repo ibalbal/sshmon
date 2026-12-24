@@ -24,70 +24,6 @@ extension SSHTerminalSession {
         return ownWorkingDirectoryForNewTab
     }
 
-    func configureTerminalCallbacks() {
-        terminal.viewportChanged = { [weak self] in self?.refreshStickyCommandBanner() }
-        terminal.selectionDidChange = { [weak self] selected in
-            if self?.canCopy != selected { self?.canCopy = selected }
-        }
-        terminal.fontAdjustment = { [weak self] amount in self?.changeFont(by: amount) }
-        terminal.resetFontRequested = { [weak self] in self?.resetFont() }
-        terminal.clearRequested = { [weak self] in self?.clearScreen() }
-        terminal.toggleOptionAsMetaRequested = { [weak self] in self?.toggleOptionAsMeta() }
-        terminal.toggleCopyOnSelectRequested = { [weak self] in self?.toggleCopyOnSelect() }
-        terminal.toggleAllowOSC52Requested = { [weak self] in self?.toggleAllowOSC52Clipboard() }
-        terminal.selectOSC52PolicyRequested = { [weak self] policy in self?.setOSC52Policy(policy) }
-        terminal.osc52ConfirmRequested = { [weak self] text, byteCount in
-            self?.stageOSC52ClipboardRequest(text: text, byteCount: byteCount)
-        }
-        terminal.toggleAllowMouseReportingRequested = { [weak self] in self?.toggleAllowMouseReporting() }
-        terminal.toggleRightClickMouseReportingRequested = { [weak self] in self?.toggleAllowRightClickMouseReporting() }
-        terminal.toggleFontLigaturesRequested = { [weak self] in self?.toggleFontLigatures() }
-        terminal.toggleVisualBellRequested = { [weak self] in self?.toggleVisualBell() }
-        terminal.injectShellIntegrationRequested = { [weak self] in self?.injectShellIntegrationHook() }
-        terminal.resetTerminalStateRequested = { [weak self] in self?.resetTerminalState() }
-        terminal.clipboardCopiedFeedback = { [weak self] in self?.flashCopiedBanner() }
-        terminal.semanticCommandStateChangedHandler = { [weak self] in self?.refreshStickyCommandBanner() }
-        terminal.currentDirectoryProvider = { [weak self] in self?.ownWorkingDirectoryForNewTab }
-        terminal.semanticLinkOpened = { [weak self] hit, rawLink, params in
-            self?.handleSemanticLinkHit(hit, rawLink: rawLink, params: params) ?? false
-        }
-        terminal.openRemoteFileInQuickLookRequested = { [weak self] path in
-            self?.openRemoteFileFromTerminal(path: path, preferQuickLook: true)
-        }
-        terminal.openLocalhostDirectRequested = { [weak self] url in
-            self?.terminal.browserOpener(url)
-        }
-        terminal.openCommandPaletteRequested = onOpenCommandPalette
-        terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
-        terminal.requestControlRequested = { [weak self] in
-            guard let self else { return }
-            Task { @MainActor [weak self] in _ = await self?.requestControl() }
-        }
-        terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onTabShortcut?(.stepTab(delta)) }
-        terminal.selectTabIndexRequested = { [weak self] idx in self?.onTabShortcut?(.selectIndex(idx)) }
-        terminal.multilinePasteRequested = { [weak self] pending in self?.stageMultilinePaste(pending) }
-        terminal.pasteDeliveryFeedback = { [weak self] _, message in
-            self?.showStatusToast(message, durationMilliseconds: 3_000)
-        }
-
-        if !isDemo {
-            terminal.linkStatusSummaryProvider = { [weak self] in
-                guard let self, self.status == .connected || self.status == .connecting else { return nil }
-                let lang = AppLanguageStore.shared
-                guard let summary = self.routeSource.summary(languageCode: lang.resolvedLanguageCode) else { return nil }
-                return (lang.trFormat("当前链路：%@%@", summary, ""), self.isRelayFallback)
-            }
-            terminal.connectionMenuAction = { [weak self] in
-                guard let self else { return nil }
-                let lang = AppLanguageStore.shared
-                if self.isAutoReconnecting || self.status == .daemonRestarting {
-                    return (lang.tr("立即重试连接"), { [weak self] in self?.retryTransport() })
-                }
-                return nil
-            }
-        }
-    }
-
     // MARK: - Split Panes & Companion Session Factory (Same-Server + Cross-Server)
 
     func makeCompanionSplitSession(
@@ -125,16 +61,11 @@ extension SSHTerminalSession {
             companion.refreshAppearance(isDark: explicitDark)
         }
         companion.optionAsMeta = optionAsMeta
-        companion.terminal.optionAsMetaKey = optionAsMeta
         companion.confirmMultilinePaste = confirmMultilinePaste
-        companion.terminal.confirmMultilinePasteEnabled = confirmMultilinePaste
         companion.copyOnSelect = copyOnSelect
-        companion.terminal.copyOnSelectEnabled = copyOnSelect
         companion.shellIntegrationAutoInject = shellIntegrationAutoInject
         companion.allowMouseReporting = allowMouseReporting
-        companion.terminal.allowMouseReporting = allowMouseReporting
         companion.allowRightClickMouseReporting = allowRightClickMouseReporting
-        companion.terminal.allowRightClickMouseReporting = allowRightClickMouseReporting
         companion.refreshDimensions()
         return companion
     }
@@ -143,7 +74,8 @@ extension SSHTerminalSession {
     /// identity, so selections, registries and bot bindings that name it stay valid.
     func hostTab(_ id: TerminalTabID) {
         owningSplitContainer = nil
-        configureTerminalCallbacks()
+        installHostBindings()
+        configureSSHOnlyCallbacks()
         _splitContainer = TerminalSplitContainer(id: id, primarySession: self)
     }
 
@@ -175,34 +107,17 @@ extension SSHTerminalSession {
             if companion.ephemeralPortForwarder == nil { companion.ephemeralPortForwarder = ephemeralPortForwarder }
             if companion.existingBoundLocalPortProvider == nil { companion.existingBoundLocalPortProvider = existingBoundLocalPortProvider }
         }
-        container.bindBroadcast(companion)
-        companion.terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
-        companion.terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onTabShortcut?(.stepTab(delta)) }
-        companion.terminal.selectTabIndexRequested = { [weak self] idx in self?.onTabShortcut?(.selectIndex(idx)) }
-        companion.terminal.newTabInCurrentDirectoryRequested = { [weak self, weak companion] in
-            guard let self else { return }
-            if let companion { self.splitContainer.focus(companion.id, makeFirstResponder: false) }
-            self.onOpenTabInCurrentDirectory?()
+        companion.host.onNewTab = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
+        companion.host.onSwitchTab = { [weak self] delta in self?.onTabShortcut?(.stepTab(delta)) }
+        companion.host.onSelectTab = { [weak self] index in self?.onTabShortcut?(.selectIndex(index)) }
+        companion.host.onNewTabInDirectory = { [weak self, weak companion] in
+            if let companion { self?.splitContainer.focus(companion.id, makeFirstResponder: false) }
+            self?.onOpenTabInCurrentDirectory?()
         }
-        companion.terminal.openSFTPRequested = { [weak self] in self?.onOpenSFTP?() }
+        companion.host.onOpenSFTP = { [weak self] in self?.onOpenSFTP?() }
+        companion.host.onOpenCommandPalette = { [weak self] in self?.onOpenCommandPalette?() }
         companion.terminal.clipboard = terminal.clipboard
         companion.terminal.browserOpener = terminal.browserOpener
-        companion.terminal.toggleOptionAsMetaRequested = { [weak self, weak companion] in
-            guard let self else { companion?.toggleOptionAsMeta(); return }
-            self.toggleOptionAsMeta()
-        }
-        companion.terminal.toggleCopyOnSelectRequested = { [weak self, weak companion] in
-            guard let self else { companion?.toggleCopyOnSelect(); return }
-            self.toggleCopyOnSelect()
-        }
-        companion.terminal.toggleAllowMouseReportingRequested = { [weak self, weak companion] in
-            guard let self else { companion?.toggleAllowMouseReporting(); return }
-            self.toggleAllowMouseReporting()
-        }
-        companion.terminal.toggleRightClickMouseReportingRequested = { [weak self, weak companion] in
-            guard let self else { companion?.toggleAllowRightClickMouseReporting(); return }
-            self.toggleAllowRightClickMouseReporting()
-        }
         companion.didConnect = { [weak self] in self?.didConnect?() }
         companion.shouldLiveSyncDirectory = { [weak self, weak companion] in
             guard let self, let companion, companion.server.id == self.server.id else { return false }

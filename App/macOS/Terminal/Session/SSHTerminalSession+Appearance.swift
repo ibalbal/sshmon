@@ -82,27 +82,9 @@ extension SSHTerminalSession {
         }
     }
 
-    func changeFont(by amount: CGFloat) {
-        let baseSize = CGFloat(appearanceStore.fontSize)
-        let currentEffective = SSHTerminalAppearance.effectiveFontSize(
-            baseSize: appearanceStore.fontSize,
-            delta: temporaryFontSizeDelta
-        )
-        let nextEffective = SSHTerminalAppearance.effectiveFontSize(
-            baseSize: Double(currentEffective),
-            delta: amount
-        )
-        let nextDelta = nextEffective - baseSize
-        guard abs(nextDelta - temporaryFontSizeDelta) > 0.001 else { return }
-        temporaryFontSizeDelta = nextDelta
-        applyCurrentConfiguration(forceLayout: true)
-    }
+    func changeFont(by amount: CGFloat) { host.changeFont(by: amount) }
 
-    func resetFont() {
-        guard abs(temporaryFontSizeDelta) > 0.001 else { return }
-        temporaryFontSizeDelta = 0
-        applyCurrentConfiguration(forceLayout: true)
-    }
+    func resetFont() { host.resetFont() }
 
     func selectTheme(_ next: TerminalColorTheme) {
         appearanceStore.themeIDLight = next.rawValue
@@ -144,34 +126,10 @@ extension SSHTerminalSession {
         applyCurrentConfiguration(isDark: dark, forceLayout: false)
     }
 
+    /// Shell-integration injection is SSH-only. The shared input flags live on the host.
     func syncPlatformPreferences() {
         let savedShellHook = SSHTerminalAppearance.preferredShellIntegrationAutoInject(defaults: appearanceStore.defaults)
-        let savedMeta = SSHTerminalAppearance.preferredOptionAsMeta(defaults: appearanceStore.defaults)
-        let savedConfirmPaste = SSHTerminalAppearance.preferredConfirmMultilinePaste(defaults: appearanceStore.defaults)
-        let savedCopyOnSelect = SSHTerminalAppearance.preferredCopyOnSelect(defaults: appearanceStore.defaults)
-        let savedAllowMouseReporting = SSHTerminalAppearance.preferredAllowMouseReporting(defaults: appearanceStore.defaults)
-        let savedRightClickMouseReporting = SSHTerminalAppearance.preferredRightClickMouseReporting(defaults: appearanceStore.defaults)
         if shellIntegrationAutoInject != savedShellHook { shellIntegrationAutoInject = savedShellHook }
-        if optionAsMeta != savedMeta {
-            optionAsMeta = savedMeta
-            terminal.optionAsMetaKey = savedMeta
-        }
-        if confirmMultilinePaste != savedConfirmPaste {
-            confirmMultilinePaste = savedConfirmPaste
-            terminal.confirmMultilinePasteEnabled = savedConfirmPaste
-        }
-        if copyOnSelect != savedCopyOnSelect {
-            copyOnSelect = savedCopyOnSelect
-            terminal.copyOnSelectEnabled = savedCopyOnSelect
-        }
-        if allowMouseReporting != savedAllowMouseReporting {
-            allowMouseReporting = savedAllowMouseReporting
-            terminal.allowMouseReporting = savedAllowMouseReporting
-        }
-        if allowRightClickMouseReporting != savedRightClickMouseReporting {
-            allowRightClickMouseReporting = savedRightClickMouseReporting
-            terminal.allowRightClickMouseReporting = savedRightClickMouseReporting
-        }
     }
 
     func resolvedAppIsDark() -> Bool {
@@ -197,7 +155,7 @@ extension SSHTerminalSession {
         }
     }
 
-    private func applyCurrentConfiguration(isDark: Bool? = nil, forceLayout: Bool) {
+    func applyCurrentConfiguration(isDark: Bool? = nil, forceLayout: Bool) {
         MacTerminalConfigurationSync.apply(
             to: terminal,
             store: appearanceStore,

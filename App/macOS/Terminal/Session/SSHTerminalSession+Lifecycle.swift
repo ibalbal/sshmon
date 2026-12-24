@@ -172,15 +172,9 @@ extension SSHTerminalSession {
         fallbackOwnedSFTPSession?.stop()
         TerminalApprovalRegistry.shared.remove(paneID: id)
         bellToken = UUID(); bellTask?.cancel(); bellTask = nil
-        copiedBannerToken = UUID(); copiedBannerTask?.cancel(); copiedBannerTask = nil
-        statusToastToken = UUID(); statusToastTask?.cancel(); statusToastTask = nil
-        copiedBannerVisible = false
+        host.cancelTransientChrome()
         bellActive = false
-        overlayState.statusToastMessage = nil
-        overlayState.pendingOSC52Clipboard = nil
         overlayState.pendingLocalhostForward = nil
-        overlayState.stickyCommandBanner = nil
-        overlayState.pendingMultilinePaste = nil
         overlayState.reconnectStartedAt = nil
         broadcastPasteBarrier = nil
         terminal.cancelPendingFocusRequest()
