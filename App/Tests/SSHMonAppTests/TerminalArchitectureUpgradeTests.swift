@@ -334,12 +334,12 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         let modelSession = try XCTUnwrap(appModel.terminalSession(for: modelHost.id))
         let bound3000 = try await appModel.establishEphemeralLocalPortForward(
             for: modelHost.id,
-            ownerSessionID: modelSession.id,
+            ownerSessionID: modelSession.id.rawValue,
             remotePort: 3000
         )
         let bound5173 = try await appModel.establishEphemeralLocalPortForward(
             for: modelHost.id,
-            ownerSessionID: modelSession.id,
+            ownerSessionID: modelSession.id.rawValue,
             remotePort: 5173
         )
         XCTAssertEqual(appModel.existingActiveBoundLocalPort(for: modelHost.id, remotePort: 3000), bound3000)

@@ -28,8 +28,8 @@ final class WorkbenchWave2ScreenshotTests: XCTestCase {
         let model = AppModel(isDemo: true, initialServers: servers)
         let now = Date()
 
-        let localWorkingID = UUID()
-        let localIdleID = UUID()
+        let localWorkingID = TerminalTabID()
+        let localIdleID = TerminalTabID()
         model.workbenchApp.localSessions = [
             WorkbenchSessionItem(
                 id: localWorkingID, nodeID: WorkbenchNodeItem.localMacNodeID,
@@ -98,7 +98,7 @@ final class WorkbenchWave2ScreenshotTests: XCTestCase {
 
         // 4. Light mode `This Mac` with 4-tab `[Diff | Git | CI | 时间线]` inspector + pending approval bar
         let approval = WorkbenchPendingApproval(
-            id: "demo-appr-1", sessionID: localWorkingID, nodeID: WorkbenchNodeItem.localMacNodeID,
+            id: "demo-appr-1", requester: .pane(TerminalPaneID()), nodeID: WorkbenchNodeItem.localMacNodeID,
             nodeTitle: "This Mac", agentKind: .claude, toolName: "Bash",
             commandPreview: "xcodebuild test -scheme SSHMon -only-testing:SSHMonAppTests",
             targetPath: "~/ios/sshmon", riskTier: .tierB, createdAt: now, expiresAt: now.addingTimeInterval(240)

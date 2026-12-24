@@ -48,7 +48,7 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
         standaloneRemote.core?.send(.text("\u{1b}[32m2026-12-08 13:42:09\u{1b}[0m POST /v1/agent/quotas/report 200 0.9ms\r\n"))
         standaloneRemote.core?.send(.text("\u{1b}[36mops@prod-api-01\u{1b}[0m:\u{1b}[34m/srv/airtty-api\u{1b}[0m$ "))
 
-        let localStandaloneID = UUID()
+        let localStandaloneID = TerminalTabID()
         model.workbenchApp.localSessions = [
             WorkbenchSessionItem(
                 id: localStandaloneID,
@@ -203,13 +203,12 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
         state.terminalCmdKBarVisible = false
         model.meshController.status.loggedIn = false
         model.meshController.status.user = nil
-        let pausedSID = pausedBot.activeSessionID ?? pausedBot.id
-        if let term = model.session(byTabID: pausedSID) {
-            term.core?.send(.text("\r\n\u{1b}[33m⏳ Rate limit reached (5h window 0% left). Scheduled auto-resume queued.\u{1b}[0m\r\n"))
-        }
+        let pausedTab = try XCTUnwrap(pausedBot.activeSessionID.flatMap(model.session(byTabID:)))
+        pausedTab.core?.send(.text("\r\n\u{1b}[33m⏳ Rate limit reached (5h window 0% left). Scheduled auto-resume queued.\u{1b}[0m\r\n"))
+        // The approval comes from the pane the paused Bot's tab shows.
         let tierBApproval = WorkbenchPendingApproval(
             id: "demo-bot-tierb",
-            sessionID: pausedSID,
+            requester: .pane(pausedTab.splitContainer.displaySession.id),
             nodeID: servers[2].id,
             nodeTitle: "mysql-primary",
             agentKind: .claude,

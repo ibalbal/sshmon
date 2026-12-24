@@ -37,7 +37,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         XCTAssertFalse(container.hasSplits)
         XCTAssertTrue(container.canSplit)
         XCTAssertTrue(container.contains(primary.id))
-        XCTAssertFalse(container.contains(UUID()))
+        XCTAssertFalse(container.contains(TerminalPaneID()))
     }
 
     // MARK: - A2: Horizontal & vertical splits
@@ -164,11 +164,11 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         var factoryCalls = 0
         primary.crossServerSessionFactory = { resolvedServer, _, explicitID in
             factoryCalls += 1
-            return SSHTerminalSession(id: explicitID ?? UUID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
+            return SSHTerminalSession(id: explicitID ?? TerminalPaneID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
 
         // Invalid explicit target must be rejected BEFORE calling companion factory.
-        XCTAssertNil(container.split(axis: .horizontal, from: UUID()))
+        XCTAssertNil(container.split(axis: .horizontal, from: TerminalPaneID()))
         XCTAssertEqual(factoryCalls, 0)
         XCTAssertEqual(container.paneCount, 1)
         XCTAssertTrue(container.companions.isEmpty)
@@ -192,7 +192,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         factoryCalls = 0
         primary.crossServerSessionFactory = { resolvedServer, _, explicitID in
             factoryCalls += 1
-            return SSHTerminalSession(id: explicitID ?? UUID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
+            return SSHTerminalSession(id: explicitID ?? TerminalPaneID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
 
         var created: [SSHTerminalSession] = []

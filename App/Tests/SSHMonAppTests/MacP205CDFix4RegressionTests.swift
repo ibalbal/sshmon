@@ -321,7 +321,7 @@ final class MacP205CDFix4RegressionTests: XCTestCase {
         XCTAssertNotEqual(wsStandalone.id, wsBotSession.id)
         XCTAssertTrue(
             WorkbenchStageResolution.isStandaloneSession(
-                wsStandalone.id,
+                wsStandalone.tabID,
                 botOwnedSessionIDs: model.workbenchBotStore.ownedSessionIDs
             )
         )

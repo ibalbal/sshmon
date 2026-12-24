@@ -25,9 +25,9 @@ extension MacColdRestoreAndLifecycleTests {
 
     func testColdRestoredBotTerminalSyncsEveryPane() async throws {
         let model = try botSyncModel()
-        let tabID = UUID()
-        let first = UUID()
-        let second = UUID()
+        let tabID = TerminalTabID()
+        let first = TerminalPaneID()
+        let second = TerminalPaneID()
         var tree = TerminalSplitTree(leaf: first)
         tree.split(first, axis: .horizontal, inserting: second)
         model.restoreLocalTab(.init(tabID: tabID, serverID: botMac, isLocal: true, isForeground: true, splitTree: tree,
@@ -174,11 +174,11 @@ extension MacColdRestoreAndLifecycleTests {
             + "\u{1b}]133;C\u{07}\(output)\r\n\u{1b}]133;D;0\u{07}")
     }
 
-    private func synced(_ model: AppModel, _ command: String, tab tabID: UUID) -> [WorkbenchBotMessage] {
+    private func synced(_ model: AppModel, _ command: String, tab tabID: TerminalTabID) -> [WorkbenchBotMessage] {
         model.workbenchBotStore.bots.flatMap(\.messages).filter { $0.sessionID == tabID && $0.command == command }
     }
 
-    private func waitSynced(_ model: AppModel, _ command: String, tab tabID: UUID) async throws {
+    private func waitSynced(_ model: AppModel, _ command: String, tab tabID: TerminalTabID) async throws {
         try await waitForAirTTYTerminalState("\(command) synced to the tab's bot") {
             !self.synced(model, command, tab: tabID).isEmpty
         }

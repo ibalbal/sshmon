@@ -22,8 +22,8 @@ extension MacColdRestoreAndLifecycleTests {
         }
     }
 
-    private func tabRecord(_ tabID: UUID, server: UUID, isLocal: Bool,
-                           leaves: [(UUID, String)]) -> MacWorkspaceLayoutManifest.TabRecord {
+    private func tabRecord(_ tabID: TerminalTabID, server: UUID, isLocal: Bool,
+                           leaves: [(TerminalPaneID, String)]) -> MacWorkspaceLayoutManifest.TabRecord {
         var tree = TerminalSplitTree(leaf: leaves[0].0)
         for leaf in leaves.dropFirst() { tree.split(tree.leaves.last!, axis: .horizontal, inserting: leaf.0) }
         return .init(tabID: tabID, serverID: server, isLocal: isLocal, splitTree: tree,
@@ -36,7 +36,7 @@ extension MacColdRestoreAndLifecycleTests {
     func testRemoteTabKeepsIdentityAndBotAfterFirstPaneClosesAcrossColdRestore() async throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "tab-host", host: "10.40.0.5", username: "ops", usesSSHConfig: false)
-        let tabID = UUID(), first = UUID(), second = UUID()
+        let tabID = TerminalTabID(), first = TerminalPaneID(), second = TerminalPaneID()
         let writer = try makeIsolatedTestHarness(servers: [server])
         scheduleDirectoryCleanup(writer.stateDir)
         await writer.model.coldRestoreTask?.value
@@ -95,7 +95,7 @@ extension MacColdRestoreAndLifecycleTests {
     func testFirstLeafLostOnColdRestoreKeepsTabAndSelection() async throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "lost-host", host: "10.40.0.6", username: "ops", usesSSHConfig: false)
-        let remoteTab = UUID(), localTab = UUID(), remoteLive = UUID(), localLive = UUID()
+        let remoteTab = TerminalTabID(), localTab = TerminalTabID(), remoteLive = TerminalPaneID(), localLive = TerminalPaneID()
         let writer = try makeIsolatedTestHarness(servers: [server])
         scheduleDirectoryCleanup(writer.stateDir)
         await writer.model.coldRestoreTask?.value
@@ -103,8 +103,8 @@ extension MacColdRestoreAndLifecycleTests {
         await writer.model.shutdown()
         try writer.model.workspaceLayoutStore.save(.init(
             workbenchTabs: [
-                tabRecord(remoteTab, server: server.id, isLocal: false, leaves: [(UUID(), "gone-r"), (remoteLive, "live-r")]),
-                tabRecord(localTab, server: tabMac, isLocal: true, leaves: [(UUID(), "gone-l"), (localLive, "live-l")])
+                tabRecord(remoteTab, server: server.id, isLocal: false, leaves: [(TerminalPaneID(), "gone-r"), (remoteLive, "live-r")]),
+                tabRecord(localTab, server: tabMac, isLocal: true, leaves: [(TerminalPaneID(), "gone-l"), (localLive, "live-l")])
             ],
             windows: [
                 .workbench(windowID: UUID(), frameString: nil, selectedNodeID: server.id, selectedTabID: remoteTab),
@@ -150,7 +150,7 @@ extension MacColdRestoreAndLifecycleTests {
         await model.refreshSessions(on: "peer")
         let row = try XCTUnwrap(model.directoryRows.first { $0.openTab?.paneID == first.id })
         XCTAssertEqual(row.openTab?.tabID, first.tabID)
-        XCTAssertNotEqual(first.tabID, first.id, "A tab UUID never names one of its panes")
+        XCTAssertNotEqual(first.tabID.rawValue, first.id.rawValue, "A tab UUID never names one of its panes")
         try await model.manage(.focus, target: model.managementTarget(row))
         XCTAssertEqual(first.splitContainer.focusedSessionID, first.id)
         await model.shutdown()
@@ -173,7 +173,7 @@ extension MacColdRestoreAndLifecycleTests {
             return pane
         }
         let first = pane(), sibling = pane()
-        let tabID = UUID()
+        let tabID = TerminalTabID()
         model.registerLocalPTYSession(first, as: tabID)
         let tab = try XCTUnwrap(model.workbenchApp.localTabs[tabID])
         var tree = TerminalSplitTree(leaf: first.id)

@@ -114,7 +114,7 @@ final class WorkbenchShellTests: XCTestCase {
         let now = Date()
         let tierC = WorkbenchPendingApproval(
             id: "appr-c",
-            sessionID: UUID(),
+            requester: .pane(TerminalPaneID()),
             nodeID: WorkbenchNodeItem.localMacNodeID,
             nodeTitle: "This Mac",
             agentKind: .claude,
@@ -127,7 +127,7 @@ final class WorkbenchShellTests: XCTestCase {
         )
         let tierB = WorkbenchPendingApproval(
             id: "appr-b",
-            sessionID: UUID(),
+            requester: .pane(TerminalPaneID()),
             nodeID: WorkbenchNodeItem.localMacNodeID,
             nodeTitle: "This Mac",
             agentKind: .codex,
@@ -162,7 +162,7 @@ final class WorkbenchShellTests: XCTestCase {
         // Subsequent matching Tier B request IS silently auto-approved and increments `autoApprovedCount`.
         let tierBFollowup = WorkbenchPendingApproval(
             id: "appr-b-2",
-            sessionID: tierB.sessionID,
+            requester: tierB.requester,
             nodeID: tierB.nodeID,
             nodeTitle: "This Mac",
             agentKind: .codex,
@@ -202,7 +202,7 @@ final class WorkbenchShellTests: XCTestCase {
         XCTAssertEqual(model.workbenchApp.localSessions.first?.directory, "~/repo")
         XCTAssertEqual(model.workbenchApp.localSessions.first?.launchCommand, "claude")
 
-        let hookSessionID = UUID()
+        let hookSessionID = TerminalTabID()
         var hookCalled = false
         model.workbenchApp.onSpawnLocalPTYSession = { request in
             hookCalled = true
@@ -286,31 +286,21 @@ final class WorkbenchShellTests: XCTestCase {
 
     @MainActor
     func testInlineApprovalDoesNotLeakAcrossSiblingSessionsOnSameNode() {
-        let sessionA = WorkbenchSessionItem(
-            id: UUID(), nodeID: WorkbenchNodeItem.localMacNodeID, title: "claude",
-            directory: "~", statusText: "ok", isConnected: true, isDetached: false,
-            hasUnreadOutput: false, launchCommand: "claude",
-            agentKind: .claude, turnState: .waitingApproval, pendingApproval: nil, isDemoPreview: true
-        )
-        let sessionB = WorkbenchSessionItem(
-            id: UUID(), nodeID: WorkbenchNodeItem.localMacNodeID, title: "zsh",
-            directory: "~", statusText: "ok", isConnected: true, isDetached: false,
-            hasUnreadOutput: false, launchCommand: nil,
-            agentKind: nil, turnState: .idle, pendingApproval: nil, isDemoPreview: true
-        )
+        // Sibling tabs on one node: the approval names a pane of A and never shows on B.
+        let paneOfA = TerminalPaneID(), paneOfB = TerminalPaneID()
         let now = Date()
         let approvalForA = WorkbenchPendingApproval(
-            id: "appr-a", sessionID: sessionA.id, nodeID: WorkbenchNodeItem.localMacNodeID,
+            id: "appr-a", requester: .pane(paneOfA), nodeID: WorkbenchNodeItem.localMacNodeID,
             nodeTitle: "This Mac", agentKind: .claude, toolName: "Bash",
             commandPreview: "git push", targetPath: nil, riskTier: .tierC,
             createdAt: now, expiresAt: now.addingTimeInterval(300)
         )
         XCTAssertEqual(
-            WorkbenchRootView.matchingApproval(in: [approvalForA], remoteTerminal: nil, localPaneIDs: [sessionA.id])?.id,
+            WorkbenchRootView.matchingApproval(in: [approvalForA], remoteTerminal: nil, localPaneIDs: [paneOfA])?.id,
             "appr-a"
         )
         XCTAssertNil(
-            WorkbenchRootView.matchingApproval(in: [approvalForA], remoteTerminal: nil, localPaneIDs: [sessionB.id])
+            WorkbenchRootView.matchingApproval(in: [approvalForA], remoteTerminal: nil, localPaneIDs: [paneOfB])
         )
     }
 
@@ -328,9 +318,9 @@ final class WorkbenchShellTests: XCTestCase {
         XCTAssertFalse(model.existingSFTPSession(for: hostID)?.isPresented == true)
 
         let now = Date()
-        let localID = UUID()
+        let localID = TerminalTabID()
         let localApproval = WorkbenchPendingApproval(
-            id: "local-1", sessionID: localID, nodeID: WorkbenchNodeItem.localMacNodeID,
+            id: "local-1", requester: .pane(TerminalPaneID()), nodeID: WorkbenchNodeItem.localMacNodeID,
             nodeTitle: "This Mac", agentKind: .claude, toolName: "Edit",
             commandPreview: "edit a.swift", targetPath: nil, riskTier: .tierB,
             createdAt: now, expiresAt: now.addingTimeInterval(300)

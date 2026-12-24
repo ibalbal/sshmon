@@ -156,7 +156,7 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
             .appendingPathComponent("\(tab3Corrupt.id.uuidString).checkpoint")
         XCTAssertTrue(FileManager.default.fileExists(atPath: corruptURL.path))
         let corruptCheckpoint = TerminalCheckpoint(
-            sessionID: tab3Corrupt.id,
+            sessionID: tab3Corrupt.id.rawValue,
             ptySessionID: pty4ID,
             streamOffset: 900,
             shellGeneration: 1,
@@ -399,8 +399,8 @@ final class MacColdRestoreAndLifecycleTests: XCTestCase {
         XCTAssertFalse(detachHandle.isClosed)
         let login = try XCTUnwrap(model.trustedIdentityProvider.activeLogin)
         let savedReads = try await model.terminalCheckpointStore.all(for: login)
-        XCTAssertTrue(savedReads.contains { $0.checkpoint?.sessionID == tabEnded.id }, "Closing an ended pane must keep history")
-        XCTAssertTrue(savedReads.contains { $0.checkpoint?.sessionID == tabDetach.id }, "Detach must persist final checkpoint")
+        XCTAssertTrue(savedReads.contains { $0.checkpoint?.sessionID == tabEnded.id.rawValue }, "Closing an ended pane must keep history")
+        XCTAssertTrue(savedReads.contains { $0.checkpoint?.sessionID == tabDetach.id.rawValue }, "Detach must persist final checkpoint")
 
         // 2F. Cancel never means termination. Only history deletion is offered.
         let alert = MacTerminalCloseConfirmation.makeForgetAlert(title: "prod-web", hasLiveSessions: true)

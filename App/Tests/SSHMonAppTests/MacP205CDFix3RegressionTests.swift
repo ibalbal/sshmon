@@ -64,7 +64,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         )
         XCTAssertEqual(
             model.captureActiveWorkbenchWriteTarget(in: controller.state, window: controller.window)?.sessionID,
-            childSession.id
+            childSession.id.rawValue
         )
 
         // Narrow the window below minimumBotSplitStageWidth (860pt) and IMMEDIATELY submit a review note
@@ -207,7 +207,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         XCTAssertTrue(sharedSession.terminal.window !== unmountedController.window)
         XCTAssertEqual(
             model.captureActiveWorkbenchWriteTarget(in: mountedController.state, window: mountedController.window)?.sessionID,
-            sharedSession.id,
+            sharedSession.id.rawValue,
             "Window that actually mounts the terminal view must capture its writeTarget"
         )
         XCTAssertNil(
@@ -275,7 +275,7 @@ final class MacP205CDFix3RegressionTests: XCTestCase {
         let boundPane2Target = try XCTUnwrap(
             model.captureActiveWorkbenchWriteTarget(in: controller.state, window: controller.window)
         )
-        XCTAssertEqual(boundPane2Target.sessionID, pane2.id)
+        XCTAssertEqual(boundPane2Target.sessionID, pane2.id.rawValue)
 
         let (pane2Writes, pane2Receipt) = AsyncStream<Data>.makeStream()
         defer { pane2Receipt.finish() }

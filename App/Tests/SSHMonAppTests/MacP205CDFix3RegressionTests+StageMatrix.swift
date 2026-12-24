@@ -108,7 +108,7 @@ extension MacP205CDFix3RegressionTests {
             let expected: WorkbenchStageContent
         }
 
-        let missingSessionID = UUID()
+        let missingSessionID = TerminalTabID()
         let cases: [MatrixCase] = [
             MatrixCase(
                 label: "empty-nil-selection",
@@ -274,7 +274,7 @@ extension MacP205CDFix3RegressionTests {
                 guard resolved == testCase.expected else { return false }
                 let mountedShells = Self.collectMountedShellViews(in: controller.window.contentView)
                 if let expectedID = testCase.expected.terminalSessionID {
-                    return mountedShells.contains(where: { $0.driver?.id == expectedID })
+                    return mountedShells.contains(where: { $0.driver?.id == expectedID.rawValue })
                 }
                 return mountedShells.isEmpty
             }
@@ -293,7 +293,7 @@ extension MacP205CDFix3RegressionTests {
             )
             XCTAssertEqual(
                 model.captureActiveWorkbenchWriteTarget(in: controller.state, window: controller.window)?.sessionID,
-                resolved.terminalSessionID,
+                resolved.terminalSessionID?.rawValue,
                 "Case \(testCase.label): captured writeTarget must equal resolve(...).terminalSessionID"
             )
         }
@@ -301,7 +301,7 @@ extension MacP205CDFix3RegressionTests {
         let peer = model.createAdditionalWorkbenchWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: false)
         model.selectWorkbenchSession(nodeID: WorkbenchNodeItem.localMacNodeID, sessionID: standaloneLocalTab, in: peer)
         try await waitForAirTTYTerminalState("local palette target") {
-            model.captureActiveWorkbenchWriteTarget(in: peer.state, window: peer.window)?.sessionID == standaloneLocal.id
+            model.captureActiveWorkbenchWriteTarget(in: peer.state, window: peer.window)?.sessionID == standaloneLocal.id.rawValue
         }
         let palette = TerminalCommandPaletteController(snippetStore: TerminalSnippetStore(defaults: .init()))
         // Palette delivery uses immediate writes. PTY write histories don't publish Observation changes.
@@ -348,25 +348,25 @@ extension MacP205CDFix3RegressionTests {
     private static func renderedStageTerminalID(
         in root: NSView?,
         model: AppModel
-    ) -> UUID? {
+    ) -> TerminalPaneID? {
         let mounted = collectMountedShellViews(in: root)
         guard !mounted.isEmpty else { return nil }
         // First check SwiftUI-exposed stage accessibility identifier if present on hosting tree.
         for identifier in collectAccessibilityIdentifiers(in: root) {
             if let exposedID = WorkbenchStageAccessibility.terminalSessionID(fromIdentifier: identifier),
-               mounted.contains(where: { $0.driver?.id == exposedID }) {
+               mounted.contains(where: { $0.driver?.id == exposedID.rawValue }) {
                 return exposedID
             }
         }
         // Derive directly from the mounted live `SSHShellView`s in the stage hierarchy.
         if mounted.count == 1 {
-            return mounted[0].driver?.id
+            return mounted[0].driver.map { TerminalPaneID($0.id) }
         }
         // Multiple mounted panes belong to a remote split tree; identify the focused displayed pane.
         let mountedIDs = Set(mounted.compactMap { $0.driver?.id })
         for tab in model.terminalSessions {
             let displayed = tab.splitContainer.displaySession.id
-            if mountedIDs.contains(displayed) {
+            if mountedIDs.contains(displayed.rawValue) {
                 return displayed
             }
         }
@@ -429,7 +429,7 @@ extension MacP205CDFix3RegressionTests {
     func makeConnectedLocalPTY(
         in model: AppModel,
         title: String
-    ) async throws -> (LocalPTYSession, ControlledTerminalPTYTransport, tab: UUID) {
+    ) async throws -> (LocalPTYSession, ControlledTerminalPTYTransport, tab: TerminalTabID) {
         let request = WorkbenchLaunchRequest(
             nodeID: WorkbenchNodeItem.localMacNodeID,
             directory: "~",
@@ -454,7 +454,7 @@ extension MacP205CDFix3RegressionTests {
             hostingResolver: DemoTerminalHostingResolver(),
             size: TerminalSize(cols: 80, rows: 24)
         )
-        let tab = UUID()
+        let tab = TerminalTabID()
         model.registerLocalPTYSession(session, as: tab)
         try await waitForAirTTYTerminalState("local PTY \(title) attached") {
             session.isRunning && session.isConnected && session.core?.writeTarget != nil

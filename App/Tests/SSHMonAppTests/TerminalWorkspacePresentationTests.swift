@@ -195,7 +195,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertTrue(workbench.window.isVisible)
 
         // Clicking terminal for A again dismisses hover preview and brings existing tab A to front without duplicating it.
-        let initialTabID = try XCTUnwrap(model.existingTerminalSession(for: a)).id
+        let initialTabID = try XCTUnwrap(model.existingTerminalSession(for: a)).tabID
         dock.openTerminal(for: a)
         XCTAssertFalse(dock.preview.isVisible)
         XCTAssertEqual(model.sessions(for: a).count, 1)

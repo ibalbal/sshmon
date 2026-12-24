@@ -63,13 +63,13 @@ extension MacColdRestoreAndLifecycleTests {
         XCTAssertEqual(a.splitContainer.leafIDs, [b.id])
         let detached = try XCTUnwrap(model.directoryRows.first { $0.id == old.id })
         XCTAssertNil(detached.openTab)
-        XCTAssertEqual(detached.checkpoint?.sessionID, a.id)
+        XCTAssertEqual(detached.checkpoint?.sessionID, a.id.rawValue)
         try await model.manage(live ? .attach : .viewHistory, target: model.managementTarget(detached))
         let ref = try XCTUnwrap(model.directoryRows.first { $0.id == old.id }?.openTab)
         XCTAssertNotEqual(ref.tabID, originalTab)
         XCTAssertEqual(ref.paneID, a.id)
         let opened = try XCTUnwrap(model.directoryPane(ref))
-        XCTAssertEqual(opened.core?.id, a.id)
+        XCTAssertEqual(opened.core?.id, a.id.rawValue)
         _ = try await waitForAirTTYTerminalOutput(opened, containing: "private screen A")
         if live {
             let resumed = try await nextAirTTYTestEvent(h.service.openedPTYHandles, "A resumed")
@@ -130,7 +130,7 @@ extension MacColdRestoreAndLifecycleTests {
         model.removeSettledRemoteTab(session.tabID)
         let account = try XCTUnwrap(model.trustedIdentityProvider.activeLogin)
         let archives = try await model.terminalCheckpointStore.all(for: account)
-        let read = try XCTUnwrap(archives.first { $0.checkpoint?.sessionID == session.id })
+        let read = try XCTUnwrap(archives.first { $0.checkpoint?.sessionID == session.id.rawValue })
         let restored = try XCTUnwrap(model.makeTerminalSession(for: server.id, explicitID: session.id))
         restored.startRestored(read: read, intent: .new, restorationMode: .historyOnly)
         let core = try XCTUnwrap(restored.core)
@@ -178,7 +178,7 @@ extension MacColdRestoreAndLifecycleTests {
             isDemo: false, isDark: true, defaults: h.defaults, appearanceStore: model.terminalAppearanceStore,
             connectionService: nil, localPTYLauncher: nil, checkpoints: model.terminalCheckpointStore
         )
-        let tabID = UUID()
+        let tabID = TerminalTabID()
         model.registerLocalPTYSession(session, as: tabID)
         session.controller.startCustomTransport(ControlledTerminalPTYTransport())
         try await waitForAirTTYTerminalState("local attached") { session.isConnected && session.isRunning }

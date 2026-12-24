@@ -13,8 +13,8 @@ extension MacColdRestoreAndLifecycleTests {
         let writer = try makeIsolatedTestHarness(servers: [])
         scheduleDirectoryCleanup(writer.stateDir)
         await writer.model.coldRestoreTask?.value
-        let tabID = UUID()
-        let paneID = UUID()
+        let tabID = TerminalTabID()
+        let paneID = TerminalPaneID()
         let leaf = MacColdRestorePlan.LeafPlan(sessionID: paneID, serverID: mac, isLocal: true, instanceNumber: 1,
             splitPaneSlot: 0, localDirectory: "/tmp", checkpointRead: nil,
             openIntent: .restore(.init(ptySessionID: "local-bot", resumeOffset: 0, attachIntent: .observe, controlLease: nil)),
@@ -60,7 +60,7 @@ extension MacColdRestoreAndLifecycleTests {
         let transport = ControlledTerminalPTYTransport()
         pane.controller.startCustomTransport(transport, hostingResolver: DemoTerminalHostingResolver(),
                                              size: TerminalSize(cols: 80, rows: 24))
-        let tabID = UUID()
+        let tabID = TerminalTabID()
         model.registerLocalPTYSession(pane, as: tabID)
         try await waitForAirTTYTerminalState("local PTY attached") { pane.isRunning && pane.isConnected }
         let bot = model.workbenchBotStore.createBot(name: "Local", primaryNodeID: mac, initialSessionID: tabID)
@@ -84,7 +84,7 @@ extension MacColdRestoreAndLifecycleTests {
         let tab = try XCTUnwrap(model.workbenchApp.localTabs[tabID])
         let asking = try XCTUnwrap(tab.split(axis: .horizontal, from: tab.leafIDs.first))
         let now = Date()
-        let approval = WorkbenchPendingApproval(id: "local-ask", sessionID: asking.id, nodeID: mac, nodeTitle: "This Mac",
+        let approval = WorkbenchPendingApproval(id: "local-ask", requester: .pane(asking.id), nodeID: mac, nodeTitle: "This Mac",
             agentKind: .claude, toolName: "Bash", commandPreview: "git push", targetPath: nil, riskTier: .tierB,
             createdAt: now, expiresAt: now.addingTimeInterval(300))
         XCTAssertTrue(model.enqueueWorkbenchApproval(approval))
@@ -94,8 +94,9 @@ extension MacColdRestoreAndLifecycleTests {
         XCTAssertEqual(WorkbenchRootView.matchingApproval(in: model.allWorkbenchPendingApprovals, remoteTerminal: nil,
                                                           localPaneIDs: tab.leafIDs)?.id, approval.id)
         let bot = model.workbenchBotStore.createBot(name: "Local", primaryNodeID: mac, initialSessionID: tabID)
-        XCTAssertTrue(model.workbenchApp.paneIDs(boundTo: bot).contains(asking.id))
-        XCTAssertEqual(model.workbenchApp.boundSessionID(forPane: asking.id), tabID)
+        XCTAssertTrue(model.requesters(boundTo: bot).contains(.pane(asking.id)))
+        XCTAssertEqual(model.tabID(containingPane: asking.id), tabID)
+        XCTAssertEqual(model.bot(requesting: approval.requester)?.id, bot.id)
         await model.shutdown()
     }
 }

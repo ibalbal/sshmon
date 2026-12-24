@@ -129,7 +129,7 @@ extension MacColdRestoreAndLifecycleTests {
         try await h.model.removeTerminalHost(b.id).value
         await pane.core?.saveCheckpoint()
         await h.model.readSessionArchives()
-        XCTAssertEqual(h.model.sessionCatalog.checkpoints.map(\.sessionID), [root.id])
+        XCTAssertEqual(h.model.sessionCatalog.checkpoints.map(\.sessionID), [root.id.rawValue])
         XCTAssertEqual(retiring.detachCount, 1)
         XCTAssertEqual(retiring.closeRequestCount, 0)
         XCTAssertEqual(keep.detachCount, 0)
@@ -215,7 +215,7 @@ extension MacColdRestoreAndLifecycleTests {
         XCTAssertEqual(first.closeRequestCount, 0)
         XCTAssertEqual(root.splitContainer.leafIDs, [root.id])
         await h.model.readSessionArchives()
-        XCTAssertEqual(Set(h.model.sessionCatalog.checkpoints.map(\.sessionID)), [root.id, other.id])
+        XCTAssertEqual(Set(h.model.sessionCatalog.checkpoints.map(\.sessionID)), [root.id.rawValue, other.id.rawValue])
         await h.model.shutdown()
     }
 }
@@ -297,7 +297,7 @@ extension MacColdRestoreAndLifecycleTests {
         await session.detach()
         model.removeSettledRemoteTab(session.tabID)
         await model.readSessionArchives()
-        let row = try XCTUnwrap(model.directoryRows.first { $0.checkpoint?.sessionID == session.id })
+        let row = try XCTUnwrap(model.directoryRows.first { $0.checkpoint?.sessionID == session.id.rawValue })
         XCTAssertNil(row.openTab)
         try await model.manage(.forgetHistory, target: model.managementTarget(row))
         XCTAssertTrue(model.sessionCatalog.checkpoints.isEmpty)

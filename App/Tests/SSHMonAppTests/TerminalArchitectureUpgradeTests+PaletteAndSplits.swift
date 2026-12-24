@@ -228,7 +228,7 @@ extension TerminalArchitectureUpgradeTests {
         window.orderFront(nil)
         defer { window.orderOut(nil) }
 
-        var selectedTabID: UUID?
+        var selectedTabID: TerminalTabID?
         let palette = TerminalCommandPaletteController(snippetStore: store)
         palette.present(
             activeSession: primarySession,

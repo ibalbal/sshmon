@@ -24,7 +24,7 @@ final class M2Wave2WorkbenchTests: XCTestCase {
     private func makeApproval(id: String, tier: WorkbenchRiskTier) -> WorkbenchPendingApproval {
         let now = Date()
         return WorkbenchPendingApproval(
-            id: id, sessionID: UUID(), nodeID: WorkbenchNodeItem.localMacNodeID, nodeTitle: "This Mac",
+            id: id, requester: .pane(TerminalPaneID()), nodeID: WorkbenchNodeItem.localMacNodeID, nodeTitle: "This Mac",
             agentKind: .claude, toolName: "Bash",
             commandPreview: tier == .tierC ? "git push origin main" : "pnpm add zod",
             targetPath: nil, riskTier: tier, createdAt: now, expiresAt: now.addingTimeInterval(300)
@@ -144,7 +144,7 @@ final class M2Wave2WorkbenchTests: XCTestCase {
     @MainActor
     func testAutopilotAcceptanceReportActionsAndSecretRedaction() async {
         let store = AutopilotPanelState()
-        let primarySession = UUID()
+        let primarySession = TerminalTabID()
         let rawReport = AutopilotAcceptanceReport(
             runID: "run-99",
             goal: "接入 Token Bearer eyJhbGciOiJIUzI1NiJ9.abcdef123456 鉴权",
@@ -158,7 +158,7 @@ final class M2Wave2WorkbenchTests: XCTestCase {
         )
 
         var openedDiffID: String?
-        var drilledSession: UUID?
+        var drilledSession: TerminalTabID?
         var mergedRunID: String?
         store.presentAcceptanceReport(rawReport)
         XCTAssertEqual(store.phase, .completed)

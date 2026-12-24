@@ -3,10 +3,12 @@ import XCTest
 import SSHMonCore
 
 final class TerminalSplitTreeTests: XCTestCase {
+    /// The layout rules are the same for every leaf ID type.
+    private typealias Tree = TerminalSplitLayout<UUID>
     private let a = UUID(), b = UUID(), c = UUID(), d = UUID()
 
     func testHorizontalVerticalReadingOrderFocusAndClose() throws {
-        var tree = TerminalSplitTree(leaf: a)
+        var tree = Tree(leaf: a)
         XCTAssertEqual(tree.focused, a)
         tree.split(a, axis: .horizontal, inserting: b)
         XCTAssertEqual(tree.focused, b)
@@ -28,7 +30,7 @@ final class TerminalSplitTreeTests: XCTestCase {
     }
 
     func testPrimaryRemovalSelectsSurvivingSiblingEdge() {
-        var tree = TerminalSplitTree(leaf: a)
+        var tree = Tree(leaf: a)
         tree.split(a, axis: .horizontal, inserting: b)
         tree.split(b, axis: .vertical, inserting: c)
         tree.focus(a)
@@ -42,7 +44,7 @@ final class TerminalSplitTreeTests: XCTestCase {
     }
 
     func testNestedRatiosAndCodablePreserveIDsAndFocus() throws {
-        var tree = TerminalSplitTree(leaf: a)
+        var tree = Tree(leaf: a)
         tree.split(a, axis: .horizontal, inserting: b)
         tree.split(b, axis: .vertical, inserting: c)
         guard case let .split(root, .horizontal, _, .split(child, .vertical, _, _, _), initial) = tree.root
@@ -51,7 +53,7 @@ final class TerminalSplitTreeTests: XCTestCase {
         tree.setRatio(0.05, split: root)
         tree.setRatio(0.95, split: child)
         tree.focus(b)
-        func layout(_ x: Double, _ y: Double) -> TerminalSplitTree.Node {
+        func layout(_ x: Double, _ y: Double) -> Tree.Node {
             .split(id: root, axis: .horizontal, first: .leaf(a), second:
                 .split(id: child, axis: .vertical, first: .leaf(b), second: .leaf(c), ratio: y), ratio: x)
         }
@@ -63,7 +65,7 @@ final class TerminalSplitTreeTests: XCTestCase {
     }
 
     func testAsymmetricNeighborsPreferLargestOverlapThenSmallestGap() {
-        var tree = TerminalSplitTree(leaf: a)
+        var tree = Tree(leaf: a)
         tree.split(a, axis: .horizontal, inserting: b)
         tree.split(b, axis: .vertical, inserting: c)
         guard case let .split(_, _, _, .split(child, _, _, _, _), _) = tree.root
@@ -82,7 +84,7 @@ final class TerminalSplitTreeTests: XCTestCase {
     }
 
     func testCapAndInvalidOperationsAreNoOps() throws {
-        var tree = TerminalSplitTree(leaf: a)
+        var tree = Tree(leaf: a)
         tree.split(a, axis: .horizontal, inserting: a)
         tree.split(UUID(), axis: .horizontal, inserting: b)
         XCTAssertEqual(tree.leaves, [a])
@@ -97,7 +99,7 @@ final class TerminalSplitTreeTests: XCTestCase {
 
     func testDecodeRejectsMissingFocusDuplicateLeavesAndInvalidRatios() throws {
         struct Persisted: Encodable {
-            let root: TerminalSplitTree.Node
+            let root: Tree.Node
             let focused: UUID?
         }
         for value in [
@@ -107,12 +109,12 @@ final class TerminalSplitTreeTests: XCTestCase {
             Persisted(root: .split(id: c, axis: .horizontal, first: .leaf(a), second: .leaf(b), ratio: 1), focused: a)
         ] {
             let bytes = try JSONEncoder().encode(value)
-            XCTAssertThrowsError(try JSONDecoder().decode(TerminalSplitTree.self, from: bytes))
+            XCTAssertThrowsError(try JSONDecoder().decode(Tree.self, from: bytes))
         }
     }
 
     func testReplaceLeafSingleLeafUpdatesLeafAndFocus() throws {
-        var tree = TerminalSplitTree(leaf: a)
+        var tree = Tree(leaf: a)
         XCTAssertTrue(tree.replaceLeaf(a, with: b))
         XCTAssertEqual(tree.root, .leaf(b))
         XCTAssertEqual(tree.leaves, [b])
@@ -122,7 +124,7 @@ final class TerminalSplitTreeTests: XCTestCase {
 
     func testReplaceLeafNestedPreservesSplitIDsRatiosOrderAndFocusSemantics() throws {
         let e = UUID(), f = UUID()
-        var tree = TerminalSplitTree(leaf: a)
+        var tree = Tree(leaf: a)
         tree.split(a, axis: .horizontal, inserting: b)
         tree.split(b, axis: .vertical, inserting: c)
         tree.split(c, axis: .horizontal, inserting: d, before: true)
@@ -139,7 +141,7 @@ final class TerminalSplitTreeTests: XCTestCase {
         // Replace focused leaf -> focus moves to replacement; topology, split IDs, ratios unchanged.
         tree.focus(d)
         XCTAssertTrue(tree.replaceLeaf(d, with: e))
-        let expectedAfterFocusedReplace: TerminalSplitTree.Node = .split(
+        let expectedAfterFocusedReplace: Tree.Node = .split(
             id: rootID, axis: .horizontal,
             first: .leaf(a),
             second: .split(
@@ -157,7 +159,7 @@ final class TerminalSplitTreeTests: XCTestCase {
 
         // Replace non-focused leaf -> focus remains unchanged; topology, split IDs, ratios unchanged.
         XCTAssertTrue(tree.replaceLeaf(b, with: f))
-        let expectedAfterNonFocusedReplace: TerminalSplitTree.Node = .split(
+        let expectedAfterNonFocusedReplace: Tree.Node = .split(
             id: rootID, axis: .horizontal,
             first: .leaf(a),
             second: .split(
@@ -179,7 +181,7 @@ final class TerminalSplitTreeTests: XCTestCase {
         let replacementFocused = UUID()
         let replacementUnfocused = UUID()
 
-        var tree = TerminalSplitTree(leaf: ids[0])
+        var tree = Tree(leaf: ids[0])
         tree.split(ids[0], axis: .horizontal, inserting: ids[1])
         tree.split(ids[1], axis: .vertical, inserting: ids[2])
         tree.split(ids[2], axis: .horizontal, inserting: ids[3], before: true)
@@ -187,7 +189,7 @@ final class TerminalSplitTreeTests: XCTestCase {
         tree.split(ids[4], axis: .horizontal, inserting: ids[5])
         tree.split(ids[1], axis: .horizontal, inserting: ids[6])
         tree.split(ids[3], axis: .vertical, inserting: ids[7])
-        XCTAssertEqual(tree.leaves.count, TerminalSplitTree.maxLeaves)
+        XCTAssertEqual(tree.leaves.count, Tree.maxLeaves)
 
         let initialSplits = collectSplits(tree.root)
         XCTAssertEqual(initialSplits.count, 7)
@@ -222,7 +224,7 @@ final class TerminalSplitTreeTests: XCTestCase {
     }
 
     func testReplaceLeafRejectsInvalidInputsWithoutMutatingTree() {
-        var tree = TerminalSplitTree(leaf: a)
+        var tree = Tree(leaf: a)
         tree.split(a, axis: .horizontal, inserting: b)
         tree.split(b, axis: .vertical, inserting: c)
         if case let .split(rootID, _, _, _, _) = tree.root {
@@ -242,7 +244,7 @@ final class TerminalSplitTreeTests: XCTestCase {
         XCTAssertEqual(tree, snapshot)
 
         // Empty tree also rejects cleanly.
-        var empty = TerminalSplitTree(leaf: a)
+        var empty = Tree(leaf: a)
         empty.remove(a)
         XCTAssertNil(empty.root)
         XCTAssertFalse(empty.replaceLeaf(a, with: b))
@@ -250,13 +252,35 @@ final class TerminalSplitTreeTests: XCTestCase {
         XCTAssertNil(empty.focused)
     }
 
+    /// A pane-keyed layout and the IDs themselves encode exactly as the bare UUIDs
+    /// did, so no stored layout needs a migration.
+    func testTypedIdentityEncodesAsTheBareUUID() throws {
+        var raw = Tree(leaf: a)
+        raw.split(a, axis: .horizontal, inserting: b)
+        var typed = TerminalSplitTree(leaf: TerminalPaneID(a))
+        typed.split(TerminalPaneID(a), axis: .horizontal, inserting: TerminalPaneID(b))
+        guard case let .split(splitID, _, _, _, _) = raw.root else { return XCTFail("Expected a split") }
+        let rawNode: Tree.Node = .split(id: splitID, axis: .horizontal, first: .leaf(a), second: .leaf(b), ratio: 0.5)
+        let typedNode: TerminalSplitTree.Node = .split(id: splitID, axis: .horizontal,
+            first: .leaf(TerminalPaneID(a)), second: .leaf(TerminalPaneID(b)), ratio: 0.5)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(try encoder.encode(typedNode), try encoder.encode(rawNode))
+        XCTAssertEqual(try encoder.encode([TerminalTabID(c)]), try encoder.encode([c]))
+        XCTAssertEqual(try encoder.encode([TerminalPaneID(c)]), try encoder.encode([c]))
+        let decoded = try JSONDecoder().decode(TerminalSplitTree.self, from: encoder.encode(raw))
+        XCTAssertEqual(decoded.leaves, [TerminalPaneID(a), TerminalPaneID(b)])
+        XCTAssertEqual(decoded.focused, TerminalPaneID(b))
+        XCTAssertEqual(try encoder.encode(decoded), try encoder.encode(raw))
+    }
+
     private struct SplitDescriptor: Equatable {
         let id: UUID
-        let axis: TerminalSplitTree.Axis
+        let axis: Tree.Axis
         let ratio: Double
     }
 
-    private func collectSplits(_ node: TerminalSplitTree.Node?) -> [SplitDescriptor] {
+    private func collectSplits(_ node: Tree.Node?) -> [SplitDescriptor] {
         guard let node else { return [] }
         switch node {
         case .leaf:
@@ -268,7 +292,7 @@ final class TerminalSplitTreeTests: XCTestCase {
         }
     }
 
-    private func roundTrip(_ tree: TerminalSplitTree) throws -> TerminalSplitTree {
-        try JSONDecoder().decode(TerminalSplitTree.self, from: JSONEncoder().encode(tree))
+    private func roundTrip(_ tree: Tree) throws -> Tree {
+        try JSONDecoder().decode(Tree.self, from: JSONEncoder().encode(tree))
     }
 }

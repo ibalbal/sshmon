@@ -62,7 +62,8 @@ extension MacColdRestoreAndLifecycleTests {
         XCTAssertTrue(app.localTab(containingPane: ids[0]) === reopened)
         let paneIDs = app.localTabs.values.flatMap(\.leafIDs)
         XCTAssertEqual(Set(paneIDs).count, paneIDs.count)
-        XCTAssertTrue(Set(app.localTabs.keys).isDisjoint(with: paneIDs), "A tab identity never names a pane")
+        XCTAssertTrue(Set(app.localTabs.keys.map(\.rawValue)).isDisjoint(with: paneIDs.map(\.rawValue)),
+                      "A tab identity never names a pane")
         XCTAssertEqual(app.localSessions.map(\.id).count, Set(app.localSessions.map(\.id)).count)
         XCTAssertEqual(Set(app.localSessions.map(\.id)), Set(app.localTabs.keys))
         await model.shutdown()
@@ -106,7 +107,7 @@ extension MacColdRestoreAndLifecycleTests {
         }
         let first = pane()
         let second = pane()
-        let tabID = UUID()
+        let tabID = TerminalTabID()
         model.registerLocalPTYSession(first, as: tabID)
         let tab = try XCTUnwrap(model.workbenchApp.localTabs[tabID])
         var tree = TerminalSplitTree(leaf: first.id)

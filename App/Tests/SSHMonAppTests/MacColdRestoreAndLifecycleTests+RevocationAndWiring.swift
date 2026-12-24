@@ -296,7 +296,7 @@ extension MacColdRestoreAndLifecycleTests {
         let capturedTargetA = try XCTUnwrap(
             model.captureActiveWorkbenchWriteTarget(in: workbenchWin.state, window: workbenchWin.window)
         )
-        XCTAssertEqual(capturedTargetA.sessionID, botSession.id)
+        XCTAssertEqual(capturedTargetA.sessionID, botSession.id.rawValue)
 
         // Switch focus to B while A is still open -> sending to capturedTargetA MUST land on A, NEVER on B!
         workbenchWin.state.selectedNodeID = serverB.id

@@ -187,8 +187,8 @@ final class WorkbenchBotModelsAndPersistenceTests: XCTestCase {
     func testTerminalLinksUpsertPrimaryUniquenessAndRemove() {
         let primary = UUID()
         let worker = UUID()
-        let s1 = UUID()
-        let s2 = UUID()
+        let s1 = TerminalTabID()
+        let s2 = TerminalTabID()
         var bot = WorkbenchBot(name: "终端联动", primaryNodeID: primary)
 
         bot.upsertTerminalLink(WorkbenchBotTerminalLink(
@@ -235,7 +235,7 @@ final class WorkbenchBotModelsAndPersistenceTests: XCTestCase {
 
         let primary = UUID()
         let worker = UUID()
-        let sid = UUID()
+        let sid = TerminalTabID()
         var bot = WorkbenchBot(
             name: "持久化 Bot",
             goal: "验证 v3.1 round-trip",

@@ -16,7 +16,7 @@ final class MacParityTests: XCTestCase {
         let pane = LocalPTYSession(request: request, isDemo: true, isDark: true, defaults: model.defaults,
                                    appearanceStore: makeTestAppearanceStore(), connectionService: nil,
                                    localPTYLauncher: nil, checkpoints: model.terminalCheckpointStore)
-        model.registerLocalPTYSession(pane, as: UUID())
+        model.registerLocalPTYSession(pane, as: TerminalTabID())
         let item = NSMenuItem(title: "向右分屏", action: #selector(SSHShellView.sshmonSplitRight(_:)), keyEquivalent: "d")
         XCTAssertTrue(pane.terminal.validateTerminalUserInterfaceItem(item))
         let surface = pane.surfaceView
@@ -281,8 +281,8 @@ extension MacColdRestoreAndLifecycleTests {
         let writer = try makeIsolatedTestHarness(servers: [])
         scheduleDirectoryCleanup(writer.stateDir)
         await writer.model.coldRestoreTask?.value
-        let ids = [UUID(), UUID(), UUID()]
-        let tabID = UUID()
+        let ids = [TerminalPaneID(), TerminalPaneID(), TerminalPaneID()]
+        let tabID = TerminalTabID()
         let node = WorkbenchNodeItem.localMacNodeID
         var tree = TerminalSplitTree(leaf: ids[0])
         tree.split(ids[0], axis: .horizontal, inserting: ids[1])

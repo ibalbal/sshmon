@@ -326,7 +326,7 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         isOffline: Bool = false
     ) -> WorkbenchSessionItem {
         WorkbenchSessionItem(
-            id: UUID(),
+            id: TerminalTabID(),
             nodeID: nodeID,
             title: title,
             directory: "~",

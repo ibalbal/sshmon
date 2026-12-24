@@ -68,7 +68,7 @@ extension MacColdRestoreAndLifecycleTests {
             keys.append(key)
             if let info = spec.info { infos.append(info) }
             if let state = spec.tab {
-                tabs.append(.init(key: key, ref: .init(tabID: UUID()), state: state, attachedAt: state == .attached ? .now : nil))
+                tabs.append(.init(key: key, ref: .init(tabID: TerminalTabID()), state: state, attachedAt: state == .attached ? .now : nil))
             }
             if let title = spec.checkpoint {
                 checkpoints.append(.init(key: key, sessionID: UUID(), serverID: nil, title: title,

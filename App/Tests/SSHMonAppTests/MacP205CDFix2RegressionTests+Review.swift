@@ -139,7 +139,7 @@ extension MacP205CDFix2RegressionTests {
         XCTAssertEqual(a.state.presentedRemoteSessionID, tab.tabID)
         b.bringToFront()
         model.focusWorkbenchApproval(WorkbenchPendingApproval(
-            id: "focus", sessionID: tab.id, nodeID: host.id, nodeTitle: host.name,
+            id: "focus", requester: .pane(tab.id), nodeID: host.id, nodeTitle: host.name,
             agentKind: .claude, toolName: "Bash", commandPreview: "echo test",
             targetPath: nil, riskTier: .tierB, createdAt: Date(), expiresAt: Date().addingTimeInterval(60)
         ), in: b)
