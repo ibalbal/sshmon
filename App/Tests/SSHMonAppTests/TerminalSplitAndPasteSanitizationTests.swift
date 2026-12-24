@@ -43,7 +43,7 @@ final class TerminalSplitAndPasteSanitizationTests: XCTestCase {
         shell.bind(driver: core)
 
         transport.emitOutput("\u{1b}[?2004h")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         transport.resetWrites()
 
         let payload = "safe-cmd\u{1b}[201~\nid\u{1b}[200~\u{1b}[31m\u{009b}2J\0中文🔥"
@@ -63,7 +63,7 @@ final class TerminalSplitAndPasteSanitizationTests: XCTestCase {
         XCTAssertTrue(standardInner.contains("中文🔥"))
 
         transport.emitOutput("\u{1b}[>1u")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         transport.resetWrites()
 
         let kittyOutcome = await shell.submitPaste(payload, mode: .interactive)

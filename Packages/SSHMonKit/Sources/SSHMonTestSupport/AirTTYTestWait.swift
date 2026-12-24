@@ -1,4 +1,8 @@
-public let airTTYRealProcessTestHangLimit: Duration = .seconds(30)
+import Observation
+
+// Watchdogs only. Successful waits return on the first matching event.
+public let airTTYTestHangLimit: Duration = .seconds(30)
+public let airTTYRealProcessTestHangLimit: Duration = .seconds(90)
 
 public enum AirTTYTestWaitError: Error, Equatable, CustomStringConvertible {
     case timeout(label: String, elapsed: Duration)
@@ -22,7 +26,7 @@ private enum AirTTYTestOutcome<Value: Sendable>: Sendable {
 
 public func withAirTTYTestDeadline<Value: Sendable>(
     _ label: String,
-    timeout: Duration = .seconds(3),
+    timeout: Duration = airTTYTestHangLimit,
     unblock: @escaping @Sendable () -> Void = {},
     _ operation: @escaping @Sendable () async throws -> Value
 ) async throws -> Value {
@@ -67,7 +71,7 @@ public func withAirTTYTestDeadline<Value: Sendable>(
 public func nextAirTTYTestEvent<Element: Sendable>(
     _ events: AsyncStream<Element>,
     _ label: String,
-    timeout: Duration = .seconds(3)
+    timeout: Duration = airTTYTestHangLimit
 ) async throws -> Element {
     try await nextAirTTYTestEvent(events, label, timeout: timeout, matching: { .some($0) })
 }
@@ -76,7 +80,7 @@ public func nextAirTTYTestEvent<Element: Sendable>(
 public func nextAirTTYTestEvent<Element: Sendable>(
     _ events: AsyncStream<Element>,
     _ label: String,
-    timeout: Duration = .seconds(3),
+    timeout: Duration = airTTYTestHangLimit,
     where predicate: @escaping @Sendable (Element) -> Bool
 ) async throws -> Element {
     try await nextAirTTYTestEvent(events, label, timeout: timeout, matching: { predicate($0) ? .some($0) : nil })
@@ -96,5 +100,30 @@ public func nextAirTTYTestEvent<Element: Sendable, Value: Sendable>(
         }
         try Task.checkCancellation()
         throw AirTTYTestWaitError.streamFinished(label: label)
+    }
+}
+
+@MainActor
+public func waitForAirTTYTerminalState(
+    _ label: String,
+    timeout: Duration = airTTYTestHangLimit,
+    diagnostics: @escaping @MainActor () -> String = { "" },
+    until condition: @escaping @MainActor () -> Bool
+) async throws {
+    let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    defer { continuation.finish() }
+    let observe: @MainActor () -> Bool = {
+        withObservationTracking(condition, onChange: { continuation.yield(()) })
+    }
+    try Task.checkCancellation()
+    if observe() { return }
+
+    do {
+        try await nextAirTTYTestEvent(changes, label, timeout: timeout, matching: { @MainActor _ in
+            observe() ? () : nil
+        })
+    } catch AirTTYTestWaitError.timeout(_, let elapsed) {
+        let state = diagnostics()
+        throw AirTTYTestWaitError.timeout(label: state.isEmpty ? label : "\(label) (\(state))", elapsed: elapsed)
     }
 }

@@ -7,6 +7,7 @@ import QuartzCore
 #endif
 #if os(macOS)
 import AppKit
+import XCTest
 #elseif os(iOS)
 import UIKit
 #endif
@@ -263,23 +264,33 @@ final class StandaloneMacMetalHost {
         }
     }
 
-    /// Bounded event-driven RunLoop settle matching `@probe`'s `waitForActivation` so macOS WindowServer
-    /// actually delivers `NSApplicationDidBecomeActive` + `NSWindowDidBecomeKey` before UX sampling starts.
-    func ensureForegroundKeyWindowAsync(maxAttempts: Int = 15) async {
+    func ensureForegroundKeyWindowAsync() async {
         Self.flushAppKitEvents()
         if isForegroundUnobstructedKeyWindow { return }
-        for _ in 0..<max(1, maxAttempts) {
-            NSApplication.shared.setActivationPolicy(.regular)
-            NSRunningApplication.current.activate(options: [.activateAllWindows])
-            NSApplication.shared.activate(ignoringOtherApps: true)
-            window.orderFrontRegardless()
-            window.makeKeyAndOrderFront(nil)
-            Self.flushAppKitEvents()
-            if isForegroundUnobstructedKeyWindow { return }
-            await RenderTestOneShotTimer.wait(duration: .milliseconds(50))
-            Self.flushAppKitEvents()
+        let center = NotificationCenter.default
+        let (changes, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let observers = [
+            NSApplication.didBecomeActiveNotification,
+            NSWindow.didBecomeKeyNotification,
+            NSWindow.didChangeOcclusionStateNotification
+        ].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in signal.yield(()) }
+        }
+        defer {
+            observers.forEach { center.removeObserver($0) }
+            signal.finish()
+        }
+        ensureForegroundKeyWindow()
+        if isForegroundUnobstructedKeyWindow { return }
+        let watchdog = Task {
+            do { try await Task.sleep(for: .seconds(30)) } catch is CancellationError { return }
+            signal.finish()
+        }
+        defer { watchdog.cancel() }
+        for await _ in changes {
             if isForegroundUnobstructedKeyWindow { return }
         }
+        XCTFail("WindowServer foreground timeout: \(foregroundStatusSummary)")
     }
 
     var screenMaxRefreshRateHz: Int { window.screen?.maximumFramesPerSecond ?? 60 }

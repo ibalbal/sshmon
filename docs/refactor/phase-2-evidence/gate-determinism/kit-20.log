@@ -1,0 +1,60 @@
+Round 1 20:51:06 20:51  up 19 days,  1:15, 2 users, load averages: 16.30 30.64 25.45
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.207 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.014 seconds).
+Round 2 20:51:07 20:51  up 19 days,  1:15, 2 users, load averages: 16.30 30.64 25.45
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.152 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.006 seconds).
+Round 3 20:51:07 20:51  up 19 days,  1:15, 2 users, load averages: 16.30 30.64 25.45
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.169 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.006 seconds).
+Round 4 20:51:07 20:51  up 19 days,  1:15, 2 users, load averages: 16.30 30.64 25.45
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.156 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.005 seconds).
+Round 5 20:51:07 20:51  up 19 days,  1:15, 2 users, load averages: 16.30 30.64 25.45
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.150 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.013 seconds).
+Round 6 20:51:08 20:51  up 19 days,  1:15, 2 users, load averages: 16.30 30.64 25.45
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.168 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.006 seconds).
+Round 7 20:51:08 20:51  up 19 days,  1:15, 2 users, load averages: 16.30 30.64 25.45
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.150 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.005 seconds).
+Round 8 20:51:08 20:51  up 19 days,  1:15, 2 users, load averages: 16.30 30.64 25.45
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.155 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.006 seconds).
+Round 9 20:51:09 20:51  up 19 days,  1:15, 2 users, load averages: 16.30 30.64 25.45
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.156 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.007 seconds).
+Round 10 20:51:09 20:51  up 19 days,  1:15, 2 users, load averages: 16.30 30.64 25.45
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.152 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.005 seconds).
+Round 11 20:51:09 20:51  up 19 days,  1:15, 2 users, load averages: 16.36 30.41 25.40
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.151 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.006 seconds).
+Round 12 20:51:10 20:51  up 19 days,  1:15, 2 users, load averages: 16.36 30.41 25.40
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.154 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.005 seconds).
+Round 13 20:51:10 20:51  up 19 days,  1:15, 2 users, load averages: 16.36 30.41 25.40
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.160 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.005 seconds).
+Round 14 20:51:10 20:51  up 19 days,  1:15, 2 users, load averages: 16.36 30.41 25.40
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.152 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.005 seconds).
+Round 15 20:51:11 20:51  up 19 days,  1:15, 2 users, load averages: 16.36 30.41 25.40
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.155 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.005 seconds).
+Round 16 20:51:11 20:51  up 19 days,  1:15, 2 users, load averages: 16.36 30.41 25.40
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.152 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.005 seconds).
+Round 17 20:51:11 20:51  up 19 days,  1:15, 2 users, load averages: 16.36 30.41 25.40
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.153 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.005 seconds).
+Round 18 20:51:12 20:51  up 19 days,  1:15, 2 users, load averages: 16.36 30.41 25.40
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.152 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.005 seconds).
+Round 19 20:51:12 20:51  up 19 days,  1:15, 2 users, load averages: 16.36 30.41 25.40
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.160 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.006 seconds).
+Round 20 20:51:12 20:51  up 19 days,  1:15, 2 users, load averages: 16.36 30.41 25.40
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.149 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.005 seconds).

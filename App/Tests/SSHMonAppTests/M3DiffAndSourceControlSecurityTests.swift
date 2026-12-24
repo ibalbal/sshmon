@@ -102,7 +102,7 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
 
         // Enable bracketed paste mode on live parser.
         transport.emitOutput("\u{1b}[?2004h")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         XCTAssertTrue(core.state.modes.bracketedPasteMode)
 
         let accepted = await WorkbenchReviewPaste.deliver(attack, to: core, target: target)
@@ -123,7 +123,7 @@ final class M3DiffAndSourceControlSecurityTests: XCTestCase {
         // Disabling bracketed paste mode rejects multiline review paste again.
         transport.resetWrites()
         transport.emitOutput("\u{1b}[?2004l")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         XCTAssertFalse(core.state.modes.bracketedPasteMode)
         let rejectedAfterDisable = await WorkbenchReviewPaste.deliver(attack, to: core, target: target)
         XCTAssertEqual(rejectedAfterDisable, .rejected(.bracketedPasteRequired))

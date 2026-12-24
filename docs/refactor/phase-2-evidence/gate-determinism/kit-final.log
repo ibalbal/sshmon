@@ -1,0 +1,14 @@
+Build complete! (6.86秒)
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Case '-[SSHMonSSHMacTests.BotCLIRunnerTests testCancelSendsSIGINTAndEscalatesToSIGTERMWhenIgnored]' started.
+Test Case '-[SSHMonSSHMacTests.BotCLIRunnerTests testCancelSendsSIGINTAndEscalatesToSIGTERMWhenIgnored]' passed (1.274 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.274 (1.274) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.274 (1.274) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.274 (1.275) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds

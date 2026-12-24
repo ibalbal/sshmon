@@ -1,0 +1,152 @@
+# 所有 xcodebuild 使用下述临时包装和前项已准备的 .build/host 隔离工程。
+# 运行命令按阶段列出。red.log 是无故障注入的首次基线，held-red.log 是 red-injection.diff 的临时夹具版本。
+rg -n 'emitOutput\(|waitUntilParserIdle\(' App/Tests/SSHMonAppTests/MacTerminal*.swift
+rg -l 'ControlledTerminalPTYTransport|makeRealCoreForInputTests' App/Tests | sort
+rg -nH 'emitOutput\(|waitUntilParserIdle\(' $(cat docs/refactor/phase-2-evidence/gate-determinism/terminal-delivery/fixtures-before.log)
+bash .build/td.sh red -only-testing:SSHMonAppTests/MacTerminalInputIMEAccessibilityTests/testBurstOutputIncludesLastMultibyteLineAndModeChange
+python3 -B .build/td-baseline.py
+bash .build/td.sh held-red -only-testing:SSHMonAppTests/MacTerminalInputIMEAccessibilityTests/testBurstOutputIncludesLastMultibyteLineAndModeChange
+bash .build/td-green.sh
+bash scripts/check-go-file-size.sh
+bash .build/standards-apple-novcs.sh
+bash scripts/check-unwired-hooks.sh
+bash scripts/check-data-isolation.sh
+python3 -B .build/td-stress.py
+# Apple 临时副本替换的两行
+if true; then
+    ip_matches="$(rg --no-ignore --no-require-git --hidden -g '!**/.git/**' -g '!**/.build/**' -g '!scripts/check-apple-standards.sh' -g '!**/.swiftpm/**' -g '!**/Local.xcconfig' -c '139\.224\.[0-9]+\.[0-9]+|139, *224, *[0-9]+, *[0-9]+' -- App Config Packages SSHMon.xcodeproj assets deploy docs mesh scripts windows *.md || [[ $? -eq 1 ]])"
+
+# .build/env.sh
+export ROOT="$PWD" E="$PWD/docs/refactor/phase-2-evidence/gate-determinism"
+export AIRTTY_DATA_ROOT="$(mktemp -d /tmp/gd.XXXXXX)"
+export TMPDIR="$AIRTTY_DATA_ROOT" CFFIXED_USER_HOME="$AIRTTY_DATA_ROOT" 
+export CLANG_MODULE_CACHE_PATH="$ROOT/.build/modules" SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/modules"
+export EXTERNAL_TOOLCHAINS_DIR="$(dirname /private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.Metal*/Metal.xctoolchain)"
+export GOPROXY=off GOFLAGS=-buildvcs=false GOTOOLCHAIN=local
+kit() { swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path "$ROOT/.build/kit" "$@"; }
+
+
+# .build/td.sh
+set -e
+source .build/env.sh
+E="$E/terminal-delivery"
+tag="$1"
+shift
+export TEST_RUNNER_AIRTTY_DATA_ROOT="$(mktemp -d /tmp/airtty-app.XXXXXX)"
+export TEST_RUNNER_CFFIXED_USER_HOME="$TEST_RUNNER_AIRTTY_DATA_ROOT" TEST_RUNNER_TMPDIR="$TEST_RUNNER_AIRTTY_DATA_ROOT"
+export SSHMON_SKIP_PREACTION_SYNC=1
+export CFFIXED_USER_HOME="$ROOT/.build/xcode-user"
+mkdir -p "$CFFIXED_USER_HOME"
+rc=0
+xcodebuild -project .build/host/SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$ROOT/.build/dd" -disableAutomaticPackageResolution -skipPackageUpdates -IDEPackageSupportDisableManifestSandbox=YES -parallel-testing-enabled NO AIRTTY_MAC_BUNDLE_ID=com.airtty.isolation-host CODE_SIGNING_ALLOWED=NO ENABLE_USER_SCRIPT_SANDBOXING=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=YES SSHMON_SKIP_PREACTION_SYNC=1 GOFLAGS=-buildvcs=false GOPROXY=off "CLANG_MODULE_CACHE_PATH=$ROOT/.build/xmodules" "$@" test >".build/td-$tag.log" 2>&1 || rc=$?
+grep -E 'Test Case|: error:|^error:|Executed [0-9]+ tests|TEST (FAILED|SUCCEEDED)' ".build/td-$tag.log" | cut -c1-550 >"$E/$tag.log"
+echo "exit=$rc" >>"$E/$tag.log"
+tail -14 "$E/$tag.log"
+exit "$rc"
+
+
+# .build/td-green.sh
+bash .build/td.sh green -only-testing:SSHMonAppTests/M3DiffAndSourceControlSecurityTests/testReviewPasteRequiresBracketedModeForMultilineAndFramesExactlyOnce -only-testing:SSHMonAppTests/MacAppStoreSandboxComplianceTests/testInProcessTerminalStreamAndDebouncedResizeOnSSHShellView -only-testing:SSHMonAppTests/MacTerminalBroadcastTargetAndViewportTests/testRejectedAnchoredSelectionClearsSelectionWithoutFallingBackToRowNumber -only-testing:SSHMonAppTests/MacTerminalBroadcastTargetAndViewportTests/testPasteDoesNotScrollViewportWhenScrollToBottomOnInputIsDisabled -only-testing:SSHMonAppTests/MacTerminalInputIMEAccessibilityTests/testWorkbenchReviewPasteTargetedDeliveryAndB1Regressions -only-testing:SSHMonAppTests/MacTerminalInputIMEAccessibilityTests/testAnchoredSelectionUsesPresentedSnapshotRejectsTrimmedAndHandlesCJKReverseSoftWrap -only-testing:SSHMonAppTests/MacTerminalInputIMEAccessibilityTests/testBurstOutputIncludesLastMultibyteLineAndModeChange -only-testing:SSHMonAppTests/MacTerminalSelectionScrollLinksTests/testDoubleAndTripleClickAutoCopySelectsFreshWordAndLineWithoutCopyingStaleSelection -only-testing:SSHMonAppTests/MacTerminalSelectionScrollLinksTests/testShiftSingleClickExtendsExistingSelectionForwardAndBackward -only-testing:SSHMonAppTests/TerminalCopyAndWorkspaceTests/testSafeWriteOnlyOSC52PolicyAndEndToEndCoreCallback -only-testing:SSHMonAppTests/TerminalKeyboardAndTypingTests/testShiftKeyCombinationsAcrossKittyModifyOtherKeysStandardVTAndFocusRing -only-testing:SSHMonAppTests/TerminalKeyboardAndTypingTests/testHiddenCursorAndDEC2026SyncModeReflectCoreModesWithoutLiveTerminalAccess -only-testing:SSHMonAppTests/TerminalSplitAndPasteSanitizationTests/testCorePasteInBracketedPasteAndKittyModesNeverEmitsNestedEndMarker -only-testing:SSHMonAppTests/TerminalTabsAndInputMethodTests/testChineseInputMethodMarkedTextLifecycleAndKittySafety
+
+
+# .build/td-repeat.sh
+set -e
+source .build/env.sh
+E="$E/terminal-delivery"
+tag="$1"
+shift
+export TEST_RUNNER_AIRTTY_DATA_ROOT="$(mktemp -d /tmp/airtty-app.XXXXXX)"
+export TEST_RUNNER_CFFIXED_USER_HOME="$TEST_RUNNER_AIRTTY_DATA_ROOT" TEST_RUNNER_TMPDIR="$TEST_RUNNER_AIRTTY_DATA_ROOT"
+export SSHMON_SKIP_PREACTION_SYNC=1
+export CFFIXED_USER_HOME="$ROOT/.build/xcode-user"
+mkdir -p "$CFFIXED_USER_HOME"
+rc=0
+xcodebuild -project .build/host/SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$ROOT/.build/dd" -disableAutomaticPackageResolution -skipPackageUpdates -IDEPackageSupportDisableManifestSandbox=YES -parallel-testing-enabled NO AIRTTY_MAC_BUNDLE_ID=com.airtty.isolation-host CODE_SIGNING_ALLOWED=NO ENABLE_USER_SCRIPT_SANDBOXING=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=YES SSHMON_SKIP_PREACTION_SYNC=1 GOFLAGS=-buildvcs=false GOPROXY=off "CLANG_MODULE_CACHE_PATH=$ROOT/.build/xmodules" "$@" test-without-building >".build/td-$tag.log" 2>&1 || rc=$?
+grep -E 'Test Case|: error:|^error:|Executed [0-9]+ tests|TEST (EXECUTE FAILED|EXECUTE SUCCEEDED|FAILED|SUCCEEDED)' ".build/td-$tag.log" | cut -c1-550 >"$E/$tag.log"
+echo "exit=$rc" >>"$E/$tag.log"
+tail -14 "$E/$tag.log"
+exit "$rc"
+
+
+# .build/td-baseline.py
+import os, subprocess, sys, time
+from pathlib import Path
+e=Path('docs/refactor/phase-2-evidence/gate-determinism/terminal-delivery')
+cases=[
+  "MacTerminalBroadcastTargetAndViewportTests/testRejectedAnchoredSelectionClearsSelectionWithoutFallingBackToRowNumber",
+  "MacTerminalInputIMEAccessibilityTests/testAnchoredSelectionUsesPresentedSnapshotRejectsTrimmedAndHandlesCJKReverseSoftWrap"
+]
+cases.append('MacTerminalInputIMEAccessibilityTests/testBurstOutputIncludesLastMultibyteLineAndModeChange')
+runner=['bash','.build/td-repeat.sh','baseline','-test-iterations','5',*['-only-testing:SSHMonAppTests/'+c for c in cases]]
+# Workers exit on EOF from their private parent pipe, even if the controller disappears.
+worker="""import sys,select,time,os
+start=time.monotonic()
+print('ready',flush=True)
+while not select.select([sys.stdin],[],[],0)[0] and time.monotonic()-start<180:
+    sum(range(50000))
+print(os.getpid(), 'cpu seconds', round(time.process_time(),2))
+"""
+workers=[]
+with (e/'baseline-load.log').open('w') as log:
+    def note(*args):print(*args,file=log,flush=True)
+    try:
+        for i in range(os.cpu_count()):
+            process=subprocess.Popen([sys.executable,'-c',worker],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+            workers.append(process)
+            assert process.stdout.readline().strip()=='ready'
+        note('logical CPUs',os.cpu_count(),'workers',len(workers),'PIDs',[p.pid for p in workers])
+        start=time.monotonic()
+        note('start',time.ctime(),os.getloadavg())
+        note(' '.join(runner))
+        run=subprocess.run(runner)
+        note('end',time.ctime(),os.getloadavg(),'elapsed',round(time.monotonic()-start,2),'xcodebuild exit',run.returncode)
+        assert all(p.poll() is None for p in workers)
+    finally:
+        for p in workers: p.stdin.close()
+        for p in workers:
+            rc=p.wait()
+            note(p.stdout.read().strip(),'exit',rc)
+        note('live workers after wait',sum(p.poll() is None for p in workers))
+sys.exit(run.returncode)
+
+
+# .build/td-stress.py
+import os, subprocess, sys, time
+from pathlib import Path
+e=Path('docs/refactor/phase-2-evidence/gate-determinism/terminal-delivery')
+cases=[
+  "MacTerminalBroadcastTargetAndViewportTests/testRejectedAnchoredSelectionClearsSelectionWithoutFallingBackToRowNumber",
+  "MacTerminalInputIMEAccessibilityTests/testAnchoredSelectionUsesPresentedSnapshotRejectsTrimmedAndHandlesCJKReverseSoftWrap"
+]
+runner=['bash','.build/td-repeat.sh','stress','-test-iterations','20',*['-only-testing:SSHMonAppTests/'+c for c in cases]]
+# Workers exit on EOF from their private parent pipe, even if the controller disappears.
+worker="""import sys,select,time,os
+start=time.monotonic()
+print('ready',flush=True)
+while not select.select([sys.stdin],[],[],0)[0] and time.monotonic()-start<180:
+    sum(range(50000))
+print(os.getpid(), 'cpu seconds', round(time.process_time(),2))
+"""
+workers=[]
+with (e/'load.log').open('w') as log:
+    def note(*args):print(*args,file=log,flush=True)
+    try:
+        for i in range(os.cpu_count()):
+            process=subprocess.Popen([sys.executable,'-c',worker],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+            workers.append(process)
+            assert process.stdout.readline().strip()=='ready'
+        note('logical CPUs',os.cpu_count(),'workers',len(workers),'PIDs',[p.pid for p in workers])
+        start=time.monotonic()
+        note('start',time.ctime(),os.getloadavg())
+        note(' '.join(runner))
+        run=subprocess.run(runner)
+        note('end',time.ctime(),os.getloadavg(),'elapsed',round(time.monotonic()-start,2),'xcodebuild exit',run.returncode)
+        assert all(p.poll() is None for p in workers)
+    finally:
+        for p in workers: p.stdin.close()
+        for p in workers:
+            rc=p.wait()
+            note(p.stdout.read().strip(),'exit',rc)
+        note('live workers after wait',sum(p.poll() is None for p in workers))
+sys.exit(run.returncode)
+

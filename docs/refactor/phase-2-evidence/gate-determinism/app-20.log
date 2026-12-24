@@ -1,0 +1,80 @@
+Round 1 20:51:41 20:51  up 19 days,  1:15, 2 users, load averages: 14.25 28.56 24.90
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.342 seconds).
+Round 2 20:51:48 20:51  up 19 days,  1:16, 2 users, load averages: 13.83 28.23 24.81
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.241 seconds).
+Round 3 20:51:52 20:51  up 19 days,  1:16, 2 users, load averages: 13.04 27.83 24.69
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.247 seconds).
+Round 4 20:51:57 20:51  up 19 days,  1:16, 2 users, load averages: 12.72 27.52 24.59
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.332 seconds).
+Round 5 20:52:01 20:52  up 19 days,  1:16, 2 users, load averages: 13.86 27.51 24.61
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.234 seconds).
+Round 6 20:52:06 20:52  up 19 days,  1:16, 2 users, load averages: 13.47 27.20 24.52
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.282 seconds).
+Round 7 20:52:10 20:52  up 19 days,  1:16, 2 users, load averages: 13.35 26.95 24.44
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.345 seconds).
+Round 8 20:52:15 20:52  up 19 days,  1:16, 2 users, load averages: 13.41 26.73 24.38
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.219 seconds).
+Round 9 20:52:20 20:52  up 19 days,  1:16, 2 users, load averages: 13.77 26.59 24.34
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.237 seconds).
+Round 10 20:52:24 20:52  up 19 days,  1:16, 2 users, load averages: 13.77 26.59 24.34
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.232 seconds).
+Round 11 20:52:28 20:52  up 19 days,  1:16, 2 users, load averages: 13.39 26.30 24.25
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.340 seconds).
+Round 12 20:52:33 20:52  up 19 days,  1:16, 2 users, load averages: 13.36 26.08 24.19
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.276 seconds).
+Round 13 20:52:38 20:52  up 19 days,  1:16, 2 users, load averages: 13.01 25.79 24.10
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.335 seconds).
+Round 14 20:52:43 20:52  up 19 days,  1:16, 2 users, load averages: 13.01 25.58 24.03
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.381 seconds).
+Round 15 20:52:47 20:52  up 19 days,  1:17, 2 users, load averages: 16.13 26.02 24.19
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.217 seconds).
+Round 16 20:52:51 20:52  up 19 days,  1:17, 2 users, load averages: 17.88 26.22 24.28
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.230 seconds).
+Round 17 20:52:56 20:52  up 19 days,  1:17, 2 users, load averages: 20.77 26.68 24.45
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.264 seconds).
+Round 18 20:53:00 20:53  up 19 days,  1:17, 2 users, load averages: 21.43 26.72 24.48
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.255 seconds).
+Round 19 20:53:05 20:53  up 19 days,  1:17, 2 users, load averages: 23.16 26.99 24.58
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.248 seconds).
+Round 20 20:53:10 20:53  up 19 days,  1:17, 2 users, load averages: 27.31 27.78 24.88
+C.1 cancel=true tickets=3 passwordReads=1
+C.1 cancel=false tickets=3 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.299 seconds).

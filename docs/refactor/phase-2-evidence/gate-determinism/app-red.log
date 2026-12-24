@@ -1,0 +1,7 @@
+      "failedTests" : 1,
+      "passedTests" : 0,
+  "failedTests" : 1,
+  "passedTests" : 0,
+  "result" : "Failed",
+      "failureText" : "Test crashed with signal trap.",
+      "testName" : "testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce()"

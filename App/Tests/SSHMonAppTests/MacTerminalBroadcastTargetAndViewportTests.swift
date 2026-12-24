@@ -278,7 +278,7 @@ final class MacTerminalBroadcastTargetAndViewportTests: XCTestCase {
 
         // Seed initial lines and capture a snapshot at historyTrimBaseline = 0.
         transport.emitOutput("old-word-zero alpha\r\nold-line-one beta\r\n")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         let staleSnapshot = MacTerminalSnapshotFixture.makeSnapshot(
             lines: ["old-word-zero alpha", "old-line-one beta"],
             bufferGeneration: 1,
@@ -317,7 +317,7 @@ final class MacTerminalBroadcastTargetAndViewportTests: XCTestCase {
         for idx in 0..<1_150 {
             transport.emitOutput("recycled-row-\(idx) payload\r\n")
         }
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
 
         // Sanity check: Core truly rejects the stale anchor with .rejectedTrimmed.
         let trimProbe = core.select(TerminalAnchoredSelectionRequest(
@@ -404,7 +404,7 @@ final class MacTerminalBroadcastTargetAndViewportTests: XCTestCase {
         for idx in 0..<40 {
             transport.emitOutput("history-line-\(idx)\r\n")
         }
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         XCTAssertGreaterThan(core.state.scroll.bottomLine, 10)
 
         let host = StubMacTerminalSurfaceHost(frame: NSRect(x: 0, y: 0, width: 320, height: 128))

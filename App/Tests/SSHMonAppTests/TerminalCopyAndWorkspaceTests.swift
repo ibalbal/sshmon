@@ -196,7 +196,7 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         try await waitUntilMainActor("OSC 52 empty target") { clipboard.string(forType: .string) == "HELLO_OSC52_EMPTY_TARGET" }
 
         transport.emitOutput("\u{1b}]52;c;?\u{07}")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         XCTAssertEqual(clipboard.string(forType: .string), "HELLO_OSC52_EMPTY_TARGET")
     }
 

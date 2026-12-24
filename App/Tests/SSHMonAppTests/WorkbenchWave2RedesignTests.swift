@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import SwiftUI
 import XCTest
@@ -305,11 +306,8 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         let sampler = LocalMacTelemetrySampler(isDemo: false, intervalSeconds: 5.0)
         sampler.start()
         defer { sampler.stop() }
-        for _ in 0..<40 {
-            if sampler.snapshot.diskUsedPercent != nil && sampler.snapshot.memoryUsedBytes != nil {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(25))
+        try await waitForAirTTYTerminalState("disk and memory sampled") {
+            sampler.snapshot.diskUsedPercent != nil && sampler.snapshot.memoryUsedBytes != nil
         }
         XCTAssertGreaterThan(sampler.snapshot.memoryTotalBytes, 0)
         XCTAssertNotNil(sampler.snapshot.memoryUsedBytes)

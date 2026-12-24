@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import SSHMonCore
 import XCTest
@@ -33,11 +34,7 @@ class SSHTerminalTestCase: XCTestCase {
     }
 
     @MainActor func settle(_ presentation: ServerDetailPresentation) async throws {
-        for _ in 0..<80 {
-            if !presentation.isAnimating { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Window/column transition did not settle")
+        try await waitForAirTTYTerminalState("window transition settles") { !presentation.isAnimating }
     }
 
     @MainActor func buffer(_ terminal: SSHShellView) async -> String {

@@ -68,7 +68,7 @@ extension TerminalAIActivityStateTests {
 
         // Render idle Codex composer
         pty.emitOutput("\u{1b}[2J\u{1b}[H\u{1b}[?25l\u{1b}[>1u› \r\n  ? for shortcuts                     100% context left")
-        try await Task.sleep(for: .milliseconds(320))
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "100% context left")
         XCTAssertEqual(session.tabActivityState, .interactiveIdle)
 
         // Submit prompt -> immediately .runningCommand
@@ -243,7 +243,6 @@ extension TerminalAIActivityStateTests {
             session.tabActivityState == .interactiveIdle && session.hasCompletedUnreadTask
         }
 
-        try await Task.sleep(for: .milliseconds(120))
         let summaryPadding = String(repeating: "All unit tests verified cleanly. ", count: 45)
         let claudeSummaryFrame = [
             "\u{1b}[?2026h\u{1b}[2J\u{1b}[H",

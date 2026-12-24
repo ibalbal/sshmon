@@ -95,7 +95,7 @@ final class TerminalKeyboardAndTypingTests: XCTestCase {
 
         // 2. Kitty Keyboard Protocol `.disambiguate` (`\e[>1u`)
         transport.emitOutput("\u{1b}[>1u")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         transport.resetWrites()
 
         let shiftReturnKitty = try makeKeyDown(characters: "\r", keyCode: 36, flags: [.shift])
@@ -114,7 +114,7 @@ final class TerminalKeyboardAndTypingTests: XCTestCase {
 
         // Kitty `.reportAllKeys` (`\e[>11u`): Chinese IME full-width punctuation sends raw UTF-8, never `\e[0u`.
         transport.emitOutput("\u{1b}[>11u")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         transport.resetWrites()
 
         shell.insertText("！", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -129,11 +129,11 @@ final class TerminalKeyboardAndTypingTests: XCTestCase {
 
         // Pop both Kitty pushes back to legacy mode.
         transport.emitOutput("\u{1b}[<u\u{1b}[<u")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
 
         // 3. xterm `modifyOtherKeys` (`\e[>4;2m`)
         transport.emitOutput("\u{1b}[>4;2m")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         transport.resetWrites()
 
         shell.keyDown(with: shiftReturnKitty)
@@ -141,7 +141,7 @@ final class TerminalKeyboardAndTypingTests: XCTestCase {
         XCTAssertEqual(mokShiftReturn, "\u{1b}[27;2;13~")
 
         transport.emitOutput("\u{1b}[>4;0m")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
 
         // 4. `Cmd + Shift + =` font zoom
         var observedFontDelta: CGFloat?
@@ -167,7 +167,7 @@ final class TerminalKeyboardAndTypingTests: XCTestCase {
         XCTAssertTrue(shell.isCursorHidden)
 
         transport.emitOutput("\u{1b}[?2026h\r\u{1b}[2K> ab\u{1b}[?2026l")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         XCTAssertFalse(core.state.modes.synchronizedOutput)
     }
 }

@@ -153,6 +153,19 @@ final class ControlledTerminalPTYTransport: TerminalPTYTransport {
         )))
     }
 
+    /// Parser idle alone does not cover output still queued in the transport stream.
+    @MainActor
+    func waitForOutput(in core: TerminalSessionCore) async throws {
+        let end = stateLock.withLock { $0.currentOffset }
+        try await waitForAirTTYTerminalState(
+            "PTY output through byte \(end)",
+            diagnostics: { "parsedOffset=\(core.metrics.parsedOffset)" }
+        ) {
+            core.metrics.parsedOffset >= end
+        }
+        await core.waitUntilParserIdle()
+    }
+
     func emitControl(_ role: AirTTYPTYControlState.Role, writeMode: String = "exclusive") {
         stateLock.withLock {
             $0.currentControlRole = role

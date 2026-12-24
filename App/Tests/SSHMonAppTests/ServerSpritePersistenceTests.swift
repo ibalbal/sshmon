@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import SSHMonShared
 import AppKit
 import Foundation
@@ -135,10 +136,6 @@ final class ServerSpritePersistenceTests: XCTestCase {
     }
 
     private func waitUntilIdle(_ model: AppModel) async throws {
-        for _ in 0..<100 {
-            if !model.isUpdatingServers { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Timed out waiting for model.isUpdatingServers to clear")
+        try await waitForAirTTYTerminalState("server update finishes") { !model.isUpdatingServers }
     }
 }

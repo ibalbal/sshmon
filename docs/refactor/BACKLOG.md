@@ -4,6 +4,8 @@
 
 | 日期 | 发现者 | 位置 | 问题 | 建议阶段 |
 | --- | --- | --- | --- | --- |
+| 2026-12-24 | GATE-determinism 补项 | `SwiftTermTests.TerminalRenderIsolationRealMetalTests/testRealMetal100CrossSessionMigrationsAndWindowMovesZeroWrongSessionPixels` | MAS 20261224-074204-48821 现场机器负载约 100 时超时。单独核查跨会话迁移、跨窗口移动的帧呈现等待及超时诊断，保留零错会话像素断言。 | P2 |
+| 2026-12-24 | GATE-determinism 补项 | 测试夹具及运行器的 `$TMPDIR` | 测试结束后大量临时目录未清理。现场估算 `airtty-cp-test` 约 5.7 万个、`TemporaryDirectory` 约 2.5 万个。按创建者定位来源，在所属任务退出且写入结束后回收本轮目录，覆盖异常退出路径，避免误删并行作业。 | P2 |
 | 2026-12-08 | Claude（审 P0-01） | `mesh/server/signal.go` 重连补发 / `handlers_inbox.go` | WS 重连补发判断过期用墙钟，HTTP 路径用 `SetClockForTest` 注入时钟，两处时钟来源不一致（P0-01 测试失败的根因）。审批链统一用服务端时钟源 | P3（3.3 审批链） |
 | 2026-12-08 | Claude（审 P0-01） | `mesh/netd/tun_bypass_darwin.go:50-54` 与 `tun_bypass_darwin_test.go:34` | 包级可变测试钩子 `darwinSandboxCheckFn` 被测试改写时，其他测试残留的 magicsock 拨号 goroutine 仍在读 → `go test -race` 报 DATA RACE（`TestDarwinSandboxPhysicalBindAndSysctlRouting`）。迁入 `mesh/conn/bypass` 时改为依赖注入，删除包级测试钩子 | P1（1.3） |
 | 2026-12-08 | Claude（审 P0-02） | 本机 PTY 输出路径（`LocalPTYSession` 无 coalescer、主线程解析） | 基线：本机 `cat` 50 MiB 主线程最长阻塞 **13.2 s**、掉帧 99.8%（SSH 路径 102 ms）。阶段 2 验收硬指标：本机最大主线程阻塞 ≤ 100 ms，吞吐 ≥ 基线 | P2（2.1/2.2） |
@@ -240,3 +242,8 @@
   - 结构修法：由 Bot 绑定的所有者在窗格加入已绑定的标签时统一订阅，按「窗格 → 标签 → Bot」换算，删除各调用点的挂接和闭包链。
   - 测试 `WorkbenchTabIdentityTests.swift:67` 目前是手动挂接，修好后改为验证真实路径。
   - 安排在 P2-08 之前，单独开一张小卡。
+
+### GATE-determinism 吊销清理复审遗留（2026-12-24，Claude 裁定 P2）
+- **P2 启动时清扫已吊销账号的残留**：退出流程原有的 5 秒超时（`ApplicationDelegate.swift:359–363`）、崩溃或断电都可能打断吊销清理，使旧账号的检查点和布局留在本机。Codex 判为 P0；Claude 改判 P2：残留的是用户本机、本人旧账号的数据，不会交给他人，也不算数据丢失，且清理在吊销时就已开始，超过 5 秒只会出现在磁盘极端缓慢时。结构性解法是启动时以幂等方式清扫非当前账号的残留，不要去延长或取消退出超时。
+- **P2 身份切换改为同步**：账号状态变化时直接完成身份切换，去掉异步观察窗口，`shutdown()` 就不需要先对一次账号。
+- **P2 `waitForOutput(in:)` 不适用于偏移重定位场景**（GATE-determinism 送达等待复审，2026-12-24）：新 PTY、恢复或 `streamGap` 会让 `parsedOffset` 重新定位（`TerminalSessionEventHandler.swift:188,336–383`），这时只比较 `>=` 可能提前通过或一直等到超时。现有 23 处都不涉及重定位；以后跨越这些场景的测试要改用明确的状态等待。

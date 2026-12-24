@@ -1,0 +1,4 @@
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' started.
+/Users/y/data/ios/sshmon-wt/gate-determinism/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:62: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce] : failed: caught error: "Timed out waiting for shared dial with three participants after netd.log byte 0 after 90.007707709 seconds"
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' failed (91.285 seconds).
+** TEST EXECUTE FAILED **

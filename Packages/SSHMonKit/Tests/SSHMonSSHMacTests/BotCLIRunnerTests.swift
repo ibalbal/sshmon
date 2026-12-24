@@ -102,8 +102,6 @@ final class BotCLIRunnerTests: XCTestCase {
             XCTFail("Expected .completed, got \(String(describing: events.last))")
         }
 
-        // Wait briefly for detached actor cleanup task.
-        try await Task.sleep(for: .milliseconds(50))
         let stillRunning = await runner.isRunning(runID)
         XCTAssertFalse(stillRunning)
     }

@@ -1,0 +1,7 @@
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testImmediateShutdownAfterAccountSwitchFinishesRevocation]' started.
+/Users/y/data/ios/sshmon-wt/gate-determinism/.build/host/App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests+RevocationAndWiring.swift:140: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testImmediateShutdownAfterAccountSwitchFinishesRevocation] : XCTAssertFalse failed - Old layout survived shutdown
+/Users/y/data/ios/sshmon-wt/gate-determinism/.build/host/App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests+RevocationAndWiring.swift:157: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testImmediateShutdownAfterAccountSwitchFinishesRevocation] : XCTAssertEqual failed: ("["8A4ADA33-6F4E-45E6-8DF1-65A965C8127E.checkpoint"]") is not equal to ("[]")
+/Users/y/data/ios/sshmon-wt/gate-determinism/.build/host/App/Tests/SSHMonAppTests/MacColdRestoreAndLifecycleTests+RevocationAndWiring.swift:148: error: -[SSHMonAppTests.MacColdRestoreAndLifecycleTests testImmediateShutdownAfterAccountSwitchFinishesRevocation] : failed - The old login remained usable after shutdown
+Test Case '-[SSHMonAppTests.MacColdRestoreAndLifecycleTests testImmediateShutdownAfterAccountSwitchFinishesRevocation]' failed (0.791 seconds).
+** TEST FAILED **
+exit=65

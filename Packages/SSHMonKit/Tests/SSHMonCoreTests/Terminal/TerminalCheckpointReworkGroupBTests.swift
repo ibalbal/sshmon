@@ -254,7 +254,7 @@ final class TerminalCheckpointReworkGroupBTests: XCTestCase {
         let blockParser = DispatchSemaphore(value: 0)
         let parserBlocked = TestAsyncGate()
         weak var weakCore: TerminalSessionCore?
-        let capturedQueue: DispatchQueue
+        let restore: Task<Void, Never>
 
         do {
             let core = TerminalSessionCore(
@@ -264,17 +264,15 @@ final class TerminalCheckpointReworkGroupBTests: XCTestCase {
                 scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .zero
             )
             weakCore = core
-            capturedQueue = core.driver.parserQueue
-            capturedQueue.async {
+            core.driver.setBeforePublishRestoreHookForTesting {
                 parserBlocked.signal()
-                _ = blockParser.wait(timeout: .now() + .seconds(10))
+                if blockParser.wait(timeout: .now() + .seconds(30)) == .timedOut {
+                    XCTFail("Restore publication was never released")
+                }
             }
-            await parserBlocked.wait()
-
             core.start()
-            // Yield so the restore Task starts and suspends on `await driver.restoreCheckpoint(...)`.
-            await Task.yield()
-            await Task.yield()
+            restore = try XCTUnwrap(core.restoreTaskLock.withLock { $0 })
+            await parserBlocked.wait()
         }
 
         // Last external reference was dropped while parserQueue is still blocked:
@@ -282,11 +280,7 @@ final class TerminalCheckpointReworkGroupBTests: XCTestCase {
         XCTAssertNil(weakCore, "B5: restore task must NOT strongly retain Core across async restore wait")
 
         blockParser.signal()
-        // Drain parserQueue and MainActor to confirm no late transport.start occurs.
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            capturedQueue.async { DispatchQueue.main.async { cont.resume() } }
-        }
-        await Task.yield()
+        await restore.value
         let calls = await fake.calls
         XCTAssertTrue(calls.isEmpty, "B5: releasing Core during blocked restore must never launch transport late, got \(calls)")
     }

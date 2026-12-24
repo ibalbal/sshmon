@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import XCTest
 @testable import SwiftTerm

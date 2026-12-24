@@ -117,6 +117,12 @@ step_go_vet() {
   go vet ./...
 }
 
+# Keep the original step and parser exit codes. Retries have separate logs and evidence.
+diagnose_cases() {
+  python3 -B "$ROOT/scripts/lib/test_all_diagnostics.py" "$RUN_DIR" "$@" ||
+    echo "warning: diagnostic reruns incomplete for $1" >&2
+}
+
 # go_json_tests <source> <go test args...> — raw JSON kept in the run directory, then parsed.
 go_json_tests() {
   local source="$1" rc=0 parse_rc=0
@@ -124,6 +130,7 @@ go_json_tests() {
   go_env
   (cd "$ROOT/mesh" && go test -count=1 -json "$@") >"$RUN_DIR/$source.json" || rc=$?
   "${TA_REPORT[@]}" go "$RUN_DIR/$source.json" "$RUN_DIR/results/$source.tsv" "$source" || parse_rc=$?
+  (cd "$ROOT/mesh" && diagnose_cases "$source" go test -count=1 -json)
   ta_combine_rc "$rc" "$parse_rc"
 }
 
@@ -147,11 +154,13 @@ swift_package_tests() {
     metal_tc="$(xcodebuild -showComponent MetalToolchain 2>/dev/null | awk -F': ' '/^Toolchain Search Path:/{print $2}')"
     if [[ -n "$metal_tc" ]]; then export EXTERNAL_TOOLCHAINS_DIR="$metal_tc"; fi
   fi
-  CLANG_MODULE_CACHE_PATH="$ROOT/.build/spm-module-cache" \
-  SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/spm-module-cache" \
-  swift test --disable-sandbox "$@" --package-path "$package" --scratch-path "$scratch" 2>&1 \
+  export CLANG_MODULE_CACHE_PATH="$ROOT/.build/spm-module-cache"
+  export SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/spm-module-cache"
+  local runner=(swift test --disable-sandbox "$@" --package-path "$package" --scratch-path "$scratch")
+  "${runner[@]}" 2>&1 \
     | tee "$RUN_DIR/$source.out" || rc=$?
   "${TA_REPORT[@]}" swift "$RUN_DIR/$source.out" "$RUN_DIR/results/$source.tsv" "$source" || parse_rc=$?
+  diagnose_cases "$source" "${runner[@]}" --skip-build
   ta_combine_rc "$rc" "$parse_rc"
 }
 
@@ -221,13 +230,12 @@ step_macos_app() {
   export TEST_RUNNER_TMPDIR="$TEST_RUNNER_AIRTTY_DATA_ROOT"
   echo "App test data root: $TEST_RUNNER_AIRTTY_DATA_ROOT"
   mkdir -p "$CLANG_MODULE_CACHE_PATH" "$CFFIXED_USER_HOME"
-  xcodebuild -project SSHMon.xcodeproj -scheme SSHMon \
+  local runner=(xcodebuild -project SSHMon.xcodeproj -scheme SSHMon \
     -configuration "$XCODE_CONFIGURATION" \
     -destination 'platform=macOS' \
     -derivedDataPath "$ROOT/.build/XcodeDerivedData" \
     -clonedSourcePackagesDirPath "$ROOT/.build/XcodeSourcePackages" \
     -packageCachePath "$ROOT/.build/xcode-package-cache" \
-    -resultBundlePath "$bundle" \
     -disableAutomaticPackageResolution \
     -IDEPackageSupportDisableManifestSandbox=YES \
     AIRTTY_MAC_BUNDLE_ID=com.airtty.isolation-host \
@@ -236,9 +244,11 @@ step_macos_app() {
     "SSHMON_MAS_BUILD=$SSHMON_MAS_BUILD" \
     "SSHMON_SKIP_PREACTION_SYNC=1" \
     "CLANG_MODULE_CACHE_PATH=$CLANG_MODULE_CACHE_PATH" \
-    test 2>&1 | tee "$xcode_log" || rc=$?
-  stop_mas_ssh_fixture
+  )
+  "${runner[@]}" -resultBundlePath "$bundle" test 2>&1 | tee "$xcode_log" || rc=$?
   "${TA_REPORT[@]}" xcresult "$bundle" "$RUN_DIR/results/macos-app.tsv" macos-app || parse_rc=$?
+  diagnose_cases macos-app "${runner[@]}"
+  stop_mas_ssh_fixture
   if [[ "$SSHMON_TRACK" == "mas" ]] && ! grep -qF "$MAS_PROBE_MARKER" "$xcode_log"; then
     echo "error: AirTTYMASRemoteProbe did not complete against the loopback SSH fixture (missing: $MAS_PROBE_MARKER)" >&2
     probe_rc=1
@@ -260,7 +270,10 @@ step_ios_build() {
 
 step_ios_tests() {
   local app_path="$ROOT/.build/IOSDerivedData/Build/Products/${CONFIGURATION:-Debug}-iphonesimulator/SSHMonIOS.app"
-  python3 -B "$ROOT/scripts/lib/test_all_ios_suite.py" "$app_path" "$RUN_DIR"
+  local rc=0
+  python3 -B "$ROOT/scripts/lib/test_all_ios_suite.py" "$app_path" "$RUN_DIR" || rc=$?
+  diagnose_cases ios-tests "$app_path"
+  return "$rc"
 }
 
 step_required_tests() {
@@ -343,5 +356,12 @@ else
   ta_meta fixture_used_dir "$fixture_used"
 fi
 "${TA_REPORT[@]}" snapshot "$ROOT" >"$RUN_DIR/source-start.txt"
+
+# Window render-cadence tests need an unlocked console session: a locked screen occludes every
+# window, so they would time out deterministically. Refuse up front instead of spending a run.
+if ta_is_selected macos-app && ioreg -n Root -d1 -a 2>/dev/null | plutil -extract IOConsoleUsers.0.CGSSessionScreenIsLocked raw - 2>/dev/null | grep -qx true; then
+  echo "error: the screen is locked; macOS App window tests cannot render. Unlock the Mac and rerun." >&2
+  exit 2
+fi
 
 ta_run_plan
