@@ -38,13 +38,13 @@ func TestMachineID_HardwareLookupAndTestIsolation(t *testing.T) {
 
 	// Critical multi-daemon test isolation: under `go test`, two daemons on the same host
 	// without explicit Config.MachineID or device_machine_id file must NOT collide.
-	d1, err := NewDaemon(Config{StateDir: t.TempDir()})
+	d1, err := NewDaemon(t.Context(), Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("new daemon 1: %v", err)
 	}
 	defer d1.Close()
 
-	d2, err := NewDaemon(Config{StateDir: t.TempDir()})
+	d2, err := NewDaemon(t.Context(), Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("new daemon 2: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestMachineID_DeterministicAcrossWipesAndDeviceFileNoDoubleHash(t *testing.
 	wantNodeID := proto.DeterministicNodeIDFromMachineID(wantHash)
 
 	dirA := t.TempDir()
-	dA, err := NewDaemon(Config{StateDir: dirA, MachineID: rawID})
+	dA, err := NewDaemon(t.Context(), Config{StateDir: dirA, MachineID: rawID})
 	if err != nil {
 		t.Fatalf("new daemon A: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestMachineID_DeterministicAcrossWipesAndDeviceFileNoDoubleHash(t *testing.
 
 	// Simulate clean wipe (fresh state dir) with same hardware ID -> identical nodeId, fresh Ed25519 keypair.
 	dirB := t.TempDir()
-	dB, err := NewDaemon(Config{StateDir: dirB, MachineID: rawID})
+	dB, err := NewDaemon(t.Context(), Config{StateDir: dirB, MachineID: rawID})
 	if err != nil {
 		t.Fatalf("new daemon B: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestMachineID_DeterministicAcrossWipesAndDeviceFileNoDoubleHash(t *testing.
 	if err := WriteDeviceMachineIDFile(iosDir, rawID); err != nil {
 		t.Fatalf("WriteDeviceMachineIDFile: %v", err)
 	}
-	dFile1, err := NewDaemon(Config{StateDir: iosDir})
+	dFile1, err := NewDaemon(t.Context(), Config{StateDir: iosDir})
 	if err != nil {
 		t.Fatalf("new daemon file 1: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestMachineID_DeterministicAcrossWipesAndDeviceFileNoDoubleHash(t *testing.
 	_ = dFile1.Close()
 
 	// Restart in same stateDir -> exact same single-hashed machineId (no double-hashing).
-	dFile2, err := NewDaemon(Config{StateDir: iosDir})
+	dFile2, err := NewDaemon(t.Context(), Config{StateDir: iosDir})
 	if err != nil {
 		t.Fatalf("new daemon file 2: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestMachineID_DeterministicAcrossWipesAndDeviceFileNoDoubleHash(t *testing.
 	_ = dFile2.Close()
 
 	// DisableHardwareMachineID ignores device_machine_id file.
-	dDisabled, err := NewDaemon(Config{StateDir: t.TempDir(), DisableHardwareMachineID: true})
+	dDisabled, err := NewDaemon(t.Context(), Config{StateDir: t.TempDir(), DisableHardwareMachineID: true})
 	if err != nil {
 		t.Fatalf("new daemon disabled: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestMachineID_DeterministicAcrossWipesAndDeviceFileNoDoubleHash(t *testing.
 	target := filepath.Join(t.TempDir(), "secret")
 	_ = os.WriteFile(target, []byte(rawID), 0o600)
 	if err := os.Symlink(target, filepath.Join(symDir, deviceMachineIDFile)); err == nil {
-		dSym, err := NewDaemon(Config{StateDir: symDir})
+		dSym, err := NewDaemon(t.Context(), Config{StateDir: symDir})
 		if err != nil {
 			t.Fatalf("new daemon symlink dir: %v", err)
 		}
@@ -153,7 +153,7 @@ func TestMachineID_DeterministicAcrossWipesAndDeviceFileNoDoubleHash(t *testing.
 	if legacyID.NodeID == wantNodeID {
 		t.Fatalf("unexpected collision with random legacy nodeId")
 	}
-	dLegacy, err := NewDaemon(Config{StateDir: legacyDir, MachineID: rawID})
+	dLegacy, err := NewDaemon(t.Context(), Config{StateDir: legacyDir, MachineID: rawID})
 	if err != nil {
 		t.Fatalf("new daemon legacy: %v", err)
 	}
@@ -248,7 +248,7 @@ func TestOpenPeerStream_SelfNodeErrorAndControlDeleteNode(t *testing.T) {
 
 	stateDir := t.TempDir()
 	rawMachine := "LOCAL-MAC-CTRL-TEST"
-	d, err := NewDaemon(Config{StateDir: stateDir, MachineID: rawMachine})
+	d, err := NewDaemon(t.Context(), Config{StateDir: stateDir, MachineID: rawMachine})
 	if err != nil {
 		t.Fatalf("new daemon: %v", err)
 	}
@@ -437,7 +437,7 @@ func TestSignalLoopAutoReregistersOn404AndRefreshesExpiredToken(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	d, err := NewDaemon(Config{StateDir: t.TempDir(), MachineID: "RECOVER-404-MAC"})
+	d, err := NewDaemon(t.Context(), Config{StateDir: t.TempDir(), MachineID: "RECOVER-404-MAC"})
 	if err != nil {
 		t.Fatalf("NewDaemon: %v", err)
 	}

@@ -100,6 +100,45 @@ extension MacDaemonLifecycleTests {
         XCTAssertTrue(controller.status.running)
     }
 
+    /// The successor is listening, but its public socket is not published yet.
+    /// Reaching parked means it already holds the state-directory lock. Recovery
+    /// stays unfinished until that socket is published, then adopts this pid only.
+    @MainActor
+    func testWithAppRelaunchAfter76WaitsUntilTheSocketIsPublished() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let pauses = AirTTYRecoveryPauses()
+        let controller = netd.controller(recovery: pauses)
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+        let first = try await startChild(netd, controller)
+        let hold = try netd.holdNextSocketPublication()
+        addTeardownBlock { hold.release() }
+        let successorPID = 7601
+        netd.report(MeshDaemonStatus(running: true, pid: successorPID))
+
+        try netd.exit(with: AirTTYDaemonExit.binaryReplaced.code)
+        let exit = try await nextAirTTYTestEvent(first.exitEvents(), "first child exit", timeout: airTTYRealProcessTestHangLimit)
+        XCTAssertEqual(exit, .binaryReplaced)
+        try await hold.waitUntilParked()
+        XCTAssertNil(AirTTYControlSocketIdentity(path: netd.socket.path), "the public socket is unpublished while the launch is held")
+        try await waitForAirTTYTerminalState("successor launched", timeout: airTTYRealProcessTestHangLimit) {
+            controller.spawnedDaemon.map { $0 !== first } ?? false
+        }
+        XCTAssertNil(controller.lifecycleNotice)
+        XCTAssertFalse(controller.bannerIsError, controller.bannerMessage)
+        XCTAssertEqual(pauses.pauses, [], "an unpublished socket is not a failed ensure")
+        XCTAssertNotNil(controller.daemonRecoveryTask, "recovery is still waiting for the successor to publish")
+        XCTAssertNotEqual(controller.status.pid, successorPID, "the successor has not answered status yet")
+        hold.release()
+        try await waitForAirTTYTerminalState("successor answered with its own status", timeout: airTTYRealProcessTestHangLimit) {
+            controller.spawnedDaemon.map {
+                $0 !== first && controller.daemonRecoveryTask == nil && controller.status.pid == successorPID
+            } ?? false
+        }
+        XCTAssertEqual(pauses.pauses, [], "76 waits for no backoff step")
+        XCTAssertEqual(try netd.launchArguments().count, 2)
+    }
+
     /// F.1 #5: quitting the App closes the pipe; the child exits on its own
     /// and releases the state directory lock.
     @MainActor
@@ -221,6 +260,7 @@ extension MacDaemonLifecycleTests {
         let netd = try AirTTYFakeNetd()
         addTeardownBlock { try netd.remove() }
         let agent = AirTTYMockLaunchAgentService(bundled: true, status: .requiresApproval)
+        let kickstarts = agent.kickstartEvents()
         let ipc = netd.client(launchdStartsNetdFor: agent)
         let controller = netd.controller(client: ipc, launchAgent: agent)
         addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
@@ -242,9 +282,13 @@ extension MacDaemonLifecycleTests {
         await controller.refreshStatusSilently()
         let exit = try await nextAirTTYTestEvent(child.exitEvents(), "idle child exit", timeout: airTTYRealProcessTestHangLimit)
         XCTAssertEqual(exit, .binaryReplaced)
-        try await waitForAirTTYTerminalState("launchd took over", timeout: airTTYRealProcessTestHangLimit) {
-            controller.runMode == .managed && !agent.kickstarts.isEmpty
+        let restarting = try await nextAirTTYTestEvent(kickstarts, "launchd kickstart", timeout: airTTYRealProcessTestHangLimit)
+        XCTAssertFalse(restarting, "launchd starts the idle netd without -k")
+        try await waitForAirTTYTerminalState("launchd netd answered status", timeout: airTTYRealProcessTestHangLimit) {
+            controller.status.pid == AirTTYFakeNetd.launchdStatusPID
         }
+        XCTAssertEqual(controller.runMode, .managed)
+        XCTAssertEqual(agent.kickstarts, [false])
         XCTAssertNil(controller.spawnedDaemon)
         XCTAssertEqual(controller.sessionsEndingOnQuit, 0, "launchd's netd outlives the App")
         XCTAssertTrue(try netd.lockIsFree(), "the child released the state directory")

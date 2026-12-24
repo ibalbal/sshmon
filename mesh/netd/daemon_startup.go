@@ -42,12 +42,13 @@ type Config struct {
 // NewDaemon takes the state directory lock before it reads the node identity,
 // binds the control socket, or contacts the server. A second netd for the same
 // directory waits up to cfg.LockWait, then fails with ErrStateDirLocked having
-// touched nothing.
-func NewDaemon(cfg Config) (*Daemon, error) {
+// touched nothing. ctx cancels that wait only: it is not stored on the daemon,
+// and a running daemon is shut down by Close.
+func NewDaemon(ctx context.Context, cfg Config) (*Daemon, error) {
 	if err := prepareDaemonConfig(&cfg); err != nil {
 		return nil, err
 	}
-	lock, err := acquireStateDirLock(cfg.StateDir, cfg.LockWait)
+	lock, err := acquireStateDirLock(ctx, cfg.StateDir, cfg.LockWait)
 	if err != nil {
 		return nil, err
 	}

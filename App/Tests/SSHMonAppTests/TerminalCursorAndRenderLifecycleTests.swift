@@ -241,10 +241,16 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         view.applySmoothScroll(pixelDeltaY: 42, began: true, ended: true)
         XCTAssertGreaterThan(view.scrollbackDistance, 0)
 
-        // Sending input while scrolled up snaps viewport back to live bottom via inputFollowRequested
+        // Sending input while scrolled up snaps viewport back to live bottom via inputFollowRequested.
+        // writtenData is lock-protected, so the write is an event and the scroll is observed on its own.
+        let (writes, receipt) = AsyncStream<Data>.makeStream()
+        defer { receipt.finish() }
+        pty.setWriteAction { receipt.yield($0) }
         core.send(.text("echo hi\r"))
+        let written = try await nextAirTTYTestEvent(writes, "input written to the pty")
+        XCTAssertEqual(written, Data("echo hi\r".utf8))
         try await waitForAirTTYTerminalState("input snapped to latest") {
-            view.scrollbackDistance == 0 && pty.writtenData.contains(Data("echo hi\r".utf8))
+            view.scrollbackDistance == 0
         }
         XCTAssertEqual(view.subrowOffset, 0, accuracy: 0.001)
 

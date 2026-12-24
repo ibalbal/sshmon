@@ -1,6 +1,7 @@
 package netd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -37,20 +38,32 @@ type stateDirLock struct {
 }
 
 // acquireStateDirLock takes the lock, retrying for up to wait while another
-// netd holds it; wait 0 tries once.
-func acquireStateDirLock(stateDir string, wait time.Duration) (*stateDirLock, error) {
+// netd holds it; wait 0 tries once. ctx is required. A done ctx abandons the
+// wait without holding the lock, including when the lock becomes free in the
+// same moment: the file is closed again and the holder PID is left unchanged.
+func acquireStateDirLock(ctx context.Context, stateDir string, wait time.Duration) (*stateDirLock, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	path := filepath.Join(stateDir, stateLockFile)
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("open state lock %s: %w", path, err)
 	}
-	if err := lockWithin(file, wait); err != nil {
+	if err := lockWithin(ctx, file, wait); err != nil {
 		holder := readLockHolder(file)
 		_ = file.Close()
 		if errors.Is(err, errLockHeld) {
 			return nil, fmt.Errorf("%w (%s, holder pid %s)", ErrStateDirLocked, stateDir, holder)
 		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("lock state directory %s: %w", stateDir, err)
+	}
+	if err := ctx.Err(); err != nil {
+		_ = file.Close()
+		return nil, err
 	}
 	// The PID is for diagnostics only (P2-11 patch F): nothing identifies or
 	// signals the holder by it.
@@ -61,14 +74,25 @@ func acquireStateDirLock(stateDir string, wait time.Duration) (*stateDirLock, er
 	return &stateDirLock{file: file}, nil
 }
 
-func lockWithin(file *os.File, wait time.Duration) error {
-	start := time.Now()
+func lockWithin(ctx context.Context, file *os.File, wait time.Duration) error {
+	timed := wait != LockWaitForever
+	var deadline time.Time
+	if timed {
+		deadline = time.Now().Add(wait)
+	}
 	for {
-		err := lockFileExclusive(file)
-		if !errors.Is(err, errLockHeld) || (wait != LockWaitForever && time.Since(start) >= wait) {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		time.Sleep(lockRetryInterval)
+		err := lockFileExclusive(file)
+		if !errors.Is(err, errLockHeld) || (timed && !time.Now().Before(deadline)) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(lockRetryInterval):
+		}
 	}
 }
 

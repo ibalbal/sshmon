@@ -19,7 +19,7 @@ func TestConnEnvironmentWakeRefreshesMeshOnce(t *testing.T) {
 	if err := saveNetPreferences(stateDir, proto.NetPreferences{}); err != nil {
 		t.Fatal(err)
 	}
-	d, err := NewDaemon(Config{StateDir: stateDir, STUNAddr1: stun})
+	d, err := NewDaemon(t.Context(), Config{StateDir: stateDir, STUNAddr1: stun})
 	if err != nil {
 		t.Fatal(err)
 	}

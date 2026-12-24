@@ -157,7 +157,7 @@ func newTestPeerPair(t *testing.T, metricsInterval time.Duration) (*Daemon, *Dae
 	stateB := filepath.Join(baseDir, "state-b")
 	sockB := filepath.Join(baseDir, "sock-b", "control.sock")
 
-	peerA, err := NewDaemon(Config{
+	peerA, err := NewDaemon(t.Context(), Config{
 		StateDir:         stateA,
 		ControlSocket:    sockA,
 		UDPPort:          0,
@@ -167,7 +167,7 @@ func newTestPeerPair(t *testing.T, metricsInterval time.Duration) (*Daemon, *Dae
 	if err != nil {
 		t.Fatalf("NewDaemon A: %v", err)
 	}
-	peerB, err := NewDaemon(Config{
+	peerB, err := NewDaemon(t.Context(), Config{
 		StateDir:         stateB,
 		ControlSocket:    sockB,
 		UDPPort:          0,
@@ -1331,7 +1331,7 @@ func TestControlAPIAndSignalingWithMockServer(t *testing.T) {
 
 	baseDir := shortTempDir(t, "sm-ctrl-")
 	sock := filepath.Join(baseDir, "sock", "control.sock")
-	d, err := NewDaemon(Config{
+	d, err := NewDaemon(t.Context(), Config{
 		StateDir:      filepath.Join(baseDir, "state"),
 		ControlSocket: sock,
 		UDPPort:       0,

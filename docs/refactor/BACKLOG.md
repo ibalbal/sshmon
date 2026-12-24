@@ -268,6 +268,7 @@
 - **出现 2 次（同族）· `MacDaemonLifecycleTests` App 与 netd 进程交接的时机** → **开卡查根因：DAEMON-handoff-timing**。两次都是单独重跑 3/3 通过：
   - 20261224-100509-54717：`testWithAppRelaunchesAChildThatExited76AtOnce`，多出 1.0 秒退避。
   - 20261224-115919-54879：`testChildWithSessionsStaysUntilIdleThenLaunchdTakesOver`，等「launchd 接管」超过 90 秒。
+- **出现 1 次 · Go `mesh/conn TestProxyCommandStderrSanitizedBounded`**（mas 20261224-140335-99687；单独重跑 3/3 通过）：这次拿到的错误只是 `EOF`，没有附上 stderr。推测是 stdout 先读到 EOF，stderr 那边还没收集完，错误就已经返回了，也就是两个读取端之间的先后竞态。对用户的影响：ProxyCommand 失败时，诊断信息偶尔会缺少原因。不涉及泄密。
 - **出现 1 次 · Go `TestReplacedExecutableExitsWithBinaryReplaced`、`TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap`**（render-rebind direct 20261224-090338-35028，该次运行因源码中途变化已作废；单独重跑均为 3/3 通过）。
 - **出现 2 次 · SSHMonKit `testRealSocketHandoffUnderFullL2PreservesStrictFIFOForConcurrentWrites` / ConnectionPTYSessionsTests FIFO 交接**（mas 20261223-223220-10323、direct 20261224-085426-5065）：两次都发生在其他代理并行加压时。下次在机器空闲时再出现就开卡。
 - **P2 · 「回到最新」计数的两处小重复**（P2-07 gatefix 第 2 轮审查，2026-12-24）：
@@ -281,3 +282,12 @@
   - 真实 App 里，连接断开（`MeshDaemonController.swift:322–325`）和子进程退出（`MeshDaemonController+NetdLifecycle.swift:350–359`）各自调用 `scheduleDaemonRecovery`，谁先调用谁生效。所以 76 可能被当成崩溃，多退避 1 秒；反过来，连接断开也可能绕过崩溃退避。
   - Codex 建议的终态：由一个串行的生命周期协调器独占恢复决策。连接、退出、空闲、授权变化这些事件只提交事实，执行期间新到的事件留到下一轮处理。连接负责判断可达性，子进程的退出码决定重启时机。shutdown 是不可逆的终态。
   - P3-00a 会重做 netd 的重启语义，届时一起设计。
+- **P2 · launchd 接管时，旧 socket 身份采样太晚**（DAEMON-handoff-timing Codex 审查，2026-12-24。Codex 判 P1，Claude 按「极窄窗口的既有竞态」降为 P2，与 P3-00a 生命周期协调器一起处理）：`MeshDaemonController+NetdLifecycle.swift:234–248` 在 launchd 探测失败之后才采集 `failedSocket`。如果这期间新 socket 已经发布，新实例会被当成旧实例，等待一直到超时。应在探测之前采样。
+- **P2 · 真 netd 残留 socket 或正在关闭时拒绝连接**（同一审查）：`control_unix.go:61–79,96–100` 先监听、再 chmod 0600、再原子 rename。但旧实例残留的 socket，以及从关闭到 unlink 之间这段时间，仍然可能拒绝连接。建议启动前先记录旧 socket 的身份，用来过滤残留。正常的 76 升级路径不需要增加重试。
+- **P2 · netd 发布握手要简化（下次改到这些测试时必须一起做）**（DAEMON-handoff-timing 返工 1，Codex 复核，2026-12-24）：
+  - `AirTTYSocketPublicationHold.swift` 同时用了 DispatchSource、fifo 和退出码文件，写得太重，还有两处异常路径的问题：
+    - 目录通知可能比退出码写入来得早，子进程提前退出时测试要等满 90 秒；
+    - 取消是异步的，未执行完的 `look` 可能读到已经关闭的 fd。
+  - 夹具在 `AirTTYNetdLifecycleTestSupport.swift:258–269` 用阻塞方式打开 gate，这段时间里收不到 stdin EOF。
+  - 更好的做法：改用非阻塞 FIFO，直接复用 `SpawnedDaemonHandle.swift:66–81` 已有的退出事件，删掉退出码文件和目录监听。
+  - 另外 `AirTTYNetdLifecycleTestSupport.swift:105–112,321–325`：kickstart 抛错时也会被记录，之后假客户端照样返回 8801，可能导致假通过。应答是否就绪要单独控制。

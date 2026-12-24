@@ -228,7 +228,7 @@ func TestSSHCorePTYClientProcessRecovery(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "net_prefs.json"), []byte(`{"enablePortMap":false,"enablePublicStun":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	d, err := netd.NewDaemon(netd.Config{StateDir: root, ControlSocket: socket, LANMulticastPort: -1, DisableHardwareMachineID: true})
+	d, err := netd.NewDaemon(t.Context(), netd.Config{StateDir: root, ControlSocket: socket, LANMulticastPort: -1, DisableHardwareMachineID: true})
 	if err != nil {
 		t.Fatal(err)
 	}

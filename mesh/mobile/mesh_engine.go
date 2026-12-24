@@ -100,11 +100,11 @@ func (e *MeshMobileEngine) finishDaemonChange(state *meshDaemonState) {
 	e.mu.Unlock()
 }
 
-func (e *MeshMobileEngine) startDaemon() (*netd.Daemon, error) {
+func (e *MeshMobileEngine) startDaemon(ctx context.Context) (*netd.Daemon, error) {
 	if e.service == nil {
 		return nil, errors.New("Mesh engine has no connection service")
 	}
-	d, err := netd.NewDaemon(netd.Config{
+	d, err := netd.NewDaemon(ctx, netd.Config{
 		StateDir:         e.stateDir,
 		SandboxInProcess: true,
 		ConnService:      e.service,
@@ -149,7 +149,7 @@ func (e *MeshMobileEngine) ensureDaemon(ctx context.Context, peerOnly bool) (*ne
 				return nil, err
 			}
 		}
-		state.daemon, err = e.startDaemon()
+		state.daemon, err = e.startDaemon(ctx)
 	}
 	return state.daemon, err
 }
@@ -182,7 +182,8 @@ func (e *MeshMobileEngine) restartDaemon(ctx context.Context, bundle AuthSession
 		return nil, err
 	}
 	state.bundle = &bundle
-	d, err := e.startDaemon()
+	// The commit phase is not affected by request cancellation.
+	d, err := e.startDaemon(context.WithoutCancel(ctx))
 	if err != nil {
 		return nil, err
 	}

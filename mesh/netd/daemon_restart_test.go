@@ -18,7 +18,7 @@ func restartDaemon(t *testing.T) (*Daemon, string) {
 	t.Helper()
 	exe := filepath.Join(t.TempDir(), "sshmon-netd")
 	writeExecutable(t, exe, "build 1")
-	d, err := NewDaemon(Config{
+	d, err := NewDaemon(t.Context(), Config{
 		StateDir: t.TempDir(), ControlSocket: filepath.Join(testkit.ShortSocketTempDir(t), "r.sock"),
 		LANMulticastPort: -1, Executable: startedImage(t, exe),
 	})

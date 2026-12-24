@@ -20,6 +20,9 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
     private let kickstartError: (any Error)?
     private var registrations = 0
     private var kickstartRequests: [Bool] = []
+    /// Subscribers of `kickstartEvents`. The same lock as the request log, so a
+    /// subscriber either sees a kickstart in the log or receives it afterwards.
+    private var kickstartWaiters: [UUID: AsyncStream<Bool>.Continuation] = [:]
     private var loginItemOpens = 0
     private var unregistrations = 0
     private var calls = 0
@@ -38,9 +41,34 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
         self.kickstartError = kickstartError
     }
 
+    deinit {
+        let waiters = lock.withLock { () -> [AsyncStream<Bool>.Continuation] in
+            let current = Array(kickstartWaiters.values)
+            kickstartWaiters.removeAll()
+            return current
+        }
+        for waiter in waiters { waiter.finish() }
+    }
+
     var registerCalls: Int { lock.withLock { registrations } }
     /// One entry per `kickstart`: true when it carried `-k`.
     var kickstarts: [Bool] { lock.withLock { kickstartRequests } }
+
+    /// Every kickstart, including ones that happened before the caller subscribed.
+    /// `true` means the call carried `-k`. Observation cannot see `kickstarts`.
+    func kickstartEvents() -> AsyncStream<Bool> {
+        let (events, waiter) = AsyncStream<Bool>.makeStream()
+        let id = UUID()
+        let pending = lock.withLock { () -> [Bool] in
+            kickstartWaiters[id] = waiter
+            return kickstartRequests
+        }
+        waiter.onTermination = { [weak self] _ in
+            self?.lock.withLock { _ = self?.kickstartWaiters.removeValue(forKey: id) }
+        }
+        for restarting in pending { waiter.yield(restarting) }
+        return events
+    }
     var loginItemSettingsOpens: Int { lock.withLock { loginItemOpens } }
     var unregisterCalls: Int { lock.withLock { unregistrations } }
     /// Calls that would reach SMAppService or launchctl: status, register,
@@ -75,11 +103,13 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
     }
 
     func kickstart(restarting: Bool) async throws {
-        try lock.withLock {
+        let (waiters, error) = lock.withLock { () -> ([AsyncStream<Bool>.Continuation], (any Error)?) in
             calls += 1
             kickstartRequests.append(restarting)
-            if let kickstartError { throw kickstartError }
+            return (Array(kickstartWaiters.values), kickstartError)
         }
+        for waiter in waiters { waiter.yield(restarting) }
+        if let error { throw error }
     }
 
     func openLoginItemsSettings() {
@@ -144,6 +174,8 @@ struct AirTTYFakeNetd {
     private let arguments: URL
     private let control: URL
     private let reported = OSAllocatedUnfairLock(initialState: MeshDaemonStatus(running: true))
+    /// Pid the status channel returns only after launchd has been kickstarted.
+    static let launchdStatusPID = 8801
 
     init(exitOnLaunch: [Int: Int32] = [:], preamble: String = "", overridingDataRoot: Bool = false) throws {
         root = URL(fileURLWithPath: "/tmp/at-netd-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -164,25 +196,86 @@ struct AirTTYFakeNetd {
         }.joined(separator: "\n")
         try """
         #!/bin/sh
+        if [ -e "\(publicationGate.path)" ]; then
+          trap 'code=$?; printf "%s\\n" "$code" > "\(publicationExit.path)"' EXIT
+        fi
         printf '%s\\n' "$*" >> "\(arguments.path)"
         \(exits)
         \(preamble)
-        \(Self.serve(lock: "$3/netd.lock", socket: "$5", control: control.path))
+        \(Self.serve(lock: "$3/netd.lock", socket: "$5", control: control.path, gate: publicationGate.path, parked: publicationParked.path, early: publicationExit.path))
 
         """.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
     }
 
+    private var publicationGate: URL { root.appendingPathComponent("publish-gate") }
+    private var publicationParked: URL { root.appendingPathComponent("publish-parked") }
+    private var publicationExit: URL { root.appendingPathComponent("publish-exit") }
+
+    /// The next launch listens on a private name and waits. `release` lets it rename
+    /// onto the public socket, and that launch deletes the gate so a later start does not stop.
+    func holdNextSocketPublication() throws -> AirTTYSocketPublicationHold {
+        unlink(publicationExit.path)
+        if mkfifo(publicationGate.path, 0o600) != 0 || mkfifo(publicationParked.path, 0o600) != 0 {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let gate = Darwin.open(publicationGate.path, O_RDWR | O_CLOEXEC)
+        let parked = Darwin.open(publicationParked.path, O_RDWR | O_NONBLOCK | O_CLOEXEC)
+        guard gate >= 0, parked >= 0 else {
+            if gate >= 0 { Darwin.close(gate) }
+            if parked >= 0 { Darwin.close(parked) }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return AirTTYSocketPublicationHold(gate: gate, parked: parked, exitPath: publicationExit.path)
+    }
+
     /// Shell that serves `socket` until stdin EOF or a code on `control`.
-    static func serve(lock: String, socket: String, control: String) -> String {
+    /// The public path appears only after listen, by renaming a private socket onto it
+    /// (the same order as netd's `publishControlSocket`). A gate file stops that rename once:
+    /// the process writes `parked`, reads one release, then deletes the gate.
+    /// `exec` keeps this process as the lock holder. Exiting before `parked` writes `early`.
+    static func serve(lock: String, socket: String, control: String, gate: String, parked: String, early: String) -> String {
         """
         exec /usr/bin/perl -e '
-          use Fcntl qw(:flock); use IO::Socket::UNIX; use IO::Select; use Socket;
-          my ($lockpath, $sock, $ctl) = @ARGV;
+          use Fcntl qw(:flock); use IO::Socket::UNIX; use IO::Select;
+          my ($lockpath, $sock, $ctl, $gate, $parked, $early) = @ARGV;
+          my $parked_ok = 0;
+          my $watch = defined $gate && -e $gate;
+          END {
+            return if $parked_ok || !$watch;
+            open(my $e, ">", $early) or return;
+            print $e "$?\\n";
+            close $e;
+          }
           open(my $lock, ">>", $lockpath) or exit 70;
           flock($lock, LOCK_EX | LOCK_NB) or exit 75;
           unlink $sock; umask 0177;
-          my $listener = IO::Socket::UNIX->new(Type => SOCK_STREAM, Local => $sock, Listen => 8) or exit 71;
+          my $dir = $sock; $dir =~ s{/[^/]+$}{};
+          my $tmp = $dir . "/.c$$";
+          unlink $tmp;
+          my $listener = IO::Socket::UNIX->new(Type => SOCK_STREAM, Local => $tmp, Listen => 8) or exit 71;
+          if ($watch) {
+            open(my $p, ">", $parked) or exit 74;
+            print $p "parked\\n";
+            close $p;
+            $parked_ok = 1;
+            open(my $g, "<", $gate) or exit 74;
+            my $hold = IO::Select->new($g, \\*STDIN);
+            my $released = 0;
+            while (!$released) {
+              for my $ready ($hold->can_read) {
+                if (fileno($ready) == fileno($g)) {
+                  sysread($g, my $byte, 64);
+                  unlink $gate;
+                  $released = 1;
+                  next
+                }
+                my $n = sysread(STDIN, my $buf, 512);
+                if (!$n) { unlink $tmp; exit 0 }
+              }
+            }
+          }
+          rename($tmp, $sock) or exit 73;
           open(my $control, "+<", $ctl) or exit 72;
           my $select = IO::Select->new(\\*STDIN, $control, $listener);
           while (1) {
@@ -193,7 +286,7 @@ struct AirTTYFakeNetd {
               if (!$n) { unlink $sock; exit 0 }
             }
           }
-        ' "\(lock)" "\(socket)" "\(control)"
+        ' "\(lock)" "\(socket)" "\(control)" "\(gate)" "\(parked)" "\(early)"
         """
     }
 
@@ -226,7 +319,12 @@ struct AirTTYFakeNetd {
         let fake = self
         let client = MacDaemonLifecycleTests.SequencedUpgradeIPCClient(statuses: []) {
             let launchdStarted = agent.map { !$0.kickstarts.isEmpty } ?? false
-            guard airTTYUnixSocketAccepts(socket) || launchdStarted else { throw MeshIPCError.daemonUnavailable }
+            if launchdStarted {
+                var answered = reported.withLock { $0 }
+                answered.pid = Self.launchdStatusPID
+                return answered
+            }
+            guard airTTYUnixSocketAccepts(socket) else { throw MeshIPCError.daemonUnavailable }
             return reported.withLock { $0 }
         }
         client.answerRestart { confirmed in

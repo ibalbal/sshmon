@@ -23,7 +23,7 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 	sockA := filepath.Join(tmp, "sock-a", "control.sock")
 	sockB := filepath.Join(tmp, "sock-b", "control.sock")
 
-	peerA, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: sockA})
+	peerA, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: sockA})
 	if err != nil {
 		t.Fatalf("NewDaemon A: %v", err)
 	}
@@ -32,7 +32,7 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 		t.Fatalf("Start A: %v", err)
 	}
 
-	peerB, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "b"), ControlSocket: sockB})
+	peerB, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(tmp, "b"), ControlSocket: sockB})
 	if err != nil {
 		t.Fatalf("NewDaemon B: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestResumablePeerPTYRejectsOtherPeerIdentityAndExplicitCloseTerminates(t *t
 	sockB := filepath.Join(tmp, "sock-b", "control.sock")
 	sockC := filepath.Join(tmp, "sock-c", "control.sock")
 
-	peerA, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: sockA})
+	peerA, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: sockA})
 	if err != nil {
 		t.Fatalf("NewDaemon A: %v", err)
 	}
@@ -212,7 +212,7 @@ func TestResumablePeerPTYRejectsOtherPeerIdentityAndExplicitCloseTerminates(t *t
 		t.Fatalf("Start A: %v", err)
 	}
 
-	peerB, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "b"), ControlSocket: sockB})
+	peerB, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(tmp, "b"), ControlSocket: sockB})
 	if err != nil {
 		t.Fatalf("NewDaemon B: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestResumablePeerPTYRejectsOtherPeerIdentityAndExplicitCloseTerminates(t *t
 		t.Fatalf("Start B: %v", err)
 	}
 
-	peerC, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "c"), ControlSocket: sockC})
+	peerC, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(tmp, "c"), ControlSocket: sockC})
 	if err != nil {
 		t.Fatalf("NewDaemon C: %v", err)
 	}

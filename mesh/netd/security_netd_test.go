@@ -53,7 +53,7 @@ func TestDaemonSecurity_ZeroTrustRemotePolicyTOFUAndDiscoSilence(t *testing.T) {
 		t.Fatalf("expected bare domain to default to https://, got %q err=%v", got, err)
 	}
 
-	d, err := NewDaemon(Config{
+	d, err := NewDaemon(t.Context(), Config{
 		StateDir: stateDir,
 		UDPPort:  0,
 	})
@@ -201,7 +201,7 @@ func registerFakeManagedPTY(m *ptyhost.Host, id string, ownerPub ed25519.PublicK
 
 func TestAllowHostPTYKillSwitchClosesPersistentPTY(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
-	d, err := NewDaemon(Config{StateDir: stateDir, UDPPort: 0})
+	d, err := NewDaemon(t.Context(), Config{StateDir: stateDir, UDPPort: 0})
 	if err != nil {
 		t.Fatalf("NewDaemon: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestPersistentRevocationStoreSurvivesRestartAndRejectsExpiredTickets(t *tes
 	}
 	callerPubB64 := encodeBase64Std(callerPub)
 
-	d1, err := NewDaemon(Config{StateDir: stateDir, UDPPort: 0})
+	d1, err := NewDaemon(t.Context(), Config{StateDir: stateDir, UDPPort: 0})
 	if err != nil {
 		t.Fatalf("NewDaemon d1: %v", err)
 	}
@@ -360,7 +360,7 @@ func TestPersistentRevocationStoreSurvivesRestartAndRejectsExpiredTickets(t *tes
 	_ = d1.Close()
 
 	// Restart a fresh Daemon against the same stateDir (completely offline, no server connection).
-	d2, err := NewDaemon(Config{StateDir: stateDir, UDPPort: 0})
+	d2, err := NewDaemon(t.Context(), Config{StateDir: stateDir, UDPPort: 0})
 	if err != nil {
 		t.Fatalf("NewDaemon d2: %v", err)
 	}
@@ -677,7 +677,7 @@ func TestSingleGrantRevokeDoesNotBlacklistMultiUseShare(t *testing.T) {
 	bobPub, _, _ := ed25519.GenerateKey(rand.Reader)
 	carolPub, _, _ := ed25519.GenerateKey(rand.Reader)
 
-	d, err := NewDaemon(Config{StateDir: stateDir, UDPPort: 0})
+	d, err := NewDaemon(t.Context(), Config{StateDir: stateDir, UDPPort: 0})
 	if err != nil {
 		t.Fatalf("NewDaemon: %v", err)
 	}

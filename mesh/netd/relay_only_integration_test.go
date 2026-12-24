@@ -22,7 +22,7 @@ func TestRelayOnlyTwoPeersWithReachableLAN(t *testing.T) {
 		if err := saveNetPreferences(dir, proto.NetPreferences{DirectOnly: directOnly}); err != nil {
 			t.Fatal(err)
 		}
-		d, err := NewDaemon(Config{StateDir: dir, LANMulticastPort: -1})
+		d, err := NewDaemon(t.Context(), Config{StateDir: dir, LANMulticastPort: -1})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -98,7 +98,7 @@ func TestExpandPunchTargetsPriorityAndExtendedStride(t *testing.T) {
 
 func TestDirectOnlyBlocksRelayFallback(t *testing.T) {
 	dirA := t.TempDir()
-	daemonA, err := NewDaemon(Config{StateDir: dirA, UDPPort: 0})
+	daemonA, err := NewDaemon(t.Context(), Config{StateDir: dirA, UDPPort: 0})
 	if err != nil {
 		t.Fatalf("NewDaemon A: %v", err)
 	}

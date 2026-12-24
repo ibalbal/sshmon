@@ -11,7 +11,7 @@ import (
 // HTTP directory refresh must not prune the pending node, but must still prune approved nodes
 // that disappeared from the snapshot.
 func TestPeersSnapshotKeepsPendingApprovalPeers(t *testing.T) {
-	d, err := NewDaemon(Config{StateDir: t.TempDir(), UDPPort: 0})
+	d, err := NewDaemon(t.Context(), Config{StateDir: t.TempDir(), UDPPort: 0})
 	if err != nil {
 		t.Fatalf("NewDaemon: %v", err)
 	}

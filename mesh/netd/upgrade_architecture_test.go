@@ -199,7 +199,7 @@ func TestResumableStreamSurvivesLegDropAndLivePolicyKillSwitch(t *testing.T) {
 	}()
 
 	tmp := testkit.ShortSocketTempDir(t)
-	peerA, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: filepath.Join(tmp, "sa", "c.sock")})
+	peerA, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: filepath.Join(tmp, "sa", "c.sock")})
 	if err != nil {
 		t.Fatalf("NewDaemon A: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestResumableStreamSurvivesLegDropAndLivePolicyKillSwitch(t *testing.T) {
 		t.Fatalf("Start A: %v", err)
 	}
 
-	peerB, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "b"), ControlSocket: filepath.Join(tmp, "sb", "c.sock")})
+	peerB, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(tmp, "b"), ControlSocket: filepath.Join(tmp, "sb", "c.sock")})
 	if err != nil {
 		t.Fatalf("NewDaemon B: %v", err)
 	}
