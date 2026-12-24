@@ -103,7 +103,7 @@ func startFixtureDaemon(t *testing.T, config netd.Config) {
 	if err := os.WriteFile(filepath.Join(config.StateDir, "net_prefs.json"), prefs, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	daemon, err := netd.NewDaemon(config)
+	daemon, err := netd.NewDaemon(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}

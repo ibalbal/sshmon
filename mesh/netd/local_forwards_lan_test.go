@@ -26,7 +26,7 @@ func TestLANDiscoverySignedBeaconsAndZeroServerDirectConnect(t *testing.T) {
 	tmp := testkit.ShortSocketTempDir(t)
 	// Use distinct isolated multicast ports so automatic host multicast broadcasts do not preempt
 	// the deterministic tamper/spoof rejection assertions below before explicit beacon delivery.
-	peerA, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: filepath.Join(tmp, "sa", "c.sock"), LANMulticastPort: 42831})
+	peerA, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: filepath.Join(tmp, "sa", "c.sock"), LANMulticastPort: 42831})
 	if err != nil {
 		t.Fatalf("NewDaemon A: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestLANDiscoverySignedBeaconsAndZeroServerDirectConnect(t *testing.T) {
 		t.Fatalf("Start A: %v", err)
 	}
 
-	peerB, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "b"), ControlSocket: filepath.Join(tmp, "sb", "c.sock"), LANMulticastPort: 42832})
+	peerB, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(tmp, "b"), ControlSocket: filepath.Join(tmp, "sb", "c.sock"), LANMulticastPort: 42832})
 	if err != nil {
 		t.Fatalf("NewDaemon B: %v", err)
 	}
@@ -146,7 +146,7 @@ func TestLocalForwardPolicyIsolationForwardManagerAndHibernation(t *testing.T) {
 	tmp := testkit.ShortSocketTempDir(t)
 	// Use distinct isolated multicast ports so automatic host multicast broadcasts do not preempt
 	// the deterministic tamper/spoof rejection assertions below before explicit beacon delivery.
-	peerA, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: filepath.Join(tmp, "sa", "c.sock"), LANMulticastPort: 42831})
+	peerA, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: filepath.Join(tmp, "sa", "c.sock"), LANMulticastPort: 42831})
 	if err != nil {
 		t.Fatalf("NewDaemon A: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestLocalForwardPolicyIsolationForwardManagerAndHibernation(t *testing.T) {
 		t.Fatalf("Start A: %v", err)
 	}
 
-	peerB, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "b"), ControlSocket: filepath.Join(tmp, "sb", "c.sock"), LANMulticastPort: 42832})
+	peerB, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(tmp, "b"), ControlSocket: filepath.Join(tmp, "sb", "c.sock"), LANMulticastPort: 42832})
 	if err != nil {
 		t.Fatalf("NewDaemon B: %v", err)
 	}

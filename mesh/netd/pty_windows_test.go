@@ -21,7 +21,7 @@ func TestWindowsControlShutdownAndLoopbackTCPTokenAuth(t *testing.T) {
 
 	// 2. Explicit loopback TCP mode requires X-SSHMon-Control-Token and shuts down via ShutdownCh
 	stateDir := filepath.Join(t.TempDir(), "tcp-state")
-	d, err := NewDaemon(Config{
+	d, err := NewDaemon(t.Context(), Config{
 		StateDir:      stateDir,
 		ControlSocket: "tcp://127.0.0.1:0",
 	})

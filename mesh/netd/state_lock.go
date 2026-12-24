@@ -38,14 +38,10 @@ type stateDirLock struct {
 }
 
 // acquireStateDirLock takes the lock, retrying for up to wait while another
-// netd holds it; wait 0 tries once. A nil ctx is not cancellable. A done ctx
-// abandons the wait without holding the lock, including when the lock becomes
-// free in the same moment: the file is closed again and the holder PID is left
-// unchanged.
+// netd holds it; wait 0 tries once. ctx is required. A done ctx abandons the
+// wait without holding the lock, including when the lock becomes free in the
+// same moment: the file is closed again and the holder PID is left unchanged.
 func acquireStateDirLock(ctx context.Context, stateDir string, wait time.Duration) (*stateDirLock, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -92,14 +88,10 @@ func lockWithin(ctx context.Context, file *os.File, wait time.Duration) error {
 		if !errors.Is(err, errLockHeld) || (timed && !time.Now().Before(deadline)) {
 			return err
 		}
-		timer := time.NewTimer(lockRetryInterval)
 		select {
 		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
 			return ctx.Err()
-		case <-timer.C:
+		case <-time.After(lockRetryInterval):
 		}
 	}
 }

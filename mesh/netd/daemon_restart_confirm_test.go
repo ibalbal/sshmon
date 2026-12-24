@@ -59,7 +59,7 @@ func TestImageRecordedBeforeTheLockWaitSeesAReplacementDuringTheWait(t *testing.
 	image := startedImage(t, exe)
 	writeExecutable(t, exe, "build 2")
 
-	d, err := NewDaemon(Config{
+	d, err := NewDaemon(t.Context(), Config{
 		StateDir: t.TempDir(), ControlSocket: filepath.Join(testkit.ShortSocketTempDir(t), "w.sock"),
 		LANMulticastPort: -1, Executable: image,
 	})

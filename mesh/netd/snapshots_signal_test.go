@@ -102,7 +102,7 @@ func TestScalarMetricsParsers(t *testing.T) {
 
 func TestControlSnapshotsReportWatchTokenAnd401AutoRefresh(t *testing.T) {
 	stateDir := shortTempDir(t, "sm-netd-sync-")
-	d, err := NewDaemon(Config{
+	d, err := NewDaemon(t.Context(), Config{
 		StateDir:              stateDir,
 		ControlSocket:         "",
 		UDPPort:               0,
@@ -282,7 +282,7 @@ func TestControlSnapshotsReportWatchTokenAnd401AutoRefresh(t *testing.T) {
 
 func TestSignalMetricsPiggybackAndAdaptiveRateSwitch(t *testing.T) {
 	stateDir := shortTempDir(t, "sm-netd-piggy-")
-	d, err := NewDaemon(Config{
+	d, err := NewDaemon(t.Context(), Config{
 		StateDir:              stateDir,
 		ControlSocket:         "",
 		UDPPort:               0,

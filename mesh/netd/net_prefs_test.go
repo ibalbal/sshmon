@@ -23,7 +23,7 @@ func TestMeshNetPreferencesExcludeConnectionBypass(t *testing.T) {
 	if !prefs.EnablePortMap || prefs.EnablePublicSTUN || !prefs.DirectOnly {
 		t.Fatalf("unexpected Mesh preferences: %+v", prefs)
 	}
-	d, err := NewDaemon(Config{StateDir: dir})
+	d, err := NewDaemon(t.Context(), Config{StateDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestMeshTransportSubscribesToInjectedConnectionPreferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	d, err := NewDaemon(Config{StateDir: t.TempDir(), ConnService: svc})
+	d, err := NewDaemon(t.Context(), Config{StateDir: t.TempDir(), ConnService: svc})
 	if err != nil {
 		t.Fatal(err)
 	}

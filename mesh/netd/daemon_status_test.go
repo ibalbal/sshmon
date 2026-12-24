@@ -77,7 +77,7 @@ func TestDaemonStatusEventsFollowDetachedPTYTermination(t *testing.T) {
 
 func daemonStatusTestServer(t *testing.T) (context.Context, *Daemon, *httptest.Server, *bufio.Scanner) {
 	t.Helper()
-	d, err := NewDaemon(Config{StateDir: t.TempDir()})
+	d, err := NewDaemon(t.Context(), Config{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

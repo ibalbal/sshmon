@@ -158,7 +158,7 @@ func TestHostSSHProbeEndpointAndBannerValidation(t *testing.T) {
 	closedPort := closedLn.Addr().(*net.TCPAddr).Port
 	_ = closedLn.Close()
 
-	d, err := NewDaemon(Config{
+	d, err := NewDaemon(t.Context(), Config{
 		StateDir:         filepath.Join(t.TempDir(), "state"),
 		SandboxInProcess: true,
 	})
@@ -237,7 +237,7 @@ func TestHostSSHProbeEndpointAndBannerValidation(t *testing.T) {
 func TestHostSSHZeroTrustSandboxPersistenceAndAntiEscalation(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "sandbox-state")
 
-	d1, err := NewDaemon(Config{
+	d1, err := NewDaemon(t.Context(), Config{
 		StateDir:         stateDir,
 		SandboxInProcess: true,
 	})
@@ -264,7 +264,7 @@ func TestHostSSHZeroTrustSandboxPersistenceAndAntiEscalation(t *testing.T) {
 	_ = d1.Close()
 
 	// 2. Reload daemon with SandboxInProcess=true: AllowHostSSH & HostSSHPort MUST persist, AllowHostPTY stays false!
-	d2, err := NewDaemon(Config{
+	d2, err := NewDaemon(t.Context(), Config{
 		StateDir:         stateDir,
 		SandboxInProcess: true,
 	})
@@ -394,7 +394,7 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	peerA, err := NewDaemon(Config{StateDir: shortTempDir(t, "ha-")})
+	peerA, err := NewDaemon(t.Context(), Config{StateDir: shortTempDir(t, "ha-")})
 	if err != nil {
 		t.Fatalf("NewDaemon peerA: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 		t.Fatalf("Start peerA: %v", err)
 	}
 
-	peerB, err := NewDaemon(Config{
+	peerB, err := NewDaemon(t.Context(), Config{
 		StateDir:         shortTempDir(t, "hb-"),
 		SandboxInProcess: true,
 	})
@@ -415,7 +415,7 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 		t.Fatalf("Start peerB: %v", err)
 	}
 
-	peerC, err := NewDaemon(Config{StateDir: shortTempDir(t, "hc-")})
+	peerC, err := NewDaemon(t.Context(), Config{StateDir: shortTempDir(t, "hc-")})
 	if err != nil {
 		t.Fatalf("NewDaemon peerC: %v", err)
 	}
@@ -640,7 +640,7 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 
 func TestHostSSHLegacyServerCompatAndExplicitError(t *testing.T) {
 	dir := shortTempDir(t, "sm-hostssh-legacy-")
-	d, err := NewDaemon(Config{StateDir: dir, SandboxInProcess: true})
+	d, err := NewDaemon(t.Context(), Config{StateDir: dir, SandboxInProcess: true})
 	if err != nil {
 		t.Fatalf("NewDaemon: %v", err)
 	}

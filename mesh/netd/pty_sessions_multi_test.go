@@ -36,7 +36,7 @@ func TestPTYCtrlPolicyGateAndWireRoundtrip(t *testing.T) {
 	}
 
 	// Wire-level serveInboundPTYCtrl over in-memory net.Pipe (zero loopback sockets).
-	d, err := NewDaemon(Config{StateDir: filepath.Join(t.TempDir(), "state"), UDPPort: 0})
+	d, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(t.TempDir(), "state"), UDPPort: 0})
 	if err != nil {
 		t.Fatalf("NewDaemon: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap(t *testing.T) {
 	}
 
 	// Wire-level serveInboundPTYCtrl rejects requests once GrantTicket expires mid-stream.
-	d, err := NewDaemon(Config{StateDir: filepath.Join(t.TempDir(), "state"), UDPPort: 0})
+	d, err := NewDaemon(t.Context(), Config{StateDir: filepath.Join(t.TempDir(), "state"), UDPPort: 0})
 	if err != nil {
 		t.Fatalf("NewDaemon: %v", err)
 	}

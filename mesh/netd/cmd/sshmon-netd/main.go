@@ -121,7 +121,7 @@ func resolveDarwinDefaultStateDir(homeDir string) string {
 // state directory and socket: tests pass both paths.
 var errDefaultPathsInTest = errors.New("netd daemon under go test needs --state-dir and --control-socket")
 
-func runDaemonCmd(args []string) error {
+func runDaemonCmd(args []string) (err error) {
 	// One signal owner for the whole daemon command, armed before the lock
 	// wait and before Start. A signal while waiting abandons the lock; once
 	// this process owns the daemon, the same signal Closes it.
@@ -170,7 +170,7 @@ func runDaemonCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	d, err := netd.NewDaemon(netd.Config{
+	d, err := netd.NewDaemon(ctx, netd.Config{
 		StateDir:      resolvedStateDir,
 		ControlSocket: resolvedControlSocket,
 		UDPPort:       *udpPort,
@@ -178,26 +178,37 @@ func runDaemonCmd(args []string) error {
 		STUNAddr2:     *stun2,
 		LockWait:      time.Duration(lockWait),
 		Executable:    image,
-		Context:       ctx,
 	})
 	if err != nil {
+		// Signal before a daemon exists: the lock wait was abandoned.
+		// Start never ran, so this is a clean exit.
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}
 		return err
 	}
+	// One Close for every path that owns a daemon. A Start error is the
+	// process result; Close's error is used only when Start returned nil.
+	defer func() {
+		closeErr := d.Close()
+		if err != nil {
+			return
+		}
+		if closeErr != nil {
+			err = closeErr
+			return
+		}
+		if d.BinaryReplaced() {
+			err = netd.ErrBinaryReplaced
+		}
+	}()
 	// The lock is ours. A signal that arrived while the daemon was built
-	// shuts it down before Start publishes the socket.
+	// shuts it down before Start publishes the socket. Start has not
+	// returned an error, because it has not been called.
 	if ctx.Err() != nil {
-		return d.Close()
+		return nil
 	}
-	if err := d.Start(); err != nil {
-		if closeErr := d.Close(); closeErr != nil {
-			return closeErr
-		}
-		if ctx.Err() != nil {
-			return nil
-		}
+	if err = d.Start(); err != nil {
 		return err
 	}
 	if *exitWithParent {
@@ -211,12 +222,6 @@ func runDaemonCmd(args []string) error {
 	select {
 	case <-ctx.Done():
 	case <-d.ShutdownCh():
-	}
-	if err := d.Close(); err != nil {
-		return err
-	}
-	if d.BinaryReplaced() {
-		return netd.ErrBinaryReplaced
 	}
 	return nil
 }

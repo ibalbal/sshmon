@@ -245,7 +245,7 @@ func startE2ESystem(t *testing.T) (string, func(string) (*netd.Daemon, *e2eContr
 		t.Helper()
 		stateDir := filepath.Join(shortTmp, name+"-state")
 		sock := filepath.Join(shortTmp, name+".sock")
-		d, err := netd.NewDaemon(netd.Config{
+		d, err := netd.NewDaemon(t.Context(), netd.Config{
 			StateDir:        stateDir,
 			ControlSocket:   sock,
 			UDPPort:         0,

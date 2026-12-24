@@ -14,7 +14,7 @@ import (
 func relayPolicyPeer(t *testing.T, value string) (*Daemon, proto.NodeInfo, *MagicSock) {
 	t.Helper()
 	t.Setenv("AIRTTY_DEBUG_RELAY_ONLY", value)
-	d, err := NewDaemon(Config{StateDir: t.TempDir(), LANMulticastPort: -1})
+	d, err := NewDaemon(t.Context(), Config{StateDir: t.TempDir(), LANMulticastPort: -1})
 	if err != nil {
 		t.Fatal(err)
 	}
