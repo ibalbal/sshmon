@@ -11,9 +11,11 @@ Claude 通过 computer-use（后台 app_* 工具）在 hands-on 构建中操作�
 | ⌘F 搜索、Esc | ✅ | 用户亲测 |
 | vim | ✅ | 方向键、插入、Esc、`:wq` 均正常，退出后备用屏恢复干净 |
 | Kitty 键盘协议 | ✅ | 探测脚本 `/tmp/airtty-kitty-probe.py`：`CSI > 1 u` 后查询返回 `?1u`；Esc→`CSI 27u`，a→`a`，ctrl+d→`CSI 100;5u`，shift+tab→`CSI 9;2u`；`CSI < u` 弹出后普通输入恢复 |
-| 粘贴确认 | ⏸ 待用户 | 后台工具不允许操作系统剪贴板 |
-| htop / tmux | ⏸ | 本机未安装，需用户同意后安装 |
-| claude 交互 | ⏸ | 待用户决定是否消耗额度 |
+| 粘贴确认 | ❌ P1 | 用户实测：本机标签页粘贴多行文本没有任何反应。根因：`LocalPTYSession` 没有接线 `multilinePasteRequested` / `pasteDeliveryFeedback`（本机宿主只接了 18 个回调，SSH 宿主接了约 45 个），多行粘贴被拒绝，提示也无处显示。→ 卡 MAC-host-binding（统一宿主接线） |
+| htop | ✅ | 颜色、CPU 条、进程列表、F 键栏正常，q 退出后画面恢复 |
+| tmux | ✅ | 启动、底部状态栏、预输入、⌃B % 分屏正常，kill-session 后画面恢复 |
+| 中文输入法 | ✅ | 用户在本机标签页输入「你好 我觉得你可以的」，上屏正确 |
+| claude 交互 | ✅ | 信任文件夹提示中方向键移动高亮、Esc 取消；在项目目录用 haiku 发送中文提示，收到回复「收到」；`/exit` 后画面恢复，并打印 resume 提示 |
 | App 强退后重附着 | ⚠ 本构建无法验收 | 见下 |
 
 ## 强退（kill -9 App）
@@ -25,3 +27,4 @@ Claude 通过 computer-use（后台 app_* 工具）在 hands-on 构建中操作�
 ## 发现
 1. **P2**：崩溃后的「上次画面」缺少最后一段输出，且没有缺口提示。需确认存档写入的节奏，以及缺口是否应当提示。
 2. **P2（产品）**：「需要允许后台运行，关闭窗口后会话才能保留」的提示只出现在 设置 → 组网与协作 中，主窗口没有任何提示。用户不知道 App 崩溃会让本机会话全部结束。建议在状态栏的「在线」旁给出入口。
+3. **P2**：标签标题推断会把 TUI 里的文字当作命令。运行 claude 期间，标签和侧栏标题显示为「No, exit Yes, I trust this folder」（来自 claude 信任提示中的选项文字），退出后才恢复为 zsh。
