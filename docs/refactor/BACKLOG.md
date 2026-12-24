@@ -262,3 +262,8 @@
 - 遮挡时仍可能退避重提交背景帧：这是原有机制，见上方 RENDER-idle 遗留里「窗口不在屏幕上却仍被判为可渲染」一条，不重复记。
 - **P2 · TerminalRowModelReworkTests 第 284 行两侧都要 `XCTUnwrap`**（叠卡测试修正复核，2026-12-24）：`sSearch` 一侧找不到字形时，不相等断言仍可能通过。
 - **P2 · MAS 本机面板的提示不一致**（叠卡 mas 门禁修正，2026-12-24）：在 MAS 版本里，新建本机面板时提示的是策略拒绝（`.policyDenied`）；冷恢复出来的本机面板走 `AirTTYLocalPTYSessionController.attachViaConnectionService` 中 `connectionService == nil` 的分支，提示的却是「本地连接服务尚未就绪」（`.daemonUnavailable`），而 MAS 版本根本没有本机终端。两处应统一成同一个结论，并告诉用户本机终端需要单独安装的组件（见 MAS 裁定 B）。
+
+### 门禁偶发用例登记（2026-12-24 起；规则：同一用例第二次出现就开卡查根因）
+- **出现 1 次 · `MacDaemonLifecycleTests.testWithAppRelaunchesAChildThatExited76AtOnce`**（direct 20261224-100509-54717；单独重跑 3/3 通过）：期望退出码 76 之后不退避，实际记了 1.0 秒退避。猜测：App 察觉 netd 退出有两个来源，连接断开和进程退出码。如果连接断开先被当作崩溃处理，就会先退避，等退出码 76 到达时已经晚了。这是「两个来源」型竞态，用户影响是 netd 自我升级时偶尔多等 1 秒。
+- **出现 1 次 · Go `TestReplacedExecutableExitsWithBinaryReplaced`、`TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap`**（render-rebind direct 20261224-090338-35028，该次运行因源码中途变化已作废；单独重跑均为 3/3 通过）。
+- **出现 2 次 · SSHMonKit `testRealSocketHandoffUnderFullL2PreservesStrictFIFOForConcurrentWrites` / ConnectionPTYSessionsTests FIFO 交接**（mas 20261223-223220-10323、direct 20261224-085426-5065）：两次都发生在其他代理并行加压时。下次在机器空闲时再出现就开卡。
