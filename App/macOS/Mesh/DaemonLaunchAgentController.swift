@@ -145,8 +145,10 @@ final class DaemonLaunchAgentController {
         return latest
     }
 
-    /// Registers the bundled agent unless it already is, and reports its
-    /// status. A failed registration throws: the caller tells the user.
+    /// Registers the bundled agent unless launchd already has it enabled or
+    /// waiting for the user's approval, then reports that status. `.notFound`
+    /// is an agent that was never registered. A failed registration throws;
+    /// the caller shows the system's text.
     func ensureRegistered() throws -> DaemonLaunchAgentStatus {
         #if SSHMON_MAS
         status = .unsupportedInSandbox
@@ -156,7 +158,12 @@ final class DaemonLaunchAgentController {
             status = .notFound
             return status
         }
-        guard refreshStatus() == .notRegistered else { return status }
+        switch refreshStatus() {
+        case .enabled, .requiresApproval:
+            return status
+        case .notRegistered, .notFound, .unsupportedInSandbox, .unknown:
+            break
+        }
         do {
             try service.register()
         } catch {
