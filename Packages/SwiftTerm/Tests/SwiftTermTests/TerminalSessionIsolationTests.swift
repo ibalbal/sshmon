@@ -73,7 +73,124 @@ final class TerminalSessionIsolationTests: XCTestCase {
         XCTAssertNil(tracker.frameProvenance)
     }
 
+    func testDEC2026RebindAfterDrainBeforeFirstSubmit() throws {
+        try verifyFrozenRebind { surface, backend, _ in
+            _ = surface.prepareWakeup()
+            XCTAssertEqual(backend.submissions.count, 1, "Only A has reached the GPU")
+        }
+    }
+
+    func testDEC2026RebindBeforeFirstGPUCompletion() throws {
+        try verifyFrozenRebind { surface, backend, drawable in
+            guard case .submitted = surface.renderImmediateIfNeeded(drawableSource: drawable).submissionOutcome
+            else { return XCTFail("Expected B's first clear in flight") }
+            XCTAssertEqual(backend.inFlightCount, 1)
+        }
+    }
+
+    private func verifyFrozenRebind(
+        betweenBinds: (TerminalRenderSurface, FakeTerminalGPUBackend, FakeTerminalDrawableSource) -> Void
+    ) throws {
+        let clock = TestTerminalRenderClock()
+        let backend = FakeTerminalGPUBackend(clock: clock)
+        let presentation = TerminalRenderFixtureBuilder.makePresentation(cols: 16, rows: 2)
+        let drawable = FakeTerminalDrawableSource(size: presentation.transform.drawableSize)
+        let surface = TerminalRenderSurface(
+            rowModel: TerminalRowModel(), gpuBackend: backend, scheduler: TerminalFrameScheduler(clock: clock),
+            presentation: presentation, policy: TerminalSurfacePolicyState(drawableSize: drawable.drawablePixelSize)
+        )
+        defer { surface.invalidate() }
+        let a = TerminalStateGuard(options: .init(cols: 16, rows: 2))
+        let b = TerminalStateGuard(options: .init(cols: 16, rows: 2))
+        let sourceB = TerminalRenderSource(state: b)
+        func feed(_ text: String, into state: TerminalStateGuard) {
+            let bytes = Array(text.utf8)
+            XCTAssertEqual(state.feed(bytes[...]), bytes.count)
+        }
+        feed("SESSION-A", into: a)
+        surface.bind(to: TerminalRenderSource(state: a))
+        _ = surface.renderImmediateIfNeeded(drawableSource: drawable)
+        XCTAssertTrue(surface.latestPresentedSnapshot?.visibleText().contains("SESSION-A") == true)
+
+        feed("\u{1B}[?2026hSESSION-B", into: b)
+        backend.autoCompleteSubmissions = false
+        surface.bind(to: sourceB)
+        betweenBinds(surface, backend, drawable)
+        surface.bind(to: sourceB)
+        backend.autoCompleteSubmissions = true
+        let tick = TerminalDisplayCadenceTick(timestamp: 1, targetTimestamp: 1.016, duration: 1.0 / 60, tickIndex: 1)
+        let result = surface.renderCadenceTick(tick: tick, drawableSource: drawable)
+        guard case .submitted(let token) = result.submissionOutcome else {
+            return XCTFail("Latest binding must present B's background without another output event")
+        }
+        XCTAssertTrue(surface.activeGenerations.matches(token))
+        XCTAssertEqual(token.sessionID, sourceB.sourceID)
+        XCTAssertTrue(try XCTUnwrap(surface.submissionRecord(forSubmissionID: token.submissionID)).isCrossSessionClear)
+        for old in backend.submissions.dropLast() where old.sessionID == sourceB.sourceID {
+            XCTAssertTrue(backend.finishSubmission(submissionID: old.token.submissionID, succeeded: true, presentedTime: 2))
+        }
+        XCTAssertNil(surface.latestPresentedSnapshot)
+        XCTAssertNil(surface.prepareWakeup().nextWakeDeadline)
+        clock.advance(by: .seconds(1))
+        XCTAssertNil(surface.renderImmediateIfNeeded(drawableSource: drawable).submissionOutcome)
+
+        feed("\u{1B}[?2026l", into: b)
+        _ = surface.renderImmediateIfNeeded(drawableSource: drawable)
+        let snapshot = try XCTUnwrap(surface.latestPresentedSnapshot)
+        XCTAssertEqual(snapshot.bindingGeneration, token.bindingGeneration)
+        XCTAssertTrue(snapshot.visibleText().contains("SESSION-B"))
+
+        // Once B has a complete frame, rebinding during the next freeze must redraw
+        // that frame under the new generation without exposing partial output.
+        feed("\u{1B}[?2026h\rPARTIAL", into: b)
+        surface.bind(to: sourceB)
+        _ = surface.renderCadenceTick(tick: tick, drawableSource: drawable)
+        let rebound = try XCTUnwrap(surface.latestPresentedSnapshot)
+        XCTAssertEqual(rebound.bindingGeneration, surface.activeGenerations.bindingGeneration)
+        XCTAssertEqual(rebound.visibleText(), snapshot.visibleText())
+    }
+
     // MARK: - B4 Counterexample 2: Concurrent Rebind Before / Mid-copyFrame
+
+    func testDEC2026RebindDuringCopyRetainsLastCompleteFrameOfSameSession() throws {
+        struct RebindingSource: TerminalFrameProviding {
+            let source: TerminalRenderSource
+            let surface: TerminalRenderSurface
+            var sourceID: UInt64 { source.sourceID }
+            func bind(to invalidation: TerminalRenderInvalidation) -> TerminalRenderBinding {
+                source.bind(to: invalidation)
+            }
+            func copyFrame(into frame: inout TerminalRenderFrame, onLock: () -> Void, onUnlock: () -> Void) -> Bool {
+                let changed = source.copyFrame(into: &frame, onLock: onLock, onUnlock: onUnlock)
+                surface.bind(to: source)
+                return changed
+            }
+        }
+        let state = TerminalStateGuard(options: .init(cols: 16, rows: 2))
+        let source = TerminalRenderSource(state: state)
+        let clock = TestTerminalRenderClock()
+        let presentation = TerminalRenderFixtureBuilder.makePresentation(cols: 16, rows: 2)
+        let drawable = FakeTerminalDrawableSource(size: presentation.transform.drawableSize)
+        let surface = TerminalRenderSurface(
+            rowModel: TerminalRowModel(), gpuBackend: FakeTerminalGPUBackend(clock: clock),
+            scheduler: TerminalFrameScheduler(clock: clock), presentation: presentation,
+            policy: TerminalSurfacePolicyState(drawableSize: drawable.drawablePixelSize)
+        )
+        defer { surface.invalidate() }
+        let complete = Array("COMPLETE".utf8)
+        XCTAssertEqual(state.feed(complete[...]), complete.count)
+        surface.bind(to: source)
+        _ = surface.renderImmediateIfNeeded(drawableSource: drawable)
+        let snapshot = try XCTUnwrap(surface.latestPresentedSnapshot)
+        let pending = Array("\u{1B}[?2026h\rPARTIAL".utf8)
+        XCTAssertEqual(state.feed(pending[...]), pending.count)
+        surface.bind(to: RebindingSource(source: source, surface: surface))
+        XCTAssertNil(surface.renderImmediateIfNeeded(drawableSource: drawable).submissionOutcome)
+        _ = surface.renderImmediateIfNeeded(drawableSource: drawable)
+        let rebound = try XCTUnwrap(surface.latestPresentedSnapshot)
+        XCTAssertEqual(rebound.bindingGeneration, surface.activeGenerations.bindingGeneration)
+        XCTAssertEqual(rebound.visibleText(), snapshot.visibleText())
+    }
 
     func testBoundFrameCaptureDiscardsFrameImmediatelyOnMidCopyRebind() {
         let gate = TerminalSurfaceSessionGate(

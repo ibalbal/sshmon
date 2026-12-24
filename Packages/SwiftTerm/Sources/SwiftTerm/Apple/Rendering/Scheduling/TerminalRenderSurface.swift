@@ -369,12 +369,12 @@ public final class TerminalRenderSurface: @unchecked Sendable {
             let capture = TerminalBoundFrameCapture(
                 source: source, context: rt.bindingTracker.captureContext(deviceGeneration: rt.flags.lastKnownDeviceGeneration)
             )
-            switch capture.executeValidatedCopy(into: &rt.frame, gate: sessionGate, copy: { submitter.copyFrameWithDiagnostics(from: $0, into: &$1) }) {
-            case .copied(let changed, let ctx):
+            let result = capture.executeValidatedCopy(into: &rt.frame, gate: sessionGate) {
+                submitter.copyFrameWithDiagnostics(from: $0, into: &$1)
+            }
+            if case .copied(let changed, let ctx) = result {
                 didCopy = true; contentChanged = changed
                 if changed { rt.recordCopiedContent(context: ctx, scheduler: scheduler, at: now) }
-            case .invalidatedBeforeCopy, .invalidatedDuringCopy:
-                rt.resetAfterInvalidatedCopy()
             }
         }
         return (reasons, didCopy, contentChanged)
@@ -409,13 +409,12 @@ public final class TerminalRenderSurface: @unchecked Sendable {
         releaseSlot: (@Sendable () -> Void)?, waitDuration: Duration?, at now: ContinuousClock.Instant
     ) -> TerminalGPUSubmissionOutcome {
         let submissionID = Self.submissionIDSequence.withLock { $0 &+= 1; return $0 }
-        let effective = rt.flags.needsEffectiveContentMark && !rt.flags.pendingBlinkOnly && !rt.flags.isClearingForSessionSwitch && !isHeldPreErase
+        let effective = rt.flags.needsEffectiveContentMark && !rt.flags.pendingBlinkOnly && !frameContext.isCrossSessionClear && !isHeldPreErase
         let ctx = TerminalSurfaceSubmitter.SubmitContext(
             scene: scene, frameContext: frameContext, cursorBlinkOn: decision.cursorBlinkOn, target: target, cadenceTick: cadenceTick,
             interaction: rt.appliedPresentation.interaction, inputEventMediaTime: mailbox.lastInputEventMediaTime,
             displayLinkWaitDuration: waitDuration, isEffectiveContentChange: effective,
-            isClearingForSessionSwitch: rt.flags.isClearingForSessionSwitch, submissionID: submissionID,
-            skipResourcePrepare: true
+            submissionID: submissionID, skipResourcePrepare: true
         )
         let (outcome, shouldBackoff, fatalStop) = submitter.prepareAndSubmit(
             ctx,

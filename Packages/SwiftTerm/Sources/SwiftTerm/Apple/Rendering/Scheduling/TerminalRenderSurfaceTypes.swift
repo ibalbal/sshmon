@@ -173,11 +173,9 @@ func makeTerminalCrossSessionClearScene(
 
 /// Compact render-thread state flags & lifecycle counters owned exclusively by `TerminalRenderSurface`.
 struct TerminalSurfaceRenderFlags {
-    var hasCompleteFrame = false
     var demand = TerminalPresentationDemand()
     var needsEffectiveContentMark = false
     var pendingBlinkOnly = false
-    var isClearingForSessionSwitch = false
     var sessionSwitchClearColor: TerminalLinearColor?
     var lastKnownDeviceGeneration: UInt64
     var lastProcessedCompletedSuccessID: UInt64 = 0
@@ -189,28 +187,15 @@ struct TerminalSurfaceRenderFlags {
     }
 
     mutating func resetForUnbind() {
-        hasCompleteFrame = false
         demand = TerminalPresentationDemand()
         needsEffectiveContentMark = false
         pendingBlinkOnly = false
-        isClearingForSessionSwitch = false
         sessionSwitchClearColor = nil
         accumulatedReasons = []
         pendingWorkReadyTime = nil
     }
 
-    mutating func resetForCrossSession(clearColor: TerminalLinearColor?) {
-        hasCompleteFrame = false
-        isClearingForSessionSwitch = true
-        sessionSwitchClearColor = clearColor
-        demand.advance()
-        needsEffectiveContentMark = false
-        pendingBlinkOnly = false
-    }
-
     mutating func noteContentChanged() {
-        hasCompleteFrame = true
-        isClearingForSessionSwitch = false
         demand.advance()
         needsEffectiveContentMark = true
         pendingBlinkOnly = false
@@ -270,9 +255,10 @@ final class TerminalSurfaceRenderThreadState {
         self.flags = TerminalSurfaceRenderFlags(deviceGeneration: deviceGeneration)
     }
 
-    var cursorIsPresent: Bool { flags.hasCompleteFrame && frame.cursor != nil }
+    var cursorIsPresent: Bool { bindingTracker.frameProvenance != nil && frame.cursor != nil }
+    // A bound source always has something to present, even before its first complete frame.
     var hasPendingWorkExcludingReasons: Bool {
-        flags.demand.isReady && (flags.hasCompleteFrame || flags.isClearingForSessionSwitch)
+        flags.demand.isReady && boundSource != nil
     }
     var hasPendingRenderWork: Bool { !flags.accumulatedReasons.isEmpty || hasPendingWorkExcludingReasons }
 
@@ -312,11 +298,6 @@ final class TerminalSurfaceRenderThreadState {
         }
     }
 
-    func resetAfterInvalidatedCopy() {
-        frame = TerminalRenderFrame(); bindingTracker.clearFrameProvenance()
-        flags.hasCompleteFrame = false; sceneState.resetForClear(); prePrepareCache.clear()
-    }
-
     func applySourceRebind(
         _ rebind: TerminalPendingSourceRebind, gpuBackend: any TerminalGPUBackend,
         rowModel: any TerminalRowModeling, scheduler: TerminalFrameScheduler, diagnostics: TerminalRenderDiagnostics
@@ -345,13 +326,13 @@ final class TerminalSurfaceRenderThreadState {
             }
             frame = TerminalRenderFrame(); sceneState.resetForClear()
             rowModel.invalidateAll(); scheduler.resetForSessionSwitch(); diagnostics.resetEffectivePresentationBaseline()
-            flags.resetForCrossSession(clearColor: rebind.clearColorOverride)
+            flags.needsEffectiveContentMark = false
         } else {
             bindingTracker.refreshSameSessionProvenance(deviceGeneration: gpuBackend.deviceGeneration)
-            flags.isClearingForSessionSwitch = false
-            sceneState.deferredFrameNeedsBuild = flags.hasCompleteFrame
-            flags.markNeedsPresentation(effective: false)
+            sceneState.deferredFrameNeedsBuild = bindingTracker.frameProvenance != nil
         }
+        flags.sessionSwitchClearColor = rebind.clearColorOverride
+        flags.markNeedsPresentation(effective: false)
         flags.accumulatedReasons.insert(.content)
     }
 
