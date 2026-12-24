@@ -67,20 +67,20 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         session.setOSC52Policy(.block)
         session.terminal.handleOSC52ClipboardCopy(content: Data("secret-blocked".utf8))
         XCTAssertNil(testBoard.string(forType: .string))
-        XCTAssertNil(session.overlayState.pendingOSC52Clipboard)
+        XCTAssertNil(session.host.overlay.pendingOSC52Clipboard)
 
         session.setOSC52Policy(.confirmToast)
         session.terminal.handleOSC52ClipboardCopy(content: Data("staged-token-42".utf8))
         XCTAssertNil(testBoard.string(forType: .string), "Toast Confirm policy must stage before touching clipboard")
-        XCTAssertEqual(session.overlayState.pendingOSC52Clipboard?.text, "staged-token-42")
+        XCTAssertEqual(session.host.overlay.pendingOSC52Clipboard?.text, "staged-token-42")
 
         session.dismissPendingOSC52Clipboard()
-        XCTAssertNil(session.overlayState.pendingOSC52Clipboard)
+        XCTAssertNil(session.host.overlay.pendingOSC52Clipboard)
         XCTAssertNil(testBoard.string(forType: .string))
 
         session.terminal.handleOSC52ClipboardCopy(content: Data("approved-token-99".utf8))
         session.confirmPendingOSC52Clipboard(alwaysAllow: false)
-        XCTAssertNil(session.overlayState.pendingOSC52Clipboard)
+        XCTAssertNil(session.host.overlay.pendingOSC52Clipboard)
         XCTAssertEqual(testBoard.string(forType: .string), "approved-token-99")
 
         // 1D. Visual Bell (120ms CALayer flash without subview mutation)
@@ -174,7 +174,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         // Scroll slightly below `seq 1 40`'s prompt row so its output fills the top of the viewport -> Sticky Banner appears!
         session.terminal.jumpToBufferRow(min(yBaseBefore - 1, thirdPromptRow + 3))
         session.refreshStickyCommandBanner()
-        let banner = try XCTUnwrap(session.overlayState.stickyCommandBanner, "Sticky command banner must surface when scrolled inside long command output")
+        let banner = try XCTUnwrap(session.host.overlay.stickyCommandBanner, "Sticky command banner must surface when scrolled inside long command output")
         XCTAssertTrue(banner.commandText.contains("seq 1 40"))
 
         // Jump further up to `false` (exit 127) and `echo first-pass` (exit 0), then `⇧⌘↓` back down
@@ -187,7 +187,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         // Return to bottom clears sticky banner
         session.terminal.returnToLatest()
         session.refreshStickyCommandBanner()
-        XCTAssertNil(session.overlayState.stickyCommandBanner)
+        XCTAssertNil(session.host.overlay.stickyCommandBanner)
 
         // Gutter duration formatting & zero-subview guarantee
         XCTAssertEqual(SemanticCommandGutterView.formatDuration(0.42), "420ms")
@@ -309,17 +309,17 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         let localhostURL = try XCTUnwrap(URL(string: "http://localhost:5173/preview?hot=1"))
         let localhostHit = SemanticLinkHit.localhost(localhostURL, port: 5173)
         XCTAssertTrue(session.handleSemanticLinkHit(localhostHit, rawLink: localhostURL.absoluteString, params: [:]))
-        XCTAssertEqual(session.overlayState.pendingLocalhostForward?.remotePort, 5173)
+        XCTAssertEqual(session.linkChrome.pendingLocalhostForward?.remotePort, 5173)
         XCTAssertTrue(openedBrowserURLs.isEmpty, "Must prompt for 1-click forward before opening unforwarded localhost")
 
         session.confirmPendingLocalhostForward()
         try await nextAirTTYTestEvent(openedURL.stream, "forward opens browser")
         XCTAssertEqual(openedBrowserURLs.first?.absoluteString, "http://127.0.0.1:55173/preview?hot=1")
-        XCTAssertEqual(session.overlayState.activeEphemeralForwards.first?.localPort, 55173)
+        XCTAssertEqual(session.linkChrome.activeEphemeralForwards.first?.localPort, 55173)
 
         // Second click on same remote port reuses active ephemeral forward immediately without re-prompting!
         XCTAssertTrue(session.handleSemanticLinkHit(localhostHit, rawLink: localhostURL.absoluteString, params: [:]))
-        XCTAssertNil(session.overlayState.pendingLocalhostForward)
+        XCTAssertNil(session.linkChrome.pendingLocalhostForward)
         XCTAssertEqual(openedBrowserURLs.count, 2)
         XCTAssertEqual(openedBrowserURLs.last?.absoluteString, "http://127.0.0.1:55173/preview?hot=1")
 
@@ -341,7 +341,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         XCTAssertEqual(appModel.existingActiveBoundLocalPort(for: modelHost.id, remotePort: 5173), bound5173)
         XCTAssertEqual(appModel.portForwards.ephemeralRules(for: modelHost.id).count, 2)
 
-        modelSession.overlayState.activeEphemeralForwards = [
+        modelSession.linkChrome.activeEphemeralForwards = [
             SSHTerminalSession.EphemeralPortForward(
                 ruleID: UUID(),
                 localPort: bound3000,

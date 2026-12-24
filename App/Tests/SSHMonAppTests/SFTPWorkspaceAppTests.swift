@@ -318,17 +318,17 @@ final class SFTPWorkspaceAppTests: XCTestCase {
             firstTab.core?.writeTarget != nil
         }
         let target = try XCTUnwrap(firstTab.core?.writeTarget)
-        XCTAssertTrue(firstTab.confirmMultilinePaste)
-        firstTab.stageMultilinePaste(MacTerminalPastePipeline.makePendingPaste(sanitized: "cd /etc/nginx\nls -la\n", target: target))
-        XCTAssertEqual(firstTab.pendingMultilinePaste?.lineCount, 2)
-        firstTab.cancelPendingMultilinePaste()
-        XCTAssertNil(firstTab.pendingMultilinePaste)
+        XCTAssertTrue(firstTab.host.confirmMultilinePaste)
+        firstTab.host.stageMultilinePaste(MacTerminalPastePipeline.makePendingPaste(sanitized: "cd /etc/nginx\nls -la\n", target: target))
+        XCTAssertEqual(firstTab.host.overlay.pendingMultilinePaste?.lineCount, 2)
+        firstTab.host.cancelPendingMultilinePaste()
+        XCTAssertNil(firstTab.host.overlay.pendingMultilinePaste)
 
-        firstTab.stageMultilinePaste(MacTerminalPastePipeline.makePendingPaste(sanitized: "echo one\necho two\necho three", target: target))
-        XCTAssertEqual(firstTab.pendingMultilinePaste?.lineCount, 3)
-        firstTab.confirmPendingMultilinePaste(disableFuturePrompts: true)
-        XCTAssertNil(firstTab.pendingMultilinePaste)
-        XCTAssertFalse(firstTab.confirmMultilinePaste)
+        firstTab.host.stageMultilinePaste(MacTerminalPastePipeline.makePendingPaste(sanitized: "echo one\necho two\necho three", target: target))
+        XCTAssertEqual(firstTab.host.overlay.pendingMultilinePaste?.lineCount, 3)
+        firstTab.host.confirmPendingMultilinePaste(disableFuturePrompts: true)
+        XCTAssertNil(firstTab.host.overlay.pendingMultilinePaste)
+        XCTAssertFalse(firstTab.host.confirmMultilinePaste)
         XCTAssertFalse(firstTab.terminal.confirmMultilinePasteEnabled)
 
         // 3. iTerm2 terminal tab keyboard shortcuts (Cmd+T, Cmd+Shift+[/], Cmd+1..9, Cmd+W)

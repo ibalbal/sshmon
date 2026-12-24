@@ -2,14 +2,14 @@ import Foundation
 import SwiftUI
 
 struct TerminalMultilinePasteSlot: View {
-    let session: SSHTerminalSession
+    let host: MacTerminalHostBinding
     let isDark: Bool
     let secondary: Color
     let mint: Color
     let lineSeparator: Color
 
     var body: some View {
-        if let pending = session.overlayState.pendingMultilinePaste {
+        if let pending = host.overlay.pendingMultilinePaste {
             HStack(spacing: 8) {
                 Image(systemName: "doc.on.clipboard.fill")
                     .font(.system(size: 11))
@@ -27,20 +27,20 @@ struct TerminalMultilinePasteSlot: View {
                 }
                 Spacer(minLength: 4)
                 Button("粘贴") {
-                    session.confirmPendingMultilinePaste()
+                    host.confirmPendingMultilinePaste()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(mint)
                 .controlSize(.mini)
 
                 Button("粘贴且不再提示") {
-                    session.confirmPendingMultilinePaste(disableFuturePrompts: true)
+                    host.confirmPendingMultilinePaste(disableFuturePrompts: true)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
 
                 Button("取消") {
-                    session.cancelPendingMultilinePaste()
+                    host.cancelPendingMultilinePaste()
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 10))

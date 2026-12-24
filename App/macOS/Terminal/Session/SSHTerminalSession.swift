@@ -26,7 +26,10 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     let surfaceView: MacTerminalSurfaceView
     let canvasState: CanvasViewState
     let dimensionsState = ViewportDimensionsState()
-    let overlayState = ViewportOverlayState()
+    /// Shared terminal-host state: paste, copy, toast, OSC 52, sticky banner, and input preferences.
+    let host: MacTerminalHostBinding
+    /// SSH reconnect and port-forward state. This session is the only owner.
+    let linkChrome = LinkChrome()
     let tabState = TerminalTabState()
 
     var directoryAttachment: TerminalOpenTab.Attachment?
@@ -39,17 +42,10 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     var lastLifecycleNotice: LifecycleNotice?
     var checkpointPolicyNote: String?
 
-    var temporaryFontSizeDelta: CGFloat = 0
     var hasStarted = false
-    var inputFocused = false
     var isPinned = true
-    var optionAsMeta = false
-    var confirmMultilinePaste = true
-    var copyOnSelect = true
     var shellIntegrationAutoInject: Bool
     var persistentSessionMode: TerminalPersistentSessionMode
-    var allowMouseReporting = true
-    var allowRightClickMouseReporting = false
     var colorTheme: TerminalColorTheme
     var startupSettledAttachmentIdentity: TerminalAttachmentIdentity?
 
@@ -79,10 +75,6 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     @ObservationIgnored var coreGeneration: UInt64 = 0
     @ObservationIgnored var bellTask: Task<Void, Never>?
     @ObservationIgnored var bellToken = UUID()
-    @ObservationIgnored var copiedBannerTask: Task<Void, Never>?
-    @ObservationIgnored var copiedBannerToken = UUID()
-    @ObservationIgnored var statusToastTask: Task<Void, Never>?
-    @ObservationIgnored var statusToastToken = UUID()
     @ObservationIgnored private var preferencesObservation: NotificationObserverToken?
     @ObservationIgnored private var accessibilityObservation: NotificationObserverToken?
     @ObservationIgnored var lastExplicitIsDarkAppearance: Bool?
@@ -115,15 +107,23 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     @ObservationIgnored var onActivityStateChanged: (() -> Void)?
     @ObservationIgnored var onOpenCommandPalette: (() -> Void)? {
         didSet {
-            terminal.openCommandPaletteRequested = onOpenCommandPalette
+            host.onOpenCommandPalette = onOpenCommandPalette
             _splitContainer?.companions.forEach { $0.onOpenCommandPalette = onOpenCommandPalette }
         }
     }
     @ObservationIgnored var onOpenTabInCurrentDirectory: (() -> Void)? {
-        didSet { terminal.newTabInCurrentDirectoryRequested = onOpenTabInCurrentDirectory }
+        didSet {
+            guard owningSplitContainer == nil else { return }
+            host.onNewTabInDirectory = onOpenTabInCurrentDirectory == nil
+                ? nil
+                : { [weak self] in self?.onOpenTabInCurrentDirectory?() }
+        }
     }
     @ObservationIgnored var onOpenSFTP: (() -> Void)? {
-        didSet { terminal.openSFTPRequested = onOpenSFTP }
+        didSet {
+            host.onOpenSFTP = onOpenSFTP
+            _splitContainer?.companions.forEach { $0.onOpenSFTP = onOpenSFTP }
+        }
     }
 
     /// `tabID` names the tab this session opens as. A companion joins another tab
@@ -170,9 +170,6 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
             )
         }
 
-        let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta(defaults: appearanceStore.defaults)
-        let initialConfirmPaste = isDemo ? true : SSHTerminalAppearance.preferredConfirmMultilinePaste(defaults: appearanceStore.defaults)
-        let initialCopyOnSelect = isDemo ? true : SSHTerminalAppearance.preferredCopyOnSelect(defaults: appearanceStore.defaults)
         let initialShellHook = isDemo ? false : SSHTerminalAppearance.preferredShellIntegrationAutoInject(defaults: appearanceStore.defaults)
         let storedPersistentMode = isDemo ? TerminalPersistentSessionMode.off : TerminalShellIntegration.preferredPersistentSessionMode(for: server.id, defaults: appearanceStore.defaults)
         let serverPersistentMode: TerminalPersistentSessionMode = switch server.persistentSessionMode {
@@ -182,35 +179,27 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         case .auto: .auto
         }
         let initialPersistentMode = storedPersistentMode != .off ? storedPersistentMode : (isDemo ? .off : serverPersistentMode)
-        let initialAllowMouseReporting = isDemo ? true : SSHTerminalAppearance.preferredAllowMouseReporting(defaults: appearanceStore.defaults)
-        let initialRightClickMouseReporting = isDemo ? false : SSHTerminalAppearance.preferredRightClickMouseReporting(defaults: appearanceStore.defaults)
 
         let initialVisualBell = appearanceStore.visualBell
         let initialOSC52Policy = appearanceStore.osc52Policy
         let initialIsDark = AppAppearanceStore.shared.resolvedIsDark()
         let initialTheme = SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: initialIsDark)
 
-        self.optionAsMeta = initialOptionAsMeta
-        self.confirmMultilinePaste = initialConfirmPaste
-        self.copyOnSelect = initialCopyOnSelect
         self.shellIntegrationAutoInject = initialShellHook
         self.persistentSessionMode = initialPersistentMode
-        self.allowMouseReporting = initialAllowMouseReporting
-        self.allowRightClickMouseReporting = initialRightClickMouseReporting
         self.colorTheme = initialTheme
+        self.host = MacTerminalHostBinding(
+            appearanceStore: appearanceStore,
+            persistsPreferences: !isDemo
+        )
         self.canvasState = CanvasViewState(hasStarted: false, colorTheme: initialTheme)
         self.tabState.status = .idle
 
         let initialFrame = NSRect(x: 0, y: 0, width: 680, height: 350)
         self.surfaceView = MacTerminalSurfaceView(frame: initialFrame)
         self.terminal = SSHShellView(frame: initialFrame)
-        self.terminal.optionAsMetaKey = initialOptionAsMeta
-        self.terminal.confirmMultilinePasteEnabled = initialConfirmPaste
-        self.terminal.copyOnSelectEnabled = initialCopyOnSelect
         self.terminal.osc52Policy = initialOSC52Policy
         self.terminal.visualBellEnabled = initialVisualBell
-        self.terminal.allowMouseReporting = initialAllowMouseReporting
-        self.terminal.allowRightClickMouseReporting = initialRightClickMouseReporting
         self.terminal.broadcastBarrierOwner = self
         self.terminal.attachSurfaceHost(surfaceView)
         MacTerminalConfigurationSync.apply(
@@ -221,11 +210,6 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
             forceLayout: true
         )
 
-        self.terminal.appearanceChanged = { [weak self] in self?.refreshAppearance() }
-        self.terminal.windowKeyFocusChanged = { [weak self] focused in
-            guard let self else { return }
-            if self.inputFocused != focused { self.inputFocused = focused }
-        }
         self.preferencesObservation = NotificationObserverToken(name: Self.preferencesDidChangeNotification) { [weak self] notification in
             let senderID = (notification.object as? SSHTerminalSession).map(ObjectIdentifier.init)
             Task { @MainActor [weak self] in
@@ -243,7 +227,8 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         }
 
         observeAppearanceStore()
-        configureTerminalCallbacks()
+        installHostBindings()
+        configureSSHOnlyCallbacks()
         terminal.setAccessibilityLabel("\(cleanLabel(server.displayName)) 交互终端")
         refreshDimensions()
         _splitContainer = TerminalSplitContainer(id: tabID, primarySession: self)

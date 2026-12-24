@@ -10,7 +10,7 @@ extension LocalPTYSession {
         SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: isDarkAppearance)
     }
     var fontFamily: String { SSHTerminalAppearance.normalizedFontFamily(appearanceStore.fontFamily) }
-    var fontSize: CGFloat { SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize, delta: temporaryFontSizeDelta) }
+    var fontSize: CGFloat { SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize, delta: host.temporaryFontSizeDelta) }
     var fontLigaturesEnabled: Bool { appearanceStore.ligaturesEnabled }
     var scrollbackLimit: Int { appearanceStore.scrollbackLines }
     var visualBellEnabled: Bool { appearanceStore.visualBell }
@@ -34,21 +34,9 @@ extension LocalPTYSession {
         applyAppearanceToSurface()
     }
 
-    func changeFont(by delta: CGFloat) {
-        let base = CGFloat(appearanceStore.fontSize)
-        let current = SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize, delta: temporaryFontSizeDelta)
-        let next = min(SSHTerminalAppearance.maxFontSize, max(SSHTerminalAppearance.minFontSize, current + delta))
-        let nextDelta = next - base
-        guard abs(nextDelta - temporaryFontSizeDelta) > 0.001 else { return }
-        temporaryFontSizeDelta = nextDelta
-        applyAppearanceToSurface(forceLayout: true)
-    }
+    func changeFont(by delta: CGFloat) { host.changeFont(by: delta) }
 
-    func resetFont() {
-        guard abs(temporaryFontSizeDelta) > 0.001 else { return }
-        temporaryFontSizeDelta = 0
-        applyAppearanceToSurface(forceLayout: true)
-    }
+    func resetFont() { host.resetFont() }
 
     func setFontLigaturesEnabled(_ enabled: Bool) { appearanceStore.ligaturesEnabled = enabled; applyAppearanceToSurface(forceLayout: true) }
     func toggleFontLigatures() { setFontLigaturesEnabled(!appearanceStore.ligaturesEnabled) }
@@ -75,10 +63,13 @@ extension LocalPTYSession {
     }
 
     func applyAppearanceToSurface(forceLayout: Bool = false) {
+        if appearanceStore.osc52Policy == .block, host.overlay.pendingOSC52Clipboard != nil {
+            host.overlay.pendingOSC52Clipboard = nil
+        }
         MacTerminalConfigurationSync.apply(
             to: terminal,
             store: appearanceStore,
-            temporaryFontSizeDelta: temporaryFontSizeDelta,
+            temporaryFontSizeDelta: host.temporaryFontSizeDelta,
             isDarkAppearance: isDarkAppearance,
             forceLayout: forceLayout
         )

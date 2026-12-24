@@ -7,6 +7,7 @@ import SSHMonCore
 protocol TerminalSplitPane: AnyObject {
     var id: TerminalPaneID { get }
     var terminal: SSHShellView { get }
+    var host: MacTerminalHostBinding { get }
     var core: TerminalSessionCore? { get }
     /// Set only by the tab holding the pane (`TerminalSplitContainer.bind`).
     var onCommandFinished: (@MainActor (TerminalCommandCompletion) -> Void)? { get set }
@@ -89,7 +90,31 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
         shell.focusPreviousPaneRequested = { [weak self] in self?.focusPreviousPane() }
         shell.canSplitProvider = { [weak self] in self?.canSplit == true }
         shell.hasSplitsProvider = { [weak self] in self?.hasSplits == true }
+        shell.toggleBroadcastInputRequested = { [weak self] in self?.toggleBroadcastInput() }
+        shell.isBroadcastInputActiveProvider = { [weak self] in self?.isBroadcastInputEnabled == true }
+        shell.broadcastTargetsProvider = { [weak self, weak pane] in
+            guard let self, let pane, self.isBroadcastInputEnabled, self.hasSplits else { return [] }
+            return self.panes.compactMap { other in
+                other.id == pane.id ? nil : other.terminal
+            }
+        }
+        pane.host.peerHosts = { [weak self] in self?.panes.map(\.host) ?? [] }
         reportCommands(of: pane)
+    }
+
+    func setBroadcastInputEnabled(_ enabled: Bool) {
+        let effective = enabled && hasSplits
+        if isBroadcastInputEnabled != effective {
+            isBroadcastInputEnabled = effective
+        }
+    }
+
+    func toggleBroadcastInput() {
+        guard hasSplits else {
+            if isBroadcastInputEnabled { isBroadcastInputEnabled = false }
+            return
+        }
+        isBroadcastInputEnabled.toggle()
     }
 
     /// Every pane joins a tab through `bind`, so this is the one place a pane's finished

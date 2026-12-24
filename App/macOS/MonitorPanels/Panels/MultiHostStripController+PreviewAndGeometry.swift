@@ -12,7 +12,7 @@ extension MultiHostStripController {
 
     func windowDidResignKey(_ notification: Notification) {
         if (notification.object as? NSWindow) === preview {
-            presentedTerminal?.inputFocused = false
+            presentedTerminal?.host.inputFocused = false
             session.refreshTerminalFocus()
         }
     }
@@ -95,7 +95,7 @@ extension MultiHostStripController {
         let previousTerminal = presentedTerminal
         let previousSFTP = presentedSFTP
         presentedTerminal?.isPresented = false
-        presentedTerminal?.inputFocused = false
+        presentedTerminal?.host.inputFocused = false
         presentedSFTP?.isPresented = false
         if preview.firstResponder is any FloatingDragExcluding { preview.makeFirstResponder(nil) }
         let wasExpanded = previousTerminal != nil || previousSFTP != nil

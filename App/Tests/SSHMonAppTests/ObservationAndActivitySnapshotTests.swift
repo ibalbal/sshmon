@@ -134,7 +134,7 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
         session.sessionSnapshot = .init(route: .init(kind: .direct, rttMs: 37, observedAt: .now), state: .connected)
         XCTAssertEqual(session.terminal.scrollbackDistance, 24)
         XCTAssertEqual(core.historyOutputCount, 0)
-        XCTAssertTrue(session.canCopy)
+        XCTAssertTrue(session.host.overlay.canCopy)
         XCTAssertEqual(session.latencyMilliseconds, 37)
         XCTAssertEqual(
             tabChipInvalidations.count,

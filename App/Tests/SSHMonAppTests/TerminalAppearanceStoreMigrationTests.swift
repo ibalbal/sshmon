@@ -311,7 +311,7 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         // Temporary zoom on remote1 affects ONLY remote1, never Store or companion/peers
         remote1.changeFont(by: 2)
         XCTAssertEqual(remote1.fontSize, 15)
-        XCTAssertEqual(remote1.temporaryFontSizeDelta, 2)
+        XCTAssertEqual(remote1.host.temporaryFontSizeDelta, 2)
         XCTAssertEqual(remote1.terminal.appearanceInput.effectiveFontSize, 15, accuracy: 0.01)
         XCTAssertEqual(store.fontSize, 13, "Per-session zoom must NEVER mutate TerminalAppearanceStore.fontSize")
         XCTAssertEqual(store.version, initialVersion)
@@ -322,14 +322,14 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         // Companion terminal callback zooms ONLY companion (no forwarding back to primary)
         companion.terminal.fontAdjustment?(-1)
         XCTAssertEqual(companion.fontSize, 12)
-        XCTAssertEqual(companion.temporaryFontSizeDelta, -1)
+        XCTAssertEqual(companion.host.temporaryFontSizeDelta, -1)
         XCTAssertEqual(remote1.fontSize, 15)
         XCTAssertEqual(store.fontSize, 13)
 
         // Local PTY zooms independently
         local.changeFont(by: 3)
         XCTAssertEqual(local.fontSize, 16)
-        XCTAssertEqual(local.temporaryFontSizeDelta, 3)
+        XCTAssertEqual(local.host.temporaryFontSizeDelta, 3)
         XCTAssertEqual(local.terminal.appearanceInput.effectiveFontSize, 16, accuracy: 0.01)
         XCTAssertEqual(store.fontSize, 13)
         XCTAssertEqual(remote2.fontSize, 13)
@@ -358,18 +358,18 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertEqual(local.fontSize, 19)
 
         remote1.resetFont()
-        XCTAssertEqual(remote1.temporaryFontSizeDelta, 0)
+        XCTAssertEqual(remote1.host.temporaryFontSizeDelta, 0)
         XCTAssertEqual(remote1.fontSize, 16)
         XCTAssertEqual(remote1.terminal.appearanceInput.effectiveFontSize, 16, accuracy: 0.01)
         XCTAssertEqual(companion.fontSize, 15, "Resetting remote1 must not reset companion")
         XCTAssertEqual(local.fontSize, 19, "Resetting remote1 must not reset local")
 
         companion.terminal.resetFontRequested?()
-        XCTAssertEqual(companion.temporaryFontSizeDelta, 0)
+        XCTAssertEqual(companion.host.temporaryFontSizeDelta, 0)
         XCTAssertEqual(companion.fontSize, 16)
 
         local.resetFont()
-        XCTAssertEqual(local.temporaryFontSizeDelta, 0)
+        XCTAssertEqual(local.host.temporaryFontSizeDelta, 0)
         XCTAssertEqual(local.fontSize, 16)
         XCTAssertEqual(local.terminal.appearanceInput.effectiveFontSize, 16, accuracy: 0.01)
     }
@@ -417,17 +417,17 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         let companion = try XCTUnwrap(remote.splitRight())
         defer { remote.stop() }
 
-        remote.toggleOptionAsMeta()
-        remote.toggleAllowMouseReporting()
-        remote.toggleAllowRightClickMouseReporting()
-        remote.toggleCopyOnSelect()
-        remote.toggleConfirmMultilinePaste()
+        remote.host.toggleOptionAsMeta()
+        remote.host.toggleAllowMouseReporting()
+        remote.host.toggleAllowRightClickMouseReporting()
+        remote.host.toggleCopyOnSelect()
+        remote.host.toggleConfirmMultilinePaste()
 
-        XCTAssertEqual(companion.optionAsMeta, remote.optionAsMeta)
-        XCTAssertEqual(companion.allowMouseReporting, remote.allowMouseReporting)
-        XCTAssertEqual(companion.allowRightClickMouseReporting, remote.allowRightClickMouseReporting)
-        XCTAssertEqual(companion.copyOnSelect, remote.copyOnSelect)
-        XCTAssertEqual(companion.confirmMultilinePaste, remote.confirmMultilinePaste)
+        XCTAssertEqual(companion.host.optionAsMeta, remote.host.optionAsMeta)
+        XCTAssertEqual(companion.host.allowMouseReporting, remote.host.allowMouseReporting)
+        XCTAssertEqual(companion.host.allowRightClickMouseReporting, remote.host.allowRightClickMouseReporting)
+        XCTAssertEqual(companion.host.copyOnSelect, remote.host.copyOnSelect)
+        XCTAssertEqual(companion.host.confirmMultilinePaste, remote.host.confirmMultilinePaste)
         XCTAssertEqual(store.version, versionBefore, "Platform 5 preferences must not bump TerminalAppearanceStore.version")
     }
 

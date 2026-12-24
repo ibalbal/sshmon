@@ -21,7 +21,6 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
         )
         primarySession = primary
         ownedPanes.removeValue(forKey: primary.id)
-        bindBroadcast(primary)
     }
 
     @discardableResult
@@ -31,13 +30,6 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
         return insertSplit(axis: axis, from: sourceID) { source, slot in
             primarySession?.newSplitPane(from: source, on: server, slot: slot)
         }
-    }
-
-    func bindBroadcast(_ pane: SSHTerminalSession) {
-        let id = pane.id
-        pane.terminal.toggleBroadcastInputRequested = { [weak self] in self?.toggleBroadcastInput() }
-        pane.terminal.isBroadcastInputActiveProvider = { [weak self] in self?.isBroadcastInputEnabled == true }
-        pane.terminal.broadcastTargetsProvider = { [weak self] in self?.broadcastSiblingShells(excluding: id) ?? [] }
     }
 
     var hasCrossServerPanes: Bool {
@@ -66,29 +58,6 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
     var anyUnreadOutput: Bool { panes.contains { $0.hasUnreadOutput } }
     var anyCompletedUnreadTask: Bool { panes.contains { $0.hasCompletedUnreadTask } }
 
-    func setBroadcastInputEnabled(_ enabled: Bool) {
-        let effective = enabled && hasSplits
-        if isBroadcastInputEnabled != effective {
-            isBroadcastInputEnabled = effective
-        }
-    }
-
-    func toggleBroadcastInput() {
-        guard hasSplits else {
-            if isBroadcastInputEnabled { isBroadcastInputEnabled = false }
-            return
-        }
-        isBroadcastInputEnabled.toggle()
-    }
-
-    /// Pure deterministic sibling lookup for `SSHShellView.broadcastTargetsProvider`.
-    func broadcastSiblingShells(excluding sourceSessionID: TerminalPaneID) -> [SSHShellView] {
-        guard isBroadcastInputEnabled, hasSplits else { return [] }
-        return panes.compactMap { pane in
-            pane.id == sourceSessionID ? nil : pane.terminal
-        }
-    }
-
     func broadcastShellCommand(_ rawCommand: String, execute: Bool = true) {
         let sanitized = String(rawCommand.unicodeScalars.filter { $0 != "\r" && $0 != "\n" && $0 != "\0" })
         guard !sanitized.isEmpty else { return }
@@ -105,14 +74,14 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
     func syncInputFocus(windowIsKey: Bool) {
         for pane in panes {
             let paneFocused = windowIsKey && pane.terminal.ownsInputResponder
-            if pane.inputFocused != paneFocused {
-                pane.inputFocused = paneFocused
+            if pane.host.inputFocused != paneFocused {
+                pane.host.inputFocused = paneFocused
             }
         }
         if let primarySession {
             let anyFocused = windowIsKey && ownsInputResponder
-            if primarySession.inputFocused != anyFocused {
-                primarySession.inputFocused = anyFocused
+            if primarySession.host.inputFocused != anyFocused {
+                primarySession.host.inputFocused = anyFocused
             }
         }
     }
@@ -137,7 +106,7 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
         restoreSplitLayout(tree: TerminalSplitTree(leaf: primarySession.id), companions: [])
         for companion in currentCompanions {
             companion.isPresented = false
-            companion.inputFocused = false
+            companion.host.inputFocused = false
             companion.stopSinglePane()
             companion.owningSplitContainer = nil
         }
@@ -164,7 +133,7 @@ extension SSHTerminalSession: TerminalSplitPane {
     func syncSplitFocus(windowIsKey: Bool) { _splitContainer?.syncInputFocus(windowIsKey: windowIsKey) }
 
     func didLeaveSplit() {
-        inputFocused = false
+        host.inputFocused = false
         if owningSplitContainer != nil {
             isPresented = false
             owningSplitContainer = nil

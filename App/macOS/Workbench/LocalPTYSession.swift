@@ -21,7 +21,6 @@ final class LocalPTYSession: Identifiable {
     var attachmentTrigger: MacAttachmentTrigger = .selection
     let controller: AirTTYLocalPTYSessionController
 
-    var temporaryFontSizeDelta: CGFloat = 0
     var isDarkAppearance: Bool
     private var brokerTurnState: WorkbenchTurnState?
     var hasUnreadOutput = false
@@ -38,10 +37,11 @@ final class LocalPTYSession: Identifiable {
     @ObservationIgnored let terminal: SSHShellView
     @ObservationIgnored let surfaceView: MacTerminalSurfaceView
     @ObservationIgnored let appearanceStore: TerminalAppearanceStore
+    /// Same host binding an SSH pane uses. This Mac adds no second callback table.
+    let host: MacTerminalHostBinding
+    @ObservationIgnored var broadcastPasteBarrier: TerminalBroadcastPasteBarrier? = nil
     @ObservationIgnored let launchRequest: WorkbenchLaunchRequest
-    @ObservationIgnored private let defaults: AirTTYPreferences
     @ObservationIgnored private let fallbackTitle: String
-    @ObservationIgnored private weak var boundCore: TerminalSessionCore?
     @ObservationIgnored private var lastObservedBellCount: UInt64 = 0
     @ObservationIgnored private var accessibilityObservation: NotificationObserverToken?
 
@@ -77,8 +77,12 @@ final class LocalPTYSession: Identifiable {
             ?? request.resolvedCommand.flatMap { AppModel.inferAgentKind(from: $0) }
         self.isDemo = isDemo
         self.isDarkAppearance = isDark
-        self.defaults = defaults
         self.appearanceStore = appearanceStore
+        self.host = MacTerminalHostBinding(
+            appearanceStore: appearanceStore,
+            persistsPreferences: !isDemo,
+            preferences: defaults
+        )
         let resolvedCols = max(2, initialSize.cols)
         let resolvedRows = max(1, initialSize.rows)
 
@@ -346,8 +350,7 @@ final class LocalPTYSession: Identifiable {
     func clearLifecycleNotice() { controller.clearLifecycleNotice() }
 
     func revokeRenderAccessAndUnbind() {
-        terminal.unbind()
-        boundCore = nil
+        host.detach()
         Task { @MainActor [weak self] in await self?.controller.detach() }
     }
 
@@ -408,10 +411,9 @@ final class LocalPTYSession: Identifiable {
 
     private func syncTerminalDriverBinding() {
         guard let nextCore = controller.core else { return }
-        if boundCore !== nextCore {
-            boundCore = nextCore
+        if host.boundCore !== nextCore {
             lastObservedBellCount = 0
-            terminal.bind(driver: nextCore, surfaceHost: surfaceView)
+            host.bind(driver: nextCore, surfaceHost: surfaceView)
         }
         if let bellCount = nextCore.state.bellCount as UInt64?, bellCount > lastObservedBellCount {
             lastObservedBellCount = bellCount
@@ -451,34 +453,8 @@ final class LocalPTYSession: Identifiable {
     }
 
     private func configureTerminalView() {
-        let prefs: AirTTYPreferences? = isDemo ? nil : defaults
         applyAppearanceToSurface(forceLayout: true)
-        terminal.optionAsMetaKey = SSHTerminalAppearance.preferredOptionAsMeta(defaults: prefs)
-        terminal.copyOnSelectEnabled = SSHTerminalAppearance.preferredCopyOnSelect(defaults: prefs)
-        terminal.confirmMultilinePasteEnabled = SSHTerminalAppearance.preferredConfirmMultilinePaste(defaults: prefs)
-        terminal.allowMouseReporting = SSHTerminalAppearance.preferredAllowMouseReporting(defaults: prefs)
-        terminal.allowRightClickMouseReporting = SSHTerminalAppearance.preferredRightClickMouseReporting(defaults: prefs)
-        terminal.clearRequested = { [weak self] in self?.clearScreen() }
-        terminal.newTabRequested = { [weak self] in self?.onNewTabRequested?() }
-        terminal.newTabInCurrentDirectoryRequested = { [weak self] in self?.onNewTabInCurrentDirectoryRequested?() }
-        terminal.requestControlRequested = { [weak self] in
-            Task { @MainActor [weak self] in _ = await self?.requestControl() }
-        }
-        terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onSwitchTabByDeltaRequested?(delta) }
-        terminal.selectTabIndexRequested = { [weak self] digit in self?.onSelectTabIndexRequested?(digit) }
-        terminal.openCommandPaletteRequested = { [weak self] in self?.onOpenCommandPaletteRequested?() }
-        terminal.fontAdjustment = { [weak self] delta in self?.changeFont(by: delta) }
-        terminal.resetFontRequested = { [weak self] in self?.resetFont() }
-        terminal.toggleFontLigaturesRequested = { [weak self] in self?.toggleFontLigatures() }
-        terminal.toggleVisualBellRequested = { [weak self] in self?.toggleVisualBell() }
-        terminal.toggleAllowOSC52Requested = { [weak self] in self?.toggleAllowOSC52Clipboard() }
-        terminal.selectOSC52PolicyRequested = { [weak self] policy in self?.setOSC52Policy(policy) }
-        terminal.appearanceChanged = { [weak self] in
-            guard let self else { return }
-            let resolvedDark = self.terminal.window.map { AppAppearanceStore.shared.resolvedIsDark(for: $0.contentView) }
-                ?? self.isDarkAppearance
-            self.refreshAppearance(isDark: resolvedDark)
-        }
+        installHostBindings()
     }
 
 }

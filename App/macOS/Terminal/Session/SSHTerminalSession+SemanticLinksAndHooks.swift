@@ -8,78 +8,24 @@ extension SSHTerminalSession {
     // MARK: - OSC 52 Toast Confirmation, Status Toast & Sticky Command Banner
 
     func showStatusToast(_ text: String, durationMilliseconds: Int = 2_400) {
-        statusToastTask?.cancel()
-        overlayState.statusToastMessage = text
-        let token = UUID()
-        statusToastToken = token
-        statusToastTask = Task { @MainActor [weak self] in
-            defer {
-                if let self, self.statusToastToken == token {
-                    self.statusToastTask = nil
-                }
-            }
-            do { try await Task.sleep(for: .milliseconds(durationMilliseconds)) } catch { return }
-            guard let self, !Task.isCancelled, self.statusToastToken == token else { return }
-            if self.overlayState.statusToastMessage == text {
-                self.overlayState.statusToastMessage = nil
-            }
-        }
+        host.showStatusToast(text, durationMilliseconds: durationMilliseconds)
     }
 
     func stageOSC52ClipboardRequest(text: String, byteCount: Int) {
-        guard !text.isEmpty else { return }
-        let singleLine = text
-            .replacingOccurrences(of: "\r\n", with: " ↵ ")
-            .replacingOccurrences(of: "\n", with: " ↵ ")
-            .replacingOccurrences(of: "\r", with: " ↵ ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let preview = String(cleanLabel(singleLine).prefix(80))
-        overlayState.pendingOSC52Clipboard = PendingOSC52ClipboardRequest(
-            text: text,
-            byteCount: byteCount,
-            preview: preview.isEmpty ? "(\(byteCount) B)" : preview
-        )
+        host.stageOSC52ClipboardRequest(text: text, byteCount: byteCount)
     }
 
     func confirmPendingOSC52Clipboard(alwaysAllow: Bool = false) {
-        guard let pending = overlayState.pendingOSC52Clipboard else { return }
-        overlayState.pendingOSC52Clipboard = nil
-        if alwaysAllow {
-            setOSC52Policy(.allow)
-        }
-        terminal.clipboard.clearContents()
-        terminal.clipboard.setString(pending.text, forType: .string)
-        flashCopiedBanner()
-        terminal.window?.makeFirstResponder(terminal)
+        host.confirmPendingOSC52Clipboard(alwaysAllow: alwaysAllow)
     }
 
-    func dismissPendingOSC52Clipboard() {
-        overlayState.pendingOSC52Clipboard = nil
-        terminal.window?.makeFirstResponder(terminal)
-    }
+    func dismissPendingOSC52Clipboard() { host.dismissPendingOSC52Clipboard() }
 
-    func refreshStickyCommandBanner() {
-        let next = terminal.resolveStickyCommandBanner()
-        if overlayState.stickyCommandBanner != next {
-            overlayState.stickyCommandBanner = next
-        }
-    }
+    func refreshStickyCommandBanner() { host.refreshStickyCommandBanner() }
 
-    func jumpToStickyBannerPrompt() {
-        guard let banner = overlayState.stickyCommandBanner else { return }
-        terminal.jumpToBufferRow(banner.promptBufferRow)
-        refreshStickyCommandBanner()
-    }
+    func jumpToStickyBannerPrompt() { host.jumpToStickyBannerPrompt() }
 
-    func copyStickyBannerCommandOutput() {
-        guard let banner = overlayState.stickyCommandBanner else { return }
-        Task { @MainActor [weak self] in
-            guard let self, let activeCore = self.core else { return }
-            let snapshot = await activeCore.semanticSnapshot()
-            guard let block = snapshot.blocks.first(where: { $0.id == banner.blockID }) else { return }
-            _ = await self.terminal.copyCommandBlockOutput(block, revision: snapshot.revision, includeCommand: false)
-        }
-    }
+    func copyStickyBannerCommandOutput() { host.copyStickyBannerCommandOutput() }
 
     func resolveCurrentRemoteDirectory() async -> String? {
         if let container = _splitContainer {
@@ -250,7 +196,7 @@ extension SSHTerminalSession {
             return
         }
         if existingBoundLocalPortProvider == nil,
-           let existing = overlayState.activeEphemeralForwards.first(where: { $0.remotePort == remotePort }) {
+           let existing = linkChrome.activeEphemeralForwards.first(where: { $0.remotePort == remotePort }) {
             let rewritten = Self.rewriteLocalhostURL(url, localPort: existing.localPort)
             terminal.browserOpener(rewritten)
             showStatusToast("已通过本地转发 127.0.0.1:\(existing.localPort) 打开")
@@ -262,7 +208,7 @@ extension SSHTerminalSession {
             showStatusToast("已通过已有端口转发 127.0.0.1:\(boundPort) 打开")
             return
         }
-        overlayState.pendingLocalhostForward = PendingLocalhostForwardRequest(
+        linkChrome.pendingLocalhostForward = PendingLocalhostForwardRequest(
             originalURL: url,
             remotePort: remotePort,
             displayURLText: url.absoluteString
@@ -270,19 +216,19 @@ extension SSHTerminalSession {
     }
 
     func confirmPendingLocalhostForward() {
-        guard let pending = overlayState.pendingLocalhostForward else { return }
-        overlayState.pendingLocalhostForward = nil
+        guard let pending = linkChrome.pendingLocalhostForward else { return }
+        linkChrome.pendingLocalhostForward = nil
         startEphemeralLocalhostForwardAndOpen(url: pending.originalURL, remotePort: pending.remotePort)
     }
 
     func openPendingLocalhostDirectly() {
-        guard let pending = overlayState.pendingLocalhostForward else { return }
-        overlayState.pendingLocalhostForward = nil
+        guard let pending = linkChrome.pendingLocalhostForward else { return }
+        linkChrome.pendingLocalhostForward = nil
         terminal.browserOpener(pending.originalURL)
     }
 
     func dismissPendingLocalhostForward() {
-        overlayState.pendingLocalhostForward = nil
+        linkChrome.pendingLocalhostForward = nil
     }
 
     func startEphemeralLocalhostForwardAndOpen(url: URL, remotePort: Int) {
@@ -305,8 +251,8 @@ extension SSHTerminalSession {
                     remotePort: remotePort,
                     localURL: rewritten
                 )
-                self.overlayState.activeEphemeralForwards.removeAll { $0.remotePort == remotePort }
-                self.overlayState.activeEphemeralForwards.append(entry)
+                self.linkChrome.activeEphemeralForwards.removeAll { $0.remotePort == remotePort }
+                self.linkChrome.activeEphemeralForwards.append(entry)
                 self.terminal.browserOpener(rewritten)
                 self.showStatusToast("已转发 127.0.0.1:\(boundLocalPort) → 远端 :\(remotePort) 并打开浏览器")
             } catch {

@@ -97,7 +97,7 @@ extension AppModel {
            let previous = session(byTabID: previousID),
            !isSessionPresentedOutsideWorkbench(previousID, excluding: owner) {
             previous.isPresented = false
-            previous.inputFocused = false
+            previous.host.inputFocused = false
             previous.splitContainer.syncInputFocus(windowIsKey: false)
         }
         state.presentedRemoteSessionID = nextSessionID

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Sticky OSC 133 command header rendered when scrolled inside a long command's output.
 struct TerminalStickyCommandBannerSlot: View {
-    let session: SSHTerminalSession
+    let host: MacTerminalHostBinding
     let isDark: Bool
     let primaryText: Color
     let secondary: Color
@@ -11,11 +11,11 @@ struct TerminalStickyCommandBannerSlot: View {
     let lineSeparator: Color
 
     var body: some View {
-        if let banner = session.overlayState.stickyCommandBanner {
+        if let banner = host.overlay.stickyCommandBanner {
             HStack(spacing: 7) {
                 statusBadge(for: banner)
 
-                Button(action: session.jumpToStickyBannerPrompt) {
+                Button(action: host.jumpToStickyBannerPrompt) {
                     HStack(spacing: 5) {
                         Text(banner.commandText)
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -36,7 +36,7 @@ struct TerminalStickyCommandBannerSlot: View {
 
                 Spacer(minLength: 6)
 
-                Button(action: session.copyStickyBannerCommandOutput) {
+                Button(action: host.copyStickyBannerCommandOutput) {
                     Label("复制输出", systemImage: "doc.on.doc")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(mint)
@@ -44,7 +44,7 @@ struct TerminalStickyCommandBannerSlot: View {
                 .buttonStyle(.plain)
                 .help("复制当前正在查看的命令完整输出")
 
-                Button(action: session.jumpToStickyBannerPrompt) {
+                Button(action: host.jumpToStickyBannerPrompt) {
                     Image(systemName: "arrow.up.to.line")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(secondary)
@@ -87,8 +87,8 @@ struct TerminalStickyCommandBannerSlot: View {
 }
 
 /// Prominent safety banner displayed whenever `⌥⌘I` Broadcast Input is active across split panes.
-struct TerminalBroadcastSafetySlot: View {
-    let splitContainer: TerminalSplitContainer<SSHTerminalSession>
+struct TerminalBroadcastSafetySlot<Pane: TerminalSplitPane>: View {
+    let splitContainer: TerminalSplitContainer<Pane>
     let isDark: Bool
     let primaryText: Color
     let lineSeparator: Color
@@ -133,48 +133,16 @@ struct TerminalInlineActionPromptsSlot: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let osc52 = session.overlayState.pendingOSC52Clipboard {
-                HStack(spacing: 8) {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(mint)
-                    Text("远程请求写入剪贴板 (\(osc52.byteCount) B)：")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(primaryText)
-                        .fixedSize()
-                    Text(osc52.preview)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Spacer(minLength: 6)
-                    Button("写入剪贴板") {
-                        session.confirmPendingOSC52Clipboard(alwaysAllow: false)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(mint)
-                    .controlSize(.mini)
+            MacTerminalOSC52PromptSlot(
+                host: session.host,
+                isDark: isDark,
+                primaryText: primaryText,
+                secondary: secondary,
+                mint: mint,
+                lineSeparator: lineSeparator
+            )
 
-                    Button("始终允许") {
-                        session.confirmPendingOSC52Clipboard(alwaysAllow: true)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-
-                    Button("拒绝") {
-                        session.dismissPendingOSC52Clipboard()
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(secondary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
-                .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
-            }
-
-            if let localhostReq = session.overlayState.pendingLocalhostForward {
+            if let localhostReq = session.linkChrome.pendingLocalhostForward {
                 HStack(spacing: 8) {
                     Image(systemName: "point.3.connected.trianglepath.dotted")
                         .font(.system(size: 11, weight: .semibold))

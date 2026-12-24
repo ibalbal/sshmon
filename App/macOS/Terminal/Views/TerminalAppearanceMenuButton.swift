@@ -189,24 +189,24 @@ struct TerminalAppearanceMenuButton: View {
             }
             Divider()
             Toggle("将 Option 作为 Meta 键", isOn: Binding(
-                get: { session.optionAsMeta },
-                set: { enabled in if session.optionAsMeta != enabled { session.toggleOptionAsMeta() } }
+                get: { session.host.optionAsMeta },
+                set: { enabled in if session.host.optionAsMeta != enabled { session.host.toggleOptionAsMeta() } }
             ))
             Toggle("划选松手自动复制", isOn: Binding(
-                get: { session.copyOnSelect },
-                set: { enabled in if session.copyOnSelect != enabled { session.toggleCopyOnSelect() } }
+                get: { session.host.copyOnSelect },
+                set: { enabled in if session.host.copyOnSelect != enabled { session.host.toggleCopyOnSelect() } }
             ))
             Toggle("向远程上报鼠标事件（关闭可在 tmux/vim 直接划选）", isOn: Binding(
-                get: { session.allowMouseReporting },
-                set: { enabled in if session.allowMouseReporting != enabled { session.toggleAllowMouseReporting() } }
+                get: { session.host.allowMouseReporting },
+                set: { enabled in if session.host.allowMouseReporting != enabled { session.host.toggleAllowMouseReporting() } }
             ))
             Toggle("右键透传给远程应用（Shift+右键仍弹菜单）", isOn: Binding(
-                get: { session.allowRightClickMouseReporting },
-                set: { enabled in if session.allowRightClickMouseReporting != enabled { session.toggleAllowRightClickMouseReporting() } }
+                get: { session.host.allowRightClickMouseReporting },
+                set: { enabled in if session.host.allowRightClickMouseReporting != enabled { session.host.toggleAllowRightClickMouseReporting() } }
             ))
             Toggle("粘贴多行命令前确认", isOn: Binding(
-                get: { session.confirmMultilinePaste },
-                set: { enabled in if session.confirmMultilinePaste != enabled { session.toggleConfirmMultilinePaste() } }
+                get: { session.host.confirmMultilinePaste },
+                set: { enabled in if session.host.confirmMultilinePaste != enabled { session.host.toggleConfirmMultilinePaste() } }
             ))
         }
     }

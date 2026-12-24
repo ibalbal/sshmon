@@ -124,7 +124,7 @@ struct TerminalStageView: View {
                 )
 
                 TerminalMultilinePasteSlot(
-                    session: focusedPane,
+                    host: focusedPane.host,
                     isDark: isDark,
                     secondary: secondary,
                     mint: mint,
@@ -151,7 +151,7 @@ struct TerminalStageView: View {
                     )
 
                     TerminalStickyCommandBannerSlot(
-                        session: focusedPane,
+                        host: focusedPane.host,
                         isDark: isDark,
                         primaryText: primaryText,
                         secondary: secondary,

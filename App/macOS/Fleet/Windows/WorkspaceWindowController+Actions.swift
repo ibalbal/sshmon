@@ -239,7 +239,7 @@ extension WorkspaceWindowController {
         guard let idx = openTabs.firstIndex(where: { $0.tabID == tabID }) else { return }
         let removed = openTabs.remove(at: idx)
         removed.isPresented = false
-        removed.inputFocused = false
+        removed.host.inputFocused = false
 
         if openTabs.isEmpty {
             terminalSession = nil
@@ -355,7 +355,7 @@ extension WorkspaceWindowController {
         terminalSession = nil
         for tab in detachedTabs where !model.isSessionPresentedElsewhere(tab.tabID, excludingWorkspace: self) {
             tab.isPresented = false
-            tab.inputFocused = false
+            tab.host.inputFocused = false
             tab.splitContainer.syncInputFocus(windowIsKey: false)
             tab.unbindPresentedSurface()
         }
@@ -394,7 +394,7 @@ extension WorkspaceWindowController {
         terminalSession = nil
         for tab in tabsToClose {
             tab.isPresented = false
-            tab.inputFocused = false
+            tab.host.inputFocused = false
             tab.stop()
             model.removeIdleDuplicateSessionIfUnused(tab.tabID)
         }
