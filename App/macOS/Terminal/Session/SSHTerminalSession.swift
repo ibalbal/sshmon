@@ -14,9 +14,9 @@ import SwiftTerm
 @MainActor
 @Observable
 final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning {
-    /// Workbench presentation identity. An archived pane can reopen in a different tab.
-    let id: UUID
-    var sessionID: UUID { core?.id ?? id }
+    /// The pane's identity, which is also its archive identity: the Core and its
+    /// checkpoint carry the same UUID. An archived pane can reopen in a different tab.
+    let id: TerminalPaneID
     let instanceNumber: Int
     var splitPaneSlot: Int = 0
     let server: ServerDefinition
@@ -110,7 +110,7 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     @ObservationIgnored var existingBoundLocalPortProvider: ((Int) -> Int?)?
     @ObservationIgnored var onConnectionPhaseChange: (() -> Void)?
     @ObservationIgnored var onCleanupEphemeralPortForwards: (() -> Void)?
-    @ObservationIgnored var crossServerSessionFactory: ((ServerDefinition, Int, UUID?) -> SSHTerminalSession?)?
+    @ObservationIgnored var crossServerSessionFactory: ((ServerDefinition, Int, TerminalPaneID?) -> SSHTerminalSession?)?
     @ObservationIgnored var onTerminalNotification: ((TerminalNotificationPayload) -> Void)?
     @ObservationIgnored var onActivityStateChanged: (() -> Void)?
     @ObservationIgnored var onOpenCommandPalette: (() -> Void)? {
@@ -126,8 +126,11 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         didSet { terminal.openSFTPRequested = onOpenSFTP }
     }
 
+    /// `tabID` names the tab this session opens as. A companion joins another tab
+    /// (`wireCompanionSplitSession`) and drops its own.
     init(
-        id: UUID = UUID(),
+        id: TerminalPaneID = TerminalPaneID(),
+        tabID: TerminalTabID = TerminalTabID(),
         instanceNumber: Int = 1,
         server: ServerDefinition,
         isDemo: Bool,
@@ -243,7 +246,7 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         configureTerminalCallbacks()
         terminal.setAccessibilityLabel("\(cleanLabel(server.displayName)) 交互终端")
         refreshDimensions()
-        _ = self.splitContainer
+        _splitContainer = TerminalSplitContainer(id: tabID, primarySession: self)
     }
 
     func installCore(_ nextCore: TerminalSessionCore?) {

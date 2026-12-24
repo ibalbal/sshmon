@@ -16,7 +16,7 @@ final class BotDomainAndPersistenceTests: XCTestCase {
 
         let nodeA = UUID()
         let nodeB = UUID()
-        let sessA = UUID()
+        let sessA = TerminalTabID()
         let fixedNow = Date(timeIntervalSince1970: 1_765_000_000)
         let nowMs = WorkbenchBot.nowUnixMs(fixedNow)
 

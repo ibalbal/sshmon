@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import Darwin
 import Foundation
@@ -91,7 +92,7 @@ extension SFTPQuickLookAndExternalEditTests {
         try sameHandle.truncate(atOffset: 0)
         try sameHandle.write(contentsOf: Data(initialContent.utf8))
         try sameHandle.close()
-        try await Task.sleep(for: .milliseconds(450))
+        await session.externalEditManager.evaluateAndSyncIfNeeded(watchID: editItem.id)
         XCTAssertEqual(
             session.activeExternalEdits.first?.syncedCount,
             0,
@@ -104,7 +105,6 @@ extension SFTPQuickLookAndExternalEditTests {
             try fh.truncate(atOffset: 0)
             try fh.write(contentsOf: Data("#!/usr/bin/env bash\necho burst-\(idx)\n".utf8))
             try fh.close()
-            try await Task.sleep(for: .milliseconds(30))
         }
         let inPlaceFinal = "#!/usr/bin/env bash\necho v2-inplace-final\n"
         do {
@@ -116,7 +116,7 @@ extension SFTPQuickLookAndExternalEditTests {
         let afterInPlaceInode = try SFTPSecureStaging.verifyRegularFile(at: editItem.localURL).st_ino
         XCTAssertEqual(afterInPlaceInode, originalInode, "In-place write keeps the same inode")
 
-        try await waitUntil(timeoutSeconds: 3.0) {
+        try await waitForAirTTYTerminalState("SFTP transfer or editor sync") {
             session.activeExternalEdits.first?.syncedCount == 1
         }
         XCTAssertEqual(session.activeExternalEdits.first?.syncedCount, 1, "Rapid writes within debounce window must coalesce into 1 upload")
@@ -138,7 +138,7 @@ extension SFTPQuickLookAndExternalEditTests {
         let replacedInode1 = try SFTPSecureStaging.verifyRegularFile(at: editItem.localURL).st_ino
         XCTAssertNotEqual(replacedInode1, originalInode, "Atomic replaceItemAt replaces the file inode")
 
-        try await waitUntil(timeoutSeconds: 3.0) {
+        try await waitForAirTTYTerminalState("SFTP transfer or editor sync") {
             session.activeExternalEdits.first?.syncedCount == 2
         }
         XCTAssertEqual(try String(contentsOf: remoteScriptURL, encoding: .utf8), atomicContent1)
@@ -153,7 +153,7 @@ extension SFTPQuickLookAndExternalEditTests {
         let replacedInode2 = try SFTPSecureStaging.verifyRegularFile(at: editItem.localURL).st_ino
         XCTAssertNotEqual(replacedInode2, replacedInode1)
 
-        try await waitUntil(timeoutSeconds: 3.0) {
+        try await waitForAirTTYTerminalState("SFTP transfer or editor sync") {
             session.activeExternalEdits.first?.syncedCount == 3
         }
         XCTAssertEqual(try String(contentsOf: remoteScriptURL, encoding: .utf8), atomicContent2)
@@ -165,7 +165,7 @@ extension SFTPQuickLookAndExternalEditTests {
             try fh.write(contentsOf: Data(postRenameInPlace.utf8))
             try fh.close()
         }
-        try await waitUntil(timeoutSeconds: 3.0) {
+        try await waitForAirTTYTerminalState("SFTP transfer or editor sync") {
             session.activeExternalEdits.first?.syncedCount == 4
         }
         XCTAssertEqual(try String(contentsOf: remoteScriptURL, encoding: .utf8), postRenameInPlace)
@@ -200,9 +200,10 @@ extension SFTPQuickLookAndExternalEditTests {
         let binEntry = try XCTUnwrap(session.filteredEntries.first(where: { $0.name == "server.bin" }))
 
         session.toggleQuickLook(for: yamlEntry, presentPanel: false)
-        try await waitUntil(timeoutSeconds: 2.0) {
-            session.quickLookController.currentPreviewRemotePath == yamlEntry.path
+        try await waitForAirTTYTerminalState("Quick Look staged") {
+            session.statusMessage == "快速预览：\(yamlEntry.name)"
         }
+        XCTAssertEqual(session.quickLookController.currentPreviewRemotePath, yamlEntry.path)
         XCTAssertEqual(session.quickLookController.currentPreviewURL?.lastPathComponent, "config.yaml")
 
         let binURL = await session.previewInQuickLook(binEntry, presentPanel: false)
@@ -224,7 +225,9 @@ extension SFTPQuickLookAndExternalEditTests {
 
         try FileManager.default.removeItem(at: item1.localURL)
         try FileManager.default.createSymbolicLink(at: item1.localURL, withDestinationURL: secretOutside)
-        try await Task.sleep(for: .milliseconds(450))
+        try await waitForAirTTYTerminalState("reject staging symlink") {
+            session.activeExternalEdits.first(where: { $0.id == item1.id })?.lastError != nil
+        }
         let postSwapItem1 = try XCTUnwrap(session.activeExternalEdits.first(where: { $0.id == item1.id }))
         XCTAssertEqual(postSwapItem1.syncedCount, 0, "Symlink swap in /tmp staging must never be uploaded to remote server")
         XCTAssertNotNil(postSwapItem1.lastError)
@@ -261,12 +264,12 @@ extension SFTPQuickLookAndExternalEditTests {
         try fh.truncate(atOffset: 0)
         try fh.write(contentsOf: Data("#!/bin/sh\necho updated-inplace\n".utf8))
         try fh.close()
-        try await waitUntil(timeoutSeconds: 3.0) { session.activeExternalEdits.first?.syncedCount == 1 }
+        try await waitForAirTTYTerminalState("SFTP transfer or editor sync") { session.activeExternalEdits.first?.syncedCount == 1 }
 
         let sibling = editItem.localURL.deletingLastPathComponent().appendingPathComponent(".tmp-save")
         try Data("#!/bin/sh\necho updated-atomic\n".utf8).write(to: sibling)
         XCTAssertEqual(Darwin.rename(sibling.path, editItem.localURL.path), 0)
-        try await waitUntil(timeoutSeconds: 3.0) { session.activeExternalEdits.first?.syncedCount == 2 }
+        try await waitForAirTTYTerminalState("SFTP transfer or editor sync") { session.activeExternalEdits.first?.syncedCount == 2 }
         XCTAssertEqual(session.statusMessage, "已自动回传远端：deploy.sh")
 
         session.stop()

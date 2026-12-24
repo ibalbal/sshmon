@@ -1,0 +1,12 @@
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndClaudeCodeAndGeminiCLILiveTurnsToolPausesAndAliasedLaunch]' started.
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndClaudeCodeAndGeminiCLILiveTurnsToolPausesAndAliasedLaunch]' passed (1.849 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndCodexAndClaudeSessionsStayOscillationFreeAcrossStatusBarAndTabChip]' started.
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndCodexAndClaudeSessionsStayOscillationFreeAcrossStatusBarAndTabChip]' passed (3.588 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 5.436 (5.438) seconds
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testMetalDefaultFallbackLigaturesScrollbackOSC52PolicyAndVisualBell]' started.
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testMetalDefaultFallbackLigaturesScrollbackOSC52PolicyAndVisualBell]' passed (0.134 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testWorkbenchAndWorkspaceSharingSessionStayStableAcrossLayoutPasses]' started.
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testWorkbenchAndWorkspaceSharingSessionStayStableAcrossLayoutPasses]' passed (0.603 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 6.173 (6.177) seconds
+	 Executed 4 tests, with 0 failures (0 unexpected) in 6.173 (6.178) seconds
+** TEST SUCCEEDED **

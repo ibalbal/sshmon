@@ -25,16 +25,7 @@ extension MacColdRestoreAndLifecycleTests {
             accountUserID: "uid-shared",
             serverURL: "https://server-a.example.com"
         )
-        let stateDirA = harness.stateDir
-        addTeardownBlock {
-            do {
-                if FileManager.default.fileExists(atPath: stateDirA.path) {
-                    try FileManager.default.removeItem(at: stateDirA)
-                }
-            } catch {
-                XCTFail("Failed to remove temp state dir: \(error)")
-            }
-        }
+        scheduleDirectoryCleanup(harness.stateDir)
         let model = harness.model
         let service = harness.service
         let accountA = try XCTUnwrap(model.trustedIdentityProvider.activeAccountID)
@@ -92,7 +83,13 @@ extension MacColdRestoreAndLifecycleTests {
         }
         let sessionB = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
         sessionB.shellIntegrationAutoInject = false
-        _ = try await openAirTTYTestTerminal(sessionB, using: service, route: testRoute)
+        let handleB = try await openAirTTYTestTerminal(sessionB, using: service, route: testRoute)
+        handleB.emitOutput("account-b\r\n")
+        _ = try await waitForAirTTYTerminalOutput(sessionB, containing: "account-b")
+        await sessionB.core?.saveCheckpoint()
+        XCTAssertNotNil(sessionB.checkpointStatus.lastSavedAt)
+        try model.saveSessionLayout()
+        XCTAssertNotNil(model.workspaceLayoutStore.load(forAccountID: accountB))
         XCTAssertNotNil(sessionB.terminal.driver)
 
         let statusC = MeshDaemonStatus(
@@ -106,6 +103,59 @@ extension MacColdRestoreAndLifecycleTests {
         }
         XCTAssertNil(sessionB.terminal.latestPresentedSnapshot)
         await model.shutdown()
+        XCTAssertNil(model.workspaceLayoutStore.load(forAccountID: accountB))
+        try assertCheckpointDirectoryEmpty(checkpointsDir)
+    }
+
+    func testImmediateShutdownAfterAccountSwitchFinishesRevocation() async throws {
+        _ = NSApplication.shared
+        let server = ServerDefinition(name: "switch", host: "192.0.2.1", username: "test", usesSSHConfig: false)
+        let harness = try makeIsolatedTestHarness(servers: [server])
+        scheduleDirectoryCleanup(harness.stateDir)
+        let model = harness.model
+        let login = try XCTUnwrap(model.trustedIdentityProvider.activeLogin)
+        let account = try XCTUnwrap(model.trustedIdentityProvider.activeAccountID)
+        let session = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
+        session.shellIntegrationAutoInject = false
+        let handle = try await openAirTTYTestTerminal(session, using: harness.service, route: testRoute)
+        handle.emitOutput("before-switch\r\n")
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "before-switch")
+        await session.core?.saveCheckpoint()
+        try model.saveSessionLayout()
+        let fm = FileManager.default
+        let directory = harness.stateDir.appendingPathComponent("checkpoints", isDirectory: true)
+        let files = try fm.contentsOfDirectory(atPath: directory.path)
+        XCTAssertEqual(files.filter { $0.hasSuffix(".checkpoint") }.count, 1)
+        let layout = model.workspaceLayoutStore.fileURL(forAccountID: account)
+        XCTAssertTrue(fm.fileExists(atPath: layout.path))
+
+        let next = MeshDaemonStatus(
+            running: true, loggedIn: true, serverUrl: "https://mesh.airtty.test",
+            signalConnected: true, selfNodeId: "node-mac-01",
+            user: MeshUserInfo(id: "user-beta", username: "bob")
+        )
+        model.meshController.applyStatus(next)
+        await model.shutdown()
+
+        XCTAssertFalse(fm.fileExists(atPath: layout.path), "Old layout survived shutdown")
+        try assertCheckpointDirectoryEmpty(directory)
+        if fm.fileExists(atPath: directory.path) {
+            try fm.removeItem(at: directory)
+        }
+        // Cross the store actor with a revoked login. It must reject reads before opening the directory.
+        do {
+            _ = try await model.terminalCheckpointStore.all(for: login)
+            XCTFail("The old login remained usable after shutdown")
+        } catch let error as TerminalCheckpointStoreError {
+            XCTAssertEqual(error, .staleWrite)
+        }
+        XCTAssertFalse(fm.fileExists(atPath: directory.path), "A late operation recreated checkpoints")
+    }
+
+    private func assertCheckpointDirectoryEmpty(_ directory: URL) throws {
+        if FileManager.default.fileExists(atPath: directory.path) {
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+        }
     }
 
     // MARK: - §4.5 #5: Checkpoint Failure Persistent Low-Interference Banner & Policy Notes
@@ -250,9 +300,9 @@ extension MacColdRestoreAndLifecycleTests {
         XCTAssertNil(guestSession.checkpointStatus.failure)
     }
 
-    // MARK: - §4.5 #6: Diff & Bot Real Wiring (`commandFinished` + `commandOutput` + Bound-Target Diff Delivery)
+    // MARK: - §4.5 #6: Bound-Target Diff Delivery (bot command sync: WorkbenchBotCommandSyncTests)
 
-    func testBotCommandFinishedSyncAndDiffBoundTargetPreventsMisdeliveryAfterFocusSwitch() async throws {
+    func testDiffBoundTargetPreventsMisdeliveryAfterFocusSwitch() async throws {
         _ = NSApplication.shared
         let serverA = ServerDefinition(name: "bot-host-a", host: "10.10.0.5", username: "deploy", usesSSHConfig: false)
         let serverB = ServerDefinition(name: "bot-host-b", host: "10.10.0.6", username: "deploy", usesSSHConfig: false)
@@ -270,37 +320,9 @@ extension MacColdRestoreAndLifecycleTests {
         let model = harness.model
         let service = harness.service
 
-        // 6A. Bot command completion driven by `TerminalSessionCore` `platformCallbacks.commandFinished` + `core.commandOutput`.
         let botSession = try XCTUnwrap(model.createAdditionalTerminalSession(for: serverA.id))
         botSession.shellIntegrationAutoInject = false
         let botPTY = try await openAirTTYTestTerminal(botSession, using: service, route: testRoute)
-        model.attachBotCommandSyncHook(toRemote: botSession)
-
-        var receivedCompletions: [TerminalCommandCompletion] = []
-        let prevCallback = botSession.onCommandFinished
-        let (completionStream, completionReceipt) = AsyncStream<TerminalCommandCompletion>.makeStream()
-        defer { completionReceipt.finish() }
-        botSession.onCommandFinished = { completion in
-            prevCallback?(completion)
-            receivedCompletions.append(completion)
-            completionReceipt.yield(completion)
-        }
-
-        botPTY.emitOutput(
-            "\u{1b}]133;A\u{07}deploy@a:~$ \u{1b}]133;B\u{07}pytest -q\r\n"
-            + "\u{1b}]133;C\u{07}42 passed in 0.8s\r\n"
-            + "\u{1b}]133;D;0\u{07}"
-        )
-        let completion = try await nextAirTTYTestEvent(completionStream, "OSC 133 commandFinished callback")
-        XCTAssertEqual(completion.exitCode, 0)
-        XCTAssertEqual(completion.command, "pytest -q")
-        let botCore = try XCTUnwrap(botSession.core)
-        let extracted = try await botCore.commandOutput(
-            blockID: completion.blockID,
-            revision: completion.revision,
-            includeCommand: false
-        )
-        XCTAssertTrue(extracted.contains("42 passed in 0.8s"))
 
         // 6B. Diff review notes bound to captured `writeTarget` NEVER misdeliver after focus switches to another session!
         let sessionB = try XCTUnwrap(model.createAdditionalTerminalSession(for: serverB.id))
@@ -318,18 +340,18 @@ extension MacColdRestoreAndLifecycleTests {
         let workbenchWin = model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         defer { workbenchWin.detachAndClose() }
         workbenchWin.state.selectedNodeID = serverA.id
-        workbenchWin.state.selectedSessionID = botSession.id
-        model.setActiveTerminalTab(botSession.id)
+        workbenchWin.state.selectedSessionID = botSession.tabID
+        model.setActiveTerminalTab(botSession.tabID)
         workbenchWin.window.contentView?.layoutSubtreeIfNeeded()
         let capturedTargetA = try XCTUnwrap(
             model.captureActiveWorkbenchWriteTarget(in: workbenchWin.state, window: workbenchWin.window)
         )
-        XCTAssertEqual(capturedTargetA.sessionID, botSession.id)
+        XCTAssertEqual(capturedTargetA.sessionID, botSession.id.rawValue)
 
         // Switch focus to B while A is still open -> sending to capturedTargetA MUST land on A, NEVER on B!
         workbenchWin.state.selectedNodeID = serverB.id
-        workbenchWin.state.selectedSessionID = sessionB.id
-        model.setActiveTerminalTab(sessionB.id)
+        workbenchWin.state.selectedSessionID = sessionB.tabID
+        model.setActiveTerminalTab(sessionB.tabID)
         workbenchWin.window.contentView?.layoutSubtreeIfNeeded()
 
         let diffStore = model.diffReviewPanel(for: workbenchWin.state)

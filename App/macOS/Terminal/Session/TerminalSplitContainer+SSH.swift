@@ -2,8 +2,11 @@ import AppKit
 import SSHMonCore
 
 extension TerminalSplitContainer where Pane == SSHTerminalSession {
-    convenience init(primarySession primary: SSHTerminalSession) {
+    /// `id` names the tab and never one of its panes, so the tab keeps it when its
+    /// first pane is closed, replaced or restored as a different leaf.
+    convenience init(id: TerminalTabID, primarySession primary: SSHTerminalSession) {
         self.init(
+            id: id,
             root: primary,
             make: { [weak primary] source, slot in
                 primary?.newSplitPane(from: source, on: source.server, slot: slot)
@@ -22,7 +25,7 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
     }
 
     @discardableResult
-    func split(axis: TerminalSplitTree.Axis, from sourceID: UUID? = nil,
+    func split(axis: TerminalSplitTree.Axis, from sourceID: TerminalPaneID? = nil,
                server: ServerDefinition?) -> SSHTerminalSession? {
         guard let server else { return split(axis: axis, from: sourceID) }
         return insertSplit(axis: axis, from: sourceID) { source, slot in
@@ -79,7 +82,7 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
     }
 
     /// Pure deterministic sibling lookup for `SSHShellView.broadcastTargetsProvider`.
-    func broadcastSiblingShells(excluding sourceSessionID: UUID) -> [SSHShellView] {
+    func broadcastSiblingShells(excluding sourceSessionID: TerminalPaneID) -> [SSHShellView] {
         guard isBroadcastInputEnabled, hasSplits else { return [] }
         return panes.compactMap { pane in
             pane.id == sourceSessionID ? nil : pane.terminal
@@ -129,8 +132,9 @@ extension TerminalSplitContainer where Pane == SSHTerminalSession {
     }
 
     func stopAllCompanionsAndReset() {
+        guard let primarySession else { return }
         let currentCompanions = Array(ownedPanes.values)
-        resetToPrimary()
+        restoreSplitLayout(tree: TerminalSplitTree(leaf: primarySession.id), companions: [])
         for companion in currentCompanions {
             companion.isPresented = false
             companion.inputFocused = false

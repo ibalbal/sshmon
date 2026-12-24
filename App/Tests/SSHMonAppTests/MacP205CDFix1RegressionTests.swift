@@ -69,11 +69,11 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
             defer: true
         )
         XCTAssertFalse(hiddenWindow.isVisible)
-        model.requestCloseRemoteTab(tabInvisible.id, in: hiddenWindow)
+        model.requestCloseRemoteTab(tabInvisible.tabID, in: hiddenWindow)
         XCTAssertTrue(presentedAlerts.isEmpty, "Invisible window must not present alert")
         XCTAssertEqual(handleInvisible.closeRequestCount, 0, "Invisible window must not skip confirmation to terminate tab")
         XCTAssertFalse(handleInvisible.isClosed)
-        XCTAssertNotNil(model.session(byTabID: tabInvisible.id))
+        XCTAssertNotNil(model.session(byTabID: tabInvisible.tabID))
 
         // A3. `requestClosePane` with no visible window must NOT terminate a live split pane.
         let splitPane = try XCTUnwrap(tabInvisible.splitRight())
@@ -145,22 +145,22 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         // Open primary Workbench selecting mainSession, and secondary Workbench selecting secondarySession.
         let primaryWin = model.workbenchRouter.ensureWindow(selecting: serverMain.id, focus: false)
         primaryWin.state.selectedNodeID = serverMain.id
-        primaryWin.state.selectedSessionID = mainSession.id
+        primaryWin.state.selectedSessionID = mainSession.tabID
         primaryWin.window.contentView?.layoutSubtreeIfNeeded()
         let secondaryWin = model.createAdditionalWorkbenchWindow(selecting: serverSecondary.id, focus: false)
         secondaryWin.state.selectedNodeID = serverSecondary.id
-        secondaryWin.state.selectedSessionID = secondarySession.id
+        secondaryWin.state.selectedSessionID = secondarySession.tabID
         secondaryWin.window.contentView?.layoutSubtreeIfNeeded()
         XCTAssertFalse(secondaryWin.state === primaryWin.state)
 
         // Direct target capture must isolate primary vs secondary window states.
         XCTAssertEqual(
             model.captureActiveWorkbenchWriteTarget(in: primaryWin.state, window: primaryWin.window)?.sessionID,
-            mainSession.id
+            mainSession.id.rawValue
         )
         XCTAssertEqual(
             model.captureActiveWorkbenchWriteTarget(in: secondaryWin.state, window: secondaryWin.window)?.sessionID,
-            secondarySession.id
+            secondarySession.id.rawValue
         )
 
         // 1. Diff review notes submitted from secondary window land ONLY on secondarySession.
@@ -175,7 +175,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         XCTAssertTrue(added)
 
         let diffTarget = try XCTUnwrap(diffStore.captureActiveWriteTarget?())
-        XCTAssertEqual(diffTarget.sessionID, secondarySession.id)
+        XCTAssertEqual(diffTarget.sessionID, secondarySession.id.rawValue)
         let delivered = await diffStore.sendOpenNotesToAgent(boundTarget: diffTarget)
         XCTAssertTrue(delivered)
         let diffPayload = try await nextAirTTYTestEvent(secWrites, "secondary session receives Diff note", timeout: .seconds(2))
@@ -185,7 +185,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         // 2. SourceControl / CI Checks store for secondary window also captures ONLY secondarySession.
         let scStore = model.sourceControlPanel(for: secondaryWin.state)
         let ciTarget = try XCTUnwrap(scStore.captureActiveWriteTarget?())
-        XCTAssertEqual(ciTarget.sessionID, secondarySession.id)
+        XCTAssertEqual(ciTarget.sessionID, secondarySession.id.rawValue)
         let ciOutcome = await model.deliverTextToBoundWorkbenchTerminal("ci-fix-secondary", target: ciTarget)
         guard case .written = ciOutcome else {
             return XCTFail("Expected .written for secondary window CI prompt, got \(ciOutcome)")
@@ -207,7 +207,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         )
         let fix = AIOpsFixSuggestion(command: "uptime")
         orchStore.requestFixCommandApproval(card: card, suggestion: fix)
-        XCTAssertEqual(orchStore.pendingFixApproval?.boundWriteTarget?.sessionID, secondarySession.id)
+        XCTAssertEqual(orchStore.pendingFixApproval?.boundWriteTarget?.sessionID, secondarySession.id.rawValue)
 
         await model.shutdown()
     }
@@ -292,7 +292,7 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: cpB.path))
 
         // Arm single failure for pane B's checkpoint removal, then close ONLY pane B with confirmation.
-        failGate.arm(sessionID: paneB.id)
+        failGate.arm(sessionID: paneB.id.rawValue)
         paneA.splitContainer.requestClosePane(paneB.id, in: visibleWindow)
         try await waitForAirTTYTerminalState("pane B removalFailed surfaced") {
             paneB.lastLifecycleNotice == .removalFailed(hostExitConfirmed: true)
@@ -311,10 +311,10 @@ final class MacP205CDFix1RegressionTests: XCTestCase {
         XCTAssertEqual(handleB.closeRequestCount, 1, "Retry must NOT re-send host close to pane B")
         XCTAssertTrue(FileManager.default.fileExists(atPath: cpA.path), "Pane A checkpoint MUST still exist on disk after pane B retry")
         XCTAssertEqual(paneA.status, .connected, "Pane A must remain connected and unaffected")
-        XCTAssertNotNil(model.session(byTabID: paneA.id))
+        XCTAssertNotNil(model.session(byTabID: paneA.tabID))
         let login = try XCTUnwrap(model.trustedIdentityProvider.activeLogin)
         let remainingCheckpoints = try await customStore.all(for: login)
-        XCTAssertTrue(remainingCheckpoints.contains { $0.checkpoint?.sessionID == paneA.id }, "Pane A history must remain readable")
+        XCTAssertTrue(remainingCheckpoints.contains { $0.checkpoint?.sessionID == paneA.id.rawValue }, "Pane A history must remain readable")
 
         await model.shutdown()
     }

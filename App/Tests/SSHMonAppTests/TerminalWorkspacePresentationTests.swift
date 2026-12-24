@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import SSHMonShared
 import AppKit
 import Observation
@@ -164,7 +165,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertTrue(retained.contains("retained-after-app-switch"))
 
         // Closing the active tab removes the session; detaching closes the window.
-        model.requestCloseRemoteTab(shell.id, in: nil)
+        model.requestCloseRemoteTab(shell.tabID, in: nil)
         workbench.detachAndClose()
         XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
         XCTAssertEqual(model.sessions(for: id).count, 0)
@@ -195,7 +196,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertTrue(workbench.window.isVisible)
 
         // Clicking terminal for A again dismisses hover preview and brings existing tab A to front without duplicating it.
-        let initialTabID = try XCTUnwrap(model.existingTerminalSession(for: a)).id
+        let initialTabID = try XCTUnwrap(model.existingTerminalSession(for: a)).tabID
         dock.openTerminal(for: a)
         XCTAssertFalse(dock.preview.isVisible)
         XCTAssertEqual(model.sessions(for: a).count, 1)

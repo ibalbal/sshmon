@@ -396,18 +396,18 @@ extension TerminalSplitTreeMigrationTests {
         // Reject invalid payloads: missing focus, unknown focus, duplicate leaf, duplicate splitID, out-of-range ratios, >8 leaves.
         struct RawTree: Encodable {
             let root: TerminalSplitTree.Node
-            let focused: UUID?
+            let focused: TerminalPaneID?
         }
-        let a = UUID(), b = UUID(), s1 = UUID(), s2 = UUID()
+        let a = TerminalPaneID(), b = TerminalPaneID(), s1 = UUID(), s2 = UUID()
         func makeNineLeafNode() -> TerminalSplitTree.Node {
-            var node = TerminalSplitTree.Node.leaf(UUID())
+            var node = TerminalSplitTree.Node.leaf(TerminalPaneID())
             for _ in 0..<8 {
-                node = .split(id: UUID(), axis: .horizontal, first: node, second: .leaf(UUID()), ratio: 0.5)
+                node = .split(id: UUID(), axis: .horizontal, first: node, second: .leaf(TerminalPaneID()), ratio: 0.5)
             }
             return node
         }
         let nineNode = makeNineLeafNode()
-        let firstOfNine: UUID = {
+        let firstOfNine: TerminalPaneID = {
             var cur = nineNode
             while case .split(_, _, let first, _, _) = cur { cur = first }
             if case .leaf(let id) = cur { return id }
@@ -421,7 +421,7 @@ extension TerminalSplitTreeMigrationTests {
             RawTree(
                 root: .split(
                     id: s1, axis: .horizontal, first: .leaf(a),
-                    second: .split(id: s1, axis: .vertical, first: .leaf(b), second: .leaf(UUID()), ratio: 0.5),
+                    second: .split(id: s1, axis: .vertical, first: .leaf(b), second: .leaf(TerminalPaneID()), ratio: 0.5),
                     ratio: 0.5
                 ),
                 focused: a

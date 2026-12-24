@@ -127,8 +127,8 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate, MacWindowRend
         renderHost.captureOffscreen(surface: surface, completion: completion)
     }
 
-    func hasOpenTab(_ tabID: UUID) -> Bool {
-        openTabs.contains(where: { $0.id == tabID }) || terminalSession?.id == tabID
+    func hasOpenTab(_ tabID: TerminalTabID) -> Bool {
+        openTabs.contains(where: { $0.tabID == tabID }) || terminalSession?.tabID == tabID
     }
 
     func containsHost(_ hostID: UUID) -> Bool {

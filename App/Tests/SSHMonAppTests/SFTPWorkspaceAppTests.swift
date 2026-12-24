@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import UniformTypeIdentifiers
 import XCTest
@@ -46,7 +47,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
 
         // 4. Close Terminal tab ONLY while SFTP is open -> keeps SFTP inspector open in WorkbenchWindow
         let openedTerm = try XCTUnwrap(model.existingTerminalSession(for: hostID))
-        model.requestCloseRemoteTab(openedTerm.id, in: nil)
+        model.requestCloseRemoteTab(openedTerm.tabID, in: nil)
         XCTAssertNil(model.existingTerminalSession(for: hostID))
         XCTAssertTrue(workbench.state.companionVisible)
         XCTAssertEqual(workbench.state.companionTab, .files)
@@ -84,10 +85,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
 
         // One-click Follow Terminal Path
         sftp.followTerminalPath()
-        for _ in 0..<40 {
-            if sftp.currentPath == deepPath { break }
-            try await Task.sleep(for: .milliseconds(15))
-        }
+        try await waitForAirTTYTerminalState("SFTP navigation") { sftp.currentPath == deepPath }
         XCTAssertEqual(sftp.currentPath, deepPath)
 
         // Auto-follow toggle button turns ON continuous live syncing (OSC 7, directory updates, and tab switches)
@@ -95,10 +93,7 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         terminal.publishVerifiedDirectory("/var/log")
         sftp.toggleAutoFollowTerminal()
         XCTAssertTrue(sftp.autoFollowTerminal, "Toolbar button must enable persistent live-follow mode")
-        for _ in 0..<40 {
-            if sftp.currentPath == "/var/log" { break }
-            try await Task.sleep(for: .milliseconds(15))
-        }
+        try await waitForAirTTYTerminalState("SFTP navigation") { sftp.currentPath == "/var/log" }
         XCTAssertEqual(sftp.currentPath, "/var/log", "Turning ON follow must immediately sync to current terminal directory")
 
         // 1) Verified directory update syncs SFTP immediately
@@ -120,11 +115,8 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let secondTab = try XCTUnwrap(model.createAdditionalTerminalSession(for: hostID))
         secondTab.publishVerifiedDirectory("/var/log")
         XCTAssertEqual(sftp.currentPath, "/var/log")
-        model.setActiveTerminalTab(terminal.id)
-        for _ in 0..<40 {
-            if sftp.currentPath == "/etc/nginx" { break }
-            try await Task.sleep(for: .milliseconds(15))
-        }
+        model.setActiveTerminalTab(terminal.tabID)
+        try await waitForAirTTYTerminalState("SFTP navigation") { sftp.currentPath == "/etc/nginx" }
         XCTAssertEqual(sftp.currentPath, "/etc/nginx")
 
         // 5) Toggling OFF stops following terminal directory changes
@@ -180,7 +172,9 @@ final class SFTPWorkspaceAppTests: XCTestCase {
 
         // Detach from hover preview routes into unified standard workspace window (no retired per-host floating panel)
         dock.session.detach(hostID)
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitForAirTTYTerminalState("detached SFTP is presented") {
+            model.existingSFTPSession(for: hostID)?.isPresented == true
+        }
         XCTAssertFalse(dock.preview.isVisible)
         XCTAssertFalse(model.detachedHostIDs.contains(hostID))
         let sftp = try XCTUnwrap(model.existingSFTPSession(for: hostID))
@@ -338,25 +332,23 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         XCTAssertFalse(firstTab.terminal.confirmMultilinePasteEnabled)
 
         // 3. iTerm2 terminal tab keyboard shortcuts (Cmd+T, Cmd+Shift+[/], Cmd+1..9, Cmd+W)
-        try await Task.sleep(for: .milliseconds(50))
         workbench.window.contentView?.layoutSubtreeIfNeeded()
         firstTab.onTabShortcut?(.newSameServerTab)
         let hostTabs = model.sessions(for: hostID)
         XCTAssertEqual(hostTabs.count, 2)
         let secondTab = try XCTUnwrap(hostTabs.last)
-        XCTAssertEqual(workbench.state.selectedSessionID, secondTab.id)
+        XCTAssertEqual(workbench.state.selectedSessionID, secondTab.tabID)
 
-        try await Task.sleep(for: .milliseconds(30))
         workbench.window.contentView?.layoutSubtreeIfNeeded()
         secondTab.onTabShortcut?(.stepTab(-1))
-        XCTAssertEqual(workbench.state.selectedSessionID, firstTab.id)
+        XCTAssertEqual(workbench.state.selectedSessionID, firstTab.tabID)
 
         firstTab.onTabShortcut?(.selectIndex(9)) // Cmd+9 jumps to last tab
-        XCTAssertEqual(workbench.state.selectedSessionID, secondTab.id)
+        XCTAssertEqual(workbench.state.selectedSessionID, secondTab.tabID)
 
         secondTab.onTabShortcut?(.closeCurrentTab) // Cmd+W closes only active tab
         XCTAssertEqual(model.sessions(for: hostID).map(\.id), [firstTab.id])
-        XCTAssertEqual(workbench.state.selectedSessionID, firstTab.id)
+        XCTAssertEqual(workbench.state.selectedSessionID, firstTab.tabID)
 
         // 4. Monitoring -> Terminal closed-loop command dispatch
         model.runTerminalCommand(for: hostID, command: "docker logs -f --tail 100 'api-server'", execute: true)
@@ -403,10 +395,6 @@ final class SFTPWorkspaceAppTests: XCTestCase {
 
     @MainActor
     private func settle(_ presentation: ServerDetailPresentation) async throws {
-        for _ in 0..<80 {
-            if !presentation.isAnimating { break }
-            try await Task.sleep(for: .milliseconds(15))
-        }
         presentation.finish()
     }
 }

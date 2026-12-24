@@ -1,0 +1,6 @@
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testBurstOutputIncludesLastMultibyteLineAndModeChange]' started.
+/Users/y/data/ios/sshmon-wt/gate-determinism/.build/host/App/Tests/SSHMonAppTests/MacTerminalInputIMEAccessibilityTests.swift:175: error: -[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testBurstOutputIncludesLastMultibyteLineAndModeChange] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/gate-determinism/.build/host/App/Tests/SSHMonAppTests/MacTerminalInputIMEAccessibilityTests.swift:179: error: -[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testBurstOutputIncludesLastMultibyteLineAndModeChange] : XCTAssertTrue failed - The last output must already be visible
+Test Case '-[SSHMonAppTests.MacTerminalInputIMEAccessibilityTests testBurstOutputIncludesLastMultibyteLineAndModeChange]' failed (0.365 seconds).
+** TEST FAILED **
+exit=65

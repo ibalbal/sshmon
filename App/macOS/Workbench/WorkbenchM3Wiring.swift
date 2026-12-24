@@ -284,7 +284,7 @@ extension AppModel {
     /// Resolves a local repository path for the displayed local session in `state`, or `nil` for remote nodes.
     func activeWorkbenchLocalRepoPath(for node: WorkbenchNodeItem, in state: WorkbenchState) -> String? {
         guard node.isLocal else { return nil }
-        let session = resolveWorkbenchStage(in: state).localSessionID.flatMap { id in
+        let session = resolveWorkbenchStage(in: state).localTabID.flatMap { id in
             workbenchApp.localSessions.first(where: { $0.id == id })
         }
         let rawDir = session?.directory ?? FileManager.default.currentDirectoryPath
@@ -335,7 +335,7 @@ extension AppModel {
         mountedIn initiatingWindow: NSWindow
     ) -> TerminalSessionCore? {
         switch terminalTarget {
-        case .local(let sessionID):
+        case .local(let sessionID, _):
             guard let pty = workbenchApp.localTabs[sessionID]?.displaySession,
                   pty.isRunning,
                   pty.isConnected,
@@ -369,13 +369,15 @@ extension AppModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safe.isEmpty else { return .rejected(.empty) }
 
-        if let pty = localPTYSession(for: writeTarget.sessionID),
+        // A write target names the core it was captured from; a core carries its pane's UUID.
+        let paneID = TerminalPaneID(writeTarget.sessionID)
+        if let pty = localPTYSession(for: paneID),
            pty.isRunning, pty.isConnected, !pty.isDemo,
            let driver = pty.core {
             return await WorkbenchReviewPaste.deliver(safe, to: driver, target: writeTarget)
         }
         for remote in terminalSessions where !remote.isDemo {
-            if let pane = remote.splitContainer.session(for: writeTarget.sessionID),
+            if let pane = remote.splitContainer.session(for: paneID),
                let driver = pane.core {
                 return await WorkbenchReviewPaste.deliver(safe, to: driver, target: writeTarget)
             }

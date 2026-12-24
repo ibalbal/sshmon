@@ -90,7 +90,7 @@ extension TerminalPerformanceBaselineBench {
         let escapedPayload = payloadPath.replacingOccurrences(of: "'", with: "'\\''")
         let catStart = CACurrentMediaTime()
         sessA.sendCommand("cat '\(escapedPayload)' && printf '\\n%s%s\\n' '__CAT_DONE_' '\(catSuffix)__'")
-        try await waitForSentinel(doneCatToken, in: sessA, timeoutSeconds: 180)
+        try await waitForSentinel(doneCatToken, in: sessA, timeout: .seconds(180))
         let catEnd = CACurrentMediaTime()
         vsyncA.stop()
 
@@ -137,9 +137,9 @@ extension TerminalPerformanceBaselineBench {
         let fillStart = CACurrentMediaTime()
         let fillCmd = "awk 'BEGIN{for(i=1;i<=\(scrollLines);i++) printf \"line-%06d | INFO | svc=airtty-bench seq=%06d payload=0123456789abcdef0123456789abcdef\\n\",i,i}' && printf '%s%s\\n' '__FILL_DONE_' '\(fillSuffix)__'"
         sessB.sendCommand(fillCmd)
-        try await waitForSentinel(fillToken, in: sessB, timeoutSeconds: 120)
+        try await waitForSentinel(fillToken, in: sessB, timeout: .seconds(120))
         let fillElapsed = CACurrentMediaTime() - fillStart
-        try await Task.sleep(for: .milliseconds(250))
+        await sessB.core?.waitUntilParserIdle()
 
         let actualYBase = sessB.core?.state.scroll.bottomLine ?? 0
         let vsyncB = VSyncProbe(window: windowB, fallbackFPS: fallbackFPS)
@@ -239,20 +239,7 @@ extension TerminalPerformanceBaselineBench {
             sessionsC.append(s)
         }
 
-        let allConnectDeadline = CACurrentMediaTime() + 25
-        for s in sessionsC {
-            if let ssh = s.sshSession {
-                while ssh.status != .connected {
-                    if ssh.status == .failed {
-                        throw NSError(domain: "AirTTYBench", code: 4, userInfo: [NSLocalizedDescriptionKey: ssh.statusText])
-                    }
-                    if CACurrentMediaTime() > allConnectDeadline {
-                        throw NSError(domain: "AirTTYBench", code: 5, userInfo: [NSLocalizedDescriptionKey: "Concurrent SSH connect timeout"])
-                    }
-                    try await Task.sleep(for: .milliseconds(25))
-                }
-            }
-        }
+        for session in sessionsC { try await waitForBenchConnection(session) }
         await vsyncC.startAndVerify()
         try await Task.sleep(for: .milliseconds(250))
 

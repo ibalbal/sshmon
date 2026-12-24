@@ -7,25 +7,6 @@ import XCTest
 @testable import SSHMonCore
 
 @MainActor
-func waitForAirTTYTerminalState(
-    _ label: String,
-    timeout: Duration = .seconds(3),
-    until condition: @escaping @MainActor () -> Bool
-) async throws {
-    let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    defer { continuation.finish() }
-    let observe: @MainActor () -> Bool = {
-        withObservationTracking(condition, onChange: { continuation.yield(()) })
-    }
-    try Task.checkCancellation()
-    if observe() { return }
-
-    try await nextAirTTYTestEvent(changes, label, timeout: timeout, matching: { @MainActor _ in
-        observe() ? () : nil
-    })
-}
-
-@MainActor
 func openAirTTYTestTerminal(
     _ session: SSHTerminalSession,
     using service: FakeConnectionService,
@@ -72,36 +53,44 @@ func feedIntoStateGuard(_ stateGuard: TerminalStateGuard, text: String) {
 func waitForAirTTYTerminalOutput(
     _ session: SSHTerminalSession,
     containing token: String,
-    timeout: Duration = .seconds(3)
+    timeout: Duration = airTTYTestHangLimit
 ) async throws -> String {
-    try await withAirTTYTestDeadline("terminal output containing \(token)", timeout: timeout) { @MainActor in
-        while true {
-            try Task.checkCancellation()
-            if let core = session.core {
-                let text = await core.screenText(
-                    range: TerminalTextRange(startRow: 0, startCol: 0, endRow: Int.max, endCol: Int.max)
-                )
-                if text.contains(token) { return text }
-            }
+    try await waitForTerminalText(token, timeout: timeout, core: { session.core }) { core in
+        await core.screenText(
+            range: TerminalTextRange(startRow: 0, startCol: 0, endRow: Int.max, endCol: Int.max)
+        )
+    }
+}
+
+@MainActor
+func waitForTerminalText(
+    _ token: String, timeout: Duration,
+    core: @escaping @MainActor () -> TerminalSessionCore?,
+    read: @escaping @MainActor (TerminalSessionCore) async -> String
+) async throws -> String {
+    do {
+        return try await withAirTTYTestDeadline("terminal output containing \(token)", timeout: timeout) { @MainActor in
             let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
             defer { continuation.finish() }
-            let initialBytes = session.core?.metrics.totalParsedBytes
-            let initialCoreID = session.core.map(ObjectIdentifier.init)
-            let alreadyChanged: Bool = withObservationTracking {
-                session.core?.metrics.totalParsedBytes != initialBytes
-                    || session.core.map(ObjectIdentifier.init) != initialCoreID
-            } onChange: {
-                continuation.yield(())
-            }
-            if !alreadyChanged {
-                await withTaskCancellationHandler {
-                    var iterator = changes.makeAsyncIterator()
-                    _ = await iterator.next()
-                } onCancel: {
-                    continuation.finish()
+            continuation.yield(())
+            for await _ in changes {
+                // Arm observation before the async read. The last output can
+                // arrive while screenText is suspended and never change again.
+                let current = withObservationTracking {
+                    let current = core()
+                    _ = current?.metrics.totalParsedBytes
+                    return current
+                } onChange: { continuation.yield(()) }
+                if let current {
+                    let text = await read(current)
+                    if current === core(), text.contains(token) { return text }
                 }
             }
+            throw CancellationError()
         }
+    } catch AirTTYTestWaitError.timeout(let label, let elapsed) {
+        let bytes = core()?.metrics.totalParsedBytes
+        throw AirTTYTestWaitError.timeout(label: "\(label), parsed bytes=\(String(describing: bytes))", elapsed: elapsed)
     }
 }
 

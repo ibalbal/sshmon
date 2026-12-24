@@ -130,7 +130,9 @@ def read_snapshot(path: str) -> dict | None:
 
 # ---------------------------------------------------------------- swift test
 
-CASE_RE = re.compile(r"^Test Case '-\[(\S+) (\S+)\]' (started|passed|failed|skipped)")
+# XCTest's case marker can land mid-line when a test's buffered stdout has not ended its
+# own line yet (e.g. "R4.10 PARK 10 261Test Case '-[...]' passed"), so search, not match.
+CASE_RE = re.compile(r"Test Case '-\[(\S+) (\S+)\]' (started|passed|failed|skipped)")
 SKIP_RE = re.compile(r"^.*?:\d+: -\[(\S+) (\S+)\] : Test skipped(?: - (.*))?$")
 FAIL_RE = re.compile(r"^.*?:\d+: error: -\[(\S+) (\S+)\] : (.*)$")
 SWT_CASE_RE = re.compile(r"^[^\w\s]+\s+Test (.+?) (passed|failed|skipped)\b(.*)$")
@@ -147,7 +149,7 @@ def cmd_swift(log_path: str, out_path: str, source: str) -> int:
     with open(log_path, encoding="utf-8", errors="replace") as handle:
         for raw in handle:
             line = raw.rstrip("\n")
-            match = CASE_RE.match(line)
+            match = CASE_RE.search(line)
             if match:
                 test_id = f"{match.group(1)}/{match.group(2)}"
                 if test_id not in state:
@@ -303,7 +305,8 @@ def cmd_render(run_dir: str) -> int:
         flags.append("PARTIAL")
     if interrupted:
         flags.append("INTERRUPTED")
-    if failed_steps or incomplete or interrupted or script_error or stale_keys:
+    failing = sorted((r for r in results.values() if r[2] == "failed"), key=lambda r: (r[0], r[1]))
+    if failing or failed_steps or incomplete or interrupted or script_error or stale_keys:
         verdict = "FAIL"
     elif external:
         verdict = "NOT-ACCEPTANCE"
@@ -421,13 +424,23 @@ def cmd_render(run_dir: str) -> int:
     for name in deselected:
         add(f"- {name}")
 
-    failing = sorted((r for r in results.values() if r[2] == "failed"), key=lambda r: (r[0], r[1]))
     add("")
     add(f"## 失败用例（{len(failing)}）")
     for row in failing[:100]:
         add(f"- [{row[0]}] {row[1]} — {row[4][:300]}")
     if len(failing) > 100:
         add(f"- ……另有 {len(failing) - 100} 项，见 results/*.tsv")
+
+    if failing:
+        add("")
+        add("## 单独重跑诊断（不改变首次结论）")
+        for source in sorted({row[0] for row in failing}):
+            path = os.path.join(run_dir, "diagnostics", source, "summary.txt")
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as handle:
+                    out.extend(handle.read().splitlines())
+            else:
+                add(f"- [{source}] 无重跑记录")
 
     tmp = os.path.join(run_dir, "summary.txt.tmp")
     with open(tmp, "w", encoding="utf-8") as handle:

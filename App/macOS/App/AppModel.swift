@@ -84,6 +84,7 @@ final class AppModel {
     let coldRestoreCoordinator: MacTerminalColdRestoreCoordinator
     let terminalCloseConfirmation: MacTerminalCloseConfirmation
     @ObservationIgnored var coldRestoreTask: Task<Void, Never>?
+    @ObservationIgnored var revocationPurge: Task<Void, Never>?
     let dataRoot: AirTTYDataRoot
     let airTTYBypassPreferences = AirTTYBypassPreferences()
     let connectionService: (any ConnectionService)?
@@ -98,7 +99,7 @@ final class AppModel {
     var workspaceWindows: [WorkspaceWindowController] = []
     var terminalSessions: [SSHTerminalSession] = []
     var sftpSessions: [SFTPSessionKey: SSHSFTPSession] = [:]
-    var activeTerminalByHost: [UUID: UUID] = [:]
+    var activeTerminalByHost: [UUID: TerminalTabID] = [:]
     let portForwards = AirTTYPortForwardStore()
     @ObservationIgnored var nextTerminalInstanceByHost: [UUID: Int] = [:]
     @ObservationIgnored private var lastMeshStatusSignature: String?
@@ -279,7 +280,7 @@ final class AppModel {
         meshController.onWillLogoutAccount = { [weak self] in
             guard let self else { return }
             if let revoked = self.trustedIdentityProvider.revokeActiveAccount() {
-                await self.revokeAccountCheckpointsAndSessions(login: revoked.login, accountID: revoked.accountID)
+                await self.revokeAccountCheckpointsAndSessions(login: revoked.login, accountID: revoked.accountID).value
             }
         }
         observeMeshStatus()
@@ -292,17 +293,18 @@ final class AppModel {
         defaults.set(restoreHostIDs.map(\.uuidString).sorted(), forKey: "monitoring.restore-hosts.v1")
     }
 
+    func synchronizeMeshAccount(_ status: MeshDaemonStatus) -> MacTrustedIdentityProvider.Transition {
+        let transition = trustedIdentityProvider.sync(status: status)
+        if let login = transition.revokedLogin, let accountID = transition.revokedAccountID {
+            revokeAccountCheckpointsAndSessions(login: login, accountID: accountID)
+        }
+        return transition
+    }
+
     private func observeMeshStatus() {
         guard !isShuttingDown else { return }
         let status = meshController.status
-        let transition = trustedIdentityProvider.sync(status: status)
-        if let revokedLogin = transition.revokedLogin, let revokedAccountID = transition.revokedAccountID {
-            // Synchronously revoke render access & clear UI state BEFORE any async hop (`P2-05C.plan.md` §2.2(4)).
-            sealAndClearRevokedAccountSessionsSynchronously()
-            Task { @MainActor [weak self] in
-                await self?.purgeRevokedAccountStorage(login: revokedLogin, accountID: revokedAccountID)
-            }
-        }
+        let transition = synchronizeMeshAccount(status)
         if let activatedLogin = transition.activatedLogin, let activatedAccountID = transition.activatedAccountID {
             observeLocalSessions()
             activateVerifiedAccount(accountID: activatedAccountID, login: activatedLogin)

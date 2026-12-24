@@ -42,7 +42,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
 
         let primaryWin = model.workbenchRouter.ensureWindow(selecting: serverMain.id, focus: false)
         primaryWin.state.selectedNodeID = serverMain.id
-        primaryWin.state.selectedSessionID = mainSession.id
+        primaryWin.state.selectedSessionID = mainSession.tabID
 
         // Secondary window shows a Bot that has NO child terminal yet (same node as primary's live session).
         let bot = model.workbenchBotStore.createBot(
@@ -70,7 +70,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         XCTAssertNotNil(palette.commandError)
         XCTAssertTrue(palette.isPresented)
         XCTAssertTrue(mainPTY.writtenData.isEmpty)
-        XCTAssertEqual(primaryWin.state.selectedSessionID, mainSession.id)
+        XCTAssertEqual(primaryWin.state.selectedSessionID, mainSession.tabID)
         XCTAssertEqual(secondaryWin.state.selectedBotID, bot.id)
         palette.dismiss()
 
@@ -112,20 +112,20 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
 
         let primaryWin = model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         primaryWin.state.selectedNodeID = serverA.id
-        primaryWin.state.selectedSessionID = sessionA.id
+        primaryWin.state.selectedSessionID = sessionA.tabID
 
         let secondaryWin = model.createAdditionalWorkbenchWindow(selecting: serverA.id, focus: false)
         secondaryWin.state.selectedNodeID = serverA.id
-        secondaryWin.state.selectedSessionID = sessionB.id
+        secondaryWin.state.selectedSessionID = sessionB.tabID
 
         ptyA.scriptExitCode(0)
         ptyA.finishOutput()
         try await waitForAirTTYTerminalState("sessionA ended") { sessionA.status == .ended }
-        let closedOutcome = await model.closeUnattachedRemoteTab(sessionA.id)
+        let closedOutcome = await model.closeUnattachedRemoteTab(sessionA.tabID)
         XCTAssertEqual(closedOutcome, .forgotten)
-        XCTAssertNil(model.session(byTabID: sessionA.id))
+        XCTAssertNil(model.session(byTabID: sessionA.tabID))
 
-        for candidateSelection: UUID? in [sessionA.id, nil] {
+        for candidateSelection: TerminalTabID? in [sessionA.tabID, nil] {
             primaryWin.state.selectedSessionID = candidateSelection
             XCTAssertNil(
                 model.captureActiveWorkbenchWriteTarget(in: primaryWin.state, window: primaryWin.window),
@@ -133,7 +133,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
             )
         }
 
-        primaryWin.state.selectedSessionID = sessionA.id
+        primaryWin.state.selectedSessionID = sessionA.tabID
         let diffStore = model.diffReviewPanel(for: primaryWin.state)
         diffStore.configure(repoPath: "/tmp/airtty-fix2-closed", workspaceID: "ws-fix2-closed")
         diffStore.beginComment(at: DiffCommentAnchor(filePath: "Closed.swift", side: .new, line: 3, anchorText: "return"))
@@ -145,7 +145,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         XCTAssertEqual(diffStore.lastError, "没有可投递的终端。")
         XCTAssertTrue(ptyB.writtenData.isEmpty, "Sibling sessionB must NOT receive notes after primary selection closed")
 
-        let localID = UUID()
+        let localID = TerminalTabID()
         model.workbenchApp.localSessions = [
             WorkbenchSessionItem(
                 id: localID, nodeID: WorkbenchNodeItem.localMacNodeID, title: "zsh",
@@ -155,7 +155,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
             )
         ]
         primaryWin.state.selectedNodeID = WorkbenchNodeItem.localMacNodeID
-        primaryWin.state.selectedSessionID = UUID()
+        primaryWin.state.selectedSessionID = TerminalTabID()
         XCTAssertNil(
             model.activeWorkbenchLocalSessionID(in: primaryWin.state),
             "activeWorkbenchLocalSessionID must not fall back to localSessions.first"
@@ -237,13 +237,13 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         await paneA.core?.saveCheckpoint()
         await paneB.core?.saveCheckpoint()
 
-        failGate.arm(paneB.id)
-        model.requestCloseRemoteTab(paneA.id, in: visibleWindow)
+        failGate.arm(paneB.id.rawValue)
+        model.requestCloseRemoteTab(paneA.tabID, in: visibleWindow)
         try await waitForAirTTYTerminalState("pane B removalFailed surfaced") {
             paneB.lastLifecycleNotice == .removalFailed(hostExitConfirmed: true)
         }
 
-        XCTAssertNotNil(model.session(byTabID: paneA.id), "Tab stays open while failed pane B awaits retry")
+        XCTAssertNotNil(model.session(byTabID: paneA.tabID), "Tab stays open while failed pane B awaits retry")
         XCTAssertEqual(paneA.splitContainer.panes.map(\.id), [paneB.id], "Forgotten pane A must be removed immediately, leaving only B")
         XCTAssertFalse(paneA.splitContainer.hasSplits)
         XCTAssertTrue(paneA.splitContainer.displaySession === paneB)
@@ -255,7 +255,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         let retry = try XCTUnwrap(paneB.terminal.sessionCommands().first { $0.action == .retryRemoval })
         retry.perform()
         try await waitForAirTTYTerminalState("tab removed after retrying last pane B") {
-            model.session(byTabID: paneA.id) == nil
+            model.session(byTabID: paneA.tabID) == nil
         }
         XCTAssertTrue(model.terminalSessions.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: cpDir.appendingPathComponent("\(paneB.id.uuidString).checkpoint").path))
@@ -285,12 +285,12 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         await wbSession.core?.saveCheckpoint()
         let wbSavedBefore = wbSession.checkpointStatus.lastSavedAt
         let wbInitialReads = try await model.terminalCheckpointStore.all(for: login)
-        let wbInitialCP = try XCTUnwrap(wbInitialReads.first { $0.checkpoint?.sessionID == wbSession.id }?.checkpoint)
+        let wbInitialCP = try XCTUnwrap(wbInitialReads.first { $0.checkpoint?.sessionID == wbSession.id.rawValue }?.checkpoint)
 
         let wbWindow = model.workbenchRouter.ensureWindow(selecting: serverWB.id, focus: false)
         wbWindow.state.selectedNodeID = serverWB.id
-        wbWindow.state.selectedSessionID = wbSession.id
-        model.syncWorkbenchPresentedRemoteSession(to: wbSession.id, in: wbWindow.state, activateIn: wbWindow.window, focus: false)
+        wbWindow.state.selectedSessionID = wbSession.tabID
+        model.syncWorkbenchPresentedRemoteSession(to: wbSession.tabID, in: wbWindow.state, activateIn: wbWindow.window, focus: false)
         XCTAssertNotEqual(wbSession.surfaceView.renderSurface.currentBindingIdentity, .unbound)
 
         let wbExtraPayload = "WB-FRESH-OUTPUT-BEFORE-WINDOW-CLOSE-1234567890\r\n"
@@ -313,13 +313,13 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         await wbSaveTask.value
         XCTAssertNotEqual(wbSession.checkpointStatus.lastSavedAt, wbSavedBefore)
         let wbAfterReads = try await model.terminalCheckpointStore.all(for: login)
-        let wbAfterCP = try XCTUnwrap(wbAfterReads.first { $0.checkpoint?.sessionID == wbSession.id }?.checkpoint)
+        let wbAfterCP = try XCTUnwrap(wbAfterReads.first { $0.checkpoint?.sessionID == wbSession.id.rawValue }?.checkpoint)
         XCTAssertGreaterThan(wbAfterCP.streamOffset, wbInitialCP.streamOffset)
         XCTAssertGreaterThanOrEqual(wbAfterCP.streamOffset, wbExpectedOffset)
 
         let reopenedWB = model.workbenchRouter.ensureWindow(selecting: serverWB.id, focus: false)
-        reopenedWB.state.selectedSessionID = wbSession.id
-        model.syncWorkbenchPresentedRemoteSession(to: wbSession.id, in: reopenedWB.state, activateIn: reopenedWB.window, focus: false)
+        reopenedWB.state.selectedSessionID = wbSession.tabID
+        model.syncWorkbenchPresentedRemoteSession(to: wbSession.tabID, in: reopenedWB.state, activateIn: reopenedWB.window, focus: false)
         XCTAssertNotEqual(
             wbSession.surfaceView.renderSurface.currentBindingIdentity,
             .unbound,
@@ -337,7 +337,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         await wsSession.core?.saveCheckpoint()
         let wsSavedBefore = wsSession.checkpointStatus.lastSavedAt
         let wsInitialReads = try await model.terminalCheckpointStore.all(for: login)
-        let wsInitialCP = try XCTUnwrap(wsInitialReads.first { $0.checkpoint?.sessionID == wsSession.id }?.checkpoint)
+        let wsInitialCP = try XCTUnwrap(wsInitialReads.first { $0.checkpoint?.sessionID == wsSession.id.rawValue }?.checkpoint)
 
         let wsWindow = try XCTUnwrap(model.openWorkspaceTerminal(for: serverWS.id, inNewWindow: true))
         wsWindow.openTabs = [wsSession]
@@ -364,7 +364,7 @@ final class MacP205CDFix2RegressionTests: XCTestCase {
         await wsSaveTask.value
         XCTAssertNotEqual(wsSession.checkpointStatus.lastSavedAt, wsSavedBefore)
         let wsAfterReads = try await model.terminalCheckpointStore.all(for: login)
-        let wsAfterCP = try XCTUnwrap(wsAfterReads.first { $0.checkpoint?.sessionID == wsSession.id }?.checkpoint)
+        let wsAfterCP = try XCTUnwrap(wsAfterReads.first { $0.checkpoint?.sessionID == wsSession.id.rawValue }?.checkpoint)
         XCTAssertGreaterThan(wsAfterCP.streamOffset, wsInitialCP.streamOffset)
         XCTAssertGreaterThanOrEqual(wsAfterCP.streamOffset, wsExpectedOffset)
 

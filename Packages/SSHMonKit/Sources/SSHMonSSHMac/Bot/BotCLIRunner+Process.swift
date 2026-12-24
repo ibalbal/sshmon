@@ -383,7 +383,7 @@ final class BotLocalProcessRun: @unchecked Sendable {
         stdoutReadLock.withLock { try? outPipe.fileHandleForReading.close() }
         stderrReadLock.withLock { try? errPipe.fileHandleForReading.close() }
         for ev in payload.events { continuation.yield(ev) }
-        continuation.finish()
+        // The runner finishes the stream after retiring this run from its registry.
         for waiter in payload.waiters { waiter.resume() }
         onFinished()
     }

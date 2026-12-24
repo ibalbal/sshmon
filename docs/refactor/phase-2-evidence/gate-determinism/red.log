@@ -1,0 +1,8 @@
+Build complete! (4.65秒)
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' started.
+/Users/y/data/ios/sshmon-wt/gate-determinism/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/AirTTYLocalPTYLaunchTypesTests.swift:751: error: -[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing] : failed - Bare EOF after a host close must report the missing verdict, got terminationUnconfirmed(error: nil)
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' failed (1.161 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' started.
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.008 seconds).
+	 Executed 2 tests, with 1 failure (0 unexpected) in 1.169 (1.169) seconds
+	 Executed 2 tests, with 1 failure (0 unexpected) in 1.169 (1.170) seconds

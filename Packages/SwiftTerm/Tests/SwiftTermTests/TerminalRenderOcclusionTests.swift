@@ -268,6 +268,43 @@ final class TerminalRenderOcclusionTests: XCTestCase {
         XCTAssertEqual(drawables.releaseCallCount, 2)
     }
 
+    func testLatePresentationReceiptAfterGPUCompletionIsNotADrop() throws {
+        let surface = makeSurface()
+        guard case .submitted(let token) = tick(surface) else { return XCTFail("Missing initial submission") }
+        XCTAssertTrue(backend.finishCompletionOnly(submissionID: token.submissionID))
+        // Under load the compositor reports a finished frame several refresh periods later.
+        clock.advance(by: .milliseconds(120))
+        XCTAssertNil(surface.renderImmediateIfNeeded(drawableSource: drawables).submissionOutcome, "A late receipt is not a drop")
+        XCTAssertTrue(backend.finishPresentationOnly(submissionID: token.submissionID, presentedTime: clock.mediaTime))
+        XCTAssertNil(surface.renderImmediateIfNeeded(drawableSource: drawables).submissionOutcome)
+        XCTAssertNil(surface.prepareWakeup().nextWakeDeadline, "Presented idle surface must not keep a timer")
+        XCTAssertEqual(backend.submissions.count, 1)
+        XCTAssertEqual(surface.latestPresentedSnapshot?.visibleText(), "199942")
+    }
+
+    func testLostReceiptRetriesOneTimeoutAfterSlowGPUCompletion() throws {
+        let surface = makeSurface()
+        let timeout = TerminalFrameScheduler(clock: clock).presentationWatchdogTimeout
+        guard case .submitted(let token) = tick(surface) else { return XCTFail("Missing initial submission") }
+        // GPU work outlives the timeout. The receipt clock starts only at completion.
+        clock.advance(by: timeout + .milliseconds(100))
+        XCTAssertNil(surface.renderImmediateIfNeeded(drawableSource: drawables).submissionOutcome, "Busy GPU is not a drop")
+        clock.advance(by: .milliseconds(50))
+        let completedAt = clock.now
+        XCTAssertTrue(backend.finishCompletionOnly(submissionID: token.submissionID))
+        XCTAssertNil(surface.renderImmediateIfNeeded(drawableSource: drawables).submissionOutcome, "Completion is not a drop")
+        clock.set(completedAt.advanced(by: timeout - .milliseconds(1)))
+        XCTAssertNil(surface.renderImmediateIfNeeded(drawableSource: drawables).submissionOutcome, "Receipt clock starts at GPU completion")
+        XCTAssertEqual(surface.prepareWakeup().nextWakeDeadline, completedAt.advanced(by: timeout))
+        clock.set(completedAt.advanced(by: timeout))
+        guard case .submitted(let retry) = surface.renderImmediateIfNeeded(drawableSource: drawables).submissionOutcome else {
+            return XCTFail("Lost receipt must retry one timeout after GPU completion")
+        }
+        XCTAssertTrue(backend.finishSubmission(submissionID: retry.submissionID, succeeded: true, presentedTime: clock.mediaTime))
+        XCTAssertEqual(surface.latestPresentedSnapshot?.visibleText(), "199942")
+        XCTAssertNil(surface.prepareWakeup().nextWakeDeadline)
+    }
+
     func testContinuousCompletionsWithoutPresentationThenRealScanout() {
         let surface = makeSurface()
         for revision in 1...200 {

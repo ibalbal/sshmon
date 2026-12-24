@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import SwiftUI
 import XCTest
@@ -63,7 +64,7 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         session.tabState.status = .connected
 
         let botStore = WorkbenchBotStore(persistence: WorkbenchBotPersistence(fileURL: storeURL), defaults: nil)
-        let bot = botStore.createBot(name: "API Ops", targetNodeIDs: [server.id], initialSessionID: session.id)
+        let bot = botStore.createBot(name: "API Ops", targetNodeIDs: [server.id], initialSessionID: session.tabID)
         botStore.updateSprite(.cat, for: bot.id) // Legacy alias canonicalizes to `.amber`.
         XCTAssertEqual(botStore.bot(id: bot.id)?.spriteID, .amber)
         XCTAssertTrue(model.existingTerminalSession(for: server.id) === session, "Sprite update must never discard live terminal")
@@ -305,11 +306,8 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         let sampler = LocalMacTelemetrySampler(isDemo: false, intervalSeconds: 5.0)
         sampler.start()
         defer { sampler.stop() }
-        for _ in 0..<40 {
-            if sampler.snapshot.diskUsedPercent != nil && sampler.snapshot.memoryUsedBytes != nil {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(25))
+        try await waitForAirTTYTerminalState("disk and memory sampled") {
+            sampler.snapshot.diskUsedPercent != nil && sampler.snapshot.memoryUsedBytes != nil
         }
         XCTAssertGreaterThan(sampler.snapshot.memoryTotalBytes, 0)
         XCTAssertNotNil(sampler.snapshot.memoryUsedBytes)
@@ -326,7 +324,7 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         isOffline: Bool = false
     ) -> WorkbenchSessionItem {
         WorkbenchSessionItem(
-            id: UUID(),
+            id: TerminalTabID(),
             nodeID: nodeID,
             title: title,
             directory: "~",

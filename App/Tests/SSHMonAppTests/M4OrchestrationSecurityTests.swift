@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import CryptoKit
 import Foundation
 import XCTest
@@ -226,11 +227,13 @@ final class M4OrchestrationSecurityTests: XCTestCase {
     }
 
     @MainActor
-    func testToggleBotAutoTriggerSafelyRelooksUpAfterConcurrentShrink() async {
+    func testToggleBotAutoTriggerSafelyRelooksUpAfterConcurrentShrink() async throws {
+        let entered = AsyncStream<Void>.makeStream()
         let gate = AsyncStream<Void>.makeStream()
         var backend = OrchestrationBackend.demo(nowProvider: { Self.fixedNowMs })
         backend.isMASBuild = false
         backend.saveAIOpsBot = { bot in
+            entered.continuation.yield(())
             for await _ in gate.stream { break }
             return bot
         }
@@ -238,7 +241,7 @@ final class M4OrchestrationSecurityTests: XCTestCase {
         guard let lastBot = store.bots.last else { return XCTFail("Missing demo bots") }
 
         let task = Task { await store.toggleBotAutoTrigger(botID: lastBot.id, enabled: true) }
-        await Task.yield()
+        try await nextAirTTYTestEvent(entered.stream, "backend save entered")
         // Shrink bots while saveAIOpsBot is suspended — previously crashed/overwrote stale index!
         store.bots = [lastBot]
         gate.continuation.yield()

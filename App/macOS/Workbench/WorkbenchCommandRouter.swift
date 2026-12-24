@@ -5,7 +5,7 @@ import SSHMonCore
 /// Result of pressing `⌘W` inside a `WorkbenchWindow`.
 enum WorkbenchCloseOutcome: Equatable, Sendable {
     case closedSplitPane
-    case closedSessionTab(UUID)
+    case closedSessionTab(TerminalTabID)
     case closedWindow
     case ignored
 }
@@ -74,7 +74,7 @@ struct WorkbenchCommandRouter {
         if hostID == WorkbenchNodeItem.localMacNodeID {
             let controller = ensureWindow(selecting: hostID, preferred: preferred, inNewWindow: inNewWindow, focus: focus)
             let owned = model.workbenchApp.botStore?.ownedSessionIDs ?? []
-            let selectedStandaloneLocal: UUID? = {
+            let selectedStandaloneLocal: TerminalTabID? = {
                 guard let selected = controller.state.selectedSessionID,
                       WorkbenchStageResolution.isStandaloneSession(selected, botOwnedSessionIDs: owned),
                       model.workbenchApp.localSessions.contains(where: { $0.id == selected }) else {
@@ -107,10 +107,10 @@ struct WorkbenchCommandRouter {
         let controller = ensureWindow(selecting: hostID, preferred: preferred, inNewWindow: inNewWindow, focus: false)
         controller.state.selectedBotID = nil
         controller.state.selectedNodeID = hostID
-        controller.state.selectedSessionID = session.id
+        controller.state.selectedSessionID = session.tabID
         controller.state.reconcileCompanionTab(isLocal: false)
         model.selectedID = hostID
-        model.setActiveTerminalTab(session.id)
+        model.setActiveTerminalTab(session.tabID)
         controller.present(focus: focus)
         model.notifyWorkspaceSessionsChanged()
         return controller
@@ -200,7 +200,7 @@ struct WorkbenchCommandRouter {
 
     func openTabInCurrentDirectory(
         in preferred: WorkbenchWindowController? = nil,
-        fromSessionID: UUID? = nil
+        fromSessionID: TerminalTabID? = nil
     ) {
         let controller = ensureWindow(preferred: preferred)
         let state = controller.state
@@ -218,7 +218,7 @@ struct WorkbenchCommandRouter {
         }
 
         switch model.resolveWorkbenchStage(in: state).terminal {
-        case .local(let localID):
+        case .local(let localID, _):
             let localDir = model.workbenchApp.localTabs[localID]?.displaySession.workingDirectory
                 ?? model.workbenchApp.localSessions.first(where: { $0.id == localID })?.directory
                 ?? "~"
@@ -343,7 +343,7 @@ struct WorkbenchCommandRouter {
         model.selectWorkbenchSession(nodeID: target.node.id, sessionID: target.id, in: controller)
     }
 
-    func currentActiveSessionID(in state: WorkbenchState) -> UUID? {
+    func currentActiveSessionID(in state: WorkbenchState) -> TerminalTabID? {
         model.resolveWorkbenchStage(in: state).displayedTabID
     }
 
@@ -364,7 +364,7 @@ struct WorkbenchCommandRouter {
             return .closedSplitPane
         }
         switch model.resolveWorkbenchStage(in: state).terminal {
-        case .local(let id):
+        case .local(let id, _):
             model.workbenchApp.localTabs[id]?.requestClosePane(nil, in: controller.window)
             return .closedSessionTab(id)
         case .remote(let id, _):
@@ -380,7 +380,7 @@ struct WorkbenchCommandRouter {
 
     func splitCommands(in state: WorkbenchState) -> (any TerminalSplitCommands)? {
         switch model.resolveWorkbenchStage(in: state).terminal {
-        case .local(let id): return model.workbenchApp.localTabs[id]
+        case .local(let id, _): return model.workbenchApp.localTabs[id]
         case .remote(let id, _): return model.session(byTabID: id)?.splitContainer
         case nil: return nil
         }

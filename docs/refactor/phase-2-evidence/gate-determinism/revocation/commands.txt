@@ -1,0 +1,37 @@
+# 运行环境和隔离测试包装脚本 .build/rev.sh（.build/host 为前项已准备的无版本库操作隔离工程）
+export ROOT="$PWD" E="$PWD/docs/refactor/phase-2-evidence/gate-determinism"
+export AIRTTY_DATA_ROOT="$(mktemp -d /tmp/gd.XXXXXX)"
+export TMPDIR="$AIRTTY_DATA_ROOT" CFFIXED_USER_HOME="$AIRTTY_DATA_ROOT" 
+export CLANG_MODULE_CACHE_PATH="$ROOT/.build/modules" SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/modules"
+export EXTERNAL_TOOLCHAINS_DIR="$(dirname /private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.Metal*/Metal.xctoolchain)"
+export GOPROXY=off GOFLAGS=-buildvcs=false GOTOOLCHAIN=local
+kit() { swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path "$ROOT/.build/kit" "$@"; }
+set -e
+source .build/env.sh
+E="$E/revocation"
+tag="$1"
+shift
+export TEST_RUNNER_AIRTTY_DATA_ROOT="$(mktemp -d /tmp/airtty-app.XXXXXX)"
+export TEST_RUNNER_CFFIXED_USER_HOME="$TEST_RUNNER_AIRTTY_DATA_ROOT" TEST_RUNNER_TMPDIR="$TEST_RUNNER_AIRTTY_DATA_ROOT" TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="$PWD/.build/green-fixture"
+export SSHMON_SKIP_PREACTION_SYNC=1
+export CFFIXED_USER_HOME="$ROOT/.build/xcode-user"
+mkdir -p "$CFFIXED_USER_HOME"
+rc=0
+xcodebuild -project .build/host/SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$ROOT/.build/dd" -disableAutomaticPackageResolution -skipPackageUpdates -IDEPackageSupportDisableManifestSandbox=YES -parallel-testing-enabled NO AIRTTY_MAC_BUNDLE_ID=com.airtty.isolation-host CODE_SIGNING_ALLOWED=NO ENABLE_USER_SCRIPT_SANDBOXING=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 GOFLAGS=-buildvcs=false GOPROXY=off "CLANG_MODULE_CACHE_PATH=$ROOT/.build/xmodules" "$@" test >".build/rev-$tag.log" 2>&1 || rc=$?
+grep -E 'Test Case|: error:|^error:|Executed [0-9]+ tests|TEST (FAILED|SUCCEEDED)' ".build/rev-$tag.log" | cut -c1-550 >"$E/$tag.log"
+echo "exit=$rc" >>"$E/$tag.log"
+tail -14 "$E/$tag.log"
+exit "$rc"
+# 调用
+bash .build/rev.sh red -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests/testImmediateShutdownAfterAccountSwitchFinishesRevocation
+bash .build/rev.sh green -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests -only-testing:SSHMonAppTests/AirTTYTerminalConnectionTests/testShutdownCancelsWaitingForDaemonReady -only-testing:SSHMonAppTests/AirTTYTerminalConnectionTests/testShutdownDetachesManagedPTYBeforeReturning -only-testing:SSHMonAppTests/MacSessionDirectoryTests/testHostRemovalDetachesSplitLeafAndRevokesSavedHistory
+# .build/rev-repeat.sh 使用 test-without-building，其他构建参数与数据根设置相同
+bash .build/rev-repeat.sh repeat -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests/testAccountLogoutAndSwitchSynchronouslySealRenderAccessAndPurgeCheckpointsAndLayout -only-testing:SSHMonAppTests/MacColdRestoreAndLifecycleTests/testImmediateShutdownAfterAccountSwitchFinishesRevocation -test-iterations 20
+# 四项检查
+bash scripts/check-go-file-size.sh
+bash .build/standards-apple-novcs.sh
+bash scripts/check-unwired-hooks.sh
+bash scripts/check-data-isolation.sh
+# Apple 临时副本仅修改的两行
+if true; then
+    ip_matches="$(rg --no-ignore --no-require-git --hidden -g '!**/.git/**' -g '!**/.build/**' -g '!scripts/check-apple-standards.sh' -g '!**/.swiftpm/**' -g '!**/Local.xcconfig' -c '139\.224\.[0-9]+\.[0-9]+|139, *224, *[0-9]+, *[0-9]+' -- App Config Packages SSHMon.xcodeproj assets deploy docs mesh scripts windows *.md || [[ $? -eq 1 ]])"

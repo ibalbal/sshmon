@@ -33,7 +33,7 @@ final class P209ProviderLifetimeTests: XCTestCase, @unchecked Sendable {
             await server.enqueue(scriptEvents, .stream(epoch: epoch, try AttachmentWireFixture.sseSnapshot(epoch: epoch)))
             let client = ConnectionClient(transport: server)
             cleanup { await client.events.stop() }
-            var sse = try await server.request(scriptEvents, timeout: .seconds(3))
+            var sse = try await server.request(scriptEvents, timeout: airTTYTestHangLimit)
             func pty(_ resume: AirTTYPTYResume?) async throws -> any PTYHandle {
                 let frame = try AttachmentWireFixture.sessionFrame(ptySessionID: "owned", resumed: resume != nil, replayFrom: 0, replayUntil: 0)
                     + AttachmentWireFixture.routeFrame()
@@ -90,7 +90,10 @@ final class P209ProviderLifetimeTests: XCTestCase, @unchecked Sendable {
                 let data = String(decoding: prompt, as: UTF8.self).split(whereSeparator: \.isNewline).joined()
                 let before = provider.readCount
                 try await sse.write(ConnectionScriptReply.chunk(Data("event: prompt\ndata: \(data)\n\n".utf8)))
-                let reply = try await server.request(answer, timeout: .seconds(3))
+                let reply = try await server.request(answer, timeout: airTTYTestHangLimit)
+                // A recorded POST precedes the 204. Ending the provider at that
+                // point cancels its HTTP exchange while the script is still writing.
+                try await reply.waitForResponseComplete(timeout: airTTYTestHangLimit)
                 let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: reply.body) as? [String: Any])
                 XCTAssertEqual(fields["password"] as? String, expect ? "recovery-canary" : nil)
                 XCTAssertEqual(provider.readCount - before, expect ? 1 : 0)
@@ -116,7 +119,7 @@ final class P209ProviderLifetimeTests: XCTestCase, @unchecked Sendable {
                 try await nextAirTTYTestEvent(updates, "old provider ended") { $0.link == .down }
                 let fresh = P209R2CountingSource(target: target, credentials: .init(password: "recovery-canary"))
                 try await forward(true, using: fresh)
-                sse = try await server.request(scriptEvents, index: 2, timeout: .seconds(3))
+                sse = try await server.request(scriptEvents, index: 2, timeout: airTTYTestHangLimit)
                 XCTAssertEqual(sse.headers["airtty-instance"], instance)
                 let next = try await server.request(sync)
                 XCTAssertEqual(next.headers["airtty-instance"], instance)
@@ -130,7 +133,7 @@ final class P209ProviderLifetimeTests: XCTestCase, @unchecked Sendable {
             case .pty:
                 await server.enqueue(scriptEvents, .stream(epoch: epoch, try AttachmentWireFixture.sseSnapshot(epoch: epoch)))
                 try await sse.sendEOF()
-                sse = try await server.request(scriptEvents, index: 1, timeout: .seconds(5))
+                sse = try await server.request(scriptEvents, index: 1, timeout: airTTYTestHangLimit)
                 _ = await handle?.detach()
                 handle = try await pty(.init(ptySessionID: "owned", resumeOffset: 0))
                 let resumed = try await server.request(scriptTicket, index: 1)

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SSHMonCore
 
 /// Target execution placement selector matching CLI `--on <node|auto>`.
 enum AutopilotTargetSelection: Equatable, Hashable, Sendable {
@@ -115,7 +116,7 @@ struct AutopilotSubtaskItem: Identifiable, Equatable, Sendable {
     var status: AutopilotSubtaskStatus
     var retryCount: Int
     var maxRetries: Int
-    var sessionID: UUID?
+    var sessionID: TerminalTabID?
     var summary: String?
 
     init(
@@ -130,7 +131,7 @@ struct AutopilotSubtaskItem: Identifiable, Equatable, Sendable {
         status: AutopilotSubtaskStatus = .pending,
         retryCount: Int = 0,
         maxRetries: Int = 3,
-        sessionID: UUID? = nil,
+        sessionID: TerminalTabID? = nil,
         summary: String? = nil
     ) {
         self.id = id
@@ -301,7 +302,7 @@ struct AutopilotAcceptanceReport: Identifiable, Equatable, Sendable {
     let escalatedCount: Int
     let changedFiles: [AutopilotChangedFile]
     let keyDecisions: [String]
-    let primarySessionID: UUID?
+    let primarySessionID: TerminalTabID?
     let completedAt: Date
 
     init(
@@ -319,7 +320,7 @@ struct AutopilotAcceptanceReport: Identifiable, Equatable, Sendable {
         escalatedCount: Int = 0,
         changedFiles: [AutopilotChangedFile] = [],
         keyDecisions: [String] = [],
-        primarySessionID: UUID? = nil,
+        primarySessionID: TerminalTabID? = nil,
         completedAt: Date = Date()
     ) {
         self.id = id

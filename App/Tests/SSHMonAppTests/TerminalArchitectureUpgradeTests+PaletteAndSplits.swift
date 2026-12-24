@@ -61,8 +61,8 @@ extension TerminalArchitectureUpgradeTests {
         let companionCore = try XCTUnwrap(companionPane.core)
 
         // Switch user back to tab1 so tab2 + companionPane are in the background!
-        workspace.selectTab(tab1.id)
-        XCTAssertEqual(workspace.terminalSession?.id, tab1.id)
+        workspace.selectTab(tab1.tabID)
+        XCTAssertEqual(workspace.terminalSession?.tabID, tab1.tabID)
 
         // Start AI CLI turn on background `companionPane`, then emit approval prompt!
         companionPTY.emitOutput("\u{1b}[2J\u{1b}[Hdeploy@host:~$ claude")
@@ -92,11 +92,11 @@ extension TerminalArchitectureUpgradeTests {
         XCTAssertEqual(tab2.splitContainer.firstWaitingApprovalPane?.id, companionPane.id)
         let regEntry = try XCTUnwrap(TerminalApprovalRegistry.shared.firstEntry(for: serverB.id))
         XCTAssertEqual(regEntry.paneID, companionPane.id)
-        XCTAssertEqual(regEntry.rootTabID, tab2.id)
+        XCTAssertEqual(regEntry.rootTabID, tab2.tabID)
 
         // Verify background notification fired for `.waitingApproval`
         let approvalNotif = try XCTUnwrap(deliveredPayloads.first(where: { $0.kind == .waitingApproval }))
-        XCTAssertEqual(approvalNotif.tabID, tab2.id)
+        XCTAssertEqual(approvalNotif.tabID, tab2.tabID)
         XCTAssertEqual(approvalNotif.paneID, companionPane.id)
 
         // Mount `AIApprovalActionBadge` to verify SwiftUI capsule rendering without crash
@@ -106,7 +106,7 @@ extension TerminalArchitectureUpgradeTests {
 
         // Activate `"AI 待拍板 · 点击处理"` -> must switch Workspace from `tab1` to `tab2` AND focus `companionPane`!
         XCTAssertTrue(TerminalApprovalRegistry.shared.activate(for: serverB.id))
-        XCTAssertEqual(workspace.terminalSession?.id, tab2.id)
+        XCTAssertEqual(workspace.terminalSession?.tabID, tab2.tabID)
         XCTAssertEqual(tab2.splitContainer.focusedSessionID, companionPane.id)
 
         // Test OSC 777 notification (`\e]777;notify;Title;Body\a`)
@@ -228,7 +228,7 @@ extension TerminalArchitectureUpgradeTests {
         window.orderFront(nil)
         defer { window.orderOut(nil) }
 
-        var selectedTabID: UUID?
+        var selectedTabID: TerminalTabID?
         let palette = TerminalCommandPaletteController(snippetStore: store)
         palette.present(
             activeSession: primarySession,
@@ -245,7 +245,7 @@ extension TerminalArchitectureUpgradeTests {
         palette.query = "慢查询 postgresql"
         XCTAssertFalse(palette.filteredItems.isEmpty)
         palette.activateSelected()
-        XCTAssertEqual(selectedTabID, secondTab.id)
+        XCTAssertEqual(selectedTabID, secondTab.tabID)
 
         // Re-open palette and run parameterized K8s snippet -> transitions to `.variablePrompt`, previews live, and executes!
         palette.present(

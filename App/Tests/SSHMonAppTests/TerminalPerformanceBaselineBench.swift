@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import CryptoKit
 import Darwin
@@ -189,8 +190,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
             core?.send(.bytes(Data([0x03])))
         }
 
-        func tailText(maxLines: Int = 24) async -> String {
-            guard let core else { return "" }
+        func tailText(_ core: TerminalSessionCore, maxLines: Int) async -> String {
             await core.waitUntilParserIdle()
             let bottom = core.state.scroll.bottomLine + max(1, terminal.currentLayout.rows)
             let start = max(0, bottom - maxLines)
@@ -280,7 +280,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
     }
 
     @MainActor
-    func attachAndWaitReady(_ managed: ManagedBenchSession, in window: NSWindow, scrollback: Int, timeoutSeconds: Double = 20) async throws {
+    func attachAndWaitReady(_ managed: ManagedBenchSession, in window: NSWindow, scrollback: Int) async throws {
         window.contentView = managed.terminal
         window.contentView?.layoutSubtreeIfNeeded()
         managed.appearanceStore.scrollbackLines = scrollback
@@ -288,54 +288,40 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
         if let ssh = managed.sshSession {
             ssh.isPresented = true
             ssh.start(focusOnConnect: false)
-            let connectDeadline = CACurrentMediaTime() + timeoutSeconds
-            while ssh.status != .connected {
-                if ssh.status == .failed {
-                    XCTFail("SSHTerminalSession failed to connect: \(ssh.statusText)")
-                    throw NSError(domain: "AirTTYBench", code: 1, userInfo: [NSLocalizedDescriptionKey: ssh.statusText])
-                }
-                if CACurrentMediaTime() > connectDeadline {
-                    XCTFail("Timed out waiting for SSHTerminalSession connect (status=\(ssh.status), text=\(ssh.statusText))")
-                    throw NSError(domain: "AirTTYBench", code: 2)
-                }
-                try await Task.sleep(for: .milliseconds(25))
-            }
-        } else if let local = managed.localSession {
-            let connectDeadline = CACurrentMediaTime() + timeoutSeconds
-            while !local.isConnected {
-                if let failure = local.createFailure {
-                    throw NSError(domain: "AirTTYBench", code: 6, userInfo: [NSLocalizedDescriptionKey: failure.userFacingSummary])
-                }
-                if CACurrentMediaTime() > connectDeadline {
-                    throw NSError(domain: "AirTTYBench", code: 7)
-                }
-                try await Task.sleep(for: .milliseconds(25))
-            }
         }
-
-        try await Task.sleep(for: .milliseconds(250))
+        try await waitForBenchConnection(managed)
         let suffix = String(UUID().uuidString.prefix(8))
         let readyToken = "__AIRTTY_READY_\(suffix)__"
         managed.sendCommand("printf '\\n%s%s\\n' '__AIRTTY_READY_' '\(suffix)__'")
-        try await waitForSentinel(readyToken, in: managed, timeoutSeconds: timeoutSeconds)
+        try await waitForSentinel(readyToken, in: managed, timeout: airTTYRealProcessTestHangLimit)
     }
 
     @MainActor
-    func waitForSentinel(_ token: String, in managed: ManagedBenchSession, timeoutSeconds: Double) async throws {
-        let deadline = CACurrentMediaTime() + timeoutSeconds
-        while CACurrentMediaTime() < deadline {
-            let tail = await managed.tailText(maxLines: 20)
-            if tail.contains(token) {
-                return
+    func waitForBenchConnection(_ managed: ManagedBenchSession) async throws {
+        if let ssh = managed.sshSession {
+            try await waitForAirTTYTerminalState("benchmark SSH", timeout: airTTYRealProcessTestHangLimit,
+                                                   diagnostics: { "\(ssh.status) \(ssh.statusText)" }) {
+                ssh.status == .connected || ssh.status == .failed
             }
-            try await Task.sleep(for: .milliseconds(16))
+            guard ssh.status == .connected else {
+                throw NSError(domain: "AirTTYBench", code: 1, userInfo: [NSLocalizedDescriptionKey: ssh.statusText])
+            }
+        } else if let local = managed.localSession {
+            try await waitForAirTTYTerminalState("benchmark PTY", timeout: airTTYRealProcessTestHangLimit,
+                                                   diagnostics: { "connected=\(local.isConnected)" }) {
+                local.isConnected || local.createFailure != nil
+            }
+            if let failure = local.createFailure {
+                throw NSError(domain: "AirTTYBench", code: 6, userInfo: [NSLocalizedDescriptionKey: failure.userFacingSummary])
+            }
         }
-        let tail = await managed.tailText(maxLines: 10)
-        throw NSError(
-            domain: "AirTTYBench",
-            code: 3,
-            userInfo: [NSLocalizedDescriptionKey: "Timeout waiting for sentinel \(token); tail=\(tail)"]
-        )
+    }
+
+    @MainActor
+    func waitForSentinel(_ token: String, in managed: ManagedBenchSession, timeout: Duration) async throws {
+        _ = try await waitForTerminalText(token, timeout: timeout, core: { managed.core }) {
+            await managed.tailText($0, maxLines: 20)
+        }
     }
 
     @MainActor

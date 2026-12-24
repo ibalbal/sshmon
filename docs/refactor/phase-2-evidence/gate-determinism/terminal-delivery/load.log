@@ -1,0 +1,17 @@
+logical CPUs 12 workers 12 PIDs [87178, 87179, 87180, 87181, 87182, 87183, 87184, 87186, 87187, 87188, 87189, 87190]
+start Thu Dec 24 07:56:23 2026 (13.2060546875, 25.15478515625, 25.03564453125)
+bash .build/td-repeat.sh stress -test-iterations 20 -only-testing:SSHMonAppTests/MacTerminalBroadcastTargetAndViewportTests/testRejectedAnchoredSelectionClearsSelectionWithoutFallingBackToRowNumber -only-testing:SSHMonAppTests/MacTerminalInputIMEAccessibilityTests/testAnchoredSelectionUsesPresentedSnapshotRejectsTrimmedAndHandlesCJKReverseSoftWrap
+end Thu Dec 24 07:56:32 2026 (24.02587890625, 27.03662109375, 25.7021484375) elapsed 9.18 xcodebuild exit 0
+87178 cpu seconds 6.67 exit 0
+87179 cpu seconds 6.63 exit 0
+87180 cpu seconds 6.8 exit 0
+87181 cpu seconds 6.71 exit 0
+87182 cpu seconds 6.62 exit 0
+87183 cpu seconds 6.47 exit 0
+87184 cpu seconds 6.6 exit 0
+87186 cpu seconds 6.51 exit 0
+87187 cpu seconds 6.41 exit 0
+87188 cpu seconds 6.56 exit 0
+87189 cpu seconds 6.22 exit 0
+87190 cpu seconds 6.54 exit 0
+live workers after wait 0

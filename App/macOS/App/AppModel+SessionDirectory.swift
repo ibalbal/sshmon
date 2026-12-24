@@ -211,48 +211,73 @@ extension AppModel {
                               attachedAt: attachment?.attachedAt(in: core),
                               serverID: server == WorkbenchNodeItem.localMacNodeID ? nil : server.uuidString))
         }
-        for session in workbenchApp.localPTYSessions.values {
-            var failed: Bool?
-            var denial: String?
-            if case .removalFailed(let confirmed) = session.lastLifecycleNotice { failed = confirmed }
-            if case .closeDenied(let reason) = session.lastLifecycleNotice { denial = reason }
-            add(session.core, attachment: session.directoryAttachment, pty: session.hostedPTYSessionID,
-                ref: .init(tabID: session.id),
-                server: WorkbenchNodeItem.localMacNodeID, failure: failed, denial: denial)
+        for tab in workbenchApp.localTabs.values {
+            for session in tab.panes {
+                var failed: Bool?
+                var denial: String?
+                if case .removalFailed(let confirmed) = session.lastLifecycleNotice { failed = confirmed }
+                if case .closeDenied(let reason) = session.lastLifecycleNotice { denial = reason }
+                add(session.core, attachment: session.directoryAttachment, pty: session.hostedPTYSessionID,
+                    ref: .init(tabID: tab.id, paneID: session.id),
+                    server: WorkbenchNodeItem.localMacNodeID, failure: failed, denial: denial)
+            }
         }
         for tab in terminalSessions {
-            let window = workspaceWindows.first { $0.hasOpenTab(tab.id) }?.id.uuidString
+            let window = workspaceWindows.first { $0.hasOpenTab(tab.tabID) }?.id.uuidString
             for pane in tab.splitContainer.panes {
                 var failed: Bool?
                 var denial: String?
                 if case .removalFailed(let confirmed) = pane.lastLifecycleNotice { failed = confirmed }
                 if case .closeDenied(let reason) = pane.lastLifecycleNotice { denial = reason }
                 add(pane.core, attachment: pane.directoryAttachment, pty: pane.hostedPTYSessionID,
-                    ref: .init(windowID: window, tabID: tab.id, paneID: pane.sessionID),
+                    ref: .init(windowID: window, tabID: tab.tabID, paneID: pane.id),
                     server: pane.server.id, failure: failed, denial: denial)
             }
         }
         return (tabs, denials, removals)
     }
 
+    /// Local and remote refs both name a tab and one of its panes, by the pane's ID.
+    func directoryLocalPane(_ ref: TerminalOpenTabRef) -> LocalPTYSession? {
+        guard let id = ref.paneID else { return nil }
+        return workbenchApp.localTabs[ref.tabID]?.session(for: id)
+    }
+
     func directoryPane(_ ref: TerminalOpenTabRef) -> SSHTerminalSession? {
         guard let id = ref.paneID else { return nil }
-        return session(byTabID: ref.tabID)?.splitContainer.panes.first { $0.sessionID == id }
+        return session(byTabID: ref.tabID)?.splitContainer.session(for: id)
     }
 
     func directoryCore(_ ref: TerminalOpenTabRef) -> TerminalSessionCore? {
-        if ref.paneID == nil { return workbenchApp.localPTYSessions[ref.tabID]?.core }
+        if let local = directoryLocalPane(ref) { return local.core }
         return directoryPane(ref)?.core
     }
 
     func sessionName(_ row: TerminalSessionRow) -> String {
-        if let name = row.hostInfo?.name, !name.isEmpty { return name }
-        if let ref = row.openTab {
-            if let local = workbenchApp.localPTYSessions[ref.tabID] { return local.title }
-            if let pane = directoryPane(ref) { return pane.tabInlineContext ?? pane.tabServerTitle }
+        WorkbenchSessionRowContent.title(for: row, displayTitle: row.openTab.flatMap(directoryDisplayTitle))
+    }
+
+    /// The shell or foreground command the open display shows, as its tab does.
+    func directoryDisplayTitle(_ ref: TerminalOpenTabRef) -> String? {
+        if let local = directoryLocalPane(ref) { return local.title }
+        guard let pane = directoryPane(ref) else { return nil }
+        return pane.activeCommand.isEmpty ? pane.core?.state.title : pane.activeCommand
+    }
+
+    /// The workbench tab showing a Directory display, and whether the display is that tab's focused pane.
+    func directoryTab(_ ref: TerminalOpenTabRef) -> (id: TerminalTabID, focused: Bool)? {
+        if let tab = workbenchApp.localTabs[ref.tabID] {
+            return (tab.id, tab.focusedSessionID == ref.paneID)
         }
-        if let title = row.checkpoint?.title, !title.isEmpty { return title }
-        return row.removalFailure == nil ? "终端" : "本地历史"
+        guard let tab = session(byTabID: ref.tabID) else { return nil }
+        return (tab.tabID, tab.splitContainer.focusedSession?.id == ref.paneID)
+    }
+
+    func directoryWorkingDirectory(_ ref: TerminalOpenTabRef) -> String? {
+        if let local = directoryLocalPane(ref) {
+            return (local.workingDirectory as NSString).abbreviatingWithTildeInPath
+        }
+        return directoryPane(ref)?.compactDirectoryLabel
     }
 }
 

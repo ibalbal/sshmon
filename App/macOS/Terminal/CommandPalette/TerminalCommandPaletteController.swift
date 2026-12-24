@@ -17,7 +17,7 @@ final class TerminalCommandPaletteController {
         var sendCommand: ((String, Bool) -> Bool)?
         var tabs: [SSHTerminalSession] = []
         var availableServers: [ServerDefinition] = []
-        var selectTab: ((UUID) -> Void)?
+        var selectTab: ((TerminalTabID) -> Void)?
         var openServerTab: ((UUID) -> Void)?
         var toggleSFTP: (() -> Void)?
     }
@@ -150,7 +150,7 @@ final class TerminalCommandPaletteController {
         activeSession: SSHTerminalSession?,
         tabs: [SSHTerminalSession],
         availableServers: [ServerDefinition],
-        selectTab: @escaping (UUID) -> Void,
+        selectTab: @escaping (TerminalTabID) -> Void,
         openServerTab: @escaping (UUID) -> Void,
         toggleSFTP: @escaping () -> Void,
         showPanel: Bool = true

@@ -4,6 +4,8 @@
 
 | 日期 | 发现者 | 位置 | 问题 | 建议阶段 |
 | --- | --- | --- | --- | --- |
+| 2026-12-24 | GATE-determinism 补项 | `SwiftTermTests.TerminalRenderIsolationRealMetalTests/testRealMetal100CrossSessionMigrationsAndWindowMovesZeroWrongSessionPixels` | MAS 20261224-074204-48821 现场机器负载约 100 时超时。单独核查跨会话迁移、跨窗口移动的帧呈现等待及超时诊断，保留零错会话像素断言。 | P2 |
+| 2026-12-24 | GATE-determinism 补项 | 测试夹具及运行器的 `$TMPDIR` | 测试结束后大量临时目录未清理。现场估算 `airtty-cp-test` 约 5.7 万个、`TemporaryDirectory` 约 2.5 万个。按创建者定位来源，在所属任务退出且写入结束后回收本轮目录，覆盖异常退出路径，避免误删并行作业。 | P2 |
 | 2026-12-08 | Claude（审 P0-01） | `mesh/server/signal.go` 重连补发 / `handlers_inbox.go` | WS 重连补发判断过期用墙钟，HTTP 路径用 `SetClockForTest` 注入时钟，两处时钟来源不一致（P0-01 测试失败的根因）。审批链统一用服务端时钟源 | P3（3.3 审批链） |
 | 2026-12-08 | Claude（审 P0-01） | `mesh/netd/tun_bypass_darwin.go:50-54` 与 `tun_bypass_darwin_test.go:34` | 包级可变测试钩子 `darwinSandboxCheckFn` 被测试改写时，其他测试残留的 magicsock 拨号 goroutine 仍在读 → `go test -race` 报 DATA RACE（`TestDarwinSandboxPhysicalBindAndSysctlRouting`）。迁入 `mesh/conn/bypass` 时改为依赖注入，删除包级测试钩子 | P1（1.3） |
 | 2026-12-08 | Claude（审 P0-02） | 本机 PTY 输出路径（`LocalPTYSession` 无 coalescer、主线程解析） | 基线：本机 `cat` 50 MiB 主线程最长阻塞 **13.2 s**、掉帧 99.8%（SSH 路径 102 ms）。阶段 2 验收硬指标：本机最大主线程阻塞 ≤ 100 ms，吞吐 ≥ 基线 | P2（2.1/2.2） |
@@ -208,6 +210,10 @@
 - `AirTTYNetdKillTests.testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce`：报错「leader cancellation reaches both followers」，3 秒超时（direct 20261223-163450-4557）。当时机器上还在并发跑另一张卡的模拟器和测试，空闲时重跑通过。3 秒等待在高负载下偏紧，需要改成等待事件，而不是等待时长。
 - `AirTTYLocalPTYLaunchTypesTests.testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing`（`:749`）：脚本触发的 EOF 和 `forget(.terminating)` 之间存在竞态，偶尔返回 `terminationUnconfirmed(error: daemonUnavailable "PTY stream ended before close verdict")`，与期望的 `error: nil` 不一致（direct 20261223-165120-41247）。需要先确定产品语义：流在拿到判定之前结束，算哪一种结果。再在所有者处统一修正，或者让测试先确定性地等 EOF 处理完。门禁偶发会浪费整轮时间。
 - `P209ProviderLifetimeTests.testMonitorUntilClose`：脚本 socket 报 `unavailable`，随后抛出 `CancellationError`（mas 20261223-171732-92416，P2-05D-2 门禁；本卡没有改 Connection 相关代码，direct 同一提交通过）。
+- `TerminalRenderIntegrationDiagnosticsAndAccessibilityTests.testDiagnosticsModeSeparationPrivacyAndVisibleDebugHUDScreenshot`：报错 `"11" != "8"`（Debug HUD 不得延长空闲窗口或触发 GPU 提交）。失败出现在 direct 20261223-203857-73344（DATA-isolation 门禁），当时机器上还有另外 3 个代理在并发跑测试。RENDER-cadence 合入后的门禁曾经通过这条用例；它靠计数和计时来判断，需要纳入 GATE-determinism。
+- `sshmon-netd TestReplacedExecutableExitsWithBinaryReplaced`：失败信息为 `daemon exit after SIGTERM: signal: terminated`，说明等待自升级检测超时，退出方式不是 exit 76（mas 20261223-222414-86929，RENDER-idle 门禁）。
+- `SSHMonCoreTests.TerminalCheckpointTransactionCrashTests/testR4InterruptedCommitAndRecovery`：报告「started without a result: crash or interrupted run」，DATA-isolation direct 门禁两次、RENDER-idle mas 门禁一次都出现了，共 3 次，是复发最多的一条。**已查明（12-23 22:45）**：用例其实已经通过。测试打印的 stdout 末尾没有换行，XCTest 的结果行接在了同一行上；解析脚本只认行首的结果标记，于是把这条用例误报成「崩溃」。已在主线修复解析器（search）。
+- `ConnectionPTYSessionsTests.testHandoffBarrierPreservesFIFOWithL2FullAndConcurrentWrites`：等待 5 秒超时（mas 20261223-223220-10323）。当时机器负载约 20（12 核），有 3 个代理同时在跑测试。
 - **处理方式（Claude 2026-12-23）**：三例都是测试用时长或调度顺序代替确定事件。开一张「门禁确定性」卡（P2-08 之前做），统一审查 SSHMonKit 和 App 中基于时长等待的用例（`waitForCondition`、`AirTTYTestWait` 固定秒数），改为等待所有者发出的事件，或者使用受控时钟。同时给门禁增加「失败用例单独重跑三次」的诊断输出，只用于定位，不作为放行依据。
 
 ### 体验发现 12-23 晚（详见 phase-2-evidence/handson-20261223/FINDINGS.md）
@@ -226,3 +232,28 @@
   - 刷新率降到 30 Hz 后，期限计时器仍沿用上次实测的 120 Hz 周期（`TerminalFrameScheduler.swift:150-156,349-365`）。
   - GPU 暂时失败时的退避最长 250 ms，故障恢复阶段做不到「2 个刷新周期 + 50ms」。
 - **P2 · P2-07 失焦后松键丢失**（返工 1 独立复核，2026-12-24）：Mac 在 Kitty reportEvents 下按住已发往终端的键，切走焦点，再回到同一会话后松开。SSHShellView.swift:345 的 resignFirstResponder 会清空按键路由，远端可能收不到 release。后续需保证原会话收到配对的松开事件，同时避免把 release 送到其他会话。
+- **P2 · netd 子进程继承 HOME**（DATA-isolation 复审，12-23）：`MeshDaemonController+NetdLifecycle.swift:314-329` 已显式传入状态目录和 socket，但子进程仍会继承 HOME，其他基于用户目录的路径没有从结构上隔离。可以考虑在覆盖根下同时设置 HOME，或者让 netd 拒绝读取任何未显式传入的用户目录。
+- **P2 · 会话列表（SESSION-list 遗留，12-23）**：
+  - 会话只在宿主上运行、本机没有打开标签时，标题只能显示「终端」。要显示前台命令名，需要 netd 在 PTY 会话信息里提供 foregroundCommand 字段（Go 契约）。
+  - 会话列表的文案缺英文本地化（原有缺口）。
+  - App 里其余只有图标的无边框菜单按钮，可能有同样的 VoiceOver 朗读问题（读成图标名），需要全面扫一遍。
+  - 已结束的会话很多时（最坏情况下 40 个），列表很长。可以考虑把「已结束」默认折叠，或只显示最近 N 个。
+- **P2 · 窗口不在屏幕上却仍被判为可渲染时，空闲状态下仍会重试（RENDER-idle 遗留，12-23）**：在锁屏、或窗口被 order out 但遮挡状态没有及时更新时，Metal 每一帧都回报 `presentedTime == 0`（确认丢帧）。B6 于是以最长 500ms 的退避间隔无限重试同一帧，每个窗格空闲时约每秒提交 2 次，违反「空闲零提交」。应由 `MacWindowRenderHost` 这个可见性所有者把窗口状态判为不可见；需要先实测锁屏和 order out 时遮挡通知能不能到达。
+- ✅ **（BOT-sync 已修，12-23）P1 · Bot 命令完成同步只在新建 Bot 终端时安装（原有问题，SESSION-list 终审时发现，12-23）**：`attachBotCommandSyncHook(toLocal:/toRemote:)`（`App/macOS/Workbench/Bots/AppModel+WorkbenchBotIO.swift:64-97`）只在新建 Bot 终端的调用点挂接，而且是链式包裹现有闭包 `onCommandFinished`。冷恢复、分屏新窗格、原位替换后的窗格都没有挂接，命令完成后不会同步进 Bot 对话。主线上就是这样，不是 SESSION-list 引入的。
+  - 结构修法：由 Bot 绑定的所有者在窗格加入已绑定的标签时统一订阅，按「窗格 → 标签 → Bot」换算，删除各调用点的挂接和闭包链。
+  - 测试 `WorkbenchTabIdentityTests.swift:67` 目前是手动挂接，修好后改为验证真实路径。
+  - 安排在 P2-08 之前，单独开一张小卡。
+- ✅ **（TAB-identity 返工 1 已修，12-24：PTY 的启动标签属于窗格，改名为 `paneId`）P2 · netd 诊断标签 `"tabId"` 仍写窗格 ID**（TAB-identity 遗留，12-23）：发给 netd 的诊断字段应改为标签 UUID 或改名为 paneId；不影响功能。
+
+### BOT-sync 遗留（2026-12-23）
+- **P1 · 命令输出读取过期即丢**：`syncCompletedBlockFromCore`（`AppModel+WorkbenchBotIO.swift`）在主线程跳转后才调 `core.commandOutput(blockID:revision:)`；期间只要有新输出（例如下一条命令或提示符重绘），`TerminalStateGuard.extractCommandOutput` 就抛 `.stale`，`catch { return }` 静默丢弃这次同步。用户连续快速跑命令时 Bot 会漏记。结构性修法：由 core 在发出完成事件时（解析队列内、同一 revision）一并取出输出，完成事件直接携带摘要，删除 App 侧的二次读取与吞错。涉及 `SSHMonCore` 的 `TerminalCommandCompletion` 契约，需 Claude 接口卡。
+- ✅ **（TAB-identity 返工 1 已修，12-24：两个函数已删除，`AppModel.requesters(boundTo:)` / `bot(requesting:)` 按「窗格 → 标签（本机或远端）→ Bot」解析）P2 · 远端分屏窗格的审批归属**：`WorkbenchAppState.paneIDs(boundTo:)` / `boundSessionID(forPane:)` 对远端只认标签主会话 ID，远端分屏窗格发出的审批不会归到 Bot（命令同步已按标签归属，不受影响）。
+
+### TAB-identity 返工 1 遗留（2026-12-24）
+- **P2 · Bot 归属在异步读取期间可能改绑**：`syncBotCommandCompletion`（`AppModel+WorkbenchBotIO.swift:62-68`）在同步阶段按标签查到 Bot，然后才异步读取命令输出；`syncCompletedBlockFromCore` 写入时又按标签查一次。在这两次查询之间，标签如果被解绑或改绑到别的 Bot，输出会记到新的 Bot 名下。窗口很窄，而且需要用户恰好在命令完成的那一刻改绑，定为 P2。**以后再评估**：与上面的「命令输出读取过期即丢」一起做；由 core 在完成事件里直接带上输出后，异步窗口就不存在了。
+- **P2 · 布局清单仍接受旧写入**：`MacWorkspaceLayoutStore.swift:213-217` 只校验 schemaVersion == 2，所以类型化之前写下的清单也会照常读入。旧代码在 `TabRecord.tabID` 里写过窗格 ID，恢复后它会成为标签 ID。类型化之后，这只会让某个标签沿用一个曾经是窗格的 UUID；新类型之间不会再混用，也没有数据丢失。按「无正式用户」原则，可以直接把 schemaVersion 升到 3 并丢弃旧清单。**以后再评估**：下一次改布局清单的结构时一并处理。
+
+### GATE-determinism 吊销清理复审遗留（2026-12-24，Claude 裁定 P2）
+- **P2 启动时清扫已吊销账号的残留**：退出流程原有的 5 秒超时（`ApplicationDelegate.swift:359–363`）、崩溃或断电都可能打断吊销清理，使旧账号的检查点和布局留在本机。Codex 判为 P0；Claude 改判 P2：残留的是用户本机、本人旧账号的数据，不会交给他人，也不算数据丢失，且清理在吊销时就已开始，超过 5 秒只会出现在磁盘极端缓慢时。结构性解法是启动时以幂等方式清扫非当前账号的残留，不要去延长或取消退出超时。
+- **P2 身份切换改为同步**：账号状态变化时直接完成身份切换，去掉异步观察窗口，`shutdown()` 就不需要先对一次账号。
+- **P2 `waitForOutput(in:)` 不适用于偏移重定位场景**（GATE-determinism 送达等待复审，2026-12-24）：新 PTY、恢复或 `streamGap` 会让 `parsedOffset` 重新定位（`TerminalSessionEventHandler.swift:188,336–383`），这时只比较 `>=` 可能提前通过或一直等到超时。现有 23 处都不涉及重定位；以后跨越这些场景的测试要改用明确的状态等待。

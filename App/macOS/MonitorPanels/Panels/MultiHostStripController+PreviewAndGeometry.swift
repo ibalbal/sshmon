@@ -121,7 +121,7 @@ extension MultiHostStripController {
             session.ensureHostTabsVisible(id, preferredTabID: session.activeTerminalTabID)
             visibleTabs = session.resolvedVisibleTabs()
             if let activeID = session.activeTerminalTabID,
-               let matched = visibleTabs.first(where: { $0.id == activeID && $0.server.id == id }) {
+               let matched = visibleTabs.first(where: { $0.tabID == activeID && $0.server.id == id }) {
                 terminal = matched
             } else {
                 terminal = model.prepareSharedTerminal(for: id)

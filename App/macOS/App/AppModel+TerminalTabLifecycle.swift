@@ -6,7 +6,7 @@ extension AppModel {
     // MARK: - Confirm-Target Bound Remote Tab Close, Detach & Forget (`⌘W` / Context / Menu)
 
     func requestCloseRemoteTab(
-        _ tabID: UUID,
+        _ tabID: TerminalTabID,
         in window: NSWindow?,
         onSettled: (@MainActor () -> Void)? = nil
     ) {
@@ -42,7 +42,7 @@ extension AppModel {
 
     @discardableResult
     func closeRemoteTabConfirmed(
-        _ tabID: UUID,
+        _ tabID: TerminalTabID,
         confirmation: MacConfirmedTermination
     ) async -> TerminalForgetOutcome {
         await settleRemoteTabPanes(tabID) { pane in
@@ -54,14 +54,14 @@ extension AppModel {
     }
 
     @discardableResult
-    func closeUnattachedRemoteTab(_ tabID: UUID) async -> TerminalForgetOutcome {
+    func closeUnattachedRemoteTab(_ tabID: TerminalTabID) async -> TerminalForgetOutcome {
         await settleRemoteTabPanes(tabID) { pane in
             await pane.closeUnattachedPane()
         }
     }
 
     private func settleRemoteTabPanes(
-        _ tabID: UUID,
+        _ tabID: TerminalTabID,
         settlePane: (SSHTerminalSession) async -> TerminalForgetOutcome
     ) async -> TerminalForgetOutcome {
         guard let target = session(byTabID: tabID) else { return .forgotten }
@@ -89,8 +89,8 @@ extension AppModel {
         return .forgotten
     }
 
-    func captureLiveAttachmentIdentities(for tab: SSHTerminalSession) -> [UUID: TerminalAttachmentIdentity] {
-        var result: [UUID: TerminalAttachmentIdentity] = [:]
+    func captureLiveAttachmentIdentities(for tab: SSHTerminalSession) -> [TerminalPaneID: TerminalAttachmentIdentity] {
+        var result: [TerminalPaneID: TerminalAttachmentIdentity] = [:]
         for pane in tab.splitContainer.panes where !pane.isDemo {
             if let identity = pane.currentAttachmentIdentity {
                 result[pane.id] = identity
@@ -99,7 +99,7 @@ extension AppModel {
         return result
     }
 
-    func removeSettledRemoteTab(_ tabID: UUID) {
+    func removeSettledRemoteTab(_ tabID: TerminalTabID) {
         let hostID = session(byTabID: tabID)?.server.id
         for controller in workbenchWindows {
             let state = controller.state
@@ -110,12 +110,12 @@ extension AppModel {
         if let ownerWorkspace = workspaceWindows.first(where: { $0.hasOpenTab(tabID) }) {
             ownerWorkspace.removeClosedTabFromWindow(tabID)
         }
-        if let idx = terminalSessions.firstIndex(where: { $0.id == tabID }) {
+        if let idx = terminalSessions.firstIndex(where: { $0.tabID == tabID }) {
             terminalSessions.remove(at: idx)
         }
         discardSFTPSessions(forSessionID: tabID)
         if let hostID, activeTerminalByHost[hostID] == tabID {
-            activeTerminalByHost[hostID] = standaloneSessions(for: hostID).last?.id
+            activeTerminalByHost[hostID] = standaloneSessions(for: hostID).last?.tabID
         }
         workbenchApp.botStore?.removeClosedSession(tabID)
         let owned = workbenchApp.botStore?.ownedSessionIDs ?? []
@@ -124,7 +124,7 @@ extension AppModel {
             if state.selectedSessionID == tabID {
                 let fallbackID = hostID.flatMap {
                     WorkbenchStageResolution.fallbackStandaloneSessionID(
-                        from: sessions(for: $0).map(\.id),
+                        from: sessions(for: $0).map(\.tabID),
                         botOwnedSessionIDs: owned
                     )
                 }

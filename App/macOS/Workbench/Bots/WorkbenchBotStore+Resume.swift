@@ -78,17 +78,17 @@ extension WorkbenchBotStore {
 
     // MARK: - Quota Exhaustion Routing & Persistent Auto-Resume
 
-    /// Routes a detected rate-limit / quota exhaustion for `sessionID` using the owning Bot's
+    /// Routes a detected rate-limit / quota exhaustion in tab `tabID` using the owning Bot's
     /// resolved policy (`same_engine_resume`, `failover_chain`, or `manual`).
     /// Updates state immediately with a safe offline fallback and persists via `auto-resume-daemon` IPC.
     @discardableResult
     func handleQuotaExhausted(
-        sessionID: UUID,
+        tabID: TerminalTabID,
         snapshot: AgentQuotaSnapshot,
         healthyEngines: [String],
         now: Date = Date()
     ) -> WorkbenchBot? {
-        guard let idx = bots.firstIndex(where: { !$0.status.isArchived && $0.sessionIDs.contains(sessionID) }) else {
+        guard let idx = bots.firstIndex(where: { !$0.status.isArchived && $0.sessionIDs.contains(tabID) }) else {
             return nil
         }
         let nowMs = WorkbenchBot.nowUnixMs(now)
@@ -165,7 +165,7 @@ extension WorkbenchBotStore {
                 ? "已按当前 Bot 策略暂停，等待你手动重试或切换引擎继续。"
                 : "已排入自动续跑队列，额度重置后会自动恢复；你也可以立即重试或切换引擎继续。",
             nodeID: bot.primaryNodeID,
-            sessionID: sessionID,
+            sessionID: tabID,
             engine: exhaustedEngine,
             status: .paused,
             createdAtUnixMs: nowMs,

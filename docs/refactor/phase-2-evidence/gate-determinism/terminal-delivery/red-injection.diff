@@ -1,0 +1,38 @@
+--- .build/td-base-support	2026-12-24 07:55:01
++++ App/Tests/SSHMonAppTests/MacTerminalInputTestSupport+Fixtures.swift	2026-12-24 07:55:01
+@@ -12,6 +12,7 @@
+ 
+ final class ControlledTerminalPTYTransport: TerminalPTYTransport {
+     private let stateLock = OSAllocatedUnfairLock(initialState: State())
++    let allowRead = AsyncStream<Void>.makeStream()
+     let events: AsyncStream<AirTTYTerminalEvent>
+     private let streamContinuation: AsyncStream<AirTTYTerminalEvent>.Continuation
+     let immediateWrites: AsyncStream<Data>
+@@ -39,7 +40,16 @@
+ 
+     init(role: AirTTYPTYControlState.Role = .controller, writeMode: String = "exclusive") {
+         let (stream, cont) = AsyncStream<AirTTYTerminalEvent>.makeStream()
+-        self.events = stream
++        let gate = allowRead.stream
++        self.events = AsyncStream(unfolding: {
++            for await event in stream {
++                if case .output = event {
++                    for await _ in gate { break }
++                }
++                return event
++            }
++            return nil
++        })
+         self.streamContinuation = cont
+         let (writeStream, writeCont) = AsyncStream<Data>.makeStream()
+         self.immediateWrites = writeStream
+--- .build/td-base-ime	2026-12-24 07:55:01
++++ App/Tests/SSHMonAppTests/MacTerminalInputIMEAccessibilityTests.swift	2026-12-24 07:55:01
+@@ -177,6 +177,7 @@
+             range: TerminalTextRange(startRow: 0, startCol: 0, endRow: Int.max, endCol: Int.max)
+         )
+         XCTAssertTrue(screen.contains("末行🚀"), "The last output must already be visible")
++        transport.allowRead.continuation.finish()
+         await core.detach()
+     }
+ 

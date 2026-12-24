@@ -6,13 +6,13 @@ struct WorkbenchSidebarView: View {
     weak var owner: WorkbenchWindowController?
     @Binding var expanded: Set<UUID>
     let bots: [WorkbenchBot]
-    let ownedSessionIDs: Set<UUID>
+    let ownedSessionIDs: Set<TerminalTabID>
     let globalAutonomyDefaults: GlobalAutonomyDefaults
     let nodes: [WorkbenchNodeItem]
     let pendingApprovals: [WorkbenchPendingApproval]
     let selectedBotID: UUID?
     let selectedNodeID: UUID
-    let selectedSessionID: UUID?
+    let selectedSessionID: TerminalTabID?
     let meshController: MeshDaemonController
     @Binding var sessionSortMode: WorkbenchSessionSortMode
     @Binding var inboxExpanded: Bool
@@ -31,7 +31,6 @@ struct WorkbenchSidebarView: View {
     let onArchiveBot: (UUID) -> Void
     let onDeleteBot: (UUID) -> Void
 
-    let onCloseSession: (UUID, UUID) -> Void
     let onToggleSortMode: () -> Void
 
     let onSelectNode: (UUID) -> Void

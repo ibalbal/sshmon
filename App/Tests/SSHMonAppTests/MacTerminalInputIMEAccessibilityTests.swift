@@ -21,7 +21,7 @@ final class MacTerminalInputIMEAccessibilityTests: XCTestCase {
         // Feed a soft-wrapped CJK + Emoji + ASCII paragraph followed by a hard newline.
         let wrappedParagraph = "你好世界🚀abcdef1234567890"
         transport.emitOutput(wrappedParagraph + "\r\nsecond-line\r\n")
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
 
         let metrics = SSHTerminalAppearance.layoutMetrics.cellMetrics(
             for: TerminalFontDescription(familyName: "Menlo", pointSize: 13, lineHeightMultiplier: 1.12),
@@ -158,9 +158,26 @@ final class MacTerminalInputIMEAccessibilityTests: XCTestCase {
         for idx in 0..<1_150 {
             transport.emitOutput("evict-line-\(idx)\r\n")
         }
-        await core.waitUntilParserIdle()
+        try await transport.waitForOutput(in: core)
         let trimOutcome = core.select(initialAnchor)
         XCTAssertEqual(trimOutcome, .rejectedTrimmed, "Trimmed anchor must explicitly reject and never clamp to row 0")
+    }
+
+    func testBurstOutputIncludesLastMultibyteLineAndModeChange() async throws {
+        let (core, transport, _, _, tempDir) = try await makeRealCoreForInputTests()
+        defer { removeTemporaryDirectory(tempDir) }
+        for index in 0..<8_192 {
+            transport.emitOutput("日志 \(index)\r\n")
+        }
+        transport.emitOutput("末行🚀\u{1b}[?2004h")
+        try await transport.waitForOutput(in: core)
+
+        XCTAssertTrue(core.state.modes.bracketedPasteMode)
+        let screen = await core.screenText(
+            range: TerminalTextRange(startRow: 0, startCol: 0, endRow: Int.max, endCol: Int.max)
+        )
+        XCTAssertTrue(screen.contains("末行🚀"), "The last output must already be visible")
+        await core.detach()
     }
 
     // MARK: - 2. Chinese IME Full Lifecycle, Hidden Cursor Anchor & Pane Switch Isolation (§4.4 #2)

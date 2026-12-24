@@ -5,8 +5,8 @@ extension WorkbenchSidebarView {
     @ViewBuilder var locations: some View {
         let catalog = model.sessionCatalog
         let rows = model.managedRows.filter { row in
-            if let tab = row.openTab { return !ownedSessionIDs.contains(tab.tabID) }
-            return true
+            guard let tab = row.openTab.flatMap(model.directoryTab) else { return true }
+            return !ownedSessionIDs.contains(tab.id)
         }
         let locations = Set(nodes.map(\.id))
         let grouped = Dictionary(grouping: rows) { row in
@@ -52,7 +52,7 @@ extension WorkbenchSidebarView {
     }
 
     @ViewBuilder private func sessionList(for node: WorkbenchNodeItem, rows: [TerminalSessionRow],
-                                          sessions items: [UUID: WorkbenchSessionItem]) -> some View {
+                                          sessions items: [TerminalTabID: WorkbenchSessionItem]) -> some View {
         let host = model.hostNode(for: node.id)
         let local = model.trustedIdentityProvider.selfNodeID
         let peer = host.flatMap { model.sessionPeers[$0] }
@@ -85,30 +85,30 @@ extension WorkbenchSidebarView {
         }
     }
 
-    private func sessionLine(_ row: TerminalSessionRow, items: [UUID: WorkbenchSessionItem]) -> WorkbenchSessionLine {
-        let tab = row.openTab?.tabID
-        let item = tab.flatMap { items[$0] }
+    private func sessionLine(_ row: TerminalSessionRow, items: [TerminalTabID: WorkbenchSessionItem]) -> WorkbenchSessionLine {
+        let tab = row.openTab.flatMap(model.directoryTab)
+        let item = tab.flatMap { items[$0.id] }
         let core = row.openTab.flatMap(model.directoryCore)
-        let focused = tab.flatMap { model.session(byTabID: $0)?.splitContainer.focusedSession?.sessionID }
-        return WorkbenchSessionLine(row: row, name: model.sessionName(row),
-            subtitle: core?.state.title.isEmpty == false ? core?.state.title : item?.directory,
-            activity: activityLabel(for: item, core: core),
-            selected: selectedBotID == nil && tab != nil && selectedSessionID == tab && row.openTab?.paneID == focused,
-            busy: model.sessionCatalog.running.contains(row.id), commands: model.commands(for: row, in: owner?.window),
-            close: item.map { session in { onCloseSession(session.nodeID, session.id) } })
+        var display: WorkbenchSessionRowContent.Display?
+        if let ref = row.openTab {
+            let role: AirTTYPTYControlState.Role? = core?.currentAttachmentIdentity == nil ? nil : core?.state.controlState?.role
+            display = .init(title: model.directoryDisplayTitle(ref), directory: model.directoryWorkingDirectory(ref),
+                            role: role, activity: activityLabel(for: item))
+        }
+        let content = WorkbenchSessionRowContent(row: row, display: display)
+        return WorkbenchSessionLine(content: content,
+            selected: selectedBotID == nil && tab.map { $0.focused && selectedSessionID == $0.id } == true,
+            busy: model.sessionCatalog.running.contains(row.id), commands: model.commands(for: row, in: owner?.window))
     }
 
-    private func activityLabel(for item: WorkbenchSessionItem?, core: TerminalSessionCore?) -> String? {
+    /// Agent attention only. Connection and control state come from the Directory row.
+    private func activityLabel(for item: WorkbenchSessionItem?) -> String? {
+        guard let item else { return nil }
         var labels = [String]()
-        if let core, core.currentAttachmentIdentity != nil, let role = core.state.controlState?.role {
-            labels.append(role == .controller ? "本机控制" : "旁观")
+        if item.isWaitingApproval || item.turnState == .working || item.isCompletedUnread {
+            labels.append(item.localizedStatusLabel)
         }
-        if let item {
-            if item.isWaitingApproval || item.turnState == .working || item.isCompletedUnread {
-                labels.append(item.localizedStatusLabel)
-            }
-            if item.hasUnreadOutput { labels.append("有未读输出") }
-        }
+        if item.hasUnreadOutput { labels.append("有未读输出") }
         return labels.isEmpty ? nil : labels.joined(separator: " · ")
     }
 
@@ -116,10 +116,10 @@ extension WorkbenchSidebarView {
         let host: String
         let online: Bool?
         let login: CheckpointLogin?
-        let tabs: [UUID]
+        let tabs: [TerminalTabID]
     }
 
-    private func rank(_ row: TerminalSessionRow, items: [UUID: WorkbenchSessionItem]) -> Int {
+    private func rank(_ row: TerminalSessionRow, items: [TerminalTabID: WorkbenchSessionItem]) -> Int {
         if row.removalFailure != nil { return -1 }
         if case .ended = row.liveness { return 7 }
         return row.openTab.flatMap { items[$0.tabID]?.statusSortRank } ?? 6

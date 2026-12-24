@@ -358,15 +358,29 @@ final class GitAndGitHubCLIRunnerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: slowScriptDir) }
 
         let sleeper = slowScriptDir.appendingPathComponent("sleep.sh")
-        try "#!/bin/sh\n/bin/sleep 30\n".write(to: sleeper, atomically: true, encoding: .utf8)
+        let ready = slowScriptDir.appendingPathComponent("ready")
+        try "#!/bin/sh\n: > \"${0%/*}/ready\"\nexec /bin/sleep 120\n".write(to: sleeper, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sleeper.path)
 
-        let clock = ContinuousClock()
-        let start = clock.now
-        let task = Task {
-            try await LocalSubprocessRunner.run(executablePath: sleeper.path, arguments: [], timeout: 20)
+        let directory = open(slowScriptDir.path, O_EVTONLY | O_CLOEXEC)
+        guard directory >= 0 else { throw POSIXError(.EIO) }
+        // Registration and a coalesced write can both observe the same file.
+        let started = XCTestExpectation(description: "subprocess signalled readiness at \(ready.path)")
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: directory, eventMask: .write, queue: .global())
+        let check: @Sendable () -> Void = {
+            if FileManager.default.fileExists(atPath: ready.path) { started.fulfill() }
         }
-        try await Task.sleep(for: .milliseconds(80))
+        source.setRegistrationHandler(handler: check)
+        source.setEventHandler(handler: check)
+        source.setCancelHandler { @Sendable in _ = Darwin.close(directory) }
+        source.activate()
+        defer { source.cancel() }
+        let clock = ContinuousClock()
+        let task = Task {
+            try await LocalSubprocessRunner.run(executablePath: sleeper.path, arguments: [], timeout: 100)
+        }
+        await fulfillment(of: [started], timeout: 90)
+        let start = clock.now
         task.cancel()
         do {
             _ = try await task.value

@@ -170,12 +170,17 @@ extension SSHTerminalSession {
 
     // MARK: - Derived Labels & Split Container
 
+    /// The tab holding this pane. A pane that left its tab and is shown on its own opens a new tab.
     var splitContainer: TerminalSplitContainer<SSHTerminalSession> {
         if let existing = owningSplitContainer ?? _splitContainer { return existing }
-        let created = TerminalSplitContainer(primarySession: self)
+        let created = TerminalSplitContainer(id: TerminalTabID(), primarySession: self)
         _splitContainer = created
         return created
     }
+
+    /// The identity of the tab holding this pane. Tab-level state (selection, registries,
+    /// bot bindings, persisted layout) uses this and never the pane's own `id`.
+    var tabID: TerminalTabID { splitContainer.id }
 
     var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
 

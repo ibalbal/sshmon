@@ -1,0 +1,36 @@
+test_app_case (__main__.GateDiagnosticsTests) ... ok
+test_failed_row_with_zero_runner_exit_is_still_a_failure (__main__.GateDiagnosticsTests) ... ok
+test_go_nested_selector_and_race (__main__.GateDiagnosticsTests) ... ok
+test_ios_retries_only_original_device_and_preserves_case_punctuation (__main__.GateDiagnosticsTests) ... ok
+test_original_failure_survives_all_retry_outcomes (__main__.GateDiagnosticsTests) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.500s
+
+OK
+FAIL 1
+ios-tests: [ipad] preparing tablet (tablet-id)...
+ios-tests: [ipad] launching MobileIOSFeatureVerificationSuite...
+ios-tests: [ipad] tablet — PASSED=0 FAILED=1 (exit 1)
+ios-tests: [ipad] preparing tablet (tablet-id)...
+ios-tests: [ipad] launching MobileIOSFeatureVerificationSuite...
+ios-tests: [ipad] tablet — PASSED=0 FAILED=1 (exit 1)
+ios-tests: [ipad] preparing tablet (tablet-id)...
+ios-tests: [ipad] launching MobileIOSFeatureVerificationSuite...
+ios-tests: [ipad] tablet — PASSED=0 FAILED=1 (exit 1)
+swift-sshmonkit: 1 passed, 0 failed, 0 skipped
+swift-sshmonkit: 1 passed, 0 failed, 0 skipped
+swift-sshmonkit: 1 passed, 0 failed, 0 skipped
+FAIL 65
+swift-sshmonkit: 0 passed, 1 failed, 0 skipped
+  FAILED Kit.Suite/testOne: 
+swift-sshmonkit: 0 passed, 1 failed, 0 skipped
+  FAILED Kit.Suite/testOne: 
+swift-sshmonkit: 0 passed, 1 failed, 0 skipped
+  FAILED Kit.Suite/testOne: 
+FAIL 65
+swift-sshmonkit: 1 passed, 0 failed, 0 skipped
+swift-sshmonkit: 0 passed, 1 failed, 0 skipped
+  FAILED Kit.Suite/testOne: 
+swift-sshmonkit: 0 passed, 0 failed, 0 skipped
+FAIL 65

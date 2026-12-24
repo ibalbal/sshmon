@@ -204,11 +204,6 @@ final class TerminalCheckpointReworkGroupATests: XCTestCase {
         let commitFinished = TestAsyncGate()
         let store = TerminalCheckpointStore(
             directory: dir,
-            renameFile: { src, dst in
-                let rc = Darwin.rename(src, dst)
-                commitFinished.signal()
-                return rc
-            },
             beforeCommit: { _, _ in
                 commitPaused.signal()
                 await commitRelease.wait()
@@ -235,6 +230,7 @@ final class TerminalCheckpointReworkGroupATests: XCTestCase {
             await demand.wait(count: 3)
             await core.waitUntilParserIdle()
 
+            core.driver.checkpointController.setAfterCommitBeforeSettleHookForTesting { commitFinished.signal() }
             // Fire 2s quiet timer so periodic commit enters background `beforeCommit`.
             await scheduler.advance(by: .seconds(2))
             await commitPaused.wait()
@@ -244,21 +240,10 @@ final class TerminalCheckpointReworkGroupATests: XCTestCase {
         XCTAssertNil(weakCore, "Core must deallocate before commit resumes")
         commitRelease.signal()
 
-        // Verify via a subsequent save or coordinator barrier that background commit settled,
-        // and confirm NO checkpoint was written for the deallocated Core.
-        let probeID = UUID()
-        try await store.save(try makeValidCheckpoint(id: probeID, accountID: "acct-probe", hostNodeID: "node-a"))
-        // Also give detached utility task a deterministic barrier by checking file after a quick actor hop.
-        await Task.yield()
-        // Wait until staging files are gone (commit task finished cleaning up or renaming).
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
-            let names: [String]
-            do { names = try FileManager.default.contentsOfDirectory(atPath: dir.path) } catch { names = [] }
-            let hasStaging = names.contains(where: TerminalCheckpointStore.isOwnedStagingFilename)
-            if !hasStaging { break }
-            await Task.yield()
-        }
+        // Captured by the actual submission, even when its Core has gone away.
+        await commitFinished.wait()
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertFalse(names.contains(where: TerminalCheckpointStore.isOwnedStagingFilename))
         let resurrected = await store.load(sessionID: sessionID)
         XCTAssertNil(resurrected, "B3: deinit must invalidate in-flight periodic save before final rename")
     }

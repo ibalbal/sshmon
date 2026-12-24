@@ -1,0 +1,74 @@
+Build complete! (8.66秒)
+Test Case '-[SSHMonTestSupportTests.ConnectionTestDeadlineTests testDeadlineKeepsTimeoutWhenUnblockingCancelsTheOperation]' started.
+Test Case '-[SSHMonTestSupportTests.ConnectionTestDeadlineTests testDeadlineKeepsTimeoutWhenUnblockingCancelsTheOperation]' passed (0.015 seconds).
+Test Case '-[SSHMonTestSupportTests.ConnectionTestDeadlineTests testOperationCancellationIsReportedWithoutWaitingForTheDeadline]' started.
+Test Case '-[SSHMonTestSupportTests.ConnectionTestDeadlineTests testOperationCancellationIsReportedWithoutWaitingForTheDeadline]' passed (0.001 seconds).
+Test Case '-[SSHMonTestSupportTests.ConnectionTestDeadlineTests testParentCancellationIsReportedWithoutCallingItAStreamEnd]' started.
+Test Case '-[SSHMonTestSupportTests.ConnectionTestDeadlineTests testParentCancellationIsReportedWithoutCallingItAStreamEnd]' passed (0.001 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.016 (0.018) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.016 (0.018) seconds
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.016 (0.020) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.004) seconds
+Test Case '-[SSHMonSSHMacTests.BotCLIRunnerTests testLocalTurnStreamsEventsPrependsPATHAndRedactsSecrets]' started.
+Test Case '-[SSHMonSSHMacTests.BotCLIRunnerTests testLocalTurnStreamsEventsPrependsPATHAndRedactsSecrets]' passed (0.516 seconds).
+Test Case '-[SSHMonSSHMacTests.BotCLIRunnerTests testRemoteTurnBufferedAndStreamingBridgesAndErrorPaths]' started.
+Test Case '-[SSHMonSSHMacTests.BotCLIRunnerTests testRemoteTurnBufferedAndStreamingBridgesAndErrorPaths]' passed (0.006 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.522 (0.523) seconds
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.522 (0.523) seconds
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.522 (0.524) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.004) seconds
+Test Case '-[SSHMonCoreTests.AirTTYGenerationAdmissionTests testCloseInvalidatesParkedClaimBeforeWireWrite]' started.
+Test Case '-[SSHMonCoreTests.AirTTYGenerationAdmissionTests testCloseInvalidatesParkedClaimBeforeWireWrite]' passed (0.017 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testAttachFailureAfterCreateRetainsPTYIDAndRetryOnlyReattachesWithoutRePOST]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testAttachFailureAfterCreateRetainsPTYIDAndRetryOnlyReattachesWithoutRePOST]' passed (0.080 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testCoreQuotaHintEmitsOnOutputChunkForLiveOutputOnly]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testCoreQuotaHintEmitsOnOutputChunkForLiveOutputOnly]' passed (0.329 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testCreateErrorsPreserveRealSemanticsAndNeverAutoRetryOrFallback]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testCreateErrorsPreserveRealSemanticsAndNeverAutoRetryOrFallback]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testForgetTerminatingWhileCreatingOrIndeterminateReturnsUnconfirmedAndKeepsTab]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testForgetTerminatingWhileCreatingOrIndeterminateReturnsUnconfirmedAndKeepsTab]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testParameterizedCreateAttachesObserveAndClaimsControlOnceOnlyNotOnColdRestore]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testParameterizedCreateAttachesObserveAndClaimsControlOnceOnlyNotOnColdRestore]' passed (0.090 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellOpenFailureExposesLinkErrorAndAllowsRetryWithoutManagedPOST]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellOpenFailureExposesLinkErrorAndAllowsRetryWithoutManagedPOST]' passed (0.030 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellOpensViaStandardAttachmentWithoutCallingCreateLocalPTY]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellOpensViaStandardAttachmentWithoutCallingCreateLocalPTY]' passed (0.028 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testPlainShellUnconfirmedExitDoesNotReturnForgottenWithoutCheckpointing]' passed (0.263 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testReconcileIndeterminateFindsExistingPTYInTrustedListAndAttachesWithoutRePOST]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testReconcileIndeterminateFindsExistingPTYInTrustedListAndAttachesWithoutRePOST]' passed (0.032 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testReconcileIndeterminateReportsExitedSessionWithoutPromptingRetry]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testReconcileIndeterminateReportsExitedSessionWithoutPromptingRetry]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testRequestRequiresManagedCreateAndValidatesFieldBoundaries]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testRequestRequiresManagedCreateAndValidatesFieldBoundaries]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testRestartEvictsExitedEntryOnlyAndPreservesSessionID]' started.
+Test Case '-[SSHMonCoreTests.AirTTYLocalPTYLaunchTypesTests testRestartEvictsExitedEntryOnlyAndPreservesSessionID]' passed (0.070 seconds).
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.933 (0.940) seconds
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testControllerCloseBareEOFSurfacesExplicitErrorWithoutReconnect]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testControllerCloseBareEOFSurfacesExplicitErrorWithoutReconnect]' passed (0.038 seconds).
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelAfterHeadersReceivedClosesSessionAndThrowsCancellationError]' started.
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelAfterHeadersReceivedClosesSessionAndThrowsCancellationError]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelMidBodyReadClosesSessionAndThrowsCancellationError]' started.
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelMidBodyReadClosesSessionAndThrowsCancellationError]' passed (0.013 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.025 (0.026) seconds
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testAccountAdvanceWhilePTYOpenPullsOnceForNewBusiness]' started.
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testAccountAdvanceWhilePTYOpenPullsOnceForNewBusiness]' passed (0.845 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testColdResumeRegistersOnlyForLaterRecovery]' started.
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testColdResumeRegistersOnlyForLaterRecovery]' passed (0.050 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testDetachedPTYUntilDeletion]' started.
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testDetachedPTYUntilDeletion]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testForwardUntilStop]' started.
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testForwardUntilStop]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' started.
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testMonitorUntilClose]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testRecoveryWhileAttachedAndAfterProviderReconnect]' started.
+Test Case '-[SSHMonCoreTests.P209ProviderLifetimeTests testRecoveryWhileAttachedAndAfterProviderReconnect]' passed (0.275 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 1.196 (1.198) seconds
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DeinitDuringInFlightPeriodicSavePreventsCommit]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupATests testB3DeinitDuringInFlightPeriodicSavePreventsCommit]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport]' started.
+Test Case '-[SSHMonCoreTests.TerminalCheckpointReworkGroupBTests testB5DeallocatingCoreDuringBlockedRestoreCancelsWithoutStartingTransport]' passed (0.015 seconds).
+	 Executed 24 tests, with 0 failures (0 unexpected) in 2.237 (2.249) seconds
+	 Executed 24 tests, with 0 failures (0 unexpected) in 2.237 (2.250) seconds

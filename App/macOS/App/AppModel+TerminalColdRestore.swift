@@ -94,19 +94,16 @@ extension AppModel {
         controller.present(focus: false)
     }
 
-    private func existingRestoredWorkbenchTabID(_ tabID: UUID?) -> UUID? {
-        guard let tabID else { return nil }
-        if workbenchApp.localPTYSessions[tabID] != nil || session(byTabID: tabID) != nil {
-            return tabID
-        }
-        return nil
+    private func existingRestoredWorkbenchTabID(_ tabID: TerminalTabID?) -> TerminalTabID? {
+        guard let tabID, workbenchApp.localTabs[tabID] != nil || session(byTabID: tabID) != nil else { return nil }
+        return tabID
     }
 
     private func restoreWorkspaceWindow(
         from windowPlan: MacColdRestorePlan.WindowPlan,
         tabs: [SSHTerminalSession]
     ) {
-        let selectedTab = tabs.first(where: { $0.id == windowPlan.selectedTabID }) ?? tabs[0]
+        let selectedTab = tabs.first(where: { $0.tabID == windowPlan.selectedTabID }) ?? tabs[0]
         let offset = CGFloat(workspaceWindows.count % 6) * 28
         let controller = WorkspaceWindowController(model: self, initialHostID: selectedTab.server.id, cascadeOffset: offset)
         registerWorkspaceWindow(controller)
@@ -114,18 +111,23 @@ extension AppModel {
         controller.restoreRestoredTabs(tabs, selectedTab: selectedTab)
     }
 
+    /// The selected tab decides the node: a persisted node no pane of that tab lives on
+    /// any more (its first leaf was lost) gives way to the host now holding the tab.
     private func resolveWorkbenchNodeID(from windowPlan: MacColdRestorePlan.WindowPlan) -> UUID {
-        if let selectedNode = windowPlan.selectedNodeID,
-           selectedNode == WorkbenchNodeItem.localMacNodeID || states[selectedNode] != nil {
-            return selectedNode
-        }
         if let selectedTabID = windowPlan.selectedTabID {
-            if workbenchApp.localPTYSessions[selectedTabID] != nil {
+            if workbenchApp.localTabs[selectedTabID] != nil {
                 return WorkbenchNodeItem.localMacNodeID
             }
             if let remote = session(byTabID: selectedTabID) {
+                if let node = windowPlan.selectedNodeID, remote.splitContainer.allServerIDs.contains(node) {
+                    return node
+                }
                 return remote.server.id
             }
+        }
+        if let selectedNode = windowPlan.selectedNodeID,
+           selectedNode == WorkbenchNodeItem.localMacNodeID || states[selectedNode] != nil {
+            return selectedNode
         }
         return WorkbenchNodeItem.localMacNodeID
     }
@@ -144,21 +146,23 @@ extension AppModel {
         window.setFrame(resolved, display: false)
     }
 
+    /// Rebuilds the tab under its persisted identity.
     func restoreLocalTab(_ plan: MacColdRestorePlan.TabPlan) {
-        guard let first = plan.leaves.first(where: { $0.sessionID == plan.tabID }),
+        guard let first = plan.leaves.first, workbenchApp.localTabs[plan.tabID] == nil,
               plan.leaves.allSatisfy({ $0.isLocal && workbenchApp.localPTYSessions[$0.sessionID] == nil }) else { return }
-        let primary = restoredLocalPane(first, trigger: .selection)
-        registerLocalPTYSession(primary)
-        let others = plan.leaves.filter { $0.sessionID != first.sessionID }.map {
-            restoredLocalPane($0, trigger: .selection)
-        }
-        primary.tab?.restoreSplitLayout(tree: plan.splitTree, companions: others)
-        refreshLocalTab(primary.id)
+        registerLocalPTYSession(restoredLocalPane(first, trigger: .selection), as: plan.tabID)
+        let others = plan.leaves.dropFirst().map { restoredLocalPane($0, trigger: .selection) }
+        workbenchApp.localTabs[plan.tabID]?.restoreSplitLayout(tree: plan.splitTree, companions: others)
+        refreshLocalTab(plan.tabID)
     }
 
-    func restoreLocalLeaf(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) {
-        guard workbenchApp.localPTYSessions[leaf.sessionID] == nil else { return }
-        registerLocalPTYSession(restoredLocalPane(leaf, trigger: trigger))
+    /// Reopens one archived pane as a new tab and returns that tab, or nil when the pane is already open.
+    @discardableResult
+    func restoreLocalLeaf(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) -> TerminalTabID? {
+        guard workbenchApp.localPTYSessions[leaf.sessionID] == nil else { return nil }
+        let tabID = TerminalTabID()
+        registerLocalPTYSession(restoredLocalPane(leaf, trigger: trigger), as: tabID)
+        return tabID
     }
 
     private func restoredLocalPane(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) -> LocalPTYSession {
@@ -198,8 +202,9 @@ extension AppModel {
         if let existing = session(byTabID: tabPlan.tabID) {
             return existing
         }
-        guard let primaryLeaf = tabPlan.leaves.first(where: { $0.sessionID == tabPlan.tabID }) ?? tabPlan.leaves.first,
-              let primary = makeRestoredRemoteSession(for: primaryLeaf) else {
+        // The tab keeps its persisted identity; its first surviving leaf hosts it.
+        guard let primaryLeaf = tabPlan.leaves.first,
+              let primary = makeRestoredRemoteSession(for: primaryLeaf, tabID: tabPlan.tabID) else {
             return nil
         }
         if tabPlan.leaves.count > 1 {
@@ -230,14 +235,15 @@ extension AppModel {
             restorationMode: primaryLeaf.restorationMode
         )
         if isSelectedInWindow {
-            activeTerminalByHost[primary.server.id] = primary.id
+            activeTerminalByHost[primary.server.id] = primary.tabID
         }
         return primary
     }
 
-    private func makeRestoredRemoteSession(for leaf: MacColdRestorePlan.LeafPlan) -> SSHTerminalSession? {
+    private func makeRestoredRemoteSession(for leaf: MacColdRestorePlan.LeafPlan, tabID: TerminalTabID) -> SSHTerminalSession? {
         guard states[leaf.serverID] != nil else { return nil }
-        return makeTerminalSession(for: leaf.serverID, explicitID: leaf.sessionID, instanceNumber: leaf.instanceNumber)
+        return makeTerminalSession(for: leaf.serverID, explicitID: leaf.sessionID, tabID: tabID,
+                                   instanceNumber: leaf.instanceNumber)
     }
 
     /// Persists the current account's v2 layout manifest (zero terminal text or secrets):
@@ -253,14 +259,14 @@ extension AppModel {
         guard !isDemo, !isShuttingDown, let accountID = trustedIdentityProvider.activeAccountID else { return }
 
         let wb = workbenchApp
-        let workspaceOwnedTabIDs = Set(workspaceWindows.flatMap { $0.openTabs.map(\.id) })
+        let workspaceOwnedTabIDs = Set(workspaceWindows.flatMap { $0.openTabs.map(\.tabID) })
 
         var workbenchTabs: [MacWorkspaceLayoutManifest.TabRecord] = []
         for local in wb.localSessions {
             guard let tab = wb.localTabs[local.id], !tab.displaySession.isDemo else { continue }
             workbenchTabs.append(tab.layoutRecord)
         }
-        for term in terminalSessions where !term.isDemo && !workspaceOwnedTabIDs.contains(term.id) {
+        for term in terminalSessions where !term.isDemo && !workspaceOwnedTabIDs.contains(term.tabID) {
             workbenchTabs.append(makeTabRecord(for: term))
         }
 
@@ -283,7 +289,7 @@ extension AppModel {
                 windowID: ws.id,
                 frameString: NSStringFromRect(ws.window.frame),
                 selectedNodeID: ws.currentHostID,
-                selectedTabID: ws.terminalSession?.layoutPrimary.sessionID ?? tabs.first?.tabID,
+                selectedTabID: ws.terminalSession?.tabID ?? tabs.first?.tabID,
                 tabs: tabs
             ))
         }
@@ -296,27 +302,25 @@ extension AppModel {
     /// or stage visibility) so layout manifests always preserve valid selections across all windows.
     private func resolvedSelectedWorkbenchTabID(
         in state: WorkbenchState,
-        excluding excludedTabIDs: Set<UUID>
-    ) -> UUID? {
+        excluding excludedTabIDs: Set<TerminalTabID>
+    ) -> TerminalTabID? {
         guard let selected = state.selectedSessionID else { return nil }
         if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
-            return workbenchApp.localTabs[selected]?.layoutRecord.tabID
+            return workbenchApp.localTabs[selected]?.id
         }
         guard states[state.selectedNodeID] != nil,
-              let match = terminalSessions.first(where: { $0.id == selected || $0.splitContainer.contains(selected) }),
+              let match = session(byTabID: selected),
               match.server.id == state.selectedNodeID || match.splitContainer.allServerIDs.contains(state.selectedNodeID),
-              !excludedTabIDs.contains(match.id) else {
+              !excludedTabIDs.contains(match.tabID) else {
             return nil
         }
-        return match.layoutPrimary.sessionID
+        return match.tabID
     }
 
     private func makeTabRecord(for session: SSHTerminalSession) -> MacWorkspaceLayoutManifest.TabRecord {
-        var tree = session.splitContainer.splitTree
         let leaves = session.splitContainer.panes.map { pane in
-            tree.replaceLeaf(pane.id, with: pane.sessionID)
-            return MacWorkspaceLayoutManifest.LeafRecord(
-                sessionID: pane.sessionID,
+            MacWorkspaceLayoutManifest.LeafRecord(
+                sessionID: pane.id,
                 serverID: pane.server.id,
                 isLocal: pane.server.id == WorkbenchNodeItem.localMacNodeID,
                 ptySessionID: pane.hostedPTYSessionID,
@@ -325,19 +329,20 @@ extension AppModel {
                 splitPaneSlot: pane.splitPaneSlot
             )
         }
-        let primary = session.layoutPrimary
+        // The first leaf hosts the tab again after a cold restore.
+        guard let host = session.splitContainer.panes.first else { preconditionFailure("Cannot persist an empty tab") }
         return MacWorkspaceLayoutManifest.TabRecord(
-            tabID: primary.sessionID,
-            serverID: primary.server.id,
-            isLocal: primary.server.id == WorkbenchNodeItem.localMacNodeID,
-            splitTree: tree,
+            tabID: session.tabID,
+            serverID: host.server.id,
+            isLocal: host.server.id == WorkbenchNodeItem.localMacNodeID,
+            splitTree: session.splitContainer.splitTree,
             leaves: leaves
         )
     }
 
     /// Synchronously unbinds & seals every remote and local terminal surface and clears UI registries
     /// so old account titles/directories/snapshots can never reappear across an async hop.
-    func sealAndClearRevokedAccountSessionsSynchronously() {
+    private func sealAndClearRevokedAccountSessionsSynchronously() {
         sessionCatalog.events?.cancel()
         sessionCatalog = MacSessionCatalog()
         coldRestoreTask?.cancel()
@@ -369,35 +374,23 @@ extension AppModel {
         notifyWorkspaceSessionsChanged()
     }
 
-    /// Removes all persisted checkpoints and layout manifest for a revoked account login.
-    func purgeRevokedAccountStorage(
-        login: CheckpointLogin,
-        accountID: String
-    ) async {
-        do {
-            try await terminalCheckpointStore.removeAll(for: login)
-        } catch {
-            coldRestoreAppLogger.error("Failed to remove checkpoints on account revocation: \(error.localizedDescription, privacy: .public)")
-        }
-        workspaceLayoutStore.removeLayout(forAccountID: accountID)
-    }
-
-    /// Atomic logout / account-switch revocation (`P2-05C.plan.md` §2.2(4)).
+    /// Seal on this actor turn. Only disk cleanup waits for earlier revocations.
+    @discardableResult
     func revokeAccountCheckpointsAndSessions(
         login: CheckpointLogin,
         accountID: String
-    ) async {
+    ) -> Task<Void, Never> {
         sealAndClearRevokedAccountSessionsSynchronously()
-        await purgeRevokedAccountStorage(login: login, accountID: accountID)
-    }
-}
-
-private extension SSHTerminalSession {
-    /// The persisted tab key must belong to a surviving leaf, even after the first one detached.
-    var layoutPrimary: SSHTerminalSession {
-        let split = splitContainer
-        if split.contains(id) { return self }
-        guard let first = split.panes.first else { preconditionFailure("Cannot persist an empty tab") }
-        return first
+        let purge = Task { [previous = revocationPurge, terminalCheckpointStore, workspaceLayoutStore] in
+            await previous?.value
+            do {
+                try await terminalCheckpointStore.removeAll(for: login)
+            } catch {
+                coldRestoreAppLogger.error("Failed to remove checkpoints on account revocation: \(error.localizedDescription, privacy: .public)")
+            }
+            workspaceLayoutStore.removeLayout(forAccountID: accountID)
+        }
+        revocationPurge = purge
+        return purge
     }
 }

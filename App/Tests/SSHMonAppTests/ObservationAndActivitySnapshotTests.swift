@@ -337,9 +337,7 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
         pointer = CGPoint(x: strip.edge.handleFrame.midX, y: strip.edge.handleFrame.midY)
         strip.edge.pointerChanged()
         XCTAssertFalse(strip.edge.drawerOpen, "A pointer passing the edge must not reveal immediately.")
-        try await waitForSidebarCondition {
-            strip.edge.drawerOpen && abs(strip.panel.frame.width - strip.edge.geometry.expandedFrame.width) < 0.5
-        }
+        try await waitForDrawer(strip)
         XCTAssertTrue(strip.panel.isVisible)
 
         pointer = CGPoint(x: strip.panel.frame.midX, y: strip.panel.frame.midY)
@@ -351,7 +349,7 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
         strip.session.open(id)
         pointer = outside
         strip.syncPointerFromCurrentMouseLocation()
-        try await waitForSidebarCondition { !strip.edge.presentation.mountsDrawer }
+        try await waitForAirTTYTerminalState("sidebar presentation") { !strip.edge.presentation.mountsDrawer }
         XCTAssertFalse(strip.edge.drawerOpen)
         XCTAssertTrue(strip.panel.isVisible)
         XCTAssertFalse(strip.edge.presentation.mountsDrawer)
@@ -373,15 +371,13 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
         strip.show()
         pointer = CGPoint(x: strip.edge.handleFrame.midX, y: strip.edge.handleFrame.midY)
         strip.edge.pointerChanged()
-        try await waitForSidebarCondition {
-            strip.edge.drawerOpen && abs(strip.panel.frame.width - strip.edge.geometry.expandedFrame.width) < 0.5
-        }
+        try await waitForDrawer(strip)
 
         let host = try XCTUnwrap(model.servers.first?.id)
         pointer = CGPoint(x: strip.edge.drawerFrame.midX, y: strip.edge.drawerFrame.midY)
         strip.syncPointerFromCurrentMouseLocation()
         strip.session.hoverServer(host, entered: true)
-        try await waitForSidebarCondition { strip.session.previewID == host && strip.preview.isVisible }
+        try await waitForAirTTYTerminalState("sidebar presentation") { strip.session.previewID == host && strip.preview.isVisible }
         XCTAssertFalse(strip.session.held)
         XCTAssertFalse(strip.session.workspaceExpanded)
 
@@ -404,18 +400,23 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
 
         pointer = outside
         strip.syncPointerFromCurrentMouseLocation()
-        try await waitForSidebarCondition { strip.session.previewID == nil && !strip.edge.presentation.mountsDrawer }
+        try await waitForAirTTYTerminalState("sidebar presentation") { strip.session.previewID == nil && !strip.edge.presentation.mountsDrawer }
         XCTAssertTrue(strip.panel.isVisible)
         XCTAssertFalse(strip.preview.isVisible)
     }
 
     @MainActor
-    private func waitForSidebarCondition(_ condition: () -> Bool, line: UInt = #line) async throws {
-        for _ in 0..<100 {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(20))
+    private func waitForDrawer(_ strip: MultiHostStripController) async throws {
+        let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let token = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification,
+                                                          object: strip.panel, queue: .main) { _ in
+            changes.continuation.yield(())
         }
-        XCTAssertTrue(condition(), "The sidebar did not reach its expected state.", line: line)
+        defer { NotificationCenter.default.removeObserver(token); changes.continuation.finish() }
+        try await waitForAirTTYTerminalState("drawer expanded") { strip.edge.drawerOpen }
+        changes.continuation.yield(())
+        try await nextAirTTYTestEvent(changes.stream, "drawer reaches expanded frame", timeout: airTTYTestHangLimit) { @MainActor _ in
+            abs(strip.panel.frame.width - strip.edge.geometry.expandedFrame.width) < 0.5 ? () : nil
+        }
     }
-
 }

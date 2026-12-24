@@ -1,28 +1,36 @@
 // Layout and focus rules from macOS TerminalSplitNode.swift and TerminalSplitContainer.swift.
-// The tree owns only session IDs. Platform views supply dimensions and any narrower pane limit.
+// The tree owns only leaf IDs. Platform views supply dimensions and any narrower pane limit.
 import Foundation
 
-public struct TerminalSplitTree: Sendable, Equatable, Codable {
+/// Horizontal is left/right. Vertical is top/bottom.
+public enum TerminalSplitAxis: String, Sendable, Codable { case horizontal, vertical }
+public enum TerminalSplitDirection: Sendable { case left, right, up, down }
+
+/// A tab's layout: macOS tabs arrange their panes, named by `TerminalPaneID`.
+public typealias TerminalSplitTree = TerminalSplitLayout<TerminalPaneID>
+
+/// Layout and focus over leaf IDs of one kind. Each leaf encodes as its ID's single
+/// value, so the stored layout keeps the same bytes whichever ID type names it.
+public struct TerminalSplitLayout<Leaf: Hashable & Sendable & Codable>: Sendable, Equatable, Codable {
     public indirect enum Node: Sendable, Equatable, Codable {
-        case leaf(UUID)
+        case leaf(Leaf)
         case split(id: UUID, axis: Axis, first: Node, second: Node, ratio: Double)
     }
 
-    /// Horizontal is left/right. Vertical is top/bottom.
-    public enum Axis: String, Sendable, Codable { case horizontal, vertical }
-    public enum Direction: Sendable { case left, right, up, down }
-    public static let maxLeaves = 8
+    public typealias Axis = TerminalSplitAxis
+    public typealias Direction = TerminalSplitDirection
+    public static var maxLeaves: Int { 8 }
 
     public private(set) var root: Node?
-    public private(set) var focused: UUID?
-    public var leaves: [UUID] { root?.leaves ?? [] }
+    public private(set) var focused: Leaf?
+    public var leaves: [Leaf] { root?.leaves ?? [] }
 
-    public init(leaf: UUID) {
+    public init(leaf: Leaf) {
         root = .leaf(leaf)
         focused = leaf
     }
 
-    public mutating func split(_ leaf: UUID, axis: Axis, inserting new: UUID, before: Bool = false) {
+    public mutating func split(_ leaf: Leaf, axis: Axis, inserting new: Leaf, before: Bool = false) {
         let ids = leaves
         guard ids.count < Self.maxLeaves, ids.contains(leaf), !ids.contains(new) else { return }
         root = root?.mapLeaves { id in
@@ -35,7 +43,7 @@ public struct TerminalSplitTree: Sendable, Equatable, Codable {
         focused = new
     }
 
-    public mutating func remove(_ leaf: UUID) {
+    public mutating func remove(_ leaf: Leaf) {
         guard let root, leaves.contains(leaf) else { return }
         let result = root.removing(leaf)
         self.root = result.remaining
@@ -45,7 +53,7 @@ public struct TerminalSplitTree: Sendable, Equatable, Codable {
     /// 把叶子 `old` 换成 `new`：拓扑、split ID、比例全部保持不变；若 `old` 是焦点，焦点移到 `new`。
     /// `old == new`、`old` 不在树中、`new` 已在树中 → 不改树，返回 false。
     @discardableResult
-    public mutating func replaceLeaf(_ old: UUID, with new: UUID) -> Bool {
+    public mutating func replaceLeaf(_ old: Leaf, with new: Leaf) -> Bool {
         let ids = leaves
         guard old != new, ids.contains(old), !ids.contains(new) else { return false }
         root = root?.mapLeaves { $0 == old ? .leaf(new) : .leaf($0) }
@@ -63,15 +71,15 @@ public struct TerminalSplitTree: Sendable, Equatable, Codable {
         root = root?.mapRatios { _, _ in 0.5 }
     }
 
-    public mutating func focus(_ leaf: UUID) {
+    public mutating func focus(_ leaf: Leaf) {
         if leaves.contains(leaf) { focused = leaf }
     }
 
-    public func neighbor(of leaf: UUID, _ direction: Direction) -> UUID? {
-        var panes: [(id: UUID, rect: PaneRect)] = []
+    public func neighbor(of leaf: Leaf, _ direction: Direction) -> Leaf? {
+        var panes: [(id: Leaf, rect: PaneRect)] = []
         root?.layout(in: PaneRect(), into: &panes)
         guard let source = panes.first(where: { $0.id == leaf })?.rect else { return nil }
-        var best: (id: UUID, overlap: Double, distance: Double)?
+        var best: (id: Leaf, overlap: Double, distance: Double)?
         for pane in panes where pane.id != leaf {
             let (overlap, distance) = source.measure(to: pane.rect, direction: direction)
             guard distance >= 0, overlap > 0 else { continue }
@@ -90,7 +98,7 @@ public struct TerminalSplitTree: Sendable, Equatable, Codable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         root = try container.decodeIfPresent(Node.self, forKey: .root)
-        focused = try container.decodeIfPresent(UUID.self, forKey: .focused)
+        focused = try container.decodeIfPresent(Leaf.self, forKey: .focused)
         let ids = leaves
         var splitIDs = Set<UUID>()
         guard ids.count <= Self.maxLeaves, Set(ids).count == ids.count,
@@ -103,8 +111,8 @@ public struct TerminalSplitTree: Sendable, Equatable, Codable {
     }
 }
 
-private extension TerminalSplitTree.Node {
-    var leaves: [UUID] {
+private extension TerminalSplitLayout.Node {
+    var leaves: [Leaf] {
         switch self {
         case .leaf(let id): [id]
         case .split(_, _, let first, let second, _): first.leaves + second.leaves
@@ -117,7 +125,7 @@ private extension TerminalSplitTree.Node {
             && first.isValid(splitIDs: &splitIDs) && second.isValid(splitIDs: &splitIDs)
     }
 
-    func mapLeaves(_ transform: (UUID) -> Self) -> Self {
+    func mapLeaves(_ transform: (Leaf) -> Self) -> Self {
         switch self {
         case .leaf(let id): transform(id)
         case let .split(id, axis, first, second, ratio):
@@ -134,7 +142,7 @@ private extension TerminalSplitTree.Node {
     }
 
     /// Focus the adjacent end of the surviving sibling subtree.
-    func removing(_ target: UUID) -> (remaining: Self?, focus: UUID?) {
+    func removing(_ target: Leaf) -> (remaining: Self?, focus: Leaf?) {
         switch self {
         case .leaf(let id): return (id == target ? nil : self, nil)
         case let .split(id, axis, first, second, ratio):
@@ -146,7 +154,7 @@ private extension TerminalSplitTree.Node {
         }
     }
 
-    func layout(in rect: PaneRect, into panes: inout [(id: UUID, rect: PaneRect)]) {
+    func layout(in rect: PaneRect, into panes: inout [(id: Leaf, rect: PaneRect)]) {
         switch self {
         case .leaf(let id):
             panes.append((id, rect))
@@ -171,7 +179,7 @@ private extension TerminalSplitTree.Node {
 private struct PaneRect {
     var left = 0.0, top = 0.0, right = 1.0, bottom = 1.0
 
-    func measure(to other: Self, direction: TerminalSplitTree.Direction) -> (overlap: Double, distance: Double) {
+    func measure(to other: Self, direction: TerminalSplitDirection) -> (overlap: Double, distance: Double) {
         let width = min(right, other.right) - max(left, other.left)
         let height = min(bottom, other.bottom) - max(top, other.top)
         switch direction {

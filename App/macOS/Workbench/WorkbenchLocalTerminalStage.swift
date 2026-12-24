@@ -1,8 +1,9 @@
 import SwiftUI
+import SSHMonCore
 
 struct WorkbenchLocalTerminalStage: View {
     let tab: TerminalSplitContainer<LocalPTYSession>
-    let restart: (UUID) -> Void
+    let restart: (TerminalPaneID) -> Void
 
     var body: some View {
         if let node = tab.rootNode {

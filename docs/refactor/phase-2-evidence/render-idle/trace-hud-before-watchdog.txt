@@ -1,0 +1,218 @@
+DBGRI submit id=1 now=Instant(_value: 1649754.2904934578 seconds) real=1798033921.676095
+DBGRI completed id=1 ok=true real=1798033921.677388
+DBGRI submit id=2 now=Instant(_value: 1649754.315840041 seconds) real=1798033921.6876922
+DBGRI completed id=2 ok=true real=1798033921.688273
+DBGRI presented id=1 t=1560386.8512121253 real=1798033921.6947598
+DBGRI presented id=2 t=1560386.867878792 real=1798033921.7114081
+DBGRI submit id=3 now=Instant(_value: 1649754.3411184999 seconds) real=1798033921.712799
+DBGRI completed id=3 ok=true real=1798033921.7134361
+DBGRI submit id=4 now=Instant(_value: 1649754.366399666 seconds) real=1798033921.738116
+DBGRI completed id=4 ok=true real=1798033921.739221
+DBGRI presented id=3 t=1560386.9012120836 real=1798033921.7447538
+DBGRI presented id=4 t=1560386.9178787086 real=1798033921.761417
+DBGRI submit id=5 now=Instant(_value: 1649754.393074833 seconds) real=1798033921.76491
+DBGRI completed id=5 ok=true real=1798033921.765549
+DBGRI submit id=6 now=Instant(_value: 1649754.418391166 seconds) real=1798033921.790501
+DBGRI completed id=6 ok=true real=1798033921.791099
+DBGRI presented id=5 t=1560386.9845453338 real=1798033921.8281121
+DBGRI watchdog id=6 ack=5 done=6 now=Instant(_value: 1649754.4687424581 seconds)
+DBGRI submit id=7 now=Instant(_value: 1649754.4687424581 seconds) real=1798033921.839679
+DBGRI completed id=7 ok=true real=1798033921.8401
+DBGRI presented id=6 t=1560387.0012119587 real=1798033921.844754
+DBGRI presented id=7 t=1560387.0345452502 real=1798033921.8780751
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.694 (1.694) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.694 (1.699) seconds
+====
+DBGRI submit id=1 now=Instant(_value: 1649757.355610833 seconds) real=1798033924.7395802
+DBGRI completed id=1 ok=true real=1798033924.740494
+DBGRI submit id=2 now=Instant(_value: 1649757.3810111252 seconds) real=1798033924.752799
+DBGRI completed id=2 ok=true real=1798033924.753423
+DBGRI presented id=1 t=1560389.9178753754 real=1798033924.76144
+DBGRI submit id=3 now=Instant(_value: 1649757.406302833 seconds) real=1798033924.777957
+DBGRI presented id=2 t=1560389.9345420003 real=1798033924.778113
+DBGRI completed id=3 ok=true real=1798033924.778589
+DBGRI presented id=3 t=1560389.9512086255 real=1798033924.7947721
+DBGRI submit id=4 now=Instant(_value: 1649757.431600583 seconds) real=1798033924.803395
+DBGRI completed id=4 ok=true real=1798033924.803983
+DBGRI presented id=4 t=1560389.9845420003 real=1798033924.828098
+DBGRI submit id=5 now=Instant(_value: 1649757.456931916 seconds) real=1798033924.8288379
+DBGRI completed id=5 ok=true real=1798033924.829503
+DBGRI submit id=6 now=Instant(_value: 1649757.4822345409 seconds) real=1798033924.854309
+DBGRI completed id=6 ok=true real=1798033924.855658
+DBGRI presented id=5 t=1560390.0178752088 real=1798033924.861412
+DBGRI presented id=6 t=1560390.0345419587 real=1798033924.878078
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.622 (1.622) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.622 (1.624) seconds
+====
+DBGRI submit id=1 now=Instant(_value: 1649762.5703137498 seconds) real=1798033929.953907
+DBGRI completed id=1 ok=true real=1798033929.954798
+DBGRI submit id=2 now=Instant(_value: 1649762.5956957908 seconds) real=1798033929.967421
+DBGRI completed id=2 ok=true real=1798033929.9679952
+DBGRI presented id=1 t=1560395.1345363753 real=1798033929.978086
+DBGRI submit id=3 now=Instant(_value: 1649762.620957583 seconds) real=1798033929.9925041
+DBGRI completed id=3 ok=true real=1798033929.9930968
+DBGRI presented id=2 t=1560395.1512030836 real=1798033929.9947171
+DBGRI presented id=3 t=1560395.1678697087 real=1798033930.011431
+DBGRI submit id=4 now=Instant(_value: 1649762.6462218328 seconds) real=1798033930.017905
+DBGRI completed id=4 ok=true real=1798033930.0182328
+DBGRI submit id=5 now=Instant(_value: 1649762.67148275 seconds) real=1798033930.043221
+DBGRI completed id=5 ok=true real=1798033930.043806
+DBGRI presented id=4 t=1560395.201203042 real=1798033930.044723
+DBGRI presented id=5 t=1560395.2178696254 real=1798033930.061415
+DBGRI submit id=6 now=Instant(_value: 1649762.6967646661 seconds) real=1798033930.068583
+DBGRI completed id=6 ok=true real=1798033930.071968
+DBGRI presented id=6 t=1560395.2512029586 real=1798033930.094732
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.616 (1.617) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.616 (1.619) seconds
+====
+DBGRI submit id=1 now=Instant(_value: 1649768.619749916 seconds) real=1798033936.003762
+DBGRI completed id=1 ok=true real=1798033936.004838
+DBGRI submit id=2 now=Instant(_value: 1649768.6453020829 seconds) real=1798033936.017189
+DBGRI completed id=2 ok=true real=1798033936.01776
+DBGRI presented id=1 t=1560401.1845300004 real=1798033936.028088
+DBGRI submit id=3 now=Instant(_value: 1649768.670579666 seconds) real=1798033936.042283
+DBGRI completed id=3 ok=true real=1798033936.04288
+DBGRI presented id=2 t=1560401.201196667 real=1798033936.044743
+DBGRI presented id=3 t=1560401.217863292 real=1798033936.0614228
+DBGRI submit id=4 now=Instant(_value: 1649768.69593975 seconds) real=1798033936.067896
+DBGRI completed id=4 ok=true real=1798033936.068605
+DBGRI submit id=5 now=Instant(_value: 1649768.721235791 seconds) real=1798033936.093106
+DBGRI completed id=5 ok=true real=1798033936.093704
+DBGRI presented id=4 t=1560401.2511965837 real=1798033936.094744
+DBGRI presented id=5 t=1560401.2678632503 real=1798033936.11144
+DBGRI submit id=6 now=Instant(_value: 1649768.74780275 seconds) real=1798033936.1198459
+DBGRI completed id=6 ok=true real=1798033936.122573
+DBGRI presented id=6 t=1560401.3011965838 real=1798033936.144748
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.619 (1.619) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.619 (1.620) seconds
+====
+DBGRI submit id=1 now=Instant(_value: 1649774.82091625 seconds) real=1798033942.20462
+DBGRI completed id=1 ok=true real=1798033942.205518
+DBGRI submit id=2 now=Instant(_value: 1649774.846299125 seconds) real=1798033942.2180939
+DBGRI completed id=2 ok=true real=1798033942.218683
+DBGRI presented id=1 t=1560407.384523667 real=1798033942.228105
+DBGRI submit id=3 now=Instant(_value: 1649774.8715610409 seconds) real=1798033942.2431722
+DBGRI completed id=3 ok=true real=1798033942.243748
+DBGRI presented id=2 t=1560407.4011903338 real=1798033942.244739
+DBGRI submit id=4 now=Instant(_value: 1649774.896831041 seconds) real=1798033942.2685719
+DBGRI completed id=4 ok=true real=1798033942.2691522
+DBGRI submit id=5 now=Instant(_value: 1649774.922115791 seconds) real=1798033942.29391
+DBGRI completed id=5 ok=true real=1798033942.294506
+DBGRI presented id=3 t=1560407.451190292 real=1798033942.294745
+DBGRI presented id=4 t=1560407.451190292 real=1798033942.294776
+DBGRI presented id=5 t=1560407.4678568754 real=1798033942.311427
+DBGRI submit id=6 now=Instant(_value: 1649774.947402583 seconds) real=1798033942.319345
+DBGRI completed id=6 ok=true real=1798033942.322177
+DBGRI presented id=6 t=1560407.5011902503 real=1798033942.3447661
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.590 (1.591) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.590 (1.592) seconds
+====
+DBGRI submit id=1 now=Instant(_value: 1649781.27025825 seconds) real=1798033948.6544209
+DBGRI completed id=1 ok=true real=1798033948.655457
+DBGRI submit id=2 now=Instant(_value: 1649781.2956747909 seconds) real=1798033948.667536
+DBGRI completed id=2 ok=true real=1798033948.668126
+DBGRI submit id=3 now=Instant(_value: 1649781.320970041 seconds) real=1798033948.692636
+DBGRI completed id=3 ok=true real=1798033948.6932402
+DBGRI presented id=1 t=1560413.8511837088 real=1798033948.694786
+DBGRI presented id=2 t=1560413.8678503337 real=1798033948.711432
+DBGRI submit id=4 now=Instant(_value: 1649781.346257833 seconds) real=1798033948.717983
+DBGRI completed id=4 ok=true real=1798033948.718271
+DBGRI presented id=3 t=1560413.8845170003 real=1798033948.728095
+DBGRI submit id=5 now=Instant(_value: 1649781.3715455001 seconds) real=1798033948.7433429
+DBGRI completed id=5 ok=true real=1798033948.743927
+DBGRI presented id=4 t=1560413.917850292 real=1798033948.761426
+DBGRI submit id=6 now=Instant(_value: 1649781.396827416 seconds) real=1798033948.768738
+DBGRI completed id=6 ok=true real=1798033948.7723
+DBGRI presented id=5 t=1560413.9345169587 real=1798033948.778117
+DBGRI presented id=6 t=1560413.9678502504 real=1798033948.811469
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.621 (1.622) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.621 (1.624) seconds
+====
+DBGRI submit id=1 now=Instant(_value: 1649790.659450333 seconds) real=1798033958.045074
+DBGRI completed id=1 ok=true real=1798033958.0461478
+DBGRI presented id=1 t=0.0 real=1798033958.057523
+DBGRI submit id=2 now=Instant(_value: 1649790.6860670832 seconds) real=1798033958.058332
+DBGRI completed id=2 ok=true real=1798033958.058954
+DBGRI presented id=2 t=1560423.2345073754 real=1798033958.078171
+DBGRI submit id=3 now=Instant(_value: 1649790.7114604162 seconds) real=1798033958.083329
+DBGRI completed id=3 ok=true real=1798033958.083972
+DBGRI submit id=4 now=Instant(_value: 1649790.738465708 seconds) real=1798033958.110441
+DBGRI completed id=4 ok=true real=1798033958.111063
+DBGRI presented id=3 t=1560423.267840667 real=1798033958.111474
+DBGRI presented id=4 t=1560423.284507292 real=1798033958.128156
+DBGRI submit id=5 now=Instant(_value: 1649790.763857833 seconds) real=1798033958.135853
+DBGRI completed id=5 ok=true real=1798033958.1365108
+DBGRI presented id=5 t=1560423.3178406253 real=1798033958.161444
+DBGRI submit id=6 now=Instant(_value: 1649790.7898086659 seconds) real=1798033958.161932
+DBGRI completed id=6 ok=true real=1798033958.162579
+DBGRI watchdog id=6 ack=5 done=6 now=Instant(_value: 1649790.8402168748 seconds)
+DBGRI submit id=7 now=Instant(_value: 1649790.8402168748 seconds) real=1798033958.211405
+DBGRI presented id=6 t=1560423.367840542 real=1798033958.211525
+DBGRI completed id=7 ok=true real=1798033958.212059
+DBGRI presented id=7 t=1560423.4011738754 real=1798033958.2448192
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.643 (1.644) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.643 (1.645) seconds
+====
+DBGRI submit id=1 now=Instant(_value: 1649796.886737166 seconds) real=1798033964.270855
+DBGRI completed id=1 ok=true real=1798033964.2717562
+DBGRI submit id=2 now=Instant(_value: 1649796.91212 seconds) real=1798033964.2839808
+DBGRI completed id=2 ok=true real=1798033964.284584
+DBGRI presented id=1 t=1560429.4511674587 real=1798033964.294821
+DBGRI submit id=3 now=Instant(_value: 1649796.937409125 seconds) real=1798033964.309153
+DBGRI completed id=3 ok=true real=1798033964.309762
+DBGRI presented id=2 t=1560429.4678340836 real=1798033964.31146
+DBGRI presented id=3 t=1560429.4845007504 real=1798033964.328151
+DBGRI submit id=4 now=Instant(_value: 1649796.963095416 seconds) real=1798033964.3349571
+DBGRI completed id=4 ok=true real=1798033964.335585
+DBGRI submit id=5 now=Instant(_value: 1649796.988405125 seconds) real=1798033964.360286
+DBGRI completed id=5 ok=true real=1798033964.360886
+DBGRI presented id=4 t=1560429.517834042 real=1798033964.3614469
+DBGRI presented id=5 t=1560429.5345007086 real=1798033964.378129
+DBGRI submit id=6 now=Instant(_value: 1649797.0137338329 seconds) real=1798033964.385735
+DBGRI completed id=6 ok=true real=1798033964.389257
+DBGRI presented id=6 t=1560429.5678340003 real=1798033964.411446
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.598 (1.598) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.598 (1.599) seconds
+====
+DBGRI submit id=1 now=Instant(_value: 1649803.339145166 seconds) real=1798033970.722986
+DBGRI completed id=1 ok=true real=1798033970.7238998
+DBGRI submit id=2 now=Instant(_value: 1649803.364503541 seconds) real=1798033970.736463
+DBGRI completed id=2 ok=true real=1798033970.737051
+DBGRI submit id=3 now=Instant(_value: 1649803.389764291 seconds) real=1798033970.761475
+DBGRI presented id=1 t=1560435.9178270837 real=1798033970.761488
+DBGRI completed id=3 ok=true real=1798033970.7620912
+DBGRI presented id=2 t=1560435.9344937087 real=1798033970.778172
+DBGRI submit id=4 now=Instant(_value: 1649803.4150550829 seconds) real=1798033970.786878
+DBGRI completed id=4 ok=true real=1798033970.787461
+DBGRI presented id=3 t=1560435.967827042 real=1798033970.811483
+DBGRI submit id=5 now=Instant(_value: 1649803.44029575 seconds) real=1798033970.8122149
+DBGRI completed id=5 ok=true real=1798033970.8128328
+DBGRI presented id=4 t=1560435.984493667 real=1798033970.828146
+DBGRI submit id=6 now=Instant(_value: 1649803.4655938752 seconds) real=1798033970.83762
+DBGRI completed id=6 ok=true real=1798033970.839301
+DBGRI presented id=5 t=1560436.0178269586 real=1798033970.861465
+DBGRI presented id=6 t=1560436.0344935837 real=1798033970.878168
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.617 (1.618) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.617 (1.619) seconds
+====
+DBGRI submit id=1 now=Instant(_value: 1649809.7397288752 seconds) real=1798033977.124
+DBGRI completed id=1 ok=true real=1798033977.1249151
+DBGRI submit id=2 now=Instant(_value: 1649809.765103458 seconds) real=1798033977.1370192
+DBGRI completed id=2 ok=true real=1798033977.1376061
+DBGRI presented id=1 t=1560442.3011532086 real=1798033977.144809
+DBGRI presented id=2 t=1560442.3178198338 real=1798033977.161456
+DBGRI submit id=3 now=Instant(_value: 1649809.7903750408 seconds) real=1798033977.162171
+DBGRI completed id=3 ok=true real=1798033977.162807
+DBGRI submit id=4 now=Instant(_value: 1649809.815653625 seconds) real=1798033977.1875548
+DBGRI completed id=4 ok=true real=1798033977.188149
+DBGRI presented id=3 t=1560442.3511532086 real=1798033977.194804
+DBGRI presented id=4 t=1560442.3678198336 real=1798033977.211452
+DBGRI submit id=5 now=Instant(_value: 1649809.840934833 seconds) real=1798033977.212957
+DBGRI completed id=5 ok=true real=1798033977.213584
+DBGRI submit id=6 now=Instant(_value: 1649809.866267458 seconds) real=1798033977.2384892
+DBGRI completed id=6 ok=true real=1798033977.239296
+DBGRI presented id=5 t=1560442.4011530837 real=1798033977.244825
+DBGRI presented id=6 t=1560442.4178197086 real=1798033977.261469
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.637 (1.637) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.637 (1.639) seconds
+====

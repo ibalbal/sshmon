@@ -159,7 +159,7 @@ final class AirTTYWorkbenchPromptScreenshotTests: XCTestCase {
         state.companionVisible = false
         let session = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
         session.showPreview()
-        state.selectedSessionID = session.id
+        state.selectedSessionID = session.tabID
         return WorkbenchCapture(model: model, server: server, root: WorkbenchRootView(model: model, state: state))
     }
 

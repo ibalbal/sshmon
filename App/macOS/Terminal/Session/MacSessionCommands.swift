@@ -14,7 +14,7 @@ final class MacSessionCommand: NSObject {
 
     var title: String {
         switch action {
-        case .focus: "聚焦标签"
+        case .focus: "显示标签页"
         case .attach: "接回"
         case .viewHistory: "查看上次画面"
         case .rename: "重命名…"
@@ -57,7 +57,7 @@ extension AppModel {
         terminal.sessionCommands = { [weak self, weak terminal] in
             guard let self, let terminal, let row = self.directoryRows.first(where: {
                 guard let ref = $0.openTab else { return false }
-                if ref.paneID == nil { return self.workbenchApp.localPTYSessions[ref.tabID]?.terminal === terminal }
+                if let local = self.directoryLocalPane(ref) { return local.terminal === terminal }
                 return self.directoryPane(ref)?.terminal === terminal
             }) else { return [] }
             return self.commands(for: row, in: terminal.window)
@@ -77,7 +77,7 @@ extension AppModel {
         }
     }
 
-    func commandsForTab(_ id: UUID) -> [MacSessionCommand] {
+    func commandsForTab(_ id: TerminalTabID) -> [MacSessionCommand] {
         if let tab = workbenchApp.localTabs[id] { return tab.displaySession.terminal.sessionCommands() }
         return session(byTabID: id)?.splitContainer.displaySession.terminal.sessionCommands() ?? []
     }

@@ -37,7 +37,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         XCTAssertFalse(container.hasSplits)
         XCTAssertTrue(container.canSplit)
         XCTAssertTrue(container.contains(primary.id))
-        XCTAssertFalse(container.contains(UUID()))
+        XCTAssertFalse(container.contains(TerminalPaneID()))
     }
 
     // MARK: - A2: Horizontal & vertical splits
@@ -164,11 +164,11 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         var factoryCalls = 0
         primary.crossServerSessionFactory = { resolvedServer, _, explicitID in
             factoryCalls += 1
-            return SSHTerminalSession(id: explicitID ?? UUID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
+            return SSHTerminalSession(id: explicitID ?? TerminalPaneID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
 
         // Invalid explicit target must be rejected BEFORE calling companion factory.
-        XCTAssertNil(container.split(axis: .horizontal, from: UUID()))
+        XCTAssertNil(container.split(axis: .horizontal, from: TerminalPaneID()))
         XCTAssertEqual(factoryCalls, 0)
         XCTAssertEqual(container.paneCount, 1)
         XCTAssertTrue(container.companions.isEmpty)
@@ -192,7 +192,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         factoryCalls = 0
         primary.crossServerSessionFactory = { resolvedServer, _, explicitID in
             factoryCalls += 1
-            return SSHTerminalSession(id: explicitID ?? UUID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
+            return SSHTerminalSession(id: explicitID ?? TerminalPaneID(), server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
 
         var created: [SSHTerminalSession] = []
@@ -229,14 +229,19 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         XCTAssertNil(duplicateCompanion?.owningSplitContainer)
         XCTAssertFalse(duplicateCompanion?.hasStarted ?? true)
 
-        // Close primary and verify reusing closed primary's UUID is also rejected cleanly.
+        // A closed primary is no longer one of the tab's panes: its UUID can come back as a
+        // new pane (the session list reopens an archive under its pane ID), and the tab then
+        // answers with that new pane rather than the closed anchor.
         primary.splitContainer.requestClosePane(primary.id)
         XCTAssertEqual(container.paneCount, 6)
+        XCTAssertNil(container.session(for: primary.id))
         primary.crossServerSessionFactory = { resolvedServer, _, _ in
             SSHTerminalSession(id: primary.id, server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
-        XCTAssertNil(container.split(axis: .horizontal))
-        XCTAssertEqual(container.paneCount, 6)
+        let returned = try XCTUnwrap(container.split(axis: .horizontal))
+        XCTAssertEqual(container.paneCount, 7)
+        XCTAssertTrue(container.session(for: primary.id) === returned)
+        XCTAssertFalse(container.panes.contains { $0 === primary })
     }
 
     // MARK: - A5: Ratio boundaries & single-divider reset

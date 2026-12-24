@@ -125,14 +125,10 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
         let model = AppModel(isDemo: false, autoLaunchMeshDaemon: false, initialServers: [])
         defer { Task { @MainActor in await model.shutdown() } }
         let state = model.workbenchApp
-        state.localSessions = [
-            WorkbenchSessionItem(
-                id: sessionUUID, nodeID: WorkbenchNodeItem.localMacNodeID, title: "claude",
-                directory: "~", statusText: "running", isConnected: true, isDetached: false,
-                hasUnreadOutput: false, launchCommand: "claude",
-                agentKind: .claude, turnState: .idle, pendingApproval: nil
-            )
-        ]
+        // The broker names the pane by the UUID it launched with; the pane lives in a local tab.
+        let pane = model.makeLocalPane(.init(nodeID: WorkbenchNodeItem.localMacNodeID, directory: "~",
+                                             preset: .claudeCode, customCommand: ""), id: TerminalPaneID(sessionUUID))
+        model.registerLocalPTYSession(pane, as: TerminalTabID())
 
         let coordinator = WorkbenchBrokerCoordinator(client: mock, state: state, isDemo: false, isAuditPresented: { false })
         await coordinator.refreshNow()
@@ -150,7 +146,7 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
         let pendingB = try XCTUnwrap(state.pendingApprovals.first { $0.id == "apr-b" })
         state.workspaceAllowedRules.insert(pendingB.workspaceRuleKey)
         let followupB = WorkbenchPendingApproval(
-            id: "apr-b-followup", sessionID: sessionUUID, nodeID: WorkbenchNodeItem.localMacNodeID,
+            id: "apr-b-followup", requester: .pane(pane.id), nodeID: WorkbenchNodeItem.localMacNodeID,
             nodeTitle: "This Mac", agentKind: .codex, toolName: "Edit",
             commandPreview: "edit Other.swift", targetPath: "Other.swift",
             riskTier: .tierB, createdAt: Date(), expiresAt: Date().addingTimeInterval(300)
@@ -235,7 +231,7 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
         await coordinator.refreshNow()
         await coordinator.refreshAudit()
         let approval = WorkbenchPendingApproval(
-            id: "apr-demo", sessionID: UUID(), nodeID: WorkbenchNodeItem.localMacNodeID,
+            id: "apr-demo", requester: .pane(TerminalPaneID()), nodeID: WorkbenchNodeItem.localMacNodeID,
             nodeTitle: "This Mac", agentKind: .claude, toolName: "Bash",
             commandPreview: "echo hi", targetPath: nil, riskTier: .tierB,
             createdAt: Date(), expiresAt: Date().addingTimeInterval(60)

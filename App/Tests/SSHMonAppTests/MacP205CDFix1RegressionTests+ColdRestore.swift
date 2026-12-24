@@ -54,10 +54,10 @@ extension MacP205CDFix1RegressionTests {
         // Push verified login status -> observeMeshStatus triggers cold restore automatically!
         reader.model.meshController.applyStatus(makeLoggedInStatus(servers: [server], activePTYCount: 1))
         try await waitForAirTTYTerminalState("cold restore triggered on account activation", timeout: .seconds(3)) {
-            reader.model.session(byTabID: tab.id) != nil
+            reader.model.session(byTabID: tab.tabID) != nil
         }
         await reader.model.coldRestoreTask?.value
-        let restored = try XCTUnwrap(reader.model.session(byTabID: tab.id))
+        let restored = try XCTUnwrap(reader.model.session(byTabID: tab.tabID))
         let screen = try await waitForAirTTYTerminalOutput(restored, containing: "D1-ACTIVATION-RESTORE-MARKER", timeout: .seconds(3))
         XCTAssertTrue(screen.contains("D1-ACTIVATION-RESTORE-MARKER"))
         let opensAfterFirstActivation = readerService.openedPTYRequests.count
@@ -124,12 +124,12 @@ extension MacP205CDFix1RegressionTests {
 
         let wb1 = writer.model.workbenchRouter.ensureWindow(selecting: serverA.id, focus: false)
         wb1.state.selectedNodeID = serverA.id
-        wb1.state.selectedSessionID = tab1.id
+        wb1.state.selectedSessionID = tab1.tabID
         wb1.window.setFrame(wb1Frame, display: false)
 
         let wb2 = writer.model.createAdditionalWorkbenchWindow(selecting: serverB.id, focus: false)
         wb2.state.selectedNodeID = serverB.id
-        wb2.state.selectedSessionID = tab2.id
+        wb2.state.selectedSessionID = tab2.tabID
         wb2.window.setFrame(wb2Frame, display: false)
 
         let ws = try XCTUnwrap(writer.model.openWorkspaceTerminal(for: serverA.id, inNewWindow: true))
@@ -162,20 +162,20 @@ extension MacP205CDFix1RegressionTests {
         XCTAssertEqual(reader.model.workbenchWindows.count, 2)
         XCTAssertEqual(reader.model.workspaceWindows.count, 1)
 
-        let restoredPrimary = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab1.id })
-        let restoredSecondary = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab2.id })
+        let restoredPrimary = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab1.tabID })
+        let restoredSecondary = try XCTUnwrap(reader.model.workbenchWindows.last { $0.state.selectedSessionID == tab2.tabID })
         let restoredWorkspace = try XCTUnwrap(reader.model.workspaceWindows.first)
 
         XCTAssertEqual(reader.model.selectedID, serverA.id)
-        XCTAssertEqual(restoredPrimary.state.selectedSessionID, tab1.id)
-        XCTAssertEqual(restoredSecondary.state.selectedSessionID, tab2.id)
-        XCTAssertEqual(restoredWorkspace.openTabs.map(\.id), [tab3.id, tab4.id])
-        XCTAssertEqual(restoredWorkspace.terminalSession?.id, tab3.id)
+        XCTAssertEqual(restoredPrimary.state.selectedSessionID, tab1.tabID)
+        XCTAssertEqual(restoredSecondary.state.selectedSessionID, tab2.tabID)
+        XCTAssertEqual(restoredWorkspace.openTabs.map(\.tabID), [tab3.tabID, tab4.tabID])
+        XCTAssertEqual(restoredWorkspace.terminalSession?.tabID, tab3.tabID)
         XCTAssertEqual(restoredPrimary.window.frame.size.width, wb1Frame.width, accuracy: 2)
         XCTAssertEqual(restoredSecondary.window.frame.size.width, wb2Frame.width, accuracy: 2)
         XCTAssertEqual(restoredWorkspace.window.frame.size.width, wsFrame.width, accuracy: 2)
         // Background tab4 inside Workspace window stays deferred until selected!
-        let restoredTab4 = try XCTUnwrap(reader.model.session(byTabID: tab4.id))
+        let restoredTab4 = try XCTUnwrap(reader.model.session(byTabID: tab4.tabID))
         XCTAssertTrue(restoredTab4.isAwaitingDeferredAttach)
         XCTAssertFalse(readerService.openedPTYRequests.contains { $0.resume?.ptySessionID == ptyIDs[3] })
 
@@ -235,11 +235,11 @@ extension MacP205CDFix1RegressionTests {
         defer { cleanupHarness(reader) }
         reader.model.meshController.applyStatus(makeLoggedInStatus(servers: [primaryServer, peerServer]))
         try await waitForAirTTYTerminalState("cross-server split restored", timeout: .seconds(3)) {
-            reader.model.session(byTabID: primaryTab.id) != nil
+            reader.model.session(byTabID: primaryTab.tabID) != nil
         }
         await reader.model.coldRestoreTask?.value
 
-        let restoredPrimary = try XCTUnwrap(reader.model.session(byTabID: primaryTab.id))
+        let restoredPrimary = try XCTUnwrap(reader.model.session(byTabID: primaryTab.tabID))
         let restoredCompanion = try XCTUnwrap(restoredPrimary.splitContainer.session(for: companion.id))
         XCTAssertEqual(restoredCompanion.server.id, peerServer.id)
         XCTAssertEqual(restoredCompanion.checkpointingProvider()?.hostNodeID, "peer-node-gpu-99")

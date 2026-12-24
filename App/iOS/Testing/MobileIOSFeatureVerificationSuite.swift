@@ -71,30 +71,34 @@ public enum MobileIOSFeatureVerificationSuite {
     }
 
     public static func runAll() async -> Report {
+        let prefix = "--only-ios-test="
+        let selected = CommandLine.arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
         var passed = 0
         var passedNames: [String] = []
         var failures: [String] = []
 
         func check(_ name: String, _ body: () throws -> Void) {
+            guard selected == nil || selected == name else { return }
             do {
                 try body()
                 passed += 1
                 passedNames.append(name)
                 print("[IOS-TEST PASS] \(name)")
             } catch {
-                failures.append("\(name): \(error)")
+                failures.append("\(name)\t\(error)")
                 print("[IOS-TEST FAIL] \(name): \(error)")
             }
         }
 
         func checkAsync(_ name: String, _ body: () async throws -> Void) async {
+            guard selected == nil || selected == name else { return }
             do {
                 try await body()
                 passed += 1
                 passedNames.append(name)
                 print("[IOS-TEST PASS] \(name)")
             } catch {
-                failures.append("\(name): \(error)")
+                failures.append("\(name)\t\(error)")
                 print("[IOS-TEST FAIL] \(name): \(error)")
             }
         }
@@ -381,10 +385,13 @@ public enum MobileIOSFeatureVerificationSuite {
         await runRecoveryUIAndParityChecks(checkAsync: checkAsync)
         let backend = IsolatedMemoryKeychainBackend()
         let sentinel = Data("untouched".utf8)
-        check("06C-D: seed isolated shared account") {
+        // Prepare the same isolated fixture even when running one dependent check.
+        let seed = "06C-D: seed isolated shared account"
+        let preparation = Result {
             let store = MobileKeychainStore(service: MobileKeychainStore.shared.service, backend: backend)
             try store.saveData(sentinel, account: MobileKeychainStore.defaultAuthSessionAccount)
         }
+        check(seed) { try preparation.get() }
         await runCoreIntegrationChecks(backend: backend, check: check, checkAsync: checkAsync)
         await runRework1Checks(
             backend: backend, sharedKeychainBeforeCoreIntegration: sentinel,
@@ -395,10 +402,10 @@ public enum MobileIOSFeatureVerificationSuite {
         await runScrollChecks(checkAsync: checkAsync)
         await runDirectoryChecks(checkAsync: checkAsync)
 
-        let controllerReport = await MobileTerminalSessionControllerTests.runAll()
+        let controllerReport = await MobileTerminalSessionControllerTests.runAll(selected: selected)
         passed += controllerReport.passed
         passedNames.append(contentsOf: controllerReport.passedNames.map { "[06C-B] \($0)" })
-        failures.append(contentsOf: controllerReport.failed)
+        failures.append(contentsOf: controllerReport.failed.map { "[06C-B] \($0)" })
         return Report(passed: passed, passedNames: passedNames, failed: failures)
     }
 

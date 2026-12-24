@@ -85,7 +85,7 @@ extension WorkbenchRootView {
         }
     }
 
-    func closeSession(nodeID: UUID, sessionID: UUID) {
+    func closeSession(nodeID: UUID, sessionID: TerminalTabID) {
         if nodeID == WorkbenchNodeItem.localMacNodeID {
             model.workbenchApp.localTabs[sessionID]?.requestClosePane(nil, in: ownerWindow?.window)
         } else {
@@ -102,10 +102,10 @@ struct WorkbenchRemoteTerminalStageHost: View, Equatable {
     let tabs: [SSHTerminalSession]
     let availableServers: [ServerDefinition]
     let toggleSFTP: () -> Void
-    let selectTab: (UUID) -> Void
-    let closeTab: (UUID) -> Void
+    let selectTab: (TerminalTabID) -> Void
+    let closeTab: (TerminalTabID) -> Void
     let addSameServerTab: () -> Void
-    let openTabInCurrentDirectory: (UUID) -> Void
+    let openTabInCurrentDirectory: (TerminalTabID) -> Void
     let openServerTab: (UUID) -> Void
     let stepSession: (Int) -> Void
     let selectSessionIndex: (Int) -> Void

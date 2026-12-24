@@ -57,9 +57,6 @@ extension WorkbenchRootView {
             onDeleteBot: { botID in
                 botStore.deleteBot(botID)
             },
-            onCloseSession: { nodeID, sessionID in
-                closeSession(nodeID: nodeID, sessionID: sessionID)
-            },
             onToggleSortMode: {
                 state.sessionSortMode = state.sessionSortMode.next
                 state.persistSessionSortMode(to: model.defaults, isDemo: model.isDemo)

@@ -318,7 +318,12 @@ extension AppModel {
     func shutdown(stopBackgroundDaemon: Bool = false) async {
         let shouldStopDaemon = stopBackgroundDaemon || stopBackgroundDaemonOnNextShutdown
         stopBackgroundDaemonOnNextShutdown = false
-        persistWorkspaceLayoutManifest()
+        // Observation may still be queued behind this same-turn shutdown. Seal the
+        // outgoing account before saving anything, without restoring the incoming one.
+        if trustedIdentityProvider.activeAccountID != nil {
+            let transition = synchronizeMeshAccount(meshController.status)
+            if transition.revokedAccountID == nil { persistWorkspaceLayoutManifest() }
+        }
         coldRestoreTask?.cancel()
         coldRestoreTask = nil
         isShuttingDown = true
@@ -350,6 +355,7 @@ extension AppModel {
         for state in states.values { state.isShuttingDown = true }
         for connection in connections.values { await connection.shutdown(evict: shouldStopDaemon) }
         await meshController.shutdown(stopBackgroundDaemon: shouldStopDaemon)
+        await revocationPurge?.value
         await services.shutdown()
     }
 

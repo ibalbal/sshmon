@@ -143,7 +143,10 @@ public actor BotCLIRunner {
             postExitDrainSeconds: Self.postExitPipeDrainSeconds,
             postTermKillDelaySeconds: Self.postTermKillDelaySeconds,
             onFinished: { [weak self] in
-                Task { await self?.removeRun(id: runID, token: token) }
+                Task {
+                    await self?.removeRun(id: runID, token: token)
+                    continuation.finish()
+                }
             }
         )
         continuation.onTermination = { @Sendable reason in
@@ -222,8 +225,8 @@ public actor BotCLIRunner {
                     continuation.yield(.failed(message: message, exitCode: nil))
                 }
             }
-            continuation.finish()
             await self?.removeRun(id: runID, token: token)
+            continuation.finish()
         }
         continuation.onTermination = { @Sendable reason in
             if case .cancelled = reason { task.cancel() }
@@ -274,8 +277,8 @@ public actor BotCLIRunner {
             } catch {
                 sink.finish(errorMessage: error.localizedDescription)
             }
-            continuation.finish()
             await self?.removeRun(id: runID, token: token)
+            continuation.finish()
         }
         continuation.onTermination = { @Sendable reason in
             if case .cancelled = reason { task.cancel() }

@@ -16,10 +16,10 @@ struct WorkspaceTerminalColumnHost: View, Equatable {
     let showsTrafficLightInset: Bool
     let toggleMonitorCollapsed: () -> Void
     let toggleSFTP: () -> Void
-    let selectTab: (UUID) -> Void
-    let closeTab: (UUID) -> Void
+    let selectTab: (TerminalTabID) -> Void
+    let closeTab: (TerminalTabID) -> Void
     let addSameServerTab: () -> Void
-    let openTabInCurrentDirectory: (UUID) -> Void
+    let openTabInCurrentDirectory: (TerminalTabID) -> Void
     let openServerTab: (UUID) -> Void
     let connect: () -> Void
     let collapse: () -> Void

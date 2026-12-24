@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import CryptoKit
 import Darwin
@@ -262,15 +263,16 @@ final class SFTPStagingAndAutoReconnectTests: XCTestCase {
 
         // Saving identical bytes must not trigger spurious uploads.
         try Data("PORT=8080\n".utf8).write(to: item.localURL, options: .atomic)
-        try await Task.sleep(for: .milliseconds(120))
+        await editManager.evaluateAndSyncIfNeeded(watchID: item.id)
         XCTAssertEqual(uploadedPayloads.count, 0)
 
+        let changes = AsyncStream<Int>.makeStream()
+        editManager.onItemsChanged = { items in
+            if let count = items.first?.syncedCount { changes.continuation.yield(count) }
+        }
         // Saving modified bytes triggers off-MainActor hash detection and invokes uploader.
         try Data("PORT=9090\n".utf8).write(to: item.localURL, options: .atomic)
-        for _ in 0..<60 {
-            if editManager.activeItems.first?.syncedCount == 1 { break }
-            try await Task.sleep(for: .milliseconds(25))
-        }
+        try await nextAirTTYTestEvent(changes.stream, "modified bytes uploaded") { $0 == 1 }
         XCTAssertEqual(editManager.activeItems.first?.syncedCount, 1)
         XCTAssertEqual(uploadedPayloads, [Data("PORT=9090\n".utf8)])
 

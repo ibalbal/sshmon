@@ -171,7 +171,7 @@ final class WorkbenchBrokerCoordinator {
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty } ?? env.toolName
             return WorkbenchPendingApproval(
-                id: env.approvalId, sessionID: Self.stableUUID(for: env.sessionId),
+                id: env.approvalId, requester: Self.requester(for: env.sessionId, in: state),
                 nodeID: target.id, nodeTitle: target.title,
                 agentKind: Self.mapAgentKind(env.agentKind) ?? .other,
                 toolName: env.toolName, commandPreview: preview,
@@ -189,12 +189,15 @@ final class WorkbenchBrokerCoordinator {
         guard !response.events.isEmpty else { return }
         var touched = false
         for event in response.events {
-            let sid = Self.stableUUID(for: event.sessionId)
+            // Events name the pane; the sidebar item and any bot are bound to its tab. A
+            // Bot's own run and a pane outside every local tab have no tab to update.
+            guard let paneID = Self.requester(for: event.sessionId, in: state).paneID,
+                  let tabID = state.localTab(containingPane: paneID)?.id else { continue }
             let mappedTurn = Self.mapTurnState(event.turnState)
-            if let live = state.localPTYSessions[sid], live.turnState != mappedTurn {
+            if let live = state.localPTYSessions[paneID], live.turnState != mappedTurn {
                 live.turnState = mappedTurn; touched = true
             }
-            if let idx = state.localSessions.firstIndex(where: { $0.id == sid }),
+            if let idx = state.localSessions.firstIndex(where: { $0.id == tabID }),
                state.localSessions[idx].turnState != mappedTurn {
                 let cur = state.localSessions[idx]
                 state.localSessions[idx] = WorkbenchSessionItem(
@@ -210,9 +213,17 @@ final class WorkbenchBrokerCoordinator {
                 )
                 touched = true
             }
-            state.botStore?.syncBrokerEvent(event, sessionID: sid)
+            state.botStore?.syncBrokerEvent(event, sessionID: tabID)
         }
         if touched { state.localPTYRevision &+= 1 }
+    }
+
+    /// The broker names a requester by the `AIRTTY_SESSION_ID` it was given: a pane's UUID,
+    /// or a Bot's own UUID for its CLI runs. This string boundary is where the kind is decided.
+    static func requester(for rawSessionID: String, in state: WorkbenchAppState) -> WorkbenchAgentRequester {
+        let id = stableUUID(for: rawSessionID)
+        if state.botStore?.bot(id: id) != nil { return .bot(id) }
+        return .pane(TerminalPaneID(id))
     }
 
     static func stableUUID(for rawSessionID: String) -> UUID {

@@ -1,3 +1,4 @@
+import SSHMonTestSupport
 import AppKit
 import Foundation
 import XCTest
@@ -33,7 +34,7 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
         }
 
         _ = store.sendConversationMessage("帮我检查当前仓库改动", for: bot.id)
-        try await waitUntil { store.bot(id: bot.id)?.status == .completed }
+        try await waitForAirTTYTerminalState("bot turn settles") { store.bot(id: bot.id)?.status == .completed }
 
         let updated = try XCTUnwrap(store.bot(id: bot.id))
         XCTAssertEqual(updated.primaryCLISessionRef, "claude-ref-991")
@@ -57,7 +58,7 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
         store.onIsViewingConversation = { _ in viewingChat }
 
         var spawnedCommand: String?
-        let childSID = UUID()
+        let childSID = TerminalTabID()
         store.onSpawnChildTerminal = { _, _, _, cmd in
             spawnedCommand = cmd
             return childSID
@@ -232,7 +233,7 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
             }
         }
         _ = store.sendConversationMessage("跑全量构建", for: bot.id)
-        try await waitUntil { store.bot(id: bot.id)?.status == .pausedQuota }
+        try await waitForAirTTYTerminalState("bot turn settles") { store.bot(id: bot.id)?.status == .pausedQuota }
         let paused = try XCTUnwrap(store.bot(id: bot.id))
         XCTAssertEqual(paused.resumeTask?.status, .pausedManual)
         XCTAssertEqual(paused.resumeTask?.resumeAtUnixMs, 0)
@@ -265,21 +266,10 @@ final class WorkbenchV31BotConversationTests: XCTestCase {
 
         let initialCount = first.messages.count
         _ = model.workbenchBotStore.sendConversationMessage("总结一下刚才的健康检查", for: first.id)
-        try await waitUntil(timeoutSeconds: 3.0) {
+        try await waitForAirTTYTerminalState("bot turn settles") {
             model.workbenchBotStore.bot(id: first.id)?.status == .completed
         }
         let after = try XCTUnwrap(model.workbenchBotStore.bot(id: first.id))
         XCTAssertGreaterThan(after.messages.count, initialCount + 1)
-    }
-
-    private func waitUntil(timeoutSeconds: TimeInterval = 2.0, condition: @MainActor () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        while !condition() {
-            if Date() >= deadline {
-                XCTFail("Timed out waiting for asynchronous Bot turn condition")
-                return
-            }
-            try await Task.sleep(for: .milliseconds(25))
-        }
     }
 }
