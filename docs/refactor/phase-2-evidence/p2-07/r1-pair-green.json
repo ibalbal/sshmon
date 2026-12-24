@@ -1,0 +1,165 @@
+{
+  "devices" : [
+    {
+      "architecture" : "arm64",
+      "deviceId" : "redacted",
+      "deviceName" : "My Mac",
+      "modelName" : "MacBook Pro",
+      "osBuildNumber" : "25G72",
+      "osVersion" : "26.6",
+      "platform" : "macOS"
+    }
+  ],
+  "testNodes" : [
+    {
+      "children" : [
+        {
+          "children" : [
+            {
+              "children" : [
+                {
+                  "duration" : "0.23s",
+                  "durationInSeconds" : 0.23193001747131348,
+                  "name" : "testBroadcastPasteWhileSiblingReconnectingSkipsSiblingShowsNoticeAndBlocksFollowUpEnter()",
+                  "nodeIdentifier" : "MacTerminalBroadcastTargetAndViewportTests/testBroadcastPasteWhileSiblingReconnectingSkipsSiblingShowsNoticeAndBlocksFollowUpEnter()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/MacTerminalBroadcastTargetAndViewportTests/testBroadcastPasteWhileSiblingReconnectingSkipsSiblingShowsNoticeAndBlocksFollowUpEnter",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "MacTerminalBroadcastTargetAndViewportTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/MacTerminalBroadcastTargetAndViewportTests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            },
+            {
+              "children" : [
+                {
+                  "duration" : "0.011s",
+                  "durationInSeconds" : 0.010545969009399414,
+                  "name" : "testChineseIMEPreeditPresentationHiddenCursorAnchorAndPaneSwitchIsolation()",
+                  "nodeIdentifier" : "MacTerminalInputIMEAccessibilityTests/testChineseIMEPreeditPresentationHiddenCursorAnchorAndPaneSwitchIsolation()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/MacTerminalInputIMEAccessibilityTests/testChineseIMEPreeditPresentationHiddenCursorAnchorAndPaneSwitchIsolation",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "MacTerminalInputIMEAccessibilityTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/MacTerminalInputIMEAccessibilityTests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            },
+            {
+              "children" : [
+                {
+                  "duration" : "0.0087s",
+                  "durationInSeconds" : 0.008683919906616211,
+                  "name" : "testAllKeyboardShortcutsOptionAsMetaShiftPagingAndDisconnectedReconnect()",
+                  "nodeIdentifier" : "MacTerminalParityCoverageTests/testAllKeyboardShortcutsOptionAsMetaShiftPagingAndDisconnectedReconnect()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/MacTerminalParityCoverageTests/testAllKeyboardShortcutsOptionAsMetaShiftPagingAndDisconnectedReconnect",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "MacTerminalParityCoverageTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/MacTerminalParityCoverageTests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            },
+            {
+              "children" : [
+                {
+                  "duration" : "0.052s",
+                  "durationInSeconds" : 0.052175045013427734,
+                  "name" : "testBroadcastInputMirrorsOrdinaryKeysEnterIMETextAndPasteWithoutSiblingRecursion()",
+                  "nodeIdentifier" : "MacTerminalPasteAndBroadcastTests/testBroadcastInputMirrorsOrdinaryKeysEnterIMETextAndPasteWithoutSiblingRecursion()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/MacTerminalPasteAndBroadcastTests/testBroadcastInputMirrorsOrdinaryKeysEnterIMETextAndPasteWithoutSiblingRecursion",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "MacTerminalPasteAndBroadcastTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/MacTerminalPasteAndBroadcastTests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            },
+            {
+              "children" : [
+                {
+                  "duration" : "0.05s",
+                  "durationInSeconds" : 0.05033302307128906,
+                  "name" : "testKittyLocalPageUpKeepsHistoryAndSendsNoOrphanRelease()",
+                  "nodeIdentifier" : "TerminalCoreEmulationTests/testKittyLocalPageUpKeepsHistoryAndSendsNoOrphanRelease()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/TerminalCoreEmulationTests/testKittyLocalPageUpKeepsHistoryAndSendsNoOrphanRelease",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "duration" : "0.049s",
+                  "durationInSeconds" : 0.04861605167388916,
+                  "name" : "testSingleClickAndCopyKeepHistoryPosition()",
+                  "nodeIdentifier" : "TerminalCoreEmulationTests/testSingleClickAndCopyKeepHistoryPosition()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/TerminalCoreEmulationTests/testSingleClickAndCopyKeepHistoryPosition",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "TerminalCoreEmulationTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/TerminalCoreEmulationTests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            },
+            {
+              "children" : [
+                {
+                  "duration" : "0.025s",
+                  "durationInSeconds" : 0.024713993072509766,
+                  "name" : "testLocalPageUpRepeatAfterShiftReleaseStaysInHistory()",
+                  "nodeIdentifier" : "TerminalKeyboardAndTypingTests/testLocalPageUpRepeatAfterShiftReleaseStaysInHistory()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/TerminalKeyboardAndTypingTests/testLocalPageUpRepeatAfterShiftReleaseStaysInHistory",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "duration" : "0.13s",
+                  "durationInSeconds" : 0.12823104858398438,
+                  "name" : "testRemoteArrowReleaseDuringIMEPreeditReachesKitty()",
+                  "nodeIdentifier" : "TerminalKeyboardAndTypingTests/testRemoteArrowReleaseDuringIMEPreeditReachesKitty()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/TerminalKeyboardAndTypingTests/testRemoteArrowReleaseDuringIMEPreeditReachesKitty",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "duration" : "0.096s",
+                  "durationInSeconds" : 0.09556794166564941,
+                  "name" : "testShiftKeyCombinationsAcrossKittyModifyOtherKeysStandardVTAndFocusRing()",
+                  "nodeIdentifier" : "TerminalKeyboardAndTypingTests/testShiftKeyCombinationsAcrossKittyModifyOtherKeysStandardVTAndFocusRing()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/TerminalKeyboardAndTypingTests/testShiftKeyCombinationsAcrossKittyModifyOtherKeysStandardVTAndFocusRing",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "TerminalKeyboardAndTypingTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests/TerminalKeyboardAndTypingTests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            }
+          ],
+          "name" : "SSHMonAppTests",
+          "nodeIdentifierURL" : "test://com.apple.xcode/SSHMon/SSHMonAppTests",
+          "nodeType" : "Unit test bundle",
+          "result" : "Passed"
+        }
+      ],
+      "name" : "SSHMon",
+      "nodeType" : "Test Plan",
+      "result" : "Passed"
+    }
+  ],
+  "testPlanConfigurations" : [
+    {
+      "configurationId" : "1",
+      "configurationName" : "Test Scheme Action"
+    }
+  ]
+}

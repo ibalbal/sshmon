@@ -1,0 +1,19 @@
+Test Suite 'Selected tests' started at 2026-12-23 20:57:23.625.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-23 20:57:23.626.
+Test Suite 'TerminalScrollPublicationTests' started at 2026-12-23 20:57:23.626.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testFullBufferTranslationAlternateAndFinallyTrimmedAnchor]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testFullBufferTranslationAlternateAndFinallyTrimmedAnchor]' passed (0.025 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testLeadingAndTrailingCountNeverDelayPositionOrResurrectHint]' started.
+/private/tmp/airtty07.IvksG3/pkgs/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalScrollPublicationTests.swift:60: error: -[SSHMonCoreTests.TerminalScrollPublicationTests testLeadingAndTrailingCountNeverDelayPositionOrResurrectHint] : XCTAssertEqual failed: ("5") is not equal to ("1")
+/private/tmp/airtty07.IvksG3/pkgs/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalScrollPublicationTests.swift:64: error: -[SSHMonCoreTests.TerminalScrollPublicationTests testLeadingAndTrailingCountNeverDelayPositionOrResurrectHint] : XCTAssertEqual failed: ("6") is not equal to ("5")
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testLeadingAndTrailingCountNeverDelayPositionOrResurrectHint]' failed (0.350 seconds).
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testOnlyAdmittedTypingAndPasteFollowLivePreference]' started.
+Test Case '-[SSHMonCoreTests.TerminalScrollPublicationTests testOnlyAdmittedTypingAndPasteFollowLivePreference]' passed (0.006 seconds).
+Test Suite 'TerminalScrollPublicationTests' failed at 2026-12-23 20:57:24.007.
+	 Executed 3 tests, with 2 failures (0 unexpected) in 0.381 (0.381) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' failed at 2026-12-23 20:57:24.007.
+	 Executed 3 tests, with 2 failures (0 unexpected) in 0.381 (0.381) seconds
+Test Suite 'Selected tests' failed at 2026-12-23 20:57:24.007.
+	 Executed 3 tests, with 2 failures (0 unexpected) in 0.381 (0.382) seconds
+Note: Some test targets reported failures:
+  - SSHMonKitPackageTests (XCTest)

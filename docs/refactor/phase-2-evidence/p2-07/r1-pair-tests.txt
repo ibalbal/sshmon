@@ -1,0 +1,2 @@
+-only-testing:SSHMonAppTests/TerminalKeyboardAndTypingTests/testLocalPageUpRepeatAfterShiftReleaseStaysInHistory
+-only-testing:SSHMonAppTests/TerminalKeyboardAndTypingTests/testRemoteArrowReleaseDuringIMEPreeditReachesKitty

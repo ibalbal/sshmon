@@ -425,7 +425,7 @@ extension TerminalSessionCore {
         // A cancelled restore may reject its snapshot. Retain only the local end transition.
         var next = state
         next.link = .ended(exitCode: nil, error: nil)
-        next.scroll = stateGuard.scrollState
+        next.scroll = scrollForPublication(stateGuard.scrollState)
         applyDirectState(next)
     }
 

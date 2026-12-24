@@ -111,6 +111,7 @@ extension SSHShellView {
     private func clearTransientInteractionStateForRebind() {
         orderedInputTailToken &+= 1
         pendingOrderedInputTail = nil
+        keyPressRoutes.removeAll()
         clearIMEComposition()
         cancelMomentumScrolling()
         clearLocalSelectionAnchors()
@@ -193,7 +194,7 @@ extension SSHShellView: MacTerminalViewEventDelegate {
         guard let driver else { return }
         switch input {
         case .key(let event):
-            emitKeyInput(event)
+            emitKeyInput(event, from: nil)
         case .mouse(let event):
             driver.send(.mouse(event))
         case .focus(let focused):

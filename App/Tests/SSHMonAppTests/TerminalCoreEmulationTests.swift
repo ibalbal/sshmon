@@ -31,6 +31,70 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     }
 
     @MainActor
+    func testKittyLocalPageUpKeepsHistoryAndSendsNoOrphanRelease() async throws {
+        let (session, pty, core) = try await makeLiveSession(name: "kitty-page")
+        defer { session.stop() }
+        let shell = session.terminal
+        pty.emitOutput("\u{1b}[>3u" + (1...100).map { "row \($0)\r\n" }.joined())
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "row 100")
+        let page = String(try XCTUnwrap(UnicodeScalar(NSPageUpFunctionKey)))
+        func event(_ type: NSEvent.EventType, flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                context: nil, characters: page, charactersIgnoringModifiers: page, isARepeat: false, keyCode: 116
+            ))
+        }
+        let start = pty.writtenData.count
+        shell.keyDown(with: try event(.keyDown, flags: [.shift, .function]))
+        let reading = core.state.scroll
+        XCTAssertTrue(reading.isUserScrolling)
+        shell.keyUp(with: try event(.keyUp, flags: [.shift, .function]))
+        await core.waitUntilParserIdle()
+        XCTAssertEqual(core.state.scroll, reading)
+        XCTAssertEqual(pty.writtenData.count, start)
+
+        // The same physical key without Shift belongs to the remote application.
+        shell.keyDown(with: try event(.keyDown, flags: [.function]))
+        shell.keyUp(with: try event(.keyUp, flags: [.function]))
+        await core.waitUntilParserIdle()
+        XCTAssertEqual(pty.writtenData.dropFirst(start).map { String(decoding: $0, as: UTF8.self) },
+                       ["\u{1b}[5~", "\u{1b}[5;1:3~"])
+    }
+
+    @MainActor
+    func testSingleClickAndCopyKeepHistoryPosition() async throws {
+        let (session, pty, core) = try await makeLiveSession(name: "history-copy")
+        defer { session.stop() }
+        pty.emitOutput((1...100).map { "row \($0)\r\n" }.joined())
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "row 100")
+        core.scroll(.toLine(0))
+        let reading = core.state.scroll
+        XCTAssertTrue(reading.isUserScrolling)
+        let shell = session.terminal
+        let host = StubMacTerminalSurfaceHost(frame: shell.bounds)
+        host.latestPresentedSnapshot = MacTerminalSnapshotFixture.makeSnapshot(lines: ["row 1"])
+        shell.surfaceHost = host
+        let clipboard = TestInMemoryClipboard()
+        shell.clipboard = clipboard
+        shell.selectAll(nil)
+        shell.copy(nil)
+        try await waitForAirTTYTerminalState("selected history copied") { clipboard.writeCount == 1 }
+        XCTAssertTrue(try XCTUnwrap(clipboard.string(forType: .string)).hasPrefix("row 1"))
+        XCTAssertEqual(core.state.scroll, reading)
+
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let click = try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: 12, y: shell.bounds.height - 8), modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+            ))
+            if type == .leftMouseDown { shell.mouseDown(with: click) } else { shell.mouseUp(with: click) }
+        }
+        let selected = await core.selectedText()
+        XCTAssertNil(selected)
+        XCTAssertEqual(core.state.scroll, reading)
+    }
+
+    @MainActor
     func testRealPTYRoundTripAndTerminalSize() async throws {
         _ = NSApplication.shared
         let (session, pty, core) = try await makeLiveSession(name: "roundtrip")
@@ -108,11 +172,9 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         }
         let targetLine = max(1, Int(Double(core.state.scroll.bottomLine) * 0.4))
         core.scroll(.toLine(targetLine))
-        terminal.notifyViewport()
-        try await waitForAirTTYTerminalState("scrolled back") { session.historyOffset > 0 }
+        XCTAssertEqual(core.historyOutputCount, 0)
         let previousOffset = terminal.scrollbackDistance
         XCTAssertGreaterThan(previousOffset, 0)
-        XCTAssertEqual(session.historyOffset, previousOffset)
 
         pty.emitOutput((1...8).map { "new output \($0)\r\n" }.joined())
         _ = try await waitForAirTTYTerminalOutput(session, containing: "new output 8")
@@ -121,9 +183,10 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         }
         XCTAssertEqual(terminal.scrollbackDistance, previousOffset + 8, "New logs must not steal the inspected viewport")
 
+        XCTAssertEqual(core.historyOutputCount, 8)
         session.returnToLatest()
         XCTAssertEqual(terminal.scrollbackDistance, 0)
-        XCTAssertFalse(session.hasNewOutput)
+        XCTAssertNil(core.historyOutputCount)
         pty.emitOutput("following again\r\n")
         _ = try await waitForAirTTYTerminalOutput(session, containing: "following again")
         XCTAssertEqual(terminal.scrollbackDistance, 0)

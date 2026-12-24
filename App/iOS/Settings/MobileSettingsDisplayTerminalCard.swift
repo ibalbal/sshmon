@@ -6,7 +6,7 @@ import SwiftUI
 struct MobileSettingsDisplayTerminalCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    let appearanceStore: TerminalAppearanceStore
+    @Bindable var appearanceStore: TerminalAppearanceStore
     @State private var fontStepTrigger = 0
 
     private var baseFontSize: CGFloat {
@@ -85,6 +85,19 @@ struct MobileSettingsDisplayTerminalCard: View {
                         displayFontSize: previewDisplayFontSize
                     )
                 }
+
+                Divider().overlay(MobilePalette.line)
+                Toggle(isOn: $appearanceStore.scrollToBottomOnInput) {
+                    Text("打字时回到底部")
+                        .font(MobileType.subheadlineStrong)
+                        .foregroundStyle(MobilePalette.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(minHeight: 44)
+                Text("关闭后，阅读历史时输入不会移动画面，用「回到最新」返回。")
+                    .font(MobileType.caption)
+                    .foregroundStyle(MobilePalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(14)
             .serverCard()

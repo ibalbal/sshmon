@@ -433,15 +433,6 @@ extension SSHTerminalSession {
             lastDeliveredQuotaHint = nil
         }
 
-        let scrollDist = max(0, state.scroll.bottomLine - state.scroll.topLine)
-        if historyOffset != scrollDist {
-            historyOffset = scrollDist
-        }
-        let scrolled = scrollDist > 0
-        if overlayState.isScrolledBack != scrolled {
-            overlayState.isScrolledBack = scrolled
-        }
-
         if let accessScope = state.controlState != nil ? attachedAccessScope(from: state) : nil,
            accessScope == .guest {
             checkpointPolicyNote = "共享访客 · 不保存画面"

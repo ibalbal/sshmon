@@ -441,7 +441,7 @@ final class LocalPTYSession: Identifiable {
                     }
                 },
                 inputFollowRequested: { [weak self] in
-                    self?.terminal.returnToLatest()
+                    self?.terminal.didFollowInput()
                 },
                 commandFinished: { [weak self] completion in
                     Task { @MainActor [weak self] in self?.onCommandFinished?(completion) }

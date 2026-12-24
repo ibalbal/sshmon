@@ -1,0 +1,64 @@
+import SwiftUI
+import SSHMonCore
+import SwiftTerm
+@main struct Runner: App {
+    @State var fixture: MobileIOSFeatureVerificationSuite.DirectoryFixture?
+    @State var model: MobileAppModel?
+    @State var session: MobileTerminalSessionController?
+    let transport = FakeTerminalPTYTransport()
+    let args = CommandLine.arguments
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if let f = fixture, let m = model {
+                    if args.contains("settings") {
+                        NavigationStack {
+                            ScrollView {
+                                MobileSettingsDisplayTerminalCard(appearanceStore: f.appearance).padding()
+                            }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle("设置")
+                        }.environment(m)
+                    } else if let session {
+                        MobileFullScreenTerminalView().environment(f.store).environment(m).environment(m.ecosystemStore).environment(m.fleetStore).environment(m.authStore).environment(m.cockpitStore).environment(m.orchestrationStore)
+                            .task { await showOutput(session) }
+                    }
+                } else {
+                    Text("AirTTY").task {
+                        do {
+                            let f = try MobileIOSFeatureVerificationSuite.DirectoryFixture()
+                            let m = MobileAppModel(autoBootstrap:false, terminalAppearanceStore:f.appearance,
+                                terminalCheckpointStore:f.checkpoints, terminalLayoutStore:f.store.layoutStore,
+                                authKeychainStore: MobileKeychainStore(service:"wire07",backend: MobileIOSFeatureVerificationSuite.IsolatedMemoryKeychainBackend()))
+                            if !args.contains("settings") {
+                                let ctrl = try await f.seed(nil, transport: transport)
+                                ctrl.title = "api · staging"
+                                _ = f.store.selectSession(ctrl.id)
+                                session = ctrl
+                            }
+                            model = m
+                            fixture = f
+                        } catch { print(error) }
+                    }
+                }
+            }
+            .environment(\.dynamicTypeSize, args.contains("ax") ? .accessibility1 : .large)
+            .preferredColorScheme(args.contains("dark") ? .dark : .light)
+        }
+    }
+    func showOutput(_ session: MobileTerminalSessionController) async {
+        do {
+            let lines = (0..<160).map { index in
+                let path = ["sessions", "health", "builds", "events"][index % 4]
+                return String(format:"22:08:%02d  ",index % 60) + "\u{1b}[32m200\u{1b}[0m  GET /v1/\(path)  \(index%25+3)ms\r\n"
+            }.joined()
+            let bytes = Data(lines.utf8)
+            let n = UInt64(bytes.count)
+            await transport.inject(.output(.init(bytes:bytes,kind:.live,offsets:0..<n,shellGeneration:1)))
+            try await MobileTerminalSessionControllerTests.waitUntil(description:"output") {
+                session.core.metrics.totalParsedBytes >= n && session.state.scroll.bottomLine > 10
+            }
+            session.core.scroll(.lines(-26))
+            let more = Data(String(repeating:"200 OK\r\n",count:128).utf8)
+            await transport.inject(.output(.init(bytes:more,kind:.live,offsets:n..<(n+UInt64(more.count)),shellGeneration:1)))
+        } catch { print(error) }
+    }
+}

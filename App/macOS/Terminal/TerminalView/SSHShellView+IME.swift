@@ -79,7 +79,7 @@ extension SSHShellView: @preconcurrency NSTextInputClient {
                textOverride: text,
                textKind: .normal
            ) {
-            emitKeyInput(keyEvent)
+            emitKeyInput(keyEvent, from: pendingEvent)
             return
         }
 

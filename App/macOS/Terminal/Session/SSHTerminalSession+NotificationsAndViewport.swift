@@ -130,17 +130,7 @@ extension SSHTerminalSession {
 
     func returnToLatest() {
         terminal.returnToLatest()
-        updateViewport(offset: 0, newOutput: false)
         terminal.requestFocusWhenAttached()
-    }
-
-    func updateViewport(offset: Int, newOutput: Bool) {
-        if historyOffset != offset { historyOffset = offset }
-        let scrolled = offset > 0
-        if overlayState.isScrolledBack != scrolled { overlayState.isScrolledBack = scrolled }
-        let pending = scrolled && (hasNewOutput || newOutput)
-        if hasNewOutput != pending { hasNewOutput = pending }
-        refreshStickyCommandBanner()
     }
 
     func clearScreen() {

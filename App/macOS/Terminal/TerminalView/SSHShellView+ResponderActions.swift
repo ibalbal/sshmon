@@ -169,6 +169,7 @@ extension SSHShellView {
     @objc func sshmonFocusNextPane(_ sender: Any?) { focusNextPaneRequested?() }
     @objc func sshmonFocusPreviousPane(_ sender: Any?) { focusPreviousPaneRequested?() }
     @objc func sshmonClearScrollback(_ sender: Any?) { contextClearScreen(sender) }
+    @objc func airttyJumpToLatest(_ sender: Any?) { returnToLatest() }
     @objc func sshmonZoomIn(_ sender: Any?) { fontAdjustment?(1) }
     @objc func sshmonZoomOut(_ sender: Any?) { fontAdjustment?(-1) }
     @objc func sshmonZoomReset(_ sender: Any?) { resetFontRequested?() }
@@ -213,6 +214,8 @@ extension SSHShellView {
         let hasSemanticBlocks = !blocks.isEmpty
         let hasCopyableLastCommand = Self.preferredLastCommandBlock(in: blocks) != nil
         switch item.action {
+        case #selector(airttyJumpToLatest(_:)):
+            return driver?.state.scroll.isUserScrolling == true
         case #selector(copy(_:)):
             return hasSelection
         case #selector(paste(_:)), #selector(contextPasteDirectly(_:)):

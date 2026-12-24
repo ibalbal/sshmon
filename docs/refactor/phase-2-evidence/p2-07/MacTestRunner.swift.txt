@@ -1,0 +1,5 @@
+import SwiftUI
+@main struct SSHMonMacApp: App {
+    static let demoMode = true
+    var body: some Scene { Settings { EmptyView() } }
+}

@@ -231,6 +231,7 @@
 - **P2 · RENDER-cadence 复审遗留**（Codex 12-23）：
   - 刷新率降到 30 Hz 后，期限计时器仍沿用上次实测的 120 Hz 周期（`TerminalFrameScheduler.swift:150-156,349-365`）。
   - GPU 暂时失败时的退避最长 250 ms，故障恢复阶段做不到「2 个刷新周期 + 50ms」。
+- **P2 · P2-07 失焦后松键丢失**（返工 1 独立复核，2026-12-24）：Mac 在 Kitty reportEvents 下按住已发往终端的键，切走焦点，再回到同一会话后松开。SSHShellView.swift:345 的 resignFirstResponder 会清空按键路由，远端可能收不到 release。后续需保证原会话收到配对的松开事件，同时避免把 release 送到其他会话。
 - **P2 · netd 子进程继承 HOME**（DATA-isolation 复审，12-23）：`MeshDaemonController+NetdLifecycle.swift:314-329` 已显式传入状态目录和 socket，但子进程仍会继承 HOME，其他基于用户目录的路径没有从结构上隔离。可以考虑在覆盖根下同时设置 HOME，或者让 netd 拒绝读取任何未显式传入的用户目录。
 - **P2 · 会话列表（SESSION-list 遗留，12-23）**：
   - 会话只在宿主上运行、本机没有打开标签时，标题只能显示「终端」。要显示前台命令名，需要 netd 在 PTY 会话信息里提供 foregroundCommand 字段（Go 契约）。
@@ -264,6 +265,19 @@
 - **P2 · MAS 本机面板的提示不一致**（叠卡 mas 门禁修正，2026-12-24）：在 MAS 版本里，新建本机面板时提示的是策略拒绝（`.policyDenied`）；冷恢复出来的本机面板走 `AirTTYLocalPTYSessionController.attachViaConnectionService` 中 `connectionService == nil` 的分支，提示的却是「本地连接服务尚未就绪」（`.daemonUnavailable`），而 MAS 版本根本没有本机终端。两处应统一成同一个结论，并告诉用户本机终端需要单独安装的组件（见 MAS 裁定 B）。
 
 ### 门禁偶发用例登记（2026-12-24 起；规则：同一用例第二次出现就开卡查根因）
-- **出现 1 次 · `MacDaemonLifecycleTests.testWithAppRelaunchesAChildThatExited76AtOnce`**（direct 20261224-100509-54717；单独重跑 3/3 通过）：期望退出码 76 之后不退避，实际记了 1.0 秒退避。猜测：App 察觉 netd 退出有两个来源，连接断开和进程退出码。如果连接断开先被当作崩溃处理，就会先退避，等退出码 76 到达时已经晚了。这是「两个来源」型竞态，用户影响是 netd 自我升级时偶尔多等 1 秒。
+- **出现 2 次（同族）· `MacDaemonLifecycleTests` App 与 netd 进程交接的时机** → **开卡查根因：DAEMON-handoff-timing**。两次都是单独重跑 3/3 通过：
+  - 20261224-100509-54717：`testWithAppRelaunchesAChildThatExited76AtOnce`，多出 1.0 秒退避。
+  - 20261224-115919-54879：`testChildWithSessionsStaysUntilIdleThenLaunchdTakesOver`，等「launchd 接管」超过 90 秒。
 - **出现 1 次 · Go `TestReplacedExecutableExitsWithBinaryReplaced`、`TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap`**（render-rebind direct 20261224-090338-35028，该次运行因源码中途变化已作废；单独重跑均为 3/3 通过）。
 - **出现 2 次 · SSHMonKit `testRealSocketHandoffUnderFullL2PreservesStrictFIFOForConcurrentWrites` / ConnectionPTYSessionsTests FIFO 交接**（mas 20261223-223220-10323、direct 20261224-085426-5065）：两次都发生在其他代理并行加压时。下次在机器空闲时再出现就开卡。
+- **P2 · 「回到最新」计数的两处小重复**（P2-07 gatefix 第 2 轮审查，2026-12-24）：
+  - 封顶数同时写在 `JumpToLatestHint.countCeiling` 和文案键 `"999+ 行新输出"` 里。
+  - `.newLines(count:capped:)` 中的 `capped` 可以从 `count` 推导出来。这是 Claude 卡片里的设计，应改为只带 `count`，再由一个计算属性判断是否封顶。
+- **P2 · 终端状态的观察粒度太粗**（P2-07 gatefix Codex 审查，2026-12-24）：
+  - 标签提示 `TerminalTabChip.swift:290` 读 `tabActivitySubtitle`。经 `controllerDeviceName`、`isObserverReadOnly`（`SSHTerminalSession+StateForwarding.swift:110,121`）读的是整份 `core.state`，所以滚动（`TerminalScrollPublication.swift:53` 里的 `withMutation(\.state)`）也会让标签重算。
+  - 这个问题早于 P2-07，不过同族的读取方很多。根治办法：在 Core 里按用途拆出细粒度的可观察投影（参照 `historyOutputCount` / `isHistoryOnly` 的做法），读取方只读自己那份。
+  - 和 P2-08 的性能复测一起评估。
+- **P2 · netd 恢复决策有两个来源**（DAEMON-handoff-timing 设计审查，Codex 对抗审查，2026-12-24；和 P3-00a 一起做）：
+  - 真实 App 里，连接断开（`MeshDaemonController.swift:322–325`）和子进程退出（`MeshDaemonController+NetdLifecycle.swift:350–359`）各自调用 `scheduleDaemonRecovery`，谁先调用谁生效。所以 76 可能被当成崩溃，多退避 1 秒；反过来，连接断开也可能绕过崩溃退避。
+  - Codex 建议的终态：由一个串行的生命周期协调器独占恢复决策。连接、退出、空闲、授权变化这些事件只提交事实，执行期间新到的事件留到下一轮处理。连接负责判断可达性，子进程的退出码决定重启时机。shutdown 是不可逆的终态。
+  - P3-00a 会重做 netd 的重启语义，届时一起设计。

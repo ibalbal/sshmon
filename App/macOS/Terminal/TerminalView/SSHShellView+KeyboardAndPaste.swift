@@ -16,6 +16,8 @@ extension SSHShellView {
             return superPerform(event)
         }
 
+        if !event.isARepeat { keyPressRoutes[event.keyCode] = .local }
+
         // Keep Shift+Tab inside the terminal when directly focused so AppKit key-view loop never steals focus.
         if event.keyCode == UInt16(kVK_Tab), mods == [.shift], window?.firstResponder === self, !hasMarkedText() {
             handleKeyDown(with: event)
@@ -131,7 +133,7 @@ extension SSHShellView {
             case kVK_UpArrow:
                 scrollToHistoryTop()
                 return true
-            case kVK_DownArrow:
+            case kVK_DownArrow, kVK_End:
                 returnToLatest()
                 return true
             case kVK_PageUp:
@@ -212,6 +214,9 @@ extension SSHShellView {
     }
 
     func handleKeyDown(with event: NSEvent) {
+        // Only emitting a physical press transfers its release to the terminal.
+        // Repeats and modifier changes cannot change the original destination.
+        if !event.isARepeat { keyPressRoutes[event.keyCode] = .local }
         guard acceptsShellInput else {
             if event.modifierFlags.intersection([.command, .control, .option]).isEmpty
                 && (event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter)) {
@@ -273,7 +278,7 @@ extension SSHShellView {
                 text: MacTerminalEventMapper.textForFunctionalKey(functional, event: event),
                 textKind: .normal
             )
-            emitKeyInput(keyEvent)
+            emitKeyInput(keyEvent, from: event)
             return
         }
 
@@ -284,7 +289,7 @@ extension SSHShellView {
                 optionAsMeta: optionAsMetaKey,
                 isComposing: false
             ) {
-                emitKeyInput(keyEvent)
+                emitKeyInput(keyEvent, from: event)
                 return
             }
         }
@@ -303,12 +308,13 @@ extension SSHShellView {
                optionAsMeta: optionAsMetaKey,
                isComposing: false
            ) {
-            emitKeyInput(fallback)
+            emitKeyInput(fallback, from: unconsumed)
         }
     }
 
     func handleKeyUp(with event: NSEvent) {
-        guard acceptsShellInput, !hasMarkedText() else { return }
+        guard keyPressRoutes.removeValue(forKey: event.keyCode) == .terminal,
+              acceptsShellInput else { return }
         if let keyEvent = MacTerminalEventMapper.keyEvent(
             from: event,
             eventType: .release,
@@ -346,22 +352,22 @@ extension SSHShellView {
         // moving focus away on unhandled control selectors during `interpretKeyEvents`.
         if selector == #selector(insertBacktab(_:)) {
             didEmitFromInterpretKeyEvents = true
-            emitKeyInput(TerminalKeyEvent(key: .functional(.tab), modifiers: [.shift]))
+            emitKeyInput(TerminalKeyEvent(key: .functional(.tab), modifiers: [.shift]), from: pendingKeyDownEvent)
             return
         }
         if selector == #selector(insertTab(_:)) {
             didEmitFromInterpretKeyEvents = true
-            emitKeyInput(TerminalKeyEvent(key: .functional(.tab)))
+            emitKeyInput(TerminalKeyEvent(key: .functional(.tab)), from: pendingKeyDownEvent)
             return
         }
         if selector == #selector(insertNewline(_:)) {
             didEmitFromInterpretKeyEvents = true
-            emitKeyInput(TerminalKeyEvent(key: .functional(.enter)))
+            emitKeyInput(TerminalKeyEvent(key: .functional(.enter)), from: pendingKeyDownEvent)
             return
         }
         if selector == #selector(deleteBackward(_:)) {
             didEmitFromInterpretKeyEvents = true
-            emitKeyInput(TerminalKeyEvent(key: .functional(.backspace)))
+            emitKeyInput(TerminalKeyEvent(key: .functional(.backspace)), from: pendingKeyDownEvent)
             return
         }
         if selector == #selector(cancelOperation(_:)) {
@@ -369,7 +375,7 @@ extension SSHShellView {
             if currentSearchQuery != nil {
                 dismissFindBar()
             } else {
-                emitKeyInput(TerminalKeyEvent(key: .functional(.escape)))
+                emitKeyInput(TerminalKeyEvent(key: .functional(.escape)), from: pendingKeyDownEvent)
             }
             return
         }
@@ -380,7 +386,14 @@ extension SSHShellView {
         surfaceHost?.updateInteraction(.inputActivity(sequence: inputEventSequence, at: .now))
     }
 
-    func emitKeyInput(_ keyEvent: TerminalKeyEvent) {
+    func emitKeyInput(_ keyEvent: TerminalKeyEvent, from event: NSEvent?) {
+        if let event {
+            if event.isARepeat {
+                guard keyPressRoutes[event.keyCode] == .terminal else { return }
+            } else {
+                keyPressRoutes[event.keyCode] = .terminal
+            }
+        }
         dispatchInteractiveInput(.key(keyEvent), recordActivity: true)
     }
 

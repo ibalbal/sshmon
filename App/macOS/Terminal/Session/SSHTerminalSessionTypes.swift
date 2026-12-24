@@ -138,9 +138,6 @@ extension SSHTerminalSession {
     @MainActor
     @Observable
     final class ViewportOverlayState {
-        var historyOffset = 0
-        var isScrolledBack = false
-        var hasNewOutput = false
         var canCopy = false
         var copiedBannerVisible = false
         var statusToastMessage: String?

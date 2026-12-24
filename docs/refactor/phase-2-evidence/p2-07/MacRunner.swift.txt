@@ -1,0 +1,83 @@
+import SwiftUI
+import AppKit
+import SSHMonCore
+import SSHMonShared
+import SwiftTerm
+
+@MainActor final class DemoWindow: NSWindow, MacWindowRenderThreadProviding {
+    lazy var host = MacWindowRenderHost(window: self, label: "P207")
+    var windowRenderThread: TerminalWindowRenderThread? { host.windowRenderThread }
+    var displayMaxRefreshRateHz: Int { host.displayMaxRefreshRateHz }
+    func refreshDisplayCadence(for view: NSView) { host.refreshDisplayCadence(for:view) }
+    func captureOffscreen(surface: TerminalRenderSurface, completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void) {
+        host.captureOffscreen(surface: surface, completion: completion)
+    }
+}
+@main @MainActor struct SSHMonMacApp {
+    static let demoMode = true
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let window = DemoWindow(contentRect:NSRect(x:0,y:0,width:940,height:640),styleMask:[.titled,.closable,.resizable], backing:.buffered,defer:false)
+        let route = AirTTYRoute(kind:.direct,engine:.sshcore,rttMs:6,observedAt:.now)
+        let service = FakeConnectionService(defaultRoute:route)
+        let server = ServerDefinition(name:"api · staging",host:"198.51.100.1",username:"ops")
+        let store = TerminalAppearanceStore(defaults:AirTTYPreferences())
+        store.fontSize = 15
+        let session = SSHTerminalSession(server:server,isDemo:false,useSavedCredentials:{false},connectionService:service,appearanceStore:store)
+        session.shellIntegrationAutoInject = false
+        session.isPresented = true
+        window.appearance = NSAppearance(named:.darkAqua)
+        window.title = "AirTTY  —  api · staging"
+        window.contentView = NSHostingView(rootView: VStack(spacing:0) {
+            HStack {
+                Label("ops@staging  ·  /srv/api",systemImage:"terminal")
+                Spacer()
+                TerminalAppearanceMenuButton(session:session,activeSession:session,mint:.mint,secondary:.secondary,openTabInCurrentDirectory:{ _ in })
+            }.padding(.horizontal,16).frame(height:38)
+            Divider()
+            ZStack(alignment:.bottomTrailing) {
+                TerminalEmulatorSurface(sessionID:session.id,view:session.terminal)
+                TerminalFloatingOverlayPills(session:session,isDark:true,primaryText:.primary,mint:.mint,pillBackground:.black,lineSeparator:.gray,reduceMotion:false,focusPane:{})
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.environment(\.locale,Locale(identifier:"zh-Hans")).preferredColorScheme(.dark))
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        app.activate(ignoringOtherApps:true)
+        Task { @MainActor in
+            do {
+            window.contentView?.layoutSubtreeIfNeeded()
+            session.start(target:.init(serverID:server.id.uuidString,host:server.host,port:22,username:"ops"),credentialSource:nil)
+            var events = service.openedPTYHandles.makeAsyncIterator()
+            guard let handle = await events.next(), let core = session.core else { fatalError("no pty") }
+            await service.emitRouteUpdate(route,forSession:handle.sessionID)
+            await service.emitStateUpdate(.connected,forSession:handle.sessionID)
+            let lines = (0..<150).map { index in
+                let path = ["sessions","health","builds","events"][index%4]
+                return String(format:"22:08:%02d  ",index%60) + "\u{1b}[36mapi\u{1b}[0m  \u{1b}[32m200\u{1b}[0m  GET /v1/\(path)\t  request=\(index+4330)  \(index%25+3)ms\r\n"
+            }.joined()
+            handle.emitOutput(lines)
+            while core.state.scroll.bottomLine < 80 { try await Task.sleep(for:.milliseconds(20)) }
+            core.scroll(.lines(-24))
+            handle.emitOutput(String(repeating:"200 OK\r\n",count:128))
+            while core.historyOutputCount == 0 { try await Task.sleep(for:.milliseconds(20)) }
+            try await Task.sleep(for:.seconds(1))
+            let dir = URL(fileURLWithPath:ProcessInfo.processInfo.environment["AIRTTY_DATA_ROOT"]!)
+            try "\(window.windowNumber)".write(to:dir.appendingPathComponent("id"),atomically:true,encoding:.utf8)
+            while !FileManager.default.fileExists(atPath:dir.appendingPathComponent("open").path) { try await Task.sleep(for:.milliseconds(100)) }
+            let timer = Timer(timeInterval:1,repeats:false) { _ in
+                MainActor.assumeIsolated {
+                    for w in NSApp.windows where w.isVisible {
+                        NSLog("VISIBLE %ld %@",w.windowNumber,NSStringFromRect(w.frame))
+                    }
+                }
+            }
+            RunLoop.main.add(timer,forMode:.common)
+            let point = NSPoint(x:window.contentView!.bounds.width-28,y:window.contentView!.bounds.height-19)
+            let click = NSEvent.mouseEvent(with:.leftMouseDown,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+            window.sendEvent(click)
+            } catch { NSLog("Capture failed %@",String(describing:error)); NSApp.terminate(nil) }
+        }
+        app.run()
+    }
+}

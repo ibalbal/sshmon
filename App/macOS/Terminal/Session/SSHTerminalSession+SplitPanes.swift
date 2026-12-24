@@ -25,7 +25,7 @@ extension SSHTerminalSession {
     }
 
     func configureTerminalCallbacks() {
-        terminal.viewportChanged = { [weak self] offset, newOutput in self?.updateViewport(offset: offset, newOutput: newOutput) }
+        terminal.viewportChanged = { [weak self] in self?.refreshStickyCommandBanner() }
         terminal.selectionDidChange = { [weak self] selected in
             if self?.canCopy != selected { self?.canCopy = selected }
         }

@@ -153,6 +153,10 @@ final class ITermResizeAndSmoothScrollTests: XCTestCase {
         XCTAssertTrue(view.performKeyEquivalent(with: try makeCommandKey(keyCode: 116, scalar: UnicodeScalar(NSPageUpFunctionKey)!)))
         XCTAssertEqual(driver.state.scroll.topLine, 0)
 
+        XCTAssertTrue(view.performKeyEquivalent(with: try makeCommandKey(keyCode: 119, scalar: UnicodeScalar(NSEndFunctionKey)!)))
+        XCTAssertEqual(driver.state.scroll.topLine, 60)
+        view.scrollToHistoryTop()
+
         XCTAssertTrue(view.performKeyEquivalent(with: try makeCommandKey(keyCode: 125, scalar: UnicodeScalar(NSDownArrowFunctionKey)!)))
         XCTAssertEqual(driver.state.scroll.topLine, 60)
         XCTAssertEqual(view.subrowOffset, 0, accuracy: 0.001)

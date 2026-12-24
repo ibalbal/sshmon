@@ -127,6 +127,10 @@ extension ApplicationDelegate {
         menu.addItem(makeMenuItem("团队治理与审计哈希链…", #selector(openWorkbenchTeamGovernance(_:)), ""))
         menu.addItem(makeMenuItem("审批审计日志…", #selector(openWorkbenchAuditLog(_:)), ""))
         menu.addItem(.separator())
+        menu.addItem(makeResponderMenuItem(
+            menuTr("回到最新"), #selector(SSHShellView.airttyJumpToLatest(_:)), String(UnicodeScalar(NSEndFunctionKey)!)
+        ))
+        menu.addItem(.separator())
         menu.addItem(makeResponderMenuItem(menuTr("放大终端字体"), #selector(SSHShellView.sshmonZoomIn(_:)), "="))
         menu.addItem(makeResponderMenuItem(menuTr("缩小终端字体"), #selector(SSHShellView.sshmonZoomOut(_:)), "-"))
         menu.addItem(makeResponderMenuItem(menuTr("实际字体大小"), #selector(SSHShellView.sshmonZoomReset(_:)), "0"))

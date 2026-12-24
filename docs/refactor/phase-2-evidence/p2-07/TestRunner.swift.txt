@@ -1,0 +1,18 @@
+import SwiftUI
+import UIKit
+@main struct Runner: App {
+    var body: some Scene {
+        WindowGroup {
+            Text("AirTTY").task {
+                var failed = 0
+                @MainActor func check(_ n: String, _ b: @MainActor () async throws -> Void) async {
+                    do { try await b(); print("PASS \(n)") } catch { failed += 1; print("FAIL \(n) \(error)") }
+                }
+                await MobileIOSFeatureVerificationSuite.runScrollChecks(checkAsync: check)
+                await check("P2-07 controller bridge and inertia") { try await MobileTerminalSessionControllerTests.testHostBridgeInteractions() }
+                print("FAILED \(failed)")
+                exit(failed == 0 ? 0 : 1)
+            }
+        }
+    }
+}
