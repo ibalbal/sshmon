@@ -23,6 +23,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         guard env["AIRTTY_RUN_TERMINAL_BENCH"] == "1" else { return }
 
+        _ = try await startBenchNetd()
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.regular)
 
@@ -109,6 +110,19 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
         let displayMode = hasLiveDisplay
             ? "live display TerminalWindowRenderThread (\(effectiveTargetFPS) Hz)"
             : "non-ticking/headless display -> \(effectiveTargetFPS) Hz DispatchSourceTimer + MacTerminalSurfaceView"
+        let pipeline = makePipelineProof()
+        guard pipeline.isolatedUnderTmp else {
+            throw NSError(
+                domain: "AirTTYBench", code: 7,
+                userInfo: [NSLocalizedDescriptionKey: "refusing data root \(pipeline.dataRoot)"]
+            )
+        }
+        notes.append(
+            "pipeline dataRoot=\(pipeline.dataRoot) socket=\(pipeline.controlSocketPath) netd=\(pipeline.netdCommands.joined(separator: " | "))"
+        )
+        notes.append(
+            "frame counter \(pipeline.frameCounter); screen max \(pipeline.screenMaximumFramesPerSecond) Hz; requested cadence \(pipeline.requestedCadenceHz) Hz"
+        )
         let report = BenchReport(
             timestampISO8601: ISO8601DateFormatter().string(from: Date()),
             pid: ProcessInfo.processInfo.processIdentifier,
@@ -124,7 +138,8 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
             concurrentSecondsTarget: concurrentSeconds,
             streamLinesPerSecPerSession: streamLinesPerSec,
             modes: results,
-            notes: notes
+            notes: notes,
+            pipeline: pipeline
         )
 
         let encoder = JSONEncoder()
@@ -157,6 +172,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
         let appearanceStore: TerminalAppearanceStore
         let localSession: LocalPTYSession?
         let sshSession: SSHTerminalSession?
+        var renderBridge: BenchWindowRenderBridge? = nil
 
         init(local: LocalPTYSession) {
             self.localSession = local
@@ -183,7 +199,9 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
         }
 
         func sendCommand(_ command: String) {
-            core?.send(.text(command + "\n"))
+            // A PTY in raw mode (zsh line editor) submits a line on CR.
+            // LF is echoed and left in the buffer.
+            core?.send(.text(command + "\r"))
         }
 
         func sendInterrupt() {
@@ -199,7 +217,18 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
             )
         }
 
+        /// The ready prompt is on the first rows. A bottom-only tail misses it on a tall window.
+        func headText(_ core: TerminalSessionCore) async -> String {
+            await core.waitUntilParserIdle()
+            let rows = max(24, terminal.currentLayout.rows)
+            return await core.screenText(
+                range: TerminalTextRange(startRow: 0, startCol: 0, endRow: rows + 8, endCol: Int.max)
+            )
+        }
+
         func stop() {
+            renderBridge?.invalidate()
+            renderBridge = nil
             if let localSession {
                 Task { @MainActor in await localSession.detach() }
             }
@@ -275,14 +304,18 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
         )
         window.title = title
         window.isReleasedWhenClosed = false
-        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         return window
     }
 
     @MainActor
     func attachAndWaitReady(_ managed: ManagedBenchSession, in window: NSWindow, scrollback: Int) async throws {
+        managed.renderBridge = installRenderBridge(on: window, label: window.title)
         window.contentView = managed.terminal
         window.contentView?.layoutSubtreeIfNeeded()
+        _ = window.makeFirstResponder(managed.terminal)
+        _ = await waitUntilRenderThreadAttached(managed.surfaceView)
         managed.appearanceStore.scrollbackLines = scrollback
 
         if let ssh = managed.sshSession {
@@ -290,10 +323,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
             ssh.start(focusOnConnect: false)
         }
         try await waitForBenchConnection(managed)
-        let suffix = String(UUID().uuidString.prefix(8))
-        let readyToken = "__AIRTTY_READY_\(suffix)__"
-        managed.sendCommand("printf '\\n%s%s\\n' '__AIRTTY_READY_' '\(suffix)__'")
-        try await waitForSentinel(readyToken, in: managed, timeout: airTTYRealProcessTestHangLimit)
+        try await submitReadyCommand(in: managed)
     }
 
     @MainActor
@@ -315,6 +345,63 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
                 throw NSError(domain: "AirTTYBench", code: 6, userInfo: [NSLocalizedDescriptionKey: failure.userFacingSummary])
             }
         }
+        // Input is dropped until this attachment is the controller. `canWrite`
+        // alone has been true while the published stamp still rejected the write.
+        if managed.core?.state.controlRole != .controller {
+            if let local = managed.localSession {
+                _ = await local.requestControl()
+            } else if let ssh = managed.sshSession {
+                _ = await ssh.requestControl()
+            }
+        }
+        try await waitForAirTTYTerminalState(
+            "benchmark write control",
+            timeout: airTTYRealProcessTestHangLimit,
+            diagnostics: {
+                let state = managed.core?.state
+                return "canWrite=\(state?.canWrite == true) role=\(String(describing: state?.controlRole)) link=\(String(describing: state?.link)) bytes=\(managed.core?.metrics.totalParsedBytes ?? 0) notice=\(String(describing: state?.inputNotice))"
+            }
+        ) {
+            managed.core?.state.canWrite == true && managed.core?.state.controlRole == .controller
+        }
+    }
+
+    /// One send can be rejected while the parser stamp catches up with the
+    /// delivered admission. Retry only while the PTY has not accepted the line.
+    @MainActor
+    func submitReadyCommand(in managed: ManagedBenchSession) async throws {
+        let suffix = String(UUID().uuidString.prefix(8))
+        let token = "__AIRTTY_READY_\(suffix)__"
+        let command = "printf '\\n%s%s\\n' '__AIRTTY_READY_' '\(suffix)__'"
+        var sent = 0
+        while sent < 5 {
+            sent += 1
+            if let core = managed.core { await core.waitUntilParserIdle() }
+            let before = managed.core?.metrics.totalParsedBytes ?? 0
+            managed.sendCommand(command)
+            try await Task.sleep(for: .milliseconds(400))
+            if let core = managed.core { await core.waitUntilParserIdle() }
+            let after = managed.core?.metrics.totalParsedBytes ?? 0
+            let pending = managed.core?.state.pendingInputBytes ?? 0
+            let head = if let core = managed.core { await managed.headText(core) } else { "" }
+            print("[AIRTTY-BENCH] ready-try=\(sent) bytes=\(before)->\(after) pending=\(pending) \(Self.inputSnapshot(managed)) text=\(Self.oneLine(head).prefix(180))")
+            if head.contains(token) || after > before || pending > 0 { break }
+        }
+        _ = try await waitForTerminalText(token, timeout: airTTYRealProcessTestHangLimit, core: { managed.core }) {
+            await managed.headText($0)
+        }
+    }
+
+    @MainActor
+    static func inputSnapshot(_ managed: ManagedBenchSession) -> String {
+        let state = managed.core?.state
+        return "canWrite=\(state?.canWrite == true) role=\(String(describing: state?.controlRole)) notice=\(String(describing: state?.inputNotice)) activity=\(String(describing: state?.activity)) link=\(String(describing: state?.link))"
+    }
+
+    nonisolated static func oneLine(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{1b}", with: "\\e")
+            .replacingOccurrences(of: "\r", with: "\\r")
+            .replacingOccurrences(of: "\n", with: "\\n")
     }
 
     @MainActor
