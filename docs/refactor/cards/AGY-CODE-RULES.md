@@ -40,3 +40,9 @@
 
 ## 不得擅自上传或下载大文件（用户 2026-12-22）
 以下操作一律不得执行：下载模拟器运行时（`xcodebuild -downloadPlatform`、`simctl runtime add`）、新建模拟器设备、下载工具链或大型依赖、上传任何文件到外部服务。如果确实需要，停下来，在报告的「质询」里写明要传什么、大约多大、为什么需要，由 Claude 问过用户后再定。
+
+## 数据隔离（2026-12-24 起，硬性）
+
+- 不得读、写、软链接或连接真实数据目录 `~/Library/Application Support/AirTTY`，也不得连接其中的 netd（`run/c.sock`）。测试和基准只用 `TEST_RUNNER_AIRTTY_DATA_ROOT="$(mktemp -d /tmp/airtty-app.XXXXXX)"`，并使用本工作区构建出的 netd。
+- 隔离环境起不来（权限被拒、缺 netd）时，停下并在报告里写明，不要改连真实 netd 来「凑出」数据。
+- 来由：PERF-memory 的基准把 `/tmp` 软链接指向了真实数据目录，并在用户的 netd 里留下了一个 shell 会话。
