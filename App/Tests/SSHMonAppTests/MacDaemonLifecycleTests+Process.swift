@@ -101,8 +101,8 @@ extension MacDaemonLifecycleTests {
     }
 
     /// The successor is listening, but its public socket is not published yet.
-    /// The exit has been reaped and the lock is free. Holding that publication
-    /// must not fail the first ensure or record a backoff.
+    /// Reaching parked means it already holds the state-directory lock. Recovery
+    /// stays unfinished until that socket is published, then adopts this pid only.
     @MainActor
     func testWithAppRelaunchAfter76WaitsUntilTheSocketIsPublished() async throws {
         let netd = try AirTTYFakeNetd()
@@ -113,11 +113,12 @@ extension MacDaemonLifecycleTests {
         let first = try await startChild(netd, controller)
         let hold = try netd.holdNextSocketPublication()
         addTeardownBlock { hold.release() }
+        let successorPID = 7601
+        netd.report(MeshDaemonStatus(running: true, pid: successorPID))
 
         try netd.exit(with: AirTTYDaemonExit.binaryReplaced.code)
         let exit = try await nextAirTTYTestEvent(first.exitEvents(), "first child exit", timeout: airTTYRealProcessTestHangLimit)
         XCTAssertEqual(exit, .binaryReplaced)
-        XCTAssertTrue(try netd.lockIsFree(), "waitpid has returned, so the state directory lock is released")
         try await hold.waitUntilParked()
         XCTAssertNil(AirTTYControlSocketIdentity(path: netd.socket.path), "the public socket is unpublished while the launch is held")
         try await waitForAirTTYTerminalState("successor launched", timeout: airTTYRealProcessTestHangLimit) {
@@ -126,13 +127,16 @@ extension MacDaemonLifecycleTests {
         XCTAssertNil(controller.lifecycleNotice)
         XCTAssertFalse(controller.bannerIsError, controller.bannerMessage)
         XCTAssertEqual(pauses.pauses, [], "an unpublished socket is not a failed ensure")
+        XCTAssertNotNil(controller.daemonRecoveryTask, "recovery is still waiting for the successor to publish")
+        XCTAssertNotEqual(controller.status.pid, successorPID, "the successor has not answered status yet")
         hold.release()
-        try await waitForAirTTYTerminalState("replacement child answered", timeout: airTTYRealProcessTestHangLimit) {
-            controller.spawnedDaemon.map { $0 !== first && controller.daemonRecoveryTask == nil } ?? false
+        try await waitForAirTTYTerminalState("successor answered with its own status", timeout: airTTYRealProcessTestHangLimit) {
+            controller.spawnedDaemon.map {
+                $0 !== first && controller.daemonRecoveryTask == nil && controller.status.pid == successorPID
+            } ?? false
         }
         XCTAssertEqual(pauses.pauses, [], "76 waits for no backoff step")
         XCTAssertEqual(try netd.launchArguments().count, 2)
-        XCTAssertTrue(controller.status.running)
     }
 
     /// F.1 #5: quitting the App closes the pipe; the child exits on its own
@@ -280,6 +284,9 @@ extension MacDaemonLifecycleTests {
         XCTAssertEqual(exit, .binaryReplaced)
         let restarting = try await nextAirTTYTestEvent(kickstarts, "launchd kickstart", timeout: airTTYRealProcessTestHangLimit)
         XCTAssertFalse(restarting, "launchd starts the idle netd without -k")
+        try await waitForAirTTYTerminalState("launchd netd answered status", timeout: airTTYRealProcessTestHangLimit) {
+            controller.status.pid == AirTTYFakeNetd.launchdStatusPID
+        }
         XCTAssertEqual(controller.runMode, .managed)
         XCTAssertEqual(agent.kickstarts, [false])
         XCTAssertNil(controller.spawnedDaemon)
