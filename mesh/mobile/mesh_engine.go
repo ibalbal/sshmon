@@ -182,7 +182,8 @@ func (e *MeshMobileEngine) restartDaemon(ctx context.Context, bundle AuthSession
 		return nil, err
 	}
 	state.bundle = &bundle
-	d, err := e.startDaemon(ctx)
+	// The commit phase is not affected by request cancellation.
+	d, err := e.startDaemon(context.WithoutCancel(ctx))
 	if err != nil {
 		return nil, err
 	}
