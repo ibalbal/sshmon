@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -114,6 +115,157 @@ func TestSecondDaemonExitsWithoutTouchingTheRunningOne(t *testing.T) {
 	next := startChildDaemon(t, ctx, stateDir, socket, &nextErr)
 	waitForSocket(t, ctx, socket)
 	stopChildDaemon(t, next)
+}
+
+// SIGTERM in the moment the control socket becomes connectable exits 0 and
+// removes that socket. The handler is already armed, so the signal cannot
+// fall through to the default kill.
+func TestSIGTERMAfterTheSocketIsPublishedExitsZeroAndRemovesIt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stateDir := t.TempDir()
+	socket := filepath.Join(testkit.ShortSocketTempDir(t), "s.sock")
+
+	var stderr bytes.Buffer
+	child := startChildDaemon(t, ctx, stateDir, socket, &stderr)
+	waitForSocket(t, ctx, socket)
+	if err := child.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatalf("daemon exit after SIGTERM: %v, stderr %q", err, stderr.String())
+	}
+	if code := child.ProcessState.ExitCode(); code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", code, stderr.String())
+	}
+	if _, err := os.Lstat(socket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("exited daemon left its socket: Lstat error = %v", err)
+	}
+}
+
+// SIGTERM while a second netd is waiting for the state-directory lock abandons
+// the wait: exit 0, and the holder keeps the socket and the lock.
+func TestSIGTERMWhileWaitingForTheLockExitsZeroWithoutTakingOver(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	stateDir := t.TempDir()
+	socket := filepath.Join(testkit.ShortSocketTempDir(t), "k.sock")
+
+	var holderErr bytes.Buffer
+	holder := startChildDaemon(t, ctx, stateDir, socket, &holderErr, "--lock-wait=0")
+	published := waitForSocket(t, ctx, socket)
+
+	var waiterErr bytes.Buffer
+	waiter := startChildDaemon(t, ctx, stateDir, socket, &waiterErr, "--lock-wait=forever")
+	waitUntilWaitingForStateLock(t, ctx, waiter, &waiterErr, stateDir, holder.Process.Pid)
+
+	if err := waiter.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := waiter.Wait(); err != nil {
+		t.Fatalf("waiter exit after SIGTERM: %v, stderr %q", err, waiterErr.String())
+	}
+	if code := waiter.ProcessState.ExitCode(); code != 0 {
+		t.Fatalf("waiter exit code = %d, want 0 (stderr %q)", code, waiterErr.String())
+	}
+	if current, err := os.Lstat(socket); err != nil || !os.SameFile(current, published) {
+		t.Fatalf("holder socket changed: %v, %v", current, err)
+	}
+	waitForSocket(t, ctx, socket)
+	if pid := stateLockHolderPID(stateDir); pid != holder.Process.Pid {
+		t.Fatalf("state lock holder = %d, want %d", pid, holder.Process.Pid)
+	}
+
+	var blockedErr bytes.Buffer
+	blocked := startChildDaemon(t, ctx, stateDir, socket, &blockedErr, "--lock-wait=0")
+	assertLockedExit(t, blocked.Wait(), &blockedErr)
+	stopChildDaemon(t, holder)
+}
+
+// stateLockFileName is the on-disk lock whose holder PID is the owner of the
+// state directory. The waiter has it open and has not replaced that PID.
+const stateLockFileName = "netd.lock"
+
+func waitUntilWaitingForStateLock(t *testing.T, ctx context.Context, waiter *exec.Cmd, stderr *bytes.Buffer, stateDir string, holderPID int) {
+	t.Helper()
+	lockPath := filepath.Join(stateDir, stateLockFileName)
+	for {
+		if processHasOpenFile(waiter.Process.Pid, lockPath) && stateLockHolderPID(stateDir) == holderPID {
+			return
+		}
+		if !processAlive(waiter.Process.Pid) {
+			t.Fatalf("waiter exited before the lock wait: stderr %q", stderr.String())
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("pid %d never waited on %s", waiter.Process.Pid, lockPath)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func stateLockHolderPID(stateDir string) int {
+	data, err := os.ReadFile(filepath.Join(stateDir, stateLockFileName))
+	if err != nil {
+		return 0
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		return 0
+	}
+	return pid
+}
+
+func processAlive(pid int) bool {
+	return syscall.Kill(pid, 0) == nil
+}
+
+func processHasOpenFile(pid int, path string) bool {
+	want := resolvedPath(path)
+	fdDir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
+	if fds, err := os.ReadDir(fdDir); err == nil {
+		for _, fd := range fds {
+			target, err := os.Readlink(filepath.Join(fdDir, fd.Name()))
+			if err == nil && resolvedPath(target) == want {
+				return true
+			}
+		}
+		return false
+	}
+	lsof, err := exec.LookPath("lsof")
+	if err != nil {
+		if _, statErr := os.Stat("/usr/sbin/lsof"); statErr == nil {
+			lsof = "/usr/sbin/lsof"
+		} else {
+			return false
+		}
+	}
+	lctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(lctx, lsof, "-a", "-p", strconv.Itoa(pid), "-Fn").Output()
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		name, ok := strings.CutPrefix(line, "n")
+		if !ok || name == "" {
+			continue
+		}
+		if i := strings.Index(name, " ("); i >= 0 {
+			name = name[:i]
+		}
+		if resolvedPath(name) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func resolvedPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
 }
 
 // A start that overlaps the previous instance's exit ends with one ready

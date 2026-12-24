@@ -122,6 +122,12 @@ func resolveDarwinDefaultStateDir(homeDir string) string {
 var errDefaultPathsInTest = errors.New("netd daemon under go test needs --state-dir and --control-socket")
 
 func runDaemonCmd(args []string) error {
+	// One signal owner for the whole daemon command, armed before the lock
+	// wait and before Start. A signal while waiting abandons the lock; once
+	// this process owns the daemon, the same signal Closes it.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	stateDir := fs.String("state-dir", "", "State directory (0700)")
@@ -172,12 +178,26 @@ func runDaemonCmd(args []string) error {
 		STUNAddr2:     *stun2,
 		LockWait:      time.Duration(lockWait),
 		Executable:    image,
+		Context:       ctx,
 	})
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
 		return err
 	}
+	// The lock is ours. A signal that arrived while the daemon was built
+	// shuts it down before Start publishes the socket.
+	if ctx.Err() != nil {
+		return d.Close()
+	}
 	if err := d.Start(); err != nil {
-		_ = d.Close()
+		if closeErr := d.Close(); closeErr != nil {
+			return closeErr
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
 		return err
 	}
 	if *exitWithParent {
@@ -188,14 +208,10 @@ func runDaemonCmd(args []string) error {
 		}()
 	}
 
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-
 	select {
-	case <-sigCh:
+	case <-ctx.Done():
 	case <-d.ShutdownCh():
 	}
-	signal.Stop(sigCh)
 	if err := d.Close(); err != nil {
 		return err
 	}

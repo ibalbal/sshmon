@@ -1,6 +1,7 @@
 package netd
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -65,7 +66,7 @@ func TestSecondDaemonForStateDirFailsBeforeBindingSocket(t *testing.T) {
 // and takes the lock as soon as the holder lets go.
 func TestLockWaitForeverOutlastsAFiniteWaitAndTakesOver(t *testing.T) {
 	stateDir := t.TempDir()
-	holder, err := acquireStateDirLock(stateDir, 0)
+	holder, err := acquireStateDirLock(context.Background(), stateDir, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,14 +78,14 @@ func TestLockWaitForeverOutlastsAFiniteWaitAndTakesOver(t *testing.T) {
 	waiter := make(chan result, 1)
 	go func() {
 		close(started)
-		lock, err := acquireStateDirLock(stateDir, LockWaitForever)
+		lock, err := acquireStateDirLock(context.Background(), stateDir, LockWaitForever)
 		waiter <- result{lock, err}
 	}()
 	<-started
 
 	const finite = 150 * time.Millisecond
 	begin := time.Now()
-	if lock, err := acquireStateDirLock(stateDir, finite); !errors.Is(err, ErrStateDirLocked) {
+	if lock, err := acquireStateDirLock(context.Background(), stateDir, finite); !errors.Is(err, ErrStateDirLocked) {
 		lock.Release()
 		t.Fatalf("finite wait = %v, want ErrStateDirLocked", err)
 	}
@@ -104,4 +105,74 @@ func TestLockWaitForeverOutlastsAFiniteWaitAndTakesOver(t *testing.T) {
 		t.Fatalf("unbounded wait after release: %v", got.err)
 	}
 	got.lock.Release()
+}
+
+// Cancelling the wait returns before this process becomes the holder, and the
+// process that already holds the lock keeps it.
+func TestCancelledLockWaitDoesNotTakeTheLock(t *testing.T) {
+	stateDir := t.TempDir()
+	holder, err := acquireStateDirLock(context.Background(), stateDir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Release()
+
+	already, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
+	if lock, err := acquireStateDirLock(already, stateDir, LockWaitForever); !errors.Is(err, context.Canceled) {
+		if lock != nil {
+			lock.Release()
+		}
+		t.Fatalf("already-cancelled wait = %v, want context.Canceled", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{})
+	type result struct {
+		lock *stateDirLock
+		err  error
+	}
+	waiter := make(chan result, 1)
+	go func() {
+		close(started)
+		lock, err := acquireStateDirLock(ctx, stateDir, LockWaitForever)
+		waiter <- result{lock, err}
+	}()
+	<-started
+
+	if lock, err := acquireStateDirLock(context.Background(), stateDir, 150*time.Millisecond); !errors.Is(err, ErrStateDirLocked) {
+		if lock != nil {
+			lock.Release()
+		}
+		t.Fatalf("finite wait while the cancelled waiter is blocked = %v, want ErrStateDirLocked", err)
+	}
+	select {
+	case got := <-waiter:
+		if got.lock != nil {
+			got.lock.Release()
+		}
+		t.Fatalf("waiter returned before cancel: %v", got.err)
+	default:
+	}
+
+	cancel()
+	select {
+	case got := <-waiter:
+		if got.lock != nil {
+			got.lock.Release()
+			t.Fatal("cancelled wait held the lock")
+		}
+		if !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("cancelled wait = %v, want context.Canceled", got.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("lock wait ignored cancellation")
+	}
+
+	if lock, err := acquireStateDirLock(context.Background(), stateDir, 0); !errors.Is(err, ErrStateDirLocked) {
+		if lock != nil {
+			lock.Release()
+		}
+		t.Fatalf("holder lost the lock after the cancelled wait: %v", err)
+	}
 }
