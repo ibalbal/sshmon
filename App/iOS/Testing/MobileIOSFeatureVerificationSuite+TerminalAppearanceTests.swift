@@ -291,7 +291,9 @@ extension MobileIOSFeatureVerificationSuite {
                 cardHost.overrideUserInterfaceStyle = (scheme == .dark) ? .dark : .light
                 window.rootViewController = cardHost; settleHostLayout(window, host: cardHost)
                 let fitted = cardHost.sizeThatFits(in: CGSize(width: 390, height: UIView.layoutFittingExpandedSize.height))
-                guard fitted.height >= 140, fitted.height < 900 else {
+                // 2026-12-24 裁定：< 1400 只防止这张卡布局失控，不是产品上限。
+                // AX5 终端字号封顶由 258 行单独断言。下限 140 不变。
+                guard fitted.height >= 140, fitted.height < 1400 else {
                     throw TestFailure("Settings card height out of bounds for \(name): \(fitted.height)")
                 }
                 try saveSnapshot(of: cardHost.view, size: CGSize(width: 390, height: ceil(fitted.height)), named: name)

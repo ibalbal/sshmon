@@ -17,9 +17,9 @@ final class JumpToLatestPrototypeTests: XCTestCase {
         // Following the bottom never shows a hint, even if a stale count arrives.
         XCTAssertEqual(JumpToLatestHint(isUserScrolling: false, unseenLinesBelow: 40, isAlternateScreen: false), .hidden)
         XCTAssertEqual(JumpToLatestHint(isUserScrolling: true, unseenLinesBelow: 0, isAlternateScreen: false), .quiet)
-        XCTAssertEqual(JumpToLatestHint(isUserScrolling: true, unseenLinesBelow: 1, isAlternateScreen: false), .newLines(label: "1"))
-        XCTAssertEqual(JumpToLatestHint(isUserScrolling: true, unseenLinesBelow: 999, isAlternateScreen: false), .newLines(label: "999"))
-        XCTAssertEqual(JumpToLatestHint(isUserScrolling: true, unseenLinesBelow: 1_000, isAlternateScreen: false), .newLines(label: "999+"))
+        XCTAssertEqual(JumpToLatestHint(isUserScrolling: true, unseenLinesBelow: 1, isAlternateScreen: false), .newLines(count: 1, capped: false))
+        XCTAssertEqual(JumpToLatestHint(isUserScrolling: true, unseenLinesBelow: 999, isAlternateScreen: false), .newLines(count: 999, capped: false))
+        XCTAssertEqual(JumpToLatestHint(isUserScrolling: true, unseenLinesBelow: 1_000, isAlternateScreen: false), .newLines(count: 1_000, capped: true))
     }
 
     func testAlternateScreenNeverShowsHistoryHint() {
@@ -29,18 +29,36 @@ final class JumpToLatestPrototypeTests: XCTestCase {
 
     func testJumpClearsCountAndHidesHint() {
         var fixture = JumpToLatestFixture.initial(for: .newOutput)
-        XCTAssertEqual(fixture.hint, .newLines(label: "128"))
+        XCTAssertEqual(fixture.hint, .newLines(count: 128, capped: false))
         fixture.jumpToLatest()
         XCTAssertEqual(fixture.hint, .hidden)
         XCTAssertEqual(fixture.unseenLinesBelow, 0)
     }
 
-    func testCopy() {
-        let copy = JumpToLatestCopy(locale: zh)
-        XCTAssertEqual(copy.jumpToLatest, "回到最新")
-        XCTAssertEqual(copy.newLines("128"), "128 行新输出")
-        XCTAssertEqual(copy.scrollOnInputTitle, "打字时回到底部")
-        XCTAssertEqual(JumpToLatestCopy(locale: Locale(identifier: "en")).newLines("999+"), "999+ New Lines")
+    func testCopy() throws {
+        // The lproj is the catalog Text reads. Plural category follows `locale`, not the process language.
+        let zh = try languageBundle("zh-Hans")
+        let en = try languageBundle("en")
+        let zhLocale = Locale(identifier: "zh-Hans")
+        let enLocale = Locale(identifier: "en")
+        let one = 1
+        let many = 128
+        XCTAssertEqual(String(localized: "回到最新", bundle: zh, locale: zhLocale), "回到最新")
+        XCTAssertEqual(String(localized: "\(one) 行新输出", bundle: zh, locale: zhLocale), "1 行新输出")
+        XCTAssertEqual(String(localized: "\(many) 行新输出", bundle: zh, locale: zhLocale), "128 行新输出")
+        XCTAssertEqual(String(localized: "999+ 行新输出", bundle: zh, locale: zhLocale), "999+ 行新输出")
+        XCTAssertEqual(String(localized: "打字时回到底部", bundle: zh, locale: zhLocale), "打字时回到底部")
+        XCTAssertEqual(String(localized: "关闭后，阅读历史时输入不会移动画面，用「回到最新」返回。", bundle: zh, locale: zhLocale), "关闭后，阅读历史时输入不会移动画面，用「回到最新」返回。")
+        XCTAssertEqual(String(localized: "回到最新", bundle: en, locale: enLocale), "Jump to Latest")
+        XCTAssertEqual(String(localized: "\(one) 行新输出", bundle: en, locale: enLocale), "1 New Line")
+        XCTAssertEqual(String(localized: "\(many) 行新输出", bundle: en, locale: enLocale), "128 New Lines")
+        XCTAssertEqual(String(localized: "999+ 行新输出", bundle: en, locale: enLocale), "999+ New Lines")
+        XCTAssertEqual(String(localized: "关闭后，阅读历史时输入不会移动画面，用「回到最新」返回。", bundle: en, locale: enLocale), "When off, input won’t move the view while you read history; use Jump to Latest to return.")
+    }
+
+    private func languageBundle(_ code: String) throws -> Bundle {
+        let path = try XCTUnwrap(Bundle.main.path(forResource: code, ofType: "lproj"), code)
+        return try XCTUnwrap(Bundle(path: path), code)
     }
 
     func testExportMacSnapshots() throws {

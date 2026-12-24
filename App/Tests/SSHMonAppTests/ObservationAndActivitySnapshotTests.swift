@@ -114,6 +114,7 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
         let core = try XCTUnwrap(session.core)
         pty.emitOutput((1...100).map { "row-\($0)\r\n" }.joined())
         _ = try await waitForAirTTYTerminalOutput(session, containing: "row-100")
+
         let tabChipInvalidations = FlagBox()
         withObservationTracking {
             _ = session.tabActivityState
@@ -126,14 +127,13 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
         }
 
         // Viewport scrollback, text selection, and RTT updates must NOT invalidate TerminalTabChip observers.
+        // New output is intentionally absent: a line of output changes tab activity, which the chip shows.
         core.scroll(.lines(-24))
-        pty.emitOutput("new-line\r\n")
-        try await waitForAirTTYTerminalState("new output") { core.historyOutputCount == 1 }
         session.terminal.selectionDidChange?(true)
         await service.emitRouteUpdate(.init(kind: .direct, engine: .sshcore, rttMs: 37, observedAt: .now), forSession: pty.sessionID)
         session.sessionSnapshot = .init(route: .init(kind: .direct, rttMs: 37, observedAt: .now), state: .connected)
-        XCTAssertEqual(session.terminal.scrollbackDistance, 25)
-        XCTAssertEqual(core.historyOutputCount, 1)
+        XCTAssertEqual(session.terminal.scrollbackDistance, 24)
+        XCTAssertEqual(core.historyOutputCount, 0)
         XCTAssertTrue(session.canCopy)
         XCTAssertEqual(session.latencyMilliseconds, 37)
         XCTAssertEqual(
@@ -143,11 +143,21 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
         )
 
         // Updating active command / activity via core MUST notify TerminalTabChip observers.
+        let activityInvalidations = FlagBox()
+        withObservationTracking {
+            _ = session.tabActivityState
+            _ = session.tabDisplayLabel()
+            _ = session.hasUnreadOutput
+            _ = session.hasCompletedUnreadTask
+            _ = session.bellActive
+        } onChange: {
+            activityInvalidations.count += 1
+        }
         pty.emitOutput("\u{1b}]133;C\u{07}\u{1b}]0;htop\u{07}")
         try await waitForAirTTYTerminalState("tab activity updated") {
             session.tabActivityState == .runningCommand && session.activeCommand == "htop"
         }
-        XCTAssertGreaterThanOrEqual(tabChipInvalidations.count, 1)
+        XCTAssertGreaterThanOrEqual(activityInvalidations.count, 1)
     }
 
     @MainActor
