@@ -77,7 +77,7 @@ extension AppModel {
         }
     }
 
-    func commandsForTab(_ id: UUID) -> [MacSessionCommand] {
+    func commandsForTab(_ id: TerminalTabID) -> [MacSessionCommand] {
         if let tab = workbenchApp.localTabs[id] { return tab.displaySession.terminal.sessionCommands() }
         return session(byTabID: id)?.splitContainer.displaySession.terminal.sessionCommands() ?? []
     }

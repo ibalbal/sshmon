@@ -55,14 +55,14 @@ struct TerminalSessionManagementIPadMultiPaneView: View {
             Button {
                 store.splitFocusedPane(axis: .horizontal)
             } label: {
-                Label("\(store.paneCount) / \(TerminalSplitTree.maxLeaves)", systemImage: "square.grid.2x2")
+                Label("\(store.paneCount) / \(TerminalSessionManagementSplitTree.maxLeaves)", systemImage: "square.grid.2x2")
                     .airttyConnectionPromptFont(.callout, weight: .medium)
                     .monospacedDigit()
                     .padding(.horizontal, 10)
                     .frame(minHeight: TerminalSessionManagementStyle.minTarget)
             }
             .buttonStyle(.bordered)
-            .accessibilityLabel("窗格布局，已用 \(store.paneCount) / \(TerminalSplitTree.maxLeaves)")
+            .accessibilityLabel("窗格布局，已用 \(store.paneCount) / \(TerminalSessionManagementSplitTree.maxLeaves)")
 
             Button {
                 store.companionPane = store.companionPane == .none ? .diff : .none
@@ -126,7 +126,7 @@ struct TerminalSessionManagementIPadMultiPaneView: View {
         }
     }
 
-    private func splitNodeView(_ node: TerminalSplitTree.Node) -> AnyView {
+    private func splitNodeView(_ node: TerminalSessionManagementSplitTree.Node) -> AnyView {
         switch node {
         case let .leaf(paneID):
             return AnyView(paneTile(paneID))

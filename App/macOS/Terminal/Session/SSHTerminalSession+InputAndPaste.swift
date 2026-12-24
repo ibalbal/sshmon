@@ -9,9 +9,9 @@ extension SSHTerminalSession {
         for session: SSHTerminalSession,
         tabsProvider: @escaping () -> [SSHTerminalSession],
         addSameServerTab: @escaping () -> Void,
-        openTabInCurrentDirectory: ((UUID) -> Void)? = nil,
-        closeTab: @escaping (UUID) -> Void,
-        selectTab: @escaping (UUID) -> Void
+        openTabInCurrentDirectory: ((TerminalTabID) -> Void)? = nil,
+        closeTab: @escaping (TerminalTabID) -> Void,
+        selectTab: @escaping (TerminalTabID) -> Void
     ) {
         let tabID = session.tabID
         if let openTabInCurrentDirectory {

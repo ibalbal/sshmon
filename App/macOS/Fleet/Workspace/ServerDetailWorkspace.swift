@@ -13,10 +13,10 @@ struct ServerDetailWorkspace: View {
     var toggleSFTP: () -> Void = {}
     var collapseSFTP: () -> Void = {}
     var toggleMonitorCollapsed: () -> Void = {}
-    var selectTerminalTab: (UUID) -> Void = { _ in }
-    var closeTerminalTab: (UUID) -> Void = { _ in }
+    var selectTerminalTab: (TerminalTabID) -> Void = { _ in }
+    var closeTerminalTab: (TerminalTabID) -> Void = { _ in }
     var addSameServerTab: () -> Void = {}
-    var openTabInCurrentDirectory: (UUID) -> Void = { _ in }
+    var openTabInCurrentDirectory: (TerminalTabID) -> Void = { _ in }
     var openServerTab: (UUID) -> Void = { _ in }
     var onColumnWidthsAdjusted: ((CGFloat?, CGFloat?) -> Void)? = nil
 

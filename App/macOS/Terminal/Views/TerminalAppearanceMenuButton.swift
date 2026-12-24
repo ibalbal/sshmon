@@ -8,7 +8,7 @@ struct TerminalAppearanceMenuButton: View {
     let activeSession: SSHTerminalSession
     let mint: Color
     let secondary: Color
-    let openTabInCurrentDirectory: (UUID) -> Void
+    let openTabInCurrentDirectory: (TerminalTabID) -> Void
 
     var body: some View {
         let activeTabState = activeSession.tabState

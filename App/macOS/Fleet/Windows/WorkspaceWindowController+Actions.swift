@@ -102,7 +102,7 @@ extension WorkspaceWindowController {
         resolved.activate()
     }
 
-    func selectTab(_ tabID: UUID) {
+    func selectTab(_ tabID: TerminalTabID) {
         guard let target = openTabs.first(where: { $0.tabID == tabID }) else { return }
         currentHostID = target.server.id
         terminalSession?.isPresented = false
@@ -138,7 +138,7 @@ extension WorkspaceWindowController {
         selectTab(created.tabID)
     }
 
-    func openTabInCurrentDirectory(from sourceTabID: UUID) {
+    func openTabInCurrentDirectory(from sourceTabID: TerminalTabID) {
         let sourceTab = openTabs.first(where: { $0.tabID == sourceTabID }) ?? terminalSession
         let hostID = sourceTab?.server.id ?? currentHostID
         guard let created = model.createAdditionalTerminalSession(for: hostID) else { return }
@@ -225,17 +225,17 @@ extension WorkspaceWindowController {
 
     /// Prompts for confirmation bound to the session's live attachment identity when closing an
     /// individual tab (`⌘W`), delegating confirm-target termination & tab removal to `AppModel`.
-    func requestCloseTab(_ tabID: UUID) {
+    func requestCloseTab(_ tabID: TerminalTabID) {
         guard openTabs.contains(where: { $0.tabID == tabID }) else { return }
         model.requestCloseRemoteTab(tabID, in: window)
     }
 
-    func closeTab(_ tabID: UUID) {
+    func closeTab(_ tabID: TerminalTabID) {
         requestCloseTab(tabID)
     }
 
     /// Removes a tab whose termination/forget has already settled (`.forgotten`) in `AppModel`.
-    func removeClosedTabFromWindow(_ tabID: UUID) {
+    func removeClosedTabFromWindow(_ tabID: TerminalTabID) {
         guard let idx = openTabs.firstIndex(where: { $0.tabID == tabID }) else { return }
         let removed = openTabs.remove(at: idx)
         removed.isPresented = false
@@ -341,7 +341,7 @@ extension WorkspaceWindowController {
         guard !hasCleanedUp else { return }
         hasCleanedUp = true
         presentation.finish()
-        var detachedByID: [UUID: SSHTerminalSession] = [:]
+        var detachedByID: [TerminalTabID: SSHTerminalSession] = [:]
         var detachedTabs: [SSHTerminalSession] = []
         for tab in openTabs where detachedByID[tab.tabID] == nil {
             detachedByID[tab.tabID] = tab

@@ -98,7 +98,7 @@ final class AppModel {
     var workspaceWindows: [WorkspaceWindowController] = []
     var terminalSessions: [SSHTerminalSession] = []
     var sftpSessions: [SFTPSessionKey: SSHSFTPSession] = [:]
-    var activeTerminalByHost: [UUID: UUID] = [:]
+    var activeTerminalByHost: [UUID: TerminalTabID] = [:]
     let portForwards = AirTTYPortForwardStore()
     @ObservationIgnored var nextTerminalInstanceByHost: [UUID: Int] = [:]
     @ObservationIgnored private var lastMeshStatusSignature: String?

@@ -9,13 +9,13 @@ import SSHMonCore
 /// Only `MacTerminalCloseConfirmation` can construct this value (`fileprivate init`).
 /// Every App-layer call to `forget(.terminating(expecting:))` requires this value.
 struct MacConfirmedTermination: Sendable, Equatable {
-    let expectedIdentities: [UUID: TerminalAttachmentIdentity]
+    let expectedIdentities: [TerminalPaneID: TerminalAttachmentIdentity]
 
-    fileprivate init(expectedIdentities: [UUID: TerminalAttachmentIdentity]) {
+    fileprivate init(expectedIdentities: [TerminalPaneID: TerminalAttachmentIdentity]) {
         self.expectedIdentities = expectedIdentities
     }
 
-    func expectedIdentity(for paneID: UUID) -> TerminalAttachmentIdentity? {
+    func expectedIdentity(for paneID: TerminalPaneID) -> TerminalAttachmentIdentity? {
         expectedIdentities[paneID]
     }
 }
@@ -132,7 +132,7 @@ final class MacTerminalCloseConfirmation {
 
     func confirmCloseRemoteTab(
         title: String,
-        liveIdentities: [UUID: TerminalAttachmentIdentity],
+        liveIdentities: [TerminalPaneID: TerminalAttachmentIdentity],
         in preferredWindow: NSWindow?,
         onConfirm: @escaping @MainActor (MacConfirmedTermination) -> Void
     ) {
@@ -149,7 +149,7 @@ final class MacTerminalCloseConfirmation {
 
     func confirmCloseSplitPane(
         title: String,
-        paneID: UUID,
+        paneID: TerminalPaneID,
         identity: TerminalAttachmentIdentity,
         in preferredWindow: NSWindow?,
         onConfirm: @escaping @MainActor (MacConfirmedTermination) -> Void
@@ -165,7 +165,7 @@ final class MacTerminalCloseConfirmation {
 
     func confirmCloseLocalSession(
         title: String,
-        sessionID: UUID,
+        sessionID: TerminalPaneID,
         identity: TerminalAttachmentIdentity,
         in preferredWindow: NSWindow?,
         onConfirm: @escaping @MainActor (MacConfirmedTermination) -> Void

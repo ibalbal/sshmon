@@ -15,7 +15,7 @@ extension WorkbenchBotStore {
         resumePrimaryRef: Bool = false,
         nodeName: String,
         now: Date = Date()
-    ) -> UUID? {
+    ) -> TerminalTabID? {
         guard let idx = bots.firstIndex(where: { $0.id == botID }) else { return nil }
         let bot = bots[idx]
         let trimmedDir = workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -105,7 +105,7 @@ extension WorkbenchBotStore {
     @discardableResult
     func syncManualTerminalOutput(
         botID: UUID,
-        sessionID: UUID,
+        sessionID: TerminalTabID,
         command: String? = nil,
         exitCode: Int? = nil,
         excerpt: String? = nil,
@@ -128,7 +128,7 @@ extension WorkbenchBotStore {
     @discardableResult
     func recordTerminalOutput(
         botID: UUID,
-        sessionID: UUID,
+        sessionID: TerminalTabID,
         command: String?,
         exitCode: Int?,
         excerpt: String?,
@@ -187,7 +187,7 @@ extension WorkbenchBotStore {
 
     /// Auto-syncs a completed OSC 133 command inside a Bot-owned child terminal into main `对话`.
     func syncTerminalCommandCompletion(
-        sessionID: UUID,
+        sessionID: TerminalTabID,
         command: String,
         exitCode: Int?,
         excerpt: String?,
@@ -206,7 +206,7 @@ extension WorkbenchBotStore {
     }
 
     /// Bridges daemon `CanonicalAgentEvent` completion/error notifications from a child CLI PTY into `对话`.
-    func syncBrokerEvent(_ event: CanonicalAgentEvent, sessionID: UUID, now: Date = Date()) {
+    func syncBrokerEvent(_ event: CanonicalAgentEvent, sessionID: TerminalTabID, now: Date = Date()) {
         guard let idx = bots.firstIndex(where: {
             !$0.status.isArchived
                 && ($0.sessionIDs.contains(sessionID) || $0.terminalLinks.contains(where: { $0.sessionID == sessionID }))

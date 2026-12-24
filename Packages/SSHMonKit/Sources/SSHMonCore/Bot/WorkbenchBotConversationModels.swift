@@ -157,7 +157,8 @@ public struct WorkbenchBotMessage: Identifiable, Codable, Equatable, Hashable, S
     public var title: String?
     public var text: String
     public var nodeID: UUID?
-    public var sessionID: UUID?
+    /// The tab the message is about. Tab-level: it survives pane replacement.
+    public var sessionID: TerminalTabID?
     public var engine: String?
     public var status: WorkbenchBotStepStatus
     public var toolName: String?
@@ -176,7 +177,7 @@ public struct WorkbenchBotMessage: Identifiable, Codable, Equatable, Hashable, S
         title: String? = nil,
         text: String = "",
         nodeID: UUID? = nil,
-        sessionID: UUID? = nil,
+        sessionID: TerminalTabID? = nil,
         engine: String? = nil,
         status: WorkbenchBotStepStatus = .completed,
         toolName: String? = nil,
@@ -226,7 +227,7 @@ public struct WorkbenchBotMessage: Identifiable, Codable, Equatable, Hashable, S
             title: try c.decodeIfPresent(String.self, forKey: .title),
             text: try c.decodeIfPresent(String.self, forKey: .text) ?? "",
             nodeID: try c.decodeIfPresent(UUID.self, forKey: .nodeID),
-            sessionID: try c.decodeIfPresent(UUID.self, forKey: .sessionID),
+            sessionID: try c.decodeIfPresent(TerminalTabID.self, forKey: .sessionID),
             engine: try c.decodeIfPresent(String.self, forKey: .engine),
             status: try c.decodeIfPresent(WorkbenchBotStepStatus.self, forKey: .status) ?? .completed,
             toolName: try c.decodeIfPresent(String.self, forKey: .toolName),
@@ -268,9 +269,10 @@ public struct WorkbenchBotMessage: Identifiable, Codable, Equatable, Hashable, S
 
 /// Persistent metadata linking one Bot-owned child Metal PTY terminal session back to its parent Bot.
 public struct WorkbenchBotTerminalLink: Identifiable, Codable, Equatable, Hashable, Sendable {
-    public var id: UUID { sessionID }
+    public var id: TerminalTabID { sessionID }
 
-    public var sessionID: UUID
+    /// The Bot-owned tab.
+    public var sessionID: TerminalTabID
     public var nodeID: UUID
     public var engine: String
     public var label: String
@@ -283,7 +285,7 @@ public struct WorkbenchBotTerminalLink: Identifiable, Codable, Equatable, Hashab
     public var updatedAtUnixMs: Int64
 
     public init(
-        sessionID: UUID,
+        sessionID: TerminalTabID,
         nodeID: UUID,
         engine: String = "auto",
         label: String = "",
@@ -321,7 +323,7 @@ public struct WorkbenchBotTerminalLink: Identifiable, Codable, Equatable, Hashab
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
-            sessionID: try c.decode(UUID.self, forKey: .sessionID),
+            sessionID: try c.decode(TerminalTabID.self, forKey: .sessionID),
             nodeID: try c.decodeIfPresent(UUID.self, forKey: .nodeID) ?? WorkbenchBot.defaultLocalNodeID,
             engine: try c.decodeIfPresent(String.self, forKey: .engine) ?? "auto",
             label: try c.decodeIfPresent(String.self, forKey: .label) ?? "",
@@ -386,7 +388,7 @@ extension WorkbenchBot {
     }
 
     /// Removes the linked metadata record for `sessionID`, if present.
-    public mutating func removeTerminalLink(sessionID: UUID) {
+    public mutating func removeTerminalLink(sessionID: TerminalTabID) {
         terminalLinks.removeAll { $0.sessionID == sessionID }
     }
 

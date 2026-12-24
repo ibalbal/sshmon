@@ -19,10 +19,10 @@ struct TerminalStageView: View {
     var tabs: [SSHTerminalSession] = []
     var availableServers: [ServerDefinition] = []
     var toggleSFTP: () -> Void = {}
-    var selectTab: (UUID) -> Void = { _ in }
-    var closeTab: (UUID) -> Void = { _ in }
+    var selectTab: (TerminalTabID) -> Void = { _ in }
+    var closeTab: (TerminalTabID) -> Void = { _ in }
     var addSameServerTab: () -> Void = {}
-    var openTabInCurrentDirectory: ((UUID) -> Void)?
+    var openTabInCurrentDirectory: ((TerminalTabID) -> Void)?
     var openServerTab: (UUID) -> Void = { _ in }
     var stepSession: ((Int) -> Void)?
     var selectSessionIndex: ((Int) -> Void)?
@@ -37,10 +37,10 @@ struct TerminalStageView: View {
         tabs: [SSHTerminalSession] = [],
         availableServers: [ServerDefinition] = [],
         toggleSFTP: @escaping () -> Void = {},
-        selectTab: @escaping (UUID) -> Void = { _ in },
-        closeTab: @escaping (UUID) -> Void = { _ in },
+        selectTab: @escaping (TerminalTabID) -> Void = { _ in },
+        closeTab: @escaping (TerminalTabID) -> Void = { _ in },
         addSameServerTab: @escaping () -> Void = {},
-        openTabInCurrentDirectory: ((UUID) -> Void)? = nil,
+        openTabInCurrentDirectory: ((TerminalTabID) -> Void)? = nil,
         openServerTab: @escaping (UUID) -> Void = { _ in },
         stepSession: ((Int) -> Void)? = nil,
         selectSessionIndex: ((Int) -> Void)? = nil,

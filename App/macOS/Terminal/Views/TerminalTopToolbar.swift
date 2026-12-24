@@ -20,10 +20,10 @@ struct TerminalTopToolbar: View {
     let reduceMotion: Bool
     let toggleMonitorCollapsed: () -> Void
     let toggleSFTP: () -> Void
-    let selectTab: (UUID) -> Void
-    let closeTab: (UUID) -> Void
+    let selectTab: (TerminalTabID) -> Void
+    let closeTab: (TerminalTabID) -> Void
     let addSameServerTab: () -> Void
-    let openTabInCurrentDirectory: (UUID) -> Void
+    let openTabInCurrentDirectory: (TerminalTabID) -> Void
     let openServerTab: (UUID) -> Void
     let connect: () -> Void
     let collapse: () -> Void
@@ -57,9 +57,9 @@ struct TerminalTopToolbar: View {
             for t in effectiveTabs { counts[t.server.id, default: 0] += 1 }
             return counts
         }()
-        let sameServerOrdinals: [UUID: Int] = {
+        let sameServerOrdinals: [TerminalTabID: Int] = {
             var seenPerServer: [UUID: Int] = [:]
-            var ordinals: [UUID: Int] = [:]
+            var ordinals: [TerminalTabID: Int] = [:]
             for t in effectiveTabs {
                 let next = (seenPerServer[t.server.id] ?? 0) + 1
                 seenPerServer[t.server.id] = next

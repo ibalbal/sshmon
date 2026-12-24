@@ -32,7 +32,7 @@ struct TerminalSessionManagementIPadSplitControlsView: View {
                         .airttyConnectionPromptFont(.headline, weight: .semibold)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 8)
-                    Text(verbatim: "\(store.paneCount) / \(TerminalSplitTree.maxLeaves)")
+                    Text(verbatim: "\(store.paneCount) / \(TerminalSessionManagementSplitTree.maxLeaves)")
                         .airttyConnectionPromptFont(.caption, weight: .semibold, design: .monospaced)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)

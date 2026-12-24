@@ -74,7 +74,7 @@ public struct TerminalWorkspaceLayoutSnapshot: Codable, Equatable, Sendable {
     public static let currentVersion = 1
 
     public let version: Int
-    public let splitTree: TerminalSplitTree?
+    public let splitTree: MobileSplitTree?
     public let companionPane: TerminalStore.CompanionPaneKind?
     public let companionFraction: Double
     public let activeSessionID: UUID?
@@ -82,7 +82,7 @@ public struct TerminalWorkspaceLayoutSnapshot: Codable, Equatable, Sendable {
     public let sessionHints: [SessionHint]
 
     public init(
-        splitTree: TerminalSplitTree?,
+        splitTree: MobileSplitTree?,
         companionPane: TerminalStore.CompanionPaneKind?,
         companionFraction: Double,
         activeSessionID: UUID?,

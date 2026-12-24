@@ -3,7 +3,7 @@ import SSHMonCore
 
 extension MonitorDockSession {
     func resolvedVisibleTabs() -> [SSHTerminalSession] {
-        var seen = Set<UUID>()
+        var seen = Set<TerminalTabID>()
         var result: [SSHTerminalSession] = []
         for tabID in visibleTerminalTabIDs where seen.insert(tabID).inserted {
             if let tab = model.session(byTabID: tabID), ids.contains(tab.server.id) {
@@ -16,7 +16,7 @@ extension MonitorDockSession {
         return result
     }
 
-    func ensureHostTabsVisible(_ id: UUID, preferredTabID: UUID? = nil) {
+    func ensureHostTabsVisible(_ id: UUID, preferredTabID: TerminalTabID? = nil) {
         guard ids.contains(id) else { return }
         var hostSessions = model.standaloneSessions(for: id)
         if hostSessions.isEmpty, let created = model.prepareSharedTerminal(for: id) {
@@ -69,7 +69,7 @@ extension MonitorDockSession {
         activateTerminal?()
     }
 
-    func openTabInCurrentDirectory(from sourceTabID: UUID) {
+    func openTabInCurrentDirectory(from sourceTabID: TerminalTabID) {
         guard let sourceTab = model.session(byTabID: sourceTabID),
               ids.contains(sourceTab.server.id),
               let created = model.createAdditionalTerminalSession(for: sourceTab.server.id) else { return }
@@ -110,7 +110,7 @@ extension MonitorDockSession {
         }
     }
 
-    func selectTerminalTab(_ tabID: UUID) {
+    func selectTerminalTab(_ tabID: TerminalTabID) {
         guard let tab = model.session(byTabID: tabID), ids.contains(tab.server.id) else { return }
         if !visibleTerminalTabIDs.contains(tabID) {
             visibleTerminalTabIDs.append(tabID)
@@ -130,7 +130,7 @@ extension MonitorDockSession {
         activateTerminal?()
     }
 
-    func closeTerminalTab(_ tabID: UUID) {
+    func closeTerminalTab(_ tabID: TerminalTabID) {
         let currentIndex = visibleTerminalTabIDs.firstIndex(of: tabID)
         let closedHostID = model.session(byTabID: tabID)?.server.id
         visibleTerminalTabIDs.removeAll { $0 == tabID }

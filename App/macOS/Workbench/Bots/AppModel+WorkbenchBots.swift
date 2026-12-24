@@ -81,7 +81,7 @@ extension AppModel {
         }
     }
 
-    func promoteBotSession(_ sessionID: UUID, from botID: UUID, in controller: WorkbenchWindowController?) {
+    func promoteBotSession(_ sessionID: TerminalTabID, from botID: UUID, in controller: WorkbenchWindowController?) {
         guard workbenchBotStore.detachSessionToStandalone(sessionID, from: botID) else { return }
         if let nodeID = nodeID(forSessionID: sessionID), let controller {
             selectWorkbenchSession(nodeID: nodeID, sessionID: sessionID, in: controller)
@@ -106,10 +106,11 @@ extension AppModel {
             #endif
         }()
         let coordinator = WorkbenchQuotaCoordinator(isDemo: isDemo, daemonClient: daemonClient)
-        coordinator.onQuotaExhausted = { [weak self] sessionID, snapshot, healthyEngines in
-            guard let self else { return }
+        // Quota is tab-level: the pane's tab, found through its owner, decides which Bot relays.
+        coordinator.onQuotaExhausted = { [weak self] paneID, snapshot, healthyEngines in
+            guard let self, let tabID = self.tabID(containingPane: paneID) else { return }
             _ = self.workbenchBotStore.handleQuotaExhausted(
-                sessionID: sessionID, snapshot: snapshot, healthyEngines: healthyEngines
+                tabID: tabID, snapshot: snapshot, healthyEngines: healthyEngines
             )
             self.notifyWorkspaceSessionsChanged()
         }
@@ -118,7 +119,7 @@ extension AppModel {
         return coordinator
     }
 
-    func nodeID(forSessionID sessionID: UUID) -> UUID? {
+    func nodeID(forSessionID sessionID: TerminalTabID) -> UUID? {
         if workbenchApp.localSessions.contains(where: { $0.id == sessionID }) {
             return WorkbenchNodeItem.localMacNodeID
         }
@@ -206,13 +207,13 @@ extension AppModel {
         selectWorkbenchBot(botID, stageMode: .conversation, in: controller)
     }
 
-    func switchBotActiveSession(botID: UUID, sessionID: UUID, in controller: WorkbenchWindowController? = nil) {
+    func switchBotActiveSession(botID: UUID, sessionID: TerminalTabID, in controller: WorkbenchWindowController? = nil) {
         selectWorkbenchBot(botID, stageMode: .terminal(sessionID), in: controller)
     }
 
     func openOrFocusBotChildCLI(
         botID: UUID,
-        preferredSessionID: UUID? = nil,
+        preferredSessionID: TerminalTabID? = nil,
         openInSplit: Bool = false,
         in controller: WorkbenchWindowController? = nil
     ) {
@@ -221,7 +222,7 @@ extension AppModel {
         let store = workbenchBotStore
         guard let bot = store.bot(id: botID) else { return }
 
-        let targetSessionID: UUID?
+        let targetSessionID: TerminalTabID?
         if let preferred = preferredSessionID, bot.sessionIDs.contains(preferred) {
             targetSessionID = preferred
         } else if let existing = bot.sessionForDisplay(selected: wb.selectedSessionID) ?? bot.sessionIDs.first {
@@ -308,7 +309,7 @@ extension AppModel {
         goal: String,
         nodeID: UUID,
         directory: String?,
-        existingSessionID: UUID? = nil,
+        existingSessionID: TerminalTabID? = nil,
         in controller: WorkbenchWindowController? = nil
     ) -> WorkbenchBot? {
         let trimmed = goal.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -323,7 +324,7 @@ extension AppModel {
         return bot
     }
 
-    func latestStandaloneSessionID(for nodeID: UUID) -> UUID? {
+    func latestStandaloneSessionID(for nodeID: UUID) -> TerminalTabID? {
         let owned = workbenchApp.botStore?.ownedSessionIDs ?? []
         if nodeID == WorkbenchNodeItem.localMacNodeID {
             return WorkbenchStageResolution.fallbackStandaloneSessionID(
@@ -347,12 +348,29 @@ extension AppModel {
         return standaloneSessions(for: nodeID).count
     }
 
+    /// The requesters whose approvals belong to a Bot: every pane of its tabs, local or
+    /// remote, and the Bot itself.
+    func requesters(boundTo bot: WorkbenchBot) -> Set<WorkbenchAgentRequester> {
+        let panes = bot.sessionIDs.flatMap { tabID in
+            workbenchApp.localTabs[tabID]?.leafIDs ?? session(byTabID: tabID)?.splitContainer.leafIDs ?? []
+        }
+        return Set(panes.map(WorkbenchAgentRequester.pane) + [.bot(bot.id)])
+    }
+
+    /// The Bot behind an agent request: the Bot itself, or the Bot owning the asking pane's tab.
+    func bot(requesting requester: WorkbenchAgentRequester) -> WorkbenchBot? {
+        switch requester {
+        case .bot(let id): workbenchBotStore.bot(id: id)
+        case .pane(let paneID): tabID(containingPane: paneID).flatMap { workbenchBotStore.bot(owningSession: $0) }
+        }
+    }
+
     func enableBotAutonomousAndApprove(_ approval: WorkbenchPendingApproval) {
         guard approval.allowsWorkspaceGrant else {
             resolveWorkbenchApproval(approval, decision: .allowOnce)
             return
         }
-        if let bot = workbenchBotStore.bot(owningSession: workbenchApp.boundSessionID(forPane: approval.sessionID)) {
+        if let bot = bot(requesting: approval.requester) {
             workbenchBotStore.updateApprovalMode(.autonomous, for: bot.id)
         }
         resolveWorkbenchApproval(approval, decision: .allowWorkspace)

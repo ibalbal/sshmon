@@ -15,7 +15,7 @@ struct MacWorkspaceLayoutManifest: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 2
 
     struct LeafRecord: Codable, Equatable, Sendable {
-        let sessionID: UUID
+        let sessionID: TerminalPaneID
         let serverID: UUID
         let isLocal: Bool
         let ptySessionID: String?
@@ -24,7 +24,7 @@ struct MacWorkspaceLayoutManifest: Codable, Equatable, Sendable {
         let splitPaneSlot: Int
 
         init(
-            sessionID: UUID,
+            sessionID: TerminalPaneID,
             serverID: UUID,
             isLocal: Bool,
             ptySessionID: String? = nil,
@@ -43,14 +43,14 @@ struct MacWorkspaceLayoutManifest: Codable, Equatable, Sendable {
     }
 
     struct TabRecord: Codable, Equatable, Sendable {
-        let tabID: UUID
+        let tabID: TerminalTabID
         let serverID: UUID
         let isLocal: Bool
         let splitTree: TerminalSplitTree
         let leaves: [LeafRecord]
 
         init(
-            tabID: UUID,
+            tabID: TerminalTabID,
             serverID: UUID,
             isLocal: Bool,
             splitTree: TerminalSplitTree,
@@ -83,7 +83,7 @@ struct MacWorkspaceLayoutManifest: Codable, Equatable, Sendable {
         let kind: Kind
         let frameString: String?
         let selectedNodeID: UUID?
-        let selectedTabID: UUID?
+        let selectedTabID: TerminalTabID?
         /// Owned tabs for `.workspace` windows only. Always `nil` (and omitted in JSON) for
         /// `.workbench` windows because all Workbench windows share `workbenchTabs`.
         let tabs: [TabRecord]?
@@ -93,7 +93,7 @@ struct MacWorkspaceLayoutManifest: Codable, Equatable, Sendable {
             kind: Kind,
             frameString: String?,
             selectedNodeID: UUID?,
-            selectedTabID: UUID?,
+            selectedTabID: TerminalTabID?,
             tabs: [TabRecord]?
         ) {
             self.windowID = windowID
@@ -108,7 +108,7 @@ struct MacWorkspaceLayoutManifest: Codable, Equatable, Sendable {
             windowID: UUID = UUID(),
             frameString: String? = nil,
             selectedNodeID: UUID? = nil,
-            selectedTabID: UUID? = nil
+            selectedTabID: TerminalTabID? = nil
         ) -> WindowRecord {
             WindowRecord(
                 windowID: windowID,
@@ -124,7 +124,7 @@ struct MacWorkspaceLayoutManifest: Codable, Equatable, Sendable {
             windowID: UUID = UUID(),
             frameString: String? = nil,
             selectedNodeID: UUID? = nil,
-            selectedTabID: UUID? = nil,
+            selectedTabID: TerminalTabID? = nil,
             tabs: [TabRecord]
         ) -> WindowRecord {
             WindowRecord(
@@ -144,7 +144,7 @@ struct MacWorkspaceLayoutManifest: Codable, Equatable, Sendable {
             self.kind = decodedKind
             self.frameString = try container.decodeIfPresent(String.self, forKey: .frameString)
             self.selectedNodeID = try container.decodeIfPresent(UUID.self, forKey: .selectedNodeID)
-            self.selectedTabID = try container.decodeIfPresent(UUID.self, forKey: .selectedTabID)
+            self.selectedTabID = try container.decodeIfPresent(TerminalTabID.self, forKey: .selectedTabID)
             self.tabs = (decodedKind == .workspace)
                 ? (try container.decodeIfPresent([TabRecord].self, forKey: .tabs) ?? [])
                 : nil

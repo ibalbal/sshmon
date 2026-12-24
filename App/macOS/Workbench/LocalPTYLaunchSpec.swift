@@ -67,13 +67,15 @@ enum LocalPTYLaunchSpec {
     }
 
     /// Builds non-secret session metadata labels (including `agentKind` so `ptyhost` selects the 2 MiB agent ring).
+    /// `paneId` names the pane the PTY belongs to: a pane can later join another tab, so the
+    /// launch-time label never names a tab.
     static func buildLabels(
-        sessionID: UUID,
+        sessionID: TerminalPaneID,
         agentKind: WorkbenchAgentKind?,
         extra: [String: String] = [:]
     ) -> [String: String] {
         var labels: [String: String] = [
-            "tabId": sessionID.uuidString,
+            "paneId": sessionID.uuidString,
             "node": "local"
         ]
         if let agentKind {
@@ -97,7 +99,7 @@ enum LocalPTYLaunchSpec {
     }
 
     static func buildRequest(
-        sessionID: UUID,
+        sessionID: TerminalPaneID,
         launchRequest: WorkbenchLaunchRequest,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         additionalEnv: [String: String] = [:],
@@ -119,7 +121,7 @@ enum LocalPTYLaunchSpec {
             mergedEnv["AIRTTY_WORKSPACE_ROOT"] = resolveWorkingDirectory(normalizedDir)
         }
         return AirTTYLocalPTYLaunchRequest(
-            sessionID: sessionID,
+            sessionID: sessionID.rawValue,
             cwd: cwd,
             command: spec.command,
             args: spec.args,
@@ -132,7 +134,7 @@ enum LocalPTYLaunchSpec {
     }
 
     static func buildExecutableRequest(
-        sessionID: UUID,
+        sessionID: TerminalPaneID,
         cwd: String?,
         executablePath: String,
         args: [String],
@@ -152,7 +154,7 @@ enum LocalPTYLaunchSpec {
             mergedEnv["AIRTTY_WORKSPACE_ROOT"] = resolvedCwd ?? NSHomeDirectory()
         }
         return AirTTYLocalPTYLaunchRequest(
-            sessionID: sessionID,
+            sessionID: sessionID.rawValue,
             cwd: resolvedCwd,
             command: executablePath.trimmingCharacters(in: .whitespacesAndNewlines),
             args: args,

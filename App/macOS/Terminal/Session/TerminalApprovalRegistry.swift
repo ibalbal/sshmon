@@ -9,14 +9,14 @@ import SSHMonCore
 @Observable
 final class TerminalApprovalRegistry {
     struct Entry: Identifiable, Equatable, Sendable {
-        let paneID: UUID
-        let rootTabID: UUID
+        let paneID: TerminalPaneID
+        let rootTabID: TerminalTabID
         let serverID: UUID
         var serverTitle: String
         var topic: String
         var updatedAt: Date
 
-        var id: UUID { paneID }
+        var id: TerminalPaneID { paneID }
     }
 
     static let shared = TerminalApprovalRegistry()
@@ -56,7 +56,7 @@ final class TerminalApprovalRegistry {
         }
     }
 
-    func remove(paneID: UUID) {
+    func remove(paneID: TerminalPaneID) {
         if entries.contains(where: { $0.paneID == paneID }) {
             entries.removeAll { $0.paneID == paneID }
         }

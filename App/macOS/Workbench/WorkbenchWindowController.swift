@@ -217,10 +217,10 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate, MacWindowRend
 
     private func detachPresentedSessions() {
         guard let model else { return }
-        var remoteByID: [UUID: SSHTerminalSession] = [:]
-        var localByID: [UUID: LocalPTYSession] = [:]
+        var remoteByID: [TerminalTabID: SSHTerminalSession] = [:]
+        var localByID: [TerminalPaneID: LocalPTYSession] = [:]
 
-        func recordSession(id: UUID?) {
+        func recordSession(id: TerminalTabID?) {
             guard let id else { return }
             if let remote = model.session(byTabID: id) {
                 remoteByID[remote.tabID] = remote

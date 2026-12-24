@@ -8,7 +8,7 @@ extension AppModel {
 
     func wireTerminalFeatureBridges(for session: SSHTerminalSession, hostID: UUID) {
         installGlobalTerminalFocusHandlersIfNeeded()
-        let ownerSessionID = session.id
+        let ownerSessionID = session.id.rawValue  // port-forward owner token
         bindManagement(to: session.terminal)
 
         session.sftpSessionProvider = { [weak self] in
@@ -60,13 +60,13 @@ extension AppModel {
         }
     }
 
-    func makeDetachedSplitCompanionSession(for hostID: UUID, explicitID: UUID? = nil) -> SSHTerminalSession? {
+    func makeDetachedSplitCompanionSession(for hostID: UUID, explicitID: TerminalPaneID? = nil) -> SSHTerminalSession? {
         guard !isShuttingDown, let state = states[hostID] else { return nil }
         let instance = (nextTerminalInstanceByHost[hostID] ?? 0) + 1
         nextTerminalInstanceByHost[hostID] = instance
         let serverDef = state.server
         let companion = SSHTerminalSession(
-            id: explicitID ?? UUID(),
+            id: explicitID ?? TerminalPaneID(),
             instanceNumber: instance,
             server: serverDef,
             isDemo: isDemo,
@@ -112,7 +112,7 @@ extension AppModel {
 
     /// Raise a stage already showing this session without reselecting its node or resetting Bot mode.
     @discardableResult
-    func focusDisplayedWorkbenchTerminal(tabID: UUID?, paneID: UUID?) -> Bool {
+    func focusDisplayedWorkbenchTerminal(tabID: TerminalTabID?, paneID: TerminalPaneID?) -> Bool {
         let root = tabID.flatMap(session(byTabID:)) ?? paneID.flatMap(remoteTab(containingPane:))
         let local = tabID.flatMap { workbenchApp.localTabs[$0] } ?? paneID.flatMap(workbenchApp.localTab(containingPane:))
         guard let shownTabID = root?.tabID ?? local?.id else { return false }
@@ -136,7 +136,7 @@ extension AppModel {
         return true
     }
 
-    func focusTerminalTarget(hostID: UUID?, tabID: UUID?, paneID: UUID?, in preferred: WorkbenchWindowController? = nil) {
+    func focusTerminalTarget(hostID: UUID?, tabID: TerminalTabID?, paneID: TerminalPaneID?, in preferred: WorkbenchWindowController? = nil) {
         if let hostID, states[hostID] != nil {
             selectedID = hostID
         }
@@ -178,7 +178,9 @@ extension AppModel {
         }
         guard states[resolvedHostID] != nil else { return }
 
-        let targetTab = resolveTargetTab(in: sessions(for: resolvedHostID), hostID: resolvedHostID, tabID: tabID, paneID: paneID)
+        // Every tab is searched: a pane on host B can live in a tab host A holds, so the
+        // tab is found by its identity or its pane before any host-only fallback.
+        let targetTab = resolveTargetTab(in: terminalSessions, hostID: resolvedHostID, tabID: tabID, paneID: paneID)
         let wb: WorkbenchWindowController
         if let targetTab {
             wb = workbenchRouter.ensureWindow(selecting: resolvedHostID, preferred: preferred, focus: true)
@@ -199,7 +201,7 @@ extension AppModel {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    private func matchingWorkspaceWindow(hostID: UUID?, tabID: UUID?, paneID: UUID?) -> WorkspaceWindowController? {
+    private func matchingWorkspaceWindow(hostID: UUID?, tabID: TerminalTabID?, paneID: TerminalPaneID?) -> WorkspaceWindowController? {
         if let tabID {
             if let exact = workspaceWindows.last(where: { $0.isOpenInDock && $0.hasOpenTab(tabID) })
                 ?? workspaceWindows.last(where: { !$0.hasCleanedUp && $0.hasOpenTab(tabID) }) {
@@ -225,8 +227,8 @@ extension AppModel {
     private func resolveTargetTab(
         in tabs: [SSHTerminalSession],
         hostID: UUID?,
-        tabID: UUID?,
-        paneID: UUID?
+        tabID: TerminalTabID?,
+        paneID: TerminalPaneID?
     ) -> SSHTerminalSession? {
         if let tabID, let exact = tabs.first(where: { $0.tabID == tabID }) {
             return exact

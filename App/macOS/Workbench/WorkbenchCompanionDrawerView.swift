@@ -15,7 +15,8 @@ struct WorkbenchCompanionDrawerView: View {
     let activeNode: WorkbenchNodeItem
     let activeHostState: HostState?
     let activeRemoteTerminal: SSHTerminalSession?
-    var activeLocalSession: WorkbenchSessionItem? = nil
+    /// What the stage shows; the timeline follows its displayed pane.
+    let stage: WorkbenchStageContent
     let onOpenRemoteTerminal: (UUID) -> Void
     let onCollapse: () -> Void
 
@@ -49,9 +50,14 @@ struct WorkbenchCompanionDrawerView: View {
     }
 
     private var activeTimelineSessionID: String {
-        if let remote = activeRemoteTerminal { return remote.tabID.uuidString }
-        if let local = activeLocalSession { return local.id.uuidString }
-        return model.isDemo ? "session-demo-m5" : ""
+        Self.timelineSessionID(for: stage, isDemo: model.isDemo)
+    }
+
+    /// Agent events name the pane that produced them (its PTY's `AIRTTY_SESSION_ID`), so
+    /// the timeline follows the pane the stage displays, and switching panes switches it.
+    static func timelineSessionID(for stage: WorkbenchStageContent, isDemo: Bool) -> String {
+        if let pane = stage.terminalSessionID { return pane.uuidString }
+        return isDemo ? "session-demo-m5" : ""
     }
 
     private var activeTimelineTaskKey: String? {

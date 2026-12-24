@@ -59,7 +59,7 @@ extension TerminalCommandPaletteController {
     }
 
     private func appendApprovalAndTabItems(into items: inout [TerminalPaletteItem]) {
-        var seenTabs = Set<UUID>()
+        var seenTabs = Set<TerminalTabID>()
         var candidateTabs: [SSHTerminalSession] = []
 
         if let model = context.model {

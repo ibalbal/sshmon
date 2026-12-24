@@ -7,7 +7,7 @@ enum TerminalSessionManagementFixtureBank {
         let remoteSessions: [TerminalSessionManagementItem]
         let mobileSessions: [TerminalSessionManagementItem]
         let launchTabs: [TerminalSessionManagementTabFixture]
-        let splitTree: TerminalSplitTree
+        let splitTree: TerminalSessionManagementSplitTree
         let panesByID: [UUID: TerminalSessionManagementPaneFixture]
     }
 
@@ -220,12 +220,12 @@ enum TerminalSessionManagementFixtureBank {
 
     private static func makeSplitWorkspace(
         directRoute: AirTTYRoute, lanRoute: AirTTYRoute
-    ) -> (TerminalSplitTree, [UUID: TerminalSessionManagementPaneFixture]) {
+    ) -> (TerminalSessionManagementSplitTree, [UUID: TerminalSessionManagementPaneFixture]) {
         let p1 = UUID(uuidString: "00000000-0000-4000-8000-000000000501")!
         let p2 = UUID(uuidString: "00000000-0000-4000-8000-000000000502")!
         let p3 = UUID(uuidString: "00000000-0000-4000-8000-000000000503")!
         let p4 = UUID(uuidString: "00000000-0000-4000-8000-000000000504")!
-        var tree = TerminalSplitTree(leaf: p1)
+        var tree = TerminalSessionManagementSplitTree(leaf: p1)
         tree.split(p1, axis: .horizontal, inserting: p2)
         tree.split(p1, axis: .vertical, inserting: p3)
         tree.split(p2, axis: .vertical, inserting: p4)

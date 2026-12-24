@@ -230,15 +230,14 @@ extension AppModel {
                 if case .removalFailed(let confirmed) = pane.lastLifecycleNotice { failed = confirmed }
                 if case .closeDenied(let reason) = pane.lastLifecycleNotice { denial = reason }
                 add(pane.core, attachment: pane.directoryAttachment, pty: pane.hostedPTYSessionID,
-                    ref: .init(windowID: window, tabID: tab.tabID, paneID: pane.sessionID),
+                    ref: .init(windowID: window, tabID: tab.tabID, paneID: pane.id),
                     server: pane.server.id, failure: failed, denial: denial)
             }
         }
         return (tabs, denials, removals)
     }
 
-    /// Local and remote refs both name a tab and one of its panes. A local pane is named
-    /// by its ID, a remote pane by its session ID.
+    /// Local and remote refs both name a tab and one of its panes, by the pane's ID.
     func directoryLocalPane(_ ref: TerminalOpenTabRef) -> LocalPTYSession? {
         guard let id = ref.paneID else { return nil }
         return workbenchApp.localTabs[ref.tabID]?.session(for: id)
@@ -246,7 +245,7 @@ extension AppModel {
 
     func directoryPane(_ ref: TerminalOpenTabRef) -> SSHTerminalSession? {
         guard let id = ref.paneID else { return nil }
-        return session(byTabID: ref.tabID)?.splitContainer.panes.first { $0.sessionID == id }
+        return session(byTabID: ref.tabID)?.splitContainer.session(for: id)
     }
 
     func directoryCore(_ ref: TerminalOpenTabRef) -> TerminalSessionCore? {
@@ -266,12 +265,12 @@ extension AppModel {
     }
 
     /// The workbench tab showing a Directory display, and whether the display is that tab's focused pane.
-    func directoryTab(_ ref: TerminalOpenTabRef) -> (id: UUID, focused: Bool)? {
+    func directoryTab(_ ref: TerminalOpenTabRef) -> (id: TerminalTabID, focused: Bool)? {
         if let tab = workbenchApp.localTabs[ref.tabID] {
             return (tab.id, tab.focusedSessionID == ref.paneID)
         }
         guard let tab = session(byTabID: ref.tabID) else { return nil }
-        return (tab.tabID, tab.splitContainer.focusedSession?.sessionID == ref.paneID)
+        return (tab.tabID, tab.splitContainer.focusedSession?.id == ref.paneID)
     }
 
     func directoryWorkingDirectory(_ ref: TerminalOpenTabRef) -> String? {

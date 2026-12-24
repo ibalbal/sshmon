@@ -369,13 +369,15 @@ extension AppModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safe.isEmpty else { return .rejected(.empty) }
 
-        if let pty = localPTYSession(for: writeTarget.sessionID),
+        // A write target names the core it was captured from; a core carries its pane's UUID.
+        let paneID = TerminalPaneID(writeTarget.sessionID)
+        if let pty = localPTYSession(for: paneID),
            pty.isRunning, pty.isConnected, !pty.isDemo,
            let driver = pty.core {
             return await WorkbenchReviewPaste.deliver(safe, to: driver, target: writeTarget)
         }
         for remote in terminalSessions where !remote.isDemo {
-            if let pane = remote.splitContainer.session(for: writeTarget.sessionID),
+            if let pane = remote.splitContainer.session(for: paneID),
                let driver = pane.core {
                 return await WorkbenchReviewPaste.deliver(safe, to: driver, target: writeTarget)
             }

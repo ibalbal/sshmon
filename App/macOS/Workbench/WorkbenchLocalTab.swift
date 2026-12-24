@@ -2,7 +2,7 @@ import AppKit
 import SSHMonCore
 
 extension AppModel {
-    func makeLocalPane(_ request: WorkbenchLaunchRequest, id: UUID = UUID()) -> LocalPTYSession {
+    func makeLocalPane(_ request: WorkbenchLaunchRequest, id: TerminalPaneID = TerminalPaneID()) -> LocalPTYSession {
         LocalPTYSession(
             id: id, request: request, isDemo: isDemo, isDark: resolvedWorkbenchIsDark,
             defaults: defaults, appearanceStore: terminalAppearanceStore,

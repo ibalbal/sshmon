@@ -52,7 +52,7 @@ extension WorkbenchSidebarView {
     }
 
     @ViewBuilder private func sessionList(for node: WorkbenchNodeItem, rows: [TerminalSessionRow],
-                                          sessions items: [UUID: WorkbenchSessionItem]) -> some View {
+                                          sessions items: [TerminalTabID: WorkbenchSessionItem]) -> some View {
         let host = model.hostNode(for: node.id)
         let local = model.trustedIdentityProvider.selfNodeID
         let peer = host.flatMap { model.sessionPeers[$0] }
@@ -85,7 +85,7 @@ extension WorkbenchSidebarView {
         }
     }
 
-    private func sessionLine(_ row: TerminalSessionRow, items: [UUID: WorkbenchSessionItem]) -> WorkbenchSessionLine {
+    private func sessionLine(_ row: TerminalSessionRow, items: [TerminalTabID: WorkbenchSessionItem]) -> WorkbenchSessionLine {
         let tab = row.openTab.flatMap(model.directoryTab)
         let item = tab.flatMap { items[$0.id] }
         let core = row.openTab.flatMap(model.directoryCore)
@@ -116,10 +116,10 @@ extension WorkbenchSidebarView {
         let host: String
         let online: Bool?
         let login: CheckpointLogin?
-        let tabs: [UUID]
+        let tabs: [TerminalTabID]
     }
 
-    private func rank(_ row: TerminalSessionRow, items: [UUID: WorkbenchSessionItem]) -> Int {
+    private func rank(_ row: TerminalSessionRow, items: [TerminalTabID: WorkbenchSessionItem]) -> Int {
         if row.removalFailure != nil { return -1 }
         if case .ended = row.liveness { return 7 }
         return row.openTab.flatMap { items[$0.tabID]?.statusSortRank } ?? 6

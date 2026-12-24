@@ -17,8 +17,8 @@ final class MonitorDockSession {
     var terminalInputFocused = false
     var terminalOpenHostIDs: Set<UUID> = []
     var sftpOpenHostIDs: Set<UUID> = []
-    var visibleTerminalTabIDs: [UUID] = []
-    var activeTerminalTabID: UUID?
+    var visibleTerminalTabIDs: [TerminalTabID] = []
+    var activeTerminalTabID: TerminalTabID?
     var monitorCollapsed = false {
         didSet {
             if oldValue != monitorCollapsed {

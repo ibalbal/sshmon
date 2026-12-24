@@ -12,7 +12,7 @@ extension AppModel {
         directory: String? = nil,
         engine: String? = nil,
         command: String? = nil
-    ) -> UUID? {
+    ) -> TerminalTabID? {
         installDefaultWorkbenchHooksIfNeeded()
         let trimmedDir = directory?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedDir = (trimmedDir?.isEmpty == false) ? trimmedDir! : "~"
@@ -33,7 +33,7 @@ extension AppModel {
             guard isDemo else { return nil }
             let agentKind = engine.flatMap { WorkbenchAgentKind(rawValue: $0.lowercased()) }
             let item = WorkbenchSessionItem(
-                id: UUID(), nodeID: WorkbenchNodeItem.localMacNodeID,
+                id: TerminalTabID(), nodeID: WorkbenchNodeItem.localMacNodeID,
                 title: agentKind?.shortName ?? "zsh", directory: resolvedDir,
                 statusText: "演示模式（本地子终端预览）",
                 isConnected: true, isDetached: false, hasUnreadOutput: false,
@@ -70,7 +70,7 @@ extension AppModel {
     private func syncCompletedBlockFromCore(
         _ core: TerminalSessionCore,
         completion: TerminalCommandCompletion,
-        sessionID: UUID
+        sessionID: TerminalTabID
     ) async {
         let rawOutput: String
         do {
@@ -93,7 +93,7 @@ extension AppModel {
         )
     }
 
-    func captureSanitizedTerminalExcerpt(for sessionID: UUID) async -> WorkbenchBotStore.TerminalExcerptCapture? {
+    func captureSanitizedTerminalExcerpt(for sessionID: TerminalTabID) async -> WorkbenchBotStore.TerminalExcerptCapture? {
         let resolvedCore: TerminalSessionCore?
         let activeCmd: String?
         if let pty = workbenchApp.localTabs[sessionID]?.displaySession {

@@ -33,7 +33,7 @@ extension TerminalStore {
         }
     }
 
-    public var splitTree: TerminalSplitTree? { layout.splitTree }
+    public var splitTree: MobileSplitTree? { layout.splitTree }
     public var companionPane: CompanionPaneKind? { layout.companionPane }
     public var companionFraction: Double { layout.companionFraction }
     public var isCompactWidth: Bool { layout.isCompactWidth }
@@ -85,11 +85,11 @@ extension TerminalStore {
     @discardableResult
     public func selectSession(_ id: UUID) -> Bool {
         guard session(for: id) != nil else { return false }
-        var tree = layout.splitTree ?? TerminalSplitTree(leaf: id)
+        var tree = layout.splitTree ?? MobileSplitTree(leaf: id)
         if layout.splitTree != nil {
             if tree.leaves.contains(id) { tree.focus(id) }
             else if let target = tree.focused ?? tree.leaves.first { guard tree.replaceLeaf(target, with: id) else { return false } }
-            else { tree = TerminalSplitTree(leaf: id) }
+            else { tree = MobileSplitTree(leaf: id) }
         }
         updateLayout { $0.splitTree = tree }
         return true
@@ -102,20 +102,20 @@ extension TerminalStore {
         return true
     }
 
-    public func neighborSessionID(of sessionID: UUID? = nil, direction: TerminalSplitTree.Direction) -> UUID? {
+    public func neighborSessionID(of sessionID: UUID? = nil, direction: MobileSplitTree.Direction) -> UUID? {
         guard let tree = layout.splitTree, let sourceID = sessionID ?? tree.focused ?? tree.leaves.first else { return nil }
         return tree.neighbor(of: sourceID, direction)
     }
 
     @discardableResult
-    public func focusNeighbor(_ direction: TerminalSplitTree.Direction) -> UUID? {
+    public func focusNeighbor(_ direction: MobileSplitTree.Direction) -> UUID? {
         guard let next = neighborSessionID(direction: direction), focusSession(id: next) else { return nil }
         return next
     }
 
     @discardableResult
     public func splitSession(
-        _ targetLeafID: UUID, axis: TerminalSplitTree.Axis = .horizontal, inserting sessionID: UUID, before: Bool = false
+        _ targetLeafID: UUID, axis: MobileSplitTree.Axis = .horizontal, inserting sessionID: UUID, before: Bool = false
     ) -> Bool {
         guard session(for: targetLeafID) != nil, session(for: sessionID) != nil,
               var tree = layout.splitTree, tree.leaves.count < maxTerminalLeaves,
@@ -128,10 +128,10 @@ extension TerminalStore {
     }
 
     @discardableResult
-    public func openSessionInSplit(_ sessionID: UUID, axis: TerminalSplitTree.Axis = .horizontal, before: Bool = false) -> Bool {
+    public func openSessionInSplit(_ sessionID: UUID, axis: MobileSplitTree.Axis = .horizontal, before: Bool = false) -> Bool {
         guard session(for: sessionID) != nil else { return false }
         guard var tree = layout.splitTree else {
-            updateLayout { $0.companionPane = nil; $0.splitTree = TerminalSplitTree(leaf: sessionID) }; return true
+            updateLayout { $0.companionPane = nil; $0.splitTree = MobileSplitTree(leaf: sessionID) }; return true
         }
         if tree.leaves.contains(sessionID) {
             tree.focus(sessionID); updateLayout { $0.companionPane = nil; $0.splitTree = tree }; return true
@@ -150,7 +150,7 @@ extension TerminalStore {
     public func openSessionInRightSplit(_ sessionID: UUID) -> Bool {
         guard canOpenInRightSplit(sessionID) else { return false }
         guard var tree = layout.splitTree else {
-            updateLayout { $0.companionPane = nil; $0.splitTree = TerminalSplitTree(leaf: sessionID) }; return true
+            updateLayout { $0.companionPane = nil; $0.splitTree = MobileSplitTree(leaf: sessionID) }; return true
         }
         if tree.leaves.count == 1, let leftID = tree.leaves.first {
             tree.split(leftID, axis: .horizontal, inserting: sessionID, before: false)
@@ -160,7 +160,7 @@ extension TerminalStore {
             tree.focus(sessionID)
         } else {
             let anchorID = tree.focused ?? tree.leaves[0]
-            var dual = TerminalSplitTree(leaf: anchorID)
+            var dual = MobileSplitTree(leaf: anchorID)
             dual.split(anchorID, axis: .horizontal, inserting: sessionID, before: false)
             guard dual.leaves.count == 2 else { return false }
             tree = dual
@@ -171,7 +171,7 @@ extension TerminalStore {
 
     @discardableResult
     public func splitNewSession(
-        from targetLeafID: UUID? = nil, axis: TerminalSplitTree.Axis = .horizontal,
+        from targetLeafID: UUID? = nil, axis: MobileSplitTree.Axis = .horizontal,
         before: Bool = false, makeSession: () -> MobileTerminalSessionController?
     ) -> MobileTerminalSessionController? {
         guard let tree = layout.splitTree, tree.leaves.count < maxTerminalLeaves,
@@ -216,7 +216,7 @@ extension TerminalStore {
         case .sideBySideTerminals:
             updateLayout { next in
                 next.companionPane = nil
-                if next.splitTree == nil, let first = sessions.first { next.splitTree = TerminalSplitTree(leaf: first.id) }
+                if next.splitTree == nil, let first = sessions.first { next.splitTree = MobileSplitTree(leaf: first.id) }
             }
             if (layout.splitTree?.leaves.count ?? 0) < 2 {
                 if let other = sessions.first(where: { !splitLeafIDs.contains($0.id) }) { _ = openSessionInRightSplit(other.id) }
@@ -265,8 +265,8 @@ extension TerminalStore {
         for target in broadcastTargets(from: sender) { deliverBroadcastInput(target, input) }
     }
 
-    private func collapsedSingleLeafTree() -> TerminalSplitTree? {
-        if let focusedID = selectedSessionID { return TerminalSplitTree(leaf: focusedID) }
-        return sessions.first.map { TerminalSplitTree(leaf: $0.id) }
+    private func collapsedSingleLeafTree() -> MobileSplitTree? {
+        if let focusedID = selectedSessionID { return MobileSplitTree(leaf: focusedID) }
+        return sessions.first.map { MobileSplitTree(leaf: $0.id) }
     }
 }

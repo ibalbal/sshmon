@@ -94,7 +94,7 @@ extension AppModel {
         controller.present(focus: false)
     }
 
-    private func existingRestoredWorkbenchTabID(_ tabID: UUID?) -> UUID? {
+    private func existingRestoredWorkbenchTabID(_ tabID: TerminalTabID?) -> TerminalTabID? {
         guard let tabID, workbenchApp.localTabs[tabID] != nil || session(byTabID: tabID) != nil else { return nil }
         return tabID
     }
@@ -111,18 +111,23 @@ extension AppModel {
         controller.restoreRestoredTabs(tabs, selectedTab: selectedTab)
     }
 
+    /// The selected tab decides the node: a persisted node no pane of that tab lives on
+    /// any more (its first leaf was lost) gives way to the host now holding the tab.
     private func resolveWorkbenchNodeID(from windowPlan: MacColdRestorePlan.WindowPlan) -> UUID {
-        if let selectedNode = windowPlan.selectedNodeID,
-           selectedNode == WorkbenchNodeItem.localMacNodeID || states[selectedNode] != nil {
-            return selectedNode
-        }
         if let selectedTabID = windowPlan.selectedTabID {
             if workbenchApp.localTabs[selectedTabID] != nil {
                 return WorkbenchNodeItem.localMacNodeID
             }
             if let remote = session(byTabID: selectedTabID) {
+                if let node = windowPlan.selectedNodeID, remote.splitContainer.allServerIDs.contains(node) {
+                    return node
+                }
                 return remote.server.id
             }
+        }
+        if let selectedNode = windowPlan.selectedNodeID,
+           selectedNode == WorkbenchNodeItem.localMacNodeID || states[selectedNode] != nil {
+            return selectedNode
         }
         return WorkbenchNodeItem.localMacNodeID
     }
@@ -153,9 +158,9 @@ extension AppModel {
 
     /// Reopens one archived pane as a new tab and returns that tab, or nil when the pane is already open.
     @discardableResult
-    func restoreLocalLeaf(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) -> UUID? {
+    func restoreLocalLeaf(_ leaf: MacColdRestorePlan.LeafPlan, trigger: MacAttachmentTrigger) -> TerminalTabID? {
         guard workbenchApp.localPTYSessions[leaf.sessionID] == nil else { return nil }
-        let tabID = UUID()
+        let tabID = TerminalTabID()
         registerLocalPTYSession(restoredLocalPane(leaf, trigger: trigger), as: tabID)
         return tabID
     }
@@ -235,7 +240,7 @@ extension AppModel {
         return primary
     }
 
-    private func makeRestoredRemoteSession(for leaf: MacColdRestorePlan.LeafPlan, tabID: UUID) -> SSHTerminalSession? {
+    private func makeRestoredRemoteSession(for leaf: MacColdRestorePlan.LeafPlan, tabID: TerminalTabID) -> SSHTerminalSession? {
         guard states[leaf.serverID] != nil else { return nil }
         return makeTerminalSession(for: leaf.serverID, explicitID: leaf.sessionID, tabID: tabID,
                                    instanceNumber: leaf.instanceNumber)
@@ -297,11 +302,11 @@ extension AppModel {
     /// or stage visibility) so layout manifests always preserve valid selections across all windows.
     private func resolvedSelectedWorkbenchTabID(
         in state: WorkbenchState,
-        excluding excludedTabIDs: Set<UUID>
-    ) -> UUID? {
+        excluding excludedTabIDs: Set<TerminalTabID>
+    ) -> TerminalTabID? {
         guard let selected = state.selectedSessionID else { return nil }
         if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
-            return workbenchApp.localTabs[selected]?.layoutRecord.tabID
+            return workbenchApp.localTabs[selected]?.id
         }
         guard states[state.selectedNodeID] != nil,
               let match = session(byTabID: selected),
@@ -313,11 +318,9 @@ extension AppModel {
     }
 
     private func makeTabRecord(for session: SSHTerminalSession) -> MacWorkspaceLayoutManifest.TabRecord {
-        var tree = session.splitContainer.splitTree
         let leaves = session.splitContainer.panes.map { pane in
-            tree.replaceLeaf(pane.id, with: pane.sessionID)
-            return MacWorkspaceLayoutManifest.LeafRecord(
-                sessionID: pane.sessionID,
+            MacWorkspaceLayoutManifest.LeafRecord(
+                sessionID: pane.id,
                 serverID: pane.server.id,
                 isLocal: pane.server.id == WorkbenchNodeItem.localMacNodeID,
                 ptySessionID: pane.hostedPTYSessionID,
@@ -332,7 +335,7 @@ extension AppModel {
             tabID: session.tabID,
             serverID: host.server.id,
             isLocal: host.server.id == WorkbenchNodeItem.localMacNodeID,
-            splitTree: tree,
+            splitTree: session.splitContainer.splitTree,
             leaves: leaves
         )
     }

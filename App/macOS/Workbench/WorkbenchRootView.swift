@@ -89,25 +89,25 @@ struct WorkbenchRootView: View {
             in: model.allWorkbenchPendingApprovals,
             remoteTerminal: activeRemoteTerminal,
             localPaneIDs: stageContent.localTabID.flatMap { model.workbenchApp.localTabs[$0]?.leafIDs } ?? [],
-            botPaneIDs: activeBot.map { model.workbenchApp.paneIDs(boundTo: $0) } ?? []
+            botRequesters: activeBot.map { model.requesters(boundTo: $0) } ?? []
         )
     }
 
     static func matchingApproval(
         in approvals: [WorkbenchPendingApproval],
         remoteTerminal: SSHTerminalSession?,
-        localPaneIDs: [UUID],
-        botPaneIDs: Set<UUID> = []
+        localPaneIDs: [TerminalPaneID],
+        botRequesters: Set<WorkbenchAgentRequester> = []
     ) -> WorkbenchPendingApproval? {
         if let remote = remoteTerminal,
-           let match = approvals.first(where: { remote.splitContainer.contains($0.sessionID) }) {
+           let match = approvals.first(where: { $0.requester.paneID.map(remote.splitContainer.contains) == true }) {
             return match
         }
         // An approval names the pane that asked, so it matches any pane of the shown tab.
-        if let match = approvals.first(where: { localPaneIDs.contains($0.sessionID) }) {
+        if let match = approvals.first(where: { $0.requester.paneID.map(localPaneIDs.contains) == true }) {
             return match
         }
-        return approvals.first { botPaneIDs.contains($0.sessionID) }
+        return approvals.first { botRequesters.contains($0.requester) }
     }
 
     var activeSessionItem: WorkbenchSessionItem? {
@@ -264,7 +264,7 @@ struct WorkbenchRootView: View {
                             activeNode: activeNode,
                             activeHostState: activeHostState,
                             activeRemoteTerminal: activeRemoteTerminal,
-                            activeLocalSession: activeLocalSession,
+                            stage: stage,
                             onOpenRemoteTerminal: { serverID in
                                 _ = model.workbenchRouter.openTerminal(for: serverID, in: ownerWindow)
                             },

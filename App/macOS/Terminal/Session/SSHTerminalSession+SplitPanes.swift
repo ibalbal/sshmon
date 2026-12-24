@@ -93,7 +93,7 @@ extension SSHTerminalSession {
     func makeCompanionSplitSession(
         for targetServer: ServerDefinition? = nil,
         paneSlot: Int = 1,
-        explicitID: UUID? = nil
+        explicitID: TerminalPaneID? = nil
     ) -> SSHTerminalSession {
         let resolvedServer = targetServer ?? server
         let companion: SSHTerminalSession
@@ -102,7 +102,7 @@ extension SSHTerminalSession {
         } else {
             let effectiveJump = (resolvedServer.id == server.id) ? storedJumpHost : nil
             companion = SSHTerminalSession(
-                id: explicitID ?? UUID(),
+                id: explicitID ?? TerminalPaneID(),
                 instanceNumber: instanceNumber,
                 server: resolvedServer,
                 isDemo: isDemo,
@@ -141,7 +141,7 @@ extension SSHTerminalSession {
 
     /// Hosts the tab `id` after its first pane's host is removed. The tab keeps its
     /// identity, so selections, registries and bot bindings that name it stay valid.
-    func hostTab(_ id: UUID) {
+    func hostTab(_ id: TerminalTabID) {
         owningSplitContainer = nil
         configureTerminalCallbacks()
         _splitContainer = TerminalSplitContainer(id: id, primarySession: self)

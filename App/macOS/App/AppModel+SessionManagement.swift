@@ -205,8 +205,9 @@ extension AppModel {
             return
         }
         guard let server = serverID(for: row), connectionService != nil else { throw MacSessionError.unavailable }
-        let id = row.checkpoint?.sessionID ?? UUID()
-        guard !terminalSessions.contains(where: { tab in tab.splitContainer.panes.contains { $0.sessionID == id } }),
+        // An archive reopens as the pane it was: the checkpoint carries the pane's UUID.
+        let id = row.checkpoint.map { TerminalPaneID($0.sessionID) } ?? TerminalPaneID()
+        guard remoteTab(containingPane: id) == nil,
               workbenchApp.localPTYSessions[id] == nil else { throw MacSessionError.changed }
         let mode: TerminalRestorationMode
         let intent: AirTTYTerminalOpenIntent
@@ -232,10 +233,10 @@ extension AppModel {
             guard let tabID = restoreLocalLeaf(leaf, trigger: .request) else { throw MacSessionError.changed }
             ref = .init(tabID: tabID, paneID: id)
         } else {
-            guard let pane = makeTerminalSession(for: server) else { throw MacSessionError.unavailable }
+            guard let pane = makeTerminalSession(for: server, explicitID: id) else { throw MacSessionError.unavailable }
             pane.attachmentTrigger = .request
             pane.startRestored(read: read, intent: intent, restorationMode: mode)
-            ref = .init(tabID: pane.tabID, paneID: pane.sessionID)
+            ref = .init(tabID: pane.tabID, paneID: pane.id)
         }
         try focusDirectoryTab(ref, in: preferred)
         persistWorkspaceLayoutManifest()

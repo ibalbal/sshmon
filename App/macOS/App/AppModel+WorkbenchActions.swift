@@ -31,7 +31,7 @@ extension AppModel {
     // MARK: - Session Presentation Tracking
 
     func isSessionPresentedOutsideWorkbench(
-        _ tabID: UUID,
+        _ tabID: TerminalTabID,
         excluding excludedController: WorkbenchWindowController? = nil
     ) -> Bool {
         isSessionPresentedElsewhere(tabID, excludingWorkbench: excludedController)
@@ -39,7 +39,7 @@ extension AppModel {
 
     /// Whether another window shows the tab `tabID` (local or remote).
     func isSessionPresentedElsewhere(
-        _ tabID: UUID,
+        _ tabID: TerminalTabID,
         excludingWorkbench excludedWorkbench: WorkbenchWindowController? = nil,
         excludingWorkspace excludedWorkspace: WorkspaceWindowController? = nil
     ) -> Bool {
@@ -85,7 +85,7 @@ extension AppModel {
     /// Atomically updates `SSHTerminalSession.isPresented` for the session hosted in a `WorkbenchWindow`
     /// without clearing `isPresented` on sessions simultaneously hosted in another window or strip.
     func syncWorkbenchPresentedRemoteSession(
-        to nextSessionID: UUID?,
+        to nextSessionID: TerminalTabID?,
         in state: WorkbenchState,
         activateIn window: NSWindow? = nil,
         focus: Bool = false
@@ -203,7 +203,7 @@ extension AppModel {
         refreshDetailVisibility()
     }
 
-    func selectWorkbenchSession(nodeID: UUID, sessionID: UUID, in controller: WorkbenchWindowController? = nil) {
+    func selectWorkbenchSession(nodeID: UUID, sessionID: TerminalTabID, in controller: WorkbenchWindowController? = nil) {
         let resolvedController = controller ?? workbenchRouter.ensureWindow()
         let wb = resolvedController.state
         let visibleWin = resolvedController.window.isVisible ? resolvedController.window : nil
@@ -247,7 +247,7 @@ extension AppModel {
 
     // MARK: - Closing Sessions
 
-    func requestCloseWorkbenchRemoteTab(_ tabID: UUID, in controller: WorkbenchWindowController? = nil) {
+    func requestCloseWorkbenchRemoteTab(_ tabID: TerminalTabID, in controller: WorkbenchWindowController? = nil) {
         let window = controller?.window ?? session(byTabID: tabID)?.terminal.window ?? NSApp.keyWindow
         requestCloseRemoteTab(tabID, in: window)
     }

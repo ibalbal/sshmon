@@ -74,10 +74,10 @@ public struct TerminalCheckpointRef: Equatable, Sendable {
 
 public struct TerminalOpenTabRef: Equatable, Sendable {
     public let windowID: String?
-    public let tabID: UUID
-    public let paneID: UUID?
+    public let tabID: TerminalTabID
+    public let paneID: TerminalPaneID?
 
-    public init(windowID: String? = nil, tabID: UUID, paneID: UUID? = nil) {
+    public init(windowID: String? = nil, tabID: TerminalTabID, paneID: TerminalPaneID? = nil) {
         self.windowID = windowID
         self.tabID = tabID
         self.paneID = paneID

@@ -8,7 +8,7 @@ private let coldRestoreLogger = Logger(subsystem: "com.airtty.sshmon", category:
 /// verifying identity, loading account-scoped layout + checkpoints, and querying live hosted PTYs.
 struct MacColdRestorePlan: Sendable {
     struct LeafPlan: Sendable {
-        let sessionID: UUID
+        let sessionID: TerminalPaneID
         let serverID: UUID
         let isLocal: Bool
         let instanceNumber: Int
@@ -21,7 +21,8 @@ struct MacColdRestorePlan: Sendable {
     }
 
     struct TabPlan: Sendable {
-        let tabID: UUID
+        let tabID: TerminalTabID
+        /// The host of the first surviving leaf, which hosts the tab after restore.
         let serverID: UUID
         let isLocal: Bool
         let isForeground: Bool
@@ -33,7 +34,7 @@ struct MacColdRestorePlan: Sendable {
         let windowID: UUID
         let kind: MacWorkspaceLayoutManifest.WindowRecord.Kind
         let frameString: String?
-        let selectedTabID: UUID?
+        let selectedTabID: TerminalTabID?
         let selectedNodeID: UUID?
         let tabs: [TabPlan]
     }
@@ -120,7 +121,7 @@ final class MacTerminalColdRestoreCoordinator {
             }
         }
 
-        var claimedSessionIDs = Set<UUID>()
+        var claimedSessionIDs = Set<TerminalPaneID>()
         var workbenchTabPlans: [MacColdRestorePlan.TabPlan] = []
         var windowPlans: [MacColdRestorePlan.WindowPlan] = []
 
@@ -152,7 +153,7 @@ final class MacTerminalColdRestoreCoordinator {
             for win in manifest.windows {
                 switch win.kind {
                 case .workbench:
-                    let resolvedSelectedTabID: UUID? = win.selectedTabID.flatMap { id in
+                    let resolvedSelectedTabID: TerminalTabID? = win.selectedTabID.flatMap { id in
                         restoredWorkbenchTabIDs.contains(id) ? id : nil
                     }
                     windowPlans.append(MacColdRestorePlan.WindowPlan(
@@ -183,7 +184,7 @@ final class MacTerminalColdRestoreCoordinator {
                         }
                     }
                     guard !tabPlans.isEmpty else { continue }
-                    let resolvedSelectedTabID: UUID? = win.selectedTabID.flatMap { id in
+                    let resolvedSelectedTabID: TerminalTabID? = win.selectedTabID.flatMap { id in
                         tabPlans.contains(where: { $0.tabID == id }) ? id : nil
                     }
                     windowPlans.append(MacColdRestorePlan.WindowPlan(
@@ -209,15 +210,16 @@ final class MacTerminalColdRestoreCoordinator {
         readsBySessionID: [UUID: AirTTYCheckpointRead],
         livePTYSessions: [String: AirTTYPTYSessionInfo],
         listSucceeded: Bool,
-        claimedSessionIDs: inout Set<UUID>
+        claimedSessionIDs: inout Set<TerminalPaneID>
     ) -> MacColdRestorePlan.TabPlan? {
-        guard tab.isLocal || knownServerIDs.contains(tab.serverID) else { return nil }
+        // Each leaf stands on its own host: the tab survives while any leaf does.
         var leafPlans: [MacColdRestorePlan.LeafPlan] = []
         for leaf in tab.leaves {
             guard leaf.isLocal || knownServerIDs.contains(leaf.serverID) else { continue }
             guard claimedSessionIDs.insert(leaf.sessionID).inserted else { continue }
             let expectedHostNodeID = peerNodeIDByServerID[leaf.serverID] ?? identityProvider.selfNodeID
-            let candidateRead = readsBySessionID[leaf.sessionID]
+            // A pane's checkpoint carries the pane's UUID.
+            let candidateRead = readsBySessionID[leaf.sessionID.rawValue]
             let read: AirTTYCheckpointRead?
             if let candidateRead,
                let expectedHostNodeID, !expectedHostNodeID.isEmpty,
@@ -256,19 +258,20 @@ final class MacTerminalColdRestoreCoordinator {
                 ptySessionID: resolvedPTYID
             ))
         }
-        guard !leafPlans.isEmpty else { return nil }
+        guard let host = leafPlans.first else { return nil }
         let validLeafIDs = Set(leafPlans.map(\.sessionID))
         var splitTree = tab.splitTree
         for id in splitTree.leaves where !validLeafIDs.contains(id) {
             splitTree.remove(id)
         }
-        if splitTree.leaves.isEmpty, let firstLeaf = leafPlans.first {
-            splitTree = TerminalSplitTree(leaf: firstLeaf.sessionID)
+        if splitTree.leaves.isEmpty {
+            splitTree = TerminalSplitTree(leaf: host.sessionID)
         }
-        // Every tab, local or remote, keeps its persisted identity whichever leaves survive.
+        // Every tab, local or remote, keeps its persisted identity whichever leaves survive,
+        // and its first surviving leaf hosts it, as `removeTerminalHost` does at run time.
         return MacColdRestorePlan.TabPlan(
             tabID: tab.tabID,
-            serverID: tab.serverID,
+            serverID: host.serverID,
             isLocal: tab.isLocal,
             isForeground: isForeground,
             splitTree: splitTree,

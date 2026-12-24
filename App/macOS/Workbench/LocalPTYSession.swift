@@ -11,7 +11,8 @@ import SwiftTerm
 @Observable
 final class LocalPTYSession: Identifiable {
     @ObservationIgnored weak var tab: TerminalSplitContainer<LocalPTYSession>?
-    let id: UUID
+    /// The pane's identity, also its PTY, Hook and archive identity.
+    let id: TerminalPaneID
     let directory: String
     let launchCommand: String?
     let agentKind: WorkbenchAgentKind?
@@ -54,7 +55,7 @@ final class LocalPTYSession: Identifiable {
     @ObservationIgnored var onCommandFinished: (@MainActor (TerminalCommandCompletion) -> Void)?
 
     init(
-        id: UUID = UUID(),
+        id: TerminalPaneID = TerminalPaneID(),
         request: WorkbenchLaunchRequest,
         isDemo: Bool,
         isDark: Bool,
@@ -96,7 +97,7 @@ final class LocalPTYSession: Identifiable {
         #endif
 
         self.controller = AirTTYLocalPTYSessionController(
-            id: id,
+            id: id.rawValue,
             displayName: fallbackTitle,
             appearanceStore: appearanceStore,
             checkpoints: checkpoints,
@@ -270,7 +271,7 @@ final class LocalPTYSession: Identifiable {
         _ = additionalEnv
         _ = injectHookEnv
         return AirTTYLocalPTYLaunchRequest(
-            sessionID: id,
+            sessionID: id.rawValue,
             cwd: LocalPTYLaunchSpec.resolveWorkingDirectory(directory),
             size: liveSize
         )
@@ -378,9 +379,10 @@ final class LocalPTYSession: Identifiable {
         }
     }
 
-    func toSessionItem(pendingApproval: WorkbenchPendingApproval? = nil) -> WorkbenchSessionItem {
+    /// The sidebar row of tab `tabID` while this pane is the one it displays.
+    func toSessionItem(tabID: TerminalTabID, pendingApproval: WorkbenchPendingApproval? = nil) -> WorkbenchSessionItem {
         WorkbenchSessionItem(
-            id: tab?.id ?? id,
+            id: tabID,
             nodeID: WorkbenchNodeItem.localMacNodeID,
             title: title,
             directory: workingDirectory,

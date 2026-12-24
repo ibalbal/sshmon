@@ -107,9 +107,20 @@ enum WorkbenchApprovalDecision: Equatable, Sendable {
     case deny
 }
 
+/// Who asked the broker: a terminal pane, or a Bot's own CLI run (which names itself).
+enum WorkbenchAgentRequester: Hashable, Sendable {
+    case pane(TerminalPaneID)
+    case bot(UUID)
+
+    var paneID: TerminalPaneID? {
+        if case .pane(let id) = self { return id }
+        return nil
+    }
+}
+
 struct WorkbenchPendingApproval: Identifiable, Equatable, Sendable {
     let id: String
-    let sessionID: UUID
+    let requester: WorkbenchAgentRequester
     let nodeID: UUID
     let nodeTitle: String
     let agentKind: WorkbenchAgentKind
@@ -139,7 +150,8 @@ struct WorkbenchPendingApproval: Identifiable, Equatable, Sendable {
 
 /// One unified terminal session item (always a native terminal, with optional progressive agent fields).
 struct WorkbenchSessionItem: Identifiable, Equatable, Sendable {
-    let id: UUID
+    /// The tab this row stands for.
+    let id: TerminalTabID
     let nodeID: UUID
     let title: String
     let directory: String
@@ -252,7 +264,7 @@ struct WorkbenchSidebarSessionEntry: Identifiable, Equatable, Sendable {
     let session: WorkbenchSessionItem
     let node: WorkbenchNodeItem
 
-    var id: UUID { session.id }
+    var id: TerminalTabID { session.id }
 
     var compactSingleLineTitle: String {
         let cmd = session.launchCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -285,7 +297,7 @@ enum WorkbenchSidebarOrdering {
     /// excluding Bot-owned sessions by default so Bots never spam the `终端` section.
     static func sortedSessions(
         from nodes: [WorkbenchNodeItem],
-        excludingSessionIDs: Set<UUID> = [],
+        excludingSessionIDs: Set<TerminalTabID> = [],
         mode: WorkbenchSessionSortMode
     ) -> [WorkbenchSidebarSessionEntry] {
         let indexed: [(nodeIndex: Int, sessionIndex: Int, entry: WorkbenchSidebarSessionEntry)] = nodes.enumerated().flatMap { nodeIdx, node in
