@@ -301,3 +301,6 @@
 - **P2 · 关闭大 scrollback 会话后 malloc 页面不还给系统**（2026-12-24，PERF-memory 作废卡的副产物）：关闭带有 2 万行 × 140 列内容的会话后，约 73–81 MiB 的 malloc 页面仍计入 RSS，但对象本身已经释放，不是泄漏。PERF-memory 的「5 会话内存翻倍」是 08a 把基准顺序颠倒造成的假象：先滚动 10 万行，再采 5 会话样本。恢复阶段 0 的顺序后，内存不高于基线。如果以后长时间运行的 RSS 成了问题，先用 `malloc_zone_pressure_relief` 验证页面滞留这个假说，再评估要不要给每个 buffer 配一个 arena。候选实现保留在分支 `refactor/perf-memory`（`29ea4558`）。另外，`CheckpointLines` 解码出的行仍走 malloc，32 MiB 的编码上限约束不了解码后格子占用的内存（Codex P2）。
 - **P2 · `brokerNodeID` 与审批决定的目标节点不一致**（2026-12-24，Codex 账号边界审查）：`PLAN.md:311,324,328` 同时规定独立的 `brokerNodeID`、远端 hook 回到本机 Broker，以及决定发往运行 Agent 的节点。远端零安装时两者不是同一节点。P3-00 定审批状态机时统一：决定一律发往实际 Broker，执行位置与资源归属另行携带。
 - **作废 · ACCOUNT-seal-approvals**（2026-12-24）：前提错误——审批存放在 netd broker，App 侧封存后下一次轮询又拉回来；而本机代理审批属于本机，本来就不该随账号隐藏。分支 `refactor/account-seal-approvals`（`55cf9444`）保留作参考，不合入。真正的账号边界问题见卡 ACCOUNT-1（netd 登录生命周期）与 ACCOUNT-2（Mac 切号只封存账号数据）。
+- **P0 · 关闭「允许远程打开终端」会杀掉全部本机终端**（2026-12-24，Codex 账号边界审查发现，Claude 核实）：`netd/daemon.go:555` 的 `terminateDisallowedBackends` 在关闭 `AllowHostPTY` 时调用 `ptyManager.CloseAll()`（`inbound_peer_registry.go:80`、`ptyhost/host.go:288-298`），本机 shell 与远端会话在同一个 ptyManager 里。根因是网络层能处置本机工作，归账号专项 ACC 里程碑 1（RemoteAccess 只撤销远端）结构性修复，不单独打补丁。项目尚无正式用户，暂列已知问题。
+- **P0 · 登出后旧账号设备已附着的流仍有效**（2026-12-24）：见 `design/mesh-membership.md` 第 1 节问题 6，归 ACC 里程碑 1–2。
+
