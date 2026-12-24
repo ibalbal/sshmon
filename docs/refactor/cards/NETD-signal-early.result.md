@@ -215,3 +215,56 @@ ok  sshmon/mesh/netd/cmd/sshmon-netd  274.228s
 ### 质询 / 未完成（返工 1）
 
 无质询。未做不带 `--only` 的全量 `./scripts/test-all.sh`。用户点名的 `grep -rn "Config{" mesh | grep -n Context` 管道没有跑成；字段是否还在，以上面的 `rg` 为准。
+
+## 返工 1 补
+
+上一张卡让 `restartDaemon` 把请求 ctx 一直传到 `startDaemon`。旧 daemon 已经 `Close`、新凭据已经写入之后，请求若在这两步之间取消，`acquireStateDirLock` 看到 `ctx.Err()` 就放弃，状态目录上只剩新凭据，没有 daemon。采用卡上的改法，没有另起设计：提交阶段才脱离请求取消；提交之前什么都还没改，取消仍然失败。
+
+`restartDaemon` 在写入新凭据之后启动新 daemon（`mesh/mobile/mesh_engine.go:185-186`）改为 `startDaemon(context.WithoutCancel(ctx))`。注释写明：提交阶段不受请求取消影响。`context.WithoutCancel` 去掉的是取消和截止时间，值仍然从请求 ctx 继承。`beginDaemonChange` 仍用原来的 ctx（`mesh_engine.go:169`）：还没关闭旧 daemon 时，请求取消直接返回，不进入提交。`ensureDaemon` 的首次启动仍是 `startDaemon(ctx)`（`mesh_engine.go:152`）。其后的 `syncPeerDirectory` 仍用请求 ctx（`mesh_engine.go:195`），失败本来就被丢掉；要保住的是 daemon 本身。
+
+### 测试
+
+`mesh/mobile` 里没有调用 `restartDaemon` 的测试。`mesh/netd` 里的 `restartDaemon` 是另一个测试辅助函数，测的是二进制替换，不覆盖这条路径。因此没有新写用例。
+
+已取消的 ctx 也到不了这一行：`beginDaemonChange` 在取走旧状态之前就看 `ctx.Err()`。调用入口已经取消时，旧 daemon 不会被关掉，`WithoutCancel` 不会执行。要打中的窗口是关闭之后、启动之前，现有测试没有能插在这两步之间的钩子。
+
+定向竞态（模块根是 `mesh/`，所以包路径是 `./mobile/` 与 `./netd/...`）。Go 为 `/opt/homebrew/opt/go@1.25/bin/go`，`GOPATH` / `GOMODCACHE` 为 `.build/gopath`，`GOCACHE` 为 `.build/gocache`，`GOFLAGS=-mod=readonly`。
+
+```
+go test -C mesh -race ./mobile/ ./netd/...
+ok  sshmon/mesh/mobile                 10.729s
+ok  sshmon/mesh/netd                   55.825s
+ok  sshmon/mesh/netd/cmd/sshmon-netd   23.900s
+```
+
+门禁：
+
+- `./scripts/test-all.sh --only go`  
+  summary：`.build/test-all/20261224-151801-92561/summary.txt`  
+  结论 PARTIAL（`--only` 未跑其余步骤）。退出码 0。go-vet PASS，go-test 2132 passed / 0 failed，go-race 1230 passed / 0 failed，required-tests PASS。源码差异只有 `mesh/mobile/mesh_engine.go`。
+
+没有新用例，所以没有单独的 RED 日志。
+
+### 改动文件
+
+- `mesh/mobile/mesh_engine.go:185-186`
+
+没有删除符号。未改 `App/`。未提交。
+
+### 锁
+
+没有新增或修改锁。`WithoutCancel` 只换了传给 `NewDaemon` 的 ctx；等锁仍在 `acquireStateDirLock` 里完成。
+
+### 自查（AGY 第 2 节）
+
+- 绕过所有权：无。取消策略放在拥有提交的 `restartDaemon`，不在 `startDaemon` 或 `NewDaemon` 上加分支。
+- 豁免与特例：无新布尔、无环境变量分支、无测试专用生产路径。
+- 事后对账：无。
+- 可选依赖 + 回退：无。提交前和提交后是同一条启动函数，只是 ctx 不同。
+- 吞错：无新的吞错。`syncPeerDirectory` 的错误仍按原样丢掉。
+- 暂态拼凑：无。
+- 测试补丁：没有新测试，也没有放宽已有断言。
+
+### 质询 / 未完成（返工 1 补）
+
+无质询。未做不带 `--only` 的全量 `./scripts/test-all.sh`。未为 `restartDaemon` 新增测试，原因见上面。
