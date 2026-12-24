@@ -141,21 +141,19 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
     }
 
     func contains(_ sessionID: TerminalPaneID) -> Bool {
-        tree.leaves.contains(sessionID) && session(for: sessionID) != nil
+        session(for: sessionID) != nil
     }
 
+    /// A pane belongs to this tab exactly while it is one of the layout's leaves. The
+    /// anchor pane keeps the tab alive after it leaves, but is no longer one of its panes.
     func session(for paneID: TerminalPaneID) -> Pane? {
-        if let primarySession, primarySession.id == paneID { return primarySession }
-        return ownedPanes[paneID]
+        guard tree.leaves.contains(paneID) else { return nil }
+        if let owned = ownedPanes[paneID] { return owned }
+        return primarySession.flatMap { $0.id == paneID ? $0 : nil }
     }
 
     var focusedSession: Pane? {
-        if let focusedID = tree.focused,
-           tree.leaves.contains(focusedID),
-           let current = session(for: focusedID) {
-            return current
-        }
-        return panes.first ?? primarySession
+        tree.focused.flatMap { session(for: $0) } ?? panes.first
     }
 
     var displaySession: Pane {

@@ -293,9 +293,16 @@ extension AppModel {
     // MARK: - Approvals
 
     func focusWorkbenchApproval(_ approval: WorkbenchPendingApproval, in controller: WorkbenchWindowController? = nil) {
-        // An approval belongs to the pane that asked; selection names that pane's tab.
-        // A Bot's own request has no pane to focus.
-        guard let paneID = approval.requester.paneID else { return }
+        // An approval belongs to its requester. A Bot's own request opens the Bot's
+        // conversation, whose approval bar shows it; a pane's request selects the pane's tab.
+        let paneID: TerminalPaneID
+        switch approval.requester {
+        case .bot(let botID):
+            selectWorkbenchBot(botID, stageMode: .conversation, in: workbenchRouter.ensureWindow(preferred: controller))
+            return
+        case .pane(let id):
+            paneID = id
+        }
         if focusDisplayedWorkbenchTerminal(tabID: nil, paneID: paneID) { return }
         let target = workbenchRouter.ensureWindow(preferred: controller)
         if let tab = workbenchApp.localTab(containingPane: paneID) {
