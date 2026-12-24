@@ -240,8 +240,12 @@
   - 结构修法：由 Bot 绑定的所有者在窗格加入已绑定的标签时统一订阅，按「窗格 → 标签 → Bot」换算，删除各调用点的挂接和闭包链。
   - 测试 `WorkbenchTabIdentityTests.swift:67` 目前是手动挂接，修好后改为验证真实路径。
   - 安排在 P2-08 之前，单独开一张小卡。
-- **P2 · netd 诊断标签 `"tabId"` 仍写窗格 ID**（TAB-identity 遗留，12-23）：发给 netd 的诊断字段应改为标签 UUID 或改名为 paneId；不影响功能。
+- ✅ **（TAB-identity 返工 1 已修，12-24：PTY 的启动标签属于窗格，改名为 `paneId`）P2 · netd 诊断标签 `"tabId"` 仍写窗格 ID**（TAB-identity 遗留，12-23）：发给 netd 的诊断字段应改为标签 UUID 或改名为 paneId；不影响功能。
 
 ### BOT-sync 遗留（2026-12-23）
 - **P1 · 命令输出读取过期即丢**：`syncCompletedBlockFromCore`（`AppModel+WorkbenchBotIO.swift`）在主线程跳转后才调 `core.commandOutput(blockID:revision:)`；期间只要有新输出（例如下一条命令或提示符重绘），`TerminalStateGuard.extractCommandOutput` 就抛 `.stale`，`catch { return }` 静默丢弃这次同步。用户连续快速跑命令时 Bot 会漏记。结构性修法：由 core 在发出完成事件时（解析队列内、同一 revision）一并取出输出，完成事件直接携带摘要，删除 App 侧的二次读取与吞错。涉及 `SSHMonCore` 的 `TerminalCommandCompletion` 契约，需 Claude 接口卡。
-- **P2 · 远端分屏窗格的审批归属**：`WorkbenchAppState.paneIDs(boundTo:)` / `boundSessionID(forPane:)` 对远端只认标签主会话 ID，远端分屏窗格发出的审批不会归到 Bot（命令同步已按标签归属，不受影响）。
+- ✅ **（TAB-identity 返工 1 已修，12-24：两个函数已删除，`AppModel.requesters(boundTo:)` / `bot(requesting:)` 按「窗格 → 标签（本机或远端）→ Bot」解析）P2 · 远端分屏窗格的审批归属**：`WorkbenchAppState.paneIDs(boundTo:)` / `boundSessionID(forPane:)` 对远端只认标签主会话 ID，远端分屏窗格发出的审批不会归到 Bot（命令同步已按标签归属，不受影响）。
+
+### TAB-identity 返工 1 遗留（2026-12-24）
+- **P2 · Bot 归属在异步读取期间可能改绑**：`syncBotCommandCompletion`（`AppModel+WorkbenchBotIO.swift:62-68`）在同步阶段按标签查到 Bot，然后才异步读取命令输出；`syncCompletedBlockFromCore` 写入时又按标签查一次。在这两次查询之间，标签如果被解绑或改绑到别的 Bot，输出会记到新的 Bot 名下。窗口很窄，而且需要用户恰好在命令完成的那一刻改绑，定为 P2。**以后再评估**：与上面的「命令输出读取过期即丢」一起做；由 core 在完成事件里直接带上输出后，异步窗口就不存在了。
+- **P2 · 布局清单仍接受旧写入**：`MacWorkspaceLayoutStore.swift:213-217` 只校验 schemaVersion == 2，所以类型化之前写下的清单也会照常读入。旧代码在 `TabRecord.tabID` 里写过窗格 ID，恢复后它会成为标签 ID。类型化之后，这只会让某个标签沿用一个曾经是窗格的 UUID；新类型之间不会再混用，也没有数据丢失。按「无正式用户」原则，可以直接把 schemaVersion 升到 3 并丢弃旧清单。**以后再评估**：下一次改布局清单的结构时一并处理。

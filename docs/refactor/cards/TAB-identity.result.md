@@ -130,3 +130,110 @@ rg -n "layoutPrimary|init\(primarySession|TerminalSplitContainer\(primarySession
 - 远端标签仍由锚点对象持有容器（这是对象所有权，不再用作身份）。若以后要把 `terminalSessions` 改为直接存容器，需要单开一张卡。
 - 旧版清单格式不兼容，也没有写迁移代码（按卡要求）。
 - `TerminalCursorAndRenderLifecycleTests` 有 2 个用例在基线上同样失败，与本卡无关。
+
+## 返工 1（2026-12-24）
+
+### 0. 设计取舍（比卡片多走的几步）
+- **分屏树改成泛型 `TerminalSplitLayout<Leaf>`**。macOS 用 `TerminalSplitTree = TerminalSplitLayout<TerminalPaneID>`。iOS 的一个会话同时就是标签和它唯一的窗格，所以 iOS 用 `MobileSplitTree = TerminalSplitLayout<UUID>`；原型夹具用 `TerminalSessionManagementSplitTree = TerminalSplitLayout<UUID>`。分隔条 ID 仍是 `UUID`。
+- **新增 `WorkbenchAgentRequester { .pane(TerminalPaneID), .bot(UUID) }`**。broker 的 `AIRTTY_SESSION_ID` 是窗格 UUID；Bot 自己跑 CLI 时，这个值是 Bot UUID。这两种情况在 netd 字符串边界（`WorkbenchBrokerCoordinator.requester(for:in:)`）就区分开，因此 `?? paneID` 回退可以整个删掉，不再需要在调用点区分。
+- **窗格 ID 就是存档 ID**。删除 `SSHTerminalSession.sessionID`（原先是 `core?.id ?? id`）；Core 一律用 `id.rawValue` 创建。从会话列表重开远端存档时，用 `explicitID: TerminalPaneID(checkpoint.sessionID)` 还原成原来的窗格。
+- **诊断标签改名为 `paneId`**。PTY 的启动标签在启动时就定下了，而窗格之后可能移到别的标签，写成标签 ID 迟早会过期。`mesh/**` 和 App 里都没有读取这个标签的代码。
+- **Bot 的请求方集合移到 `AppModel.requesters(boundTo:)` / `bot(requesting:)`**，同时覆盖本机和远端标签。顺带修掉了 BACKLOG 里「远端分屏窗格的审批归属」这一条 P2。
+
+### 新类型
+`Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalIdentity.swift`：`TerminalTabID` 和 `TerminalPaneID`，都是 `Hashable, Sendable, Codable`，提供 `rawValue`、`init()`、`init(_:)`、`uuidString` 和 `description`。编解码用 singleValueContainer，所以 JSON 与裸 UUID 字节相同。
+相关类型：`TerminalSplitLayout<Leaf>`（含顶层 `TerminalSplitAxis` / `TerminalSplitDirection`）和 `WorkbenchAgentRequester`。
+
+### 结构性修复（第 3 步）
+- **额度接力**：`WorkbenchQuotaCoordinator` 按 `TerminalPaneID?` 缓冲和上报，删除了原来的零 UUID 默认键。`onQuotaExhausted` 的回调参数现在是窗格 ID。`AppModel` 用 `tabID(containingPane:)`（本机或远端的拥有者查询）找到标签，再调用 `WorkbenchBotStore.handleQuotaExhausted(tabID: TerminalTabID, …)`。远端窗格没有 `onOutputChunk` 路径，所以不需要额外接线。
+- **时间线**：`WorkbenchCompanionDrawerView.timelineSessionID(for:isDemo:)` 用舞台上显示的窗格作键（`stage.terminalSessionID`），切换窗格时键随之改变。
+- **跨主机通知**：`focusTerminalTarget` 的工作台分支在所有标签里查找：先用 `tabID` 找标签，再用 `paneID` 经拥有者找，两者都没有时才按主机回退。不再先按主机筛选。
+- **跨主机冷恢复**：
+  - `MacTerminalColdRestoreCoordinator.buildTabPlan` 删掉了按 `tab.serverID` 的整标签过滤，只要还有一个叶子能恢复就保留该标签，`TabPlan.serverID` 取第一个存活叶子的主机。
+  - `resolveWorkbenchNodeID` 先看选中的标签：如果持久化的节点不在这个标签的 `allServerIDs` 里，就改用当前持有这个标签的主机。
+
+### 删除的符号与回退（`rg` 零命中，范围 `App Packages/SSHMonKit/Sources`）
+- `WorkbenchAppState.boundSessionID(forPane:)`、`paneIDs(boundTo:)`：`rg -n 'boundSessionID|paneIDs\(boundTo'` → 0。
+- `LocalPTYSession.toSessionItem()` 中的 `tab?.id ?? id`：`rg -n 'tab\?\.id \?\? id'` → 0。现在必须显式传入 `tabID:`。
+- `WorkbenchPendingApproval.sessionID`：改为 `requester`。`rg -n 'sessionID: Self\.stableUUID'` → 0。
+- `SSHTerminalSession.sessionID`：删除后编译器保证没有调用方。
+- 诊断标签 `"tabId"`：`rg -n '"tabId"'` → 0。`SSHMonSSHMac` 测试里的 `"tabId"` 只是任意标签透传的样例，与本卡无关。
+- `AppModel+Workbench` 中的 `approvalsBySession`：改为按窗格建字典。`rg -n approvalsBySession` → 0。
+- 冷恢复中 `makeTabRecord` 的 `tree.replaceLeaf(pane.id, with: pane.sessionID)` 映射：已删除，树的叶子就是窗格 ID。
+- `WorkbenchCompanionDrawerView.activeLocalSession` 入参：改为传入 `stage`。
+
+### `init(_ uuid:)` 边界调用点（非测试代码，共 7 处）
+| 位置 | 原因 |
+| --- | --- |
+| `TerminalIdentity.swift` 中的 `init(from:)` | 持久化解码（布局清单、Bot 存储） |
+| `App/macOS/Workbench/WorkbenchBrokerCoordinator.swift:226` | netd broker 的 `sessionId` 字符串 → `.pane` |
+| `App/macOS/App/RuntimeOptions.swift:188-189` | 系统通知 userInfo 中的字符串 → 标签 / 窗格 |
+| `App/macOS/Workbench/WorkbenchStageResolution.swift:135` | 无障碍标识符字符串 → 窗格（UI 测试读取） |
+| `App/macOS/Workbench/WorkbenchM3Wiring.swift:373` | `TerminalWriteTarget.sessionID`（Core 的 UUID）→ 窗格 |
+| `App/macOS/App/AppModel+SessionManagement.swift:209` | 检查点的 `sessionID` → 重开时还原的窗格 |
+| `App/iOS/Stores/TerminalStore+Directory.swift:104` | iOS 会话同时是标签和窗格，在会话列表边界包装 |
+
+### 改动文件
+- **Core**：`TerminalIdentity.swift`（新增）、`TerminalSplitTree.swift`、`TerminalSessionDirectoryTypes.swift`、`Bot/WorkbenchBotModels.swift`、`Bot/WorkbenchBotConversationModels.swift`、`Files/WorkspaceFileProvider.swift`（SFTP 作用域键里的 `sessionID: TerminalTabID?`）。
+- **Core 测试**：`TerminalSplitTreeTests`、`TerminalSessionDirectoryTests`、`WorkbenchBotModelsAndPersistenceTests`、`WorkspaceFileProviderTests`。
+- **macOS**：
+  - App 层：`AppModel`、`+SessionDirectory`、`+SessionManagement`、`+TerminalColdRestore`、`+TerminalTabLifecycle`、`+Workbench`、`+WorkbenchActions`、`+WorkbenchSessions`、`+WorkspaceSessions`、`RuntimeOptions`。
+  - Terminal/Session：`AppModel+TerminalFeatures`、`MacSessionCommands`、`MacTerminalCloseConfirmation`、`MacTerminalColdRestoreCoordinator`、`MacWorkspaceLayoutStore`、`SSHTerminalSession`（含 `+Connection`、`+InputAndPaste`、`+SplitPanes`、`+StateForwarding`）、`TerminalActivityAssertion`、`TerminalApprovalRegistry`、`TerminalSplitContainer`、`TerminalSplitContainer+SSH`。
+  - Terminal/Views：`SSHTerminalPane`、`TerminalAppearanceMenuButton`、`TerminalEmulatorSurface`、`TerminalStageView`、`TerminalTopToolbar`。
+  - CommandPalette：`TerminalCommandPaletteController`、`+Items`。
+  - Workbench：`LocalPTYLaunchSpec`、`LocalPTYSession`、`WorkbenchBrokerCoordinator`、`WorkbenchCommandRouter`、`WorkbenchCompanionDrawerView`、`WorkbenchLocalTab`、`WorkbenchLocalTerminalStage`、`WorkbenchM3Wiring`、`WorkbenchModels`、`WorkbenchRootView`（含 `+BotStage`、`+Resizers`、`+Sidebar`）、`WorkbenchSidebarView`（含 `+Locations`）、`WorkbenchStageResolution`、`WorkbenchState`、`WorkbenchTopBar`、`WorkbenchWindowController`、`Quota/WorkbenchQuotaCoordinator`。
+  - Autopilot：`AutopilotWorkbenchModels`、`AutopilotWorkbenchStore`。
+  - Bots：`AppModel+WorkbenchBotIO`、`AppModel+WorkbenchBots`、`WorkbenchBotConversationView`、`WorkbenchBotDemoFixtures`、`WorkbenchBotHeaderBar`、`WorkbenchBotStore`（含 `+Execution`、`+Resume`、`+TerminalSync`）。
+  - Fleet：`WorkspaceWindowController`（含 `+Actions`）、`ServerDetailColumnsStage`、`ServerDetailWorkspace`、`WorkspaceTerminalColumnHost`。
+  - MonitorPanels：`MonitorDockSession`（含 `+Sync`）、`MultiHostStripController+PreviewAndGeometry`。
+- **iOS**：`TerminalStore`（新增 `MobileSplitTree`）、`+ColdRestore`、`+SplitLayout`、`+Directory`、`TerminalSplitWorkspaceView`、`TerminalWorkspaceLayoutStore`、`MobileIOSFeatureVerificationSuite+CockpitTests`、`+TerminalSplitTests`。
+- **Shared 原型**：`TerminalSessionManagementStore`、`Fixtures`、`IPadSplitControlsView`、`IPadWorkspaceView`。
+- **App 测试**：
+  - 新增 `TabIdentityRework1Tests.swift`（7 个用例）。
+  - 迁移：`TabIdentityTests`、`WorkbenchTabIdentityTests`、`WorkbenchSessionReplacementTests`、`WorkbenchBotCommandSyncTests`、`WorkbenchBrokerAndLocalPTYTests`、`WorkbenchShellTests`、`WorkbenchV3RedesignTests`、`WorkbenchV31BotConversationTests`、`WorkbenchV3ScreenshotTests`、`WorkbenchWave2RedesignTests`、`WorkbenchWave2ScreenshotTests`、`WorkbenchSessionListTests`、`BotDomainAndPersistenceTests`、`M2Wave2WorkbenchTests`、`MacColdRestoreAndLifecycleTests`（含 `+RevocationAndWiring`）、`MacSessionDirectoryTests`、`MacSessionDirectoryReviewTests`、`MacSessionDirectoryScreenshots`、`MacParityTests`、`MacP205CDFix1/2/3/4RegressionTests`（含 `Fix2+Review`、`Fix3+StageMatrix`）、`MacOSOptimizationRegressionTests`、`TerminalArchitectureUpgradeTests`（含 `+PaletteAndSplits`）、`TerminalSplitTreeMigrationTests`（含 `+Lifecycle`）、`TerminalWorkspacePresentationTests`、`AirTTYLocalPTYLaunchClientTests`（含 `+LaunchSpec`）。
+- **文档**：`docs/refactor/BACKLOG.md`、本文件。
+
+类型化后，编译器在旧测试里查出 3 处把窗格 ID 当标签 ID 用的错误，已改成 `.tabID`：
+- `MacOSOptimizationRegressionTests:233`
+- `TerminalWorkspacePresentationTests:198`
+- `MacP205CDFix4RegressionTests:324`
+
+另有几个旧测试依赖已删除的 `?? paneID` 回退，即拿标签 ID 冒充窗格 ID。这些测试改成真实的窗格加标签：
+- `WorkbenchBrokerAndLocalPTYTests`：按 broker 的 UUID 注册本机窗格。
+- `WorkbenchV3RedesignTests`：自主审批用真实窗格；额度测试显式写出「窗格 → 标签」映射。
+- `WorkbenchShellTests`：审批串扰用例改用窗格 ID。
+
+### 测试（RED → GREEN）
+- **RED**（基线副本：类型是 UUID 别名，逻辑同 HEAD；`red-base/.build/tab-identity/rw1-red2.log`）：6 个用例中 5 个按预期失败。
+  - 额度：Bot 没有进入 `.pausedQuota`。
+  - 时间线：键是标签 ID。
+  - 跨主机丢失首叶：窗口仍停在 A，舞台为 `empty`。
+  - 删除 A：标签不存在。
+  - 通知：新开了第二个终端，舞台不对。
+  - 字节测试在迁移前代码上也通过。它本来就是不变量：迁移前后排序后的 JSON 完全一致，金样取自迁移前那次运行。
+- **GREEN**：
+  - 新用例：`rw1-green1` 加 `rw1-dbg2`，6 个全过；`rw1-green3` 加上远端分屏审批归属用例，也通过。
+  - macOS 相关测试类：`.build/tab-identity/rw1-green4.log`，25 个类（`MacColdRestoreAndLifecycleTests` 及其全部扩展、MacP205CDFix1–4、MacParity、TerminalSplit*、TerminalTabsAndInputMethod、TerminalWorkspacePresentation、TerminalArchitectureUpgrade、AirTTYLocalPTYLaunchClient、BotDomainAndPersistence、M2Wave2*、WorkbenchBrokerAndLocalPTY、WorkbenchShell、WorkbenchV3*/V31*/Wave2*），**203 个用例，0 失败**。
+    - 上一轮 `rw1-green2` 有 3 个失败：
+      - `testDetachedPrimaryReturnsIndependently`：`core?.id` 与窗格 ID 比较时，编译器选了 `ObjectIdentifier` 的重载，已改为 `.rawValue`。
+      - 登出用例：清理临时目录时报权限错误，单独重跑和最终全量都通过，基线上单独运行也通过。
+  - SSHMonKit `swift test --filter "TerminalSplitTreeTests|TerminalSessionDirectoryTests|WorkbenchBotModelsAndPersistenceTests|WorkspaceFileProviderTests|TerminalIdentity"`：`.build/tab-identity/rw1-kit3.log`，37 个用例，0 失败。
+  - iOS 构建（`scripts/build-ios.sh`，只构建）：`.build/tab-identity/rw1-ios.log`，**BUILD SUCCEEDED**。
+  - 四项检查全部 PASS：`check-unwired-hooks.sh`、`check-data-isolation.sh`、`check-go-file-size.sh`、`SSHMON_MAS_BUILD=NO check-apple-standards.sh`。日志在 `.build/tab-identity/rw1-check-*.log` 和 `rw1-apple.log`。
+- 所有 xcodebuild 都设置了 `TEST_RUNNER_AIRTTY_DATA_ROOT=$(mktemp -d /tmp/airtty-app.XXXXXX)`，派生数据放在 `.build/XcodeDerivedData`。
+
+### 自查（AGY-CODE-RULES 第 2 节）
+- 没有新旧并存，也没有为单个场景加标志：`?? paneID`、`tab?.id ?? id` 和零 UUID 默认键都已删除。
+- 新代码里的 `a ?? b` 只出现在拥有者查询中，例如 `localTab(containingPane:) ?? remoteTab(containingPane:)`：一个标签要么在本机，要么在远端，不属于回退。
+- 没有新增 `try?` 或空 catch。
+- 测试里没有新增 `sleep` / `Task.yield`。通知用例原来用局部变量配合观察等待，那样永远等不到变化，已改为 `AsyncStream` 加 `nextAirTTYTestEvent`。
+- 没有在锁内调用外部代码。
+- 改动文件都不超过 500 行。`WorkbenchBotHeaderBar.swift` 是 365 行，但这是原有大小，本卡只改了一行。
+
+### 遗留与质询
+- 已写入 BACKLOG（P2）：
+  - Bot 归属在异步读取期间可能被改绑。
+  - 布局清单仍接受旧写入：仍是 schemaVersion 2，旧清单里的窗格 ID 会被当成标签 ID 读入。
+  - `AppModel+WorkbenchBotIO.swift:76-84` 的吞错早已在 BACKLOG（「命令输出读取过期即丢」），没有重复登记。
+- BACKLOG 中已标记修复的两条：「netd 诊断标签 `tabId`」「远端分屏窗格的审批归属」。
+- 端口转发的 owner 令牌和 `AirTTYTerminalAttachment.requestContext.owner` 仍是通用 UUID 所有者令牌。传给它们的是 `pane.id.rawValue`（`AppModel+TerminalFeatures.swift:11`、`SSHTerminalSession+Connection.swift:211`），这两个类型没有改。
