@@ -32,4 +32,5 @@
 | GATE-determinism 门禁确定性 | — | — | ✅ 合入 8c2c24d4（direct 20261224-082053-33019 / mas 20261224-081323-13427 PASS；补：锁屏预检、吊销清理单一所有者、送达等待） | 2026-12-24 |
 | 叠卡 MAC-parity → SESSION-list → BOT-sync → TAB-identity | — | — | ✅ 合入 89c0db2b（direct 20261224-101425-72184 / mas 20261224-095700-36797 PASS；TAB-identity 返工 1 改为标签 / 窗格 ID 类型化） | 2026-12-24 |
 | RENDER-rebind-sync 同步输出期间重绑必呈现 | — | — | ✅ 合入 322de66b（direct 20261224-091621-59982 / mas 20261224-092354-76357 PASS） | 2026-12-24 |
-| P2-07 接线（滚动 / 回到最新） | Codex | `sshmon-wt/p2-07-wire` | 🔄 返工 1 Codex APPROVE；已合并主线，双轨门禁中 | 2026-12-24 |
+| P2-07 接线（滚动 / 回到最新） | — | — | ✅ 合入 478347ef（direct 20261224-120927-72723 / mas 20261224-121737-89416 PASS；门禁修复由 Grok 做了 3 轮） | 2026-12-24 |
+| DAEMON-handoff-timing 交接用例偶发失败查根因 | Grok | `sshmon-wt/daemon-timing` | 🔄 执行中（第二次同族失败后开卡；正式代码中的双来源竞态记入 BACKLOG，与 P3-00a 一起处理） | 2026-12-24 |
