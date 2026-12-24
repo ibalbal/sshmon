@@ -281,3 +281,5 @@
   - 真实 App 里，连接断开（`MeshDaemonController.swift:322–325`）和子进程退出（`MeshDaemonController+NetdLifecycle.swift:350–359`）各自调用 `scheduleDaemonRecovery`，谁先调用谁生效。所以 76 可能被当成崩溃，多退避 1 秒；反过来，连接断开也可能绕过崩溃退避。
   - Codex 建议的终态：由一个串行的生命周期协调器独占恢复决策。连接、退出、空闲、授权变化这些事件只提交事实，执行期间新到的事件留到下一轮处理。连接负责判断可达性，子进程的退出码决定重启时机。shutdown 是不可逆的终态。
   - P3-00a 会重做 netd 的重启语义，届时一起设计。
+- **P2 · launchd 接管时，旧 socket 身份采样太晚**（DAEMON-handoff-timing Codex 审查，2026-12-24。Codex 判 P1，Claude 按「极窄窗口的既有竞态」降为 P2，与 P3-00a 生命周期协调器一起处理）：`MeshDaemonController+NetdLifecycle.swift:234–248` 在 launchd 探测失败之后才采集 `failedSocket`。如果这期间新 socket 已经发布，新实例会被当成旧实例，等待一直到超时。应在探测之前采样。
+- **P2 · 真 netd 残留 socket 或正在关闭时拒绝连接**（同一审查）：`control_unix.go:61–79,96–100` 先监听、再 chmod 0600、再原子 rename。但旧实例残留的 socket，以及从关闭到 unlink 之间这段时间，仍然可能拒绝连接。建议启动前先记录旧 socket 的身份，用来过滤残留。正常的 76 升级路径不需要增加重试。
