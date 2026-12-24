@@ -73,14 +73,6 @@ struct JumpToLatestFixture: Equatable, Sendable {
     }
 }
 
-extension JumpToLatestCopy {
-    var settingsSectionTitle: String { text("显示与终端手感", "Display & Terminal Feel") }
-    var appearanceTitle: String { text("外观主题", "Appearance") }
-    var fontSizeTitle: String { text("终端字号", "Terminal Font Size") }
-    var settingsTitle: String { text("设置", "Settings") }
-    var terminalsBack: String { text("终端", "Terminals") }
-}
-
 extension JumpToLatestPalette {
     static func terminalBackground(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(red: 0.07, green: 0.09, blue: 0.12) : Color(red: 0.98, green: 0.98, blue: 0.97)

@@ -105,8 +105,7 @@ extension ApplicationDelegate {
     }
 
     private func buildViewMenu() -> NSMenuItem {
-        let copy = JumpToLatestCopy(locale: AppLanguageStore.shared.resolvedLocale)
-        let title = copy.text("显示", "View")
+        let title = menuTr("视图")
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu(title: title)
         menu.addItem(makeMenuItem(AirTTYConnectionText.string("attention.reviewWaitingHosts"), #selector(reviewConnectionRequests), ""))
@@ -129,7 +128,7 @@ extension ApplicationDelegate {
         menu.addItem(makeMenuItem("审批审计日志…", #selector(openWorkbenchAuditLog(_:)), ""))
         menu.addItem(.separator())
         menu.addItem(makeResponderMenuItem(
-            copy.jumpToLatest, #selector(SSHShellView.airttyJumpToLatest(_:)), String(UnicodeScalar(NSEndFunctionKey)!)
+            menuTr("回到最新"), #selector(SSHShellView.airttyJumpToLatest(_:)), String(UnicodeScalar(NSEndFunctionKey)!)
         ))
         menu.addItem(.separator())
         menu.addItem(makeResponderMenuItem(menuTr("放大终端字体"), #selector(SSHShellView.sshmonZoomIn(_:)), "="))

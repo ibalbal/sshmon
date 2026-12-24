@@ -11,9 +11,6 @@ struct JumpToLatestPrototype: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.locale) private var locale
-
-    private var copy: JumpToLatestCopy { .init(locale: locale) }
 
     init(scene: JumpToLatestScene, platformStyle: JumpToLatestPlatformStyle = .current) {
         self.scene = scene
@@ -58,7 +55,7 @@ struct JumpToLatestPrototype: View {
                     scene == .settings ? Color.primary.opacity(0.12) : .clear,
                     in: RoundedRectangle(cornerRadius: 6)
                 )
-                .accessibilityLabel(Text(verbatim: copy.text("终端会话与外观设置", "Terminal Session & Appearance Settings")))
+                .accessibilityLabel(Text("终端会话与外观设置"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
@@ -106,7 +103,7 @@ struct JumpToLatestPrototype: View {
                 .padding(.horizontal, 96)
             HStack {
                 Label {
-                    Text(verbatim: copy.terminalsBack)
+                    Text("终端")
                 } icon: {
                     Image(systemName: "chevron.left").fontWeight(.semibold)
                 }
@@ -119,7 +116,7 @@ struct JumpToLatestPrototype: View {
                     .airttyConnectionPromptFont(.body)
                     .frame(width: JumpToLatestMetrics.minTarget, height: JumpToLatestMetrics.minTarget)
                     .foregroundStyle(Color.accentColor)
-                    .accessibilityLabel(Text(verbatim: copy.text("更多", "More")))
+                    .accessibilityLabel(Text("更多"))
             }
             .padding(.horizontal, 8)
         }

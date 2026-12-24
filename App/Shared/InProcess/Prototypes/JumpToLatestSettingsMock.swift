@@ -7,30 +7,27 @@ struct JumpToLatestMacSettingsMenu: View {
     @Binding var isOn: Bool
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.locale) private var locale
-
-    private var copy: JumpToLatestCopy { .init(locale: locale) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            contextRow(copy.text("终端配色方案", "Terminal Color Scheme"), submenu: true)
-            contextRow(copy.text("终端字体", "Terminal Font"), submenu: true)
-            contextRow(copy.text("放大字号", "Increase Font Size"), shortcut: "⌘+")
-            contextRow(copy.text("缩小字号", "Decrease Font Size"), shortcut: "⌘−")
-            contextRow(copy.text("恢复默认字号 (13pt)", "Reset Font Size (13 pt)"), shortcut: "⌘0")
-            contextRow(copy.text("编程字体连字 (Ligatures)", "Font Ligatures"), checked: true)
-            contextRow(copy.text("回滚历史行数 (10,000 行)", "Scrollback (10,000 Lines)"), submenu: true)
+            contextRow("终端配色方案", submenu: true)
+            contextRow("终端字体", submenu: true)
+            contextRow("放大字号", shortcut: "⌘+")
+            contextRow("缩小字号", shortcut: "⌘−")
+            contextRow("恢复默认字号 (13pt)", shortcut: "⌘0")
+            contextRow("编程字体连字 (Ligatures)", checked: true)
+            contextRow("回滚历史行数 (10,000 行)", submenu: true)
             Button { isOn.toggle() } label: {
-                row(copy.scrollOnInputTitle, checked: isOn, highlighted: true)
+                row("打字时回到底部", checked: isOn, highlighted: true)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: copy.scrollOnInputTitle))
-            .accessibilityValue(Text(verbatim: isOn ? copy.text("开", "On") : copy.text("关", "Off")))
+            .accessibilityLabel(Text("打字时回到底部"))
+            .accessibilityValue(isOn ? Text("开") : Text("关"))
             .accessibilityAddTraits(.isToggle)
-            contextRow(copy.text("视觉响铃闪烁 (Visual Bell)", "Visual Bell"), checked: true)
+            contextRow("视觉响铃闪烁 (Visual Bell)", checked: true)
             Divider().padding(.vertical, 5).padding(.horizontal, 10)
-            contextRow(copy.text("Shell 语义集成 (OSC 133)", "Shell Integration (OSC 133)"), submenu: true)
-            contextRow(copy.text("交互与剪贴板", "Interaction & Clipboard"), submenu: true)
+            contextRow("Shell 语义集成 (OSC 133)", submenu: true)
+            contextRow("交互与剪贴板", submenu: true)
         }
         .padding(5)
         .frame(width: 300)
@@ -45,13 +42,13 @@ struct JumpToLatestMacSettingsMenu: View {
         colorScheme == .dark ? Color(red: 0.17, green: 0.17, blue: 0.18) : Color(red: 0.96, green: 0.96, blue: 0.96)
     }
 
-    private func contextRow(_ title: String, checked: Bool = false, submenu: Bool = false, shortcut: String? = nil) -> some View {
+    private func contextRow(_ title: LocalizedStringKey, checked: Bool = false, submenu: Bool = false, shortcut: String? = nil) -> some View {
         row(title, checked: checked, highlighted: false, submenu: submenu, shortcut: shortcut)
             .accessibilityElement(children: .combine)
     }
 
     private func row(
-        _ title: String,
+        _ title: LocalizedStringKey,
         checked: Bool,
         highlighted: Bool,
         submenu: Bool = false,
@@ -63,7 +60,7 @@ struct JumpToLatestMacSettingsMenu: View {
                 .opacity(checked ? 1 : 0)
                 .frame(width: 14)
                 .accessibilityHidden(true)
-            Text(verbatim: title).airttyConnectionPromptFont(.body)
+            Text(title).airttyConnectionPromptFont(.body)
             Spacer(minLength: 12)
             if let shortcut {
                 Text(verbatim: shortcut)
@@ -91,28 +88,25 @@ struct JumpToLatestPhoneSettingsPage: View {
     @Binding var isOn: Bool
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.locale) private var locale
-
-    private var copy: JumpToLatestCopy { .init(locale: locale) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: copy.settingsTitle)
+                Text("设置")
                     .airttyConnectionPromptFont(.largeTitle, weight: .bold)
                     .accessibilityAddTraits(.isHeader)
                     .padding(.bottom, 10)
-                Text(verbatim: copy.settingsSectionTitle)
+                Text("显示与终端手感")
                     .airttyConnectionPromptFont(.footnote, weight: .semibold)
                     .foregroundStyle(.secondary)
                     .padding(.leading, 6)
                 VStack(alignment: .leading, spacing: 13) {
-                    contextRow(copy.appearanceTitle, value: copy.text("自动", "Automatic"))
+                    contextRow("外观主题", value: "自动")
                     Divider()
-                    contextRow(copy.fontSizeTitle, value: "13 pt")
+                    contextRow("终端字号", value: "13 pt")
                     Divider()
                     Toggle(isOn: $isOn) {
-                        Text(verbatim: copy.scrollOnInputTitle)
+                        Text("打字时回到底部")
                             .airttyConnectionPromptFont(.body)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -120,7 +114,7 @@ struct JumpToLatestPhoneSettingsPage: View {
                 }
                 .padding(14)
                 .background(JumpToLatestPalette.groupedRowFill(), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                Text(verbatim: copy.scrollOnInputFootnote)
+                Text("关闭后，阅读历史时输入不会移动画面，用「回到最新」返回。")
                     .airttyConnectionPromptFont(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -134,14 +128,14 @@ struct JumpToLatestPhoneSettingsPage: View {
     }
 
     @ViewBuilder
-    private func contextRow(_ title: String, value: String) -> some View {
+    private func contextRow(_ title: LocalizedStringKey, value: LocalizedStringKey) -> some View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 10))
         layout {
-            Text(verbatim: title).airttyConnectionPromptFont(.body)
+            Text(title).airttyConnectionPromptFont(.body)
             if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 6) }
-            Text(verbatim: value)
+            Text(value)
                 .airttyConnectionPromptFont(.body)
                 .foregroundStyle(.secondary)
         }

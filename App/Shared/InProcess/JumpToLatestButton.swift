@@ -6,8 +6,9 @@ enum JumpToLatestHint: Equatable, Sendable {
     case hidden
     /// Away from the bottom, no unseen output.
     case quiet
-    /// Away from the bottom with unseen output; the label is already clamped (`999+`).
-    case newLines(label: String)
+    /// Away from the bottom with unseen output.
+    /// `capped` is decided only in `init(count:)`: counts above `countCeiling` use the 999+ string.
+    case newLines(count: Int, capped: Bool)
 
     static let countCeiling = 999
 
@@ -16,29 +17,19 @@ enum JumpToLatestHint: Equatable, Sendable {
         if count == 0 {
             self = .quiet
         } else {
-            self = .newLines(label: count > Self.countCeiling ? "\(Self.countCeiling)+" : String(count))
+            self = .newLines(count: count, capped: count > Self.countCeiling)
         }
     }
 
     var isVisible: Bool { self != .hidden }
 }
 
-struct JumpToLatestCopy {
-    let locale: Locale
-
-    func text(_ zhHans: String, _ en: String) -> String {
-        locale.language.languageCode?.identifier == "zh" ? zhHans : en
-    }
-
-    var jumpToLatest: String { text("回到最新", "Jump to Latest") }
-    func newLines(_ label: String) -> String { text("\(label) 行新输出", label == "1" ? "1 New Line" : "\(label) New Lines") }
-    var macShortcutHelp: String { text("回到最新（⌘End）", "Jump to Latest (⌘End)") }
-    var scrollOnInputTitle: String { text("打字时回到底部", "Scroll to Bottom When Typing") }
-    var scrollOnInputFootnote: String {
-        text(
-            "打字或粘贴时回到最新输出。关闭后，阅读历史时输入不会移动画面，用「回到最新」返回。",
-            "Typing or pasting returns to the latest output. When off, input won’t move the view while you read history; use Jump to Latest to return."
-        )
+/// The count line. `capped` is already decided by `JumpToLatestHint`; this only picks the catalog key.
+private func jumpToLatestCountText(count: Int, capped: Bool) -> Text {
+    if capped {
+        Text("999+ 行新输出")
+    } else {
+        Text("\(count) 行新输出")
     }
 }
 
@@ -89,17 +80,14 @@ struct JumpToLatestCapsule: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.locale) private var locale
-
-    private var copy: JumpToLatestCopy { .init(locale: locale) }
 
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "arrow.down")
                 .airttyConnectionPromptFont(.subheadline, weight: .semibold)
                 .accessibilityHidden(true)
-            if case let .newLines(label) = hint {
-                Text(verbatim: copy.newLines(label))
+            if case let .newLines(count, capped) = hint {
+                jumpToLatestCountText(count: count, capped: capped)
                     .airttyConnectionPromptFont(.subheadline, weight: .semibold)
                     .monospacedDigit()
                     .multilineTextAlignment(.leading)
@@ -147,25 +135,25 @@ struct JumpToLatestButton: View {
     let hint: JumpToLatestHint
     let action: () -> Void
 
-    @Environment(\.locale) private var locale
-
-    private var copy: JumpToLatestCopy { .init(locale: locale) }
-
     var body: some View {
         Button(action: action) {
-            Text(verbatim: copy.jumpToLatest)
+            Text("回到最新")
         }
         .buttonStyle(JumpToLatestButtonStyle(hint: hint))
         #if os(macOS)
-        .help(copy.macShortcutHelp)
+        .help(Text("回到最新（⌘End）"))
         #endif
-        .accessibilityLabel(Text(verbatim: copy.jumpToLatest))
-        .accessibilityValue(Text(verbatim: accessibilityValue))
+        .accessibilityLabel(Text("回到最新"))
+        .accessibilityValue(accessibilityValue)
         .accessibilityAddTraits(.updatesFrequently)
     }
 
-    private var accessibilityValue: String {
-        if case let .newLines(label) = hint { copy.newLines(label) } else { "" }
+    private var accessibilityValue: Text {
+        if case let .newLines(count, capped) = hint {
+            jumpToLatestCountText(count: count, capped: capped)
+        } else {
+            Text(verbatim: "")
+        }
     }
 }
 

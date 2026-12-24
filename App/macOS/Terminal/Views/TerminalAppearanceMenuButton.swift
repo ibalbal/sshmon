@@ -215,7 +215,6 @@ struct TerminalAppearanceMenuButton: View {
 
 /// Shared by the standalone terminal and the workbench's local and remote panes.
 struct TerminalScrollSettings: View {
-    @Environment(\.locale) private var locale
     @Bindable var appearance: TerminalAppearanceStore
     let selectLimit: (Int) -> Void
 
@@ -236,7 +235,7 @@ struct TerminalScrollSettings: View {
         }
 
         Toggle(isOn: $appearance.scrollToBottomOnInput) {
-            Text(verbatim: JumpToLatestCopy(locale: locale).scrollOnInputTitle)
+            Text("打字时回到底部")
         }
     }
 }
