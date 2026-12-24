@@ -277,3 +277,7 @@
   - 标签提示 `TerminalTabChip.swift:290` 读 `tabActivitySubtitle`。经 `controllerDeviceName`、`isObserverReadOnly`（`SSHTerminalSession+StateForwarding.swift:110,121`）读的是整份 `core.state`，所以滚动（`TerminalScrollPublication.swift:53` 里的 `withMutation(\.state)`）也会让标签重算。
   - 这个问题早于 P2-07，不过同族的读取方很多。根治办法：在 Core 里按用途拆出细粒度的可观察投影（参照 `historyOutputCount` / `isHistoryOnly` 的做法），读取方只读自己那份。
   - 和 P2-08 的性能复测一起评估。
+- **P2 · netd 恢复决策有两个来源**（DAEMON-handoff-timing 设计审查，Codex 对抗审查，2026-12-24；和 P3-00a 一起做）：
+  - 真实 App 里，连接断开（`MeshDaemonController.swift:322–325`）和子进程退出（`MeshDaemonController+NetdLifecycle.swift:350–359`）各自调用 `scheduleDaemonRecovery`，谁先调用谁生效。所以 76 可能被当成崩溃，多退避 1 秒；反过来，连接断开也可能绕过崩溃退避。
+  - Codex 建议的终态：由一个串行的生命周期协调器独占恢复决策。连接、退出、空闲、授权变化这些事件只提交事实，执行期间新到的事件留到下一轮处理。连接负责判断可达性，子进程的退出码决定重启时机。shutdown 是不可逆的终态。
+  - P3-00a 会重做 netd 的重启语义，届时一起设计。
