@@ -26,8 +26,14 @@ final class MobileTerminalSessionCoreBridge: MobileTerminalHostEventReceiver {
         let cursorStyle: TerminalCursorStyle; let osc52Policy: TerminalOSC52Policy
     }
 
-    private struct PinchSession {
-        let startEffectiveFontSize: CGFloat; let startTemporaryOffset: CGFloat
+    enum PinchSession {
+        case fontSize(startEffectiveFontSize: CGFloat, startTemporaryOffset: CGFloat)
+        case viewportScale(
+            startManualScale: Double?,
+            startEffectiveScale: Double,
+            startPanOffset: TerminalPoint,
+            startGridAnchor: TerminalPoint
+        )
     }
 
     weak var owner: MobileTerminalSessionController?
@@ -35,11 +41,11 @@ final class MobileTerminalSessionCoreBridge: MobileTerminalHostEventReceiver {
     private var layoutRevision: UInt64 = 0
     private var appearanceRevision: UInt64 = 0
     private var interactionRevision: UInt64 = 0
-    private var transformRevision: UInt64 = 0
+    var transformRevision: UInt64 = 0
     private var configRevision: UInt64 = 0
     private var inputEventSequence: UInt64 = 0
 
-    private var presentation: TerminalPresentationState
+    var presentation: TerminalPresentationState
     private var policy: TerminalSurfacePolicyState
     private var lastLayoutKey: LayoutKey?
     private var lastAppearanceKey: AppearanceKey?
@@ -47,7 +53,7 @@ final class MobileTerminalSessionCoreBridge: MobileTerminalHostEventReceiver {
     private var lastInteractionContext: MobileTerminalHostInteractionContext?
     private var lastEffectiveFontSize: CGFloat
     private var isFocused = false
-    private var pinchSession: PinchSession?
+    var pinchSession: PinchSession?
     private var syncedSnippetsByID: [String: TerminalSnippet] = [:]
     private(set) var currentLayoutSnapshot: TerminalLayoutSnapshot
 
@@ -113,14 +119,14 @@ final class MobileTerminalSessionCoreBridge: MobileTerminalHostEventReceiver {
         if applyAppearanceUpdateIfNeeded(themeID: themeID, isDark: owner.isDarkAppearance, accessibility: owner.accessibilityPreferences) {
             presentationChanged = true
         }
-        if presentation.transform.drawableSize != rawLayout.drawableSize
-            || presentation.transform.contentInsets != rawLayout.contentInsets {
-            transformRevision &+= 1
-            presentation.transform = TerminalTransformPresentation(
-                transformRevision: transformRevision, drawableSize: rawLayout.drawableSize,
-                subrowOffset: currentSubrow, contentInsets: rawLayout.contentInsets,
-                clipRect: presentation.transform.clipRect
-            )
+        if reconcileCanonicalViewportTransform(
+            layout: currentLayoutSnapshot,
+            effectiveFont: effectiveFont,
+            subrowOffset: currentSubrow,
+            gridSize: owner.remoteGridSize,
+            owner: owner,
+            applyPresentationIfChanged: false
+        ) {
             presentationChanged = true
         }
 
@@ -133,6 +139,10 @@ final class MobileTerminalSessionCoreBridge: MobileTerminalHostEventReceiver {
         )
         if nextPolicy != policy { policy = nextPolicy; owner.hostView.applyPolicy(nextPolicy) }
         if presentationChanged { owner.hostView.applyPresentation(presentation) }
+        owner.updateViewportTransform(
+            owner.hostView.viewportTransform,
+            isManualScaleActive: presentation.transform.manualViewportScale != nil
+        )
         return buildEngineConfigurationIfNeeded(store: store, themeID: themeID, isDark: owner.isDarkAppearance, force: forceEngineConfig)
     }
 
@@ -222,7 +232,9 @@ final class MobileTerminalSessionCoreBridge: MobileTerminalHostEventReceiver {
             isMouseAnyMotionEnabled: state.modes.mouseAnyMotionEnabled,
             isWritable: state.canWrite && !owner.isShareCollabLocked,
             isHistoryOnly: state.isHistoryOnly,
-            scroll: state.scroll
+            scroll: state.scroll,
+            authoritativeColumns: state.gridSize.cols,
+            authoritativeRows: state.gridSize.rows
         )
         let previous = lastInteractionContext
         guard context != previous else { return }
@@ -232,6 +244,14 @@ final class MobileTerminalSessionCoreBridge: MobileTerminalHostEventReceiver {
             clearIMEOverlayAndHostComposition()
         }
         owner.hostView.applyInteractionContext(context)
+        reconcileCanonicalViewportTransform(
+            layout: currentLayoutSnapshot,
+            effectiveFont: owner.effectiveFontSize,
+            subrowOffset: presentation.transform.subrowOffset,
+            gridSize: state.gridSize,
+            owner: owner,
+            applyPresentationIfChanged: true
+        )
     }
 
     func resetSubrowOffsetAtomically() {
@@ -346,30 +366,6 @@ final class MobileTerminalSessionCoreBridge: MobileTerminalHostEventReceiver {
         guard let owner else { return }
         if let request { owner.core.scroll(request) }
         updateSubrowOffset(subrowOffsetPoints)
-    }
-
-    func hostView(_ view: any MobileTerminalHostView, didChangePinchScale scale: Double, anchorPoint: TerminalPoint, phase: MobileTerminalGesturePhase) {
-        _ = (view, anchorPoint)
-        guard let owner else { return }
-        switch phase {
-        case .began:
-            pinchSession = PinchSession(startEffectiveFontSize: owner.effectiveFontSize, startTemporaryOffset: owner.temporaryFontSizeOffset)
-            hostView(owner.hostView, didChangeInteractiveGestureActive: true)
-        case .changed:
-            guard scale.isFinite, scale > 0 else { return }
-            let start = pinchSession ?? PinchSession(startEffectiveFontSize: owner.effectiveFontSize, startTemporaryOffset: owner.temporaryFontSizeOffset)
-            pinchSession = start
-            owner.applyPinchTargetFontSize(MobileTerminalAppearancePolicy.clampDisplayFontSize(start.startEffectiveFontSize * CGFloat(scale)))
-        case .ended:
-            pinchSession = nil
-            hostView(owner.hostView, didChangeInteractiveGestureActive: false)
-            owner.syncPresentationAndEngineConfiguration(emitHUDIfFontChanged: false)
-        case .cancelled:
-            if let start = pinchSession { owner.restoreTemporaryFontSizeOffset(start.startTemporaryOffset) }
-            pinchSession = nil
-            hostView(owner.hostView, didChangeInteractiveGestureActive: false)
-            owner.syncPresentationAndEngineConfiguration(emitHUDIfFontChanged: false)
-        }
     }
 
     func hostView(_ view: any MobileTerminalHostView, didActivateLink url: URL) {

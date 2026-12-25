@@ -52,6 +52,8 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
     public var feedbackSequence: UInt64 { core.feedbackSequence }
     public var writeTarget: TerminalWriteTarget? { core.writeTarget }
     public var currentAttachmentIdentity: TerminalAttachmentIdentity? { core.currentAttachmentIdentity }
+    public var remoteGridSize: TerminalSize { core.state.gridSize }
+    public var localViewportCapacity: TerminalSize { TerminalSize(cols: currentCols, rows: currentRows) }
 
     // MARK: - Single-Owner Platform Shell State
 
@@ -64,6 +66,15 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
 
     public internal(set) var currentCols: Int
     public internal(set) var currentRows: Int
+    public internal(set) var viewportTransform: TerminalViewportTransform = .identity
+    public internal(set) var isManualViewportScaleActive = false
+    public internal(set) var isTwoFingerViewportPanActive = false
+    public var blocksOuterHorizontalPaging: Bool {
+        MobileTerminalViewportGeometry.blocksOuterHorizontalPaging(
+            transform: viewportTransform,
+            isTwoFingerPanning: isTwoFingerViewportPanActive
+        )
+    }
     public internal(set) var temporaryFontSizeOffset: CGFloat = 0
     public internal(set) var dynamicTypeSize: DynamicTypeSize = .large
     public internal(set) var isDarkAppearance = true
@@ -385,8 +396,20 @@ public final class MobileTerminalSessionController: MobileTerminalSessionDriving
 
     public func resetFontSize() {
         temporaryFontSizeOffset = 0
+        if isManualViewportScaleActive { hostView.resetViewportZoom() }
         fontHUDRevision &+= 1
         syncPresentationAndEngineConfiguration(emitHUDIfFontChanged: false)
+    }
+
+    public func resetViewportZoom() {
+        hostView.resetViewportZoom()
+    }
+
+    public func shouldAllowOuterHorizontalPaging(translationX: CGFloat, velocityX: CGFloat) -> Bool {
+        hostView.shouldAllowOuterHorizontalPaging(
+            translationX: Double(translationX),
+            velocityX: Double(velocityX)
+        )
     }
 
     /// Synchronizes presentation/policy to `hostView` and awaits Core's configuration commit (§13.4).

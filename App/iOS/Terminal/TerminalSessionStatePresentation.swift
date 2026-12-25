@@ -79,6 +79,7 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
     let isReconnectingLink: Bool
     let status: TerminalSessionStatusBadge?
     let primaryAction: TerminalSessionPrimaryAction?
+    let showsResetViewportZoom: Bool
     let archive: TerminalSessionArchivePresentation
     let notice: TerminalSessionNotice?
     let streamDenial: AirTTYConnError?
@@ -151,7 +152,9 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
             isRequestingControl: session.isRequestingControl,
             isAwaitingDeferredAttach: session.isAwaitingDeferredAttach,
             canReconnectAsNew: actions.contains(.reconnectNew),
-            recentFeedbackEvents: session.recentFeedbackEvents
+            recentFeedbackEvents: session.recentFeedbackEvents,
+            hasViewportSizeMismatch: session.hasViewportSizeMismatch,
+            remoteGridSize: session.remoteGridSize
         )
         let notice = makeNotice(
             session: session,
@@ -163,6 +166,7 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
             isReconnectingLink: isReconnectingLink,
             status: status,
             primaryAction: primaryAction,
+            showsResetViewportZoom: !state.isHistoryOnly && session.isManualViewportScaleActive,
             archive: archive,
             notice: notice,
             streamDenial: streamDenial,
@@ -179,7 +183,9 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
         isRequestingControl: Bool,
         isAwaitingDeferredAttach: Bool,
         canReconnectAsNew: Bool,
-        recentFeedbackEvents: [TerminalSessionFeedbackEvent]
+        recentFeedbackEvents: [TerminalSessionFeedbackEvent],
+        hasViewportSizeMismatch: Bool,
+        remoteGridSize: TerminalSize
     ) -> (TerminalSessionStatusBadge?, TerminalSessionPrimaryAction?) {
         if state.isHistoryOnly {
             let label = "上次画面 · 只读"
@@ -247,9 +253,25 @@ struct TerminalSessionHeaderPresentation: Equatable, Sendable {
                                   showsProgress: false, isWarning: true, accessibilityText: label), .requestControlAgain)
                 }
                 let controller = state.controllerDeviceName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if hasViewportSizeMismatch {
+                    let label: String
+                    if let controller, !controller.isEmpty {
+                        label = "远端尺寸 \(remoteGridSize.cols)×\(remoteGridSize.rows)（由 \(controller) 控制）"
+                    } else if state.canWrite {
+                        label = "远端尺寸 \(remoteGridSize.cols)×\(remoteGridSize.rows)（共享旁观）"
+                    } else {
+                        label = "远端尺寸 \(remoteGridSize.cols)×\(remoteGridSize.rows)（只读旁观）"
+                    }
+                    return (.init(label: label, symbol: "eye", showsProgress: false, isWarning: false, accessibilityText: label), .requestControl)
+                }
                 let label = state.canWrite ? "旁观 · 可输入" : "旁观 · 只读"
                 let a11y = (controller?.isEmpty == false) ? "\(label)，当前控制方为 \(controller ?? "")" : label
                 return (.init(label: label, symbol: "eye", showsProgress: false, isWarning: false, accessibilityText: a11y), .requestControl)
+            }
+            if hasViewportSizeMismatch {
+                let label = "实际尺寸 \(remoteGridSize.cols)×\(remoteGridSize.rows)"
+                return (.init(label: label, symbol: "rectangle.arrowtriangle.2.inward",
+                              showsProgress: false, isWarning: false, accessibilityText: label), nil)
             }
             return (nil, nil) // Active controller stays quiet.
         }

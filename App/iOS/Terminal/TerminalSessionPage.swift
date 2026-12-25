@@ -154,6 +154,7 @@ struct TerminalSessionPage<Session: MobileTerminalSessionDriving, TerminalConten
                     routeSource: session.routeSource,
                     compactPane: compactPane,
                     onRequestControl: { Task { _ = await session.requestControl() } },
+                    onResetViewportZoom: { session.resetViewportZoom() },
                     onReconnectNow: { session.reconnectNow() },
                     onReconnectAsNew: { handleReconnectAsNew() },
                     onOpenCheckpointDetail: { showingCheckpointDetail = true },
