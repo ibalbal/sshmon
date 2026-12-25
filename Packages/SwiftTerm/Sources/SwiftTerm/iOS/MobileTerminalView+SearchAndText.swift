@@ -8,6 +8,7 @@ import UIKit
 final class MobileSelectionHandleView: UIView {
     let isStart: Bool
     private var handleTint: UIColor = .tintColor
+    private(set) var handleLayout: MobileTerminalViewportGeometry.SelectionHandleLayout?
 
     init(isStart: Bool) {
         self.isStart = isStart
@@ -34,21 +35,38 @@ final class MobileSelectionHandleView: UIView {
         setNeedsDisplay()
     }
 
+    func applyHandleLayout(_ layout: MobileTerminalViewportGeometry.SelectionHandleLayout) {
+        handleLayout = layout
+        frame = CGRect(
+            x: CGFloat(layout.touchFrame.x),
+            y: CGFloat(layout.touchFrame.y),
+            width: CGFloat(layout.touchFrame.width),
+            height: CGFloat(layout.touchFrame.height)
+        )
+        isHidden = false
+        setNeedsDisplay()
+    }
+
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         ctx.setFillColor(handleTint.cgColor)
-        let knobRadius: CGFloat = 5.5
+        if let layout = handleLayout {
+            let localStem = layout.localStemRect
+            let localKnob = layout.localKnobCenter
+            let r = CGFloat(layout.knobRadius)
+            ctx.fill(CGRect(
+                x: CGFloat(localStem.x), y: CGFloat(localStem.y),
+                width: CGFloat(localStem.width), height: CGFloat(localStem.height)
+            ))
+            ctx.fillEllipse(in: CGRect(x: CGFloat(localKnob.x) - r, y: CGFloat(localKnob.y) - r, width: r * 2, height: r * 2))
+            return
+        }
+        let knobRadius: CGFloat = 5.0
         let stemWidth: CGFloat = 2.2
         let midX = bounds.midX
-        if isStart {
-            let knobCenterY = knobRadius + 4.0
-            ctx.fillEllipse(in: CGRect(x: midX - knobRadius, y: knobCenterY - knobRadius, width: knobRadius * 2, height: knobRadius * 2))
-            ctx.fill(CGRect(x: midX - stemWidth * 0.5, y: knobCenterY, width: stemWidth, height: max(8.0, bounds.height - knobCenterY - 4.0)))
-        } else {
-            let knobCenterY = bounds.height - knobRadius - 4.0
-            ctx.fill(CGRect(x: midX - stemWidth * 0.5, y: 4.0, width: stemWidth, height: max(8.0, knobCenterY - 4.0)))
-            ctx.fillEllipse(in: CGRect(x: midX - knobRadius, y: knobCenterY - knobRadius, width: knobRadius * 2, height: knobRadius * 2))
-        }
+        let knobCenterY = isStart ? (knobRadius + 4.0) : (bounds.height - knobRadius - 4.0)
+        ctx.fillEllipse(in: CGRect(x: midX - knobRadius, y: knobCenterY - knobRadius, width: knobRadius * 2, height: knobRadius * 2))
+        ctx.fill(CGRect(x: midX - stemWidth * 0.5, y: isStart ? knobCenterY : 4.0, width: stemWidth, height: max(8.0, bounds.height - knobRadius - 8.0)))
     }
 }
 
@@ -130,28 +148,19 @@ extension MobileTerminalView: UIEditMenuInteractionDelegate {
             return
         }
 
-        let handleWidth: CGFloat = 44.0
-        let cellH = CGFloat(snapshot.layout.cellMetrics.heightPoints)
-        let handleHeight = max(44.0, cellH + 20.0)
+        let layouts = MobileTerminalViewportGeometry.selectionHandleLayouts(
+            startRect: rects.start,
+            endRect: rects.end
+        )
 
-        let startRect = rects.start
-        if !startRect.isEmpty {
-            let x = CGFloat(startRect.minX) - handleWidth * 0.5
-            let y = CGFloat(startRect.minY) - (handleHeight - cellH) + 4.0
-            startSelectionHandle.frame = CGRect(x: x, y: y, width: handleWidth, height: handleHeight)
-            startSelectionHandle.isHidden = false
-            startSelectionHandle.setNeedsDisplay()
+        if let startLayout = layouts.start {
+            startSelectionHandle.applyHandleLayout(startLayout)
         } else {
             startSelectionHandle.isHidden = true
         }
 
-        let endRect = rects.end
-        if !endRect.isEmpty {
-            let x = CGFloat(endRect.maxX) - handleWidth * 0.5
-            let y = CGFloat(endRect.minY) - 4.0
-            endSelectionHandle.frame = CGRect(x: x, y: y, width: handleWidth, height: handleHeight)
-            endSelectionHandle.isHidden = false
-            endSelectionHandle.setNeedsDisplay()
+        if let endLayout = layouts.end {
+            endSelectionHandle.applyHandleLayout(endLayout)
         } else {
             endSelectionHandle.isHidden = true
         }

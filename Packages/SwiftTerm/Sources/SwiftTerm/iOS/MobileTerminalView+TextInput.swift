@@ -118,6 +118,7 @@ extension MobileTerminalView: UITextInput {
             let len = min(utf16Len - loc, max(0, selectedRange.length))
             markedTextBuffer = content
             markedSelectedNSRange = NSRange(location: loc, length: len)
+            requestInsertionPointRevealForUserInput(expectsRemoteCursorMove: false)
             publishCurrentIMEComposition()
         }
     }
@@ -258,6 +259,7 @@ extension MobileTerminalView: UITextInput {
             }
         }
 
+        requestInsertionPointRevealForUserInput()
         let modifiers = consumeStickyCtrlAltModifiers()
 
         if text == "\n" || text == "\r" {
@@ -285,6 +287,7 @@ extension MobileTerminalView: UITextInput {
 
     public func deleteBackward() {
         guard !interactionContext.isHistoryOnly else { return }
+        requestInsertionPointRevealForUserInput()
         if let marked = markedTextBuffer, !marked.isEmpty {
             var chars = Array(marked)
             chars.removeLast()
@@ -316,6 +319,7 @@ extension MobileTerminalView: UITextInput {
 
     public func sendSpecialKey(_ key: SpecialKey) {
         guard !interactionContext.isHistoryOnly else { return }
+        requestInsertionPointRevealForUserInput()
         clearSelectionIfNeeded()
         let modifiers = consumeStickyCtrlAltModifiers()
 
@@ -369,7 +373,8 @@ extension MobileTerminalView: UITextInput {
 
     // MARK: - Internal IME & Key Helpers
 
-    func emitKey(_ event: TerminalKeyEvent) {
+    func emitKey(_ event: TerminalKeyEvent, revealCursor: Bool = true) {
+        if revealCursor { requestInsertionPointRevealForUserInput() }
         eventReceiver?.hostView(self, didReceiveKey: event)
     }
 
@@ -455,8 +460,9 @@ extension MobileTerminalView: UITextInput {
     }
 
     private func fallbackInsertionRect() -> CGRect {
-        let cellW = max(2.0, CGFloat(lastComputedCellMetrics.widthPoints))
-        let cellH = max(10.0, CGFloat(lastComputedCellMetrics.heightPoints))
+        let s = CGFloat(max(1e-4, viewportTransform.scale))
+        let cellW = max(2.0, CGFloat(lastComputedCellMetrics.widthPoints) * s)
+        let cellH = max(6.0, CGFloat(lastComputedCellMetrics.heightPoints) * s)
         return CGRect(x: CGFloat(horizontalInset), y: CGFloat(verticalInset), width: cellW, height: cellH)
     }
 }

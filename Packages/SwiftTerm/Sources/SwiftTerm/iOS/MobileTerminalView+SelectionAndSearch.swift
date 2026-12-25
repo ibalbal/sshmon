@@ -27,9 +27,17 @@ extension MobileTerminalView: UIGestureRecognizerDelegate {
         addGestureRecognizer(pan)
         canvasPanGesture = pan
 
+        let twoFingerPan = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingerPan(_:)))
+        twoFingerPan.minimumNumberOfTouches = 2
+        twoFingerPan.maximumNumberOfTouches = 2
+        twoFingerPan.delegate = self
+        addGestureRecognizer(twoFingerPan)
+        twoFingerPanGesture = twoFingerPan
+
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
         pinch.delegate = self
         addGestureRecognizer(pinch)
+        pinchGesture = pinch
 
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         longPress.minimumPressDuration = 0.34
@@ -40,8 +48,34 @@ extension MobileTerminalView: UIGestureRecognizerDelegate {
     // MARK: - UIGestureRecognizerDelegate (Decouples Horizontal Drags from TabView(.page))
 
     override open func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === canvasPanGesture { return true }
+        if gestureRecognizer === twoFingerPanGesture {
+            return viewportTransform.canPan
+        }
+        if gestureRecognizer === canvasPanGesture, let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            let tf = viewportTransform
+            if tf.canPanHorizontally {
+                let translation = pan.translation(in: self)
+                let velocity = pan.velocity(in: self)
+                let isHorizontal = abs(translation.x) > abs(translation.y)
+                    || (abs(translation.x) < 1.0 && abs(velocity.x) > abs(velocity.y))
+                if isHorizontal && shouldAllowOuterHorizontalPaging(
+                    translationX: Double(translation.x),
+                    velocityX: Double(velocity.x)
+                ) {
+                    return false
+                }
+            }
+            return true
+        }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    public func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        (gestureRecognizer === twoFingerPanGesture && otherGestureRecognizer === pinchGesture)
+            || (gestureRecognizer === pinchGesture && otherGestureRecognizer === twoFingerPanGesture)
     }
 
     public func gestureRecognizer(
@@ -74,21 +108,20 @@ extension MobileTerminalView: UIGestureRecognizerDelegate {
             return
         }
 
-        if interactionContext.isMouseReportingEnabled,
-           !interactionContext.isHistoryOnly,
-           let hit = hitTestPresentedSnapshot(at: pt) {
-            let (px, py) = physicalPixels(for: pt)
-            let row = max(0, hit.viewportRow)
+        if isRemoteMouseReportingActive,
+           let coords = presentedSnapshot?.mouseCoordinates(atViewPoint: TerminalPoint(x: Double(pt.x), y: Double(pt.y))) {
             eventReceiver?.hostView(
                 self,
                 didReceiveMouse: TerminalMouseEvent(
-                    action: .press, button: .left, col: hit.column, row: row, pixelX: px, pixelY: py
+                    action: .press, button: .left, col: coords.col, row: coords.row,
+                    pixelX: coords.pixelX, pixelY: coords.pixelY
                 )
             )
             eventReceiver?.hostView(
                 self,
                 didReceiveMouse: TerminalMouseEvent(
-                    action: .release, button: .left, col: hit.column, row: row, pixelX: px, pixelY: py
+                    action: .release, button: .left, col: coords.col, row: coords.row,
+                    pixelX: coords.pixelX, pixelY: coords.pixelY
                 )
             )
         }
@@ -116,32 +149,51 @@ extension MobileTerminalView: UIGestureRecognizerDelegate {
         presentEditMenu(near: pt)
     }
 
-    // MARK: - Single-Finger Canvas Pan (Mutually Exclusive Mode Per Gesture)
+    // MARK: - Single-Finger & Dedicated Two-Finger Canvas Pan
 
     @objc private func handleCanvasPan(_ gesture: UIPanGestureRecognizer) {
-        let pt = gesture.location(in: self)
-        switch gesture.state {
+        guard let phase = gesturePhase(from: gesture.state) else { return }
+        let consumed = handleCanvasPanStep(
+            translation: gesture.translation(in: self),
+            velocity: gesture.velocity(in: self),
+            location: gesture.location(in: self),
+            phase: phase
+        )
+        if consumed { gesture.setTranslation(.zero, in: self) }
+    }
+
+    @discardableResult
+    public func handleCanvasPanStep(
+        translation: CGPoint,
+        velocity: CGPoint,
+        location pt: CGPoint,
+        phase: MobileTerminalGesturePhase
+    ) -> Bool {
+        switch phase {
         case .began:
             stopKineticScroll()
             dismissEditMenu()
+            clearPendingRevealAfterInput()
             canvasPanMode = .undecided
             alternateScreenPanResidualPoints = 0
             activeDragAnchorHit = nil
             isTouchGestureActive = true
             syncInteractiveGestureActiveState()
+            return false
 
         case .changed:
-            let translation = gesture.translation(in: self)
             if canvasPanMode == .undecided {
-                if hypot(translation.x, translation.y) < 4.0 { return }
-                if interactionContext.isMouseReportingEnabled
+                if hypot(translation.x, translation.y) < 4.0 { return false }
+                let tf = viewportTransform
+                if isRemoteMouseReportingActive
                     && interactionContext.isMouseButtonMotionEnabled
                     && interactionContext.isAlternateScreen
-                    && !interactionContext.isHistoryOnly
                     && abs(translation.x) > abs(translation.y) {
                     canvasPanMode = .tuiMouseDrag
                     let startPt = CGPoint(x: pt.x - translation.x, y: pt.y - translation.y)
                     emitMouseEvent(action: .press, at: startPt)
+                } else if tf.canPanHorizontally && abs(translation.x) > abs(translation.y) {
+                    canvasPanMode = .viewportPan
                 } else if abs(translation.y) >= abs(translation.x) * 0.85 {
                     canvasPanMode = .verticalScroll
                 } else {
@@ -156,31 +208,49 @@ extension MobileTerminalView: UIGestureRecognizerDelegate {
             }
 
             switch canvasPanMode {
+            case .viewportPan:
+                _ = adjustViewportPanOffset(deltaX: Double(-translation.x), deltaY: Double(-translation.y))
+                return true
             case .verticalScroll:
                 let dy = translation.y
-                gesture.setTranslation(.zero, in: self)
-                if interactionContext.isAlternateScreen {
-                    handleAlternateScreenVerticalScroll(deltaPoints: dy, at: pt)
-                } else {
-                    _ = scrollByPixelDelta(dy)
+                let consumedY = adjustViewportPanOffset(deltaX: 0, deltaY: Double(-dy)).y
+                let residualDy = dy + CGFloat(consumedY)
+                if abs(residualDy) > 0.05 {
+                    if interactionContext.isAlternateScreen {
+                        handleAlternateScreenVerticalScroll(deltaPoints: residualDy, at: pt)
+                    } else {
+                        _ = scrollByPixelDelta(residualDy)
+                    }
                 }
+                return true
             case .horizontalSelection:
                 if let anchor = activeDragAnchorHit, let extent = hitTestPresentedSnapshot(at: pt) {
                     _ = submitAnchoredSelection(from: anchor, to: extent)
                 }
+                return false
             case .tuiMouseDrag:
                 emitMouseEvent(action: .drag, at: pt)
+                return false
             case .undecided:
-                break
+                return false
             }
 
         case .ended:
             isTouchGestureActive = false
             switch canvasPanMode {
+            case .viewportPan:
+                if hypot(velocity.x, velocity.y) > 45.0 {
+                    startKineticViewportPan(initialVelocityPointsPerSec: velocity)
+                }
             case .verticalScroll:
-                if !interactionContext.isAlternateScreen {
-                    let vy = gesture.velocity(in: self).y
-                    if abs(vy) > 45.0 { startKineticScroll(initialVelocityPointsPerSec: vy) }
+                let vy = velocity.y
+                let tf = viewportTransform
+                let canContinuePanY = tf.canPanVertically
+                    && ((vy > 0 && tf.panOffset.y > 0.5) || (vy < 0 && tf.panOffset.y < tf.maxPanOffset.y - 0.5))
+                if canContinuePanY && abs(vy) > 45.0 {
+                    startKineticViewportPan(initialVelocityPointsPerSec: CGPoint(x: 0, y: vy))
+                } else if !interactionContext.isAlternateScreen && abs(vy) > 45.0 {
+                    startKineticScroll(initialVelocityPointsPerSec: vy)
                 }
             case .horizontalSelection:
                 layoutSelectionHandles()
@@ -194,19 +264,21 @@ extension MobileTerminalView: UIGestureRecognizerDelegate {
             activeDragAnchorHit = nil
             alternateScreenPanResidualPoints = 0
             syncInteractiveGestureActiveState()
+            return false
 
-        default:
+        case .cancelled:
             isTouchGestureActive = false
             if canvasPanMode == .tuiMouseDrag { emitMouseEvent(action: .release, at: pt) }
             canvasPanMode = .undecided
             activeDragAnchorHit = nil
             alternateScreenPanResidualPoints = 0
             syncInteractiveGestureActiveState()
+            return false
         }
     }
 
     func handleAlternateScreenVerticalScroll(deltaPoints dy: CGFloat, at point: CGPoint) {
-        guard !interactionContext.isHistoryOnly else { return }
+        guard interactionContext.isWritable, !interactionContext.isHistoryOnly else { return }
         let stepHeight = effectiveCellHeightPoints
         alternateScreenPanResidualPoints += dy
         let steps = Int(alternateScreenPanResidualPoints / stepHeight)
@@ -214,73 +286,15 @@ extension MobileTerminalView: UIGestureRecognizerDelegate {
         alternateScreenPanResidualPoints -= CGFloat(steps) * stepHeight
 
         let count = min(8, abs(steps))
-        if interactionContext.isMouseReportingEnabled {
+        if isRemoteMouseReportingActive {
             let action: TerminalMouseAction = steps > 0 ? .wheelUp : .wheelDown
             for _ in 0..<count { emitMouseEvent(action: action, button: .none, at: point) }
         } else {
+            // Scroll-generated alternate-screen navigation must NOT trigger keyboard cursor reveal
+            // or overwrite the user's horizontal browsing panOffset.
             let key: TerminalFunctionalKey = steps > 0 ? .up : .down
-            for _ in 0..<count { emitKey(TerminalKeyEvent(key: .functional(key))) }
+            for _ in 0..<count { emitKey(TerminalKeyEvent(key: .functional(key)), revealCursor: false) }
         }
-    }
-
-    // MARK: - Two-Finger Pinch Zoom (Anchored to Character Under Gesture, Zero Rebound)
-
-    @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
-        let phase: MobileTerminalGesturePhase
-        switch gesture.state {
-        case .began: phase = .began
-        case .changed: phase = .changed
-        case .ended: phase = .ended
-        case .cancelled, .failed: phase = .cancelled
-        default: return
-        }
-        dispatchPinch(scale: Double(gesture.scale), location: gesture.location(in: self), phase: phase)
-    }
-
-    func dispatchPinch(scale: Double, location: CGPoint, phase: MobileTerminalGesturePhase) {
-        switch phase {
-        case .began:
-            stopKineticScroll()
-            dismissEditMenu()
-            isTouchGestureActive = true
-            syncInteractiveGestureActiveState()
-            if let hit = hitTestPresentedSnapshot(at: location) {
-                pinchAnchorHit = hit
-                pinchFallbackAnchorPoint = centerPoint(of: hit.cellRect)
-            } else {
-                pinchAnchorHit = nil
-                pinchFallbackAnchorPoint = TerminalPoint(x: Double(location.x), y: Double(location.y))
-            }
-            eventReceiver?.hostView(self, didChangePinchScale: scale, anchorPoint: pinchFallbackAnchorPoint, phase: .began)
-
-        case .changed:
-            let anchor = resolveCurrentPinchAnchorPoint(fallbackLocation: location)
-            eventReceiver?.hostView(self, didChangePinchScale: scale, anchorPoint: anchor, phase: .changed)
-
-        case .ended, .cancelled:
-            let anchor = resolveCurrentPinchAnchorPoint(fallbackLocation: location)
-            eventReceiver?.hostView(self, didChangePinchScale: scale, anchorPoint: anchor, phase: phase)
-            pinchAnchorHit = nil
-            isTouchGestureActive = false
-            syncInteractiveGestureActiveState()
-        }
-    }
-
-    private func resolveCurrentPinchAnchorPoint(fallbackLocation: CGPoint) -> TerminalPoint {
-        if let anchorHit = pinchAnchorHit,
-           let snapshot = presentedSnapshot,
-           let liveLine = snapshot.line(forHistoryRow: anchorHit.historyRow) {
-            let rect = liveLine.cellRectPoints(
-                column: anchorHit.column, columnSpan: anchorHit.columnSpan, layout: snapshot.layout
-            )
-            return centerPoint(of: rect)
-        }
-        if pinchAnchorHit != nil { return pinchFallbackAnchorPoint }
-        return TerminalPoint(x: Double(fallbackLocation.x), y: Double(fallbackLocation.y))
-    }
-
-    private func centerPoint(of rect: TerminalRect) -> TerminalPoint {
-        TerminalPoint(x: rect.minX + rect.width * 0.5, y: rect.minY + rect.height * 0.5)
     }
 
     // MARK: - Long-Press Selection & Anchored Submission
@@ -320,15 +334,26 @@ extension MobileTerminalView: UIGestureRecognizerDelegate {
 
     func updateEdgeAutoScrollForFinger(at point: CGPoint) {
         let edgeZone: CGFloat = 34.0
+        var vy: CGFloat = 0
         if point.y < edgeZone {
-            let ratio = min(1.0, (edgeZone - point.y) / edgeZone)
-            updateSelectionEdgeAutoScroll(velocityPointsPerSec: 280.0 * ratio, fingerPoint: point)
+            vy = 280.0 * min(1.0, (edgeZone - point.y) / edgeZone)
         } else if point.y > bounds.height - edgeZone {
-            let ratio = min(1.0, (point.y - (bounds.height - edgeZone)) / edgeZone)
-            updateSelectionEdgeAutoScroll(velocityPointsPerSec: -280.0 * ratio, fingerPoint: point)
-        } else {
-            updateSelectionEdgeAutoScroll(velocityPointsPerSec: 0, fingerPoint: nil)
+            vy = -280.0 * min(1.0, (point.y - (bounds.height - edgeZone)) / edgeZone)
         }
+        var panVx: CGFloat = 0
+        if viewportTransform.canPanHorizontally {
+            if point.x < edgeZone {
+                panVx = -280.0 * min(1.0, (edgeZone - point.x) / edgeZone)
+            } else if point.x > bounds.width - edgeZone {
+                panVx = 280.0 * min(1.0, (point.x - (bounds.width - edgeZone)) / edgeZone)
+            }
+        }
+        let active = abs(vy) > 1.0 || abs(panVx) > 1.0
+        updateSelectionEdgeAutoScroll(
+            velocityPointsPerSec: vy,
+            horizontalPanVelocityPointsPerSec: panVx,
+            fingerPoint: active ? point : nil
+        )
     }
 
     func extendSelectionAtCurrentAutoScrollPosition() {
@@ -377,22 +402,16 @@ extension MobileTerminalView: UIGestureRecognizerDelegate {
         button: TerminalMouseButton = .left,
         at point: CGPoint
     ) {
-        guard let hit = hitTestPresentedSnapshot(at: point) else { return }
-        let (px, py) = physicalPixels(for: point)
+        guard isRemoteMouseReportingActive,
+              let coords = presentedSnapshot?.mouseCoordinates(atViewPoint: TerminalPoint(x: Double(point.x), y: Double(point.y))) else {
+            return
+        }
         eventReceiver?.hostView(
             self,
             didReceiveMouse: TerminalMouseEvent(
-                action: action, button: button, col: hit.column, row: max(0, hit.viewportRow),
-                pixelX: px, pixelY: py
+                action: action, button: button, col: coords.col, row: coords.row,
+                pixelX: coords.pixelX, pixelY: coords.pixelY
             )
-        )
-    }
-
-    private func physicalPixels(for point: CGPoint) -> (Int, Int) {
-        let scale = presentedSnapshot?.layout.scale ?? visibilityState.scale
-        return (
-            max(0, Int((Double(point.x) * scale).rounded())),
-            max(0, Int((Double(point.y) * scale).rounded()))
         )
     }
 }
