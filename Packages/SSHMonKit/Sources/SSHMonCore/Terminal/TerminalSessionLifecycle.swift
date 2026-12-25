@@ -52,10 +52,10 @@ extension TerminalSessionCore {
     }
 
     public func detach() async {
-        await detachInternal(saveFinalCheckpoint: true)
+        await detachInternal()
     }
 
-    func detachInternal(saveFinalCheckpoint: Bool) async {
+    func detachInternal() async {
         if let existing = activeDetachBox {
             await existing.wait()
             return
@@ -105,9 +105,6 @@ extension TerminalSessionCore {
         await waitUntilEnded()
         if let task = readerTaskLock.withLock({ $0 }) {
             await task.value
-        }
-        if saveFinalCheckpoint && !isForgotten && !protocolErrorFlag.withLock({ $0 }) {
-            await driver.commitFinalDetachCheckpoint()
         }
     }
 
@@ -315,7 +312,7 @@ extension TerminalSessionCore {
             let removed = await settleForget(preparation)
             if !isEnded {
                 if hasStarted && hasLaunchedTransport && !state.isHistoryOnly && restorationMode != .historyOnly {
-                    await detachInternal(saveFinalCheckpoint: false)
+                    await detachInternal()
                 } else {
                     isDetaching = true
                     await endWithoutStart()

@@ -226,7 +226,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         }
     }
 
-    /// Cold-restores or reattaches to an already-created hosted PTY strictly as `.observe` (never auto-claims control).
+    /// Reattaches to an already-created hosted PTY through `AirTTYPTYControlState.resume`. Never auto-claims.
     public func attachExisting(
         ptySessionID: String,
         resumeOffset: UInt64 = 0,
@@ -380,14 +380,15 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         claimControlOnce: Bool, checkpointRead: AirTTYCheckpointRead? = nil,
         restorationMode: TerminalRestorationMode = .automatic
     ) {
-        let resume = AirTTYPTYResume(
+        let confirmed: AirTTYConfirmedControl? = core?.hostedPTYSessionID == ptySessionID
+            ? AirTTYConfirmedControl(delivered: core?.state.controlState, latest: core?.state.controlState) : nil
+        let decision = AirTTYPTYControlState.resume(
             ptySessionID: ptySessionID, resumeOffset: resumeOffset,
-            attachIntent: .observe, controlLease: nil
-        )
+            archive: checkpointRead?.checkpoint, confirmed: confirmed)
         attachViaConnectionService(
-            intent: .restore(resume), term: term, labels: labels, size: size,
-            claimControlOnce: claimControlOnce, checkpointRead: checkpointRead, restorationMode: restorationMode
-        )
+            intent: .restore(decision.resume), term: term, labels: labels, size: size,
+            claimControlOnce: claimControlOnce,
+            checkpointRead: decision.screen == nil ? nil : checkpointRead, restorationMode: restorationMode)
     }
 
     private func attachViaConnectionService(

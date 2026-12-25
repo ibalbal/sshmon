@@ -95,33 +95,114 @@ struct AirTTYPTYCloseTracker: Sendable {
     }
 }
 
+/// Control state a living session has already accepted. Nil fields are unconfirmed, not a stored lease.
+public struct AirTTYConfirmedControl: Sendable, Equatable {
+    public var delivered: AirTTYPTYControlState?
+    public var latest: AirTTYPTYControlState?
+
+    public init(delivered: AirTTYPTYControlState?, latest: AirTTYPTYControlState?) {
+        self.delivered = delivered
+        self.latest = latest
+    }
+}
+
+/// Resume parameters for one caller-chosen target, plus the archive screen when that archive is this target.
+public struct AirTTYResumeDecision: Sendable, Equatable {
+    public var resume: AirTTYPTYResume
+    /// Non-nil only when the archive's hosted PTY is the caller's target. Callers must not restore a nil screen.
+    public var screen: TerminalCheckpoint?
+
+    public init(resume: AirTTYPTYResume, screen: TerminalCheckpoint?) {
+        self.resume = resume
+        self.screen = screen
+    }
+}
+
 extension AirTTYPTYControlState {
-    /// Builds Clause 5 running-resume options: `.auto` + `controlLease` ONLY when confirmed
-    /// `.controller` with a valid non-empty host-issued lease; fail-closed `.observe` otherwise.
+    /// Builds Clause 5 running-resume options from the session's own confirmed control.
     static func runningResumeOptions(
         ptySessionID: String,
         resumeOffset: UInt64,
         delivered: AirTTYPTYControlState?,
         latest: AirTTYPTYControlState?
     ) -> AirTTYPTYResume {
-        guard let delivered, delivered.role == .controller,
-              let lease = delivered.controlLease, !lease.isEmpty else {
+        resume(
+            ptySessionID: ptySessionID,
+            resumeOffset: resumeOffset,
+            archive: nil,
+            confirmed: AirTTYConfirmedControl(delivered: delivered, latest: latest)
+        ).resume
+    }
+
+    /// The PTY a cold restore attaches, if any.
+    /// A hosted archive PTY wins over `layoutPTY`. The layout PTY is used only when there is no archive.
+    /// An in-process archive returns nil even when the layout names a PTY, so that pane stays history.
+    public static func coldRestoreTarget(archive: TerminalCheckpoint?, layoutPTY: String?) -> String? {
+        if let archive {
+            guard let pty = archive.ptySessionID, case .explicit(let id) = CheckpointTarget(pty) else { return nil }
+            return id
+        }
+        guard case .explicit(let id) = CheckpointTarget(layoutPTY) else { return nil }
+        return id
+    }
+
+    /// Resume parameters for one caller-chosen target PTY.
+    ///
+    /// A checkpoint applies only when `CheckpointIdentity` accepts it as this target (same hosted PTY).
+    /// A mismatch is `.observe` at `resumeOffset`, with no lease and no screen.
+    /// `confirmed == nil` reads the lease from that matching archive (cold restore, never `claim_control`).
+    /// A non-nil `confirmed` reads only the living session's control state, including when that state is still nil.
+    ///
+    /// Mac cold restore picks the target with `coldRestoreTarget`: the hosted archive PTY wins over the layout PTY.
+    public static func resume(
+        ptySessionID: String,
+        resumeOffset: UInt64,
+        archive: TerminalCheckpoint?,
+        confirmed: AirTTYConfirmedControl?
+    ) -> AirTTYResumeDecision {
+        let screen = applicableArchive(archive, target: ptySessionID)
+        let offset = screen?.streamOffset ?? resumeOffset
+        let lease = confirmed.map { confirmedControllerLease(delivered: $0.delivered, latest: $0.latest) } ?? screen?.controlLease
+        return AirTTYResumeDecision(resume: makeResume(ptySessionID: ptySessionID, resumeOffset: offset, confirmedControllerLease: lease), screen: screen)
+    }
+
+    private static func makeResume(
+        ptySessionID: String,
+        resumeOffset: UInt64,
+        confirmedControllerLease: String?
+    ) -> AirTTYPTYResume {
+        if let lease = confirmedControllerLease, !lease.isEmpty {
             return AirTTYPTYResume(
                 ptySessionID: ptySessionID, resumeOffset: resumeOffset,
-                attachIntent: .observe, controlLease: nil
+                attachIntent: .auto, controlLease: lease
             )
-        }
-        if let latest {
-            guard latest.role == .controller, latest.controlLease == lease else {
-                return AirTTYPTYResume(
-                    ptySessionID: ptySessionID, resumeOffset: resumeOffset,
-                    attachIntent: .observe, controlLease: nil
-                )
-            }
         }
         return AirTTYPTYResume(
             ptySessionID: ptySessionID, resumeOffset: resumeOffset,
-            attachIntent: .auto, controlLease: lease
+            attachIntent: .observe, controlLease: nil
         )
+    }
+
+    /// Same identity check the scope uses. A foreign or in-process archive does not apply to `target`.
+    private static func applicableArchive(_ archive: TerminalCheckpoint?, target: String) -> TerminalCheckpoint? {
+        guard let archive,
+              let identity = CheckpointIdentity(
+                account: archive.accountID, node: archive.hostNodeID, session: archive.sessionID,
+                hosting: .localDaemon, pty: archive.ptySessionID, target: CheckpointTarget(target)
+              ),
+              identity.matches(.restore(AirTTYPTYResume(ptySessionID: target, resumeOffset: 0))) else { return nil }
+        return archive
+    }
+
+    private static func confirmedControllerLease(
+        delivered: AirTTYPTYControlState?,
+        latest: AirTTYPTYControlState?
+    ) -> String? {
+        guard let delivered, delivered.role == .controller,
+              let lease = delivered.controlLease, !lease.isEmpty else { return nil }
+        if let latest {
+            guard latest.role == .controller, latest.controlLease == lease else { return nil }
+        }
+        return lease
     }
 }

@@ -53,7 +53,7 @@ extension TerminalSessionCheckpointController {
         case .managed(let id): (id, inputs.parsedShellGeneration)
         case .inProcess: (nil, nil)
         }
-        return TerminalCheckpoint(
+        let checkpoint = TerminalCheckpoint(
             sessionID: sessionID,
             ptySessionID: ptyID,
             streamOffset: inputs.parsedOffset,
@@ -67,8 +67,14 @@ extension TerminalSessionCheckpointController {
             title: inputs.title,
             workingDirectory: inputs.workingDirectory,
             savedAt: dateProvider(),
+            controlLease: ptyID == nil ? nil : inputs.controlLease,
             resetParserOnRestore: inputs.resetParserOnRestore
         )
+        // `capture()` appends the batch before this call, on the parser queue.
+        if let order = saves.active.last?.permit.grant.order {
+            capturedLeaseByOrder[order] = CapturedControlLease(value: checkpoint.controlLease)
+        }
+        return checkpoint
     }
 
     func markCapturedClean() {
@@ -139,6 +145,29 @@ extension TerminalSessionCheckpointController {
         cancelTimerTokenOnly()
     }
 
+    /// Atomically fences older in-flight saves, closes this binding to future saves,
+    /// and schedules the single terminal save on `parserQueue`.
+    func enqueueFinalSave(
+        driver: TerminalSessionParserDriver
+    ) -> (permit: AirTTYCheckpointSavePermit, waiter: CheckpointSaveWaiter)? {
+        guard let binding = currentBinding,
+              let permit = checkpoints.authority.issueFinalSave(binding) else { return nil }
+        let waiter = CheckpointSaveWaiter()
+        let discarded = saves.inbox.withLock { inbox -> CheckpointSaveBatch? in
+            let discarded = inbox.pending
+            let next = CheckpointSaveBatch(permit, waiter: waiter)
+            next.version = inbox.version
+            inbox.pending = next
+            #if DEBUG
+            if discarded == nil { saves.count(.pending, 1) }
+            #endif
+            return discarded
+        }
+        discarded?.finish()
+        drainInbox(driver)
+        return (permit, waiter)
+    }
+
     var hasActiveTimer: Bool {
         let hasToken = timerLock.withLock { $0 != nil }
         guard hasToken else { return false }
@@ -156,6 +185,17 @@ extension TerminalSessionCheckpointController {
 }
 
 extension TerminalSessionParserDriver {
+    /// Schedules a save when the lease that should be on disk differs from the newest captured or committed archive.
+    func syncDurableControlLease(pendingLink: TerminalSessionState.Link? = nil) {
+        let reference = checkpointController.latestCapturedOrCommittedControlLease
+        let desired = TerminalCheckpoint.durableControlLease(
+            link: pendingLink ?? state.link, role: state.controlRole, control: state.controlState,
+            committed: reference
+        )
+        guard desired != reference else { return }
+        checkpointController.markDirty(isEnded: isEnded)
+    }
+
     func currentCaptureInputs() -> TerminalSessionCheckpointController.CaptureInputs {
         TerminalSessionCheckpointController.CaptureInputs(
             title: state.title,
@@ -163,7 +203,8 @@ extension TerminalSessionParserDriver {
             size: currentParsedSize,
             parsedOffset: parsedOffset,
             parsedShellGeneration: parsedShellGeneration,
-            resetParserOnRestore: hasUncommittedSyntheticOutput
+            resetParserOnRestore: hasUncommittedSyntheticOutput,
+            controlLease: TerminalCheckpoint.persistedControlLease(role: state.controlRole, control: state.controlState)
         )
     }
 
@@ -181,10 +222,6 @@ extension TerminalSessionParserDriver {
 
     func saveCheckpointNow() async {
         await checkpointController.enqueueExplicitSave(driver: self).wait()
-    }
-
-    func commitFinalDetachCheckpoint() async {
-        await checkpointController.enqueueExplicitSave(driver: self).waitForSettlement()
     }
 
     #if DEBUG

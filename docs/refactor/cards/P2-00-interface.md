@@ -968,7 +968,7 @@ public var controllerDeviceName: String? { get }
 
 ### 语义
 
-- 冷恢复继续使用 `.observe`、`controlLease: nil`。成功恢复画面、成功附着、恢复控制权是三个独立事实。
+- 冷恢复使用存档中的控制租约：存档记录了本端作为控制者时的租约，则以 `.auto` + 该租约续接——租约仍有效即恢复为控制者，已失效则由 netd 给旁观者；存档没有租约则 `.observe`。冷恢复从不发送 `claim_control`。成功恢复画面、成功附着、恢复控制权仍是三个独立事实。
 - 只有用户明确申请控制时才调用 `requestControl()`。首次键入、获得焦点、切换标签、结束回放均不得隐式申请。
 - `requestControl()` 仅针对当前有效附着。已经为 controller 返回 `.alreadyController`，不重复发送。
 - 未附着、角色未确认、正在交接、正在关闭、已经分离、历史只读或终态返回 `.unavailable`。
@@ -984,7 +984,7 @@ public var controllerDeviceName: String? { get }
 - 宿主可能直接将原 controller 降为 observer。平台必须依据真实角色变化更新双方状态。
 - `.controlDenied(reason:kind:)` 沿用既有反馈路径。`.write` 不结算关闭请求，`.close` 只结算对应关闭请求，不将任何一种拒绝擅自关联为申请控制的回执。
 - `canWrite` 仍按 §2 派生。已确认 controller 可写，shared observer 可写，exclusive observer、角色未知或权限交接中不可写。写权限不授予关闭权限。
-- 新取得的 `controlLease` 只由 Connection 用于运行中续接，不写入存档、布局、日志或平台持久化状态。
+- 新取得的 `controlLease` 由 Connection 用于运行中续接，并写入该会话的存档以供冷恢复；不写入布局、日志或其他平台持久化状态。
 
 **冻结关系：** 本项是 Q1 之外新增的一处 §2 Swift 接口解冻。沿用现有 Go 控制帧和仲裁规则，不增加 Go 路由、JSON 字段或协议能力。
 

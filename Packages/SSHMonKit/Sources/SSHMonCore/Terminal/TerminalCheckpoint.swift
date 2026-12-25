@@ -2,7 +2,7 @@
 import Foundation
 
 public struct TerminalCheckpoint: Sendable, Equatable {
-    public static let formatVersion: UInt16 = 2
+    public static let formatVersion: UInt16 = 3
 
     public let sessionID: UUID
     public let ptySessionID: String?
@@ -17,6 +17,8 @@ public struct TerminalCheckpoint: Sendable, Equatable {
     public let title: String
     public let workingDirectory: String?
     public let savedAt: Date
+    /// Lease held while this side was the confirmed controller. Nil means cold restore observes.
+    public let controlLease: String?
     let resetParserOnRestore: Bool
 
     public init(
@@ -32,7 +34,8 @@ public struct TerminalCheckpoint: Sendable, Equatable {
         state: Data,
         title: String,
         workingDirectory: String?,
-        savedAt: Date
+        savedAt: Date,
+        controlLease: String? = nil
     ) {
         self.init(
             sessionID: sessionID,
@@ -48,6 +51,7 @@ public struct TerminalCheckpoint: Sendable, Equatable {
             title: title,
             workingDirectory: workingDirectory,
             savedAt: savedAt,
+            controlLease: controlLease,
             resetParserOnRestore: false
         )
     }
@@ -66,6 +70,7 @@ public struct TerminalCheckpoint: Sendable, Equatable {
         title: String,
         workingDirectory: String?,
         savedAt: Date,
+        controlLease: String? = nil,
         resetParserOnRestore: Bool
     ) {
         self.sessionID = sessionID
@@ -81,11 +86,12 @@ public struct TerminalCheckpoint: Sendable, Equatable {
         self.title = title
         self.workingDirectory = workingDirectory
         self.savedAt = savedAt
+        self.controlLease = controlLease
         self.resetParserOnRestore = resetParserOnRestore
     }
 }
 
-// On disk: magic (8B) | UInt16 BE version (2) | UInt32 BE metadata length | binary plist | raw state.
+// On disk: magic (8B) | UInt16 BE version (3) | UInt32 BE metadata length | binary plist | raw state.
 // Binary plist preserves Date and full UInt64 precision (including values > Int64.max).
 extension TerminalCheckpoint {
     private static let magic = Data("AirTTYCP".utf8)
@@ -115,6 +121,7 @@ extension TerminalCheckpoint {
         let title: String
         let workingDirectory: String?
         let savedAt: Date
+        let controlLease: String?
         let stateBytes: Int
         let resetParserOnRestore: Bool?
     }
@@ -137,7 +144,8 @@ extension TerminalCheckpoint {
             hostNodeID: hostNodeID,
             cols: cols,
             rows: rows,
-            stateCount: state.count
+            stateCount: state.count,
+            controlLease: controlLease
         ) else {
             throw TerminalCheckpointStoreError.invalidCheckpoint
         }
@@ -157,6 +165,7 @@ extension TerminalCheckpoint {
             title: title,
             workingDirectory: workingDirectory,
             savedAt: savedAt,
+            controlLease: controlLease,
             stateBytes: state.count,
             resetParserOnRestore: resetParserOnRestore ? true : nil
         ))
@@ -273,6 +282,7 @@ extension TerminalCheckpoint {
             title: metadata.title,
             workingDirectory: metadata.workingDirectory,
             savedAt: metadata.savedAt,
+            controlLease: metadata.controlLease,
             resetParserOnRestore: metadata.resetParserOnRestore ?? false
         )
     }
@@ -298,7 +308,8 @@ extension TerminalCheckpoint {
                   hostNodeID: metadata.hostNodeID,
                   cols: metadata.cols,
                   rows: metadata.rows,
-                  stateCount: stateCount
+                  stateCount: stateCount,
+                  controlLease: metadata.controlLease
               ) else {
             throw corrupt
         }
@@ -312,10 +323,12 @@ extension TerminalCheckpoint {
         hostNodeID: String,
         cols: Int,
         rows: Int,
-        stateCount: Int
+        stateCount: Int,
+        controlLease: String?
     ) -> Bool {
         guard stateCount > 0, stateCount <= maxStateBytes else { return false }
         guard cols > 0, rows > 0 else { return false }
+        if let controlLease, controlLease.isEmpty { return false }
         guard !accountID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !hostNodeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return false
@@ -324,5 +337,34 @@ extension TerminalCheckpoint {
             return CheckpointTarget(ptySessionID) != .invalid
         }
         return shellGeneration == nil
+    }
+}
+
+extension TerminalCheckpoint {
+    /// Lease worth writing: this side is the confirmed controller and the host lease is non-empty.
+    static func persistedControlLease(role: TerminalControlRole, control: AirTTYPTYControlState?) -> String? {
+        guard role == .controller, let control, control.role == .controller,
+              let lease = control.controlLease, !lease.isEmpty else { return nil }
+        return lease
+    }
+
+    /// Lease that should already be on disk. Unconfirmed control (`control == nil` while the link is still live)
+    /// keeps `committed`, so an attach cannot wipe a restored lease before the host speaks.
+    /// Daemon restart and a confirmed host exit persist nil. Comparison uses `committed`, not the previous memory value.
+    static func durableControlLease(
+        link: TerminalSessionState.Link,
+        role: TerminalControlRole,
+        control: AirTTYPTYControlState?,
+        committed: String?
+    ) -> String? {
+        switch link {
+        case .daemonRestarting:
+            return nil
+        case .ended(let exitCode, _) where exitCode != nil:
+            return nil
+        default:
+            guard control != nil else { return committed }
+            return persistedControlLease(role: role, control: control)
+        }
     }
 }
