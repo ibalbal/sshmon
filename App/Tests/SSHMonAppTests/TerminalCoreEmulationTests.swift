@@ -195,18 +195,28 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     @MainActor
     func testFontAndLineSpacingKeepAlternateScreenAndPTYGridConsistent() async throws {
         _ = NSApplication.shared
-        let (session, pty, _) = try await makeLiveSession(name: "grid")
+        let (session, pty, core) = try await makeLiveSession(name: "grid")
         defer { session.stop() }
         let terminal = session.terminal
         let originalRows = session.rows
+        func ackHostResize(_ label: String) async throws {
+            let target = TerminalSize(cols: terminal.currentLayout.columns, rows: terminal.currentLayout.rows)
+            try await withAirTTYTestDeadline(label) {
+                while pty.resizedSizes.last != target { try Task.checkCancellation(); await core.waitUntilParserIdle(); await Task.yield() }
+            }
+            pty.emitEvent(.outputSize(cols: target.cols, rows: target.rows, atOffset: 0))
+            try await waitForAirTTYTerminalState(label) { session.rows == target.rows }
+        }
         session.appearanceStore.lineHeightMultiplier = 1.4
         session.refreshDimensions()
+        try await ackHostResize("line-spacing host resize")
         XCTAssertLessThan(session.rows, originalRows)
 
         pty.emitOutput("\u{1b}[?1049h\u{1b}[2J\u{1b}[Hfull-screen-stays")
         _ = try await waitForAirTTYTerminalOutput(session, containing: "full-screen-stays")
         try await waitForAirTTYTerminalState("alt-screen published") { terminal.isAlternateScreen }
         session.changeFont(by: 1)
+        try await ackHostResize("font-change host resize")
         XCTAssertTrue(terminal.isAlternateScreen)
         let altText = await buffer(terminal)
         XCTAssertTrue(altText.contains("full-screen-stays"))

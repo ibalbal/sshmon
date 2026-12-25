@@ -2,7 +2,6 @@ package ptyhost
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -68,13 +67,9 @@ func TestPTYFrameDetachVsClose(t *testing.T) {
 	if err := iosCli.fw.WriteCloseRequest("req-ios-obs"); err != nil {
 		t.Fatalf("ios WriteCloseRequest: %v", err)
 	}
-	ft, payload := iosCli.readFrameBounded(t, 2*time.Second)
-	if ft != proto.PTYFrameControl {
-		t.Fatalf("expected closeDenied control frame, got ft=%d payload=%q", ft, payload)
-	}
-	var closeDenied proto.PTYCloseDeniedPayload
-	if err := json.Unmarshal(payload, &closeDenied); err != nil || closeDenied.RequestID != "req-ios-obs" {
-		t.Fatalf("unexpected closeDenied frame %q: err=%v", payload, err)
+	closeDenied := readCloseDeniedSkippingSize(t, iosCli)
+	if closeDenied.RequestID != "req-ios-obs" {
+		t.Fatalf("unexpected closeDenied frame %+v", closeDenied)
 	}
 	if mgr.ActiveCount() != 1 {
 		t.Fatalf("observer PTYFrameClose terminated session! active=%d", mgr.ActiveCount())
@@ -109,10 +104,10 @@ func TestPTYFrameDetachVsClose(t *testing.T) {
 	if err := c2.fw.WriteCloseRequest("req-mac-close"); err != nil {
 		t.Fatal(err)
 	}
-	if ft, _ := c2.readFrameBounded(t, 2*time.Second); ft != proto.PTYFrameExit {
+	if ft, _ := readFrameSkippingSize(t, c2, 2*time.Second); ft != proto.PTYFrameExit {
 		t.Fatalf("expected PTYFrameExit on c2 before stream close, got ft=%d", ft)
 	}
-	if ft, _ := obs2.readFrameBounded(t, 2*time.Second); ft != proto.PTYFrameExit {
+	if ft, _ := readFrameSkippingSize(t, obs2, 2*time.Second); ft != proto.PTYFrameExit {
 		t.Fatalf("expected PTYFrameExit on obs2 before stream close, got ft=%d", ft)
 	}
 	waitSignal(t, c2.done, "c2 done after PTYFrameExit")

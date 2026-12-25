@@ -37,6 +37,9 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
     private var sessionID: String?
     private var handleID: String?
     private var generation: UInt64?
+    private var replayLeg: UInt64 = 0
+    private var arbitrationEpoch: UInt64 = 0
+    private var currentRole: AirTTYPTYControlState.Role?
     public private(set) var acceptedWrites: [Data] = []
     public private(set) var discardedWrites: [Int] = []
 
@@ -111,13 +114,35 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
         return true
     }
 
-    public func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) -> Bool {
-        guard self.sessionID == sessionID, generation == expectedGeneration else { return false }
+    public func claimControl(
+        forSessionID sessionID: String,
+        expectedGeneration: UInt64,
+        expectedReplayLeg: UInt64 = 0,
+        expectedArbitrationEpoch: UInt64 = 0,
+        size: TerminalSize,
+        isCurrent: @escaping @Sendable () -> Bool = { true }
+    ) -> Bool {
+        guard self.sessionID == sessionID,
+              generation == expectedGeneration,
+              replayLeg == expectedReplayLeg,
+              arbitrationEpoch > 0,
+              arbitrationEpoch == expectedArbitrationEpoch,
+              isCurrent() else { return false }
         calls.append(.claimControl(sessionID, expectedGeneration, size))
         return true
     }
 
-    public func resize(_ size: TerminalSize) { calls.append(.resize(size)) }
+    @discardableResult
+    public func resize(_ size: TerminalSize, token: TerminalWriteToken) -> Bool {
+        guard !finished, token.isCurrent() else { return false }
+        if let handleID, let tokenHandleID = token.handleID, handleID != tokenHandleID { return false }
+        if replayLeg != token.replayLeg { return false }
+        if let requiredEpoch = token.requiredControllerArbitrationEpoch {
+            guard currentRole == .controller, arbitrationEpoch == requiredEpoch else { return false }
+        }
+        calls.append(.resize(size))
+        return true
+    }
     public func reconnectNow() { calls.append(.reconnectNow) }
 
     public func detach() async {
@@ -183,7 +208,18 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
         guard started, let consumer, let event = script.popFirst() else { return }
         self.consumer = nil
         switch event {
-        case .attached(let info): handleID = info.writeHandleID; sessionID = info.sessionID; generation = info.shellGeneration
+        case .attached(let info):
+            handleID = info.writeHandleID; sessionID = info.sessionID; generation = info.shellGeneration
+            replayLeg = 0; arbitrationEpoch = 0; currentRole = nil
+        case .replayLegChanged(let leg, _):
+            replayLeg = leg
+        case .controlChanged(let state):
+            if let epoch = state.arbitrationEpoch {
+                arbitrationEpoch = epoch
+            } else if currentRole != state.role {
+                arbitrationEpoch &+= 1
+            }
+            currentRole = state.role
         case .shellReplaced(let next): generation = next
         case .daemonRestarting: sessionID = nil
         case .ended: finish()

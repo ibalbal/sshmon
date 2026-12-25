@@ -302,6 +302,7 @@ final class ConnectionPTYBudgetTests: XCTestCase {
             let frames = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-over", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("ok".utf8))
                 + streamFrame(AttachmentWireFixture.controlFrame, overWire)
             await server.enqueue("GET /v1/conn/stream/pty?ticket=tover", .upgrade(frames, allowClientDisconnect: true))
@@ -314,7 +315,7 @@ final class ConnectionPTYBudgetTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd")
+            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd"); _ = try await puller.next("size")
             try await puller.expect(.output(.init(bytes: Data("ok".utf8), kind: .live, offsets: 0..<2, shellGeneration: 1)), "prior output drained")
             guard case .ended(nil, let error?) = try await puller.next("protocol error ended") else {
                 return XCTFail("Expected non-retryable protocol error for 256 KiB + 1B control frame")
@@ -364,6 +365,7 @@ final class ConnectionPTYBudgetTests: XCTestCase {
             let frames = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-esc", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("before".utf8))
                 + streamFrame(AttachmentWireFixture.controlFrame, wirePayload)
             await server.enqueue("GET /v1/conn/stream/pty?ticket=tesc", .upgrade(frames, allowClientDisconnect: true))
@@ -376,7 +378,7 @@ final class ConnectionPTYBudgetTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd")
+            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd"); _ = try await puller.next("size")
             try await puller.expect(.output(.init(bytes: Data("before".utf8), kind: .live, offsets: 0..<6, shellGeneration: 1)), "prior output drained")
             guard case .ended(nil, let error?) = try await puller.next("escape-expansion protocol error") else {
                 return XCTFail("Expected protocol error when JSON escape expansion exceeds 256 KiB")

@@ -61,7 +61,7 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         await transport.write(data, token: .init(handleID: nil, generation: nil, isCurrent: { true }))
         let sent = try await transport.writeImmediately(data, forSessionID: "stale", token: .init(handleID: nil, generation: nil, isCurrent: { true }))
         XCTAssertFalse(sent)
-        await transport.resize(size)
+        _ = await transport.resize(size, token: .init(handleID: nil, generation: nil, isCurrent: { true }))
         await transport.reconnectNow()
         await transport.detach()
         await transport.close()

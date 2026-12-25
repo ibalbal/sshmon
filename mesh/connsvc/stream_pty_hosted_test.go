@@ -2,6 +2,7 @@ package connsvc
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -40,7 +41,25 @@ func TestHostedPTYAttachResizeDetachResumeAndClose(t *testing.T) {
 	if err := writer.WritePing(); err != nil {
 		t.Fatal(err)
 	}
-	readHostedFrame(t, stream, proto.PTYFramePong)
+	sawSize, sawPong := false, false
+	for !sawSize || !sawPong {
+		kind, payload, err := frame.Read(stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch kind {
+		case proto.PTYFrameControl:
+			size := decodeHTTPContract[conn.PTYOutputSizeControlMessage](t, payload)
+			if size.Type != conn.PTYControlTypeOutputSize || size.Cols != 140 || size.Rows != 47 || size.AtOffset != uint64(len(initial)) {
+				t.Fatalf("outputSize = %+v", size)
+			}
+			sawSize = true
+		case proto.PTYFramePong:
+			sawPong = true
+		default:
+			t.Fatalf("frame = %d %q", kind, payload)
+		}
+	}
 	assertHostedInput(t, process)
 	if err := writer.WriteDetach(); err != nil {
 		t.Fatal(err)
@@ -224,11 +243,29 @@ func checkHostedPTYStartSession(t *testing.T, stream io.Reader, resumed bool) co
 
 func readHostedFrame(t *testing.T, stream io.Reader, want byte) []byte {
 	t.Helper()
-	kind, payload, err := frame.Read(stream)
-	if err != nil || kind != want {
-		t.Fatalf("read PTY frame = %d %q %v, want %d", kind, payload, err, want)
+	for {
+		kind, payload, err := frame.Read(stream)
+		if err != nil {
+			t.Fatalf("read PTY frame = %d %q %v, want %d", kind, payload, err, want)
+		}
+		if kind == proto.PTYFrameControl && want != proto.PTYFrameControl && controlType(payload) == proto.PTYControlOutputSize {
+			continue
+		}
+		if kind != want {
+			t.Fatalf("read PTY frame = %d %q %v, want %d", kind, payload, err, want)
+		}
+		return payload
 	}
-	return payload
+}
+
+func controlType(payload []byte) string {
+	var header struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(payload, &header) != nil {
+		return ""
+	}
+	return header.Type
 }
 
 func feedHostedOutput(t *testing.T, process *testkit.FakePTYHandle, output string) {
@@ -269,11 +306,17 @@ func assertHostedEOF(t *testing.T, stream io.Reader) {
 
 func readPTYError(t *testing.T, stream io.Reader, want conn.ErrorCode) conn.APIError {
 	t.Helper()
-	message := decodeHTTPContract[conn.PTYErrorControlMessage](t, readHostedFrame(t, stream, proto.PTYFrameControl))
-	if message.Type != conn.PTYControlTypeError || message.Error.Code != want {
-		t.Fatalf("PTY error = %+v, want %s", message, want)
+	for {
+		raw := readHostedFrame(t, stream, proto.PTYFrameControl)
+		if controlType(raw) == proto.PTYControlOutputSize {
+			continue
+		}
+		message := decodeHTTPContract[conn.PTYErrorControlMessage](t, raw)
+		if message.Type != conn.PTYControlTypeError || message.Error.Code != want {
+			t.Fatalf("PTY error = %+v, want %s", message, want)
+		}
+		return message.Error
 	}
-	return message.Error
 }
 
 func assertHostedTerminated(t *testing.T, host *ptyhost.Host, process *testkit.FakePTYHandle, id string) {

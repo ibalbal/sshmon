@@ -23,6 +23,8 @@ public struct AirTTYPTYControlState: Codable, Hashable, Sendable, Equatable {
     public let writeMode: String
     public let controllerDeviceName: String?
     public let controlLease: String?
+    /// Connection-minted local arbitration epoch (not serialized on wire, excluded from wire equality).
+    var arbitrationEpoch: UInt64?
 
     public init(
         role: Role,
@@ -34,6 +36,21 @@ public struct AirTTYPTYControlState: Codable, Hashable, Sendable, Equatable {
         self.writeMode = writeMode
         self.controllerDeviceName = controllerDeviceName
         self.controlLease = controlLease
+        self.arbitrationEpoch = nil
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.role == rhs.role
+            && lhs.writeMode == rhs.writeMode
+            && lhs.controllerDeviceName == rhs.controllerDeviceName
+            && lhs.controlLease == rhs.controlLease
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(role)
+        hasher.combine(writeMode)
+        hasher.combine(controllerDeviceName)
+        hasher.combine(controlLease)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -147,7 +164,9 @@ public enum AirTTYTerminalOpenIntent: Sendable, Equatable {
 public enum AirTTYTerminalEvent: Sendable, Equatable {
     case attached(AirTTYTerminalAttachedInfo)
     case output(AirTTYTerminalOutput)
+    case outputSize(cols: Int, rows: Int, atOffset: UInt64)
     case streamGap(resumeAt: UInt64)
+    case replayLegChanged(leg: UInt64, inReplay: Bool)
     case replayEnded(at: UInt64)
     case shellReplaced(generation: UInt64)
     case routeChanged(AirTTYRoute)

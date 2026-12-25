@@ -298,6 +298,10 @@ struct AirTTYAttachmentMonotonicTracker: Sendable {
             minOffset = max(minOffset, resumeAt)
         case .shellReplaced(let generation):
             minWritableGeneration = max(minWritableGeneration, generation)
+        case .outputSize(_, _, let atOffset):
+            minOffset = max(minOffset, atOffset)
+        case .replayLegChanged:
+            break
         default:
             break
         }

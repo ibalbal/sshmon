@@ -25,6 +25,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
             let head = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-tiny", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
 
             var expectedBytes = Data(capacity: totalFrames)
             var initialBatch = Data()
@@ -55,6 +56,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
             _ = try await puller.next("attached")
             _ = try await puller.next("control")
             _ = try await puller.next("replayEnd")
+            _ = try await puller.next("outputSize")
 
             try await l2Full.wait("L2 full barrier", timeout: .seconds(5))
             try await l1Full.wait("L1 full barrier", timeout: .seconds(5))
@@ -65,7 +67,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
             XCTAssertEqual(l2Paused.bufferedEvents, AirTTYStreamBudget.l2MaxEvents)
             XCTAssertEqual(l1Paused.bufferedEvents, AirTTYStreamBudget.l1MaxEvents)
             XCTAssertEqual(readStarts.value, readCompletes.value, "L1 full must stop issuing new socket reads")
-            XCTAssertLessThan(readStarts.value, totalFrames + 1)
+            XCTAssertLessThan(readStarts.value, totalFrames + 2)
 
             releaseTail.release()
             let rest = try await puller.drainAll("drain tiny events")
@@ -117,6 +119,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
             let head = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-32k", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
 
             var expectedBytes = Data(capacity: chunkSize * frameCount)
             var payloadFrames: [Data] = []
@@ -152,6 +155,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
             _ = try await puller.next("attached")
             _ = try await puller.next("control")
             _ = try await puller.next("replayEnd")
+            _ = try await puller.next("outputSize")
 
             try await l2Full.wait("L2 256 KiB full", timeout: .seconds(5))
             try await l1Full.wait("L1 1 MiB full", timeout: .seconds(5))
@@ -164,7 +168,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
             XCTAssertEqual(l1Paused.bufferedBytes, AirTTYStreamBudget.l1MaxBytes)
             XCTAssertEqual(l1Paused.bufferedEvents, 32)
             XCTAssertEqual(readStarts.value, readCompletes.value)
-            XCTAssertLessThan(readStarts.value, frameCount + 1)
+            XCTAssertLessThan(readStarts.value, frameCount + 2)
 
             let events = try await puller.drainAll("drain 32 KiB stream")
             try await writerFinished.wait("writer done", timeout: .seconds(5))
@@ -218,6 +222,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
             let head = try AttachmentWireFixture.sessionFrame(
                 ptySessionID: "pty-1m", resumed: true, replayFrom: 0, replayUntil: replayUntil
             ) + AttachmentWireFixture.routeFrame() + AttachmentWireFixture.outputGenerationFrame(3, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             let sendBig = bigPayload
             let sendTail = tailPayload
             let steps: [ConnectionScriptStep] = [
@@ -245,11 +250,12 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
 
             _ = try await puller.next("attached")
             _ = try await puller.next("control")
+            _ = try await puller.next("outputSize")
             try await l2Full.wait("L2 full on 1 MiB frame", timeout: .seconds(5))
             try await l1Full.wait("L1 full on 1 MiB frame", timeout: .seconds(5))
-            // L1 paused inside commitFrame for frame 2 (or reserveCapacity after it): exit frame (4th read) not started.
+            // L1 paused inside commitFrame for frame 2 (or reserveCapacity after it): exit frame (5th read) not started.
             XCTAssertEqual(readStarts.value, readCompletes.value)
-            XCTAssertLessThan(readStarts.value, 4)
+            XCTAssertLessThan(readStarts.value, 5)
 
             let rest = try await puller.drainAll("drain 1 MiB + tail")
             var replayBytes = Data(); var liveBytes = Data()
@@ -374,6 +380,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
 
             let head = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-race", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame() + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             await server.enqueue("GET /v1/conn/stream/pty?ticket=trace", .upgrade(head, allowClientDisconnect: true))
 
             let l2ReservedLastSlot = ConnectionScriptGate()
@@ -387,7 +394,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
 
             let client = ConnectionClient(transport: server)
             client.setPTYReadHooks(AirTTYPTYReadHooks(l1BufferHooks: AirTTYStreamBufferHooks(
-                onEnqueue: { metrics in if metrics.enqueueCount >= 18 { l1Queued18.release() } }
+                onEnqueue: { metrics in if metrics.enqueueCount >= 19 { l1Queued18.release() } }
             )))
             try await AttachmentWireFixture.waitForLinkUp(client, epoch: epoch)
             let attachment = AirTTYTerminalAttachment(
@@ -403,7 +410,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
             ))
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
-            _ = try await puller.next("attached"); _ = try await puller.next("control"); _ = try await puller.next("replayEnd")
+            _ = try await puller.next("attached"); _ = try await puller.next("control"); _ = try await puller.next("replayEnd"); _ = try await puller.next("outputSize")
 
             let sse = try await server.request(scriptEvents, index: 0, timeout: .seconds(5))
             let pty = try await server.request("GET /v1/conn/stream/pty?ticket=trace", timeout: .seconds(5))
@@ -434,7 +441,7 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
 
             let l1WhilePausedRaw = await attachment.l1BufferMetrics()
             let l1WhilePaused = try XCTUnwrap(l1WhilePausedRaw)
-            XCTAssertEqual(l1WhilePaused.dequeueCount, 16, "L2 full must stop pulling frame #17 from L1")
+            XCTAssertEqual(l1WhilePaused.dequeueCount, 17, "L2 full must stop pulling frame #17 from L1")
             XCTAssertEqual(l1WhilePaused.bufferedEvents, 2)
 
             let events = try await puller.drainAll("drain contention stream")
@@ -470,20 +477,13 @@ final class ConnectionPTYBackpressureTests: XCTestCase {
         let buffer = AirTTYStreamBuffer<Int>(
             maxEvents: 2, maxBytes: 1024, byteCost: { _ in 10 },
             hooks: AirTTYStreamBufferHooks(
-                onCapacityWaitEnter: { m in if m.waitingProducers == 3 { threeParked.release() } },
+                onCapacityWaitEnter: { if $0.waitingProducers == 3 { threeParked.release() } },
                 onCapacityWaitExit: { _ in oneWoken.release() }
             )
         )
         XCTAssertTrue(buffer.tryEnqueue(1)); XCTAssertTrue(buffer.tryEnqueue(2))
         let wokenCount = AirTTYTestCounter()
-        var waiters: [Task<AirTTYStreamBuffer<Int>.Reservation?, Never>] = []
-        for _ in 0..<3 {
-            waiters.append(Task {
-                let res = await buffer.reserveCapacity()
-                if res != nil { wokenCount.increment() }
-                return res
-            })
-        }
+        let waiters = (0..<3).map { _ in Task { let res = await buffer.reserveCapacity(); if res != nil { wokenCount.increment() }; return res } }
         defer { buffer.abort(); for task in waiters { task.cancel() } }
         try await threeParked.wait("3 producers parked", timeout: .seconds(5))
 

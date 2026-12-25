@@ -227,11 +227,17 @@ final class ReleaseBenchmarkTransport: TerminalPTYTransport {
         return result
     }
     func write(_ data: Data, token: TerminalWriteToken) async {}
-    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
-        sessionID == attachedInfo.sessionID && expectedGeneration == attachedInfo.shellGeneration
+    func claimControl(
+        forSessionID sessionID: String, expectedGeneration: UInt64,
+        expectedReplayLeg: UInt64, expectedArbitrationEpoch: UInt64,
+        size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool
+    ) async throws -> Bool {
+        _ = (expectedReplayLeg, expectedArbitrationEpoch)
+        return sessionID == attachedInfo.sessionID && expectedGeneration == attachedInfo.shellGeneration && isCurrent()
     }
     func writeImmediately(_ data: Data, forSessionID sessionID: String, token: TerminalWriteToken) async throws -> Bool { sessionID == attachedInfo.sessionID && token.generation == attachedInfo.shellGeneration }
-    func resize(_ size: TerminalSize) async {}
+    @discardableResult
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool { token.isCurrent() }
     func reconnectNow() async {}
     func detach() async { wakeWaiter { $0.cursor = corpus.count; $0.endExitCode = nil; $0.closeRequested = true } }
     func close() async { wakeWaiter { $0.cursor = corpus.count; $0.endExitCode = 0; $0.closeRequested = true } }
@@ -287,20 +293,13 @@ final class ReleaseBenchmarkTransport: TerminalPTYTransport {
 #if DEBUG
 /// Event-driven demand counter for `FakeTerminalPTYTransport(onDemand:)` (zero polling).
 final class DemandLatch: Sendable {
-    private struct State: Sendable {
-        var count = 0
-        var waiters: [(target: Int, cont: CheckedContinuation<Void, Never>)] = []
-    }
+    private struct State: Sendable { var count = 0; var waiters: [(target: Int, cont: CheckedContinuation<Void, Never>)] = [] }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     func signal() {
         let ready: [CheckedContinuation<Void, Never>] = state.withLock { s in
-            s.count += 1
-            var out: [CheckedContinuation<Void, Never>] = []
-            s.waiters.removeAll { w in
-                guard s.count >= w.target else { return false }
-                out.append(w.cont); return true
-            }
+            s.count += 1; var out: [CheckedContinuation<Void, Never>] = []
+            s.waiters.removeAll { w in guard s.count >= w.target else { return false }; out.append(w.cont); return true }
             return out
         }
         for cont in ready { cont.resume() }
@@ -309,10 +308,7 @@ final class DemandLatch: Sendable {
     func wait(count target: Int) async {
         guard state.withLock({ $0.count < target }) else { return }
         await withCheckedContinuation { cont in
-            let done = state.withLock { s -> Bool in
-                if s.count >= target { return true }
-                s.waiters.append((target, cont)); return false
-            }
+            let done = state.withLock { s -> Bool in if s.count >= target { return true }; s.waiters.append((target, cont)); return false }
             if done { cont.resume() }
         }
     }
@@ -322,41 +318,32 @@ final class DemandLatch: Sendable {
 final class TransportSpy: TerminalPTYTransport {
     let fake: FakeTerminalPTYTransport
     private let onCall: (@Sendable (FakeTerminalPTYTransport.Call) -> Void)?
-
     private let claim: (@Sendable () async throws -> Bool)?
     private let immediate: (@Sendable () async throws -> Bool)?
     init(fake: FakeTerminalPTYTransport, onCall: (@Sendable (FakeTerminalPTYTransport.Call) -> Void)? = nil, claim: (@Sendable () async throws -> Bool)? = nil, immediate: (@Sendable () async throws -> Bool)? = nil) {
-        self.immediate = immediate
-        self.fake = fake
-        self.claim = claim
-        self.onCall = onCall
+        self.immediate = immediate; self.fake = fake; self.claim = claim; self.onCall = onCall
     }
-
     nonisolated var events: AsyncStream<AirTTYTerminalEvent> { fake.events }
-    func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { let result = await fake.start(intent, permit: permit); if result == .started { onCall?(.start(intent)) }; return result }
+    func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { let r = await fake.start(intent, permit: permit); if r == .started { onCall?(.start(intent)) }; return r }
     func write(_ data: Data, token: TerminalWriteToken) async { await fake.write(data, token: token); onCall?(.write(data, expectedGeneration: token.generation)) }
-    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
-        let sent = await fake.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, size: size)
-        if let claim { return try await claim() }
-        return sent
+    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, expectedReplayLeg: UInt64, expectedArbitrationEpoch: UInt64, size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool) async throws -> Bool {
+        let sent = await fake.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, expectedReplayLeg: expectedReplayLeg, expectedArbitrationEpoch: expectedArbitrationEpoch, size: size, isCurrent: isCurrent)
+        if let claim { return try await claim() }; return sent
     }
     func writeImmediately(_ data: Data, forSessionID sessionID: String, token: TerminalWriteToken) async throws -> Bool {
         if let immediate, try await !immediate() { return false }
         let ok = await fake.writeImmediately(data, forSessionID: sessionID, token: token)
-        onCall?(.writeImmediately(data, forSessionID: sessionID, expectedGeneration: token.generation))
-        return ok
+        onCall?(.writeImmediately(data, forSessionID: sessionID, expectedGeneration: token.generation)); return ok
     }
-    func resize(_ size: TerminalSize) async { await fake.resize(size); onCall?(.resize(size)) }
+    @discardableResult
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool { let sent = await fake.resize(size, token: token); if sent { onCall?(.resize(size)) }; return sent }
     func reconnectNow() async { await fake.reconnectNow(); onCall?(.reconnectNow) }
     func detach() async { await fake.detach(); onCall?(.detach) }
     func close() async { await fake.close(); onCall?(.close) }
 }
 #endif
 
-func durationToSeconds(_ duration: Duration) -> Double {
-    let c = duration.components
-    return Double(c.seconds) + Double(c.attoseconds) / 1e18
-}
+func durationToSeconds(_ duration: Duration) -> Double { let c = duration.components; return Double(c.seconds) + Double(c.attoseconds) / 1e18 }
 
 @MainActor
 func makeIsolatedAppearance(scrollbackLines: Int = 10_000) -> TerminalAppearanceStore {

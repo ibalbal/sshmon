@@ -44,11 +44,12 @@ private final class HookedTransport: TerminalPTYTransport {
     nonisolated var events: AsyncStream<AirTTYTerminalEvent> { fake.events }
     func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { await fake.start(intent, permit: permit) }
     func write(_ data: Data, token: TerminalWriteToken) async { if let onWrite { await onWrite(data) }; await fake.write(data, token: token) }
-    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
-        await fake.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, size: size)
+    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, expectedReplayLeg: UInt64, expectedArbitrationEpoch: UInt64, size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool) async throws -> Bool {
+        await fake.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, expectedReplayLeg: expectedReplayLeg, expectedArbitrationEpoch: expectedArbitrationEpoch, size: size, isCurrent: isCurrent)
     }
     func writeImmediately(_ data: Data, forSessionID sid: String, token: TerminalWriteToken) async throws -> Bool { await fake.writeImmediately(data, forSessionID: sid, token: token) }
-    func resize(_ size: TerminalSize) async { await fake.resize(size) }
+    @discardableResult
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool { await fake.resize(size, token: token) }
     func reconnectNow() async { await fake.reconnectNow() }
     func detach() async { await fake.detach() }
     func close() async { await fake.close() }
@@ -384,15 +385,15 @@ final class TerminalSessionRework1Tests: XCTestCase {
         }
     }
 
-    // MARK: - B7: Local resize echo suppression & replay DECCOLM resize back to initial size
+    // MARK: - B7: Local resize echo suppression & host-authoritative outputSize vs DECCOLM
 
     func testB7LocalResizeAfterLiveOutputDoesNotEchoCallbackOrDuplicateTransportResize() async {
         let callbacks = RecordedPlatformCallbacks()
         let h = await startSession(
-            script: [.attached(makeTestAttachedInfo(sessionID: "sess-b7-1")), .output(makeOutputSegment("hello\r\n", kind: .live, at: 0))],
+            script: [.attached(makeTestAttachedInfo(sessionID: "sess-b7-1")), .controlChanged(Self.controllerState), .output(makeOutputSegment("hello\r\n", kind: .live, at: 0))],
             callbacks: callbacks.callbacks
         )
-        h.session.resize(TerminalSize(cols: 100, rows: 30)); await h.session.waitUntilParserIdle()
+        h.session.resize(TerminalSize(cols: 100, rows: 30)); await h.session.waitUntilParserIdle(); await h.session.driver.writer.drain()
         XCTAssertTrue(callbacks.sizeChanges.isEmpty, "local resize must not echo sizeChanged callback")
         let sentResizes = await resizes(of: h.fake)
         XCTAssertEqual(sentResizes, [TerminalSize(cols: 100, rows: 30)], "local resize must send exactly one transport resize")
@@ -405,20 +406,26 @@ final class TerminalSessionRework1Tests: XCTestCase {
         let h = await startSession(
             script: [
                 .attached(makeTestAttachedInfo(sessionID: "sess-b7-2", replayFrom: 0, replayUntil: replaySeg.offsets.upperBound)),
+                .controlChanged(Self.controllerState), .outputSize(cols: 80, rows: 24, atOffset: 0),
                 .output(replaySeg), .replayEnded(at: replaySeg.offsets.upperBound)
             ],
             callbacks: callbacks.callbacks
         )
-        var frame = TerminalRenderFrame()
-        XCTAssertTrue(h.session.renderSource.copyFrame(into: &frame)); XCTAssertEqual(frame.cols, 132)
-        XCTAssertTrue(callbacks.sizeChanges.isEmpty)
-        let preResizes = await resizes(of: h.fake); XCTAssertTrue(preResizes.isEmpty)
+        var frame = TerminalRenderFrame(); XCTAssertTrue(h.session.renderSource.copyFrame(into: &frame))
+        XCTAssertEqual(frame.cols, 80, "Hosted session disables unilateral DECCOLM 132 resize")
+        XCTAssertTrue(callbacks.sizeChanges.isEmpty); let preResizes = await resizes(of: h.fake); XCTAssertTrue(preResizes.isEmpty)
 
-        h.session.resize(TerminalSize(cols: 80, rows: 24)); await h.session.waitUntilParserIdle()
-        var postFrame = TerminalRenderFrame()
-        XCTAssertTrue(h.session.renderSource.copyFrame(into: &postFrame))
-        XCTAssertEqual(postFrame.cols, 80, "local resize back to 80 must not be swallowed after replay DECCOLM 132")
-        let postResizes = await resizes(of: h.fake); XCTAssertEqual(postResizes, [TerminalSize(cols: 80, rows: 24)])
+        // Authoritative host outputSize updates the grid to 132x24; local resizes dispatch transport resizes without mutating remote grid.
+        await h.fake.inject(.outputSize(cols: 132, rows: 24, atOffset: replaySeg.offsets.upperBound))
+        await h.demand.wait(count: 7); await h.session.waitUntilParserIdle()
+        var hostFrame = TerminalRenderFrame(); XCTAssertTrue(h.session.renderSource.copyFrame(into: &hostFrame))
+        XCTAssertEqual(hostFrame.cols, 132); XCTAssertEqual(callbacks.sizeChanges, [TerminalSize(cols: 132, rows: 24)])
+        h.session.resize(TerminalSize(cols: 100, rows: 30)); await h.session.driver.writer.drain()
+        h.session.resize(TerminalSize(cols: 80, rows: 24)); await h.session.driver.writer.drain()
+        var postFrame = TerminalRenderFrame(); XCTAssertTrue(h.session.renderSource.copyFrame(into: &postFrame))
+        XCTAssertEqual(postFrame.cols, 132, "Local resize must not mutate remote grid before host outputSize")
+        let postResizes = await resizes(of: h.fake)
+        XCTAssertEqual(postResizes, [TerminalSize(cols: 100, rows: 30), TerminalSize(cols: 80, rows: 24)])
         await h.session.detach()
     }
 
@@ -432,20 +439,14 @@ final class TerminalSessionRework1Tests: XCTestCase {
         _ = await session.screenText(range: Self.row0); await scheduler.advance(by: .milliseconds(20))
         _ = await session.screenText(range: Self.row0); await hopMainActor()
         let baseline = session.statePublishCount
-
         let t1 = makeOutputSegment("\u{1b}]2;T1\u{07}", kind: .live, at: 0)
         let t2 = makeOutputSegment("\u{1b}]2;T2\u{07}", kind: .live, at: t1.offsets.upperBound)
-        for ev: AirTTYTerminalEvent in [
-            .output(t1), .input(.queued(totalBytes: 12)), .controlChanged(Self.controllerState),
-            .output(t2), .controlDenied(reason: "obs", kind: .write)
-        ] { await fake.inject(ev) }
+        for ev: AirTTYTerminalEvent in [.output(t1), .input(.queued(totalBytes: 12)), .controlChanged(Self.controllerState), .output(t2), .controlDenied(reason: "obs", kind: .write)] { await fake.inject(ev) }
         await demand.wait(count: 7); _ = await session.screenText(range: Self.row0); await hopMainActor()
         XCTAssertEqual(session.statePublishCount, baseline, "updates must coalesce until the 16ms frame tick")
-
         await scheduler.advance(by: .milliseconds(20)); _ = await session.screenText(range: Self.row0); await hopMainActor()
-        XCTAssertEqual(session.statePublishCount, baseline + 1)
-        XCTAssertEqual(session.state.title, "T2"); XCTAssertEqual(session.state.controlRole, .controller)
-        XCTAssertEqual(session.state.inputNotice, .denied(reason: "obs"))
+        XCTAssertEqual(session.statePublishCount, baseline + 1); XCTAssertEqual(session.state.title, "T2")
+        XCTAssertEqual(session.state.controlRole, .controller); XCTAssertEqual(session.state.inputNotice, .denied(reason: "obs"))
         await session.detach()
     }
 
@@ -454,11 +455,7 @@ final class TerminalSessionRework1Tests: XCTestCase {
     func testB9StaticAIBusyAndLongRunningOSC133CDoNotPollContinuously() async {
         for (payload, label) in [("⠋ Thinking... (esc to interrupt)\r\n", "static AI busy"), ("\u{1b}]133;C\u{07}running...", "OSC 133 C")] {
             let scheduler = ManualTerminalSessionScheduler(); let recorder = CountingProbePlugin.Recorder()
-            let h = await startSession(
-                script: [.attached(makeTestAttachedInfo(sessionID: "sess-b9-\(label)")), .output(makeOutputSegment(payload, kind: .live, at: 0))],
-                plugins: TerminalSessionPlugins.standard + [CountingProbePlugin(recorder: recorder, interval: .milliseconds(250))],
-                scheduler: scheduler
-            )
+            let h = await startSession(script: [.attached(makeTestAttachedInfo(sessionID: "sess-b9-\(label)")), .output(makeOutputSegment(payload, kind: .live, at: 0))], plugins: TerminalSessionPlugins.standard + [CountingProbePlugin(recorder: recorder, interval: .milliseconds(250))], scheduler: scheduler)
             for _ in 0..<60 { await advanceAndSettle(scheduler: scheduler, session: h.session, by: .milliseconds(250)) }
             XCTAssertEqual(h.session.state.activity, .runningCommand, "\(label) must remain runningCommand")
             XCTAssertLessThanOrEqual(recorder.probeTimestamps.count, 5, "\(label) polled \(recorder.probeTimestamps.count) times across 15s")

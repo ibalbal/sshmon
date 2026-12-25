@@ -83,7 +83,9 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 	if isCore {
 		defer core.unbind(st.ticket.session)
 		if !resumed {
-			size := core.size.Load()
+			// The hosted handle's size feeds AttachStream's CommitSize, which
+			// is what publishes outputSize. This copy is not itself a commit.
+			size := core.desiredSize()
 			req.Cols, req.Rows = uint16(size>>16), uint16(size)
 		}
 	}

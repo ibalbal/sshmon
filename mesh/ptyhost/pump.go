@@ -2,6 +2,8 @@ package ptyhost
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/frame"
@@ -39,9 +41,8 @@ func (s *Session) runAttachmentPump(
 		if myAttach.refreshPending && cursor >= myAttach.refreshOffset {
 			myAttach.refreshPending = false
 			if s.controllerID == myAttach.gen && !s.exited {
-				cols, rows := s.cols, s.rows
 				s.mu.Unlock()
-				if err := s.pty.RefreshSize(cols, rows); err != nil {
+				if err := s.commitAttachmentSize(myAttach, sizeCommitRefreshController, 0, 0, true); err != nil && !errors.Is(err, ErrPTYSizeDeferred) {
 					// A concurrent process exit owns the terminal frame.
 					s.mu.Lock()
 					exited := s.exited
@@ -100,6 +101,25 @@ func (s *Session) runAttachmentPump(
 			}
 			continue
 		}
+		rawBase := s.baseOffsetLocked()
+		var sizeLimit uint64
+		if cursor >= rawBase {
+			var cols, rows uint16
+			cols, rows, sizeLimit = s.sizeAtLocked(cursor)
+			if myAttach.needsSizeLocked(cols, rows) {
+				myAttach.noteSizeLocked(cols, rows)
+				s.mu.Unlock()
+				if err := fw.WriteControlJSON(proto.PTYOutputSizePayload{
+					Type:     proto.PTYControlOutputSize,
+					Cols:     cols,
+					Rows:     rows,
+					AtOffset: cursor,
+				}); err != nil {
+					return nil, err
+				}
+				continue
+			}
+		}
 		if myAttach.pendingPresence {
 			myAttach.pendingPresence = false
 			ctrlRaw, err := s.marshalPresenceUpdateLocked(myAttach)
@@ -120,7 +140,6 @@ func (s *Session) runAttachmentPump(
 			continue
 		}
 
-		rawBase := s.baseOffsetLocked()
 		if cursor < rawBase {
 			if err := s.writeOverflowResetAndUnlock(myAttach, fw, rawBase, &cursor, &outScratch, recoveryBytes, hooks.Output); err != nil {
 				return nil, err
@@ -143,8 +162,16 @@ func (s *Session) runAttachmentPump(
 				}
 				continue
 			}
+			end := genEnd
+			if sizeLimit < end {
+				end = sizeLimit
+			}
+			if end <= cursor {
+				s.mu.Unlock()
+				return nil, fmt.Errorf("pty output boundary did not advance at offset %d", cursor)
+			}
 			maxChunk := maxPTYOutboundChunk
-			if remain := genEnd - cursor; remain < uint64(maxChunk) {
+			if remain := end - cursor; remain < uint64(maxChunk) {
 				maxChunk = int(remain)
 			}
 			var chunk []byte
@@ -206,6 +233,11 @@ func (s *Session) writeOverflowResetAndUnlock(
 	var chunk []byte
 	var announceGen uint64
 	var needAnnounce bool
+	cols, rows, sizeLimit := s.sizeAtLocked(aligned)
+	needSize := cols >= 2 && rows >= 1
+	if needSize {
+		myAttach.noteSizeLocked(cols, rows)
+	}
 	nextCursor := aligned
 	if aligned < curTotal {
 		chunkGen, genEnd := s.generationRangeAtLocked(aligned)
@@ -215,11 +247,17 @@ func (s *Session) writeOverflowResetAndUnlock(
 			announceGen = chunkGen
 			needAnnounce = true
 		}
+		end := genEnd
+		if sizeLimit < end {
+			end = sizeLimit
+		}
 		maxChunk := maxPTYOutboundChunk
-		if remain := genEnd - aligned; remain < uint64(maxChunk) {
+		if remain := end - aligned; remain < uint64(maxChunk) {
 			maxChunk = int(remain)
 		}
-		chunk, *outScratch, nextCursor = s.copyFromOffsetIntoLocked(aligned, maxChunk, *outScratch)
+		if maxChunk > 0 {
+			chunk, *outScratch, nextCursor = s.copyFromOffsetIntoLocked(aligned, maxChunk, *outScratch)
+		}
 	}
 	*cursor = aligned
 	myAttach.cursor = aligned
@@ -238,8 +276,18 @@ func (s *Session) writeOverflowResetAndUnlock(
 	}); err != nil {
 		return err
 	}
-	if err := fw.WriteData(recoveryBytes); err != nil {
-		return err
+	// Size, then generation, then the recovery bytes. Both boundaries describe
+	// the bytes that follow, and a reset always re-announces the size in effect
+	// at the aligned offset.
+	if needSize {
+		if err := fw.WriteControlJSON(proto.PTYOutputSizePayload{
+			Type:     proto.PTYControlOutputSize,
+			Cols:     cols,
+			Rows:     rows,
+			AtOffset: aligned,
+		}); err != nil {
+			return err
+		}
 	}
 	if needAnnounce {
 		if err := fw.WriteControlJSON(proto.PTYOutputGenerationPayload{
@@ -249,6 +297,9 @@ func (s *Session) writeOverflowResetAndUnlock(
 		}); err != nil {
 			return err
 		}
+	}
+	if err := fw.WriteData(recoveryBytes); err != nil {
+		return err
 	}
 	if len(chunk) > 0 {
 		return s.writeAttachmentChunk(myAttach, fw, chunk, cursor, nextCursor, onOutput)

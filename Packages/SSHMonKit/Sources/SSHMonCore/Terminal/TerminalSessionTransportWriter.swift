@@ -24,114 +24,198 @@ final class TerminalSessionTransportWriter: Sendable {
 
     private struct AdmittedResize: Sendable {
         let size: TerminalSize
+        let layoutRevision: UInt64
         let admission: WriteAdmission
+        let liveTarget: LiveConnectionTarget
+        let controllerTarget: ControllerTarget?
+        let requiredControllerArbitrationEpoch: UInt64?
+        let obligationID: UInt64?
     }
 
-    private enum LocalResizeTarget: Sendable, Equatable {
-        /// Recorded before the session's first attachment; binds exclusively to that first
-        /// attachment and is discarded once attachment advances past it.
-        case awaitingFirstAttachment
-        /// Bound to a specific parsed PTY attachment identity.
-        case attached(attachEpoch: UInt64, handleID: String?, sessionID: String)
+    /// Online connection identity that binds explicit live shared-writer resize intents.
+    /// Requiring `online` and matching `connectionEpoch` ensures offline or pre-disconnect
+    /// shared-observer layout changes NEVER auto-submit on same-handle `.reconnected`.
+    private struct LiveConnectionTarget: Sendable, Equatable {
+        let attachEpoch: UInt64
+        let handleID: String?
+        let sessionID: String
+        let permissionEpoch: UInt64
+        let connectionEpoch: UInt64
 
-        enum Resolution: Equatable {
-            case wait
-            case bound(LocalResizeTarget)
-            case drop
-        }
-
-        init?(recording stamp: WriteAdmissionStamp) {
-            if stamp.isUnattached {
-                self = .awaitingFirstAttachment
-            } else if let sessionID = stamp.sessionID {
-                self = .attached(
-                    attachEpoch: stamp.attachEpoch,
-                    handleID: stamp.handleID,
-                    sessionID: sessionID
-                )
-            } else {
+        init?(recording state: ResizeAdmissionState) {
+            let parsed = state.parsed
+            let delivered = state.deliveredSnapshot.current
+            guard !parsed.isUnattached,
+                  let sessionID = parsed.sessionID,
+                  parsed.online, delivered.online,
+                  parsed.connectionEpoch == delivered.connectionEpoch,
+                  state.deliveredWritable,
+                  state.deliveredAttachEpoch == parsed.attachEpoch,
+                  state.deliveredPermissionEpoch == parsed.permissionEpoch else {
                 return nil
             }
+            self.attachEpoch = parsed.attachEpoch
+            self.handleID = parsed.handleID
+            self.sessionID = sessionID
+            self.permissionEpoch = parsed.permissionEpoch
+            self.connectionEpoch = parsed.connectionEpoch
         }
 
-        func resolve(using admissionState: ResizeAdmissionState) -> Resolution {
-            let parsed = admissionState.parsed
-            switch self {
-            case .awaitingFirstAttachment:
-                if parsed.isUnattached {
-                    return admissionState.deliveredAttachEpoch > WriteAdmissionStamp.firstAttachmentEpoch
-                        ? .drop
-                        : .wait
-                }
-                guard parsed.isFirstAttachment,
-                      admissionState.deliveredAttachEpoch <= parsed.attachEpoch,
-                      let sessionID = parsed.sessionID else {
-                    return .drop
-                }
-                return .bound(.attached(
-                    attachEpoch: parsed.attachEpoch,
-                    handleID: parsed.handleID,
-                    sessionID: sessionID
-                ))
-
-            case .attached(let attachEpoch, let handleID, let sessionID):
-                guard attachEpoch == parsed.attachEpoch,
-                      admissionState.deliveredAttachEpoch <= attachEpoch,
-                      handleID == parsed.handleID,
-                      sessionID == parsed.sessionID else {
-                    return .drop
-                }
-                return .bound(self)
-            }
+        func matches(_ state: ResizeAdmissionState) -> Bool {
+            let parsed = state.parsed
+            let delivered = state.deliveredSnapshot.current
+            return state.deliveredWritable
+                && parsed.online && delivered.online
+                && connectionEpoch == parsed.connectionEpoch
+                && connectionEpoch == delivered.connectionEpoch
+                && attachEpoch == parsed.attachEpoch
+                && state.deliveredAttachEpoch == attachEpoch
+                && handleID == parsed.handleID
+                && sessionID == parsed.sessionID
+                && permissionEpoch == parsed.permissionEpoch
+                && permissionEpoch == state.deliveredPermissionEpoch
         }
     }
 
-    private enum ResizeSlot: Sendable {
-        case direct(AdmittedResize)
-        case localIntent(size: TerminalSize, target: LocalResizeTarget)
+    /// Confirmed controller ownership identity bound to its Connection-minted arbitration epoch
+    /// (independent of transient reconnects on the same handle, invalidated on any demotion or ABA).
+    private struct ControllerTarget: Sendable, Equatable {
+        let attachEpoch: UInt64
+        let handleID: String?
+        let sessionID: String
+        let permissionEpoch: UInt64
+        let arbitrationEpoch: UInt64
+
+        init?(recording state: ResizeAdmissionState) {
+            let parsed = state.parsed
+            guard !parsed.isUnattached,
+                  let sessionID = parsed.sessionID,
+                  state.parsedRole == .controller,
+                  state.deliveredRole == .controller,
+                  state.parsedArbitrationEpoch > 0,
+                  state.parsedArbitrationEpoch == state.deliveredArbitrationEpoch,
+                  state.deliveredWritable,
+                  state.deliveredAttachEpoch == parsed.attachEpoch,
+                  state.deliveredPermissionEpoch == parsed.permissionEpoch else {
+                return nil
+            }
+            self.attachEpoch = parsed.attachEpoch
+            self.handleID = parsed.handleID
+            self.sessionID = sessionID
+            self.permissionEpoch = parsed.permissionEpoch
+            self.arbitrationEpoch = state.parsedArbitrationEpoch
+        }
+
+        func matches(_ state: ResizeAdmissionState) -> Bool {
+            let parsed = state.parsed
+            return state.parsedRole == .controller
+                && state.deliveredRole == .controller
+                && arbitrationEpoch == state.parsedArbitrationEpoch
+                && arbitrationEpoch == state.deliveredArbitrationEpoch
+                && state.deliveredWritable
+                && attachEpoch == parsed.attachEpoch
+                && state.deliveredAttachEpoch == attachEpoch
+                && handleID == parsed.handleID
+                && sessionID == parsed.sessionID
+                && permissionEpoch == parsed.permissionEpoch
+                && permissionEpoch == state.deliveredPermissionEpoch
+        }
+    }
+
+    private struct FailedResizeAttempt: Sendable, Equatable {
+        let layoutRevision: UInt64
+        let stamp: WriteAdmissionStamp
+        let requiredControllerArbitrationEpoch: UInt64?
+    }
+
+    private struct ControllerSyncObligation: Sendable, Equatable {
+        let id: UInt64
+        let target: ControllerTarget
+        let layoutRevision: UInt64
+    }
+
+    private struct ConfirmedControllerSync: Sendable, Equatable {
+        let target: ControllerTarget
+        let layoutRevision: UInt64
     }
 
     private struct ResizeQueueState: Sendable {
-        var slot: ResizeSlot?
+        /// Explicit live local resize intent bound to an online connection identity (needed so live
+        /// shared-writer resizes submit while offline/reconnect shared-observer revisions never do).
+        var explicitLocalResize: LiveConnectionTarget?
+        var nextObligationID: UInt64 = 0
+        /// Sole owner of forced `observer -> controller` promotion synchronization. Retained across
+        /// transient failures (e.g., lagged `replayLeg`) and retired immediately when submitted or
+        /// when controller ownership ends (including `controller -> shared observer` demotion).
+        var controllerObligation: ControllerSyncObligation?
+        /// Tracks the latest confirmed controller resize `(target, layoutRevision)` so a promotion
+        /// resize already sent (or in-flight) for the exact same controller arbitration epoch &
+        /// layout revision never schedules a duplicate forced submission.
+        var lastConfirmedControllerSync: ConfirmedControllerSync?
+        var lastFailed: FailedResizeAttempt?
         var inFlight = false
         var closed = false
         var consumerWaiter: CheckedContinuation<Void, Never>?
         var drainWaiters: [CheckedContinuation<Void, Never>] = []
 
-        mutating func resolve(using admissionState: ResizeAdmissionState) -> AdmittedResize? {
-            guard !closed, let current = slot else {
-                slot = nil
-                return nil
-            }
-            if admissionState.isTerminated || admissionState.isHistoryOnly {
-                slot = nil
-                return nil
-            }
-            switch current {
-            case .direct(let admitted):
-                if admissionState.deliveredSnapshot.validate(admitted.admission) == nil {
-                    return admitted
+        mutating func pruneStaleState(using admissionState: ResizeAdmissionState) {
+            if let obligation = controllerObligation {
+                if admissionState.isTerminated || admissionState.isHistoryOnly
+                    || !obligation.target.matches(admissionState) {
+                    controllerObligation = nil
                 }
-                slot = nil
-                return nil
+            }
+            if let explicit = explicitLocalResize {
+                if admissionState.isTerminated || admissionState.isHistoryOnly
+                    || !explicit.matches(admissionState)
+                    || admissionState.localLayoutRevision == admissionState.lastSubmittedResizeRevision {
+                    explicitLocalResize = nil
+                }
+            }
+        }
 
-            case .localIntent(let size, let target):
-                switch target.resolve(using: admissionState) {
-                case .wait:
-                    return nil
-                case .drop:
-                    slot = nil
-                    return nil
-                case .bound(let boundTarget):
-                    if boundTarget != target {
-                        slot = .localIntent(size: size, target: boundTarget)
-                    }
-                    guard let admission = admissionState.deliveredSnapshot.capture(.resize, from: admissionState.parsed) else {
-                        return nil
-                    }
-                    return AdmittedResize(size: size, admission: admission)
-                }
+        mutating func resolve(using admissionState: ResizeAdmissionState) -> AdmittedResize? {
+            pruneStaleState(using: admissionState)
+            guard !closed, !admissionState.isTerminated, !admissionState.isHistoryOnly else {
+                explicitLocalResize = nil
+                return nil
             }
+            let isController = admissionState.parsedRole == .controller
+                && admissionState.deliveredRole == .controller
+                && admissionState.parsedArbitrationEpoch > 0
+                && admissionState.parsedArbitrationEpoch == admissionState.deliveredArbitrationEpoch
+            let activeObligationID = isController ? controllerObligation?.id : nil
+            let controllerHasUnsubmitted = isController
+                && admissionState.localLayoutRevision != admissionState.lastSubmittedResizeRevision
+            let needsSend = (activeObligationID != nil) || controllerHasUnsubmitted || (explicitLocalResize != nil)
+            guard needsSend else { return nil }
+            // Controller resizes (forced promotion, reconciliation, or live) always carry their originating
+            // controller arbitration epoch through final wire admission; explicit live shared-writer resizes
+            // (`!isController`) retain ordinary writable semantics (`nil`).
+            let requiredControllerEpoch: UInt64? = isController ? admissionState.parsedArbitrationEpoch : nil
+            guard let admission = admissionState.deliveredSnapshot.capture(
+                .resize(controllerArbitrationEpoch: requiredControllerEpoch),
+                from: admissionState.parsed
+            ),
+                  let liveTarget = LiveConnectionTarget(recording: admissionState) else {
+                return nil
+            }
+            if let failed = lastFailed,
+               failed.layoutRevision == admissionState.localLayoutRevision,
+               failed.stamp == admission.stamp,
+               failed.requiredControllerArbitrationEpoch == requiredControllerEpoch {
+                explicitLocalResize = nil
+                return nil
+            }
+            return AdmittedResize(
+                size: admissionState.latestLocalLayoutSize,
+                layoutRevision: admissionState.localLayoutRevision,
+                admission: admission,
+                liveTarget: liveTarget,
+                controllerTarget: isController ? ControllerTarget(recording: admissionState) : nil,
+                requiredControllerArbitrationEpoch: requiredControllerEpoch,
+                obligationID: activeObligationID
+            )
         }
 
         mutating func takeWakeups(ready: Bool) -> [CheckedContinuation<Void, Never>] {
@@ -167,7 +251,11 @@ final class TerminalSessionTransportWriter: Sendable {
             while let entry = await writes.next() {
                 let token = inputGate.token(for: entry.admission)
                 if let delivery = entry.delivery {
-                    let bound = TerminalWriteToken(handleID: token.handleID, generation: token.generation) {
+                    let bound = TerminalWriteToken(
+                        handleID: token.handleID,
+                        generation: token.generation,
+                        replayLeg: token.replayLeg
+                    ) {
                         writes.isActive(delivery.id) && token.isCurrent()
                     }
                     let input = TerminalAdmittedInput(data: entry.data, sessionID: entry.admission.immediateSessionID, token: bound)
@@ -189,12 +277,50 @@ final class TerminalSessionTransportWriter: Sendable {
 
         self.resizeTask = Task.detached(priority: .userInitiated) {
             while let request = await Self.nextResize(lock: resizeLock, inputGate: inputGate) {
-                if inputGate.currentAdmissionSnapshot().validate(request.admission) == nil {
-                    await transport.resize(request.size)
+                let token = inputGate.token(for: request.admission)
+                let sent: Bool
+                if token.isCurrent() {
+                    sent = await transport.resize(request.size, token: token)
+                    if sent {
+                        inputGate.markResizeSubmitted(revision: request.layoutRevision)
+                    }
+                } else {
+                    sent = false
                 }
                 let wakeups = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
                     state.inFlight = false
-                    let ready = state.resolve(using: inputGate.resizeAdmissionState()) != nil
+                    if sent {
+                        state.lastFailed = nil
+                        if let controllerTarget = request.controllerTarget {
+                            state.lastConfirmedControllerSync = ConfirmedControllerSync(
+                                target: controllerTarget,
+                                layoutRevision: request.layoutRevision
+                            )
+                        }
+                        if let obligation = state.controllerObligation {
+                            let matchedByID = (request.obligationID == obligation.id)
+                            let matchedByControllerLayout = (request.controllerTarget == obligation.target)
+                                && (request.layoutRevision >= obligation.layoutRevision)
+                            if matchedByID || matchedByControllerLayout {
+                                state.controllerObligation = nil
+                            }
+                        }
+                    } else {
+                        state.lastFailed = FailedResizeAttempt(
+                            layoutRevision: request.layoutRevision,
+                            stamp: request.admission.stamp,
+                            requiredControllerArbitrationEpoch: request.requiredControllerArbitrationEpoch
+                        )
+                    }
+                    let admissionState = inputGate.resizeAdmissionState()
+                    if state.explicitLocalResize == nil,
+                       admissionState.localLayoutRevision > request.layoutRevision,
+                       let liveTarget = LiveConnectionTarget(recording: admissionState),
+                       liveTarget == request.liveTarget {
+                        // A newer live local resize arrived on the same online connection while in-flight.
+                        state.explicitLocalResize = liveTarget
+                    }
+                    let ready = state.resolve(using: admissionState) != nil
                     return state.takeWakeups(ready: ready)
                 }
                 for waiter in wakeups { waiter.resume() }
@@ -208,31 +334,47 @@ final class TerminalSessionTransportWriter: Sendable {
         writes.enqueueReply(data, admission: admission)
     }
 
-    /// Records a local layout change intent bound to the current parsed PTY identity
-    /// (awaiting the first attachment before attach; automatically invalidated by key when `attachEpoch` changes).
-    func recordLocalLayoutResize(_ size: TerminalSize) {
+    /// Arms an explicit live local resize bound strictly to the current online connection identity
+    /// (offline or pre-disconnect shared-observer revisions never survive reconnect).
+    func notifyLocalLayoutChanged() {
         let wakeups = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
             guard !state.closed else { return [] }
             let admissionState = inputGate.resizeAdmissionState()
             guard !admissionState.isTerminated, !admissionState.isHistoryOnly else { return [] }
-            guard let target = LocalResizeTarget(recording: admissionState.parsed) else {
-                state.slot = nil
-                return state.takeWakeups(ready: false)
+            if let liveTarget = LiveConnectionTarget(recording: admissionState) {
+                state.explicitLocalResize = liveTarget
             }
-            state.slot = .localIntent(size: size, target: target)
             let ready = state.resolve(using: admissionState) != nil
             return state.takeWakeups(ready: ready)
         }
         for waiter in wakeups { waiter.resume() }
     }
 
-    func enqueueResize(_ size: TerminalSize, admission: WriteAdmission) {
+    /// Requests syncing the latest local layout size to the host on the current confirmed controller.
+    /// `force: true` creates the sole `controllerObligation` for `observer -> controller` promotions so
+    /// the host converges even if `localLayoutRevision` was previously submitted, and retires immediately
+    /// if controller ownership ends before submission.
+    func requestControllerLayoutSync(force: Bool) {
         let wakeups = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
             guard !state.closed else { return [] }
             let admissionState = inputGate.resizeAdmissionState()
-            guard admissionState.deliveredSnapshot.validate(admission) == nil else { return [] }
-            state.slot = .direct(AdmittedResize(size: size, admission: admission))
-            return state.takeWakeups(ready: true)
+            guard !admissionState.isTerminated, !admissionState.isHistoryOnly else { return [] }
+            if force, let controllerTarget = ControllerTarget(recording: admissionState) {
+                let alreadyConfirmed = state.lastConfirmedControllerSync.map {
+                    $0.target == controllerTarget && $0.layoutRevision >= admissionState.localLayoutRevision
+                } ?? false
+                if !alreadyConfirmed {
+                    state.nextObligationID &+= 1
+                    state.controllerObligation = ControllerSyncObligation(
+                        id: state.nextObligationID,
+                        target: controllerTarget,
+                        layoutRevision: admissionState.localLayoutRevision
+                    )
+                    state.lastFailed = nil
+                }
+            }
+            let ready = state.resolve(using: admissionState) != nil
+            return state.takeWakeups(ready: ready)
         }
         for waiter in wakeups { waiter.resume() }
     }
@@ -240,7 +382,8 @@ final class TerminalSessionTransportWriter: Sendable {
     private func reevaluatePending() {
         writes.purge()
         let wakeups = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
-            let ready = state.resolve(using: inputGate.resizeAdmissionState()) != nil
+            let admissionState = inputGate.resizeAdmissionState()
+            let ready = state.resolve(using: admissionState) != nil
             return state.takeWakeups(ready: ready)
         }
         for waiter in wakeups { waiter.resume() }
@@ -274,7 +417,9 @@ final class TerminalSessionTransportWriter: Sendable {
         writes.purge(close: true)
         let wakeups = resizeLock.withLock { state -> [CheckedContinuation<Void, Never>] in
             state.closed = true
-            state.slot = nil
+            state.explicitLocalResize = nil
+            state.controllerObligation = nil
+            state.lastConfirmedControllerSync = nil
             return state.takeWakeups(ready: false)
         }
         for waiter in wakeups { waiter.resume() }
@@ -313,7 +458,7 @@ final class TerminalSessionTransportWriter: Sendable {
                 guard let ready = state.resolve(using: inputGate.resizeAdmissionState()) else {
                     return (false, nil)
                 }
-                state.slot = nil
+                state.explicitLocalResize = nil
                 state.inFlight = true
                 return (false, ready)
             }

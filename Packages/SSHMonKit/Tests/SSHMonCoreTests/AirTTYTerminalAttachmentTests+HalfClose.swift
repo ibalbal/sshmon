@@ -31,7 +31,7 @@ extension AirTTYTerminalAttachmentTests {
             try XCTUnwrap(capture.lastStream).shutdownWrite()
 
             await attachment.write(Data("cmd1\n".utf8), token: attachment.testToken(1)); await attachment.write(Data("cmd2\n".utf8), token: attachment.testToken(1))
-            await attachment.resize(TerminalSize(cols: 100, rows: 30))
+            _ = await attachment.resize(TerminalSize(cols: 100, rows: 30), token: attachment.testToken(1))
 
             try await puller.expect(.daemonRestarting, "read side unblocked into daemonRestarting")
             let sse1 = try await server.request(scriptEvents, index: 0, timeout: .seconds(5))
@@ -70,7 +70,7 @@ extension AirTTYTerminalAttachmentTests {
             try await pty.waitForResponseComplete(timeout: .seconds(5))
             try XCTUnwrap(capture.lastStream).shutdownWrite()
 
-            await attachment.write(Data("cmd\n".utf8), token: attachment.testToken(1)); await attachment.resize(TerminalSize(cols: 110, rows: 34))
+            await attachment.write(Data("cmd\n".utf8), token: attachment.testToken(1)); _ = await attachment.resize(TerminalSize(cols: 110, rows: 34), token: attachment.testToken(1))
             try await pty.write(try AttachmentWireFixture.errorControlFrame(revoked))
 
             try await puller.expect(.ended(exitCode: nil, error: revoked), "late structured error preserved")

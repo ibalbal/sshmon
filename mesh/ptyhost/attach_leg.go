@@ -37,6 +37,20 @@ func sameAttachPeer(existing *ptyAttachment, nodeID string, pub ed25519.PublicKe
 	return false
 }
 
+// freshAttachWillBeControllerLocked reports whether a non-resumed attach with
+// attachMode will become controller given the current controllerID. Caller must
+// hold s.mu (and s.sizeMu when serializing with Resize).
+func (s *Session) freshAttachWillBeControllerLocked(attachMode string) bool {
+	switch attachMode {
+	case proto.PTYAttachObserve:
+		return false
+	case proto.PTYAttachTakeover:
+		return true
+	default:
+		return s.controllerID == 0
+	}
+}
+
 // assignRoleLocked picks the new attachment's role, updates controllerID and
 // controllerLease, and returns the lease issued to this attachment (empty for
 // observers). On resumed attaches, controller is restored ONLY with explicit
@@ -69,7 +83,7 @@ func (s *Session) assignRoleLocked(
 	}
 
 	if !resumed {
-		if s.controllerID == 0 {
+		if s.freshAttachWillBeControllerLocked(attachMode) {
 			s.controllerID = gen
 			return proto.PTYRoleController, s.issueControllerLeaseLocked(leaseOwner), false
 		}

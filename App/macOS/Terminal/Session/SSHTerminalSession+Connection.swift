@@ -130,8 +130,10 @@ extension SSHTerminalSession {
         if core != nil, status == .preview { return }
         setHasStarted(true)
         let dir = queuedInitialDirectory ?? (compactDirectoryLabel.isEmpty ? "~" : compactDirectoryLabel)
+        terminal.recomputeLayoutAndCommitIfNeeded(force: false)
         let transport = DemoTerminalPTYTransport(
-            scenario: .remotePreview(hostDisplayName: server.displayName, initialDirectory: dir)
+            scenario: .remotePreview(hostDisplayName: server.displayName, initialDirectory: dir),
+            initialSize: currentPTYSize
         )
         installAndStartCore(
             transport: transport,
@@ -392,6 +394,8 @@ extension SSHTerminalSession {
         if tabState.inAlternateScreen != state.modes.alternateScreen {
             tabState.inAlternateScreen = state.modes.alternateScreen
         }
+
+        syncDisplayedDimensions()
 
         let nextActivity = TerminalSessionPresentation.tabActivityState(from: state.activity)
         if tabState.activityState != nextActivity {

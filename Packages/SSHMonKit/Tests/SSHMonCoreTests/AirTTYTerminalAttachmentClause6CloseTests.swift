@@ -19,6 +19,7 @@ final class AirTTYTerminalAttachmentClause6CloseTests: XCTestCase {
                 ptySessionID: "pty-c6m", resumed: false, replayFrom: 0, replayUntil: 0,
                 role: "observer", writeMode: "exclusive", controllerDeviceName: "MacHost"
             ) + AttachmentWireFixture.routeFrame() + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             await server.enqueue("GET /v1/conn/stream/pty?ticket=tc6m", .upgrade(head, allowClientDisconnect: true))
 
             let client = ConnectionClient(transport: server)
@@ -29,7 +30,7 @@ final class AirTTYTerminalAttachmentClause6CloseTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("att"); _ = try await puller.next("ctrl"); _ = try await puller.next("end")
+            _ = try await puller.next("att"); _ = try await puller.next("ctrl"); _ = try await puller.next("end"); _ = try await puller.next("size")
             let pty = try await server.request("GET /v1/conn/stream/pty?ticket=tc6m", timeout: .seconds(5))
 
             // Duplicate close() calls merge onto the SAME requestID (only 1 close frame sent).
@@ -140,6 +141,7 @@ final class AirTTYTerminalAttachmentClause6CloseTests: XCTestCase {
                     ptySessionID: "pty-\(tag)", replayFrom: 0, replayUntil: 0,
                     role: sendExit ? "controller" : "observer", writeMode: "exclusive", controllerDeviceName: "Mac"
                 ) + AttachmentWireFixture.routeFrame() + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                    + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 await server.enqueue("GET /v1/conn/stream/pty?ticket=t\(tag)", .upgrade(head, allowClientDisconnect: true))
 
                 let l2Full = ConnectionScriptGate()
@@ -162,7 +164,7 @@ final class AirTTYTerminalAttachmentClause6CloseTests: XCTestCase {
                 let puller = TerminalEventPuller(attachment.events)
                 await attachment.start(.new)
 
-                _ = try await puller.next("att"); _ = try await puller.next("ctrl"); _ = try await puller.next("end")
+                _ = try await puller.next("att"); _ = try await puller.next("ctrl"); _ = try await puller.next("end"); _ = try await puller.next("size")
                 let pty = try await server.request("GET /v1/conn/stream/pty?ticket=t\(tag)", timeout: .seconds(5))
 
                 // Fill L2 (16 outputs) + 1 extra output parked in L1 so verdict sits behind full L2.
@@ -271,13 +273,16 @@ final class AirTTYTerminalAttachmentClause6CloseTests: XCTestCase {
                 + AttachmentWireFixture.closeDeniedFrame(requestID: req.requestID, reason: "redelivered across leg")
                 + AttachmentWireFixture.closeDeniedFrame(requestID: req.requestID, reason: "redelivered across leg")
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("live".utf8))
             )
+            try await puller.expect(.replayLegChanged(leg: 1, inReplay: false), "boundary leg")
             try await puller.expect(.controlChanged(.init(role: .observer, writeMode: "exclusive", controllerDeviceName: "Mac")), "boundary ctrl")
             try await puller.expect(.replayEnded(at: 0), "boundary replayEnd")
             guard case .routeChanged(let route) = try await puller.next("boundary route") else { return XCTFail("expected route") }
             XCTAssertEqual(route.kind, .direct)
             try await puller.expect(.controlDenied(reason: "redelivered across leg", kind: .close), "redelivered closeDenied once")
+            try await puller.expect(.outputSize(cols: 80, rows: 24, atOffset: 0), "boundary size")
             try await puller.expect(.output(.init(bytes: Data("live".utf8), kind: .live, offsets: 0..<4, shellGeneration: 1)), "alive after leg switch")
             try await withAirTTYTestDeadline("detach") { await attachment.detach() }
         }

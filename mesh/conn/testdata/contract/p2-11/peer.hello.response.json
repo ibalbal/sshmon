@@ -13,6 +13,7 @@
       "events.ptySession",
       "pty.replayUntil",
       "pty.outputGeneration",
+      "pty.outputSize",
       "pty.resumeIntent",
       "pty.closeRequest",
       "conn.credentialSplit"

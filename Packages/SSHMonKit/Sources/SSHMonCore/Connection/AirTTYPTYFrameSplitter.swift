@@ -9,20 +9,35 @@ struct AirTTYPTYFrameSplitter: Sendable {
     static let maxOutputChunkBytes = AirTTYStreamBudget.maxOutputSegmentBytes
     static let maxPendingGenerationBoundaries = 64
     static let maxPendingGenerationSpanBytes: UInt64 = 4 * 1024 * 1024
+    static let maxPendingSizeBoundaries = 64
+    static let maxPendingSizeSpanBytes: UInt64 = 4 * 1024 * 1024
 
     private struct GenerationBoundary: Sendable, Equatable {
         let atOffset: UInt64
         let generation: UInt64
     }
 
+    private struct SizeBoundary: Sendable, Equatable {
+        let atOffset: UInt64
+        let cols: Int
+        let rows: Int
+    }
+
     private(set) var offset: UInt64
     private(set) var recoveryBytes: Int = 0
     private(set) var activeReplayUntil: UInt64?
+    /// Connection-minted monotonic replay leg counter (starts at 0, +1 on every `replayBoundary`).
+    private(set) var replayLeg: UInt64 = 0
+    /// Connection-minted monotonic role arbitration counter (starts at 1 for initialControl, +1 on actual role changes).
+    private(set) var arbitrationEpoch: UInt64 = 1
     private(set) var controlState: AirTTYPTYControlState
     private(set) var currentOutputGeneration: UInt64?
+    private(set) var currentOutputSize: (cols: Int, rows: Int)?
     private var committedOutputGeneration: UInt64 = 0
     private var pendingGenerations: [GenerationBoundary] = []
     private var pendingGenerationIndex = 0
+    private var pendingSizes: [SizeBoundary] = []
+    private var pendingSizeIndex = 0
     private let initialShellGeneration: UInt64
 
     private var pendingGenerationCount: Int {
@@ -37,6 +52,18 @@ struct AirTTYPTYFrameSplitter: Sendable {
         pendingGenerationIndex < pendingGenerations.count ? pendingGenerations[pendingGenerations.count - 1] : nil
     }
 
+    private var pendingSizeCount: Int {
+        pendingSizes.count - pendingSizeIndex
+    }
+
+    private var firstPendingSize: SizeBoundary? {
+        pendingSizeIndex < pendingSizes.count ? pendingSizes[pendingSizeIndex] : nil
+    }
+
+    private var lastPendingSize: SizeBoundary? {
+        pendingSizeIndex < pendingSizes.count ? pendingSizes[pendingSizes.count - 1] : nil
+    }
+
     init(session: AirTTYPTYSessionControlMessage) throws {
         guard session.shellGeneration > 0 else {
             throw AirTTYConnectionHTTP.protocolError("Invalid initial PTY shell generation")
@@ -46,8 +73,45 @@ struct AirTTYPTYFrameSplitter: Sendable {
         }
         offset = session.replayFrom
         activeReplayUntil = session.replayFrom < session.replayUntil ? session.replayUntil : nil
-        controlState = session.control
+        var stampedInitial = session.control
+        stampedInitial.arbitrationEpoch = 1
+        controlState = stampedInitial
         initialShellGeneration = session.shellGeneration
+    }
+
+    mutating func applyOutputSize(_ message: AirTTYPTYOutputSizeControlMessage) throws -> [AirTTYTerminalEvent] {
+        let cols = message.cols
+        let rows = message.rows
+        let atOffset = message.atOffset
+        guard cols >= 2, cols <= Int(UInt16.max), rows >= 1, rows <= Int(UInt16.max) else {
+            throw AirTTYConnectionHTTP.protocolError("Invalid PTY output size dimensions")
+        }
+        guard atOffset >= offset else {
+            throw AirTTYConnectionHTTP.protocolError("PTY output size offset regressed")
+        }
+        guard atOffset - offset <= Self.maxPendingSizeSpanBytes else {
+            throw AirTTYConnectionHTTP.protocolError("PTY output size boundary span exceeded")
+        }
+        if let last = lastPendingSize {
+            guard atOffset >= last.atOffset else {
+                throw AirTTYConnectionHTTP.protocolError("PTY output size boundary regressed")
+            }
+            if atOffset == last.atOffset {
+                pendingSizes[pendingSizes.count - 1] = SizeBoundary(atOffset: atOffset, cols: cols, rows: rows)
+            } else {
+                guard pendingSizeCount < Self.maxPendingSizeBoundaries else {
+                    throw AirTTYConnectionHTTP.protocolError("Too many pending PTY output size boundaries")
+                }
+                pendingSizes.append(SizeBoundary(atOffset: atOffset, cols: cols, rows: rows))
+            }
+            return []
+        }
+        if atOffset == offset {
+            currentOutputSize = (cols, rows)
+            return [.outputSize(cols: cols, rows: rows, atOffset: atOffset)]
+        }
+        pendingSizes.append(SizeBoundary(atOffset: atOffset, cols: cols, rows: rows))
+        return []
     }
 
     mutating func applyOutputGeneration(_ message: AirTTYPTYOutputGenerationControlMessage) throws {
@@ -106,6 +170,10 @@ struct AirTTYPTYFrameSplitter: Sendable {
                 events.append(.replayEnded(at: offset))
             }
         }
+        // Every accepted overflow reset unconditionally invalidates authoritative output size
+        // and retires size boundaries up to the post-reset cursor so subsequent output requires a fresh `outputSize`.
+        dropPendingSizes(through: offset)
+        currentOutputSize = nil
         self.recoveryBytes = recoveryBytes
         return events
     }
@@ -120,15 +188,30 @@ struct AirTTYPTYFrameSplitter: Sendable {
             throw AirTTYConnectionHTTP.protocolError("PTY replay boundary regressed")
         }
         // Clear old-link unconsumed synthetic recovery skip and pending future boundaries.
+        replayLeg &+= 1
         recoveryBytes = 0
         pendingGenerations.removeAll(keepingCapacity: true)
         pendingGenerationIndex = 0
         currentOutputGeneration = nil
-        controlState = message.control
+        pendingSizes.removeAll(keepingCapacity: true)
+        pendingSizeIndex = 0
+        currentOutputSize = nil
 
-        var events: [AirTTYTerminalEvent] = [.controlChanged(message.control)]
+        if message.control.role != controlState.role {
+            arbitrationEpoch &+= 1
+        }
+        var stampedControl = message.control
+        stampedControl.arbitrationEpoch = arbitrationEpoch
+        controlState = stampedControl
+
+        let hasReplay = message.currentOffset > offset
+        // Emit `.replayLegChanged` BEFORE `.controlChanged` so replay gating closes before role transitions.
+        var events: [AirTTYTerminalEvent] = [
+            .replayLegChanged(leg: replayLeg, inReplay: hasReplay),
+            .controlChanged(stampedControl)
+        ]
         // Supersede any previously active replay without fabricating a completion event.
-        if message.currentOffset == offset {
+        if !hasReplay {
             activeReplayUntil = nil
             events.append(.replayEnded(at: offset))
         } else {
@@ -159,9 +242,13 @@ struct AirTTYPTYFrameSplitter: Sendable {
             lease = nil
         }
         let deviceName = payload.controllerDeviceName.flatMap { $0.isEmpty ? nil : $0 }
-        let next = AirTTYPTYControlState(
+        if role != controlState.role {
+            arbitrationEpoch &+= 1
+        }
+        var next = AirTTYPTYControlState(
             role: role, writeMode: writeMode, controllerDeviceName: deviceName, controlLease: lease
         )
+        next.arbitrationEpoch = arbitrationEpoch
         controlState = next
         return [.controlChanged(next)]
     }
@@ -200,10 +287,14 @@ struct AirTTYPTYFrameSplitter: Sendable {
                 deviceName = controlState.controllerDeviceName
             }
             let lease: String? = role == .controller ? controlState.controlLease : nil
-            let updated = AirTTYPTYControlState(
+            var updated = AirTTYPTYControlState(
                 role: role, writeMode: writeMode, controllerDeviceName: deviceName, controlLease: lease
             )
             if updated != controlState {
+                if updated.role != controlState.role {
+                    arbitrationEpoch &+= 1
+                }
+                updated.arbitrationEpoch = arbitrationEpoch
                 controlState = updated
                 events.append(.controlChanged(updated))
             }
@@ -225,6 +316,11 @@ struct AirTTYPTYFrameSplitter: Sendable {
         var events: [AirTTYTerminalEvent] = []
         var index = payload.startIndex
         while index < payload.endIndex {
+            drainReadyOutputSizes(into: &events)
+            guard currentOutputSize != nil else {
+                throw AirTTYConnectionHTTP.protocolError("PTY output arrived before outputSize")
+            }
+
             if recoveryBytes > 0 {
                 let count = min(recoveryBytes, payload.endIndex - index, Self.maxOutputChunkBytes)
                 let chunk = Data(payload[index..<(index + count)])
@@ -255,6 +351,10 @@ struct AirTTYPTYFrameSplitter: Sendable {
                 let toGenBoundary = nextBoundary.atOffset - offset
                 if toGenBoundary < UInt64(limit) { limit = Int(toGenBoundary) }
             }
+            if let nextSize = firstPendingSize {
+                let toSizeBoundary = nextSize.atOffset - offset
+                if toSizeBoundary < UInt64(limit) { limit = Int(toSizeBoundary) }
+            }
 
             let nextOffset = offset + UInt64(limit)
             let chunk = Data(payload[index..<(index + limit)])
@@ -269,8 +369,38 @@ struct AirTTYPTYFrameSplitter: Sendable {
                 activeReplayUntil = nil
                 events.append(.replayEnded(at: until))
             }
+            drainReadyOutputSizes(into: &events)
         }
         return events
+    }
+
+    private mutating func drainReadyOutputSizes(into events: inout [AirTTYTerminalEvent]) {
+        while pendingSizeIndex < pendingSizes.count,
+              pendingSizes[pendingSizeIndex].atOffset <= offset {
+            let boundary = pendingSizes[pendingSizeIndex]
+            currentOutputSize = (boundary.cols, boundary.rows)
+            events.append(.outputSize(cols: boundary.cols, rows: boundary.rows, atOffset: boundary.atOffset))
+            pendingSizeIndex += 1
+        }
+        compactPendingSizes()
+    }
+
+    private mutating func dropPendingSizes(through limitOffset: UInt64) {
+        while pendingSizeIndex < pendingSizes.count,
+              pendingSizes[pendingSizeIndex].atOffset <= limitOffset {
+            pendingSizeIndex += 1
+        }
+        compactPendingSizes()
+    }
+
+    private mutating func compactPendingSizes() {
+        if pendingSizeIndex == pendingSizes.count {
+            pendingSizes.removeAll(keepingCapacity: true)
+            pendingSizeIndex = 0
+        } else if pendingSizeIndex >= 32 && pendingSizeIndex * 2 >= pendingSizes.count {
+            pendingSizes.removeFirst(pendingSizeIndex)
+            pendingSizeIndex = 0
+        }
     }
 
     private mutating func advancePendingGenerations() {

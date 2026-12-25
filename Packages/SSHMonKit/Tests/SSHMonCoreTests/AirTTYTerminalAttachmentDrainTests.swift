@@ -26,6 +26,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             let head = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-dfull", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
 
             // 300 frames: frames 0..<30 in gen 1, then shellReplaced(2) + outputGeneration(2), then 30..<300 in gen 2.
             var burst = Data()
@@ -63,7 +64,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd")
+            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd"); _ = try await puller.next("outputSize")
             try await l2Full.wait("L2 full before upgradeRequired", timeout: .seconds(5))
             try await l1Full.wait("L1 full before upgradeRequired", timeout: .seconds(5))
 
@@ -72,7 +73,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             let l1Paused = try XCTUnwrap(l1PausedRaw)
             XCTAssertEqual(l2Paused.bufferedEvents, AirTTYStreamBudget.l2MaxEvents)
             XCTAssertEqual(l1Paused.bufferedEvents, AirTTYStreamBudget.l1MaxEvents)
-            let acceptedCount = l1Paused.enqueueCount // 16 in L2 + 256 in L1 = 272 (incl. shellReplaced(2) at index 30!)
+            let acceptedCount = l1Paused.enqueueCount - 1 // 16 in L2 + 256 in L1 = 272 (excl. already-pulled outputSize; incl. shellReplaced(2) at index 30!)
             XCTAssertEqual(acceptedCount, AirTTYStreamBudget.l2MaxEvents + AirTTYStreamBudget.l1MaxEvents)
 
             let pty = try await server.request("GET /v1/conn/stream/pty?ticket=tdfull", timeout: .seconds(5))
@@ -141,6 +142,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             let head = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-inf", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
 
             // 7 x 32 KiB (224 KiB fills L2 leaving 32 KiB so slot #8 reservation succeeds)
             // + 1 x 64 KiB (chunk #8: dequeued from L1, BLOCKS inside L2.commit with reservedBytes == 64 KiB!)
@@ -160,7 +162,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
 
             let client = ConnectionClient(transport: server)
             client.setPTYReadHooks(AirTTYPTYReadHooks(l1BufferHooks: AirTTYStreamBufferHooks(
-                onEnqueue: { m in if m.enqueueCount >= 14 { l1LoadedAll14.release() } }
+                onEnqueue: { m in if m.enqueueCount >= 15 { l1LoadedAll14.release() } }
             )))
             try await AttachmentWireFixture.waitForLinkUp(client, epoch: epoch)
             let attachment = AirTTYTerminalAttachment(
@@ -173,7 +175,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd")
+            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd"); _ = try await puller.next("outputSize")
             try await l1LoadedAll14.wait("L1 accepted all 14 chunks", timeout: .seconds(5))
             try await inFlightBlocked.wait("Chunk #8 (64 KiB) dequeued from L1 & blocked in L2.commit", timeout: .seconds(5))
 
@@ -184,7 +186,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             XCTAssertEqual(l2Snap.bufferedEvents, 7)
             XCTAssertEqual(l2Snap.bufferedBytes, 7 * k32)
             XCTAssertEqual(l2Snap.reservedBytes, k64)
-            XCTAssertEqual(l1Snap.dequeueCount, 8, "Chunk #8 must already be dequeued from L1")
+            XCTAssertEqual(l1Snap.dequeueCount, 9, "outputSize + Chunk #8 must already be dequeued from L1")
             XCTAssertEqual(l1Snap.bufferedEvents, 6, "Chunks #9..#14 must remain buffered in L1")
 
             let pty = try await server.request("GET /v1/conn/stream/pty?ticket=tinf", timeout: .seconds(5))
@@ -241,6 +243,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             let head = try AttachmentWireFixture.sessionFrame(
                 ptySessionID: "pty-fb", replayFrom: 0, replayUntil: 0, role: "observer", writeMode: "exclusive", controllerDeviceName: "Other"
             ) + AttachmentWireFixture.routeFrame() + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             var fill = Data()
             for i in 0..<16 { fill.append(streamFrame(AttachmentWireFixture.dataFrame, Data([UInt8(65 + i)]))) }
             await server.enqueue("GET /v1/conn/stream/pty?ticket=tfb", .upgrade(head + fill, allowClientDisconnect: true))
@@ -258,7 +261,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd")
+            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd"); _ = try await puller.next("outputSize")
             try await l2Full.wait("L2 full with 16 outputs", timeout: .seconds(5))
 
             // Queue must-deliver feedback while L2 is full!
@@ -303,6 +306,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             let head = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-dcan", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             // Fill L2 (16 x 16 KiB = 256 KiB) + L1 (15 x 64 KiB = 960 KiB) + 128 KiB frame (splits into 2 x 64 KiB:
             // segment 1 fills L1 to 1 MiB, segment 2 parks in L1 `commitFrame` EnqueueWaiter with `reservedBytes == 64 KiB`!).
             // Upgrade cancels the suffix. Only consumer abandonment may discard the admitted prefix.
@@ -337,7 +341,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
                 var count = 0
                 for await _ in attachment.events {
                     count += 1
-                    if count == 3 {
+                    if count == 4 {
                         headerRead.release()
                         try? await holdConsumer.wait("hold consumer", timeout: .seconds(5))
                     }
@@ -429,6 +433,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             await server.enqueue(scriptTicket, try AttachmentWireFixture.ticketReply(sessionID: epoch, ticket: epoch))
             var head = try AttachmentWireFixture.sessionFrame() + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             for i in 0..<17 { head += streamFrame(AttachmentWireFixture.dataFrame, Data([UInt8(i)])) }
             await server.enqueue("GET /v1/conn/stream/pty?ticket=close-draining", .upgrade(head, allowClientDisconnect: true))
             let client = ConnectionClient(transport: server)
@@ -438,8 +443,8 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             )
             let full = ConnectionScriptGate()
             attachment.setL2BufferHooks(.init(onCapacityWaitEnter: {
-                // All three headers have left L2 and all sixteen slots now hold output.
-                if $0.enqueueCount == 19 && $0.bufferedEvents == 16 { full.release() }
+                // All four headers (incl. outputSize) have left L2 and all sixteen slots now hold output.
+                if $0.enqueueCount == 20 && $0.bufferedEvents == 16 { full.release() }
             }))
             let l2 = await attachment.buffer
             let upgrade = AirTTYConnError(
@@ -449,7 +454,7 @@ final class AirTTYTerminalAttachmentDrainTests: XCTestCase {
             await attachment.start(.new)
             try await withAirTTYTestDeadline("consumer close during drain", unblock: { l2.abort() }) {
                 var iterator = attachment.events.makeAsyncIterator()
-                for _ in 0..<3 { _ = await iterator.next() }
+                for _ in 0..<4 { _ = await iterator.next() }
                 try await full.wait("full while processing replay end")
                 await attachment.beginDrainTermination(exitCode: nil, error: upgrade)
                 await attachment.close()

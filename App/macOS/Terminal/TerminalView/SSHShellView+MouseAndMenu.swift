@@ -7,7 +7,7 @@ extension SSHShellView {
     // MARK: - Mouse Reporting, Snapshot-Anchored Selection & Scroll Wheel
 
     var isRemoteMouseReportingActive: Bool {
-        allowMouseReporting && (driver?.state.modes.mouseReportingEnabled ?? false)
+        allowMouseReporting && acceptsShellInput && (driver?.state.modes.mouseReportingEnabled ?? false)
     }
 
     func shouldForwardRightClickToRemote(with event: NSEvent) -> Bool {
@@ -23,30 +23,59 @@ extension SSHShellView {
         let isTrackpadBegin = event.phase == .began || event.phase == .mayBegin
         let isMomentum = !event.momentumPhase.isEmpty
         let momentumEnded = event.momentumPhase == .ended || event.momentumPhase == .cancelled
+        let interactionEnded = isDiscreteWheel || event.phase == .ended || event.phase == .cancelled || momentumEnded
         let shouldClearOwnership = momentumEnded || event.phase == .cancelled || isDiscreteWheel
 
-        // Lock scroll destination (remote mouse vs local scrollback) at gesture start and retain
-        // ownership across finger lift (`phase == .ended`) through the entire momentum phase
-        // until `momentumPhase` ends or is cancelled (motion spec §5).
+        // Clear gesture ownership and fractional wheel accumulator on every fresh gesture start,
+        // BEFORE zero-delta deferral so remainder from a previous gesture can never leak across gestures (P1 #3).
         if isTrackpadBegin || isDiscreteWheel {
             momentumSuppressedUntilNextTrackpadBegin = false
-            activeScrollGestureTargetsRemoteMouse = isRemoteMouseReportingActive && !event.modifierFlags.contains(.option)
+            activeScrollGestureDestination = nil
+            scrollAccumulator.reset()
         }
 
         defer {
             if shouldClearOwnership {
-                activeScrollGestureTargetsRemoteMouse = nil
+                activeScrollGestureDestination = nil
             }
         }
 
         if isMomentum && momentumSuppressedUntilNextTrackpadBegin {
+            if interactionEnded {
+                surfaceHost?.updateInteraction(.interactiveGesture(false))
+            }
             return
         }
 
-        let targetRemoteMouse = activeScrollGestureTargetsRemoteMouse
-            ?? (isRemoteMouseReportingActive && !event.modifierFlags.contains(.option))
+        // Resolve directional ownership on the first meaningful movement so zero-delta `.began`
+        // does not prematurely lock horizontal trackpad drags into remote mouse reporting (P1 #5).
+        if activeScrollGestureDestination == nil {
+            if !isRemoteMouseReportingActive || event.modifierFlags.contains(.option) {
+                activeScrollGestureDestination = .localPanOrScroll
+            } else {
+                let absX = abs(event.scrollingDeltaX)
+                let absY = abs(event.scrollingDeltaY)
+                if absX <= 1e-4 && absY <= 1e-4 {
+                    if interactionEnded {
+                        surfaceHost?.updateInteraction(.interactiveGesture(false))
+                    }
+                    return
+                }
+                // Coordinator ruling #2: horizontal-dominant scroll stays local independent of overflow.
+                activeScrollGestureDestination = (absX > absY) ? .localHorizontalPan : .remoteMouse
+            }
+        }
 
-        if targetRemoteMouse {
+        // Re-check live authorization at the remote dispatch boundary so mid-gesture demotion
+        // immediately revokes remote wheel ownership and routes remaining motion locally (P1 #4).
+        var destination = activeScrollGestureDestination ?? .localPanOrScroll
+        if destination == .remoteMouse && !isRemoteMouseReportingActive {
+            destination = .localPanOrScroll
+            activeScrollGestureDestination = .localPanOrScroll
+            activeRemoteMouseButton = nil
+        }
+
+        if destination == .remoteMouse {
             let lines = scrollAccumulator.consume(
                 delta: event.scrollingDeltaY,
                 precise: event.hasPreciseScrollingDeltas,
@@ -57,14 +86,35 @@ extension SSHShellView {
             return
         }
 
-        // Local scrolling is disabled on alternate screen (no alternate scrollback).
-        guard !isAlternateScreen else { return }
+        let cellW = max(6.0, currentLayout.cellMetrics.widthPoints)
+        let rowH = Double(rowHeight)
+        let deltaPtX = event.hasPreciseScrollingDeltas ? Double(event.scrollingDeltaX) : Double(event.scrollingDeltaX) * cellW
+        let deltaPtY = event.hasPreciseScrollingDeltas ? Double(event.scrollingDeltaY) : Double(event.scrollingDeltaY) * rowH
 
-        let interactionEnded = event.phase == .ended || event.phase == .cancelled || momentumEnded
+        if destination == .localHorizontalPan {
+            _ = applyLocalViewportPan(
+                deltaPointsX: deltaPtX,
+                deltaPointsY: 0,
+                isTrackpadGesture: !isDiscreteWheel,
+                ended: interactionEnded
+            )
+            return
+        }
+
+        let panResult = applyLocalViewportPan(
+            deltaPointsX: deltaPtX,
+            deltaPointsY: deltaPtY,
+            isTrackpadGesture: !isDiscreteWheel,
+            ended: interactionEnded
+        )
+
+        // Local scrollback is disabled on alternate screen (viewport panning above still works).
+        guard !isAlternateScreen, abs(panResult.residualDeltaY) > 1e-4 else { return }
+
         if event.hasPreciseScrollingDeltas {
             let began = event.phase == .began || event.momentumPhase == .began
             applySmoothScroll(
-                pixelDeltaY: event.scrollingDeltaY,
+                pixelDeltaY: panResult.residualDeltaY,
                 began: began,
                 ended: interactionEnded,
                 isMomentum: isMomentum
@@ -72,10 +122,11 @@ extension SSHShellView {
             return
         }
 
+        let residualDiscrete = panResult.residualDeltaY / max(1.0, rowH)
         let lines = scrollAccumulator.consume(
-            delta: event.scrollingDeltaY,
+            delta: residualDiscrete,
             precise: false,
-            rowHeight: Double(rowHeight),
+            rowHeight: rowH,
             began: event.phase == .began
         )
         guard lines != 0 else { return }
@@ -92,7 +143,7 @@ extension SSHShellView {
     }
 
     private func emitRemoteMouseWheel(lines: Int, with event: NSEvent) {
-        guard lines != 0, let driver else { return }
+        guard isRemoteMouseReportingActive, lines != 0, let driver else { return }
         let action: TerminalMouseAction = lines > 0 ? .wheelUp : .wheelDown
         let coords = mouseCellCoordinates(for: event)
         let mods = MacTerminalEventMapper.modifiers(from: event.modifierFlags, includeOptionAsAlt: optionAsMetaKey)
@@ -181,6 +232,10 @@ extension SSHShellView {
 
     func handleMouseDragged(with event: NSEvent) {
         if activeRemoteMouseButton == .left {
+            guard isRemoteMouseReportingActive else {
+                activeRemoteMouseButton = nil
+                return
+            }
             if driver?.state.modes.mouseButtonMotionEnabled == true || driver?.state.modes.mouseAnyMotionEnabled == true {
                 emitRemoteMouseEvent(action: .drag, button: .left, with: event)
             }
@@ -254,6 +309,10 @@ extension SSHShellView {
 
     func handleRightMouseDragged(with event: NSEvent) {
         guard activeRemoteMouseButton == .right else { return }
+        guard isRemoteMouseReportingActive else {
+            activeRemoteMouseButton = nil
+            return
+        }
         if driver?.state.modes.mouseButtonMotionEnabled == true || driver?.state.modes.mouseAnyMotionEnabled == true {
             emitRemoteMouseEvent(action: .drag, button: .right, with: event)
         }
@@ -273,6 +332,10 @@ extension SSHShellView {
 
     func handleOtherMouseDragged(with event: NSEvent) {
         guard activeRemoteMouseButton == .middle else { return }
+        guard isRemoteMouseReportingActive else {
+            activeRemoteMouseButton = nil
+            return
+        }
         if driver?.state.modes.mouseButtonMotionEnabled == true || driver?.state.modes.mouseAnyMotionEnabled == true {
             emitRemoteMouseEvent(action: .drag, button: .middle, with: event)
         }
@@ -285,6 +348,7 @@ extension SSHShellView {
     }
 
     private func emitRemoteMouseEvent(action: TerminalMouseAction, button: TerminalMouseButton, with event: NSEvent) {
+        guard isRemoteMouseReportingActive else { return }
         let coords = mouseCellCoordinates(for: event)
         let mods = MacTerminalEventMapper.modifiers(from: event.modifierFlags, includeOptionAsAlt: optionAsMetaKey)
         driver?.send(.mouse(TerminalMouseEvent(
@@ -301,20 +365,20 @@ extension SSHShellView {
     private func mouseCellCoordinates(for event: NSEvent) -> (col: Int, row: Int, pixelX: Int, pixelY: Int) {
         let localPoint = convert(event.locationInWindow, from: nil)
         let topDown = topDownPoint(fromViewPoint: localPoint)
-        if let snap = latestPresentedSnapshot, let hit = snap.hitTest(point: topDown) {
-            let scale = max(1.0, snap.layout.scale)
-            return (
-                col: max(0, hit.column),
-                row: max(0, hit.viewportRow),
-                pixelX: max(0, Int((topDown.x * scale).rounded())),
-                pixelY: max(0, Int((topDown.y * scale).rounded()))
-            )
+        if let snap = latestPresentedSnapshot, let coords = snap.mouseCoordinates(atViewPoint: topDown) {
+            return coords
         }
         let layout = currentLayout
-        let col = max(0, min(layout.columns - 1, Int(floor((topDown.x - layout.contentInsets.leading) / max(1.0, layout.cellMetrics.widthPoints)))))
-        let row = max(0, min(layout.rows - 1, Int(floor((topDown.y - layout.contentInsets.top) / max(1.0, layout.cellMetrics.heightPoints)))))
-        let scale = max(1.0, layout.scale)
-        return (col, row, max(0, Int((topDown.x * scale).rounded())), max(0, Int((topDown.y * scale).rounded())))
+        let gridCols = max(1, driver?.state.gridSize.cols ?? layout.columns)
+        let gridRows = max(1, driver?.state.gridSize.rows ?? layout.rows)
+        let cellW = max(1.0, layout.cellMetrics.widthPoints)
+        let cellH = max(1.0, layout.cellMetrics.heightPoints)
+        let localX = min(Double(gridCols) * cellW, max(0.0, topDown.x - layout.contentInsets.leading))
+        let localY = min(Double(gridRows) * cellH, max(0.0, topDown.y - layout.contentInsets.top))
+        let col = max(0, min(gridCols - 1, Int(floor(localX / cellW))))
+        let row = max(0, min(gridRows - 1, Int(floor(localY / cellH))))
+        let pixels = layout.sgrPixelCoordinates(forGridPoint: topDown, gridColumns: gridCols, gridRows: gridRows)
+        return (col, row, pixels.pixelX, pixels.pixelY)
     }
 
     private func updateHoveredLink(for event: NSEvent) {

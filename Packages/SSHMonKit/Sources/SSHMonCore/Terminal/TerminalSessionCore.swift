@@ -61,6 +61,7 @@ public final class TerminalSessionCore: Identifiable {
     var statePublishCount: UInt64 = 0
     @ObservationIgnored var pendingControl: TerminalControlRequest?
     var waitingForControl: TerminalControlAdmission?
+    @ObservationIgnored var waitingForControlDeniedSeq: UInt64 = 0
     var isClosePending: Bool = false
 
     let transport: any TerminalPTYTransport
@@ -171,7 +172,8 @@ public final class TerminalSessionCore: Identifiable {
             cols: clampedSize.cols,
             rows: clampedSize.rows,
             cursorStyle: Self.mapCursorStyle(appearance.cursorStyle),
-            scrollback: appearance.scrollbackLines
+            scrollback: appearance.scrollbackLines,
+            allowRemoteDECCOLMResize: restorationMode == .historyOnly
         )
         let guardState = TerminalStateGuard(options: options)
         self.stateGuard = guardState
@@ -191,6 +193,7 @@ public final class TerminalSessionCore: Identifiable {
                 : .disabled
         var initialState = TerminalSessionState()
         initialState.scroll = guardState.scrollState
+        initialState.gridSize = clampedSize
         _ = guardState.applySemanticSummary(to: &initialState)
         initialState.checkpoint = TerminalCheckpointStatus(
             eligibility: initialEligibility,
@@ -292,18 +295,6 @@ public final class TerminalSessionCore: Identifiable {
         guard !isForgotten, !isRestoring, hasStarted, scope.isLive,
               !state.isHistoryOnly, restorationMode != .historyOnly else { return }
         await driver.saveCheckpointNow()
-    }
-
-    // MARK: - Inputs & Resize
-
-    public func resize(_ size: TerminalSize) {
-        let blocksRestoreResize = (restorationMode != .historyOnly && (isRestoring || (!hasStarted && hasInitialRestoreCheckpoint)))
-        guard hasStarted, scope.isLive, !isDetaching, !isEnded, !blocksRestoreResize else { return }
-        let clamped = TerminalSize(
-            cols: min(TerminalEngineConfiguration.maxGridDimension, max(TerminalEngineConfiguration.minColumns, size.cols)),
-            rows: min(TerminalEngineConfiguration.maxGridDimension, max(TerminalEngineConfiguration.minRows, size.rows))
-        )
-        driver.enqueueLayoutResize(clamped)
     }
 
     // MARK: - Viewport, Selection & Search

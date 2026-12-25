@@ -57,6 +57,7 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
             )
                 + AttachmentWireFixture.routeFrame(kind: "direct")
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("abc".utf8))
                 + AttachmentWireFixture.presenceFrame(yourRole: "controller", writeMode: "exclusive", controllerDeviceName: "iPhone-B")
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("def".utf8))
@@ -78,6 +79,7 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
             guard case .attached(let info) = try await puller.next("attached") else { return XCTFail("expected attached") }
             XCTAssertEqual(info.replayFrom, 0); XCTAssertEqual(info.replayUntil, 6)
             try await puller.expect(.controlChanged(.init(role: .observer, writeMode: "exclusive", controllerDeviceName: "Mac-A")), "initial observer")
+            try await puller.expect(.outputSize(cols: 80, rows: 24, atOffset: 0), "outputSize")
             try await puller.expect(.output(.init(bytes: Data("abc".utf8), kind: .replay, offsets: 0..<3, shellGeneration: 1)), "replay 1")
             try await puller.expect(.controlChanged(.init(role: .controller, writeMode: "exclusive", controllerDeviceName: "iPhone-B")), "promoted mid-replay")
             try await puller.expect(.output(.init(bytes: Data("def".utf8), kind: .replay, offsets: 3..<6, shellGeneration: 1)), "replay 2")
@@ -170,12 +172,12 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
             let head = try AttachmentWireFixture.sessionFrame(
                 ptySessionID: "pty-dr", resumed: false, replayFrom: 0, replayUntil: 0,
                 role: "controller", writeMode: "exclusive", controllerDeviceName: "MyMac"
-            ) + AttachmentWireFixture.routeFrame() + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+            ) + AttachmentWireFixture.routeFrame() + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0) + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             await server.enqueue("GET /v1/conn/stream/pty?ticket=tdr", .upgrade(head, allowClientDisconnect: true))
 
             let client = ConnectionClient(transport: server)
             client.setPTYReadHooks(AirTTYPTYReadHooks(l1BufferHooks: AirTTYStreamBufferHooks(
-                onEnqueue: { m in if m.enqueueCount >= 17 { l1HasDemotion.release() } }
+                onEnqueue: { m in if m.enqueueCount >= 18 { l1HasDemotion.release() } }
             )))
             let attachment = AirTTYTerminalAttachment(
                 service: client, target: connectionTestTarget, size: connectionTestSize,
@@ -185,7 +187,7 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached"); _ = try await puller.next("ctrl controller"); _ = try await puller.next("replayEnd")
+            _ = try await puller.next("attached"); _ = try await puller.next("ctrl controller"); _ = try await puller.next("replayEnd"); _ = try await puller.next("outputSize")
             let pty = try await server.request("GET /v1/conn/stream/pty?ticket=tdr", timeout: .seconds(5))
 
             // Fill L2 (16 outputs) AND queue a demotion presence_update in L1 behind it!
@@ -263,6 +265,7 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
             }
             flood.append(try AttachmentWireFixture.closeDeniedFrame(requestID: closeReq1.requestID, reason: reason))
             flood.append(try AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0))
+            flood.append(try AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0))
             flood.append(streamFrame(AttachmentWireFixture.dataFrame, Data("still-alive".utf8)))
             try await pty.write(flood)
 
@@ -270,6 +273,7 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
                 try await puller.expect(.controlChanged(.init(role: .observer, writeMode: "shared", controllerDeviceName: "Owner-\(i)")), "flood \(i)")
             }
             try await puller.expect(.controlDenied(reason: reason, kind: .close), "closeDenied #1")
+            try await puller.expect(.outputSize(cols: 80, rows: 24, atOffset: 0), "outputSize")
             try await puller.expect(.output(.init(bytes: Data("still-alive".utf8), kind: .live, offsets: 0..<11, shellGeneration: 1)), "alive")
 
             // After denial cleared the in-flight close, a repeat close() sends a fresh close frame with a distinct requestID.
@@ -343,6 +347,7 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
             await server.enqueue(scriptTicket, try AttachmentWireFixture.ticketReply(sessionID: "s-f1", ticket: "tf1"))
             let head1 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-fifo", resumed: false, replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame() + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             // Send 14 outputs + EOF: L2 holds 14 outputs + daemonRestarting (15) + queued (16) = 16/16 FULL!
             var body1 = Data()
             for i in 0..<14 { body1.append(streamFrame(AttachmentWireFixture.dataFrame, Data([UInt8(97 + i)]))) }
@@ -384,7 +389,7 @@ final class AirTTYTerminalAttachmentControlTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1")
+            _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1"); _ = try await puller.next("outputSize 1")
             try await l2HasDaemonRestarting.wait("L2 has 14 outputs + daemonRestarting", timeout: .seconds(5))
 
             // Queue "old-" while in outage: `.input(.queued(4))` fills slot 16/16 without blocking inputForwarder.

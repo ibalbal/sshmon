@@ -43,8 +43,13 @@ extension TerminalPresentationState {
             interaction.interactionRevision &+= 1
             changed = true
         }
-        if abs(transform.subrowOffset) > 1e-6 {
+        if abs(transform.subrowOffset) > 1e-6
+            || abs(transform.panOffset.x) > 1e-6
+            || abs(transform.panOffset.y) > 1e-6
+            || transform.manualViewportScale != nil {
             transform.subrowOffset = 0
+            transform.panOffset = .zero
+            transform.manualViewportScale = nil
             transform.transformRevision &+= 1
             changed = true
         }

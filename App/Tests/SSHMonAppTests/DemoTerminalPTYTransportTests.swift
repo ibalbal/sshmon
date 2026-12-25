@@ -46,6 +46,9 @@ final class DemoTerminalPTYTransportTests: XCTestCase {
         let ev2 = await iterator.next()
         XCTAssertEqual(ev2, .replayEnded(at: 0))
 
+        let ev2Size = await iterator.next()
+        XCTAssertEqual(ev2Size, .outputSize(cols: 80, rows: 24, atOffset: 0))
+
         let ev3 = await iterator.next()
         guard case .output(let initialOutput)? = ev3 else {
             return XCTFail("Expected initial .output(.live), got \(String(describing: ev3))")
@@ -140,8 +143,9 @@ final class DemoTerminalPTYTransportTests: XCTestCase {
         var iterator = transport.events.makeAsyncIterator()
         guard case .attached(let attached)? = await iterator.next(),
               case .controlChanged? = await iterator.next(),
-              case .replayEnded(at: 0)? = await iterator.next() else {
-            return XCTFail("Expected attached -> controlChanged -> replayEnded(0)")
+              case .replayEnded(at: 0)? = await iterator.next(),
+              case .outputSize(cols: 80, rows: 24, atOffset: 0)? = await iterator.next() else {
+            return XCTFail("Expected attached -> controlChanged -> replayEnded(0) -> outputSize(80,24,0)")
         }
 
         let payload = Data(repeating: UInt8(ascii: "A"), count: 140_000)

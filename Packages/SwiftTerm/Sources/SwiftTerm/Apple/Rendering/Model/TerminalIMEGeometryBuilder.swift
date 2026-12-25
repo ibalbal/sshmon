@@ -36,11 +36,14 @@ enum TerminalIMEGeometryBuilder {
         fontCache: TerminalFontCache,
         textShaper: TerminalCoreTextShaper
     ) -> TerminalPreeditOverlay? {
-        guard let ime, !ime.text.isEmpty else { return nil }
+        guard let ime, !ime.text.isEmpty, !clipRect.isEmpty else { return nil }
         let renderMode = anchorLineTransform?.renderMode ?? .single
         let horizontalScale = anchorLineTransform?.horizontalScale ?? ((renderMode == .single) ? 1.0 : 2.0)
         let safeCols = max(1, Int(ceil(Double(max(1, layout.columns)) / max(1.0, horizontalScale))))
-        let viewportClip = clipRect.isEmpty ? layout.viewportBoundsPoints : clipRect
+        // Perform all IME wrapping, bottom-line clamping, and GPU primitive layout in unscaled grid space,
+        // then map outward `TerminalPreeditGeometry` rects through `viewportTransform.gridToView`.
+        let viewportClip = clipRect
+        let gridViewportClip = layout.viewportTransform.viewToGrid(viewportClip)
 
         let anchorCol: Int
         let anchorViewportRow: Int
@@ -67,7 +70,7 @@ enum TerminalIMEGeometryBuilder {
                 layout: layout,
                 clipRect: viewportClip
             )
-            return rowTransform.cellRectPoints(column: column, columnSpan: span, layout: layout, clipped: false)
+            return rowTransform.gridCellRectPoints(column: column, columnSpan: span, layout: layout)
         }
 
         for ch in ime.text {
@@ -100,11 +103,11 @@ enum TerminalIMEGeometryBuilder {
             graphemeIndex += 1
         }
 
-        // S3: Bottom-line wrap & pending-wrap viewport clamp — shift IME preedit upward so it NEVER
-        // lands outside `viewportClip` when composing at the bottom line of the terminal.
+        // S3: Bottom-line wrap & pending-wrap viewport clamp — shift IME preedit upward in grid space
+        // so it NEVER lands outside `gridViewportClip` when composing at the visible bottom edge.
         let cellH = layout.cellMetrics.heightPoints
-        let minClipY = viewportClip.minY
-        let maxClipY = viewportClip.maxY
+        let minClipY = gridViewportClip.minY
+        let maxClipY = gridViewportClip.maxY
         var adjustedAnchorViewportRow = anchorViewportRow
         if let maxSegY = visualSegments.map(\.rectPoints.maxY).max(), maxSegY > maxClipY + 1e-4 {
             let overflowY = maxSegY - maxClipY
@@ -141,18 +144,19 @@ enum TerminalIMEGeometryBuilder {
                 graphemeIndex: seg.graphemeIndex,
                 utf16Range: seg.utf16Range,
                 displayColumns: seg.displayColumns,
-                rect: seg.rectPoints
+                rect: layout.viewportTransform.gridToView(seg.rectPoints)
             )
         }
 
-        // 2. Compute union pill rect (clipped to viewport) and exact insertion caret rect in top-down points.
-        let rawPillRect = computeUnionRect(visualSegments.map(\.rectPoints))
+        // 2. Compute union pill rect and insertion caret rect in grid space (for GPU), then map to view space.
+        let rawGridPillRect = computeUnionRect(visualSegments.map(\.rectPoints))
             ?? segmentRect(viewportRow: adjustedAnchorViewportRow, column: anchorCol, span: 1)
-        let clippedPill = rawPillRect.intersection(viewportClip)
-        let pillRect = clippedPill.isEmpty ? rawPillRect : clippedPill
+        let rawViewPillRect = layout.viewportTransform.gridToView(rawGridPillRect)
+        let clippedViewPill = rawViewPillRect.intersection(viewportClip)
+        let pillRect = clippedViewPill.isEmpty ? rawViewPillRect : clippedViewPill
 
         let caretWidthPts = max(1.5, 2.0 / layout.scale)
-        let (insertionColOffset, rawCaretRect) = resolveInsertionCaret(
+        let (insertionColOffset, rawGridCaretRect) = resolveInsertionCaret(
             insertionUTF16Offset: ime.insertionUTF16Offset,
             segments: visualSegments,
             anchorCol: anchorCol,
@@ -160,14 +164,23 @@ enum TerminalIMEGeometryBuilder {
             caretWidthPts: caretWidthPts,
             layout: layout
         )
-        let clampedCaretX = min(max(rawCaretRect.x, viewportClip.minX), max(viewportClip.minX, viewportClip.maxX - caretWidthPts))
-        let clampedCaretY = min(max(rawCaretRect.y, viewportClip.minY), max(viewportClip.minY, viewportClip.maxY - rawCaretRect.height))
-        let insertionCaretRect = TerminalRect(
-            x: clampedCaretX,
-            y: clampedCaretY,
-            width: min(rawCaretRect.width, max(0, viewportClip.maxX - clampedCaretX)),
-            height: min(rawCaretRect.height, max(0, viewportClip.maxY - clampedCaretY))
+        let clampedGridCaretX = min(
+            max(rawGridCaretRect.x, gridViewportClip.minX),
+            max(gridViewportClip.minX, gridViewportClip.maxX - caretWidthPts)
         )
+        let clampedGridCaretY = min(
+            max(rawGridCaretRect.y, gridViewportClip.minY),
+            max(gridViewportClip.minY, gridViewportClip.maxY - rawGridCaretRect.height)
+        )
+        let gridInsertionCaretRect = TerminalRect(
+            x: clampedGridCaretX,
+            y: clampedGridCaretY,
+            width: min(rawGridCaretRect.width, max(0, gridViewportClip.maxX - clampedGridCaretX)),
+            height: min(rawGridCaretRect.height, max(0, gridViewportClip.maxY - clampedGridCaretY))
+        )
+        let rawViewCaretRect = layout.viewportTransform.gridToView(gridInsertionCaretRect)
+        let clippedViewCaret = rawViewCaretRect.intersection(viewportClip)
+        let insertionCaretRect = clippedViewCaret.isEmpty ? rawViewCaretRect : clippedViewCaret
 
         let geometry = TerminalPreeditGeometry(
             text: ime.text,
@@ -180,12 +193,11 @@ enum TerminalIMEGeometryBuilder {
             segments: geometrySegments
         )
 
-        // 3. Emit drawable-space GPU quads & shaped preedit glyphs clipped to `viewportClip`.
+        // 3. Emit unscaled grid-space GPU quads & shaped preedit glyphs (GPU scissor enforces viewport clip).
         let (quads, glyphs) = buildOverlayPrimitives(
             ime: ime,
             segments: visualSegments,
-            insertionCaretRect: insertionCaretRect,
-            viewportClip: viewportClip,
+            insertionCaretRect: gridInsertionCaretRect,
             layout: layout,
             fontDescription: fontDescription,
             colorResolver: colorResolver,
@@ -251,7 +263,6 @@ enum TerminalIMEGeometryBuilder {
         ime: TerminalIMEComposition,
         segments: [VisualSegment],
         insertionCaretRect: TerminalRect,
-        viewportClip: TerminalRect,
         layout: TerminalLayoutSnapshot,
         fontDescription: TerminalFontDescription,
         colorResolver: TerminalColorResolver,
@@ -262,14 +273,13 @@ enum TerminalIMEGeometryBuilder {
         let scale = layout.scale
         let drawableH = Double(layout.drawableSize.height)
         let allowSubpixel = !accessibility.reduceMotion && abs(layout.subrowOffset) > 0.01
-        let gpuClip = layout.drawablePixelClipRect(for: viewportClip)
 
         func toDrawableQuad(_ rect: TerminalRect, color: TerminalLinearColor) -> TerminalPreparedQuad {
             let x0 = Float((rect.minX * scale).rounded())
             let x1 = Float((rect.maxX * scale).rounded())
             let y0 = Float((drawableH - rect.maxY * scale).rounded())
             let y1 = Float((drawableH - rect.minY * scale).rounded())
-            return TerminalPreparedQuad(x0: x0, y0: y0, x1: x1, y1: y1, color: color, clip: gpuClip)
+            return TerminalPreparedQuad(x0: x0, y0: y0, x1: x1, y1: y1, color: color, clip: nil)
         }
 
         var quads: [TerminalPreparedQuad] = []
@@ -350,17 +360,11 @@ enum TerminalIMEGeometryBuilder {
             let segOriginXPx = seg.rectPoints.minX * scale
             let segBottomYPx = drawableH - seg.rectPoints.maxY * scale
             let segTopYPx = drawableH - seg.rectPoints.minY * scale
-            let rawSegClip = TerminalGPUClipRect(
+            let segClip = TerminalGPUClipRect(
                 minX: Float(segOriginXPx),
                 minY: Float(segBottomYPx),
                 maxX: Float(seg.rectPoints.maxX * scale),
                 maxY: Float(segTopYPx)
-            )
-            let segClip = TerminalGPUClipRect(
-                minX: max(rawSegClip.minX, gpuClip.minX),
-                minY: max(rawSegClip.minY, gpuClip.minY),
-                maxX: max(max(rawSegClip.minX, gpuClip.minX), min(rawSegClip.maxX, gpuClip.maxX)),
-                maxY: max(max(rawSegClip.minY, gpuClip.minY), min(rawSegClip.maxY, gpuClip.maxY))
             )
             let totalGlyphCount = shaped.runs.reduce(0) { $0 + $1.glyphs.count }
 

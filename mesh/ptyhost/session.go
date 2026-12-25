@@ -36,13 +36,22 @@ type Session struct {
 	// ringCap mirrors len(ring) and is only updated while holding BOTH manager.mu and s.mu.
 	ringCap int
 
-	mu                   sync.Mutex
+	mu sync.Mutex
+	// sizeMu serializes a PTY size ioctl with the record of the size that ioctl
+	// applied. The ioctl is the one external call taken inside sizeMu: it must
+	// not acquire s.mu and must not call CommitSize. Never acquire sizeMu while
+	// holding s.mu. Without it, two proposers can apply one size and publish another.
+	sizeMu               sync.Mutex
 	ring                 []byte
 	ringStart            int
 	ringLen              int
 	totalBytes           uint64
 	genBounds            []outputGenBound
 	genBoundHead         int
+	sizeBounds           []outputSizeBound
+	sizeBoundHead        int
+	sizeIntentSeq        uint64
+	sizeCommitSeq        uint64
 	afterRead            func(uint64)
 	spaceCh              chan struct{}
 	attachments          map[uint64]*ptyAttachment
@@ -155,11 +164,18 @@ func (s *Session) readPTYLoop() {
 	}
 
 	code := s.pty.Wait()
-	_ = s.pty.Close()
 
+	// Mark exited before closing the handle so any concurrent Resize/RefreshSize
+	// that fails because Close() tore down the fd/pipe is guaranteed to observe
+	// s.exited == true under s.mu instead of treating natural exit as a live error.
 	s.mu.Lock()
 	s.exited = true
 	s.exitCode = code
+	s.mu.Unlock()
+
+	_ = s.pty.Close()
+
+	s.mu.Lock()
 	if !s.closed && !s.closing && s.manager != nil {
 		s.publishLocked()
 		ttl := s.exitedTTL

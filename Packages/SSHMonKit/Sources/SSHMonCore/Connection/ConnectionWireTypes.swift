@@ -14,6 +14,7 @@ public enum AirTTYConnectionWireConstants {
     public static let ptyControlTypeSession = "session"
     public static let ptyControlTypeReplayBoundary = "replayBoundary"
     public static let ptyControlTypeOutputGeneration = "outputGeneration"
+    public static let ptyControlTypeOutputSize = "outputSize"
     public static let ptyControlTypeAckShellGeneration = "ackShellGeneration"
     public static let ptyControlTypeCloseDenied = "closeDenied"
     public static let ptyCloseRequestIDMaxBytes = 64

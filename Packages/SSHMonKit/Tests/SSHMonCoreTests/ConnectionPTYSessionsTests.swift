@@ -98,6 +98,7 @@ final class ConnectionPTYSessionsTests: XCTestCase {
         let releaseExit = ConnectionScriptGate()
         defer { releaseExit.release() }
         let output = streamFrame(8, gen1)
+            + (try AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 8192))
             + streamFrame(1, Data("a".utf8))
             + streamFrame(8, try wireFixture("p2/pty.control.shellReplaced.json"))
             + streamFrame(8, gen2)
@@ -119,7 +120,7 @@ final class ConnectionPTYSessionsTests: XCTestCase {
         XCTAssertEqual(info.replayFrom, 8192); XCTAssertEqual(info.replayUntil, 12288)
         XCTAssertEqual(info.shellGeneration, 1); XCTAssertEqual(info.accessScope, .guest)
         var events: [AirTTYTerminalEvent] = []
-        for _ in 0..<5 {
+        for _ in 0..<6 {
             guard let ev = try await puller.next("ordered event") else { return XCTFail("Unexpected EOF") }
             events.append(ev)
         }
@@ -137,6 +138,7 @@ final class ConnectionPTYSessionsTests: XCTestCase {
         XCTAssertEqual(events, [
             .controlChanged(.init(role: .controller, writeMode: "exclusive", controllerDeviceName: "Y's MacBook")),
             .streamGap(resumeAt: 8192),
+            .outputSize(cols: 80, rows: 24, atOffset: 8192),
             .output(.init(bytes: Data("a".utf8), kind: .replay, offsets: 8192..<8193, shellGeneration: 1)),
             .shellReplaced(generation: 2),
             .output(.init(bytes: Data("b".utf8), kind: .replay, offsets: 8193..<8194, shellGeneration: 2)),
@@ -320,6 +322,7 @@ final class ConnectionPTYSessionsTests: XCTestCase {
         var head1 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-fifo", resumed: false, replayFrom: 0, replayUntil: 0)
             + AttachmentWireFixture.routeFrame()
             + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+            + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
         // 16 outputs fill L2 to 16/16; handle #1 EOF then blocks on .daemonRestarting until consumer pops 1 slot.
         for idx in 0..<16 { head1.append(streamFrame(AirTTYPTYFrame.data, Data([UInt8(65 + idx)]))) }
         await server.enqueue("GET /v1/conn/stream/pty?ticket=tf1", .upgrade(head1, steps: [.close]))
@@ -353,7 +356,7 @@ final class ConnectionPTYSessionsTests: XCTestCase {
         let puller = TerminalEventPuller(attachment.events)
         await attachment.start(.new)
         do {
-            _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1")
+            _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1"); _ = try await puller.next("size 1")
             try await l2FullBeforeRestart.wait("L2 full on handle #1 EOF", timeout: .seconds(5))
             _ = try await puller.next("first output freeing slot for daemonRestarting")
             await attachment.write(Data("OLD-STAGED".utf8), token: attachment.testToken(1))
@@ -486,15 +489,10 @@ final class ConnectionPTYSessionsTests: XCTestCase {
                 XCTAssertEqual(events.filter { if case .ended = $0 { return true }; return false }.count, 1, tag)
                 let attachIdx = try XCTUnwrap(events.firstIndex { if case .attached = $0 { return true }; return false })
                 if mode == .unwritableObserver {
-                    let discardIdx = try XCTUnwrap(events.firstIndex(of: .input(.discarded(bytes: 9))))
-                    XCTAssertLessThan(discardIdx, attachIdx, "Unwritable adopt must discard BEFORE new .attached")
+                    let d = try XCTUnwrap(events.firstIndex(of: .input(.discarded(bytes: 9)))); XCTAssertLessThan(d, attachIdx, "Unwritable adopt must discard BEFORE new .attached")
                 }
                 await server.stop()
-            } catch {
-                await attachment.detach()
-                await server.stop()
-                throw error
-            }
+            } catch { await attachment.detach(); await server.stop(); throw error }
         }
     }
 }

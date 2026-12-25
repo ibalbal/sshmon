@@ -126,4 +126,9 @@ extension TerminalEngineConfiguration {
             scrollbackLines: scrollbackLines
         )
     }
+
+    /// Builds a non-grid configuration update preserving the authoritative host grid size.
+    func makeGuardUpdate(preservingGridSize gridSize: TerminalSize) -> TerminalGuardConfigurationUpdate {
+        makeGuardUpdate(colsOverride: gridSize.cols, rowsOverride: gridSize.rows)
+    }
 }

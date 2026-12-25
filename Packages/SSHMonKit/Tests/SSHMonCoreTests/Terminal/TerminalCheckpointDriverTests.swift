@@ -166,7 +166,7 @@ final class TerminalCheckpointDriverTests: XCTestCase {
         core.start()
         await transport.emit(.attached(makeTestAttachedInfo(ptySessionID: "pty-meta")))
         await transport.emit(.output(makeOutputSegment("\u{1b}]7;file://mac/Users/demo/repo\u{07}\u{1b}]2;ParserOnlyTitle\u{07}ready\r\n", at: 0)))
-        core.resize(TerminalSize(cols: 100, rows: 30))
+        await transport.emit(.outputSize(cols: 100, rows: 30, atOffset: 0))
         await core.waitUntilParserProcessed()
         XCTAssertEqual(core.state.title, ""); XCTAssertNil(core.state.workingDirectory)
 

@@ -70,6 +70,8 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
     var pendingRestoreStartIntent: AirTTYTerminalOpenIntent?
     var currentParsedSize: TerminalSize
     var currentOSC52Policy: TerminalOSC52Policy
+    /// Tracks the last host-confirmed role on the current attachment (`nil` until first `.controlChanged`).
+    var previousConfirmedRole: AirTTYPTYControlState.Role?
     private var activeBatch: ActiveBatchState?
     private var needsPostHooksPublish = false
 
@@ -115,11 +117,13 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
 
         var initialState = TerminalSessionState()
         initialState.scroll = stateGuard.scrollState
+        initialState.gridSize = initialSize
         _ = stateGuard.applySemanticSummary(to: &initialState)
         initialState.checkpoint = checkpointController.currentStatus
         self.state = initialState
 
         let gate = TerminalSessionInputGate(
+            initialLocalLayoutSize: initialSize,
             startsInRestorePreparation: restorationMode != .historyOnly && hasPendingRestoreCheckpoint,
             startsInHistoryOnly: restorationMode == .historyOnly,
             awaitingRestorePublish: hasPendingRestoreCheckpoint,

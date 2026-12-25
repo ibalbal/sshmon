@@ -2,10 +2,10 @@ import Foundation
 @testable import SSHMonCore
 
 extension ConnectionContractHarness {
-    static let expectedGoldenCount = 149
+    static let expectedGoldenCount = 150
     static let expectedRootGoldenCount = 78
     static let expectedNullPlaceholderCount = 15
-    static let expectedP2GoldenCount = 19
+    static let expectedP2GoldenCount = 20
     static let expectedP209GoldenCount = 25
     static var goldenFixtureRegistry: [GoldenFixtureEntry] {
         [
@@ -72,6 +72,7 @@ extension ConnectionContractHarness {
             .object("p2/pty.control.shellReplaced.json", as: AirTTYPTYControlMessage.self),
             .object("p2/pty.control.inputDropped.json", as: AirTTYPTYControlMessage.self),
             .object("p2/pty.control.outputGeneration.json", as: AirTTYPTYControlMessage.self),
+            .object("p2/pty.control.outputSize.json", as: AirTTYPTYControlMessage.self),
             .object("p2/pty.control.ackShellGeneration.json", as: AirTTYPTYControlMessage.self),
             .object("p2/pty.control.replayBoundary.json", as: AirTTYPTYControlMessage.self),
             .object("p2/pty.frame.close.request.json", as: AirTTYPTYCloseRequestPayload.self),

@@ -103,8 +103,9 @@ final class TerminalSemanticSnapshotTests: XCTestCase {
         let extracted = try await core.commandOutput(blockID: snapFinished.blocks[0].id, revision: snapFinished.revision, includeCommand: false)
         XCTAssertEqual(extracted, "row-1\nrow-2")
 
-        let cfgResult = await core.applyConfiguration(makeConfig(revision: 1, cols: 20, rows: 6))
-        XCTAssertEqual(cfgResult, .applied); await core.waitUntilParserIdle()
+        dc += 1
+        await fake.inject(.outputSize(cols: 20, rows: 6, atOffset: offset))
+        await demand.wait(count: dc); await core.waitUntilParserIdle()
         let snapReflowed = await core.semanticSnapshot()
         XCTAssertGreaterThan(snapReflowed.reflowGeneration, snapFinished.reflowGeneration)
         XCTAssertGreaterThan(snapReflowed.revision, snapFinished.revision)
@@ -195,10 +196,10 @@ final class TerminalSemanticSnapshotTests: XCTestCase {
         let withCommand = try await core.commandOutput(blockID: snap.blocks[0].id, revision: snap.revision, includeCommand: true)
         XCTAssertEqual(withCommand, "$ fmt test\n\(expected)")
 
-        // Reflow preserves logical output text identically.
-        let applied = await core.applyConfiguration(makeConfig(revision: 1, cols: 40, rows: 10))
-        XCTAssertEqual(applied, .applied)
-        await core.waitUntilParserIdle()
+        // Reflow via authoritative host outputSize preserves logical output text identically.
+        dc += 1
+        await fake.inject(.outputSize(cols: 40, rows: 10, atOffset: offset))
+        await demand.wait(count: dc); await core.waitUntilParserIdle()
         let snapWide = await core.semanticSnapshot()
         let wideOut = try await core.commandOutput(blockID: snapWide.blocks[0].id, revision: snapWide.revision, includeCommand: false)
         XCTAssertEqual(wideOut, expected)
@@ -227,8 +228,9 @@ final class TerminalSemanticSnapshotTests: XCTestCase {
 
         await feed("\u{1b}[?2026h", offset: &offset, demandCount: &dc, into: fake, demand: demand, core: core)
         XCTAssertTrue(core.state.modes.synchronizedOutput)
-        let res = await core.applyConfiguration(makeConfig(revision: 1, cols: 90, rows: 12))
-        XCTAssertEqual(res, .applied); await core.waitUntilParserIdle()
+        dc += 1
+        await fake.inject(.outputSize(cols: 90, rows: 12, atOffset: offset))
+        await demand.wait(count: dc); await core.waitUntilParserIdle()
         XCTAssertEqual(core.state.modes, syncOff)
 
         await core.saveCheckpoint(); await core.detach()
@@ -462,12 +464,9 @@ final class TerminalSemanticSnapshotTests: XCTestCase {
         await assertCommandOutputError(.unavailable, core: core, blockID: sAlt.blocks[3].id, revision: sAlt.revision)
 
         // 3. Cold restore (automatic resuming same PTY) -> old finished blocks .unavailable, new block readable.
-        await core.saveCheckpoint()
-        let access = try XCTUnwrap(core.checkpointAccess); let savedID = core.id
-        await core.detach()
+        await core.saveCheckpoint(); let access = try XCTUnwrap(core.checkpointAccess); let savedID = core.id; await core.detach()
         let loadedRaw = try await store.load(sessionID: savedID, using: access); let loaded = try XCTUnwrap(loadedRaw)
-        let dR = DemandLatch()
-        let fR = FakeTerminalPTYTransport(script: [.attached(makeTestAttachedInfo(sessionID: "sr", ptySessionID: "pty-1", resumed: true, replayFrom: offset, replayUntil: offset)), .replayEnded(at: offset)], onDemand: { dR.signal() })
+        let dR = DemandLatch(); let fR = FakeTerminalPTYTransport(script: [.attached(makeTestAttachedInfo(sessionID: "sr", ptySessionID: "pty-1", resumed: true, replayFrom: offset, replayUntil: offset)), .replayEnded(at: offset)], onDemand: { dR.signal() })
         let restored = makeCore(id: savedID, transport: fR, size: TerminalSize(cols: 40, rows: 12), checkpoints: store, checkpointing: ctx, restoring: loaded, restorationMode: .automatic)
         restored.start(); var dcR = 3; await dR.wait(count: dcR); await restored.waitUntilParserIdle()
         await feed("\u{1b}[10;1H\u{1b}]133;A\u{07}$ \u{1b}]133;B\u{07}fresh\r\n\u{1b}]133;C\u{07}new-out\r\n\u{1b}]133;D;0\u{07}", offset: &offset, demandCount: &dcR, into: fR, demand: dR, core: restored)

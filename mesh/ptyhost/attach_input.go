@@ -2,6 +2,7 @@ package ptyhost
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"time"
 
@@ -112,7 +113,7 @@ func (s *Session) inputData(a *ptyAttachment, payload []byte) bool {
 
 func (s *Session) inputResize(a *ptyAttachment, payload []byte) bool {
 	var rz proto.PTYResizePayload
-	if json.Unmarshal(payload, &rz) != nil || rz.Cols == 0 || rz.Rows == 0 {
+	if json.Unmarshal(payload, &rz) != nil || rz.Cols < 2 || rz.Rows < 1 {
 		return true
 	}
 	s.mu.Lock()
@@ -123,16 +124,13 @@ func (s *Session) inputResize(a *ptyAttachment, payload []byte) bool {
 	a.cols = rz.Cols
 	a.rows = rz.Rows
 	canResize := a.role == proto.PTYRoleController || s.effectiveWriteModeLocked() == proto.PTYWriteModeShared
-	if canResize {
-		s.cols = rz.Cols
-		s.rows = rz.Rows
-	}
 	s.mu.Unlock()
 	if canResize {
-		if rz.Force {
-			_ = s.pty.RefreshSize(rz.Cols, rz.Rows)
-		} else {
-			_ = s.pty.Resize(rz.Cols, rz.Rows)
+		// A rejected apply leaves the authoritative size unchanged. The stream
+		// stays up: a resize failure is not a detach. ErrPTYSizeDeferred is an
+		// intent stored until the PTY is connected again.
+		if err := s.commitAttachmentSize(a, sizeCommitInput, rz.Cols, rz.Rows, rz.Force); err != nil && !errors.Is(err, ErrPTYSizeDeferred) {
+			return true
 		}
 	}
 	return true

@@ -183,6 +183,15 @@ enum AttachmentWireFixture {
         ]))
     }
 
+    static func outputSizeFrame(_ cols: Int = 80, _ rows: Int = 24, atOffset: UInt64 = 0) throws -> Data {
+        streamFrame(controlFrame, try encodeJSON([
+            "type": "outputSize",
+            "cols": cols,
+            "rows": rows,
+            "atOffset": atOffset
+        ]))
+    }
+
     static func shellReplacedFrame(_ generation: UInt64) throws -> Data {
         streamFrame(controlFrame, try encodeJSON([
             "type": "shellReplaced",

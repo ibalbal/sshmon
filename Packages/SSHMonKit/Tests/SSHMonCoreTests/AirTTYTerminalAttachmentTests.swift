@@ -74,6 +74,10 @@ final class AirTTYTerminalAttachmentTests: XCTestCase {
         old.scriptDetachOffset(320)
         old.emitOutput("before")
         await expect(.output(.init(bytes: Data("before".utf8), kind: .live, offsets: 0..<6, shellGeneration: 1)), in: &events)
+        let latestSize = TerminalSize(cols: 115, rows: 36)
+        let resizedLive = await attachment.resize(latestSize, token: attachment.testToken(1))
+        XCTAssertTrue(resizedLive)
+        XCTAssertEqual(old.resizedSizes, [latestSize])
 
         old.interruptTransport(unavailable)
         await expect(.daemonRestarting, in: &events)
@@ -82,8 +86,9 @@ final class AirTTYTerminalAttachmentTests: XCTestCase {
         await expect(.input(.queued(totalBytes: 6)), in: &events)
         await attachment.write(Data(" me".utf8), token: attachment.testToken(1))
         await expect(.input(.queued(totalBytes: 9)), in: &events)
-        let latestSize = TerminalSize(cols: 115, rows: 36)
-        await attachment.resize(latestSize)
+        // Offline resize while `.awaitingReplacement` must reject without mutating confirmed reconnect size.
+        let resizedOffline = await attachment.resize(TerminalSize(cols: 140, rows: 50), token: attachment.testToken(1))
+        XCTAssertFalse(resizedOffline)
         XCTAssertEqual(old.resizedSizes, [latestSize])
         XCTAssertEqual(service.openedPTYRequests.count, 1)
 

@@ -7,21 +7,41 @@ final class AirTTYControlClaim: Sendable {
     let sessionID: String
     let instanceID: String
     let generation: UInt64
+    let replayLeg: UInt64
+    let arbitrationEpoch: UInt64
     let permit: AirTTYTerminalStartPermit
+    let isCurrent: @Sendable () -> Bool
     private let active = OSAllocatedUnfairLock(initialState: true)
 
-    init(handle: any AirTTYPTYHandshake, generation: UInt64, permit: AirTTYTerminalStartPermit) {
+    init(
+        handle: any AirTTYPTYHandshake,
+        generation: UInt64,
+        replayLeg: UInt64,
+        arbitrationEpoch: UInt64,
+        permit: AirTTYTerminalStartPermit,
+        isCurrent: @escaping @Sendable () -> Bool
+    ) {
         sessionID = handle.sessionID
         instanceID = handle.clientInstanceID
         self.generation = generation
+        self.replayLeg = replayLeg
+        self.arbitrationEpoch = arbitrationEpoch
         self.permit = permit
+        self.isCurrent = isCurrent
     }
 
     func invalidate() { active.withLock { $0 = false } }
 
-    func matches(_ sessionID: String, _ instanceID: String, _ generation: UInt64) -> Bool {
+    func matches(
+        _ sessionID: String,
+        _ instanceID: String,
+        _ generation: UInt64,
+        replayLeg: UInt64,
+        arbitrationEpoch: UInt64
+    ) -> Bool {
         self.sessionID == sessionID && self.instanceID == instanceID && self.generation == generation
-            && permit.whileLive() && active.withLock { $0 }
+            && self.replayLeg == replayLeg && self.arbitrationEpoch == arbitrationEpoch
+            && permit.whileLive() && active.withLock { $0 } && isCurrent()
     }
 
     func payload(_ size: TerminalSize) throws -> Data {
@@ -30,7 +50,7 @@ final class AirTTYControlClaim: Sendable {
             let cols: Int
             let rows: Int
         }
-        guard size.cols > 0, size.rows > 0, UInt16(exactly: size.cols) != nil, UInt16(exactly: size.rows) != nil else {
+        guard size.cols >= 2, size.rows >= 1, UInt16(exactly: size.cols) != nil, UInt16(exactly: size.rows) != nil else {
             throw AirTTYConnError(code: .invalidRequest, message: "Invalid PTY dimensions")
         }
         return try AirTTYConnectionJSON.makeEncoder().encode(Frame(cols: size.cols, rows: size.rows))
@@ -70,23 +90,79 @@ extension AirTTYTerminalAttachment {
         pendingClaim = nil
     }
 
-    public func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
+    public func claimControl(
+        forSessionID sessionID: String,
+        expectedGeneration: UInt64,
+        expectedReplayLeg: UInt64,
+        expectedArbitrationEpoch: UInt64,
+        size: TerminalSize,
+        isCurrent: @escaping @Sendable () -> Bool
+    ) async throws -> Bool {
         guard case .attached = phase, pendingClose == nil, let lifecycle, lifecycle.whileLive(),
-              let target = handle as? any AirTTYPTYHandshake, target.sessionID == sessionID else { return false }
+              let target = handle as? any AirTTYPTYHandshake, target.sessionID == sessionID,
+              isCurrent() else { return false }
         if let pendingClaim {
-            if pendingClaim.request.generation == expectedGeneration { return try await pendingClaim.task.value }
-            guard expectedGeneration > pendingClaim.request.generation else { return false }
+            let existing = pendingClaim.request
+            let existingStillCurrent = existing.isCurrent()
+            if existingStillCurrent
+                && existing.generation == expectedGeneration
+                && existing.replayLeg == expectedReplayLeg
+                && existing.arbitrationEpoch == expectedArbitrationEpoch {
+                return try await pendingClaim.task.value
+            }
+            let incomingNewer = !existingStillCurrent
+                || expectedGeneration > existing.generation
+                || expectedReplayLeg > existing.replayLeg
+                || expectedArbitrationEpoch > existing.arbitrationEpoch
+            guard incomingNewer else { return false }
             invalidateClaim()
         }
-        let claim = AirTTYControlClaim(handle: target, generation: expectedGeneration, permit: lifecycle)
+        let claim = AirTTYControlClaim(
+            handle: target,
+            generation: expectedGeneration,
+            replayLeg: expectedReplayLeg,
+            arbitrationEpoch: expectedArbitrationEpoch,
+            permit: lifecycle,
+            isCurrent: isCurrent
+        )
         let task = Task { try await target.claimControl(claim, size: size) }
         pendingClaim = (claim, task)
         defer { if pendingClaim?.request === claim { invalidateClaim() } }
+        // Do NOT mutate `self.size` on unconfirmed claim submission; confirmed promotion triggers
+        // controller layout sync through `resize(_:token:)`, the sole reconnect-size mutator.
         return try await task.value
     }
 }
 
 extension AirTTYPTYActivity {
+    func canSendResize(_ auth: ResizeAuth) -> Bool {
+        guard !Task.isCancelled, !stopped, !deliveryGate.isCancelled, canWrite,
+              auth.revocationSeq == permissionRevocationSeq,
+              auth.token.replayLeg == splitter.replayLeg,
+              auth.token.handleID == deliveryGate.clientInstanceID else { return false }
+        if let requiredEpoch = auth.token.requiredControllerArbitrationEpoch {
+            guard splitter.controlState.role == .controller,
+                  splitter.arbitrationEpoch == requiredEpoch else { return false }
+        }
+        guard auth.token.isCurrent() else { return false }
+        if let expectedGen = auth.token.generation {
+            guard expectedGen == writableShellGeneration, ackedShellGeneration == writableShellGeneration else { return false }
+        }
+        return true
+    }
+
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async throws -> Bool {
+        guard size.cols >= 2, size.rows >= 1,
+              UInt16(exactly: size.cols) != nil, UInt16(exactly: size.rows) != nil else {
+            throw AirTTYConnError(code: .invalidRequest, message: "PTY dimensions must be >= 2x1 and fit in 16 bits")
+        }
+        let auth = ResizeAuth(revocationSeq: permissionRevocationSeq, token: token)
+        guard canSendResize(auth) else { return false }
+        let payload = try AirTTYConnectionJSON.makeEncoder().encode(size)
+        let bytes = AirTTYStreamFrame.encode(AirTTYPTYFrame.resize, payload)
+        return try await send(bytes, frameType: AirTTYPTYFrame.resize, payload: payload, resizeAuth: auth) == .sent
+    }
+
     static func writeDeniedReason(for control: AirTTYPTYControlState) -> String {
         control.controllerDeviceName != nil
             ? "session write control is held by another attachment"

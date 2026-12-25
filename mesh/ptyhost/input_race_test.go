@@ -31,7 +31,9 @@ func TestPTYInputDroppedWhileShellReplacedBlockedByOutputBackpressure(t *testing
 		handle.Terminate()
 	})
 
-	// Arm outbound write barrier so runAttachmentPump stalls before shellReplaced can reach client.
+	// Consume the immediate initial outputSize before arming the outbound
+	// write barrier so the barrier deterministically stalls outputGeneration.
+	readNextOutputSize(t, c, 80, 24, 0)
 	blockedStream.arm()
 	if !handle.push(1, "bp-chunk") {
 		t.Fatal("failed to push G1 chunk")

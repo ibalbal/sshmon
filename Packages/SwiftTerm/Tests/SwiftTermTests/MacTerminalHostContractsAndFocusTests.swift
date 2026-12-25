@@ -170,6 +170,17 @@ private final class StubPresentationSink: MacTerminalPresentationSink {
         recordedEvents.append("subrow")
     }
 
+    func updateViewportPanOffset(_ panOffset: TerminalPoint) {
+        _ = panOffset
+        recordedEvents.append("viewportPan")
+    }
+
+    @discardableResult
+    func adjustViewportPanOffset(deltaX: Double, deltaY: Double) -> TerminalPoint {
+        recordedEvents.append("viewportPanDelta")
+        return TerminalPoint(x: deltaX, y: deltaY)
+    }
+
     func applyLayout(_ layout: TerminalLayoutPresentation) {
         _ = layout
         recordedEvents.append("layout")

@@ -219,11 +219,12 @@ extension MobileTerminalSessionControllerTests {
             return ok
         }
 
-        func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
-            await inner.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, size: size)
+        func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, expectedReplayLeg: UInt64, expectedArbitrationEpoch: UInt64, size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool) async throws -> Bool {
+            await inner.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, expectedReplayLeg: expectedReplayLeg, expectedArbitrationEpoch: expectedArbitrationEpoch, size: size, isCurrent: isCurrent)
         }
 
-        func resize(_ size: TerminalSize) async { await inner.resize(size) }
+        @discardableResult
+        func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool { await inner.resize(size, token: token) }
         func reconnectNow() async {
             await inner.reconnectNow()
             await MainActor.run { observer.recordReconnect() }

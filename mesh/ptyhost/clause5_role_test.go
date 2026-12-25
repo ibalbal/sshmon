@@ -222,6 +222,7 @@ func TestResumeRotatesLeaseBeforeUndeliveredDemotion(t *testing.T) {
 		return outbound
 	})
 	defer outbound.unblock()
+	readNextOutputSize(t, a, 80, 24, 0)
 	outbound.arm()
 	if err := s.SetRoute(proto.RouteInfo{Kind: proto.RouteDirect, Engine: proto.EngineSSHCore, ObservedAt: h.now()}); err != nil {
 		t.Fatal(err)

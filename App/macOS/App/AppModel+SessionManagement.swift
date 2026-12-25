@@ -317,8 +317,9 @@ private final class ArchiveTransport: TerminalPTYTransport {
     func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { .revoked }
     func write(_ data: Data, token: TerminalWriteToken) async {}
     func writeImmediately(_ data: Data, forSessionID sessionID: String, token: TerminalWriteToken) async throws -> Bool { false }
-    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool { false }
-    func resize(_ size: TerminalSize) async {}
+    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, expectedReplayLeg: UInt64, expectedArbitrationEpoch: UInt64, size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool) async throws -> Bool { false }
+    @discardableResult
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool { false }
     func reconnectNow() async {}
     func detach() async {}
     func close() async {}

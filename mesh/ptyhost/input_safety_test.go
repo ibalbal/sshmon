@@ -121,13 +121,9 @@ func TestPTYObserverCloseDeniedInSharedModeKeepsAttachmentAlive(t *testing.T) {
 	if err := obs.fw.WriteCloseRequest("req-obs-shared"); err != nil {
 		t.Fatal(err)
 	}
-	ft, payload := obs.readFrameBounded(t, defaultTestTimeout)
-	if ft != proto.PTYFrameControl {
-		t.Fatalf("expected closeDenied control frame, got ft=%d payload=%q", ft, payload)
-	}
-	var closeDenied proto.PTYCloseDeniedPayload
-	if err := json.Unmarshal(payload, &closeDenied); err != nil || closeDenied.RequestID != "req-obs-shared" || closeDenied.Reason == "" {
-		t.Fatalf("observer close denial = %q err=%v", payload, err)
+	closeDenied := readCloseDeniedSkippingSize(t, obs)
+	if closeDenied.RequestID != "req-obs-shared" || closeDenied.Reason == "" {
+		t.Fatalf("observer close denial = %+v", closeDenied)
 	}
 	if m.ActiveCount() != 1 || s.isClosed() {
 		t.Fatal("observer close in shared mode terminated session")

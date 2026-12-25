@@ -28,13 +28,15 @@ struct TerminalSessionStatusBanner: View {
 
     enum PrimaryState: Equatable, Identifiable {
         case lifecycle(SSHTerminalSession.LifecycleNotice)
-        case observer(holder: String?, requesting: Bool, error: String?)
+        case observer(holder: String?, requesting: Bool, error: String?, mismatchedSize: TerminalSize?)
+        case constrainedWritable(remoteSize: TerminalSize)
         case historyOnly(savedAt: Date?)
 
         var id: String {
             switch self {
             case .lifecycle(let n): "lifecycle:\(String(describing: n))"
-            case .observer(_, let r, let e): "observer:\(r):\(e != nil)"
+            case .observer(_, let r, let e, let sz): "observer:\(r):\(e != nil):\(sz?.cols ?? 0)x\(sz?.rows ?? 0)"
+            case .constrainedWritable(let sz): "constrained:\(sz.cols)x\(sz.rows)"
             case .historyOnly: "historyOnly"
             }
         }
@@ -51,11 +53,16 @@ struct TerminalSessionStatusBanner: View {
             return .historyOnly(savedAt: savedAt)
         }
         if session.isObserverReadOnly {
+            let mismatched = session.hasViewportSizeMismatch ? session.remoteGridSize : nil
             return .observer(
                 holder: session.controllerDeviceName,
                 requesting: session.isRequestingControl,
-                error: session.lastControlClaimError
+                error: session.lastControlClaimError,
+                mismatchedSize: mismatched
             )
+        }
+        if session.hasViewportSizeMismatch, let remote = session.remoteGridSize {
+            return .constrainedWritable(remoteSize: remote)
         }
         return nil
     }
@@ -131,18 +138,32 @@ struct TerminalSessionStatusBanner: View {
         .animation(animation, value: oneShotNotice?.id ?? "none")
     }
 
+    static func observerBannerText(holder: String?, error: String?, mismatchedSize: TerminalSize?) -> String {
+        if let error, !error.isEmpty {
+            if let holder, !holder.isEmpty { return "未获得控制权 · \(holder) 仍持有" }
+            return "未获得控制权：\(error)"
+        }
+        if let size = mismatchedSize {
+            if let holder, !holder.isEmpty {
+                return "远端尺寸 \(size.cols)×\(size.rows)（由 \(holder) 控制）"
+            }
+            return "远端尺寸 \(size.cols)×\(size.rows)（只读旁观）"
+        }
+        if let holder, !holder.isEmpty {
+            return "旁观 · 只读（\(holder)）"
+        }
+        return "旁观 · 只读"
+    }
+
+    static func constrainedWritableBannerText(remoteSize: TerminalSize) -> String {
+        "实际尺寸 \(remoteSize.cols)×\(remoteSize.rows)"
+    }
+
     @ViewBuilder
     private func primaryRow(_ state: PrimaryState) -> some View {
         switch state {
-        case .observer(let holder, let requesting, let error):
-            let text: String = if let error, !error.isEmpty {
-                if let holder, !holder.isEmpty { "未获得控制权 · \(holder) 仍持有" }
-                else { "未获得控制权：\(error)" }
-            } else if let holder, !holder.isEmpty {
-                "旁观 · 只读（\(holder)）"
-            } else {
-                "旁观 · 只读"
-            }
+        case .observer(let holder, let requesting, let error, let mismatchedSize):
+            let text = Self.observerBannerText(holder: holder, error: error, mismatchedSize: mismatchedSize)
             strip(symbol: "eye", tint: secondary, text: text) {
                 if requesting {
                     HStack(spacing: 5) {
@@ -157,10 +178,15 @@ struct TerminalSessionStatusBanner: View {
                     .frame(minHeight: 28)
                     .accessibilityLabel("正在申请输入控制")
                 } else {
-                    actionButton(error == nil ? "申请控制" : "重新申请", systemImage: "hand.raised") {
-                        Task { _ = await session.requestControl() }
+                    actionButton(error == nil ? "接管控制" : "重新申请", systemImage: "hand.raised") {
+                        performTakeoverAction()
                     }
                 }
+            }
+
+        case .constrainedWritable(let remoteSize):
+            strip(symbol: "rectangle.arrowtriangle.2.inward", tint: secondary, text: Self.constrainedWritableBannerText(remoteSize: remoteSize)) {
+                EmptyView()
             }
 
         case .historyOnly(let savedAt):
@@ -194,6 +220,10 @@ struct TerminalSessionStatusBanner: View {
                 }
             }
         }
+    }
+
+    func performTakeoverAction() {
+        Task { _ = await session.requestControl() }
     }
 
     private func checkpointFailureButton(_ failure: TerminalCheckpointFailure) -> some View {

@@ -251,11 +251,13 @@ final class ControlledTerminalPTYTransport: TerminalPTYTransport {
         return false
     }
 
-    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
-        stateLock.withLock { $0.currentSessionID == sessionID && $0.currentGeneration == expectedGeneration }
+    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, expectedReplayLeg: UInt64, expectedArbitrationEpoch: UInt64, size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool) async throws -> Bool {
+        _ = (expectedReplayLeg, expectedArbitrationEpoch)
+        return isCurrent() && stateLock.withLock { $0.currentSessionID == sessionID && $0.currentGeneration == expectedGeneration }
     }
 
-    func resize(_ size: TerminalSize) async {}
+    @discardableResult
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool { token.isCurrent() }
     func reconnectNow() async {}
     func detach() async { streamContinuation.finish() }
     func close() async {

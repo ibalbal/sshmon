@@ -177,6 +177,8 @@ public struct TerminalLayoutSnapshot: Equatable, Hashable, Sendable {
     public var contentInsets: TerminalEdgeInsets
     /// Fractional vertical sub-row scroll offset in points.
     public var subrowOffset: Double
+    /// Uniform viewport scaling & 2D pan transform applied on GPU and inverse-mapped for hit-test/IME.
+    public var viewportTransform: TerminalViewportTransform
 
     public init(
         revision: UInt64,
@@ -186,7 +188,8 @@ public struct TerminalLayoutSnapshot: Equatable, Hashable, Sendable {
         columns: Int,
         rows: Int,
         contentInsets: TerminalEdgeInsets = .zero,
-        subrowOffset: Double = 0
+        subrowOffset: Double = 0,
+        viewportTransform: TerminalViewportTransform = .identity
     ) {
         self.revision = revision
         self.drawableSize = drawableSize
@@ -196,6 +199,7 @@ public struct TerminalLayoutSnapshot: Equatable, Hashable, Sendable {
         self.rows = max(1, rows)
         self.contentInsets = contentInsets
         self.subrowOffset = subrowOffset
+        self.viewportTransform = viewportTransform
     }
 
     /// Logical bounds width in points.
@@ -267,10 +271,22 @@ public struct TerminalLayoutSnapshot: Equatable, Hashable, Sendable {
         TerminalRect(x: 0, y: 0, width: boundsWidthPoints, height: boundsHeightPoints)
     }
 
-    /// Computes effective top-down clip rectangle (intersection of viewport bounds with optional transform clip).
+    /// Usable content rectangle in top-down logical points after subtracting `contentInsets`.
+    public var usableContentRectPoints: TerminalRect {
+        TerminalRect(
+            x: contentInsets.leading,
+            y: contentInsets.top,
+            width: max(0.0, boundsWidthPoints - contentInsets.horizontal),
+            height: max(0.0, boundsHeightPoints - contentInsets.vertical)
+        )
+    }
+
+    /// Unified effective top-down clip rectangle shared by GPU scissor, hit-test, a11y, and IME
+    /// (`usableContentRectPoints ∩ transformClip`, identical for identity and scaled states).
     public func effectiveClipRect(transformClip: TerminalRect?) -> TerminalRect {
-        guard let transformClip else { return viewportBoundsPoints }
-        return viewportBoundsPoints.intersection(transformClip)
+        let base = usableContentRectPoints
+        guard let transformClip else { return base }
+        return base.intersection(transformClip)
     }
 
     /// Converts a top-down logical rect in points into physical bottom-left drawable pixels.
@@ -291,6 +307,28 @@ public struct TerminalLayoutSnapshot: Equatable, Hashable, Sendable {
     /// Maps a top-down point Y to a viewport-relative row index (may be negative or `>= rows` for overscan).
     public func viewportRow(atPointY y: Double) -> Int {
         Int(floor((y - contentInsets.top + subrowOffset) / cellMetrics.heightPoints))
+    }
+
+    /// Converts a grid-space top-down point to exclusive physical SGR-Pixel (DECSET 1016)
+    /// coordinates in `0..<gridWidthPx` × `0..<gridHeightPx`.
+    public func sgrPixelCoordinates(
+        forGridPoint gridPoint: TerminalPoint,
+        gridColumns: Int? = nil,
+        gridRows: Int? = nil
+    ) -> (pixelX: Int, pixelY: Int) {
+        let cols = max(1, gridColumns ?? columns)
+        let rowsCount = max(1, gridRows ?? rows)
+        let gridWidthPts = Double(cols) * max(1e-4, cellMetrics.widthPoints)
+        let gridHeightPts = Double(rowsCount) * max(1e-4, cellMetrics.heightPoints)
+        let localX = min(gridWidthPts, max(0.0, gridPoint.x - contentInsets.leading))
+        let localY = min(gridHeightPts, max(0.0, gridPoint.y - rowTopPoints(viewportRow: 0)))
+        let safeScale = max(1.0, scale)
+        let maxPixelX = max(0, Int(floor(gridWidthPts * safeScale)) - 1)
+        let maxPixelY = max(0, Int(floor(gridHeightPts * safeScale)) - 1)
+        return (
+            pixelX: min(maxPixelX, max(0, Int(floor(localX * safeScale)))),
+            pixelY: min(maxPixelY, max(0, Int(floor(localY * safeScale))))
+        )
     }
 
     /// Maps a top-down point X to a clamped zero-based column (`0..<columns`).
@@ -368,8 +406,8 @@ public struct TerminalPresentedLineTransform: Equatable, Hashable, Sendable {
         Float((Double(column) * layout.cellMetrics.widthPixels * horizontalScale).rounded())
     }
 
-    /// Drawable-space bottom-left pixel rect `(x0, y0, x1, y1)` for a column span on this line.
-    public func cellDrawablePixelRect(
+    /// Unscaled grid-space bottom-left pixel rect `(x0, y0, x1, y1)` for a column span on this line.
+    public func gridCellDrawablePixelRect(
         column: Int,
         columnSpan: Int = 1,
         layout: TerminalLayoutSnapshot
@@ -383,30 +421,49 @@ public struct TerminalPresentedLineTransform: Equatable, Hashable, Sendable {
         return (x0, y0, x1, y1)
     }
 
-    /// Top-down logical point rect for a column span derived directly from the physical pixel rect.
-    public func cellRectPoints(
+    /// Drawable-space bottom-left pixel rect `(x0, y0, x1, y1)` in unscaled grid pixels.
+    public func cellDrawablePixelRect(
         column: Int,
         columnSpan: Int = 1,
-        layout: TerminalLayoutSnapshot,
-        clipped: Bool = false
+        layout: TerminalLayoutSnapshot
+    ) -> (x0: Float, y0: Float, x1: Float, y1: Float) {
+        gridCellDrawablePixelRect(column: column, columnSpan: columnSpan, layout: layout)
+    }
+
+    /// Unscaled grid-space top-down logical point rect for a column span (for IME layout & GPU quads).
+    public func gridCellRectPoints(
+        column: Int,
+        columnSpan: Int = 1,
+        layout: TerminalLayoutSnapshot
     ) -> TerminalRect {
-        let px = cellDrawablePixelRect(column: column, columnSpan: columnSpan, layout: layout)
+        let px = gridCellDrawablePixelRect(column: column, columnSpan: columnSpan, layout: layout)
         let scale = max(1.0, layout.scale)
         let drawableH = Double(layout.drawableSize.height)
         let ptX0 = Double(px.x0) / scale
         let ptX1 = Double(px.x1) / scale
         let ptY0 = (drawableH - Double(px.y1)) / scale
         let ptY1 = (drawableH - Double(px.y0)) / scale
-        let raw = TerminalRect(
+        return TerminalRect(
             x: ptX0,
             y: ptY0,
             width: max(0, ptX1 - ptX0),
             height: max(0, ptY1 - ptY0)
         )
-        return clipped ? raw.intersection(clipRect) : raw
     }
 
-    /// Top-down logical bounding rect for the row (spanning visible terminal grid width).
+    /// View-space top-down logical point rect for a column span (mapped via `layout.viewportTransform`).
+    public func cellRectPoints(
+        column: Int,
+        columnSpan: Int = 1,
+        layout: TerminalLayoutSnapshot,
+        clipped: Bool = false
+    ) -> TerminalRect {
+        let gridRect = gridCellRectPoints(column: column, columnSpan: columnSpan, layout: layout)
+        let viewRect = layout.viewportTransform.gridToView(gridRect)
+        return clipped ? viewRect.intersection(clipRect) : viewRect
+    }
+
+    /// View-space top-down logical bounding rect for the row (spanning authoritative grid width).
     public func lineRectPoints(layout: TerminalLayoutSnapshot) -> TerminalRect {
         let scale = max(1.0, layout.scale)
         let drawableH = Double(layout.drawableSize.height)
@@ -414,16 +471,17 @@ public struct TerminalPresentedLineTransform: Equatable, Hashable, Sendable {
         let pxX1 = pxX0 + (Double(layout.columns) * layout.cellMetrics.widthPixels).rounded()
         let pxY0 = Double(rowOriginYPixels)
         let pxY1 = pxY0 + layout.cellMetrics.heightPixels.rounded()
-        return TerminalRect(
+        let gridRect = TerminalRect(
             x: pxX0 / scale,
             y: (drawableH - pxY1) / scale,
             width: max(0, (pxX1 - pxX0) / scale),
             height: max(0, (pxY1 - pxY0) / scale)
         )
+        return layout.viewportTransform.gridToView(gridRect)
     }
 
-    /// Maps a top-down logical X point to a zero-based column using the exact inverse of `cellDrawablePixelRect`.
-    public func clampedColumn(atPointX x: Double, layout: TerminalLayoutSnapshot) -> Int {
+    /// Maps an unscaled grid-space X point to a zero-based column across authoritative `layout.columns`.
+    public func clampedColumn(atGridPointX x: Double, layout: TerminalLayoutSnapshot) -> Int {
         let scale = max(1.0, layout.scale)
         let localPx = x * scale - Double(rowOriginXPixels)
         let stepPx = max(1.0, layout.cellMetrics.widthPixels * horizontalScale)
@@ -432,35 +490,9 @@ public struct TerminalPresentedLineTransform: Equatable, Hashable, Sendable {
         return max(0, min(maxCol, raw))
     }
 
-    /// Row-local bottom-left GPU clip rect combining `clipRect` and DEC double-height row bounds.
-    public func rowLocalGPUClipRect(layout: TerminalLayoutSnapshot, cols: Int) -> TerminalGPUClipRect? {
-        let rowWidthPx = Float((Double(max(1, cols)) * layout.cellMetrics.widthPixels).rounded())
-        let rowHeightPx = Float(layout.cellMetrics.heightPixels.rounded())
-        let clipPx = layout.drawablePixelClipRect(for: clipRect)
-        let localMinX = clipPx.minX - rowOriginXPixels
-        let localMaxX = clipPx.maxX - rowOriginXPixels
-        let localMinY = clipPx.minY - rowOriginYPixels
-        let localMaxY = clipPx.maxY - rowOriginYPixels
-        let needsViewportClip = clipRect != layout.viewportBoundsPoints
-        let isDoubledHeight = (renderMode == .doubledTop || renderMode == .doubledDown)
-        guard needsViewportClip || isDoubledHeight else {
-            return nil
-        }
-        var minX: Float = isDoubledHeight ? 0 : -Float.greatestFiniteMagnitude
-        var maxX: Float = isDoubledHeight ? rowWidthPx : Float.greatestFiniteMagnitude
-        var minY: Float = isDoubledHeight ? 0 : -Float.greatestFiniteMagnitude
-        var maxY: Float = isDoubledHeight ? rowHeightPx : Float.greatestFiniteMagnitude
-        if needsViewportClip {
-            minX = max(minX, localMinX)
-            maxX = min(maxX, localMaxX)
-            minY = max(minY, localMinY)
-            maxY = min(maxY, localMaxY)
-        }
-        return TerminalGPUClipRect(
-            minX: minX,
-            minY: minY,
-            maxX: max(minX, maxX),
-            maxY: max(minY, maxY)
-        )
+    /// Maps a view-space logical X point to a zero-based column by inverse-mapping through `viewportTransform`.
+    public func clampedColumn(atPointX x: Double, layout: TerminalLayoutSnapshot) -> Int {
+        let gridX = layout.viewportTransform.viewToGrid(TerminalPoint(x: x, y: 0)).x
+        return clampedColumn(atGridPointX: gridX, layout: layout)
     }
 }

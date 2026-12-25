@@ -16,6 +16,7 @@ const (
 	PTYControlTypeInputDropped       = proto.PTYControlInputDropped
 	PTYControlTypeReplayBoundary     = proto.PTYControlReplayBoundary
 	PTYControlTypeOutputGeneration   = proto.PTYControlOutputGeneration
+	PTYControlTypeOutputSize         = proto.PTYControlOutputSize
 	PTYControlTypeAckShellGeneration = proto.PTYControlAckShellGeneration
 	PTYControlTypeCloseDenied        = proto.PTYControlCloseDenied
 )
@@ -24,6 +25,7 @@ type PTYControlState = proto.PTYControlState
 type PTYAccessScope = proto.PTYAccessScope
 type PTYReplayBoundaryControlMessage = proto.PTYReplayBoundaryPayload
 type PTYOutputGenerationControlMessage = proto.PTYOutputGenerationPayload
+type PTYOutputSizeControlMessage = proto.PTYOutputSizePayload
 type PTYAckShellGenerationControlMessage = proto.PTYAckShellGenerationPayload
 type PTYCloseRequestPayload = proto.PTYCloseRequestPayload
 type PTYCloseDeniedControlMessage = proto.PTYCloseDeniedPayload

@@ -78,9 +78,17 @@ final class AirTTYGenerationAdmissionTests: XCTestCase {
             for _ in 0..<3 { _ = try await puller.next("header") }
             let wire = try await server.request(path, timeout: .seconds(5))
             let size = TerminalSize(cols: 111, rows: 32)
-            let wrong = try await attachment.claimControl(forSessionID: "old", expectedGeneration: 1, size: size)
+            let wrong = try await attachment.claimControl(
+                forSessionID: "old", expectedGeneration: 1, expectedReplayLeg: 0,
+                expectedArbitrationEpoch: 1, size: size, isCurrent: { true }
+            )
             XCTAssertFalse(wrong)
-            let claim = Task { try await attachment.claimControl(forSessionID: "claim", expectedGeneration: 1, size: size) }
+            let claim = Task {
+                try await attachment.claimControl(
+                    forSessionID: "claim", expectedGeneration: 1, expectedReplayLeg: 0,
+                    expectedArbitrationEpoch: 1, size: size, isCurrent: { true }
+                )
+            }
             try await parked.wait("claim parked", timeout: .seconds(5))
             try await wire.write(try AttachmentWireFixture.shellReplacedFrame(2))
             try await puller.expect(.shellReplaced(generation: 2), "replace while parked")
@@ -90,7 +98,12 @@ final class AirTTYGenerationAdmissionTests: XCTestCase {
             XCTAssertEqual(attempts.value, 1)
             let ack = try await wire.readFrame(timeout: .seconds(5))
             XCTAssertTrue(String(decoding: ack.1, as: UTF8.self).contains("ackShellGeneration"))
-            let current = Task { try await attachment.claimControl(forSessionID: "claim", expectedGeneration: 2, size: size) }
+            let current = Task {
+                try await attachment.claimControl(
+                    forSessionID: "claim", expectedGeneration: 2, expectedReplayLeg: 0,
+                    expectedArbitrationEpoch: 1, size: size, isCurrent: { true }
+                )
+            }
             try await ready.wait("current claim parked", timeout: .seconds(5))
             let joined = try await attachment.joinThenRelease(send, size: size)
             let submitted = try await current.value
@@ -140,7 +153,12 @@ final class AirTTYGenerationAdmissionTests: XCTestCase {
             await attachment.start(.new)
             for _ in 0..<3 { _ = try await puller.next("header") }
             let wire = try await server.request(path, timeout: .seconds(5))
-            let claim = Task { try await attachment.claimControl(forSessionID: "end", expectedGeneration: 1, size: connectionTestSize) }
+            let claim = Task {
+                try await attachment.claimControl(
+                    forSessionID: "end", expectedGeneration: 1, expectedReplayLeg: 0,
+                    expectedArbitrationEpoch: 1, size: connectionTestSize, isCurrent: { true }
+                )
+            }
             try await parked.wait("claim parked", timeout: .seconds(5))
             try await withAirTTYTestDeadline("close admitted", unblock: { release.release() }) {
                 await attachment.closeReleasingClaim(release)
@@ -170,7 +188,10 @@ private extension AirTTYTerminalAttachment {
     // Release inside the actor turn, so the first claimant cannot finish cleanup before the join.
     func joinThenRelease(_ release: ConnectionScriptGate, size: TerminalSize) async throws -> Bool {
         release.release()
-        return try await claimControl(forSessionID: "claim", expectedGeneration: 2, size: size)
+        return try await claimControl(
+            forSessionID: "claim", expectedGeneration: 2, expectedReplayLeg: 0,
+            expectedArbitrationEpoch: 1, size: size, isCurrent: { true }
+        )
     }
 }
 
