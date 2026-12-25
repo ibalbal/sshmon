@@ -30,7 +30,7 @@ final class ConnectionStreamTerminationTests: XCTestCase {
         let generation = streamFrame(
             8,
             try fixtureJSON("p2/pty.control.outputGeneration.json", replacing: ["shellGeneration": 1, "atOffset": 4096])
-        )
+        ) + (try AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 4096))
         for sendsExit in [true, false] {
             let exit = sendsExit ? streamFrame(3, Data(#"{"exitCode":7}"#.utf8)) : Data()
             let output = Data("PTY output before exit".utf8)

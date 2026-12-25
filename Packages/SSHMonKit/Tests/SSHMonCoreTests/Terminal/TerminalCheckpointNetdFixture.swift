@@ -148,12 +148,13 @@ final class RecordingAttachmentTransport: TerminalPTYTransport {
     }
 
     func write(_ data: Data, token: TerminalWriteToken) async { await inner.write(data, token: token) }
-    func claimControl(forSessionID id: String, expectedGeneration gen: UInt64, size: TerminalSize) async throws -> Bool {
+    func claimControl(forSessionID id: String, expectedGeneration gen: UInt64, expectedReplayLeg leg: UInt64, expectedArbitrationEpoch epoch: UInt64, size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool) async throws -> Bool {
         lock.withLock { $0.claimControlCount += 1 }
-        return try await inner.claimControl(forSessionID: id, expectedGeneration: gen, size: size)
+        return try await inner.claimControl(forSessionID: id, expectedGeneration: gen, expectedReplayLeg: leg, expectedArbitrationEpoch: epoch, size: size, isCurrent: isCurrent)
     }
     func writeImmediately(_ data: Data, forSessionID id: String, token: TerminalWriteToken) async throws -> Bool { try await inner.writeImmediately(data, forSessionID: id, token: token) }
-    func resize(_ size: TerminalSize) async { await inner.resize(size) }
+    @discardableResult
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool { await inner.resize(size, token: token) }
     func reconnectNow() async { await inner.reconnectNow() }
     func detach() async { await inner.detach() }
     func close() async { await inner.close() }
@@ -427,99 +428,61 @@ final class TerminalCheckpointNetdFixture {
         let fixtureDir = root.appendingPathComponent(".build/p2-02b1b-ii-netd-fixture", isDirectory: true)
         let netdURL = fixtureDir.appendingPathComponent("sshmon-netd")
         if FileManager.default.isExecutableFile(atPath: netdURL.path) { return netdURL }
-
         try FileManager.default.createDirectory(at: fixtureDir, withIntermediateDirectories: true)
         let script = root.appendingPathComponent("scripts/build-netd-fixture.sh").path
-        let proc = try launch(
-            URL(fileURLWithPath: "/bin/bash"),
-            arguments: [script, fixtureDir.path],
-            logName: "build-netd",
-            directory: root,
-            environment: ProcessInfo.processInfo.environment
-        )
+        let proc = try launch(URL(fileURLWithPath: "/bin/bash"), arguments: [script, fixtureDir.path], logName: "build-netd", directory: root, environment: ProcessInfo.processInfo.environment)
         proc.waitUntilExit()
-        if proc.terminationStatus == 0, FileManager.default.isExecutableFile(atPath: netdURL.path) {
-            return netdURL
-        }
+        if proc.terminationStatus == 0, FileManager.default.isExecutableFile(atPath: netdURL.path) { return netdURL }
         // Worktrees without a populated .build/gopath fall back to building from current mesh source via host Go cache.
         var env = ProcessInfo.processInfo.environment
-        env["GOTOOLCHAIN"] = env["GOTOOLCHAIN"] ?? "local"
-        env["GOSUMDB"] = env["GOSUMDB"] ?? "off"
+        env["GOTOOLCHAIN"] = env["GOTOOLCHAIN"] ?? "local"; env["GOSUMDB"] = env["GOSUMDB"] ?? "off"
         let goBin = URL(fileURLWithPath: findExecutable("go", fallback: "/opt/homebrew/bin/go"))
-        let fallback = try launch(
-            goBin,
-            arguments: ["build", "-mod=readonly", "-o", netdURL.path, "./netd/cmd/sshmon-netd"],
-            logName: "build-netd",
-            directory: root.appendingPathComponent("mesh", isDirectory: true),
-            environment: env
-        )
+        let fallback = try launch(goBin, arguments: ["build", "-mod=readonly", "-o", netdURL.path, "./netd/cmd/sshmon-netd"], logName: "build-netd", directory: root.appendingPathComponent("mesh", isDirectory: true), environment: env)
         fallback.waitUntilExit()
-        guard fallback.terminationStatus == 0, FileManager.default.isExecutableFile(atPath: netdURL.path) else {
-            throw failure("build-netd")
-        }
+        guard fallback.terminationStatus == 0, FileManager.default.isExecutableFile(atPath: netdURL.path) else { throw failure("build-netd") }
         return netdURL
     }
 
     private func findExecutable(_ name: String, fallback: String) -> String {
-        let paths = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        for dir in paths {
+        for dir in (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init) {
             let candidate = URL(fileURLWithPath: dir).appendingPathComponent(name).path
             if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
         }
         return fallback
     }
 
-    private func launchReady(
-        _ binary: URL, arguments: [String], logName: String, readyPath: String, environment: [String: String]
-    ) async throws -> Process {
+    private func launchReady(_ binary: URL, arguments: [String], logName: String, readyPath: String, environment: [String: String]) async throws -> Process {
         let dirFD = Darwin.open(scratch.path, O_EVTONLY | O_CLOEXEC)
         guard dirFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let (events, cont) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: dirFD, eventMask: .write, queue: .global())
         let check: @Sendable () -> Void = { if FileManager.default.fileExists(atPath: readyPath) { cont.yield(()) } }
-        source.setRegistrationHandler(handler: check)
-        source.setEventHandler(handler: check)
-        source.setCancelHandler { @Sendable in _ = Darwin.close(dirFD) }
-        source.activate()
+        source.setRegistrationHandler(handler: check); source.setEventHandler(handler: check)
+        source.setCancelHandler { @Sendable in _ = Darwin.close(dirFD) }; source.activate()
         defer { source.cancel(); cont.finish() }
         let proc = try launch(binary, arguments: arguments, logName: logName, environment: environment) { _ in cont.finish() }
-        do {
-            try await nextAirTTYTestEvent(events, "\(logName) ready at \(readyPath)", timeout: airTTYRealProcessTestHangLimit)
-        } catch AirTTYTestWaitError.streamFinished {
-            throw failure(logName)
-        }
+        do { try await nextAirTTYTestEvent(events, "\(logName) ready at \(readyPath)", timeout: airTTYRealProcessTestHangLimit) }
+        catch AirTTYTestWaitError.streamFinished { throw failure(logName) }
         guard proc.isRunning else { throw failure(logName) }
         return proc
     }
 
-    private func launch(
-        _ binary: URL, arguments: [String], logName: String, directory: URL? = nil,
-        environment: [String: String]? = nil, onExit: (@Sendable (Process) -> Void)? = nil
-    ) throws -> Process {
+    private func launch(_ binary: URL, arguments: [String], logName: String, directory: URL? = nil, environment: [String: String]? = nil, onExit: (@Sendable (Process) -> Void)? = nil) throws -> Process {
         let logFile = scratch.appendingPathComponent(logName + ".log")
         try Data().write(to: logFile)
         let out = try FileHandle(forWritingTo: logFile)
         defer { do { try out.close() } catch {} }
         let proc = Process()
-        proc.executableURL = binary
-        proc.arguments = arguments
-        proc.currentDirectoryURL = directory ?? scratch
-        proc.environment = environment
-        proc.standardOutput = out
-        proc.standardError = out
-        proc.terminationHandler = onExit
-        try proc.run()
-        processes.append(proc)
-        return proc
+        proc.executableURL = binary; proc.arguments = arguments; proc.currentDirectoryURL = directory ?? scratch
+        proc.environment = environment; proc.standardOutput = out; proc.standardError = out; proc.terminationHandler = onExit
+        try proc.run(); processes.append(proc); return proc
     }
 
     private func failure(_ logName: String) -> NSError {
         let url = scratch.appendingPathComponent(logName + ".log")
         let body: String
-        do { body = try String(contentsOf: url, encoding: .utf8) } catch { body = "(no log)" }
-        return NSError(domain: "TerminalCheckpointNetdFixture", code: 1, userInfo: [
-            NSLocalizedDescriptionKey: "\(logName) failed:\n\(body)"
-        ])
+        do { body = try String(contentsOf: url, encoding: .utf8) } catch { body = "(no log: \(error))" }
+        return NSError(domain: "TerminalCheckpointNetdFixture", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(logName) failed:\n\(body)"])
     }
 }
 #endif

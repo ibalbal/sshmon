@@ -114,9 +114,16 @@ final class TerminalRowModelTests: XCTestCase {
     func testCounterexample4TransformOnlyFastPathZeroReshapesAndSynchronizesAllCoordinates() throws {
         let model = TerminalRowModel()
         let ime = TerminalIMEComposition(text: "你好", selectedUTF16Range: 0..<2, insertionUTF16Offset: 2)
-        let presentation = TerminalRenderFixtureBuilder.makePresentation(
+        var presentation = TerminalRenderFixtureBuilder.makePresentation(
             cols: 20, rows: 4, scale: 2.0, subrowOffset: 0.0, isFocused: true, ime: ime
         )
+        // Reserve room for the `(top: 4, leading: 5)` inset shift so the 20x4 grid stays 1:1 unscaled.
+        let paddedDrawable = TerminalPixelSize(
+            width: presentation.transform.drawableSize.width + 10,
+            height: presentation.transform.drawableSize.height + 8
+        )
+        presentation.layout.layout.drawableSize = paddedDrawable
+        presentation.transform.drawableSize = paddedDrawable
         let frame = TerminalRenderFixtureBuilder.makeFrame(
             lines: ["Hello", "World", "Line2", "Line3"],
             cols: 20,

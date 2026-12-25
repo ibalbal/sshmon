@@ -11,7 +11,7 @@ final class ConnectionUnknownFieldTests: XCTestCase {
             typedEntries.count,
             ConnectionContractHarness.expectedGoldenCount - ConnectionContractHarness.expectedNullPlaceholderCount
         )
-        XCTAssertEqual(typedEntries.count, 134)
+        XCTAssertEqual(typedEntries.count, 135)
         XCTAssertEqual(typedEntries.filter { !$0.filename.contains("/") }.count, 63)
 
         for entry in typedEntries {

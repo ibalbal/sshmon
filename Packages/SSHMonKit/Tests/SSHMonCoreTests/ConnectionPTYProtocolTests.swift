@@ -108,12 +108,12 @@ final class ConnectionPTYProtocolTests: XCTestCase {
         await server.enqueue(scriptTicket, .response(body: ticket))
         await server.enqueue(
             scriptUpgrade("pty"),
-            .upgrade(streamFrame(8, session2) + route + streamFrame(8, histGen1) + streamFrame(1, Data("hist".utf8)) + streamFrame(3, Data(#"{"exitCode":0}"#.utf8)))
+            .upgrade(streamFrame(8, session2) + route + streamFrame(8, histGen1) + (try AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 100)) + streamFrame(1, Data("hist".utf8)) + streamFrame(3, Data(#"{"exitCode":0}"#.utf8)))
         )
         await server.enqueue(scriptTicket, .response(body: ticket))
         await server.enqueue(
             scriptUpgrade("pty"),
-            .upgrade(streamFrame(8, session3New) + route + streamFrame(8, freshGen1) + streamFrame(1, Data("ok".utf8)) + streamFrame(3, Data(#"{"exitCode":0}"#.utf8)))
+            .upgrade(streamFrame(8, session3New) + route + streamFrame(8, freshGen1) + (try AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)) + streamFrame(1, Data("ok".utf8)) + streamFrame(3, Data(#"{"exitCode":0}"#.utf8)))
         )
 
         let client = ConnectionClient(transport: server)
@@ -138,6 +138,7 @@ final class ConnectionPTYProtocolTests: XCTestCase {
                 return collected
             }
             XCTAssertEqual(resumedEvents, [
+                .outputSize(cols: 80, rows: 24, atOffset: 100),
                 .output(.init(bytes: Data("hist".utf8), kind: .replay, offsets: 100..<104, shellGeneration: 1)),
                 .replayEnded(at: 104)
             ])
@@ -157,6 +158,7 @@ final class ConnectionPTYProtocolTests: XCTestCase {
                 return collected
             }
             XCTAssertEqual(replacedEvents, [
+                .outputSize(cols: 80, rows: 24, atOffset: 0),
                 .output(.init(bytes: Data("ok".utf8), kind: .live, offsets: 0..<2, shellGeneration: 1))
             ])
             let replacedExit = try await replacedPTY.waitExit()
@@ -219,6 +221,7 @@ final class ConnectionPTYProtocolTests: XCTestCase {
             ("pty.shellGeneration", "p2/pty.control.replayBoundary.json"),
             ("pty.outputGeneration", "p2/pty.control.outputGeneration.json"),
             ("pty.shellGeneration", "p2/pty.control.outputGeneration.json"),
+            ("pty.outputSize", "p2/pty.control.outputSize.json"),
             ("pty.outputGeneration", "p2/pty.control.ackShellGeneration.json"),
             ("pty.shellGeneration", "p2/pty.control.ackShellGeneration.json"),
             ("pty.shellGeneration", "p2/pty.control.shellReplaced.json"),
@@ -241,6 +244,7 @@ final class ConnectionPTYProtocolTests: XCTestCase {
             "p2/pty.control.shellReplaced.json",
             "p2/pty.control.replayBoundary.json",
             "p2/pty.control.outputGeneration.json",
+            "p2/pty.control.outputSize.json",
             "p2/pty.control.closeDenied.json"
         ] {
             let server = ConnectionSocketScript()
@@ -292,6 +296,10 @@ final class ConnectionPTYProtocolTests: XCTestCase {
             #"{"type":"outputGeneration","atOffset":4096}"#,
             #"{"type":"outputGeneration","shellGeneration":0,"atOffset":4096}"#,
             #"{"type":"outputGeneration","shellGeneration":1,"atOffset":4095}"#,
+            #"{"type":"outputSize","cols":80,"rows":24}"#,
+            #"{"type":"outputSize","cols":1,"rows":24,"atOffset":4096}"#,
+            #"{"type":"outputSize","cols":80,"rows":0,"atOffset":4096}"#,
+            #"{"type":"outputSize","cols":80,"rows":24,"atOffset":4095}"#,
             #"{"type":"ackShellGeneration","shellGeneration":1}"#,
             #"{"type":"presence_update","writeMode":"exclusive"}"#,
             #"{"type":"presence_update","yourRole":"admin","writeMode":"exclusive"}"#,

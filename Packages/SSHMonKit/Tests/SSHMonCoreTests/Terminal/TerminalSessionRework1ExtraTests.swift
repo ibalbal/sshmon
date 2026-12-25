@@ -17,13 +17,14 @@ final class BlockingWriteTransport: TerminalPTYTransport {
     nonisolated var events: AsyncStream<AirTTYTerminalEvent> { fake.events }
     func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { await fake.start(intent, permit: permit) }
     func write(_ data: Data, token: TerminalWriteToken) async { await onWrite(data); await fake.write(data, token: token) }
-    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
-        await fake.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, size: size)
+    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, expectedReplayLeg: UInt64, expectedArbitrationEpoch: UInt64, size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool) async throws -> Bool {
+        await fake.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, expectedReplayLeg: expectedReplayLeg, expectedArbitrationEpoch: expectedArbitrationEpoch, size: size, isCurrent: isCurrent)
     }
     func writeImmediately(_ data: Data, forSessionID sid: String, token: TerminalWriteToken) async throws -> Bool {
         await fake.writeImmediately(data, forSessionID: sid, token: token)
     }
-    func resize(_ size: TerminalSize) async { await fake.resize(size) }
+    @discardableResult
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool { await fake.resize(size, token: token) }
     func reconnectNow() async { await fake.reconnectNow() }
     func detach() async { await fake.detach() }
     func close() async { await fake.close() }

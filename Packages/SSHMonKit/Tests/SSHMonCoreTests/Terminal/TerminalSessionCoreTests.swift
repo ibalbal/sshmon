@@ -361,13 +361,16 @@ final class TerminalSessionCoreTests: XCTestCase {
         let scheduler = ManualTerminalSessionScheduler()
         let demand = DemandLatch()
         let finalResizeExp = expectation(description: "transport received final 120x40 resize")
-        let remoteCallbackExp = expectation(description: "remote DECCOLM invoked sizeChanged callback")
+        let remoteCallbackExp = expectation(description: "host outputSize invoked sizeChanged callback")
         let callbacks = RecordedPlatformCallbacks(onSizeChanged: { size in
             if size == TerminalSize(cols: 132, rows: 40) { remoteCallbackExp.fulfill() }
         })
 
         let (session, fake) = makeSession(
-            script: [.attached(makeTestAttachedInfo())],
+            script: [
+                .attached(makeTestAttachedInfo()),
+                .controlChanged(AirTTYPTYControlState(role: .controller, writeMode: "exclusive", controllerDeviceName: "Mac"))
+            ],
             size: TerminalSize(cols: 80, rows: 24),
             callbacks: callbacks,
             scheduler: scheduler,
@@ -380,7 +383,7 @@ final class TerminalSessionCoreTests: XCTestCase {
         )
 
         session.start()
-        await demand.wait(count: 2)
+        await demand.wait(count: 3)
         await session.waitUntilParserIdle()
 
         session.resize(TerminalSize(cols: 90, rows: 25))
@@ -392,14 +395,22 @@ final class TerminalSessionCoreTests: XCTestCase {
 
         var frame = TerminalRenderFrame()
         XCTAssertTrue(session.renderSource.copyFrame(into: &frame))
-        XCTAssertEqual(frame.cols, 120)
-        XCTAssertEqual(frame.rows, 40)
+        XCTAssertEqual(frame.cols, 80, "Local resize must not mutate remote grid before host outputSize")
+        XCTAssertEqual(frame.rows, 24)
         XCTAssertTrue(callbacks.sizeChanges.isEmpty)
 
-        // Remote DECCOLM sequence triggers platformCallbacks.sizeChanged (132x40)
+        // Hosted DECCOLM sequence is ignored; host outputSize triggers grid mutation and sizeChanged callback.
         await fake.inject(.output(makeOutputSegment("\u{1b}[?3h", kind: .live, at: 0)))
-        await demand.wait(count: 3)
+        await demand.wait(count: 4)
+        await session.waitUntilParserIdle()
+        XCTAssertTrue(callbacks.sizeChanges.isEmpty)
+
+        await fake.inject(.outputSize(cols: 132, rows: 40, atOffset: 5))
+        await demand.wait(count: 5)
         await fulfillment(of: [remoteCallbackExp], timeout: 5.0)
+        XCTAssertTrue(session.renderSource.copyFrame(into: &frame))
+        XCTAssertEqual(frame.cols, 132)
+        XCTAssertEqual(frame.rows, 40)
         XCTAssertEqual(callbacks.sizeChanges, [TerminalSize(cols: 132, rows: 40)])
 
         await session.detach()

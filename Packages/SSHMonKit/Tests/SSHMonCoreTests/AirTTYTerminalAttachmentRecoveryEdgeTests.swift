@@ -201,6 +201,7 @@ final class AirTTYTerminalAttachmentRecoveryEdgeTests: XCTestCase {
             let head1 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-se", resumed: false, replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             await server.enqueue("GET /v1/conn/stream/pty?ticket=tse1", .upgrade(head1, allowClientDisconnect: true))
 
             // Reconnect SSE on the SAME epoch with 30 subsequent daemonStatus events immediately after headers!
@@ -213,6 +214,7 @@ final class AirTTYTerminalAttachmentRecoveryEdgeTests: XCTestCase {
             let head2 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-se", resumed: true, replayFrom: 15, replayUntil: 15)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 15)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 15)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("ok".utf8))
                 + AttachmentWireFixture.exitControlFrame(0)
             await server.enqueue("GET /v1/conn/stream/pty?ticket=tse2", .upgrade(head2))
@@ -248,7 +250,7 @@ final class AirTTYTerminalAttachmentRecoveryEdgeTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1")
+            _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1"); _ = try await puller.next("outputSize 1")
             let sse1 = try await server.request(scriptEvents, index: 0, timeout: .seconds(5))
             let pty1 = try await server.request("GET /v1/conn/stream/pty?ticket=tse1", timeout: .seconds(5))
 

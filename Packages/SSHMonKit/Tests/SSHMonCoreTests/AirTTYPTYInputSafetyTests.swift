@@ -20,6 +20,7 @@ final class AirTTYPTYInputSafetyTests: XCTestCase {
             await server.enqueue(scriptTicket, try AttachmentWireFixture.ticketReply(sessionID: "s-c2", ticket: "tc2"))
             let head = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-c2", resumed: false, replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame() + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             await server.enqueue("GET /v1/conn/stream/pty?ticket=tc2", .upgrade(head, allowClientDisconnect: true))
 
             let l2HasShellReplaced = ConnectionScriptGate()
@@ -37,14 +38,14 @@ final class AirTTYPTYInputSafetyTests: XCTestCase {
                 service: client, target: connectionTestTarget, size: connectionTestSize,
                 term: "xterm", requestContext: .init(source: .background)
             )
-            // L2 enqueues: 1=attached, 2=controlChanged, 3=replayEnded, 4=output("pre"), 5=shellReplaced(2).
+            // L2 enqueues: 1=attached, 2=controlChanged, 3=replayEnded, 4=outputSize, 5=output("pre"), 6=shellReplaced(2).
             attachment.setL2BufferHooks(AirTTYStreamBufferHooks(onEnqueue: { _ in
-                if l2EnqueueCount.increment() >= 5 { l2HasShellReplaced.release() }
+                if l2EnqueueCount.increment() >= 6 { l2HasShellReplaced.release() }
             }))
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd")
+            _ = try await puller.next("attached"); _ = try await puller.next("ctrl"); _ = try await puller.next("replayEnd"); _ = try await puller.next("outputSize")
             let pty = try await server.request("GET /v1/conn/stream/pty?ticket=tc2", timeout: .seconds(5))
 
             // Send live output + shellReplaced(2); pause consumer so both sit enqueued in L2.

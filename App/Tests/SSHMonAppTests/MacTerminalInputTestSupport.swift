@@ -53,6 +53,7 @@ final class StubMacTerminalSurfaceHost: NSView, MacTerminalSurfaceHosting {
     private(set) var imeHistory: [TerminalIMEComposition?] = []
     private(set) var interactionHistory: [MacTerminalInteractionChange] = []
     private(set) var subrowOffsets: [Double] = []
+    private(set) var panOffsets: [TerminalPoint] = []
     private(set) var appliedLayouts: [TerminalLayoutPresentation] = []
     private(set) var appearanceUpdates: [(TerminalAppearancePresentation, TerminalAccessibilityPreferences)] = []
     private(set) var policyUpdates: [TerminalSurfacePolicyState] = []
@@ -93,6 +94,33 @@ final class StubMacTerminalSurfaceHost: NSView, MacTerminalSurfaceHosting {
 
     func updateSubrowOffset(_ subrowOffset: Double) {
         subrowOffsets.append(subrowOffset)
+    }
+
+    private(set) var requestedPanOffset: TerminalPoint = .zero
+
+    func updateViewportPanOffset(_ panOffset: TerminalPoint) {
+        let maxPan = latestPresentedSnapshot?.layout.viewportTransform.maxPanOffset ?? .zero
+        let clamped = TerminalPoint(
+            x: min(maxPan.x, max(0.0, panOffset.x.isFinite ? panOffset.x : 0.0)),
+            y: min(maxPan.y, max(0.0, panOffset.y.isFinite ? panOffset.y : 0.0))
+        )
+        requestedPanOffset = clamped
+        panOffsets.append(clamped)
+    }
+
+    @discardableResult
+    func adjustViewportPanOffset(deltaX: Double, deltaY: Double) -> TerminalPoint {
+        let transform = latestPresentedSnapshot?.layout.viewportTransform ?? .identity
+        let cur = requestedPanOffset
+        let safeDX = deltaX.isFinite ? deltaX : 0.0
+        let safeDY = deltaY.isFinite ? deltaY : 0.0
+        let targetX = transform.canPanHorizontally ? min(transform.maxPanOffset.x, max(0.0, cur.x + safeDX)) : cur.x
+        let targetY = transform.canPanVertically ? min(transform.maxPanOffset.y, max(0.0, cur.y + safeDY)) : cur.y
+        let consumed = TerminalPoint(x: targetX - cur.x, y: targetY - cur.y)
+        if abs(consumed.x) > 1e-4 || abs(consumed.y) > 1e-4 {
+            updateViewportPanOffset(TerminalPoint(x: targetX, y: targetY))
+        }
+        return consumed
     }
 
     func applyLayout(_ layout: TerminalLayoutPresentation) {

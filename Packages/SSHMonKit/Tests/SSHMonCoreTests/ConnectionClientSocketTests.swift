@@ -329,8 +329,10 @@ final class ConnectionClientSocketTests: XCTestCase {
             let initial = streamFrame(8, session)
                 + streamFrame(8, try wireFixture("stream.pty.route.json"))
             let replay = streamFrame(8, generation)
+                + (try AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: entry.replayFrom))
                 + streamFrame(1, Data("pre".utf8))
                 + streamFrame(8, try wireFixture("p1-03g/pty-overflow-reset.json"))
+                + (try AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: max(entry.replayFrom + 3, 4096)))
                 + streamFrame(1, Data("12".utf8))
                 + streamFrame(1, Data("345real".utf8))
             await server.enqueue(scriptUpgrade("pty"), .upgrade(initial + replay))
@@ -460,16 +462,8 @@ final class ConnectionClientSocketTests: XCTestCase {
         )
         defer { stream.close() }
         let peer = try await server.request(scriptUpgrade("sftp"))
-        do {
-            try await peer.waitForResponseComplete()
-            XCTFail("Expected script error to propagate through waitForResponseComplete")
-        } catch is ScriptFailure {
-        }
-        do {
-            try await server.finish()
-            XCTFail("Expected script error to propagate through finish()")
-        } catch is ScriptFailure {
-        }
+        do { try await peer.waitForResponseComplete(); XCTFail("Expected script error via waitForResponseComplete") } catch is ScriptFailure {}
+        do { try await server.finish(); XCTFail("Expected script error via finish()") } catch is ScriptFailure {}
     }
 }
 
@@ -498,7 +492,5 @@ private actor SocketReadProgress {
 }
 
 func collectBytes(_ stream: AsyncStream<Data>) async -> Data {
-    var bytes = Data()
-    for await part in stream { bytes.append(part) }
-    return bytes
+    var bytes = Data(); for await part in stream { bytes.append(part) }; return bytes
 }
