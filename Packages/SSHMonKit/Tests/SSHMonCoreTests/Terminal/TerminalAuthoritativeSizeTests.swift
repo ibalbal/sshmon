@@ -81,7 +81,9 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
             .output(.init(bytes: Data("ok".utf8), kind: .live, offsets: 100..<102, shellGeneration: 1))
         ])
 
-        // Overflow reset at SAME offset with ZERO recoveryBytes MUST ALSO invalidate authoritative size (P1 #2)!
+        // Overflow reset at SAME offset with ZERO recoveryBytes MUST ALSO invalidate authoritative size (P1 #2)
+        // AND clear any pipelined future `outputSize` boundaries so post-overflow `outputSize(atOffset: 102)` never falsely regresses!
+        XCTAssertEqual(try splitter.applyOutputSize(.init(cols: 150, rows: 45, atOffset: 200)), [])
         XCTAssertEqual(try splitter.applyOverflowReset(baseOffset: 102, recoveryBytes: 0), [])
         XCTAssertThrowsError(try splitter.splitData(Data("stale".utf8))) { error in
             XCTAssertEqual((error as? AirTTYConnError)?.retryable, false)
@@ -134,9 +136,10 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
         ])
         let core = makeCore(transport: transport, initialSize: TerminalSize(cols: 80, rows: 24))
         core.start()
-        try await waitForState("authoritative grid 94x37") {
-            core.state.gridSize == TerminalSize(cols: 94, rows: 37) && core.state.canWrite
+        let gridReady = await waitUntil(core, timeoutSeconds: 5.0) {
+            $0.state.gridSize == TerminalSize(cols: 94, rows: 37) && $0.state.canWrite
         }
+        XCTAssertTrue(gridReady, "authoritative grid 94x37")
         await core.waitUntilParserIdle()
         let baselineResizes = (await transport.calls).compactMap { if case .resize(let s) = $0 { return s }; return nil }
         let dirtyBeforeTheme = core.driver.checkpointController.dirtySequence
@@ -150,17 +153,15 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
         let resizesAfterTheme = (await transport.calls).compactMap { if case .resize(let s) = $0 { return s }; return nil }
         XCTAssertEqual(resizesAfterTheme.count, baselineResizes.count)
 
-        // Deterministic Interleaving #1: enqueue cfg1 (120x40), wait until inputGate records 120x40,
-        // then enqueue cfg2 (120x40 theme) and wait deterministically until rev 3 is recorded before resuming.
+        // Deterministic Interleaving #1: ordered MainActor FIFO submission while parserQueue is suspended.
         let cfg1 = makeConfig(revision: 2, cols: 120, rows: 40, themeSeed: 1)
         let cfg2 = makeConfig(revision: 3, cols: 120, rows: 40, themeSeed: 2)
-        let (r1, r2) = try await withSuspendedParserQueue(core) {
-            let t1 = Task { @MainActor in await core.applyConfiguration(cfg1) }
-            try await waitForState("cfg1 recorded on inputGate") { core.driver.inputGate.highestSubmittedConfigRevision == 2 }
-            let t2 = Task { @MainActor in await core.applyConfiguration(cfg2) }
-            try await waitForState("cfg2 recorded on inputGate") { core.driver.inputGate.highestSubmittedConfigRevision == 3 }
-            return (t1, t2)
-        }
+        let queue = core.driver.parserQueue
+        queue.suspend()
+        let r1 = Task { @MainActor in await core.applyConfiguration(cfg1) }
+        let r2 = Task { @MainActor in await core.applyConfiguration(cfg2) }
+        let resume1 = Task { @MainActor in queue.resume() }
+        await resume1.value
         let (v1, v2) = await (r1.value, r2.value)
         XCTAssertEqual(v1, .superseded)
         XCTAssertEqual(v2, .applied)
@@ -169,14 +170,12 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
         XCTAssertEqual(sent1.last, TerminalSize(cols: 120, rows: 40))
         XCTAssertEqual(core.state.gridSize, TerminalSize(cols: 94, rows: 37))
 
-        // Deterministic Interleaving #2: enqueue cfg3 (125x41), wait until rev 4 recorded, then immediately core.resize(140x50).
+        // Deterministic Interleaving #2: cfg3 (125x41) followed by ordered core.resize(140x50) before resuming parserQueue.
         let cfg3 = makeConfig(revision: 4, cols: 125, rows: 41, themeSeed: 3)
-        let cfgTask = try await withSuspendedParserQueue(core) {
-            let task = Task { @MainActor in await core.applyConfiguration(cfg3) }
-            try await waitForState("cfg3 recorded on inputGate") { core.driver.inputGate.highestSubmittedConfigRevision == 4 }
-            core.resize(TerminalSize(cols: 140, rows: 50))
-            return task
-        }
+        queue.suspend()
+        let cfgTask = Task { @MainActor in await core.applyConfiguration(cfg3) }
+        let mergeAndResume = Task { @MainActor in core.resize(TerminalSize(cols: 140, rows: 50)); queue.resume() }
+        await mergeAndResume.value
         _ = await cfgTask.value
         await core.driver.writer.drain()
         let sent2 = (await transport.calls).compactMap { if case .resize(let s) = $0 { return s }; return nil }
@@ -194,12 +193,15 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
         ])
         let sameCore = makeCore(transport: sameHandleTransport, initialSize: TerminalSize(cols: 80, rows: 24))
         sameCore.start()
-        try await waitForState("same-handle shared observer online") { sameCore.state.controlState == sharedObserver && sameCore.state.canWrite }
+        let sameOnline = await waitUntil(sameCore, timeoutSeconds: 5.0) { $0.state.controlState == sharedObserver && $0.state.canWrite }
+        XCTAssertTrue(sameOnline, "same-handle shared observer online")
         await sameHandleTransport.inject(.reconnecting(attempt: 1, retryInSeconds: 1.0))
-        try await waitForState("same-handle reconnecting") { sameCore.state.link == .reconnecting(attempt: 1, retryIn: 1.0) }
+        let sameReconnecting = await waitUntil(sameCore, timeoutSeconds: 5.0) { $0.state.link == .reconnecting(attempt: 1, retryIn: 1.0) }
+        XCTAssertTrue(sameReconnecting, "same-handle reconnecting")
         sameCore.resize(TerminalSize(cols: 120, rows: 40))
         await sameHandleTransport.inject(.reconnected)
-        try await waitForState("same-handle reconnected") { if case .attached = sameCore.state.link { return true }; return false }
+        let sameReconnected = await waitUntil(sameCore, timeoutSeconds: 5.0) { if case .attached = $0.state.link { return true }; return false }
+        XCTAssertTrue(sameReconnected, "same-handle reconnected")
         await sameCore.waitUntilParserIdle(); await sameCore.driver.writer.drain()
         let afterSameReconnect = (await sameHandleTransport.calls).compactMap { if case .resize(let s) = $0 { return s }; return nil }
         XCTAssertTrue(afterSameReconnect.isEmpty, "Same-handle shared observer reconnect must NOT submit offline layout revision")
@@ -212,12 +214,14 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
         ])
         let core = makeCore(transport: transport, initialSize: TerminalSize(cols: 80, rows: 24))
         core.start()
-        try await waitForState("entered daemonRestarting") { core.state.link == .daemonRestarting }
+        let restarting = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.link == .daemonRestarting }
+        XCTAssertTrue(restarting, "entered daemonRestarting")
         core.resize(TerminalSize(cols: 120, rows: 40))
         await transport.inject(.attached(makeAttachedInfo(sessionID: "s-sh2")))
         await transport.inject(.controlChanged(sharedObserver))
         await transport.inject(.replayEnded(at: 0))
-        try await waitForState("reconnected as shared observer") { core.state.controlState == sharedObserver }
+        let reconnectedShared = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.controlState == sharedObserver }
+        XCTAssertTrue(reconnectedShared, "reconnected as shared observer")
         await core.waitUntilParserIdle(); await core.driver.writer.drain()
         let afterReconnect = (await transport.calls).compactMap { if case .resize(let s) = $0 { return s }; return nil }
         XCTAssertTrue(afterReconnect.isEmpty, "Replacement shared observer reconnect must NOT auto-submit offline revision")
@@ -233,6 +237,7 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
             let fake: FakeTerminalPTYTransport
             let attempts = OSAllocatedUnfairLock(initialState: [(TerminalSize, UInt64)]())
             let rejectLeg0 = OSAllocatedUnfairLock(initialState: false)
+            let leg1Attempted = ConnectionScriptGate()
             init(_ fake: FakeTerminalPTYTransport) { self.fake = fake }
             nonisolated var events: AsyncStream<AirTTYTerminalEvent> { fake.events }
             func start(_ i: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { await fake.start(i, permit: permit) }
@@ -242,6 +247,7 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
             @discardableResult
             func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool {
                 attempts.withLock { $0.append((size, token.replayLeg)) }
+                if token.replayLeg == 1 { leg1Attempted.release() }
                 if token.replayLeg == 0 && rejectLeg0.withLock({ $0 }) { return false }
                 return await fake.resize(size, token: token)
             }
@@ -254,6 +260,7 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
             .replayEnded(at: 0)
         ])
         let transport = RejectLeg0Transport(fake)
+        defer { transport.leg1Attempted.release() }
         let core = TerminalSessionCore(
             transport: transport, appearance: makeIsolatedAppearance(),
             checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
@@ -261,7 +268,8 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
             initialSize: TerminalSize(cols: 80, rows: 24)
         )
         core.start()
-        try await waitForState("controller online") { core.state.canWrite }
+        let online = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.canWrite }
+        XCTAssertTrue(online, "controller online")
         // 1. Controller submits 120x40 (now localLayoutRevision == lastSubmittedResizeRevision == 1).
         core.resize(TerminalSize(cols: 120, rows: 40))
         await core.driver.writer.drain()
@@ -270,10 +278,12 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
         // 2. Demote, another controller resizes host to 160x48, arm leg-0 rejection, then auto-promote WITHOUT local layout change!
         await fake.inject(.controlChanged(Self.observer))
         await fake.inject(.outputSize(cols: 160, rows: 48, atOffset: 0))
-        try await waitForState("demoted at 160x48") { core.state.gridSize == TerminalSize(cols: 160, rows: 48) && !core.state.canWrite }
+        let demoted = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.gridSize == TerminalSize(cols: 160, rows: 48) && !$0.state.canWrite }
+        XCTAssertTrue(demoted, "demoted at 160x48")
         transport.rejectLeg0.withLock { $0 = true }
         await fake.inject(.controlChanged(Self.controller))
-        try await waitForState("auto-promoted") { core.state.canWrite }
+        let promoted = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.canWrite }
+        XCTAssertTrue(promoted, "auto-promoted")
         try await withAirTTYTestDeadline("failed promotion sync drains without looping") {
             await core.driver.writer.drain()
         }
@@ -281,18 +291,18 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
 
         // 3. Core catches up to replayLeg 1 -> retained promotion obligation retries ONCE and succeeds with 120x40 (R2 P1 #2)!
         await fake.inject(.replayLegChanged(leg: 1, inReplay: false))
-        try await waitForState("leg-1 forced promotion retry succeeded") {
-            transport.attempts.withLock { $0.count == 3 }
-        }
+        try await transport.leg1Attempted.wait("leg-1 forced promotion retry succeeded", timeout: .seconds(5))
         await core.driver.writer.drain()
         let all = transport.attempts.withLock { $0 }
+        XCTAssertEqual(all.count, 3)
         XCTAssertEqual(all[2].0, TerminalSize(cols: 120, rows: 40)); XCTAssertEqual(all[2].1, 1)
 
         // 4. Replay-blocked promotion -> demotion back to shared observer with unchanged submitted revision MUST NOT emit
         // a stale forced resize once replay ends (R3 P1 #2)!
         let sharedObserver = AirTTYPTYControlState(role: .observer, writeMode: "shared", controllerDeviceName: "OtherMac")
         await fake.inject(.controlChanged(sharedObserver))
-        try await waitForState("demoted to shared observer") { core.state.controlState == sharedObserver }
+        let becameShared = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.controlState == sharedObserver }
+        XCTAssertTrue(becameShared, "demoted to shared observer")
         await fake.inject(.replayLegChanged(leg: 2, inReplay: true))
         await fake.inject(.controlChanged(Self.controller))
         await fake.inject(.controlChanged(sharedObserver))
@@ -307,6 +317,7 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
             let fake: FakeTerminalPTYTransport
             let attempts = OSAllocatedUnfairLock(initialState: [(TerminalSize, UInt64)]())
             let acceptFromLeg = OSAllocatedUnfairLock(initialState: UInt64(1))
+            let leg1Attempted = ConnectionScriptGate()
             init(_ fake: FakeTerminalPTYTransport) { self.fake = fake }
             nonisolated var events: AsyncStream<AirTTYTerminalEvent> { fake.events }
             func start(_ i: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { await fake.start(i, permit: permit) }
@@ -316,6 +327,7 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
             @discardableResult
             func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool {
                 attempts.withLock { $0.append((size, token.replayLeg)) }
+                if token.replayLeg == 1 { leg1Attempted.release() }
                 guard token.replayLeg >= acceptFromLeg.withLock({ $0 }) else { return false }
                 return await fake.resize(size, token: token)
             }
@@ -328,6 +340,7 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
             .replayEnded(at: 0)
         ])
         let transport = RejectOnceLeg0Transport(fake)
+        defer { transport.leg1Attempted.release() }
         let core = TerminalSessionCore(
             transport: transport, appearance: makeIsolatedAppearance(),
             checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil,
@@ -335,7 +348,8 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
             initialSize: TerminalSize(cols: 80, rows: 24)
         )
         core.start()
-        try await waitForState("controller online") { core.state.canWrite }
+        let online = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.canWrite }
+        XCTAssertTrue(online, "controller online")
         await core.waitUntilParserIdle()
 
         // Leg-0 resize returns false -> MUST NOT busy-loop and drain() MUST complete after exactly 1 attempt (P1 #3)!
@@ -350,9 +364,7 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
 
         // Advancing replayLeg to 1 supplies a new admission identity -> writer automatically retries once and succeeds!
         await fake.inject(.replayLegChanged(leg: 1, inReplay: false))
-        try await waitForState("leg-1 retry succeeded") {
-            transport.attempts.withLock { $0.count == 2 }
-        }
+        try await transport.leg1Attempted.wait("leg-1 retry succeeded", timeout: .seconds(5))
         await core.driver.writer.drain()
         let finalAttempts = transport.attempts.withLock { $0 }
         XCTAssertEqual(finalAttempts.count, 2)
@@ -372,18 +384,15 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
         ])
         let core = makeCore(transport: transport, initialSize: TerminalSize(cols: 80, rows: 24))
         core.start()
-        try await waitForState("attached as observer") { core.state.controlState == Self.observer }
+        let obsReady = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.controlState == Self.observer }
+        XCTAssertTrue(obsReady, "attached as observer")
         await core.waitUntilParserIdle()
 
         core.resize(TerminalSize(cols: 120, rows: 40))
-        let claimTask = Task { await core.requestControl() }
-        try await waitForState("claimControl recorded with 120x40") {
-            let calls = await transport.calls
-            return calls.contains(.claimControl("s-imm", 1, TerminalSize(cols: 120, rows: 40)))
-        }
-        await transport.inject(.controlChanged(Self.controller))
-        let result = await claimTask.value
+        let result = await core.requestControl()
         XCTAssertEqual(result, .submitted)
+        let calls = await transport.calls
+        XCTAssertTrue(calls.contains(.claimControl("s-imm", 1, TerminalSize(cols: 120, rows: 40))))
         await core.detach()
     }
 
@@ -398,9 +407,10 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
         ])
         let core = makeCore(transport: transport, initialSize: TerminalSize(cols: 80, rows: 24))
         core.start()
-        try await waitForState("parsed DECCOLM and presence") {
-            core.metrics.parsedOffset >= 16 && core.state.controlState?.role == .observer
+        let parsed = await waitUntil(core, timeoutSeconds: 5.0) {
+            $0.metrics.parsedOffset >= 16 && $0.state.controlState?.role == .observer
         }
+        XCTAssertTrue(parsed, "parsed DECCOLM and presence")
         await core.waitUntilParserIdle()
         XCTAssertEqual(core.state.gridSize, TerminalSize(cols: 94, rows: 37))
         await core.detach()
@@ -423,7 +433,8 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
             restorationMode: .historyOnly, initialSize: TerminalSize(cols: 80, rows: 24)
         )
         historyCore.start()
-        try await waitForState("historyOnly published") { historyCore.state.isHistoryOnly }
+        let histPublished = await waitUntil(historyCore, timeoutSeconds: 5.0) { $0.state.isHistoryOnly }
+        XCTAssertTrue(histPublished, "historyOnly published")
         let res = await historyCore.applyConfiguration(makeConfig(revision: 1, cols: 112, rows: 34, themeSeed: 0))
         XCTAssertEqual(res, .applied)
         await historyCore.waitUntilParserIdle()
@@ -466,20 +477,5 @@ final class TerminalAuthoritativeSizeTests: XCTestCase {
             revision: revision, layout: layout, palette: palette,
             scrollbackLines: 10_000, cursorStyle: .steadyBlock, osc52Policy: .allow
         )
-    }
-
-    private func withSuspendedParserQueue<T>(_ core: TerminalSessionCore, _ body: () async throws -> T) async throws -> T {
-        core.driver.parserQueue.suspend()
-        defer { core.driver.parserQueue.resume() }
-        return try await body()
-    }
-
-    private func waitForState(_ label: String, predicate: @escaping @MainActor () async -> Bool) async throws {
-        try await withAirTTYTestDeadline(label, timeout: .seconds(5)) {
-            while !(await predicate()) {
-                try Task.checkCancellation()
-                await Task.yield()
-            }
-        }
     }
 }

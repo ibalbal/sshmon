@@ -36,6 +36,7 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
     private var stagedAdoptedInput: Data?
     private var isQueueingInput = false
     private var writeAction: (@Sendable (Data) async -> Void)?
+    private var resizeAction: (@Sendable (TerminalSize) async -> Void)?
     private var _isDetached = false
     private var _detachCount = 0
     private var _isClosed = false
@@ -214,6 +215,9 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
     public func setWriteAction(_ action: @escaping @Sendable (Data) async -> Void) {
         lock.airttySync { writeAction = action }
     }
+    public func setResizeAction(_ action: @escaping @Sendable (TerminalSize) async -> Void) {
+        lock.airttySync { resizeAction = action }
+    }
 
     public func write(_ data: Data) async throws {
         _ = try await write(data, canQueue: true, forGeneration: nil)
@@ -357,10 +361,12 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
     }
 
     public func resize(_ size: TerminalSize) async throws {
-        try lock.airttySync {
+        let action: (@Sendable (TerminalSize) async -> Void)? = try lock.airttySync {
             _resizedSizes.append(size)
             if let error = airttyPopFirst(&resizeErrors) { throw error }
+            return resizeAction
         }
+        await action?(size)
     }
 
     func resize(_ size: TerminalSize, token: TerminalWriteToken) async throws -> Bool {
@@ -379,19 +385,21 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
             )
         }
         guard initial.eligible, token.isCurrent() else { return false }
-        return try lock.airttySync {
+        let (accepted, action) = try lock.airttySync { () -> (Bool, (@Sendable (TerminalSize) async -> Void)?) in
             if let requiredEpoch = token.requiredControllerArbitrationEpoch {
-                guard currentControl.role == .controller, currentArbitrationEpoch == requiredEpoch else { return false }
+                guard currentControl.role == .controller, currentArbitrationEpoch == requiredEpoch else { return (false, nil) }
             }
             guard inputState == .active, !_isClosed, currentControl.canWrite,
                   token.handleID == clientInstanceID,
                   currentReplayLeg == initial.replayLeg,
                   currentShellGeneration == initial.generation,
-                  currentArbitrationEpoch == initial.arbitrationEpoch else { return false }
+                  currentArbitrationEpoch == initial.arbitrationEpoch else { return (false, nil) }
             _resizedSizes.append(size)
             if let error = airttyPopFirst(&resizeErrors) { throw error }
-            return true
+            return (true, resizeAction)
         }
+        if accepted { await action?(size) }
+        return accepted
     }
 
     func detachForTermination() async { _ = detach(preservePending: false) }

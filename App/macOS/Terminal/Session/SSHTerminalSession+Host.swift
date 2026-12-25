@@ -23,6 +23,7 @@ extension SSHTerminalSession {
         host.onSwitchTab = { [weak self] delta in self?.onTabShortcut?(.stepTab(delta)) }
         host.onSelectTab = { [weak self] index in self?.onTabShortcut?(.selectIndex(index)) }
         host.onAppearanceChanged = { [weak self] in self?.refreshAppearance() }
+        host.onLocalViewportSizeChanged = { [weak self] _ in self?.syncDisplayedDimensions() }
         if owningSplitContainer == nil {
             host.onNewTabInDirectory = onOpenTabInCurrentDirectory == nil
                 ? nil

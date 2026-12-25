@@ -218,12 +218,6 @@ final class TerminalSessionInputGate: Sendable {
         }
     }
 
-    #if DEBUG
-    var highestSubmittedConfigRevision: UInt64? {
-        lock.withLock { $0.configuration.highestValidRevision }
-    }
-    #endif
-
     func onAdmissionChanged(_ handler: @escaping @Sendable () -> Void) {
         lock.withLock { $0.onAdmissionChanged = handler }
     }

@@ -126,8 +126,6 @@ extension SSHTerminalSession {
     final class ViewportDimensionsState {
         var columns = 80
         var rows = 24
-        var localColumns = 80
-        var localRows = 24
     }
 
     /// SSH reconnect and port-forward chrome. Paste, copy, toast, OSC 52, and the sticky

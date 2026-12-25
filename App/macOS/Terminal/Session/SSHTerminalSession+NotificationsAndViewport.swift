@@ -146,13 +146,11 @@ extension SSHTerminalSession {
     }
 
     /// Single projection point keeping `dimensionsState` synchronized with authoritative
-    /// `remoteGridSize` while attached and local viewport capacity while detached.
+    /// `remoteGridSize` while attached and `host.localViewportSize` while detached.
     func syncDisplayedDimensions() {
-        let layout = terminal.currentLayout
-        if dimensionsState.localColumns != layout.columns { dimensionsState.localColumns = layout.columns }
-        if dimensionsState.localRows != layout.rows { dimensionsState.localRows = layout.rows }
-        let displayCols = remoteGridSize?.cols ?? layout.columns
-        let displayRows = remoteGridSize?.rows ?? layout.rows
+        let local = host.localViewportSize
+        let displayCols = remoteGridSize?.cols ?? local.cols
+        let displayRows = remoteGridSize?.rows ?? local.rows
         if columns != displayCols { columns = displayCols }
         if rows != displayRows { rows = displayRows }
     }
