@@ -307,11 +307,17 @@ func issuePeerPTYTicket(t *testing.T, s *Service) conn.TicketResponse {
 
 func nextPeerPTYControl[T any](t *testing.T, wire io.Reader) T {
 	t.Helper()
-	kind, payload, err := frame.Read(wire)
-	if err != nil || kind != proto.PTYFrameControl {
-		t.Fatalf("expected PTY control frame, got %d %q %v", kind, payload, err)
+	for {
+		kind, payload, err := frame.Read(wire)
+		if err != nil || kind != proto.PTYFrameControl {
+			t.Fatalf("expected PTY control frame, got %d %q %v", kind, payload, err)
+		}
+		var want T
+		if _, isSize := any(want).(proto.PTYOutputSizePayload); !isSize && controlType(payload) == proto.PTYControlOutputSize {
+			continue
+		}
+		return decodeHTTPContract[T](t, payload)
 	}
-	return decodeHTTPContract[T](t, payload)
 }
 
 func checkPeerPTYRoute(t *testing.T, wire io.Reader, want proto.RouteKind) {

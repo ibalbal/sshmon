@@ -120,16 +120,42 @@ func (h *deterministicGenHandle) Close() error                   { h.Terminate()
 
 func readOutputGenFrame(t *testing.T, c *ptyTestClient, wantGen, wantOffset uint64) {
 	t.Helper()
-	ft, payload := c.readFrameBounded(t, defaultTestTimeout)
-	if ft != proto.PTYFrameControl {
-		t.Fatalf("expected outputGeneration control, got ft=%d payload=%q", ft, payload)
-	}
-	var msg proto.PTYOutputGenerationPayload
-	if err := json.Unmarshal(payload, &msg); err != nil {
-		t.Fatalf("decode outputGeneration %q: %v", payload, err)
-	}
-	if msg.ShellGeneration != wantGen || msg.AtOffset != wantOffset {
-		t.Fatalf("outputGeneration = %+v, want gen=%d atOffset=%d", msg, wantGen, wantOffset)
+	sawSize := false
+	for {
+		ft, payload := c.readFrameBounded(t, defaultTestTimeout)
+		if ft != proto.PTYFrameControl {
+			t.Fatalf("expected outputGeneration control, got ft=%d payload=%q", ft, payload)
+		}
+		var header struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(payload, &header); err != nil {
+			t.Fatalf("decode control %q: %v", payload, err)
+		}
+		if header.Type == proto.PTYControlOutputSize {
+			if sawSize {
+				t.Fatalf("duplicate outputSize before outputGeneration: %s", payload)
+			}
+			var size proto.PTYOutputSizePayload
+			if err := json.Unmarshal(payload, &size); err != nil || size.AtOffset != wantOffset {
+				t.Fatalf("outputSize before outputGeneration = %s (%v), want atOffset=%d", payload, err, wantOffset)
+			}
+			sawSize = true
+			continue
+		}
+		// Presence is coalesced attachment state and can sit between the size
+		// announcement and the generation of the next bytes.
+		if header.Type == proto.PTYControlPresenceUpdate {
+			continue
+		}
+		var msg proto.PTYOutputGenerationPayload
+		if err := json.Unmarshal(payload, &msg); err != nil {
+			t.Fatalf("decode outputGeneration %q: %v", payload, err)
+		}
+		if msg.ShellGeneration != wantGen || msg.AtOffset != wantOffset {
+			t.Fatalf("outputGeneration = %+v, want gen=%d atOffset=%d", msg, wantGen, wantOffset)
+		}
+		return
 	}
 }
 
@@ -143,21 +169,55 @@ func readDataExactFrame(t *testing.T, c *ptyTestClient, want string) {
 
 func readControlType(t *testing.T, c *ptyTestClient, wantType string) proto.PTYControlPayload {
 	t.Helper()
-	ft, payload := c.readFrameBounded(t, defaultTestTimeout)
-	if ft != proto.PTYFrameControl {
-		t.Fatalf("expected control %q, got ft=%d payload=%q", wantType, ft, payload)
+	sawSize := false
+	for {
+		ft, payload := c.readFrameBounded(t, defaultTestTimeout)
+		if ft != proto.PTYFrameControl {
+			t.Fatalf("expected control %q, got ft=%d payload=%q", wantType, ft, payload)
+		}
+		var header struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(payload, &header); err != nil {
+			t.Fatalf("control = %s (%v), want type %q", payload, err, wantType)
+		}
+		if header.Type == proto.PTYControlOutputSize && wantType != proto.PTYControlOutputSize {
+			if sawSize {
+				t.Fatalf("duplicate outputSize while waiting for %q: %s", wantType, payload)
+			}
+			var size proto.PTYOutputSizePayload
+			if err := json.Unmarshal(payload, &size); err != nil {
+				t.Fatalf("invalid outputSize while waiting for %q: %s (%v)", wantType, payload, err)
+			}
+			sawSize = true
+			continue
+		}
+		var ctrl proto.PTYControlPayload
+		if err := json.Unmarshal(payload, &ctrl); err != nil {
+			t.Fatalf("control = %s (%v), want type %q", payload, err, wantType)
+		}
+		if ctrl.Type != wantType {
+			t.Fatalf("control = %s, want type %q", payload, wantType)
+		}
+		return ctrl
 	}
-	var ctrl proto.PTYControlPayload
-	if err := json.Unmarshal(payload, &ctrl); err != nil || ctrl.Type != wantType {
-		t.Fatalf("control = %s (%v), want type %q", payload, err, wantType)
-	}
-	return ctrl
 }
 
 func readPongBounded(t *testing.T, c *ptyTestClient) {
 	t.Helper()
-	ft, payload := c.readFrameBounded(t, defaultTestTimeout)
-	if ft != proto.PTYFramePong {
+	sawSize := false
+	for {
+		ft, payload := c.readFrameBounded(t, defaultTestTimeout)
+		if ft == proto.PTYFramePong {
+			return
+		}
+		if ft == proto.PTYFrameControl && !sawSize {
+			var size proto.PTYOutputSizePayload
+			if json.Unmarshal(payload, &size) == nil {
+				sawSize = true
+				continue
+			}
+		}
 		t.Fatalf("expected pong, got ft=%d payload=%q", ft, payload)
 	}
 }

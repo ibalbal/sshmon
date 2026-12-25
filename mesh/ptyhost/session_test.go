@@ -222,6 +222,14 @@ func TestManagedPTYSessionDetachedOverflowAlignsBoundaryAndForcesRefreshSize(t *
 	}()
 	ft, payload, err := frame.Read(br1)
 	if err != nil || ft != proto.PTYFrameControl {
+		t.Fatalf("expected initial outputSize control: ft=%d payload=%q err=%v", ft, string(payload), err)
+	}
+	var initSize proto.PTYOutputSizePayload
+	if err := json.Unmarshal(payload, &initSize); err != nil || initSize.Cols != 100 || initSize.Rows != 30 || initSize.AtOffset != 0 {
+		t.Fatalf("unexpected initial outputSize: %q err=%v", string(payload), err)
+	}
+	ft, payload, err = frame.Read(br1)
+	if err != nil || ft != proto.PTYFrameControl {
 		t.Fatalf("expected initial outputGeneration control: ft=%d payload=%q err=%v", ft, string(payload), err)
 	}
 	var initGen proto.PTYOutputGenerationPayload
