@@ -26,6 +26,10 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         private(set) var visibilityUpdates: [MobileTerminalHostVisibilityState] = []
         private(set) var focusUpdates: [Bool] = []
         private(set) var selectedSnippets: [MobileTerminalHostSnippet] = []
+        private(set) var viewportTransforms: [TerminalViewportTransform] = []
+        private(set) var viewportPanRequests: [TerminalPoint] = []
+        private(set) var resetViewportZoomRequests: Int = 0
+        private(set) var twoFingerPanTransitions: [Bool] = []
 
         var onAnchoredSelection: ((TerminalAnchoredSelectionRequest) -> TerminalAnchoredSelectionOutcome)?
         var onScroll: ((TerminalScrollRequest?, Double) -> Void)?
@@ -53,6 +57,10 @@ final class MobileTerminalMetalHostTests: XCTestCase {
         func hostView(_ view: any MobileTerminalHostView, didChangeVisibility visibility: MobileTerminalHostVisibilityState) { visibilityUpdates.append(visibility) }
         func hostView(_ view: any MobileTerminalHostView, didChangeFocus isFocused: Bool) { focusUpdates.append(isFocused) }
         func hostView(_ view: any MobileTerminalHostView, didSelectCustomSnippet snippet: MobileTerminalHostSnippet) { selectedSnippets.append(snippet) }
+        func hostView(_ view: any MobileTerminalHostView, didChangeViewportTransform transform: TerminalViewportTransform) { viewportTransforms.append(transform) }
+        func hostView(_ view: any MobileTerminalHostView, didRequestViewportPan panOffset: TerminalPoint) { viewportPanRequests.append(panOffset) }
+        func hostViewDidRequestResetViewportZoom(_ view: any MobileTerminalHostView) { resetViewportZoomRequests += 1 }
+        func hostView(_ view: any MobileTerminalHostView, didChangeTwoFingerViewportPanActive isActive: Bool) { twoFingerPanTransitions.append(isActive) }
     }
 
     // MARK: - Helpers

@@ -46,6 +46,12 @@ extension MobileIOSFeatureVerificationSuite {
 
         var currentCols = 104
         var currentRows = 32
+        var remoteGridSize: TerminalSize { state.gridSize }
+        var localViewportCapacity: TerminalSize { TerminalSize(cols: currentCols, rows: currentRows) }
+        var viewportTransform: TerminalViewportTransform = .identity
+        var isManualViewportScaleActive = false
+        var blocksOuterHorizontalPaging = false
+        @ObservationIgnored private(set) var resetViewportZoomCallCount = 0
         var effectiveFontSize: CGFloat = 13.5
         var temporaryFontSizeOffset: CGFloat = 0
         var fontHUDRevision: UInt64 = 0
@@ -153,6 +159,13 @@ extension MobileIOSFeatureVerificationSuite {
         func consumeFeedbackEvents(through sequence: UInt64) { recentFeedbackEvents.removeAll { $0.sequence <= sequence } }
         func adjustFontSize(by delta: CGFloat) { temporaryFontSizeOffset += delta; effectiveFontSize += delta }
         func resetFontSize() { effectiveFontSize -= temporaryFontSizeOffset; temporaryFontSizeOffset = 0 }
+        func resetViewportZoom() { resetViewportZoomCallCount += 1; isManualViewportScaleActive = false; viewportTransform = .identity }
+        func shouldAllowOuterHorizontalPaging(translationX: CGFloat, velocityX: CGFloat) -> Bool {
+            MobileTerminalViewportGeometry.shouldAllowOuterHorizontalPaging(
+                transform: viewportTransform, isTwoFingerPanning: false,
+                translationX: Double(translationX), velocityX: Double(velocityX)
+            )
+        }
     }
 
     @MainActor
@@ -322,7 +335,7 @@ extension MobileIOSFeatureVerificationSuite {
 
             let headerHost = UIHostingController(rootView: TerminalSessionHeaderBar(
                 presentation: obsPres, sessionTitle: obsDriver.title, routeSource: obsDriver.routeSource,
-                onRequestControl: {}, onReconnectNow: {}, onReconnectAsNew: {},
+                onRequestControl: {}, onResetViewportZoom: {}, onReconnectNow: {}, onReconnectAsNew: {},
                 onOpenCheckpointDetail: {}, onDetach: {}, onRequestClose: {}, onRequestForget: {}
             ).environment(\.dynamicTypeSize, .large).environment(\.horizontalSizeClass, .regular))
             headerHost.safeAreaRegions = []

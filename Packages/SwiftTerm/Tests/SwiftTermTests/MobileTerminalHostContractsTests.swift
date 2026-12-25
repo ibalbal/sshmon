@@ -17,6 +17,11 @@ final class MobileTerminalHostContractsTests: XCTestCase {
         private(set) var imeClearCount: Int = 0
         private(set) var isHostFirstResponder: Bool = false
         private(set) var customSnippets: [MobileTerminalHostSnippet] = []
+        private(set) var resetViewportZoomCount: Int = 0
+        var minReadableFontPointSize: Double = MobileTerminalViewportGeometry.defaultMinReadableFontPointSize
+        var stubbedViewportTransform: TerminalViewportTransform = .identity
+        var stubbedManualViewportScale: Double?
+        var stubbedAllowOuterPaging: Bool = false
 
         var stubbedPresentedSnapshot: TerminalPresentedSnapshot?
         var stubbedDiagnostics = TerminalRenderDiagnosticsSnapshot()
@@ -125,6 +130,22 @@ final class MobileTerminalHostContractsTests: XCTestCase {
             eventReceiver?.hostView(self, didChangeFocus: false)
             return true
         }
+
+        var viewportTransform: TerminalViewportTransform { stubbedViewportTransform }
+        var manualViewportScale: Double? { stubbedManualViewportScale }
+
+        func resetViewportZoom() {
+            resetViewportZoomCount += 1
+            stubbedManualViewportScale = nil
+            eventReceiver?.hostViewDidRequestResetViewportZoom(self)
+        }
+
+        func revealInsertionPointAfterAcceptedInput() {}
+
+        func shouldAllowOuterHorizontalPaging(translationX: Double, velocityX: Double) -> Bool {
+            _ = (translationX, velocityX)
+            return stubbedAllowOuterPaging
+        }
     }
 
     private final class SpyMobileTerminalHostEventReceiver: MobileTerminalHostEventReceiver {
@@ -144,6 +165,10 @@ final class MobileTerminalHostContractsTests: XCTestCase {
         private(set) var visibilityUpdates: [MobileTerminalHostVisibilityState] = []
         private(set) var focusUpdates: [Bool] = []
         private(set) var selectedSnippets: [MobileTerminalHostSnippet] = []
+        private(set) var viewportTransforms: [TerminalViewportTransform] = []
+        private(set) var viewportPanRequests: [TerminalPoint] = []
+        private(set) var resetViewportZoomRequestCount: Int = 0
+        private(set) var twoFingerPanTransitions: [Bool] = []
 
         var nextAnchoredSelectionOutcome: TerminalAnchoredSelectionOutcome = .rejectedTrimmed
 
@@ -223,6 +248,22 @@ final class MobileTerminalHostContractsTests: XCTestCase {
 
         func hostView(_ view: any MobileTerminalHostView, didSelectCustomSnippet snippet: MobileTerminalHostSnippet) {
             selectedSnippets.append(snippet)
+        }
+
+        func hostView(_ view: any MobileTerminalHostView, didChangeViewportTransform transform: TerminalViewportTransform) {
+            viewportTransforms.append(transform)
+        }
+
+        func hostView(_ view: any MobileTerminalHostView, didRequestViewportPan panOffset: TerminalPoint) {
+            viewportPanRequests.append(panOffset)
+        }
+
+        func hostViewDidRequestResetViewportZoom(_ view: any MobileTerminalHostView) {
+            resetViewportZoomRequestCount += 1
+        }
+
+        func hostView(_ view: any MobileTerminalHostView, didChangeTwoFingerViewportPanActive isActive: Bool) {
+            twoFingerPanTransitions.append(isActive)
         }
     }
 
@@ -383,6 +424,11 @@ final class MobileTerminalHostContractsTests: XCTestCase {
         host.updateCustomSnippets([templatedSnippet, draftSnippet])
         receiver.hostView(host, didSelectCustomSnippet: templatedSnippet)
         receiver.hostView(host, didSelectCustomSnippet: draftSnippet)
+        let scaled = TerminalViewportTransform(scale: 0.65, panOffset: TerminalPoint(x: 40, y: 12), maxPanOffset: TerminalPoint(x: 120, y: 80))
+        receiver.hostView(host, didChangeViewportTransform: scaled)
+        receiver.hostView(host, didRequestViewportPan: TerminalPoint(x: 55, y: 20))
+        receiver.hostView(host, didChangeTwoFingerViewportPanActive: true)
+        host.resetViewportZoom()
 
         XCTAssertEqual(receiver.keys, [shiftEnter])
         XCTAssertEqual(receiver.texts, ["你好"])
@@ -402,5 +448,10 @@ final class MobileTerminalHostContractsTests: XCTestCase {
         XCTAssertEqual(receiver.focusUpdates, [true, false])
         XCTAssertEqual(host.customSnippets, [templatedSnippet, draftSnippet])
         XCTAssertEqual(receiver.selectedSnippets, [templatedSnippet, draftSnippet])
+        XCTAssertEqual(receiver.viewportTransforms, [scaled])
+        XCTAssertEqual(receiver.viewportPanRequests, [TerminalPoint(x: 55, y: 20)])
+        XCTAssertEqual(receiver.twoFingerPanTransitions, [true])
+        XCTAssertEqual(host.resetViewportZoomCount, 1)
+        XCTAssertEqual(receiver.resetViewportZoomRequestCount, 1)
     }
 }
