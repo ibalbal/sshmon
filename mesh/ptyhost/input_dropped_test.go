@@ -1,7 +1,6 @@
 package ptyhost
 
 import (
-	"encoding/json"
 	"io"
 	"testing"
 	"time"
@@ -39,15 +38,8 @@ func TestPTYShortWriteReportsOnlyUnsentBytesToWriter(t *testing.T) {
 		t.Fatalf("short write: %+v", drop)
 	}
 	s.bufferPTYOutputGen([]byte("after"), 1)
+	readOutputGenFrame(t, observer, 1, 0)
 	kind, payload, err := frame.Read(observer.br)
-	if err != nil || kind != proto.PTYFrameControl {
-		t.Fatalf("observer expected outputGeneration control, got %d %s %v", kind, payload, err)
-	}
-	var genMsg proto.PTYOutputGenerationPayload
-	if err := json.Unmarshal(payload, &genMsg); err != nil || genMsg.ShellGeneration != 1 || genMsg.AtOffset != 0 {
-		t.Fatalf("observer outputGeneration = %s (%v)", payload, err)
-	}
-	kind, payload, err = frame.Read(observer.br)
 	if err != nil || kind != proto.PTYFrameData || string(payload) != "after" {
 		t.Fatalf("observer received %d %s %v", kind, payload, err)
 	}

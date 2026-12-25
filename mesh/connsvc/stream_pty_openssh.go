@@ -96,11 +96,18 @@ func (st *activeStream) startHostedOpenSSH(host *ptyhost.Host, caller ptyhost.Ca
 	s.mu.Unlock()
 	terminate := func() { host.TerminateIfMatch(pty.ID(), pty) }
 	stop := context.AfterFunc(s.ctx, terminate)
-	_, err = b.owner.Track(ticketCancellation(terminate))
+	unlink, err := b.owner.Track(ticketCancellation(terminate))
 	b.owner.Exit()
 	go func() {
 		defer stop()
 		<-pty.Done()
+		// The process has already exited and retains its exit record for
+		// attachments to read; detach the owner-invalidation killer before
+		// b.Close() so closing the business does not terminate the session
+		// out from under WriteExit.
+		if unlink != nil {
+			unlink()
+		}
 		// Unified S4/R4 order: drain & sanitize auth-phase stderr BEFORE revoking grant/secrets!
 		metadata.stderr.FinishOnExit()
 		inv.Cleanup()

@@ -1,10 +1,12 @@
 package connsvc
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -12,6 +14,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,14 +30,17 @@ import (
 const ptyGreeting = "ssh-pty-ready\n"
 
 type ptySSHFixture struct {
-	addr    string
-	key     ssh.PublicKey
-	signer  ssh.Signer
-	colors  chan string
-	starts  chan [2]uint32
-	resizes chan [2]uint32
-	shells  chan ssh.Channel
-	closed  chan struct{}
+	addr            string
+	key             ssh.PublicKey
+	signer          ssh.Signer
+	colors          chan string
+	starts          chan [2]uint32
+	resizes         chan [2]uint32
+	shells          chan ssh.Channel
+	closed          chan struct{}
+	rejectNextShell atomic.Bool
+	shellMu         sync.Mutex
+	onShellRequest  func(req *ssh.Request) bool // return true if handled
 }
 
 func newPTYSSHFixture(t *testing.T, password string, exitCode *uint32) *ptySSHFixture {
@@ -134,6 +140,16 @@ func (f *ptySSHFixture) serveChannel(ch ssh.Channel, requests <-chan *ssh.Reques
 				f.resizes <- [2]uint32{size.Cols, size.Rows}
 			}
 		case "shell":
+			f.shellMu.Lock()
+			hook := f.onShellRequest
+			f.shellMu.Unlock()
+			if hook != nil && hook(req) {
+				return
+			}
+			if f.rejectNextShell.CompareAndSwap(true, false) {
+				_ = req.Reply(false, nil)
+				return
+			}
 			f.shells <- ch
 			defer func() { f.closed <- struct{}{} }()
 			_ = req.Reply(true, nil)
@@ -183,6 +199,7 @@ func TestSSHPTYReconnectAndAdminClose(t *testing.T) {
 	if err := writer.WriteData([]byte("echo")); err != nil {
 		t.Fatal(err)
 	}
+	checkPTYOutputSize(t, wire, 101, 37, uint64(len(ptyGreeting)))
 	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != "echo" {
 		t.Fatalf("PTY echo = %q", got)
 	}
@@ -207,7 +224,7 @@ func TestSSHPTYReconnectAndAdminClose(t *testing.T) {
 		t.Fatalf("replacement = %+v", replaced)
 	}
 	checkSSHPTYRoute(t, wire)
-	checkPTYOutputGen(t, wire, 2, uint64(len(ptyGreeting)+len("echo")))
+	checkPTYOutputGenExact(t, wire, 2, uint64(len(ptyGreeting)+len("echo")))
 	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != ptyGreeting {
 		t.Fatalf("PTY output after reconnect = %q", got)
 	}
@@ -217,6 +234,288 @@ func TestSSHPTYReconnectAndAdminClose(t *testing.T) {
 	readPTYError(t, wire, conn.ErrCodeCancelled)
 	if _, err := wire.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 		t.Fatalf("closed stream read err = %v", err)
+	}
+}
+
+func TestSSHPTYResizeWhileDisconnectedPublishesAfterReconnect(t *testing.T) {
+	f := newPTYSSHFixture(t, "", nil)
+	s, target := newPTYStreamService(t, func() *ptySSHFixture { return f })
+	trustPTYFixture(t, s, target, f)
+	events := subscribeStreamEvents(t, s)
+	golden := httpGolden[conn.StreamParameters](t, "stream.request")
+	ticket := issueStreamTicket(t, s, conn.TicketRequest{Kind: golden.Kind, Target: target})
+	wire := openTestStream(t, s, golden.Kind, ticket.Ticket)
+	readSSHPTYStart(t, wire)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnecting)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnected)
+	if got := receivePTY(t, f.starts); got != [2]uint32{80, 24} {
+		t.Fatalf("initial pty-req = %v", got)
+	}
+
+	breakPTYSSHTransport(t, s, ticket)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateReconnecting)
+	writer := frame.NewWriter(wire)
+	if err := writer.WriteResize(110, 28); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WritePing(); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		kind, payload, err := frame.Read(wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kind == proto.PTYFramePong {
+			break
+		}
+		var header struct {
+			Type string `json:"type"`
+		}
+		if kind == proto.PTYFrameControl && json.Unmarshal(payload, &header) == nil && header.Type == conn.PTYControlTypeOutputSize {
+			t.Fatalf("disconnected resize published %s", payload)
+		}
+		t.Fatalf("frame before pong = %d %q", kind, payload)
+	}
+
+	if res := requestHTTP(t, s, http.MethodPost, "sessions/"+ticket.SessionID+"/reconnect", nil); res.Code != http.StatusNoContent {
+		t.Fatalf("reconnectNow: %d %s", res.Code, res.Body)
+	}
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnecting)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnected)
+	replaced := decodeHTTPContract[proto.PTYControlPayload](t, readStreamFrame(t, wire, proto.PTYFrameControl))
+	if replaced.Type != conn.PTYControlTypeShellReplaced || replaced.ShellGeneration != 2 {
+		t.Fatalf("replacement = %+v", replaced)
+	}
+	checkSSHPTYRoute(t, wire)
+	checkPTYOutputSize(t, wire, 110, 28, uint64(len(ptyGreeting)))
+	checkPTYOutputGenExact(t, wire, 2, uint64(len(ptyGreeting)))
+	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != ptyGreeting {
+		t.Fatalf("new shell greeting = %q", got)
+	}
+	if got := receivePTY(t, f.starts); got != [2]uint32{110, 28} {
+		t.Fatalf("reconnected pty-req = %v", got)
+	}
+}
+
+func TestSSHPTYReconnectShellStartFailureDoesNotPublishGhostReplacementOrSize(t *testing.T) {
+	f := newPTYSSHFixture(t, "", nil)
+	s, target := newPTYStreamService(t, func() *ptySSHFixture { return f })
+	trustPTYFixture(t, s, target, f)
+	events := subscribeStreamEvents(t, s)
+	golden := httpGolden[conn.StreamParameters](t, "stream.request")
+	ticket := issueStreamTicket(t, s, conn.TicketRequest{Kind: golden.Kind, Target: target})
+	wire := openTestStream(t, s, golden.Kind, ticket.Ticket)
+	readSSHPTYStart(t, wire)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnecting)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnected)
+	if got := receivePTY(t, f.starts); got != [2]uint32{80, 24} {
+		t.Fatalf("initial pty-req = %v", got)
+	}
+
+	breakPTYSSHTransport(t, s, ticket)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateReconnecting)
+	writer := frame.NewWriter(wire)
+	if err := writer.WriteResize(115, 33); err != nil {
+		t.Fatal(err)
+	}
+	// Reject the first reconnect shell start. That failed attempt must NOT
+	// advance shellGeneration or publish outputSize; the next attempt succeeds
+	// as generation 2 with 115x33.
+	f.rejectNextShell.Store(true)
+	if res := requestHTTP(t, s, http.MethodPost, "sessions/"+ticket.SessionID+"/reconnect", nil); res.Code != http.StatusNoContent {
+		t.Fatalf("reconnectNow: %d %s", res.Code, res.Body)
+	}
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnecting)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateReconnecting)
+	if res := requestHTTP(t, s, http.MethodPost, "sessions/"+ticket.SessionID+"/reconnect", nil); res.Code != http.StatusNoContent {
+		t.Fatalf("reconnectNow 2: %d %s", res.Code, res.Body)
+	}
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnecting)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnected)
+
+	replaced := decodeHTTPContract[proto.PTYControlPayload](t, readStreamFrame(t, wire, proto.PTYFrameControl))
+	if replaced.Type != conn.PTYControlTypeShellReplaced || replaced.ShellGeneration != 2 {
+		t.Fatalf("shellReplaced after failed shell start = %+v, want gen=2 (no ghost gen)", replaced)
+	}
+	checkSSHPTYRoute(t, wire)
+	checkPTYOutputSize(t, wire, 115, 33, uint64(len(ptyGreeting)))
+	checkPTYOutputGenExact(t, wire, 2, uint64(len(ptyGreeting)))
+	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != ptyGreeting {
+		t.Fatalf("new shell greeting = %q", got)
+	}
+}
+
+func TestSSHPTYReconnectAppliesResizeArrivedDuringHandshakeWithoutClobber(t *testing.T) {
+	f := newPTYSSHFixture(t, "", nil)
+	s, target := newPTYStreamService(t, func() *ptySSHFixture { return f })
+	trustPTYFixture(t, s, target, f)
+	events := subscribeStreamEvents(t, s)
+	golden := httpGolden[conn.StreamParameters](t, "stream.request")
+	ticket := issueStreamTicket(t, s, conn.TicketRequest{Kind: golden.Kind, Target: target})
+	wire := openTestStream(t, s, golden.Kind, ticket.Ticket)
+	readSSHPTYStart(t, wire)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnecting)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnected)
+	_ = receivePTY(t, f.starts)
+
+	breakPTYSSHTransport(t, s, ticket)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateReconnecting)
+	writer := frame.NewWriter(wire)
+	if err := writer.WriteResize(110, 28); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pause the reconnect attempt inside "shell" (after RequestPty(110, 28) already
+	// ran) so a newer resize(125, 38) arrives during the reconnect handshake.
+	shellEntered := make(chan struct{})
+	releaseShell := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(releaseShell) })
+	defer releaseOnce()
+	f.shellMu.Lock()
+	f.onShellRequest = func(req *ssh.Request) bool {
+		close(shellEntered)
+		<-releaseShell
+		return false // proceed with normal shell reply
+	}
+	f.shellMu.Unlock()
+
+	if res := requestHTTP(t, s, http.MethodPost, "sessions/"+ticket.SessionID+"/reconnect", nil); res.Code != http.StatusNoContent {
+		t.Fatalf("reconnectNow: %d %s", res.Code, res.Body)
+	}
+	select {
+	case <-shellEntered:
+	case <-time.After(6 * time.Second):
+		t.Fatal("reconnect shell start did not begin")
+	}
+	// Newer resize arrives while reconnect is mid-handshake.
+	if err := writer.WriteResize(125, 38); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WritePing(); err != nil {
+		t.Fatal(err)
+	}
+	readStreamFrame(t, wire, proto.PTYFramePong)
+	releaseOnce()
+
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnecting)
+	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnected)
+	replaced := decodeHTTPContract[proto.PTYControlPayload](t, readStreamFrame(t, wire, proto.PTYFrameControl))
+	if replaced.Type != conn.PTYControlTypeShellReplaced || replaced.ShellGeneration != 2 {
+		t.Fatalf("replacement = %+v", replaced)
+	}
+	checkSSHPTYRoute(t, wire)
+	// Must publish the newer 125x38 (not clobbered back to 110x28).
+	checkPTYOutputSize(t, wire, 125, 38, uint64(len(ptyGreeting)))
+	checkPTYOutputGenExact(t, wire, 2, uint64(len(ptyGreeting)))
+	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != ptyGreeting {
+		t.Fatalf("new shell greeting = %q", got)
+	}
+	if got := receivePTY(t, f.resizes); got != [2]uint32{125, 38} {
+		t.Fatalf("reconnect window-change = %v, want [125 38]", got)
+	}
+}
+
+func TestSSHPTYWindowChangeFailureRetriesWithoutFalseDedup(t *testing.T) {
+	f := newPTYSSHFixture(t, "", nil)
+	s, target := newPTYStreamService(t, func() *ptySSHFixture { return f })
+	trustPTYFixture(t, s, target, f)
+	ticket := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: target})
+	wire := openTestStream(t, s, conn.StreamKindPTY, ticket.Ticket)
+	readSSHPTYStart(t, wire)
+	_ = receivePTY(t, f.starts)
+
+	// Locate the hosted sshCorePTY and simulate a closed/broken SSH session on
+	// an isolated leg whose WindowChange fails; verify failed applySize(120, 35)
+	// leaves applied unchanged so retrying 120x35 on the live leg still sends
+	// window-change instead of being falsely deduplicated.
+	s.mu.Lock()
+	entry := s.sessions[ticket.SessionID]
+	s.mu.Unlock()
+	if entry == nil || entry.hosted == nil {
+		t.Fatal("missing hosted sshCorePTY")
+	}
+	core := entry.hosted
+	liveLeg := core.currentLeg()
+	if liveLeg == nil {
+		t.Fatal("missing live SSH leg")
+	}
+	brokenLeg, err := openSSHPTYLeg(t.Context(), liveLeg.pc, conn.PTYTicketOptions{Cols: 80, Rows: 24, Term: "xterm-256color"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Close brokenLeg's SSH session so WindowChange deterministically returns an error.
+	_ = brokenLeg.session.Close()
+	defer brokenLeg.pc.Release()
+
+	probe := &sshCorePTY{}
+	probe.storeDesiredSize(80, 24)
+	probe.installLeg(brokenLeg)
+	if err := probe.Resize(120, 35); err == nil {
+		t.Fatal("expected WindowChange failure on closed SSH session")
+	}
+	if cols, rows := probe.AppliedPTYSize(); cols != 80 || rows != 24 {
+		t.Fatalf("failed WindowChange mutated AppliedPTYSize to %dx%d", cols, rows)
+	}
+	// Retry exact same 120x35 on liveLeg: must NOT be deduplicated.
+	probe.installLeg(liveLeg)
+	if err := probe.Resize(120, 35); err != nil {
+		t.Fatalf("retry Resize(120, 35) failed: %v", err)
+	}
+	if got := receivePTY(t, f.resizes); got != [2]uint32{120, 35} {
+		t.Fatalf("retried window-change = %v, want [120 35]", got)
+	}
+	if cols, rows := probe.AppliedPTYSize(); cols != 120 || rows != 35 {
+		t.Fatalf("retried AppliedPTYSize = %dx%d, want 120x35", cols, rows)
+	}
+}
+
+func TestSSHPTYCancelUnblocksStalledShellStart(t *testing.T) {
+	f := newPTYSSHFixture(t, "", nil)
+	shellBlocked := make(chan struct{})
+	releaseShell := make(chan struct{})
+	defer close(releaseShell)
+	f.shellMu.Lock()
+	f.onShellRequest = func(req *ssh.Request) bool {
+		close(shellBlocked)
+		<-releaseShell
+		return true
+	}
+	f.shellMu.Unlock()
+
+	s, target := newPTYStreamService(t, func() *ptySSHFixture { return f })
+	trustPTYFixture(t, s, target, f)
+	ticket := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: target})
+
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+	reqCtx, cancelReq := context.WithCancel(t.Context())
+	defer cancelReq()
+	req := httptest.NewRequest(http.MethodGet, "/v1/conn/stream/pty?ticket="+ticket.Ticket, nil).WithContext(reqCtx)
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "sshmon-bridge")
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		s.Handler().ServeHTTP(pipeStreamRecorder{httptest.NewRecorder(), server}, req)
+	}()
+	reader := bufio.NewReader(client)
+	if resp, err := http.ReadResponse(reader, req); err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade: %v %v", resp, err)
+	}
+	select {
+	case <-shellBlocked:
+	case <-time.After(6 * time.Second):
+		t.Fatal("shell request never reached server")
+	}
+	cancelReq()
+	_ = client.Close()
+	select {
+	case <-served:
+	case <-time.After(6 * time.Second):
+		t.Fatal("cancelled openSSHPTYLeg hung inside stalled StartInteractiveSession")
 	}
 }
 
@@ -388,9 +687,39 @@ func checkSSHPTYRoute(t *testing.T, wire io.Reader) {
 	}
 }
 
-func checkPTYOutputGen(t *testing.T, wire io.Reader, wantGen, wantOffset uint64) {
+func checkPTYOutputSize(t *testing.T, wire io.Reader, cols, rows uint16, atOffset uint64) {
+	t.Helper()
+	got := decodeHTTPContract[conn.PTYOutputSizeControlMessage](t, readStreamFrame(t, wire, proto.PTYFrameControl))
+	if got.Type != conn.PTYControlTypeOutputSize || got.Cols != cols || got.Rows != rows || got.AtOffset != atOffset {
+		t.Fatalf("PTY outputSize = %+v, want %dx%d at %d", got, cols, rows, atOffset)
+	}
+}
+
+func checkPTYOutputGenExact(t *testing.T, wire io.Reader, wantGen, wantOffset uint64) {
 	t.Helper()
 	got := decodeHTTPContract[conn.PTYOutputGenerationControlMessage](t, readStreamFrame(t, wire, proto.PTYFrameControl))
+	if got.Type != conn.PTYControlTypeOutputGeneration || got.ShellGeneration != wantGen || got.AtOffset != wantOffset {
+		t.Fatalf("PTY outputGeneration = %+v, want gen=%d atOffset=%d", got, wantGen, wantOffset)
+	}
+}
+
+func checkPTYOutputGen(t *testing.T, wire io.Reader, wantGen, wantOffset uint64) {
+	t.Helper()
+	raw := readStreamFrame(t, wire, proto.PTYFrameControl)
+	var header struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		t.Fatal(err)
+	}
+	if header.Type == conn.PTYControlTypeOutputSize {
+		size := decodeHTTPContract[conn.PTYOutputSizeControlMessage](t, raw)
+		if size.AtOffset != wantOffset || size.Cols < 2 || size.Rows < 1 {
+			t.Fatalf("outputSize before outputGeneration = %+v, want atOffset=%d", size, wantOffset)
+		}
+		raw = readStreamFrame(t, wire, proto.PTYFrameControl)
+	}
+	got := decodeHTTPContract[conn.PTYOutputGenerationControlMessage](t, raw)
 	if got.Type != conn.PTYControlTypeOutputGeneration || got.ShellGeneration != wantGen || got.AtOffset != wantOffset {
 		t.Fatalf("PTY outputGeneration = %+v, want gen=%d atOffset=%d", got, wantGen, wantOffset)
 	}
@@ -407,7 +736,8 @@ func readSSHPTYStart(t *testing.T, wire io.Reader) {
 		t.Fatalf("PTY session = %+v", got)
 	}
 	checkSSHPTYRoute(t, wire)
-	checkPTYOutputGen(t, wire, 1, 0)
+	checkPTYOutputSize(t, wire, 80, 24, 0)
+	checkPTYOutputGenExact(t, wire, 1, 0)
 	if data := readStreamFrame(t, wire, proto.PTYFrameData); !bytes.Equal(data, []byte(ptyGreeting)) {
 		t.Fatalf("PTY greeting = %q", data)
 	}

@@ -163,7 +163,7 @@ func (b *peerPTYBridge) sendInput(kind byte, payload []byte) (bool, error) {
 		return b.sendDetach()
 	case proto.PTYFrameResize:
 		var size proto.PTYResizePayload
-		if json.Unmarshal(payload, &size) == nil && size.Cols > 0 && size.Rows > 0 {
+		if json.Unmarshal(payload, &size) == nil && size.Cols >= 2 && size.Rows >= 1 {
 			b.size.Store(uint32(size.Cols)<<16 | uint32(size.Rows))
 		}
 	case proto.PTYFrameControl:

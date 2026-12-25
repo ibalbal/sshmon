@@ -243,7 +243,15 @@ func TestMultiAttachQUICBufferedStreamTeardownNoLeak(t *testing.T) {
 		t.Fatalf("openResp1: err=%v resp=%+v", err, r1)
 	}
 	fake1.Finish(0)
-	ft, _, err := frame.Read(br1)
+	ft, payload, err := frame.Read(br1)
+	if err != nil || ft != proto.PTYFrameControl {
+		t.Fatalf("expected initial outputSize control, got ft=%d payload=%q err=%v", ft, payload, err)
+	}
+	var initSize proto.PTYOutputSizePayload
+	if err := json.Unmarshal(payload, &initSize); err != nil || initSize.Cols != 80 || initSize.Rows != 24 || initSize.AtOffset != 0 {
+		t.Fatalf("unexpected initial outputSize: %q err=%v", payload, err)
+	}
+	ft, _, err = frame.Read(br1)
 	if err != nil || ft != proto.PTYFrameExit {
 		t.Fatalf("expected PTYFrameExit, got ft=%d err=%v", ft, err)
 	}

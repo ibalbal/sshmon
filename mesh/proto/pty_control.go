@@ -13,6 +13,7 @@ const (
 	PTYControlSession            = "session"
 	PTYControlReplayBoundary     = "replayBoundary"
 	PTYControlOutputGeneration   = "outputGeneration"
+	PTYControlOutputSize         = "outputSize"
 	PTYControlAckShellGeneration = "ackShellGeneration"
 	PTYControlCloseDenied        = "closeDenied"
 
@@ -218,6 +219,48 @@ func (p *PTYOutputGenerationPayload) UnmarshalJSON(data []byte) error {
 		Type:            raw.Type,
 		ShellGeneration: *raw.ShellGeneration,
 		AtOffset:        *raw.AtOffset,
+	}
+	return nil
+}
+
+// PTYOutputSizePayload announces the terminal size in effect at AtOffset.
+// AtOffset is always encoded explicitly, including 0. Cols and Rows are the
+// size the host actually applied, not the size a client requested.
+type PTYOutputSizePayload struct {
+	Type     string `json:"type"`
+	Cols     uint16 `json:"cols"`
+	Rows     uint16 `json:"rows"`
+	AtOffset uint64 `json:"atOffset"`
+}
+
+// UnmarshalJSON strictly decodes PTYOutputSizePayload with required fields.
+func (p *PTYOutputSizePayload) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Type     string  `json:"type"`
+		Cols     *uint16 `json:"cols"`
+		Rows     *uint16 `json:"rows"`
+		AtOffset *uint64 `json:"atOffset"`
+	}
+	if err := decodeStrictPTYJSON(data, &raw); err != nil {
+		return err
+	}
+	if raw.Type != PTYControlOutputSize {
+		return fmt.Errorf("unexpected outputSize type %q", raw.Type)
+	}
+	if raw.Cols == nil || *raw.Cols < 2 {
+		return errors.New("outputSize requires cols >= 2")
+	}
+	if raw.Rows == nil || *raw.Rows < 1 {
+		return errors.New("outputSize requires rows >= 1")
+	}
+	if raw.AtOffset == nil {
+		return errors.New("outputSize missing atOffset")
+	}
+	*p = PTYOutputSizePayload{
+		Type:     raw.Type,
+		Cols:     *raw.Cols,
+		Rows:     *raw.Rows,
+		AtOffset: *raw.AtOffset,
 	}
 	return nil
 }

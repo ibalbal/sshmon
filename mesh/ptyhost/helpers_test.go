@@ -179,6 +179,65 @@ func (c *ptyTestClient) readFrameBounded(t *testing.T, timeout time.Duration) (b
 	}
 }
 
+// readAnnouncedOutputSize consumes the size frame a caught-up pump writes
+// before it waits. Arming the next write after this stalls that next write.
+// On an unbuffered pipe the size write is already blocked inside Write, so
+// arming first never observes it.
+func readAnnouncedOutputSize(t *testing.T, c *ptyTestClient) proto.PTYOutputSizePayload {
+	t.Helper()
+	ft, payload := c.readFrameBounded(t, defaultTestTimeout)
+	if ft != proto.PTYFrameControl {
+		t.Fatalf("expected outputSize, got ft=%d %q", ft, payload)
+	}
+	var size proto.PTYOutputSizePayload
+	if err := json.Unmarshal(payload, &size); err != nil || size.Type != proto.PTYControlOutputSize || size.Cols < 2 || size.Rows < 1 {
+		t.Fatalf("expected outputSize, got %s (%v)", payload, err)
+	}
+	return size
+}
+
+// readFrameSkippingSize returns the next frame that is not an outputSize control.
+func readFrameSkippingSize(t *testing.T, c *ptyTestClient, timeout time.Duration) (byte, []byte) {
+	t.Helper()
+	for {
+		ft, payload := c.readFrameBounded(t, timeout)
+		if ft != proto.PTYFrameControl {
+			return ft, payload
+		}
+		var header struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(payload, &header) == nil && header.Type == proto.PTYControlOutputSize {
+			continue
+		}
+		return ft, payload
+	}
+}
+
+func readCloseDeniedSkippingSize(t *testing.T, c *ptyTestClient) proto.PTYCloseDeniedPayload {
+	t.Helper()
+	for {
+		ft, payload := c.readFrameBounded(t, defaultTestTimeout)
+		if ft != proto.PTYFrameControl {
+			t.Fatalf("expected closeDenied control frame, got ft=%d payload=%q", ft, payload)
+		}
+		var header struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(payload, &header); err != nil {
+			t.Fatalf("closeDenied = %q err=%v", payload, err)
+		}
+		if header.Type == proto.PTYControlOutputSize {
+			continue
+		}
+		var closeDenied proto.PTYCloseDeniedPayload
+		if err := json.Unmarshal(payload, &closeDenied); err != nil || closeDenied.Type != proto.PTYControlCloseDenied {
+			t.Fatalf("closeDenied = %q err=%v", payload, err)
+		}
+		return closeDenied
+	}
+}
+
 func (c *ptyTestClient) readControlMatching(t *testing.T, timeout time.Duration, pred func(proto.PTYControlPayload) bool) proto.PTYControlPayload {
 	t.Helper()
 	type res struct {

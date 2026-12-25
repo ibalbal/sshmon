@@ -20,6 +20,7 @@ type sshPTYLeg struct {
 	input          io.WriteCloser
 	stdout, stderr io.Reader
 	size           uint32
+	applied        uint32
 	gen            uint64
 }
 
@@ -68,7 +69,8 @@ func openSSHPTYLeg(ctx context.Context, pc *sshcore.PooledClient, opts conn.PTYT
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &sshPTYLeg{pc: pc, session: session, input: input, stdout: stdout, stderr: stderr, size: ptySize(opts.Cols, opts.Rows)}, nil
+	size := ptySize(opts.Cols, opts.Rows)
+	return &sshPTYLeg{pc: pc, session: session, input: input, stdout: stdout, stderr: stderr, size: size, applied: size}, nil
 }
 
 func (leg *sshPTYLeg) close() {
@@ -83,10 +85,10 @@ func ptyOptions(req *conn.PTYTicketOptions) conn.PTYTicketOptions {
 	if req != nil {
 		opts = *req
 	}
-	if opts.Cols <= 0 {
+	if opts.Cols < 2 {
 		opts.Cols = 80
 	}
-	if opts.Rows <= 0 {
+	if opts.Rows < 1 {
 		opts.Rows = 24
 	}
 	opts.Term = ptyhost.SanitizeTerm(opts.Term)

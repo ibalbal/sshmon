@@ -100,7 +100,11 @@ func (s *Session) AttachStream(
 	attachCtx, cancelAttach := context.WithCancelCause(ctx)
 	defer cancelAttach(nil)
 
-	open, err := s.openAttachment(caller, req, attachMode, resumed, func() { cancelAttach(nil) }, stream, hooks.ExactResumeOffset)
+	if resumed && caller.IsGuest {
+		s.UpdateShare(caller.ShareLabel, caller.shareDeadline())
+	}
+
+	open, err := s.openAttachmentWithSize(caller, req, attachMode, resumed, func() { cancelAttach(nil) }, stream, hooks.ExactResumeOffset)
 	if err != nil {
 		return nil, rejectAttach(stream, hooks.Open, err)
 	}
@@ -112,10 +116,6 @@ func (s *Session) AttachStream(
 			open.prevLeg.cancel()
 		}
 		closePTYAttachmentStreamClean(open.prevLeg.stream, nil, false)
-	}
-
-	if !resumed && open.role == proto.PTYRoleController && req.Cols > 0 && req.Rows > 0 {
-		_ = s.pty.Resize(req.Cols, req.Rows)
 	}
 
 	resp := proto.StreamOpenResponse{
@@ -143,7 +143,71 @@ func (s *Session) AttachStream(
 	return s.serveAttachment(attachCtx, cancelAttach, stream, myAttach, open.cursor, hooks)
 }
 
+type attachRuntimeError struct{ err error }
+
+func (e attachRuntimeError) Error() string { return e.err.Error() }
+func (e attachRuntimeError) Unwrap() error { return e.err }
+
+// openAttachmentWithSize serializes attachment role assignment with any initial
+// controller size commit under s.sizeMu (the same boundary used by
+// claim_control and CommitSize). Because every controller-granting path holds
+// s.sizeMu, a non-resumed attach that commits its size is guaranteed to be
+// assigned controller when openAttachmentLocked completes.
+func (s *Session) openAttachmentWithSize(
+	caller Caller,
+	req proto.StreamOpenRequest,
+	attachMode string,
+	resumed bool,
+	cancelAttach context.CancelFunc,
+	bs io.ReadWriteCloser,
+	exactResumeOffset bool,
+) (attachOpen, error) {
+	prep := prepareAttachInput(caller, req, s.now())
+
+	s.sizeMu.Lock()
+	defer s.sizeMu.Unlock()
+
+	s.mu.Lock()
+	if err := s.validateAttachOpenLocked(req, resumed, exactResumeOffset); err != nil {
+		s.mu.Unlock()
+		return attachOpen{}, err
+	}
+	needResize := !resumed && !s.exited && req.Cols >= 2 && req.Rows >= 1 && s.freshAttachWillBeControllerLocked(attachMode)
+	if !needResize {
+		open := s.openAttachmentLocked(prep, caller, req, attachMode, resumed, cancelAttach, bs)
+		s.mu.Unlock()
+		return open, nil
+	}
+	s.mu.Unlock()
+
+	applyErr := s.applyAndRecordSizeLocked(req.Cols, req.Rows, false)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.validateAttachOpenLocked(req, resumed, exactResumeOffset); err != nil {
+		return attachOpen{}, err
+	}
+	// A concurrent natural exit preserves buffered output and the exit record
+	// rather than rejecting the attach; only live failures abort open.
+	if applyErr != nil && !errors.Is(applyErr, ErrPTYSizeDeferred) && !s.exited {
+		if errors.Is(applyErr, ErrSessionClosed) {
+			return attachOpen{}, applyErr
+		}
+		return attachOpen{}, attachRuntimeError{err: applyErr}
+	}
+	return s.openAttachmentLocked(prep, caller, req, attachMode, resumed, cancelAttach, bs), nil
+}
+
 func rejectAttach(stream io.ReadWriteCloser, handshake func(proto.StreamOpenResponse) error, err error) error {
+	var runtimeErr attachRuntimeError
+	if errors.As(err, &runtimeErr) {
+		err = runtimeErr.err
+		if handshake != nil {
+			_ = handshake(proto.StreamOpenResponse{Error: err.Error()})
+		}
+		_ = stream.Close()
+		return err
+	}
 	if handshake != nil {
 		code := proto.StreamOpenInvalidRequest
 		if errors.Is(err, ErrSessionClosed) {
@@ -172,19 +236,17 @@ type attachOpen struct {
 	ringCap      int
 }
 
-// openAttachment prepares the caller identity, then under s.mu replaces the previous leg,
-// assigns the role and replay cursor, registers the attachment and wakes the session.
-// It rejects closed sessions and, for transports without a replay offset
-// handshake, requests for an offset that cannot be honored.
-func (s *Session) openAttachment(
-	caller Caller,
-	req proto.StreamOpenRequest,
-	attachMode string,
-	resumed bool,
-	cancelAttach context.CancelFunc,
-	bs io.ReadWriteCloser,
-	exactResumeOffset bool,
-) (attachOpen, error) {
+type attachInput struct {
+	nodeID       string
+	clientInstID string
+	deviceName   string
+	pubCopy      ed25519.PublicKey
+	now          time.Time
+	leaseOwner   callerLeaseOwner
+	logicalKey   logicalAttachKey
+}
+
+func prepareAttachInput(caller Caller, req proto.StreamOpenRequest, now time.Time) attachInput {
 	nodeID := strings.TrimSpace(caller.NodeID)
 	clientInstID := strings.TrimSpace(req.ClientInstanceID)
 	deviceName := firstNonEmptyString(req.DeviceName, caller.DeviceName, nodeID)
@@ -193,36 +255,53 @@ func (s *Session) openAttachment(
 		pubCopy = make(ed25519.PublicKey, len(caller.Pub))
 		copy(pubCopy, caller.Pub)
 	}
-
-	if resumed && caller.IsGuest {
-		s.UpdateShare(caller.ShareLabel, caller.shareDeadline())
+	return attachInput{
+		nodeID:       nodeID,
+		clientInstID: clientInstID,
+		deviceName:   deviceName,
+		pubCopy:      pubCopy,
+		now:          now,
+		leaseOwner:   callerIdentityKey(caller),
+		logicalKey:   logicalAttachKeyFor(caller, clientInstID),
 	}
-	now := s.now()
-	leaseOwner := callerIdentityKey(caller)
-	logicalKey := logicalAttachKeyFor(caller, clientInstID)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+}
+
+func (s *Session) validateAttachOpenLocked(req proto.StreamOpenRequest, resumed, exactResumeOffset bool) error {
 	if s.closed || s.closing {
-		return attachOpen{}, ErrSessionClosed
+		return ErrSessionClosed
 	}
 	if resumed && exactResumeOffset && req.ResumeOffset > s.totalBytes {
-		return attachOpen{}, ErrResumeOffsetUnavailable
+		return ErrResumeOffsetUnavailable
 	}
 	if req.AckedShellGeneration > 0 && (!resumed || req.AckedShellGeneration > s.shellGeneration) {
-		return attachOpen{}, ErrInvalidAckedShellGeneration
+		return ErrInvalidAckedShellGeneration
 	}
+	return nil
+}
+
+// openAttachmentLocked replaces the previous leg, assigns the role and replay
+// cursor, registers the attachment, and wakes the session. Caller must hold s.mu.
+func (s *Session) openAttachmentLocked(
+	prep attachInput,
+	caller Caller,
+	req proto.StreamOpenRequest,
+	attachMode string,
+	resumed bool,
+	cancelAttach context.CancelFunc,
+	bs io.ReadWriteCloser,
+) attachOpen {
 	if s.attachments == nil {
 		s.attachments = make(map[uint64]*ptyAttachment)
 	}
 	if s.writeMode == "" {
 		s.writeMode = proto.PTYWriteModeExclusive
 	}
-	s.pruneCloseStatesLocked(now)
+	s.pruneCloseStatesLocked(prep.now)
 
-	prevLeg := s.takeReplacedLegLocked(nodeID, clientInstID, pubCopy)
+	prevLeg := s.takeReplacedLegLocked(prep.nodeID, prep.clientInstID, prep.pubCopy)
 	s.attachSeq++
 	gen := s.attachSeq
-	role, controlLease, demotedPrev := s.assignRoleLocked(attachMode, resumed, caller, leaseOwner, req.ControlLease, prevLeg, gen)
+	role, controlLease, demotedPrev := s.assignRoleLocked(attachMode, resumed, caller, prep.leaseOwner, req.ControlLease, prevLeg, gen)
 	cursor, respBaseOffset, currentOffset := s.replayCursorLocked(req.ResumeOffset, resumed)
 	alreadyExited := s.exited
 
@@ -234,7 +313,7 @@ func (s *Session) openAttachment(
 	}
 
 	var pendingCloseDenied *proto.PTYCloseDeniedPayload
-	if st := s.closeStates[logicalKey]; st != nil && st.active != nil {
+	if st := s.closeStates[prep.logicalKey]; st != nil && st.active != nil {
 		pendingCloseDenied = &proto.PTYCloseDeniedPayload{
 			Type:      proto.PTYControlCloseDenied,
 			RequestID: st.active.requestID,
@@ -244,18 +323,18 @@ func (s *Session) openAttachment(
 
 	myAttach := &ptyAttachment{
 		gen:                gen,
-		logicalKey:         logicalKey,
-		leaseOwner:         leaseOwner,
+		logicalKey:         prep.logicalKey,
+		leaseOwner:         prep.leaseOwner,
 		shellGeneration:    s.shellGeneration,
 		ackedShellGen:      ackedShellGen,
-		pub:                pubCopy,
-		nodeID:             nodeID,
-		clientInstanceID:   clientInstID,
-		deviceName:         deviceName,
+		pub:                prep.pubCopy,
+		nodeID:             prep.nodeID,
+		clientInstanceID:   prep.clientInstID,
+		deviceName:         prep.deviceName,
 		role:               role,
 		cols:               req.Cols,
 		rows:               req.Rows,
-		lastActiveAt:       now,
+		lastActiveAt:       prep.now,
 		cancel:             cancelAttach,
 		stream:             bs,
 		cursor:             cursor,
@@ -266,6 +345,7 @@ func (s *Session) openAttachment(
 	if resumed && !alreadyExited && role == proto.PTYRoleController {
 		myAttach.refreshPending = true
 		myAttach.refreshOffset = currentOffset
+		myAttach.refreshSizeSeq = s.sizeIntentSeq
 	}
 	s.detachedAt = time.Time{}
 
@@ -284,15 +364,12 @@ func (s *Session) openAttachment(
 	}
 	s.finishAttachmentOpenLocked(myAttach, demotedPrev)
 	s.publishLocked()
-	return open, nil
+	return open
 }
 
-// finishAttachmentOpenLocked records the controller size and notifies the session and its attachments.
+// finishAttachmentOpenLocked notifies the session and its attachments.
+// The authoritative size is committed by CommitSize, outside this lock.
 func (s *Session) finishAttachmentOpenLocked(a *ptyAttachment, demotedPrev bool) {
-	if a.role == proto.PTYRoleController && a.cols > 0 && a.rows > 0 {
-		s.cols = a.cols
-		s.rows = a.rows
-	}
 	if len(s.attachments) > 1 || demotedPrev {
 		s.enqueuePresenceUpdateLocked()
 	}

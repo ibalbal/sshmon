@@ -141,6 +141,7 @@ func TestSSHCoreHostedReplayRefreshAndClose(t *testing.T) {
 	if got := receivePTY(t, fixture.resizes); got != [2]uint32{100, 32} {
 		t.Fatalf("refresh: %v", got)
 	}
+	checkPTYOutputSize(t, wire, 100, 32, uint64(len(ptyGreeting)+len("detached\n")))
 	fw := frame.NewWriter(wire)
 	if err := fw.WriteData([]byte("live")); err != nil {
 		t.Fatal(err)
@@ -157,8 +158,14 @@ func TestSSHCoreHostedReplayRefreshAndClose(t *testing.T) {
 	assertHostedEOF(t, wire)
 	wire, _, _ = resumeSSHFixture(t, s, target, id, lease)
 	checkPTYOutputGen(t, wire, 1, uint64(len(ptyGreeting)))
-	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != "detached\nlive" {
-		t.Fatalf("second replay = %q", got)
+	// The first resume committed 100x32 at the end of "detached\n", so the
+	// replay splits there: old bytes, the size that applies after them, then "live".
+	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != "detached\n" {
+		t.Fatalf("second replay head = %q", got)
+	}
+	checkPTYOutputSize(t, wire, 100, 32, uint64(len(ptyGreeting)+len("detached\n")))
+	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != "live" {
+		t.Fatalf("second replay tail = %q", got)
 	}
 	if got := receivePTY(t, fixture.resizes); got != [2]uint32{100, 32} {
 		t.Fatalf("unchanged-size refresh: %v", got)

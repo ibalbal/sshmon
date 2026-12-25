@@ -116,11 +116,20 @@ func TestCloseCapacityPreservesAllUnconfirmedVerdicts(t *testing.T) {
 				t.Fatal(got)
 			}
 		} else {
-			kind, payload := client.readFrameBounded(t, defaultTestTimeout)
 			var terminal conn.PTYErrorControlMessage
-			if kind != proto.PTYFrameControl || json.Unmarshal(payload, &terminal) != nil || terminal.Type != conn.PTYControlTypeError ||
-				terminal.Error.Code != conn.ErrCodeInvalidRequest || terminal.Error.Retryable || terminal.Error.Message != ErrCloseVerdictCapacity.Error() {
-				t.Fatalf("expected capacity error, got %s", payload)
+			for {
+				kind, payload := readFrameSkippingSize(t, client, defaultTestTimeout)
+				if kind != proto.PTYFrameControl || json.Unmarshal(payload, &terminal) != nil {
+					t.Fatalf("expected capacity error, got ft=%d %s", kind, payload)
+				}
+				if terminal.Type == proto.PTYControlPresenceUpdate {
+					continue
+				}
+				if terminal.Type != conn.PTYControlTypeError || terminal.Error.Code != conn.ErrCodeInvalidRequest ||
+					terminal.Error.Retryable || terminal.Error.Message != ErrCloseVerdictCapacity.Error() {
+					t.Fatalf("expected capacity error, got %s", payload)
+				}
+				break
 			}
 		}
 		_ = client.conn.Close()
