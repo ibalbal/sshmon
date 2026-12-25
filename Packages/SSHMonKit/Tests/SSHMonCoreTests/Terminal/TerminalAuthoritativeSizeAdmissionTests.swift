@@ -317,9 +317,8 @@ final class TerminalAuthoritativeSizeAdmissionTests: XCTestCase {
                 initialSize: TerminalSize(cols: 80, rows: 24)
             )
             core.start()
-            try await withAirTTYTestDeadline("core attached as observer", timeout: .seconds(5)) { @MainActor in
-                while core.state.controlState?.role != .observer { try Task.checkCancellation(); await Task.yield() }
-            }
+            let attachedObs = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.controlState?.role == .observer }
+            XCTAssertTrue(attachedObs, "core attached as observer")
             let pty1 = try await server.request("GET /v1/conn/stream/pty?ticket=tc1", timeout: .seconds(5))
 
             core.resize(TerminalSize(cols: 120, rows: 40))
@@ -336,22 +335,20 @@ final class TerminalAuthoritativeSizeAdmissionTests: XCTestCase {
             XCTAssertEqual(ft2, AirTTYPTYFrame.resize)
             XCTAssertEqual(try JSONSerialization.jsonObject(with: resizePayload) as? NSDictionary,
                            ["cols": 120, "rows": 40])
-            try await withAirTTYTestDeadline("attachment size updated to 120x40", timeout: .seconds(5)) {
-                while await attachment.size != TerminalSize(cols: 120, rows: 40) { try Task.checkCancellation(); await Task.yield() }
-            }
+            await core.driver.writer.drain()
+            let confirmedSize = await attachment.size
+            XCTAssertEqual(confirmedSize, TerminalSize(cols: 120, rows: 40))
 
             // Silent disconnect -> wait for daemonRestarting -> reconnect ticket carries confirmed 120x40!
             pty1.close()
-            try await withAirTTYTestDeadline("core entered daemonRestarting", timeout: .seconds(5)) { @MainActor in
-                while core.state.link != .daemonRestarting { try Task.checkCancellation(); await Task.yield() }
-            }
+            let enteredRestarting = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.link == .daemonRestarting }
+            XCTAssertTrue(enteredRestarting, "core entered daemonRestarting")
             try await server.request(scriptEvents, index: 0, timeout: .seconds(5)).close()
             let reconnTicket = try AttachmentWireFixture.decodeTicket(try await server.request(scriptTicket, index: 1, timeout: .seconds(5)))
             XCTAssertEqual(reconnTicket.pty?.cols, 120)
             XCTAssertEqual(reconnTicket.pty?.rows, 40)
-            try await withAirTTYTestDeadline("reconnected stream ended cleanly", timeout: .seconds(5)) { @MainActor in
-                while core.state.link != .ended(exitCode: 0, error: nil) { try Task.checkCancellation(); await Task.yield() }
-            }
+            let endedCleanly = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.link == .ended(exitCode: 0, error: nil) }
+            XCTAssertTrue(endedCleanly, "reconnected stream ended cleanly")
             await core.detach()
         }
     }
@@ -419,16 +416,16 @@ final class TerminalAuthoritativeSizeAdmissionTests: XCTestCase {
             let attachment = AirTTYTerminalAttachment(service: client, target: connectionTestTarget, size: TerminalSize(cols: 80, rows: 24), term: "xterm", requestContext: .init(source: .background))
             let core = TerminalSessionCore(transport: attachment, appearance: makeIsolatedAppearance(), checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil, hostingResolver: TestHostingResolver(.localDaemon), opening: .new, initialSize: TerminalSize(cols: 80, rows: 24))
             core.start(); core.resize(TerminalSize(cols: 120, rows: 40))
-            try await withAirTTYTestDeadline("attached as shared observer", timeout: .seconds(5)) { @MainActor in
-                while core.state.controlState?.role != .observer || !core.state.canWrite { try Task.checkCancellation(); await Task.yield() }
-            }
+            let attachedShared = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.controlState?.role == .observer && $0.state.canWrite }
+            XCTAssertTrue(attachedShared, "attached as shared observer")
             let pty = try await server.request("GET /v1/conn/stream/pty?ticket=tsd", timeout: .seconds(5))
             try await pty.write(try AttachmentWireFixture.presenceFrame(yourRole: "controller", writeMode: "shared", controllerDeviceName: "MyMac"))
             try await parked.wait("forced promotion resize parked", timeout: .seconds(5))
+            let promotedObserved = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.controlState?.role == .controller }
+            XCTAssertTrue(promotedObserved, "core observed controller promotion before demotion")
             try await pty.write(try AttachmentWireFixture.presenceFrame(yourRole: "observer", writeMode: "shared", controllerDeviceName: "Other"))
-            try await withAirTTYTestDeadline("core observed shared-mode demotion", timeout: .seconds(5)) { @MainActor in
-                while core.state.controlState?.role != .observer { try Task.checkCancellation(); await Task.yield() }
-            }
+            let demotedObserved = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.controlState?.role == .observer }
+            XCTAssertTrue(demotedObserved, "core observed shared-mode demotion")
             release.release(); await core.driver.writer.drain()
             let sizeAfterDemote = await attachment.size
             XCTAssertEqual(sizeAfterDemote, TerminalSize(cols: 80, rows: 24), "Demoted forced sync must not mutate attachment.size")
@@ -467,9 +464,8 @@ final class TerminalAuthoritativeSizeAdmissionTests: XCTestCase {
             let attachment = AirTTYTerminalAttachment(service: client, target: connectionTestTarget, size: TerminalSize(cols: 80, rows: 24), term: "xterm", requestContext: .init(source: .background))
             let core = TerminalSessionCore(transport: attachment, appearance: makeIsolatedAppearance(), checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil, hostingResolver: TestHostingResolver(.localDaemon), opening: .new, initialSize: TerminalSize(cols: 80, rows: 24))
             core.start(); core.resize(TerminalSize(cols: 120, rows: 40))
-            try await withAirTTYTestDeadline("attached as shared observer", timeout: .seconds(5)) { @MainActor in
-                while core.state.controlState?.role != .observer { try Task.checkCancellation(); await Task.yield() }
-            }
+            let attachedABA = await waitUntil(core, timeoutSeconds: 5.0) { $0.state.controlState?.role == .observer }
+            XCTAssertTrue(attachedABA, "attached as shared observer")
             let pty = try await server.request("GET /v1/conn/stream/pty?ticket=tsaba", timeout: .seconds(5))
             try await pty.write(try AttachmentWireFixture.presenceFrame(yourRole: "controller", writeMode: "shared", controllerDeviceName: "MyMac"))
             try await parked.wait("epoch-2 forced resize parked", timeout: .seconds(5))

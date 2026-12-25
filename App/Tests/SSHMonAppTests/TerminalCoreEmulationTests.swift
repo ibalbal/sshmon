@@ -195,28 +195,32 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     @MainActor
     func testFontAndLineSpacingKeepAlternateScreenAndPTYGridConsistent() async throws {
         _ = NSApplication.shared
-        let (session, pty, core) = try await makeLiveSession(name: "grid")
+        let (session, pty, _) = try await makeLiveSession(name: "grid")
         defer { session.stop() }
-        let terminal = session.terminal
-        let originalRows = session.rows
-        func ackHostResize(_ label: String) async throws {
+        let terminal = session.terminal; let originalRows = session.rows
+        func triggerAndAckHostResize(_ label: String, _ trigger: () -> Void) async throws {
+            let (stream, cont) = AsyncStream<TerminalSize>.makeStream()
+            defer { cont.finish() }
+            pty.setResizeAction { cont.yield($0) }
+            trigger()
             let target = TerminalSize(cols: terminal.currentLayout.columns, rows: terminal.currentLayout.rows)
-            try await withAirTTYTestDeadline(label) {
-                while pty.resizedSizes.last != target { try Task.checkCancellation(); await core.waitUntilParserIdle(); await Task.yield() }
+            if pty.resizedSizes.last != target {
+                try await withAirTTYTestDeadline(label) { for await next in stream where next == target { break } }
             }
+            XCTAssertEqual(pty.resizedSizes.last, target, label)
             pty.emitEvent(.outputSize(cols: target.cols, rows: target.rows, atOffset: 0))
             try await waitForAirTTYTerminalState(label) { session.rows == target.rows }
         }
-        session.appearanceStore.lineHeightMultiplier = 1.4
-        session.refreshDimensions()
-        try await ackHostResize("line-spacing host resize")
+        try await triggerAndAckHostResize("line-spacing host resize") {
+            session.appearanceStore.lineHeightMultiplier = 1.4
+            session.refreshDimensions()
+        }
         XCTAssertLessThan(session.rows, originalRows)
 
         pty.emitOutput("\u{1b}[?1049h\u{1b}[2J\u{1b}[Hfull-screen-stays")
         _ = try await waitForAirTTYTerminalOutput(session, containing: "full-screen-stays")
         try await waitForAirTTYTerminalState("alt-screen published") { terminal.isAlternateScreen }
-        session.changeFont(by: 1)
-        try await ackHostResize("font-change host resize")
+        try await triggerAndAckHostResize("font-change host resize") { session.changeFont(by: 1) }
         XCTAssertTrue(terminal.isAlternateScreen)
         let altText = await buffer(terminal)
         XCTAssertTrue(altText.contains("full-screen-stays"))

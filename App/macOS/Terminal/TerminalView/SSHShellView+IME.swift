@@ -144,7 +144,8 @@ extension SSHShellView: @preconcurrency NSTextInputClient {
         } else {
             let clampedRow = max(0, min(max(0, snapshot.layout.rows - 1), snapshot.inputAnchor.viewportRow))
             let clampedCol = max(0, min(max(0, snapshot.layout.columns - 1), snapshot.inputAnchor.col))
-            topDownRect = snapshot.layout.cellRectPoints(viewportRow: clampedRow, column: clampedCol, columnSpan: 1)
+            let gridCell = snapshot.layout.cellRectPoints(viewportRow: clampedRow, column: clampedCol, columnSpan: 1)
+            topDownRect = snapshot.layout.viewportTransform.gridToView(gridCell)
         }
 
         let localRect = viewRect(fromTopDown: topDownRect)

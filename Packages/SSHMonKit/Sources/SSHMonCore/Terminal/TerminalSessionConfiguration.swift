@@ -24,7 +24,7 @@ struct TerminalSessionConfigurationQueue: Sendable {
     private var pendingFull: PendingFull?
     private var pendingResizeOverride: TerminalSize?
     private var scheduled = false
-    private(set) var highestValidRevision: UInt64?
+    private var highestValidRevision: UInt64?
     var awaitingRestorePublish: Bool
 
     init(awaitingRestorePublish: Bool) {

@@ -171,8 +171,10 @@ struct AirTTYPTYFrameSplitter: Sendable {
             }
         }
         // Every accepted overflow reset unconditionally invalidates authoritative output size
-        // and retires size boundaries up to the post-reset cursor so subsequent output requires a fresh `outputSize`.
-        dropPendingSizes(through: offset)
+        // and clears all pending boundaries (mirroring `applyReplayBoundary`) so a pipelined future
+        // `outputSize` cannot trigger a false regression error against the post-overflow `outputSize(atOffset: baseOffset)`.
+        pendingSizes.removeAll(keepingCapacity: true)
+        pendingSizeIndex = 0
         currentOutputSize = nil
         self.recoveryBytes = recoveryBytes
         return events
@@ -380,14 +382,6 @@ struct AirTTYPTYFrameSplitter: Sendable {
             let boundary = pendingSizes[pendingSizeIndex]
             currentOutputSize = (boundary.cols, boundary.rows)
             events.append(.outputSize(cols: boundary.cols, rows: boundary.rows, atOffset: boundary.atOffset))
-            pendingSizeIndex += 1
-        }
-        compactPendingSizes()
-    }
-
-    private mutating func dropPendingSizes(through limitOffset: UInt64) {
-        while pendingSizeIndex < pendingSizes.count,
-              pendingSizes[pendingSizeIndex].atOffset <= limitOffset {
             pendingSizeIndex += 1
         }
         compactPendingSizes()

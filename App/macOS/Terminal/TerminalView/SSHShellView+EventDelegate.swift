@@ -265,8 +265,12 @@ extension SSHShellView: MacTerminalViewEventDelegate {
     }
 
     func terminalView(_ view: NSView, didChangeLayout layout: TerminalLayoutSnapshot) {
+        let gridChanged = layout.columns != currentLayout.columns || layout.rows != currentLayout.rows
         currentLayout = layout
         commitCurrentEngineConfiguration()
+        if gridChanged {
+            notifyViewport()
+        }
         (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
     }
 }

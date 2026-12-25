@@ -117,9 +117,9 @@ extension SSHTerminalSession {
         return state.gridSize
     }
 
-    /// Current local macOS viewport cell capacity (computed from view bounds, font, and insets).
+    /// Current local macOS viewport cell capacity (single `@Observable` owner on `MacTerminalHostBinding`).
     var localViewportCapacity: TerminalSize {
-        TerminalSize(cols: max(2, dimensionsState.localColumns), rows: max(1, dimensionsState.localRows))
+        host.localViewportSize
     }
 
     var hasViewportSizeMismatch: Bool {

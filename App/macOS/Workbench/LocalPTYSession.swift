@@ -25,11 +25,10 @@ final class LocalPTYSession: Identifiable {
     private var brokerTurnState: WorkbenchTurnState?
     var hasUnreadOutput = false
 
-    /// Authoritative terminal dimensions projected from `surfaceView.currentLayoutSnapshot`
-    /// (single owner — stays current across window/pane resizes even while detached or exited).
+    /// Authoritative local viewport capacity owned reactively by `host.localViewportSize`
+    /// so SwiftUI size-mismatch banners re-evaluate immediately on pane/window/font resizes.
     var currentTerminalSize: TerminalSize {
-        let layout = surfaceView.currentLayoutSnapshot
-        return TerminalSize(cols: max(2, layout.columns), rows: max(1, layout.rows))
+        host.localViewportSize
     }
     var remoteGridSize: TerminalSize? {
         guard !isDemo, let state = controller.state, !state.isHistoryOnly, case .attached = state.link else {

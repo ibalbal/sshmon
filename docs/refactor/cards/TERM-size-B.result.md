@@ -9,7 +9,9 @@
   3. `4a80c916` — `feat(core): enforce host-authoritative PTY size, single-owner admission/writer, and transport migration`
   4. `81b0a091` — `feat(macos): wire viewport panning, TUI mouse routing, SGR-Pixel insets, and size-mismatch banners`
   5. `4152c443` — `test(term-size-b): add authoritative size, viewport transform, and Mac panning suites; migrate tests`
-  6. （本结果文件与 Codex R1–R6 审查记录见随后的 `docs(refactor)` 提交）
+  6. `b887e272` — `docs(refactor): add TERM-size-B Codex R1-R6 review logs and result report`
+  7. `84a98bb1` — `fix(term-size-b): unify @Observable localViewportSize, clear overflow pendingSizes, map IME fallback, and remove Task.yield test loops`（解决 `@verifier` `#37` 审计全部 4 项：P1 #1、P1 #2、P2 #1、P2 #2）
+  8. （本结果报告更新见随后的 `docs(refactor)` 提交）
 - **Codex 只读对抗审查结论**: **R6 `VERDICT: APPROVE` (`P0: 0 | P1: 0 | P2: 0`)**
 - **受保护 `TERM-size-A` 边界检查**: **0 修改**（`git diff 4b40f023..HEAD --exit-code` 对 `mesh/proto/`, `mesh/ptyhost/`, `mesh/connsvc/`, `mesh/conn/wire_pty.go`, `mesh/conn/testdata/contract/p2-{09,11}/hello*.json` 返回 `0`）
 
@@ -62,6 +64,7 @@
 - 删除 `TerminalSessionConfiguration.swift` / `TerminalSessionEventHandler.swift` 中远端会话本地 `resize` 直接调用 `stateGuard.resize` 改写远端网格的旧路径。
 - 删除 `TerminalSessionTransportWriter.swift` 中旧的 `PendingLocalSync` / `forceSync` 重复状态与 `armControllerReconciliation` 补丁路径，改为单一 `ControllerSyncObligation` + `LiveConnectionTarget` 状态机。
 - 删除 `SSHTerminalSession+NotificationsAndViewport.swift` 中与统一投影助手竞争的 `sizeChanged` 尺寸覆写，以及 `SSHShellView+MouseAndMenu.swift` 中重复的 SGR-Pixel 钳位公式。
+- （Commit `84a98bb1`，响应 `@verifier` `#37`）删除 `ViewportDimensionsState.localColumns`、`ViewportDimensionsState.localRows`（改为 `MacTerminalHostBinding.localViewportSize` 单一 `@Observable` 所有者，由 `SSHShellView.currentLayout` `didSet` 同步驱动，覆盖 `setFrameSize` / `didChangeLayout` / 字体缩放全路径）、删除 `AirTTYPTYFrameSplitter.dropPendingSizes(through:)`（`applyOverflowReset` 改为与 `applyReplayBoundary` 一致全量清空 `pendingSizes`）、删除 `#if DEBUG` 测试钩子 `TerminalSessionInputGate.highestSubmittedConfigRevision`（`TerminalSessionConfigurationQueue.highestValidRevision` 恢复 `private var`）。
 
 ---
 
@@ -125,6 +128,24 @@
 | `netd-fixture` | **PASS** | `0m03s` | 从当前源码全新构建 `sshmon-netd`（`sha256 d5dd7c34...`）与 `connection-ssh`（`sha256 74b7446e...`） |
 | `macos-app` | **PASS** | `3m23s` | **622 通过 / 0 失败 / 0 跳过**（含 `MacTerminalViewportPanningTests` 5/5、`DemoTerminalPTYTransportTests`、`TerminalCoreEmulationTests` 与全部真实 `netd` 杀进程/控制面测试） |
 | `required-tests` | **PASS** | `0m00s` | **`direct` 轨道 9/9 必跑真实进程用例全部 PASS**（3 Go + 1 SSHMonKit + 5 macOS App） |
+
+### 5.2 `@verifier` `#37` 审计修复（Commit `84a98bb1`）与复测证据
+- **4 项修复闭环**：
+  - **P1 #1**（macOS 失配横幅响应窗口/窗格/字体缩放）：在 `MacTerminalHostBinding` 建立单一 `@Observable private(set) var localViewportSize`，由 `SSHShellView.currentLayout` `didSet`（覆盖 `setFrameSize`、`terminalView(_:didChangeLayout:)`、`recomputeLayoutAndCommitIfNeeded`）同步推送；`SSHTerminalSession.localViewportCapacity` 与 `LocalPTYSession.currentTerminalSize` 共用同一 `@Observable` 源。新增 `MacTerminalViewportPanningTests.testBannerAndMismatchReactImmediatelyToShellFrameResizeWithoutCoreProjection` 验证不触发 Core 投影时，窗口 frame 变化与字体缩放均立即触发 `@Observable` `hasViewportSizeMismatch` 失效与横幅更新。
+  - **P1 #2**（测试零 `Task.yield()` / `sleep` 忙等）：彻底移除 `TerminalAuthoritativeSizeTests`、`TerminalAuthoritativeSizeAdmissionTests`、`TerminalCoreEmulationTests` 中的全部 `Task.yield()` 循环，改用 `withObservationTracking` `waitUntil`、`@MainActor` 有序提交、`ConnectionScriptGate`、`driver.writer.drain()` 与 `FakePTYHandle.setResizeAction` 回调。`git diff 4b40f023..84a98bb1 -- '*Tests*.swift' | grep -E "^\+.*(Task\.yield|Task\.sleep|usleep|sleep\()"` 返回 **0 匹配**。
+  - **P2 #1**（`AirTTYPTYFrameSplitter.applyOverflowReset`）：改为全量清空 `pendingSizes`（与 `applyReplayBoundary` 语义一致），防止流水线中尚未投递的旧 `outputSize` 残留在 overflow 之后；已在 `TerminalAuthoritativeSizeTests` 增加回归断言。
+  - **P2 #2**（`SSHShellView+IME.swift:147` 末级回退）：对 `snapshot.layout.cellRectPoints(...)` 经 `snapshot.layout.viewportTransform.gridToView(...)` 映射后再转视图/屏幕坐标；已在 `MacTerminalViewportPanningTests` 增加缩放+平移下的 `firstRect(forCharacterRange:)` 回退断言。
+- **提交后综合验证（HEAD `84a98bb1`）**:
+  - **命令**: `./scripts/test-all.sh --only standards,go,swift,netd-fixture`
+  - **Summary 路径**: `.build/test-all/20261225-234451-88125/summary.txt`
+  - **源码一致性**: **`一致`**，退出码 **`0`**，所选 11 步全部 **PASS**（总耗时 `4m03s`，`失败用例: 0`）：
+    - `apple-standards` PASS、`data-isolation` PASS、`unwired-hooks` PASS（151 扫描 / 139 已接线 / 12 白名单）、`go-file-size` PASS、`go-vet` PASS
+    - `go-test`: **2,156 通过 / 0 失败**；`go-race`: **1,253 通过 / 0 失败**
+    - `swift-sshmonkit`: **1,256 通过 / 0 失败**（含 `TerminalAuthoritativeSizeTests` + `TerminalAuthoritativeSizeAdmissionTests` + 真实 `netd` 集成测试）；`swift-swiftterm`: **306 通过 / 0 失败**
+    - `netd-fixture` PASS；`required-tests`（已评估 4/4 真实进程用例）PASS
+  - **macOS App 目标套件复测（HEAD `84a98bb1`，隔离 `TEST_RUNNER_AIRTTY_DATA_ROOT`）**:
+    - 10 个核心终端/宿主/IME/LocalPTY 测试套（`MacTerminalViewportPanningTests` 6/6、`TerminalCoreEmulationTests`、`MacLocalHostBindingTests`、`MacTerminalInputIMEAccessibilityTests`、`MacTerminalBroadcastTargetAndViewportTests`、`WorkbenchBrokerAndLocalPTYTests`、`TerminalWorkspacePresentationTests`、`SSHTerminalConversationAndStatusBarTests`、`DemoTerminalPTYTransportTests`、`AirTTYTerminalConnectionTests`）：**84 通过 / 0 失败（7.100s）**。
+    - 注：完整 `./scripts/test-all.sh --only netd-fixture,macos-app` 因本机当前锁屏触发脚本前置保护退出码 2（`.build/test-all/20261225-234933-9814/summary.txt`），需解锁屏幕后补跑窗口渲染节拍类全量 `macos-app` 门禁（修复前基线 `4152c443` 已 622/622 PASS）。
 
 ---
 

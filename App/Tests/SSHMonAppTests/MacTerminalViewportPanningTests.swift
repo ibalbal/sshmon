@@ -1,6 +1,8 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import Observation
+import os
 import SSHMonCore
 import SSHMonTestSupport
 import SwiftTerm
@@ -247,6 +249,27 @@ final class MacTerminalViewportPanningTests: XCTestCase {
         guard case .mouse(let fbMouse) = try XCTUnwrap(driver.sentInputs.last) else { return XCTFail("expected mouse") }
         XCTAssertLessThan(fbMouse.pixelX ?? Int.max, Int(floor(Double(40) * view.currentLayout.cellMetrics.widthPoints * view.currentLayout.scale)))
         XCTAssertLessThan(fbMouse.pixelY ?? Int.max, Int(floor(Double(16) * view.currentLayout.cellMetrics.heightPoints * view.currentLayout.scale)))
+
+        // Last-resort IME fallback cellRectPoints must map through viewportTransform.gridToView (Verifier P2 #2).
+        let pan = TerminalPoint(x: 40, y: 24)
+        let scaled = makeScaledSnapshot(gridCols: 160, gridRows: 48, viewWidth: 400, viewHeight: 320, panOffset: pan)
+        let anchor = TerminalInputAnchor(col: 20, bufferRow: 10, viewportRow: 10, isPendingWrap: false, isCursorVisible: true)
+        let fallbackOnly = TerminalPresentedSnapshot(
+            sessionID: 1, bindingGeneration: 1, bufferGeneration: 1,
+            historyTrimBaseline: 0, viewportStartLine: 0, sceneRevision: 2, textContentRevision: 2,
+            layout: scaled.layout, visibleLines: [], selection: nil, inputAnchor: anchor,
+            insertionPointRect: nil, preeditGeometry: nil, reflowGeneration: 0
+        )
+        surface.latestPresentedSnapshot = fallbackOnly
+        let expectedTopDown = scaled.layout.viewportTransform.gridToView(
+            scaled.layout.cellRectPoints(viewportRow: 10, column: 20, columnSpan: 1)
+        )
+        let expectedLocal = view.viewRect(fromTopDown: expectedTopDown)
+        let actualIME = view.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
+        XCTAssertEqual(actualIME.origin.x, expectedLocal.origin.x, accuracy: 0.01)
+        XCTAssertEqual(actualIME.origin.y, expectedLocal.origin.y, accuracy: 0.01)
+        XCTAssertEqual(actualIME.size.width, expectedLocal.size.width, accuracy: 0.01)
+        XCTAssertEqual(actualIME.size.height, expectedLocal.size.height, accuracy: 0.01)
     }
 
     // MARK: - 5. Banner Copy, Wired Takeover Action & Demo Preview Initial Size (R2 P1 #4 & P2 #4)
@@ -315,5 +338,89 @@ final class MacTerminalViewportPanningTests: XCTestCase {
         try await waitForAirTTYTerminalState("demo preview kept initial layout size") {
             demoSession.core?.state.gridSize == expectedDemoSize && demoSession.columns == expectedDemoSize.cols
         }
+    }
+
+    // MARK: - 6. Reactive Size-Mismatch Banner on Shell Frame Resize Without Core Projection (Verifier P1 #1)
+
+    func testBannerAndMismatchReactImmediatelyToShellFrameResizeWithoutCoreProjection() async throws {
+        // 6A. SSHTerminalSession: resizing shell frame fires @Observable hasViewportSizeMismatch & updates banner primaryState!
+        let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 5, observedAt: .now)
+        let service = FakeConnectionService(defaultRoute: route)
+        service.scriptPTYMetadata([.init(
+            ptySessionID: "pty-reactive", resumed: false, shellGeneration: 1,
+            control: AirTTYPTYControlState(role: .observer, writeMode: "exclusive", controllerDeviceName: "MacBook Pro"),
+            accessScope: .owner, detachOffset: 0, exitCode: 0
+        )])
+        let session = SSHTerminalSession(
+            server: ServerDefinition(name: "reactive", host: "127.0.0.1"),
+            isDemo: false, connectionService: service, appearanceStore: makeTestAppearanceStore()
+        )
+        defer { session.stop() }
+        let pty = try await openAirTTYTestTerminal(session, using: service, route: route)
+        let initialLocal = session.localViewportCapacity
+        pty.emitEvent(.outputSize(cols: initialLocal.cols, rows: initialLocal.rows, atOffset: 0))
+        try await waitForAirTTYTerminalState("ssh observer attached at matching size") {
+            session.isObserverReadOnly && session.remoteGridSize == initialLocal && !session.hasViewportSizeMismatch
+        }
+        let banner = TerminalSessionStatusBanner(
+            session: session, isDark: true,
+            primaryText: .white, secondary: .secondary, mint: .green, lineSeparator: .gray
+        )
+        XCTAssertEqual(banner.primaryState, .observer(holder: "MacBook Pro", requesting: false, error: nil, mismatchedSize: nil))
+
+        let sshMismatchInvalidations = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = session.hasViewportSizeMismatch } onChange: {
+            sshMismatchInvalidations.withLock { $0 += 1 }
+        }
+        // Shrink shell frame directly WITHOUT calling applyCoreStateProjection, refreshDimensions(), or windowDidEndLiveResize!
+        session.terminal.frame = NSRect(x: 0, y: 0, width: 320, height: 200)
+        session.terminal.layoutSubtreeIfNeeded()
+        XCTAssertEqual(sshMismatchInvalidations.withLock { $0 }, 1, "SSHTerminalSession.hasViewportSizeMismatch must notify @Observable on shell frame resize")
+        XCTAssertTrue(session.hasViewportSizeMismatch)
+        XCTAssertEqual(banner.primaryState, .observer(holder: "MacBook Pro", requesting: false, error: nil, mismatchedSize: initialLocal))
+
+        // Restore matching frame, then zoom font to verify font changes also invalidate @Observable mismatch state.
+        session.terminal.frame = NSRect(x: 0, y: 0, width: 680, height: 350)
+        XCTAssertFalse(session.hasViewportSizeMismatch)
+        let fontMismatchInvalidations = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = session.hasViewportSizeMismatch } onChange: {
+            fontMismatchInvalidations.withLock { $0 += 1 }
+        }
+        session.host.changeFont(by: 6)
+        XCTAssertEqual(fontMismatchInvalidations.withLock { $0 }, 1, "Font resize must also invalidate @Observable hasViewportSizeMismatch")
+        XCTAssertTrue(session.hasViewportSizeMismatch)
+
+        // 6B. LocalPTYSession: resizing shell frame fires @Observable hasViewportSizeMismatch & updates currentTerminalSize!
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("local-reactive-\(UUID().uuidString)", isDirectory: true)
+        defer { do { try FileManager.default.removeItem(at: tempDir) } catch {} }
+        let localSession = LocalPTYSession(
+            request: WorkbenchLaunchRequest(nodeID: WorkbenchNodeItem.localMacNodeID, directory: "~", preset: .loginShell, customCommand: ""),
+            isDemo: false, isDark: true, defaults: .init(), appearanceStore: makeTestAppearanceStore(),
+            connectionService: nil, localPTYLauncher: nil, checkpoints: TerminalCheckpointStore(directory: tempDir)
+        )
+        let localInitial = localSession.currentTerminalSize
+        let fakeLocal = FakeTerminalPTYTransport(script: [
+            .attached(AirTTYTerminalAttachedInfo(
+                sessionID: "local-react", ptySessionID: "pty-local-react", route: route,
+                resumed: false, replayFrom: 0, replayUntil: 0, shellGeneration: 1, replacedSession: false, accessScope: .owner
+            )),
+            .controlChanged(AirTTYPTYControlState(role: .observer, writeMode: "exclusive", controllerDeviceName: "iPad")),
+            .replayEnded(at: 0),
+            .outputSize(cols: localInitial.cols, rows: localInitial.rows, atOffset: 0)
+        ])
+        localSession.controller.startCustomTransport(fakeLocal)
+        try await waitForAirTTYTerminalState("local observer attached at matching size") {
+            localSession.isConnected && localSession.remoteGridSize == localInitial && !localSession.hasViewportSizeMismatch
+        }
+        let localMismatchInvalidations = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = localSession.hasViewportSizeMismatch } onChange: {
+            localMismatchInvalidations.withLock { $0 += 1 }
+        }
+        localSession.terminal.frame = NSRect(x: 0, y: 0, width: 280, height: 180)
+        localSession.terminal.layoutSubtreeIfNeeded()
+        XCTAssertEqual(localMismatchInvalidations.withLock { $0 }, 1, "LocalPTYSession.hasViewportSizeMismatch must notify @Observable on shell frame resize")
+        XCTAssertTrue(localSession.hasViewportSizeMismatch)
+        XCTAssertNotEqual(localSession.currentTerminalSize, localInitial)
+        await localSession.detach()
     }
 }
