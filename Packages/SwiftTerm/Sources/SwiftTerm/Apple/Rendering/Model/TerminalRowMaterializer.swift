@@ -20,7 +20,8 @@ enum TerminalRowMaterializer {
         let scale = layout.scale
         let renderMode = template.renderMode
         let pivotY = template.pivotY
-        let effectiveClip = intersectClip(template.decClipRect, overlaySignature.rowLocalClipRect)
+        // Dynamic viewport clipping is enforced by GPU hardware scissor; retain DEC row-intrinsic clip only.
+        let effectiveClip = template.decClipRect
 
         let selRange = overlaySignature.selectionColumns
         let hoveredLinkCols = overlaySignature.hoveredLinkColumns
@@ -173,7 +174,6 @@ enum TerminalRowMaterializer {
             let idx = gt.cellIndex
             let fgColor = gt.isColorHint ? .white : foregrounds[idx]
             let bgLum = bgLuminances[idx]
-            let glyphClip = intersectClip(gt.decClipRect, overlaySignature.rowLocalClipRect)
             glyphs.append(
                 TerminalPreparedGlyph(
                     key: gt.key,
@@ -187,14 +187,10 @@ enum TerminalRowMaterializer {
                     fitBox: gt.fitBox,
                     allowSubpixel: false,
                     renderMode: gt.renderMode,
-                    clip: glyphClip
+                    clip: gt.decClipRect
                 )
             )
         }
-
-        let finalUnder = clipImages(underImages, to: overlaySignature.rowLocalClipRect)
-        let finalPlaceholder = clipImages(placeholderImages, to: overlaySignature.rowLocalClipRect)
-        let finalOver = clipImages(overImages, to: overlaySignature.rowLocalClipRect)
 
         return TerminalPreparedRow(
             identity: template.identity,
@@ -204,9 +200,9 @@ enum TerminalRowMaterializer {
             backgroundQuads: backgroundQuads,
             glyphs: glyphs,
             decorationQuads: decorationQuads,
-            underImages: finalUnder,
-            placeholderImages: finalPlaceholder,
-            overImages: finalOver,
+            underImages: underImages,
+            placeholderImages: placeholderImages,
+            overImages: overImages,
             ligatureBreakColumns: template.ligatureBreakColumns,
             hasSelection: overlaySignature.selectionColumns != nil,
             hasSearchHighlight: !overlaySignature.searchSpans.isEmpty
@@ -289,51 +285,6 @@ enum TerminalRowMaterializer {
                     decorationQuads.append(bar)
                 }
             }
-        }
-    }
-
-    private static func intersectClip(
-        _ a: TerminalGPUClipRect?,
-        _ b: TerminalGPUClipRect?
-    ) -> TerminalGPUClipRect? {
-        switch (a, b) {
-        case (nil, nil): return nil
-        case (let x?, nil): return x
-        case (nil, let y?): return y
-        case (let x?, let y?):
-            let minX = max(x.minX, y.minX)
-            let minY = max(x.minY, y.minY)
-            let maxX = max(minX, min(x.maxX, y.maxX))
-            let maxY = max(minY, min(x.maxY, y.maxY))
-            return TerminalGPUClipRect(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
-        }
-    }
-
-    private static func clipImages(
-        _ draws: [TerminalPreparedImageDraw],
-        to clip: TerminalGPUClipRect?
-    ) -> [TerminalPreparedImageDraw] {
-        guard let clip, !draws.isEmpty else { return draws }
-        return draws.compactMap { draw in
-            guard let clipped = TerminalRowGeometry.clipUVRect(
-                x0: draw.rectX0, y0: draw.rectY0, x1: draw.rectX1, y1: draw.rectY1,
-                u0: draw.uvX0, v0: draw.uvY0, u1: draw.uvX1, v1: draw.uvY1,
-                clip: clip
-            ) else {
-                return nil
-            }
-            return TerminalPreparedImageDraw(
-                placementID: draw.placementID,
-                resourceKey: draw.resourceKey,
-                rectX0: clipped.x0, rectY0: clipped.y0,
-                rectX1: clipped.x1, rectY1: clipped.y1,
-                uvX0: clipped.u0, uvY0: clipped.v0,
-                uvX1: clipped.u1, uvY1: clipped.v1,
-                zIndex: draw.zIndex,
-                isPlaceholder: draw.isPlaceholder,
-                preserveAspectRatio: draw.preserveAspectRatio,
-                clip: intersectClip(draw.clip, clip)
-            )
         }
     }
 }

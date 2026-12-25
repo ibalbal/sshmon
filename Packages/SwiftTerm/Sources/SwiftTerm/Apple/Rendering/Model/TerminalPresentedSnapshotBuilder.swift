@@ -24,7 +24,7 @@ enum TerminalPresentedSnapshotBuilder {
         let cols = max(1, frame.cols > 0 ? frame.cols : layout.columns)
         let trimBaseline = frame.updateHint.historyTrimmedLines
         let viewportStart = frame.scroll.topLine
-        let effectiveClip = clipRect.isEmpty ? layout.viewportBoundsPoints : clipRect
+        let effectiveClip = clipRect
 
         var presentedLines: [TerminalPresentedLine] = []
         presentedLines.reserveCapacity(frame.lines.count)

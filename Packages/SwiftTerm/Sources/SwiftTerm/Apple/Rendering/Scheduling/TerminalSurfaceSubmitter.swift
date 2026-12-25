@@ -42,6 +42,7 @@ struct TerminalSurfaceSubmitter {
         previous prev: TerminalPresentationState,
         next: TerminalPresentationState
     ) -> PresentationDelta {
+        let imeTransformRebuild = next.interaction.ime != nil && prev.transform != next.transform
         let fullBuild = prev.layout != next.layout
             || prev.appearance != next.appearance
             || prev.accessibility != next.accessibility
@@ -49,6 +50,7 @@ struct TerminalSurfaceSubmitter {
             || prev.interaction.ime != next.interaction.ime
             || prev.interaction.hoveredLink != next.interaction.hoveredLink
             || prev.interaction.linkModifierActive != next.interaction.linkModifierActive
+            || imeTransformRebuild
         if fullBuild {
             return PresentationDelta(needsFullBuild: true, transformOnly: false)
         }

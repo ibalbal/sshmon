@@ -4,6 +4,9 @@ using namespace metal;
 struct RowTransform {
     float2 viewport;
     float2 rowOffset;
+    float2 viewportTranslate;
+    float  viewportScale;
+    float  _pad;
 };
 
 struct GlyphVertex {
@@ -89,7 +92,7 @@ vertex GlyphOut terminal_text_vertex(uint vid [[vertex_id]],
                                      const device GlyphVertex *vertices [[buffer(0)]],
                                      constant RowTransform &transform [[buffer(1)]]) {
     GlyphVertex v = vertices[vid];
-    float2 position = v.position + transform.rowOffset;
+    float2 position = (v.position + transform.rowOffset) * transform.viewportScale + transform.viewportTranslate;
     float2 ndc = float2((position.x / transform.viewport.x) * 2.0 - 1.0,
                         (position.y / transform.viewport.y) * 2.0 - 1.0);
     GlyphOut out;
@@ -107,7 +110,7 @@ vertex GlyphOut terminal_cell_text_vertex(uint vid [[vertex_id]],
     uint cornerIndex = vid % 6;
     TextCell cell = cells[cellIndex];
     float2 corner = kQuadCorners[cornerIndex];
-    float2 position = cell.position + transform.rowOffset + cell.size * corner;
+    float2 position = (cell.position + transform.rowOffset + cell.size * corner) * transform.viewportScale + transform.viewportTranslate;
     float2 ndc = float2((position.x / transform.viewport.x) * 2.0 - 1.0,
                         (position.y / transform.viewport.y) * 2.0 - 1.0);
     GlyphOut out;
@@ -166,7 +169,7 @@ vertex ColorOut terminal_color_vertex(uint vid [[vertex_id]],
                                       const device ColorVertex *vertices [[buffer(0)]],
                                       constant RowTransform &transform [[buffer(1)]]) {
     ColorVertex v = vertices[vid];
-    float2 position = v.position + transform.rowOffset;
+    float2 position = (v.position + transform.rowOffset) * transform.viewportScale + transform.viewportTranslate;
     float2 ndc = float2((position.x / transform.viewport.x) * 2.0 - 1.0,
                         (position.y / transform.viewport.y) * 2.0 - 1.0);
     ColorOut out;
@@ -182,7 +185,7 @@ vertex ColorOut terminal_cell_color_vertex(uint vid [[vertex_id]],
     uint cornerIndex = vid % 6;
     ColorCell cell = cells[cellIndex];
     float2 corner = kQuadCorners[cornerIndex];
-    float2 position = cell.position + transform.rowOffset + cell.size * corner;
+    float2 position = (cell.position + transform.rowOffset + cell.size * corner) * transform.viewportScale + transform.viewportTranslate;
     float2 ndc = float2((position.x / transform.viewport.x) * 2.0 - 1.0,
                         (position.y / transform.viewport.y) * 2.0 - 1.0);
     ColorOut out;

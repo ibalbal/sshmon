@@ -15,6 +15,18 @@ enum TerminalRowModelTransformUpdater {
         updatedLayout.drawableSize = transform.drawableSize
         updatedLayout.subrowOffset = scene.prefersReducedMotion ? 0.0 : transform.subrowOffset
         updatedLayout.contentInsets = transform.contentInsets
+        // Preserve authoritative frame grid (`oldLayout.columns`/`rows`) and recompute viewport scaling/panning.
+        updatedLayout.viewportTransform = TerminalViewportTransform.compute(
+            gridCols: oldLayout.columns,
+            gridRows: oldLayout.rows,
+            cellWidthPoints: oldLayout.cellMetrics.widthPoints,
+            cellHeightPoints: oldLayout.cellMetrics.heightPoints,
+            viewportBoundsPoints: updatedLayout.viewportBoundsPoints,
+            contentInsets: transform.contentInsets,
+            minViewportScale: transform.minViewportScale,
+            manualViewportScale: transform.manualViewportScale,
+            requestedPanOffset: transform.panOffset
+        )
 
         let updatedClipRect = updatedLayout.effectiveClipRect(transformClip: transform.clipRect)
         let deltaPxX = updatedLayout.rowOriginXPixels - oldLayout.rowOriginXPixels
@@ -25,7 +37,14 @@ enum TerminalRowModelTransformUpdater {
         let allowSubpixel = !scene.prefersReducedMotion && abs(updatedLayout.subrowOffset) > 0.01
 
         func shiftRect(_ rect: TerminalRect) -> TerminalRect {
-            TerminalRect(x: rect.x + deltaPtX, y: rect.y + deltaPtY, width: rect.width, height: rect.height)
+            let oldGrid = oldLayout.viewportTransform.viewToGrid(rect)
+            let shiftedGrid = TerminalRect(
+                x: oldGrid.x + deltaPtX,
+                y: oldGrid.y + deltaPtY,
+                width: oldGrid.width,
+                height: oldGrid.height
+            )
+            return updatedLayout.viewportTransform.gridToView(shiftedGrid)
         }
 
         func shiftClip(_ clip: TerminalGPUClipRect?) -> TerminalGPUClipRect? {

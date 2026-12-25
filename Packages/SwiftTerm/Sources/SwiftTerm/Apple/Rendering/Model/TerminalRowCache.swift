@@ -38,7 +38,6 @@ struct TerminalRowVisualOverlaySignature: Equatable, Hashable, Sendable {
     let reduceTransparency: Bool
     let differentiateWithoutColor: Bool
     let rowImageSignature: UInt64
-    let rowLocalClipRect: TerminalGPUClipRect?
 }
 
 /// Cached entry stored in `TerminalRowCache`: pairs an immutable shaped template (CoreText +

@@ -102,6 +102,16 @@ public protocol MacTerminalPresentationSink: AnyObject {
     /// - SwiftTerm API: updates `TerminalTransformPresentation.subrowOffset` via `TerminalRenderSurface.updatePresentation(_:)`.
     func updateSubrowOffset(_ subrowOffset: Double)
 
+    /// Updates zero-reshape 2D viewport pan offset in view points advancing only `transformRevision`.
+    /// Clamped to the surface's live `TerminalViewportTransform.maxPanOffset`.
+    func updateViewportPanOffset(_ panOffset: TerminalPoint)
+
+    /// Accumulates an incremental pan-offset delta `(deltaX, deltaY)` in view points against the
+    /// surface's live requested `panOffset`, clamps to current authoritative grid bounds, submits
+    /// the updated transform, and returns the actually consumed pan-offset delta `(dx, dy)`.
+    @discardableResult
+    func adjustViewportPanOffset(deltaX: Double, deltaY: Double) -> TerminalPoint
+
     /// Applies layout geometry and font presentation to the surface, advancing `layoutRevision`
     /// (and `transformRevision` when drawable size or insets change) without overwriting IME or appearance.
     /// Host pairs this with `TerminalSessionCore.applyConfiguration(_:)` for engine-side grid commit.

@@ -268,19 +268,31 @@ public struct TerminalTransformPresentation: Equatable, Hashable, Sendable {
     public var subrowOffset: Double
     public var contentInsets: TerminalEdgeInsets
     public var clipRect: TerminalRect?
+    /// Minimum automatic viewport scale floor (e.g., readableFontPt / fontPt); `0` allows unbounded shrink.
+    public var minViewportScale: Double
+    /// Optional explicit display scale override (`(0, 1.0]`, e.g. iOS pinch overview). `nil` uses auto-fit.
+    public var manualViewportScale: Double?
+    /// Requested top-left 2D canvas pan offset in view points (clamped to `[0, maxPanOffset]`).
+    public var panOffset: TerminalPoint
 
     public init(
         transformRevision: UInt64 = 0,
         drawableSize: TerminalPixelSize = TerminalLayoutSnapshot.default.drawableSize,
         subrowOffset: Double = 0,
         contentInsets: TerminalEdgeInsets = .zero,
-        clipRect: TerminalRect? = nil
+        clipRect: TerminalRect? = nil,
+        minViewportScale: Double = 0.0,
+        manualViewportScale: Double? = nil,
+        panOffset: TerminalPoint = .zero
     ) {
         self.transformRevision = transformRevision
         self.drawableSize = drawableSize
         self.subrowOffset = subrowOffset
         self.contentInsets = contentInsets
         self.clipRect = clipRect
+        self.minViewportScale = minViewportScale
+        self.manualViewportScale = manualViewportScale
+        self.panOffset = panOffset
     }
 
     public static let `default` = TerminalTransformPresentation()
