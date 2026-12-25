@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"io"
 	"sort"
 	"strings"
@@ -37,12 +38,16 @@ type ptyAttachment struct {
 	wakeCh          chan struct{}
 	refreshPending  bool
 	refreshOffset   uint64
+	refreshSizeSeq  uint64
 	// Must-deliver feedback (shellReplaced, inputDropped, closeDenied, control_denied)
 	// is kept separate from coalescable latest-state updates (route, presence_update).
 	shellGeneration     uint64
 	ackedShellGen       uint64
 	hasAnnouncedGen     bool
 	announcedGen        uint64
+	hasAnnouncedSize    bool
+	announcedCols       uint16
+	announcedRows       uint16
 	droppedBytes        int
 	pendingPong         bool
 	closeCapacityFailed bool
@@ -134,6 +139,14 @@ func (s *Session) attachmentInfosLocked() []proto.PTYAttachmentInfo {
 	return out
 }
 
+func (s *Session) enqueuePresenceFor(att *ptyAttachment) {
+	s.mu.Lock()
+	if s.attachments[att.gen] == att && !s.closed {
+		s.enqueuePresenceUpdateLocked()
+	}
+	s.mu.Unlock()
+}
+
 func (s *Session) enqueuePresenceUpdateLocked() {
 	for _, att := range s.attachments {
 		att.pendingPresence = true
@@ -147,6 +160,8 @@ func (s *Session) marshalPresenceUpdateLocked(att *ptyAttachment) ([]byte, error
 	if att.role == proto.PTYRoleController && s.controllerID == att.gen {
 		lease = s.controllerLease
 	}
+	// Cols and Rows are informational for the session list. They no longer
+	// synchronize the terminal grid. The grid size is the outputSize sequence.
 	return json.Marshal(proto.PTYControlPayload{
 		Type:                 proto.PTYControlPresenceUpdate,
 		WriteMode:            s.effectiveWriteModeLocked(),
@@ -208,7 +223,13 @@ func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPa
 	action := strings.ToLower(strings.TrimSpace(ctrl.Type))
 	switch action {
 	case proto.PTYControlClaimControl:
-		var doResize, doRefresh bool
+		// Serialize role transition with size commit under s.sizeMu (same boundary
+		// as AttachStream) so concurrent claims or attaches cannot race role and
+		// PTY dimensions out of order.
+		s.sizeMu.Lock()
+		defer s.sizeMu.Unlock()
+
+		var commit, refresh bool
 		var targetCols, targetRows uint16
 
 		s.mu.Lock()
@@ -216,7 +237,7 @@ func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPa
 			s.mu.Unlock()
 			return
 		}
-		if ctrl.Cols > 0 && ctrl.Rows > 0 {
+		if ctrl.Cols >= 2 && ctrl.Rows >= 1 {
 			att.cols = ctrl.Cols
 			att.rows = ctrl.Rows
 		}
@@ -230,29 +251,28 @@ func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPa
 		}
 		s.issueControllerLeaseLocked(att.leaseOwner)
 		att.lastActiveAt = time.Now()
-		if !s.exited && att.cols > 0 && att.rows > 0 {
+		if !s.exited && att.cols >= 2 && att.rows >= 1 {
 			targetCols = att.cols
 			targetRows = att.rows
-			if s.cols != targetCols || s.rows != targetRows {
-				s.cols = targetCols
-				s.rows = targetRows
-				doResize = true
-			} else {
-				doRefresh = true
-			}
+			commit = true
+			refresh = s.cols == targetCols && s.rows == targetRows
 		}
 		s.notifyReaderSpaceLocked()
 		if changed {
 			s.publishLocked()
 		}
-		s.enqueuePresenceUpdateLocked()
 		s.mu.Unlock()
 
-		if doResize {
-			_ = s.pty.Resize(targetCols, targetRows)
-		} else if doRefresh {
-			_ = s.pty.RefreshSize(targetCols, targetRows)
+		if commit {
+			// applyAndRecordSizeLocked logs a hard failure and leaves the
+			// authoritative size unchanged. Presence is sent afterwards so its
+			// informational cols and rows match the applied size.
+			if err := s.applyAndRecordSizeLocked(targetCols, targetRows, refresh); err != nil && !errors.Is(err, ErrPTYSizeDeferred) {
+				s.enqueuePresenceFor(att)
+				return
+			}
 		}
+		s.enqueuePresenceFor(att)
 
 	case proto.PTYControlReleaseControl:
 		s.mu.Lock()

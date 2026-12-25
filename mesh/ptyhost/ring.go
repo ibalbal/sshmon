@@ -95,7 +95,9 @@ func (s *Session) appendRingLockedGen(data []byte, gen uint64) {
 		copy(s.ring, data[len(data)-capLen:])
 		s.ringStart = 0
 		s.ringLen = capLen
-		s.trimGenerationBoundsLocked(s.baseOffsetLocked())
+		base := s.baseOffsetLocked()
+		s.trimGenerationBoundsLocked(base)
+		s.trimSizeBoundsLocked(base)
 		return
 	}
 	if s.ringLen+len(data) > capLen {
@@ -110,7 +112,9 @@ func (s *Session) appendRingLockedGen(data []byte, gen uint64) {
 		copy(s.ring[0:], data[first:])
 	}
 	s.ringLen += len(data)
-	s.trimGenerationBoundsLocked(s.baseOffsetLocked())
+	base := s.baseOffsetLocked()
+	s.trimGenerationBoundsLocked(base)
+	s.trimSizeBoundsLocked(base)
 }
 
 func (s *Session) baseOffsetLocked() uint64 {

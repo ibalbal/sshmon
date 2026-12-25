@@ -33,10 +33,10 @@ func (st *activeStream) startHostedSSHCore(host *ptyhost.Host, caller ptyhost.Ca
 	h := &sshCorePTY{service: s, plan: st.ticket.session.plan, term: opts.Spec.Term,
 		id: st.ticket.session.id, ctx: ctx, cancel: cancel, pipe: newSSHGenPipe(),
 		attached: make(map[*session]bool), changed: make(chan struct{}), done: make(chan struct{}), started: make(chan struct{})}
-	h.size.Store(ptySize(int(opts.Cols), int(opts.Rows)))
 	ready := make(chan *ptyhost.Session, 1)
 	opts.AttachmentMetadata = h
-	opts.Starter = func(uint16, uint16, ptyhost.LaunchSpec) (ptyhost.Handle, error) {
+	opts.Starter = func(cols, rows uint16, _ ptyhost.LaunchSpec) (ptyhost.Handle, error) {
+		h.storeDesiredSize(cols, rows)
 		entry := st.ticket.session
 		s.mu.Lock()
 		if s.sessions[entry.id] != entry || entry.business == nil {
@@ -56,7 +56,7 @@ func (st *activeStream) startHostedSSHCore(host *ptyhost.Host, caller ptyhost.Ca
 		}
 		leg.gen = 1
 		h.current = route
-		h.leg.Store(leg)
+		h.installLeg(leg)
 		go h.run(ready)
 		return h, nil
 	}
@@ -96,8 +96,8 @@ func (h *sshCorePTY) initialLeg(st *activeStream) (*sshPTYLeg, proto.RouteInfo, 
 			switch kind {
 			case proto.PTYFrameResize:
 				var size proto.PTYResizePayload
-				if json.Unmarshal(payload, &size) == nil && size.Cols > 0 && size.Rows > 0 {
-					h.size.Store(ptySize(int(size.Cols), int(size.Rows)))
+				if json.Unmarshal(payload, &size) == nil && size.Cols >= 2 && size.Rows >= 1 {
+					h.storeDesiredSize(size.Cols, size.Rows)
 				}
 			case proto.PTYFrameClose, proto.PTYFrameDetach:
 				cancel(context.Canceled)
@@ -131,7 +131,7 @@ func (h *sshCorePTY) open(ctx context.Context, entry *session, b *sshBusiness) (
 	if err != nil {
 		return nil, route, err
 	}
-	size := h.size.Load()
+	size := h.desiredSize()
 	leg, err := openSSHPTYLeg(ctx, pc, conn.PTYTicketOptions{Cols: int(size >> 16), Rows: int(uint16(size)), Term: h.term})
 	if err != nil {
 		return nil, route, streamAPIError(entry, err)
@@ -238,21 +238,36 @@ func (h *sshCorePTY) reconnect(ctx context.Context) (proto.RouteInfo, error) {
 			life.PublishState(conn.StateEvent{SessionID: h.id, State: conn.SessionStateReconnecting, Error: waiting})
 			continue
 		}
-		// Never expose a writable replacement while resumes still advertise
-		// the previous generation. A write during the handoff reports a drop.
-		nextGen, err := h.session.ReplaceShell(route)
+		// Serialize latest size sync, shell replacement, leg activation, and
+		// outputSize publication under sizeMu before runLeg pumps any bytes from
+		// this new shell. If WindowChange fails, ReplaceShell never fires.
+		err = h.session.CommitReplacedShell(func() (uint16, uint16, error) {
+			if err := ctx.Err(); err != nil {
+				return 0, 0, err
+			}
+			desired := h.desiredSize()
+			applied := leg.applied
+			if desired != 0 && desired != applied {
+				stopWC := context.AfterFunc(ctx, func() { _ = leg.session.Close() })
+				wcErr := leg.session.WindowChange(int(uint16(desired)), int(desired>>16))
+				stopWC()
+				if wcErr != nil {
+					return 0, 0, streamAPIError(entry, wcErr)
+				}
+				applied = desired
+			}
+			nextGen, repErr := h.session.ReplaceShell(route)
+			if repErr != nil {
+				return 0, 0, repErr
+			}
+			leg.gen = nextGen
+			leg.applied = applied
+			h.installLeg(leg)
+			return uint16(applied >> 16), uint16(applied), nil
+		})
 		if err != nil {
 			leg.close()
 			return route, err
-		}
-		leg.gen = nextGen
-		h.leg.Store(leg)
-		if size := h.size.Load(); size != leg.size {
-			if err := leg.session.WindowChange(int(uint16(size)), int(size>>16)); err != nil {
-				h.leg.Store(nil)
-				leg.close()
-				return route, streamAPIError(entry, err)
-			}
 		}
 		return route, nil
 	}
