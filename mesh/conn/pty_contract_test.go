@@ -30,13 +30,14 @@ func TestPTYSessionContract(t *testing.T) {
 		"pty.control.shellReplaced.json":         airttyJSONType[proto.PTYControlPayload],
 		"pty.control.inputDropped.json":          airttyJSONType[proto.PTYControlPayload],
 		"pty.control.outputGeneration.json":      airttyJSONType[conn.PTYOutputGenerationControlMessage],
+		"pty.control.outputSize.json":            airttyJSONType[conn.PTYOutputSizeControlMessage],
 		"pty.control.ackShellGeneration.json":    airttyJSONType[conn.PTYAckShellGenerationControlMessage],
 		"pty.control.replayBoundary.json":        airttyJSONType[conn.PTYReplayBoundaryControlMessage],
 		"pty.frame.close.request.json":           airttyJSONType[conn.PTYCloseRequestPayload],
 		"pty.control.closeDenied.json":           airttyJSONType[conn.PTYCloseDeniedControlMessage],
 	}
-	if len(types) != 19 {
-		t.Fatalf("expected 19 p2 goldens, got %d", len(types))
+	if len(types) != 20 {
+		t.Fatalf("expected 20 p2 goldens, got %d", len(types))
 	}
 	files, err := filepath.Glob("testdata/contract/p2/*.json")
 	if err != nil || len(files) != len(types) {
@@ -81,6 +82,9 @@ func TestPTYSessionContract(t *testing.T) {
 	}
 	if gen := decoded["pty.control.outputGeneration.json"].(*conn.PTYOutputGenerationControlMessage); gen.Type != conn.PTYControlTypeOutputGeneration || gen.ShellGeneration != 2 || gen.AtOffset != 0 {
 		t.Fatalf("outputGeneration: %+v", gen)
+	}
+	if sz := decoded["pty.control.outputSize.json"].(*conn.PTYOutputSizeControlMessage); sz.Type != conn.PTYControlTypeOutputSize || sz.Cols != 94 || sz.Rows != 37 || sz.AtOffset != 0 {
+		t.Fatalf("outputSize: %+v", sz)
 	}
 	if ack := decoded["pty.control.ackShellGeneration.json"].(*conn.PTYAckShellGenerationControlMessage); ack.Type != conn.PTYControlTypeAckShellGeneration || ack.ShellGeneration != 2 {
 		t.Fatalf("ackShellGeneration: %+v", ack)
@@ -139,6 +143,13 @@ func TestPTYControlExplicitZeroAndSingleFieldNegatives(t *testing.T) {
 	outputGenObj := airttySemanticJSON(t, outputGenZero).(map[string]any)
 	airttyMustf(t, outputGenObj["atOffset"] == json.Number("0"), "explicit 0 atOffset missing: %s", outputGenZero)
 
+	outputSizeZero, err := json.Marshal(conn.PTYOutputSizeControlMessage{
+		Type: conn.PTYControlTypeOutputSize, Cols: 94, Rows: 37, AtOffset: 0,
+	})
+	airttyMustf(t, err == nil, "marshal zero outputSize: %v", err)
+	outputSizeObj := airttySemanticJSON(t, outputSizeZero).(map[string]any)
+	airttyMustf(t, outputSizeObj["atOffset"] == json.Number("0") && outputSizeObj["cols"] == json.Number("94") && outputSizeObj["rows"] == json.Number("37"), "explicit 0 outputSize missing: %s", outputSizeZero)
+
 	// Nested unknown fields inside control object.
 	airttyExpectUnknownField(t,
 		[]byte(`{"type":"session","ptySessionId":"p","resumed":true,"replayFrom":0,"replayUntil":0,"shellGeneration":1,"control":{"role":"controller","writeMode":"exclusive","extra":1}}`),
@@ -179,6 +190,18 @@ func TestPTYControlExplicitZeroAndSingleFieldNegatives(t *testing.T) {
 		`{"type":"outputGeneration","shellGeneration":0,"atOffset":0}`,
 	} {
 		airttyExpectErr(t, bad, new(conn.PTYOutputGenerationControlMessage))
+	}
+	for _, bad := range []string{
+		`{"type":"outputSize","cols":80,"rows":24}`,
+		`{"type":"outputSize","rows":24,"atOffset":0}`,
+		`{"type":"outputSize","cols":80,"atOffset":0}`,
+		`{"type":"outputSize","cols":1,"rows":24,"atOffset":0}`,
+		`{"type":"outputSize","cols":80,"rows":0,"atOffset":0}`,
+		`{"type":"outputSize","cols":65536,"rows":24,"atOffset":0}`,
+		`{"type":"outputSize","cols":80,"rows":65536,"atOffset":0}`,
+		`{"type":"outputSize","cols":80,"rows":24,"atOffset":-1}`,
+	} {
+		airttyExpectErr(t, bad, new(conn.PTYOutputSizeControlMessage))
 	}
 	for _, bad := range []string{
 		`{"type":"ackShellGeneration"}`,
