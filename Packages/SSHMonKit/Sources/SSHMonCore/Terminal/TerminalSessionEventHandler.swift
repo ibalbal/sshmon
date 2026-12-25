@@ -163,6 +163,7 @@ extension TerminalSessionParserDriver {
     func handleBarrierEvent(_ event: AirTTYTerminalEvent) {
         guard !isEnded else { return }
         guard checkpointController.scope.isLive else { handleStreamEOF(); return }
+        defer { if !isEnded { syncDurableControlLease() } }
         inputGate.observeParsedEvent(event)
 
         switch event {
@@ -288,6 +289,11 @@ extension TerminalSessionParserDriver {
             scheduleCoalescedPublish()
 
         case .ended(let exitCode, let error):
+            if exitCode != nil {
+                // A confirmed host exit invalidates the lease. Detach of a living shell leaves it for the final checkpoint.
+                state.controlState = nil
+                state.controlRole = .observer
+            }
             finishSession(exitCode: exitCode, error: error, detachTransport: false)
         }
     }
@@ -427,6 +433,7 @@ extension TerminalSessionParserDriver {
         guard !isEnded else { return }
         let error = AirTTYConnectionHTTP.protocolError(message)
         currentHooks()?.onProtocolError(error)
+        checkpointController.cancelTimers(permanently: true)
         finishSession(exitCode: nil, error: error, detachTransport: true)
     }
 
@@ -446,6 +453,7 @@ extension TerminalSessionParserDriver {
                 processParseEvents(finalEvents, origin: .remote(.replay), segmentShellGeneration: nil, consumedBytes: 0)
             }
         }
+        syncDurableControlLease(pendingLink: .ended(exitCode: exitCode, error: error))
 
         inputGate.markEnded()
         writer.finish()
@@ -463,10 +471,29 @@ extension TerminalSessionParserDriver {
     private func publishEnd(
         exitCode: Int32?, error: AirTTYConnError?, onPublished: (@MainActor @Sendable () -> Void)? = nil
     ) {
-        drainInputNotices()
-        state.link = .ended(exitCode: exitCode, error: error)
-        _ = probes.dispatchSignals([.link(.ended(exitCode: exitCode))], into: &state)
-        let hooks = currentHooks()
-        flushImmediately { _ in hooks?.onSessionEnded(exitCode, error); onPublished?() }
+        let complete: @Sendable () -> Void = { [weak self] in
+            guard let self else {
+                if let onPublished { DispatchQueue.main.async { MainActor.assumeIsolated { onPublished() } } }
+                return
+            }
+            self.drainInputNotices()
+            self.state.link = .ended(exitCode: exitCode, error: error)
+            _ = self.probes.dispatchSignals([.link(.ended(exitCode: exitCode))], into: &self.state)
+            let hooks = self.currentHooks()
+            self.flushImmediately { _ in hooks?.onSessionEnded(exitCode, error); onPublished?() }
+        }
+        // Single end commit boundary: atomically fence older saves, close this binding to future saves,
+        // and settle the final checkpoint before `.ended` becomes visible.
+        guard let pending = checkpointController.enqueueFinalSave(driver: self) else { complete(); return }
+        let authority = checkpointController.checkpoints.authority
+        Task { [weak self] in
+            await pending.waiter.waitForSettlement()
+            authority.finishFinalSave(pending.permit)
+            guard let self else {
+                if let onPublished { await MainActor.run { onPublished() } }
+                return
+            }
+            self.parserQueue.async { complete() }
+        }
     }
 }

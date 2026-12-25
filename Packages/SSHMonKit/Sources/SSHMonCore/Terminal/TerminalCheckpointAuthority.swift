@@ -37,10 +37,16 @@ final class TerminalCheckpointAuthority: @unchecked Sendable {
         var displayed: Set<UInt64> = []
     }
 
+    enum WriteState {
+        case readOnly
+        case live
+        case finalizing
+    }
+
     struct Session {
         let binding: CheckpointBinding
         let context: TerminalCheckpointContext
-        var owner: Bool
+        var writeState: WriteState
         var slot: UInt64
         var migrating: CheckpointFile?
         var started = false
@@ -127,7 +133,8 @@ final class TerminalCheckpointAuthority: @unchecked Sendable {
             guard liveLocked(access.login), let serial = nextLocked() else { return nil }
             let binding = CheckpointBinding(login: access.login, identity: key, serial: serial)
             let slot = slots[session] ?? Slot()
-            return installLocked(Session(binding: binding, context: access.context, owner: scope == .owner,
+            return installLocked(Session(binding: binding, context: access.context,
+                                         writeState: scope == .owner ? .live : .readOnly,
                                          slot: slot.version), in: slot)
         }
     }
@@ -155,9 +162,11 @@ final class TerminalCheckpointAuthority: @unchecked Sendable {
     }
 
     func endLocked(_ binding: CheckpointBinding, at order: UInt64) {
-        sessions.removeValue(forKey: binding.serial)
+        let removed = sessions.removeValue(forKey: binding.serial)
         slots[binding.identity.session]?.displayed.remove(binding.serial)
-        if pending[binding.identity] == nil { fences[binding.identity] = order }
+        if removed?.writeState != .readOnly, pending[binding.identity] == nil {
+            fences[binding.identity] = order
+        }
     }
 
     func end(_ binding: CheckpointBinding) {
@@ -191,7 +200,7 @@ final class TerminalCheckpointAuthority: @unchecked Sendable {
             }
             let new = CheckpointBinding(login: binding.login, identity: to, serial: serial)
             guard let current = slots[from.session] else { return nil }
-            return installLocked(Session(binding: new, context: old.context, owner: true, slot: old.slot,
+            return installLocked(Session(binding: new, context: old.context, writeState: .live, slot: old.slot,
                                          migrating: migrating, started: old.started), in: current)
         }
     }
@@ -236,8 +245,43 @@ final class TerminalCheckpointAuthority: @unchecked Sendable {
         lock.withLock { issueSaveLocked(binding) }
     }
 
+    /// Atomically retires all earlier in-flight saves for this identity, closes this binding to
+    /// future saves, and issues one terminal save permit at the new fence when persistence is allowed.
+    /// Even when no permit can be issued (e.g. a sibling binding holds a pending removal), this
+    /// binding exits `.live` so it can never resurrect writes later, while remaining live for reads/forget.
+    func issueFinalSave(_ binding: CheckpointBinding) -> AirTTYCheckpointSavePermit? {
+        lock.withLock {
+            guard let state = sessionLocked(binding), state.writeState == .live else { return nil }
+            let key = binding.identity
+            sessions[binding.serial]?.writeState = .readOnly
+            guard state.context.allowsPersistence, pending[key] == nil else { return nil }
+            let slot = slots[key.session] ?? Slot()
+            if let file = slot.file, file.identity != key {
+                guard file == state.migrating, slot.version == state.slot, pending[file.identity] == nil else { return nil }
+            }
+            guard let fence = nextLocked(), let order = nextLocked() else { return nil }
+            fences[key] = fence
+            sessions[binding.serial]?.writeState = .finalizing
+            let grant = CheckpointGrant(binding, fence: fence, slot: slot.version,
+                                        expected: slot.file, operation: .save, order: order)
+            return AirTTYCheckpointSavePermit(grant: grant)
+        }
+    }
+
+    /// Closes a settled terminal save without advancing the fence (already advanced by `issueFinalSave`).
+    func finishFinalSave(_ permit: AirTTYCheckpointSavePermit) {
+        lock.withLock {
+            permit.grant.consumed = true
+            let serial = permit.grant.binding.serial
+            if sessions[serial]?.writeState == .finalizing {
+                sessions[serial]?.writeState = .readOnly
+            }
+        }
+    }
+
     private func issueSaveLocked(_ binding: CheckpointBinding) -> AirTTYCheckpointSavePermit? {
-        guard let state = sessionLocked(binding), state.owner, state.context.allowsPersistence else { return nil }
+        guard let state = sessionLocked(binding), state.writeState == .live,
+              state.context.allowsPersistence else { return nil }
         let key = binding.identity
         let slot = slots[key.session] ?? Slot()
         if let file = slot.file, file.identity != key {

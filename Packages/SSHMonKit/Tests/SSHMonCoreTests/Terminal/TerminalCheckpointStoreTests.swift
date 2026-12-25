@@ -70,7 +70,7 @@ final class TerminalCheckpointStoreTests: XCTestCase {
         }
     }
 
-    private func forgeV2Bytes(
+    private func forgeCurrentBytes(
         sessionID: UUID, ptySessionID: String?, streamOffset: UInt64 = 0,
         shellGeneration: UInt64?, accountID: String, hostNodeID: String,
         cols: Int = 80, rows: Int = 24, state: Data, reportedStateBytes: Int? = nil
@@ -99,14 +99,14 @@ final class TerminalCheckpointStoreTests: XCTestCase {
             stateBytes: reportedStateBytes ?? state.count
         ))
         var bytes = Data("AirTTYCP".utf8)
-        withUnsafeBytes(of: UInt16(2).bigEndian) { bytes.append(contentsOf: $0) }
+        withUnsafeBytes(of: TerminalCheckpoint.formatVersion.bigEndian) { bytes.append(contentsOf: $0) }
         withUnsafeBytes(of: UInt32(metadata.count).bigEndian) { bytes.append(contentsOf: $0) }
         bytes.append(metadata)
         bytes.append(state)
         return bytes
     }
 
-    func testCheckpointV2RoundTripPreservesIdentityAndUInt64Offset() async throws {
+    func testCheckpointV3RoundTripPreservesIdentityAndUInt64Offset() async throws {
         let directory = try makeDirectory()
         let store = TerminalCheckpointStore(directory: directory)
         let sessionID = UUID()
@@ -134,7 +134,8 @@ final class TerminalCheckpointStoreTests: XCTestCase {
             XCTAssertEqual(reloaded, snapshot)
             let url = try singleFile(in: directory)
             let raw = try Data(contentsOf: url)
-            XCTAssertEqual(raw.prefix(10), Data("AirTTYCP".utf8) + Data([0, 2]))
+            XCTAssertEqual(raw.prefix(10), Data("AirTTYCP".utf8) + Data([0, 3]))
+            XCTAssertNil(reloaded?.controlLease)
             XCTAssertEqual(raw.suffix(snapshot.state.count), snapshot.state)
             // Each vector has a different owner. Release the slot before the next one.
             await store.remove(sessionID: sessionID)
@@ -156,11 +157,18 @@ final class TerminalCheckpointStoreTests: XCTestCase {
         XCTAssertNil(loadedV1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
 
-        var v3Bytes = validBytes
-        v3Bytes[9] = 3
-        try v3Bytes.write(to: file)
-        let allAfterV3 = await store.all()
-        XCTAssertTrue(allAfterV3.isEmpty)
+        var v2Bytes = validBytes
+        v2Bytes[9] = 2
+        try v2Bytes.write(to: file)
+        let loadedV2 = await store.load(sessionID: snapshot.sessionID)
+        XCTAssertNil(loadedV2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+
+        var unknownBytes = validBytes
+        unknownBytes[9] = 4
+        try unknownBytes.write(to: file)
+        let allAfterUnknown = await store.all()
+        XCTAssertTrue(allAfterUnknown.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
 
         var v0Bytes = validBytes
@@ -200,14 +208,14 @@ final class TerminalCheckpointStoreTests: XCTestCase {
         }
 
         let forgedInvalidFrames: [Data] = [
-            try forgeV2Bytes(sessionID: UUID(), ptySessionID: "p", shellGeneration: 1, accountID: "a", hostNodeID: "h", state: Data([1])),
-            try forgeV2Bytes(sessionID: snapshot.sessionID, ptySessionID: "p", shellGeneration: 1, accountID: "a", hostNodeID: "h", state: Data()),
-            try forgeV2Bytes(sessionID: snapshot.sessionID, ptySessionID: "p", shellGeneration: 1, accountID: "a", hostNodeID: "h", state: Data([1, 2]), reportedStateBytes: 1),
-            try forgeV2Bytes(sessionID: snapshot.sessionID, ptySessionID: "p", shellGeneration: 1, accountID: "a", hostNodeID: "h", cols: 0, rows: 24, state: Data([1])),
-            try forgeV2Bytes(sessionID: snapshot.sessionID, ptySessionID: "p", shellGeneration: 1, accountID: "   ", hostNodeID: "h", state: Data([1])),
-            try forgeV2Bytes(sessionID: snapshot.sessionID, ptySessionID: "p", shellGeneration: 1, accountID: "a", hostNodeID: "\n\t", state: Data([1])),
-            try forgeV2Bytes(sessionID: snapshot.sessionID, ptySessionID: "", shellGeneration: nil, accountID: "a", hostNodeID: "h", state: Data([1])),
-            try forgeV2Bytes(sessionID: snapshot.sessionID, ptySessionID: nil, shellGeneration: 7, accountID: "a", hostNodeID: "h", state: Data([1])),
+            try forgeCurrentBytes(sessionID: UUID(), ptySessionID: "p", shellGeneration: 1, accountID: "a", hostNodeID: "h", state: Data([1])),
+            try forgeCurrentBytes(sessionID: snapshot.sessionID, ptySessionID: "p", shellGeneration: 1, accountID: "a", hostNodeID: "h", state: Data()),
+            try forgeCurrentBytes(sessionID: snapshot.sessionID, ptySessionID: "p", shellGeneration: 1, accountID: "a", hostNodeID: "h", state: Data([1, 2]), reportedStateBytes: 1),
+            try forgeCurrentBytes(sessionID: snapshot.sessionID, ptySessionID: "p", shellGeneration: 1, accountID: "a", hostNodeID: "h", cols: 0, rows: 24, state: Data([1])),
+            try forgeCurrentBytes(sessionID: snapshot.sessionID, ptySessionID: "p", shellGeneration: 1, accountID: "   ", hostNodeID: "h", state: Data([1])),
+            try forgeCurrentBytes(sessionID: snapshot.sessionID, ptySessionID: "p", shellGeneration: 1, accountID: "a", hostNodeID: "\n\t", state: Data([1])),
+            try forgeCurrentBytes(sessionID: snapshot.sessionID, ptySessionID: "", shellGeneration: nil, accountID: "a", hostNodeID: "h", state: Data([1])),
+            try forgeCurrentBytes(sessionID: snapshot.sessionID, ptySessionID: nil, shellGeneration: 7, accountID: "a", hostNodeID: "h", state: Data([1])),
         ]
         for forged in forgedInvalidFrames {
             try forged.write(to: file)

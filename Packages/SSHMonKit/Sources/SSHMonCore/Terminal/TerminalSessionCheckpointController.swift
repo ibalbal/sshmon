@@ -18,6 +18,7 @@ final class TerminalSessionCheckpointController: @unchecked Sendable {
         let parsedOffset: UInt64
         let parsedShellGeneration: UInt64?
         let resetParserOnRestore: Bool
+        let controlLease: String?
     }
 
     let sessionID: UUID
@@ -44,6 +45,22 @@ final class TerminalSessionCheckpointController: @unchecked Sendable {
     var lastFailure: TerminalCheckpointFailure?
     private var lastCommittedSaveOrder: UInt64 = 0
     private var lastAttemptSaveOrder: UInt64 = 0
+    /// Lease in the newest checkpoint this controller has committed. Parser queue only.
+    var committedControlLease: String?
+    /// Lease captured for a save, keyed by permit order, so overlapping saves settle out of order. Parser queue only.
+    var capturedLeaseByOrder: [UInt64: CapturedControlLease] = [:]
+
+    /// Lease represented by the newest already-captured save in flight, or `committedControlLease` when idle.
+    /// Keeps `dirtySequence` aligned with control-lease changes so an explicit/end save cannot coalesce onto a stale capture.
+    var latestCapturedOrCommittedControlLease: String? {
+        for batch in saves.active.reversed() {
+            if checkpoints.authority.isCurrent(batch.permit),
+               let captured = capturedLeaseByOrder[batch.permit.grant.order] {
+                return captured.value
+            }
+        }
+        return committedControlLease
+    }
 
     let saves = CheckpointSaveQueue()
     var lastCapturedDirtySequence: UInt64 = 0
@@ -140,6 +157,8 @@ final class TerminalSessionCheckpointController: @unchecked Sendable {
         currentEligibility = pendingAllowed ? .pending : .disabled
         lastSavedAt = checkpoint.savedAt
         lastFailure = nil
+        let hosted = checkpoint.ptySessionID?.isEmpty == false
+        committedControlLease = hosted ? checkpoint.controlLease : nil
         state.checkpoint = currentStatus
     }
 
@@ -151,6 +170,7 @@ final class TerminalSessionCheckpointController: @unchecked Sendable {
         isEnded: Bool,
         into state: inout TerminalSessionState
     ) -> TerminalHosting {
+        if isReplaced { committedControlLease = nil }
         let hosting = hostingResolver.hosting(for: info)
         let previous = checkpoints.controllerSnapshot(id: controllerID)
         let binding = attach(info, hosting: hosting, replaced: isReplaced)
@@ -259,6 +279,7 @@ final class TerminalSessionCheckpointController: @unchecked Sendable {
         permit: AirTTYCheckpointSavePermit,
         into state: inout TerminalSessionState
     ) -> Bool {
+        let captured = capturedLeaseByOrder.removeValue(forKey: permit.grant.order)
         let snap = checkpoints.controllerSnapshot(id: controllerID)
         guard !snap.isForgotten, !snap.isHistoryOnly, !snap.isShutdown, snap.accountValid else {
             return false
@@ -270,6 +291,18 @@ final class TerminalSessionCheckpointController: @unchecked Sendable {
         if case .committed(let date) = outcome, order > lastCommittedSaveOrder {
             lastCommittedSaveOrder = order
             lastSavedAt = date
+            if let captured {
+                committedControlLease = captured.value
+                let reference = latestCapturedOrCommittedControlLease
+                let desired = TerminalCheckpoint.durableControlLease(
+                    link: state.link, role: state.controlRole, control: state.controlState,
+                    committed: reference
+                )
+                if desired != reference {
+                    let ended = if case .ended = state.link { true } else { false }
+                    markDirty(isEnded: ended)
+                }
+            }
         }
         if current, order > lastAttemptSaveOrder {
             switch outcome {
@@ -315,6 +348,10 @@ final class TerminalSessionCheckpointController: @unchecked Sendable {
         scheduledTimerTarget = nil
         dirtyPeriod = nil
         periodicDue = false
+    }
+
+    struct CapturedControlLease: Equatable {
+        var value: String?
     }
 
     func cancelTimerTokenOnly() {

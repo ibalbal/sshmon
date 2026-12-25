@@ -19,10 +19,10 @@ final class TerminalCheckpointServerTests: XCTestCase {
             pty: value.ptySessionID, target: .unspecified, scope: .owner))
     }
 
-    func testLegacyV2WithoutServerField() throws {
+    func testCheckpointWithoutServerFieldOmitsKey() throws {
         let old = sample(nil)
         let header = try old.header()
-        XCTAssertEqual(Array(header[8..<10]), [0, 2])
+        XCTAssertEqual(Array(header[8..<10]), [0, 3])
         let fields = try PropertyListSerialization.propertyList(from: Data(header.dropFirst(14)), format: nil)
         XCTAssertNil(try XCTUnwrap(fields as? [String: Any])["serverID"])
         XCTAssertEqual(try TerminalCheckpoint.decode(header + old.state, sessionID: old.sessionID), old)

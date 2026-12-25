@@ -162,11 +162,13 @@ extension TerminalStore {
                 fallbackSubtitle: hint?.subtitle ?? checkpoint.hostNodeID
             )
             let mode: TerminalRestorationMode = isForegroundVisible && peer.node.online ? .automatic : .deferredAttach
-            let resume = AirTTYPTYResume(ptySessionID: ptyID, resumeOffset: checkpoint.streamOffset, attachIntent: .observe, controlLease: nil)
+            let decision = AirTTYPTYControlState.resume(
+                ptySessionID: ptyID, resumeOffset: 0, archive: checkpoint, confirmed: nil)
+            guard decision.screen != nil else { return nil }
             return makeLiveController(
                 id: checkpoint.sessionID, title: title, subtitle: subtitle, serverID: serverID,
                 target: target, credentialSource: cred, restoring: read, restorationMode: mode,
-                opening: .restore(resume), requestSource: .background
+                opening: .restore(decision.resume), requestSource: .background
             )
         }
         // Direct `.inProcess` checkpoint cannot resume an exited remote shell; open read-only history (§13.9.2).

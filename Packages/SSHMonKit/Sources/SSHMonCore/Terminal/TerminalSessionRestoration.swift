@@ -132,6 +132,7 @@ extension TerminalSessionCore {
         let isHistoryOnly = (context.restorationMode == .historyOnly)
         let result = await context.driver.restoreCheckpoint(
             context.checkpoint,
+            opening: context.openingIntent,
             restoreToken: token,
             isHistoryOnly: isHistoryOnly,
             isCancelled: { cancelledFlag.withLock { $0 } }
@@ -148,9 +149,7 @@ extension TerminalSessionCore {
             return
 
         case .corruptState:
-            let fallback = context.checkpoint.ptySessionID.map {
-                AirTTYTerminalOpenIntent.restore(.init(ptySessionID: $0, resumeOffset: 0))
-            } ?? context.openingIntent
+            let fallback = corruptRestoreIntent(checkpoint: context.checkpoint, opening: context.openingIntent)
             do {
                 let permit = try await context.checkpoints.removeCorrupt(token, fallback: fallback)
                 guard !isCancelled() else { return }
@@ -310,6 +309,7 @@ extension TerminalSessionCore {
 extension TerminalSessionParserDriver {
     func restoreCheckpoint(
         _ checkpoint: TerminalCheckpoint,
+        opening: AirTTYTerminalOpenIntent,
         restoreToken: CheckpointGrant,
         isHistoryOnly: Bool,
         isCancelled: @escaping @Sendable () -> Bool
@@ -364,17 +364,9 @@ extension TerminalSessionParserDriver {
                     cont.resume(returning: .cancelled)
                     return
                 }
-                let restoreStartIntent: AirTTYTerminalOpenIntent? = if !isHistoryOnly,
-                    let ptySessionID = checkpoint.ptySessionID, !ptySessionID.isEmpty {
-                    .restore(AirTTYPTYResume(
-                        ptySessionID: ptySessionID,
-                        resumeOffset: checkpoint.streamOffset,
-                        attachIntent: .observe,
-                        controlLease: nil
-                    ))
-                } else {
-                    nil
-                }
+                let restoreStartIntent = restoredTransportIntent(
+                    opening: opening, checkpoint: checkpoint, isHistoryOnly: isHistoryOnly
+                )
                 self.pendingRestorePublishToken = restoreToken
                 self.pendingRestoreStartIntent = restoreStartIntent
                 self.invokeBeforePublishRestoreHook()
@@ -455,4 +447,26 @@ extension TerminalSessionParserDriver {
         state.checkpoint = TerminalCheckpointStatus(eligibility: .disabled, lastSavedAt: nil, failure: nil)
         state.scroll = stateGuard.scrollState
     }
+}
+
+/// An explicit `.restore` is the caller's decision. `.new` builds one resume from the archive's own hosted PTY.
+func restoredTransportIntent(
+    opening: AirTTYTerminalOpenIntent,
+    checkpoint: TerminalCheckpoint,
+    isHistoryOnly: Bool
+) -> AirTTYTerminalOpenIntent? {
+    guard !isHistoryOnly else { return nil }
+    if case .restore(let specified) = opening { return .restore(specified) }
+    guard let target = AirTTYPTYControlState.coldRestoreTarget(archive: checkpoint, layoutPTY: nil) else { return nil }
+    return .restore(AirTTYPTYControlState.resume(
+        ptySessionID: target, resumeOffset: 0, archive: checkpoint, confirmed: nil
+    ).resume)
+}
+
+/// §6.3: a corrupt archive is discarded. The same hosted PTY resumes at offset 0 as an observer.
+func corruptRestoreIntent(checkpoint: TerminalCheckpoint, opening: AirTTYTerminalOpenIntent) -> AirTTYTerminalOpenIntent {
+    guard let target = AirTTYPTYControlState.coldRestoreTarget(archive: checkpoint, layoutPTY: nil) else { return opening }
+    return .restore(AirTTYPTYControlState.resume(
+        ptySessionID: target, resumeOffset: 0, archive: nil, confirmed: nil
+    ).resume)
 }

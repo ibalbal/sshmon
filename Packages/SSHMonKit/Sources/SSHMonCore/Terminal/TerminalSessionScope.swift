@@ -96,8 +96,9 @@ extension TerminalCheckpointAuthority {
 
     func stopSaving(_ binding: CheckpointBinding) {
         lock.withLock {
-            guard sessionLocked(binding)?.owner == true, let order = nextLocked() else { return }
-            sessions[binding.serial]?.owner = false
+            guard let state = sessionLocked(binding), state.writeState != .readOnly,
+                  let order = nextLocked() else { return }
+            sessions[binding.serial]?.writeState = .readOnly
             fences[binding.identity] = order
         }
     }

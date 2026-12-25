@@ -64,20 +64,26 @@ final class TerminalCheckpointNetdIntegrationTests: XCTestCase {
         checkpoint: TerminalCheckpoint, label: String
     ) async throws -> (client: ConnectionClient, transport: RecordingAttachmentTransport, core: TerminalSessionCore, preStartVerified: TestAsyncGate) {
         let client = fixture.makeClient()
+        let wire = AirTTYWireClaimLog()
+        client.setPTYReadHooks(wire.hooks)
         let store = TerminalCheckpointStore(directory: fixture.checkpointDirectory)
         let attachment = AirTTYTerminalAttachment(
             service: client, target: Self.localTarget, size: Self.size, term: "xterm-256color",
             name: label, labels: [:], requestContext: .init(source: .background)
         )
         let box = WeakCoreBox(); let verified = TestAsyncGate()
-        let transport = RecordingAttachmentTransport(inner: attachment, onStart: { intent in
+        let transport = RecordingAttachmentTransport(inner: attachment, wireClaims: wire, onStart: { intent in
             await MainActor.run {
                 guard let core = box.get() else { XCTFail("\(label): missing core"); return }
                 XCTAssertEqual(core.state.link, .restored(checkpointDate: checkpoint.savedAt), "\(label): must publish .restored before start")
-                XCTAssertEqual(intent, .restore(AirTTYPTYResume(
-                    ptySessionID: checkpoint.ptySessionID ?? "", resumeOffset: checkpoint.streamOffset,
-                    attachIntent: .observe, controlLease: nil
-                )))
+                guard let target = AirTTYPTYControlState.coldRestoreTarget(archive: checkpoint, layoutPTY: nil) else {
+                    XCTFail("\(label): checkpoint has no hosted resume")
+                    return
+                }
+                let expected = AirTTYPTYControlState.resume(
+                    ptySessionID: target, resumeOffset: 0, archive: checkpoint, confirmed: nil
+                ).resume
+                XCTAssertEqual(intent, .restore(expected))
                 verified.signal()
             }
         })
@@ -190,7 +196,9 @@ final class TerminalCheckpointNetdIntegrationTests: XCTestCase {
         coreA.start()
         let attachedA = await waitUntil(coreA, timeoutSeconds: 20.0) { c in
             if case .attached(let info) = c.state.link {
-                return info.ptySessionID != nil && c.state.controlRole == .controller && c.state.checkpoint.eligibility == .enabled
+                return info.ptySessionID != nil && c.state.controlRole == .controller
+                    && c.state.controlState?.controlLease?.isEmpty == false
+                    && c.state.checkpoint.eligibility == .enabled
             }
             return false
         }
@@ -218,6 +226,7 @@ final class TerminalCheckpointNetdIntegrationTests: XCTestCase {
         // Emit offline numbered output while 0 clients are attached so Client B exercises non-empty replay.
         let cp1 = try await loadRequired(fixture, sessionID)
         XCTAssertEqual(cp1.ptySessionID, ptyID); XCTAssertEqual(cp1.streamOffset, offsetAfterA); XCTAssertEqual(cp1.shellGeneration, 1)
+        XCTAssertEqual(cp1.controlLease?.isEmpty, false)
         try await emitOfflineSequenceAndVerifyIngested(
             fixture: fixture, watcher: clientA, fifoPath: fifoPath, ptyID: ptyID, tag: "OFFLINEB", fromOffset: cp1.streamOffset
         )
@@ -232,7 +241,9 @@ final class TerminalCheckpointNetdIntegrationTests: XCTestCase {
         guard case .attached(let infoB) = b.core.state.link else { return XCTFail("R1 Client B not attached") }
         XCTAssertTrue(infoB.resumed); XCTAssertEqual(infoB.replayFrom, cp1.streamOffset)
         XCTAssertGreaterThan(infoB.replayUntil, infoB.replayFrom, "R1 Client B must replay offline bytes")
-        XCTAssertEqual(infoB.shellGeneration, 1); XCTAssertEqual(b.core.state.controlRole, .observer)
+        XCTAssertEqual(infoB.shellGeneration, 1); XCTAssertEqual(b.core.state.controlRole, .controller)
+        XCTAssertNotNil(b.transport.wireClaims)
+        XCTAssertEqual(b.transport.wireClaims?.claimControlFrames, 0)
         XCTAssertFalse(b.core.state.restoreGap); XCTAssertFalse(b.core.state.shellReplacedNotice)
 
         try writeFIFO(fifoPath, text: "PING:B\nSEQ:SEQB\n")

@@ -51,13 +51,14 @@ extension TerminalStore {
             }
             let target = resolvePeerTarget(hostNodeID: node, serverID: server ?? DeterministicNodeUUID.uuid(forNodeID: node),
                                            fallbackTitle: current.title, fallbackSubtitle: current.subtitle)
-            let resume = AirTTYPTYResume(ptySessionID: pty, resumeOffset: archive?.checkpoint.streamOffset ?? 0,
-                                          attachIntent: .observe, controlLease: nil)
+            let decision = AirTTYPTYControlState.resume(
+                ptySessionID: pty, resumeOffset: 0, archive: archive?.checkpoint, confirmed: nil)
             guard let live = makeLiveController(
                 id: id, title: current.title, subtitle: target.subtitle, serverID: target.serverID,
-                target: target.target, credentialSource: target.cred, restoring: archive?.read,
+                target: target.target, credentialSource: target.cred,
+                restoring: decision.screen == nil ? nil : archive?.read,
                 restorationMode: .deferredAttach,
-                opening: .restore(resume), requestSource: .foreground
+                opening: .restore(decision.resume), requestSource: .foreground
             ) else { return nil }
             controller = live
         } else if let (read, cp) = archive {
