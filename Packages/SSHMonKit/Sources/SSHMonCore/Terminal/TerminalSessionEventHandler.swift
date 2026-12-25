@@ -1,26 +1,6 @@
 import Foundation
 import SwiftTerm
 
-struct TerminalSessionSnapshot: Sendable {
-    let inputStamp: WriteAdmissionStamp
-    let state: TerminalSessionState; let metrics: TerminalSessionMetrics
-    let hostedPTYSessionID: String?
-    let inputNoticeGen: UInt64; let restoreGapGen: UInt64; let shellReplacedNoticeGen: UInt64
-    let restoreToken: CheckpointGrant?
-    let restoreStartIntent: AirTTYTerminalOpenIntent?
-}
-
-enum TerminalSessionNoticeKind: Sendable { case inputNotice, restoreGap, shellReplacedNotice }
-enum TerminalSessionSelectionComputeKind: Sendable { case word(row: Int, col: Int), line(row: Int) }
-enum ParseEventOrigin: Sendable, Equatable { case remote(AirTTYTerminalOutput.Kind), localResize, restore }
-
-struct TerminalSessionDriverHooks: Sendable {
-    let onSnapshot: @Sendable (TerminalSessionSnapshot, TerminalFeedbackBatch, (@MainActor @Sendable (Bool) -> Void)?) -> Void
-    var onRevoked: (@MainActor @Sendable () -> Void)? = nil
-    let onProtocolError: @Sendable (AirTTYConnError) -> Void
-    let onSessionEnded: @MainActor @Sendable (Int32?, AirTTYConnError?) -> Void
-}
-
 /// Ordered transport barrier & SwiftTerm parse event handling (exhaustive 14-case `AirTTYTerminalEvent`
 /// switch and 12-case `TerminalParseEvent` switch, zero `default`). Strictly executed on `parserQueue`.
 extension TerminalSessionParserDriver {
@@ -50,7 +30,7 @@ extension TerminalSessionParserDriver {
         switch origin {
         case .remote(let kind):
             isLive = (kind == .live)
-        case .localResize, .restore:
+        case .remoteOutputSize, .localResize, .restore:
             isLive = false
         }
 
@@ -114,13 +94,11 @@ extension TerminalSessionParserDriver {
                 let nextSize = TerminalSize(cols: max(2, cols), rows: max(1, rows))
                 let sizeChanged = (nextSize != currentParsedSize)
                 currentParsedSize = nextSize
+                state.gridSize = nextSize
                 if case .remote(let kind) = origin {
                     if sizeChanged { checkpointController.markDirty(isEnded: isEnded) }
                     if canEmitLiveSideEffect(isLive: kind == .live) {
                         platformCallbacks.sizeChanged?(nextSize)
-                        if let admission = inputGate.captureParsed(.resize) {
-                            writer.enqueueResize(nextSize, admission: admission)
-                        }
                     }
                 }
             case .progress(let report):
@@ -174,6 +152,12 @@ extension TerminalSessionParserDriver {
             handleAttached(info)
             stateGuard.authorizeRenderAccess()
 
+        case .outputSize(let cols, let rows, _):
+            handleOutputSizeEvent(cols: cols, rows: rows)
+
+        case .replayLegChanged:
+            break
+
         case .streamGap(let resumeAt):
             if hasParsedOffset && resumeAt < parsedOffset {
                 triggerProtocolError(
@@ -226,9 +210,7 @@ extension TerminalSessionParserDriver {
             }
 
         case .controlChanged(let control):
-            state.controlState = control
-            state.controlRole = (control.role == .controller) ? .controller : .observer
-            scheduleCoalescedPublish()
+            handleControlChangedEvent(control)
 
         case .controlDenied(let reason, let kind):
             recordInputNotice(.denied(reason: reason))
@@ -332,6 +314,7 @@ extension TerminalSessionParserDriver {
         currentPTYSessionID = info.ptySessionID
         state.link = .attached(info)
         // Fail-closed on every new attachment until `.controlChanged` confirms role (revised Addendum 1).
+        previousConfirmedRole = nil
         state.controlState = nil
         state.controlRole = .observer
         hasEverAttached = true

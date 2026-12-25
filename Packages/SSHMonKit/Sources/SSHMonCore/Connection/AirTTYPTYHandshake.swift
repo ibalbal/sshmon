@@ -56,31 +56,15 @@ final class AirTTYPTYDeliveryGate: Sendable {
 
 /// Diagnostics hooks installed on `ConnectionClient` before opening a PTY for deterministic test barriers.
 struct AirTTYPTYReadHooks: Sendable {
-    var l1BufferHooks: AirTTYStreamBufferHooks?
-    var onReadStart: (@Sendable (Int) -> Void)?
-    var onReadComplete: (@Sendable (Int) -> Void)?
-    var onBeforeAdopt: (@Sendable () async -> Void)?
-    var onHandoffStaged: (@Sendable (Int) -> Void)?
-    var onInputLaneWaitEnter: (@Sendable () -> Void)?
-    var onBeforeWireWrite: (@Sendable (UInt8, Data) async -> Void)?
-    var onHandoffWriteResult: (@Sendable (Bool) async -> Void)?
-    var onCloseVerdictAccepted: (@Sendable (String?) -> Void)?
-
-    init(
-        l1BufferHooks: AirTTYStreamBufferHooks? = nil,
-        onReadStart: (@Sendable (Int) -> Void)? = nil, onReadComplete: (@Sendable (Int) -> Void)? = nil,
-        onBeforeAdopt: (@Sendable () async -> Void)? = nil,
-        onHandoffStaged: (@Sendable (Int) -> Void)? = nil, onInputLaneWaitEnter: (@Sendable () -> Void)? = nil,
-        onBeforeWireWrite: (@Sendable (UInt8, Data) async -> Void)? = nil,
-        onHandoffWriteResult: (@Sendable (Bool) async -> Void)? = nil,
-        onCloseVerdictAccepted: (@Sendable (String?) -> Void)? = nil
-    ) {
-        self.l1BufferHooks = l1BufferHooks; self.onReadStart = onReadStart; self.onReadComplete = onReadComplete
-        self.onBeforeAdopt = onBeforeAdopt
-        self.onHandoffStaged = onHandoffStaged; self.onInputLaneWaitEnter = onInputLaneWaitEnter
-        self.onHandoffWriteResult = onHandoffWriteResult
-        self.onBeforeWireWrite = onBeforeWireWrite; self.onCloseVerdictAccepted = onCloseVerdictAccepted
-    }
+    var l1BufferHooks: AirTTYStreamBufferHooks? = nil
+    var onReadStart: (@Sendable (Int) -> Void)? = nil
+    var onReadComplete: (@Sendable (Int) -> Void)? = nil
+    var onBeforeAdopt: (@Sendable () async -> Void)? = nil
+    var onHandoffStaged: (@Sendable (Int) -> Void)? = nil
+    var onInputLaneWaitEnter: (@Sendable () -> Void)? = nil
+    var onBeforeWireWrite: (@Sendable (UInt8, Data) async -> Void)? = nil
+    var onHandoffWriteResult: (@Sendable (Bool) async -> Void)? = nil
+    var onCloseVerdictAccepted: (@Sendable (String?) -> Void)? = nil
 }
 
 /// Local input-path feedback emitted by `AirTTYPTYActivity` (and `FakePTYHandle`) without
@@ -318,6 +302,7 @@ protocol AirTTYPTYHandshake: PTYHandle {
     func discardInput(bytes: Int)
     func write(_ data: Data, canQueue: Bool, forGeneration: UInt64?) async throws -> Bool
     func claimControl(_ claim: AirTTYControlClaim, size: TerminalSize) async throws -> Bool
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async throws -> Bool
     /// Requests host termination with a unique `requestID` without locally closing the wire (Clause 6).
     func requestHostClose() async -> AirTTYHostCloseSendResult
     /// Reports whether the host has already delivered an accepted close verdict (exit or matched denial).

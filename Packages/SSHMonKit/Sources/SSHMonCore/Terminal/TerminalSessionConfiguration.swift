@@ -24,7 +24,7 @@ struct TerminalSessionConfigurationQueue: Sendable {
     private var pendingFull: PendingFull?
     private var pendingResizeOverride: TerminalSize?
     private var scheduled = false
-    private var highestValidRevision: UInt64?
+    private(set) var highestValidRevision: UInt64?
     var awaitingRestorePublish: Bool
 
     init(awaitingRestorePublish: Bool) {
@@ -108,24 +108,45 @@ extension TerminalSessionCore {
         guard configuration.isValid else {
             return .invalid
         }
-        let result = await withCheckedContinuation { continuation in
-            driver.enqueueConfiguration(configuration, continuation: continuation)
+        var layoutChanged = false
+        let rawResult = await withCheckedContinuation { (continuation: CheckedContinuation<TerminalConfigurationResult, Never>) in
+            layoutChanged = driver.enqueueConfiguration(configuration, continuation: continuation)
         }
+        let result: TerminalConfigurationResult = (rawResult == .unchanged && layoutChanged) ? .applied : rawResult
         if result == .applied, canRead {
             syncScrollMirrorFromGuard()
         }
         return result
     }
+
+    public func resize(_ size: TerminalSize) {
+        let blocksRestoreResize = (restorationMode != .historyOnly && (isRestoring || (!hasStarted && hasInitialRestoreCheckpoint)))
+        guard hasStarted, scope.isLive, !isDetaching, !isEnded, !blocksRestoreResize else { return }
+        let clamped = TerminalSize(
+            cols: min(TerminalEngineConfiguration.maxGridDimension, max(TerminalEngineConfiguration.minColumns, size.cols)),
+            rows: min(TerminalEngineConfiguration.maxGridDimension, max(TerminalEngineConfiguration.minRows, size.rows))
+        )
+        if restorationMode == .historyOnly || state.isHistoryOnly {
+            driver.enqueueLayoutResize(clamped)
+        } else {
+            driver.recordRemoteLocalLayoutResize(clamped)
+        }
+    }
 }
 
 extension TerminalSessionParserDriver {
+    @discardableResult
     func enqueueConfiguration(
         _ configuration: TerminalEngineConfiguration,
         continuation: CheckedContinuation<TerminalConfigurationResult, Never>
-    ) {
-        inputGate.submitConfiguration(configuration, continuation: continuation) { [weak self] in
+    ) -> Bool {
+        let layoutChanged = inputGate.submitConfiguration(configuration, continuation: continuation) { [weak self] in
             self?.parserQueue.async { [weak self] in self?.drainPendingConfiguration() }
         }
+        if layoutChanged, !inputGate.isHistoryOnly {
+            writer.notifyLocalLayoutChanged()
+        }
+        return layoutChanged
     }
 
     func enqueueLayoutResize(_ target: TerminalSize) {
@@ -156,47 +177,63 @@ extension TerminalSessionParserDriver {
             return
         }
 
-        let update: TerminalGuardConfigurationUpdate
-        if let config = full?.configuration {
-            update = config.makeGuardUpdate(
-                colsOverride: resizeOverride?.cols,
-                rowsOverride: resizeOverride?.rows
-            )
-        } else if let size = resizeOverride {
-            update = TerminalGuardConfigurationUpdate(cols: size.cols, rows: size.rows)
-        } else {
+        if inputGate.isHistoryOnly {
+            let update: TerminalGuardConfigurationUpdate
+            if let config = full?.configuration {
+                update = config.makeGuardUpdate(
+                    colsOverride: resizeOverride?.cols,
+                    rowsOverride: resizeOverride?.rows
+                )
+            } else if let size = resizeOverride {
+                update = TerminalGuardConfigurationUpdate(cols: size.cols, rows: size.rows)
+            } else {
+                return
+            }
+            let commit = stateGuard.applyConfiguration(update)
+            let appliedSize = TerminalSize(cols: commit.appliedCols, rows: commit.appliedRows)
+            currentParsedSize = appliedSize
+            state.gridSize = appliedSize
+            let osc52Changed = applyOSC52Policy(from: full?.configuration)
+            let events = stateGuard.drainEvents()
+            if !events.isEmpty {
+                processParseEvents(events, origin: .localResize, segmentShellGeneration: nil, consumedBytes: 0)
+            }
+            syncDec2026Timer()
+            if commit.anythingChanged {
+                checkpointController.markDirty(isEnded: isEnded)
+                state.scroll = stateGuard.scrollState
+                scheduleCoalescedPublish()
+            }
+            full?.continuation.resume(returning: (commit.anythingChanged || osc52Changed) ? .applied : .unchanged)
             return
         }
 
+        // Remote/hosted session: NEVER mutate grid from local layout or configuration;
+        // preserve authoritative `currentParsedSize` and apply non-grid settings only.
+        guard let config = full?.configuration else { return }
+        let update = config.makeGuardUpdate(preservingGridSize: currentParsedSize)
         let commit = stateGuard.applyConfiguration(update)
-        let appliedSize = TerminalSize(cols: commit.appliedCols, rows: commit.appliedRows)
-        currentParsedSize = appliedSize
-
-        let osc52Changed: Bool
-        if let config = full?.configuration {
-            osc52Changed = (config.osc52Policy != currentOSC52Policy)
-            currentOSC52Policy = config.osc52Policy
-        } else {
-            osc52Changed = false
-        }
-
+        let osc52Changed = applyOSC52Policy(from: config)
         let events = stateGuard.drainEvents()
         if !events.isEmpty {
             processParseEvents(events, origin: .localResize, segmentShellGeneration: nil, consumedBytes: 0)
         }
         syncDec2026Timer()
-
-        if commit.gridChanged {
-            writer.recordLocalLayoutResize(appliedSize)
-        }
-
-        if commit.anythingChanged {
+        if commit.gridChanged || commit.scrollbackChanged {
             checkpointController.markDirty(isEnded: isEnded)
+        }
+        if commit.anythingChanged {
             state.scroll = stateGuard.scrollState
             scheduleCoalescedPublish()
         }
-
         let anyChanged = commit.anythingChanged || osc52Changed
         full?.continuation.resume(returning: anyChanged ? .applied : .unchanged)
+    }
+
+    private func applyOSC52Policy(from config: TerminalEngineConfiguration?) -> Bool {
+        guard let config else { return false }
+        let changed = (config.osc52Policy != currentOSC52Policy)
+        currentOSC52Policy = config.osc52Policy
+        return changed
     }
 }

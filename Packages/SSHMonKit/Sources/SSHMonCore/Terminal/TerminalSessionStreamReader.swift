@@ -51,7 +51,7 @@ extension TerminalSessionTransportWriter {
                 switch event {
                 case .output(let segment):
                     try await coalescer.enqueueSegmentWithBackpressure(segment)
-                case .attached, .streamGap, .replayEnded, .shellReplaced,
+                case .attached, .outputSize, .streamGap, .replayLegChanged, .replayEnded, .shellReplaced,
                      .routeChanged, .controlChanged, .controlDenied,
                      .reconnecting, .reconnected, .input,
                      .daemonRestarting, .reconnectFailed, .ended:

@@ -46,7 +46,7 @@ actor DemoTerminalPTYTransport: TerminalPTYTransport {
     private var ended = false
     private var finished = false
     private var nextOffset: UInt64 = 0
-    private var currentSize: TerminalSize?
+    private var currentSize: TerminalSize = TerminalSize(cols: 80, rows: 24)
 
     nonisolated var events: AsyncStream<AirTTYTerminalEvent> {
         AsyncStream(
@@ -55,7 +55,12 @@ actor DemoTerminalPTYTransport: TerminalPTYTransport {
         )
     }
 
-    init(scenario: DemoTerminalScenario, now: Date = Date()) {
+    init(
+        scenario: DemoTerminalScenario,
+        initialSize: TerminalSize = TerminalSize(cols: 80, rows: 24),
+        now: Date = Date()
+    ) {
+        self.currentSize = TerminalSize(cols: max(2, initialSize.cols), rows: max(1, initialSize.rows))
         self.observedAt = now
         switch scenario {
         case .remotePreview(let hostDisplayName, let initialDirectory):
@@ -138,6 +143,7 @@ actor DemoTerminalPTYTransport: TerminalPTYTransport {
             enqueue(.attached(info))
             enqueue(.controlChanged(control))
             enqueue(.replayEnded(at: 0))
+            enqueue(.outputSize(cols: currentSize.cols, rows: currentSize.rows, atOffset: 0))
             if !initialOutput.isEmpty {
                 enqueueLiveOutput(initialOutput)
             }
@@ -169,15 +175,31 @@ actor DemoTerminalPTYTransport: TerminalPTYTransport {
     func claimControl(
         forSessionID sessionID: String,
         expectedGeneration: UInt64,
-        size: TerminalSize
+        expectedReplayLeg: UInt64,
+        expectedArbitrationEpoch: UInt64,
+        size: TerminalSize,
+        isCurrent: @escaping @Sendable () -> Bool
     ) async throws -> Bool {
+        _ = (expectedReplayLeg, expectedArbitrationEpoch)
+        guard started, !ended, !finished, isCurrent(),
+              sessionID == self.sessionID, expectedGeneration == Self.shellGeneration else { return false }
+        let changed = (currentSize != size)
         currentSize = size
-        guard started, !ended, !finished else { return false }
-        return sessionID == self.sessionID && expectedGeneration == Self.shellGeneration
+        if changed {
+            enqueue(.outputSize(cols: size.cols, rows: size.rows, atOffset: nextOffset))
+        }
+        return true
     }
 
-    func resize(_ size: TerminalSize) async {
+    @discardableResult
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool {
+        guard started, !ended, !finished, token.isCurrent() else { return false }
+        let changed = (currentSize != size)
         currentSize = size
+        if changed {
+            enqueue(.outputSize(cols: size.cols, rows: size.rows, atOffset: nextOffset))
+        }
+        return true
     }
 
     /// Intentional no-op: Demo sessions are local previews and Demo session UI never provides

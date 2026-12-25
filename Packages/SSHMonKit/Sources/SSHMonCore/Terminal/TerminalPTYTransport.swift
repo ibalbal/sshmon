@@ -7,8 +7,16 @@ public protocol TerminalPTYTransport: AnyObject, Sendable {
     func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult
     func write(_ data: Data, token: TerminalWriteToken) async
     func writeImmediately(_ data: Data, forSessionID sessionID: String, token: TerminalWriteToken) async throws -> Bool
-    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool
-    func resize(_ size: TerminalSize) async
+    func claimControl(
+        forSessionID sessionID: String,
+        expectedGeneration: UInt64,
+        expectedReplayLeg: UInt64,
+        expectedArbitrationEpoch: UInt64,
+        size: TerminalSize,
+        isCurrent: @escaping @Sendable () -> Bool
+    ) async throws -> Bool
+    @discardableResult
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool
     func reconnectNow() async
     func detach() async
     func close() async
@@ -16,11 +24,27 @@ public protocol TerminalPTYTransport: AnyObject, Sendable {
 
 extension AirTTYTerminalAttachment: TerminalPTYTransport {}
 
-/// Bound to the delivered handle, even when a replacement reuses the shell number.
+/// Bound to the delivered handle, replay leg, generation, and optional controller arbitration epoch.
 public struct TerminalWriteToken: Sendable {
     let handleID: String?
     public let generation: UInt64?
-    let isCurrent: @Sendable () -> Bool
+    public let replayLeg: UInt64
+    public let requiredControllerArbitrationEpoch: UInt64?
+    public let isCurrent: @Sendable () -> Bool
+
+    init(
+        handleID: String?,
+        generation: UInt64?,
+        replayLeg: UInt64 = 0,
+        requiredControllerArbitrationEpoch: UInt64? = nil,
+        isCurrent: @escaping @Sendable () -> Bool
+    ) {
+        self.handleID = handleID
+        self.generation = generation
+        self.replayLeg = replayLeg
+        self.requiredControllerArbitrationEpoch = requiredControllerArbitrationEpoch
+        self.isCurrent = isCurrent
+    }
 }
 
 public struct TerminalAdmittedInput: Sendable {

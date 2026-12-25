@@ -5,24 +5,18 @@ actor AirTTYPTYActivity {
     private enum InputState { case open, awaitingReplacement, closed }
     private struct StagedChunk { let data: Data; let generation: UInt64; let revocationSeq: UInt64 }
 
-    // The head stays owned here across the wire await. Stop, revocation and
-    // normal completion all consume the same outstanding bytes exactly once.
     private struct HandoffState {
-        var isUnreleased = true
-        var chunks: ArraySlice<StagedChunk> = []
-        var stagedBytes = 0
-        var flushedBytes = 0
-        var directNotices: [AirTTYPTYInputEvent] = []
-
+        var isUnreleased = true; var chunks: ArraySlice<StagedChunk> = []
+        var stagedBytes = 0; var flushedBytes = 0; var directNotices: [AirTTYPTYInputEvent] = []
         mutating func retireFirst(flushed: Bool) {
             let count = chunks.removeFirst().data.count
-            stagedBytes -= count
-            if flushed { flushedBytes += count }
+            stagedBytes -= count; if flushed { flushedBytes += count }
         }
     }
 
     private struct InputWaiter { let id: UUID; let continuation: CheckedContinuation<Bool, Never> }
-    private enum SendOutcome: Sendable { case sent, staleGeneration, permissionRevoked, discarded }
+    enum SendOutcome: Sendable { case sent, staleGeneration, permissionRevoked, discarded }
+    struct ResizeAuth: Sendable { let revocationSeq: UInt64; let token: TerminalWriteToken }
     private enum InputDisposition { case sent(bytes: Int), discarded(bytes: Int), skipped }
 
     private static let inputLimit = 64 * 1024
@@ -38,10 +32,10 @@ actor AirTTYPTYActivity {
     private let feedback: AirTTYInputFeedbackBuffer
     private let readHooks: AirTTYPTYReadHooks?
     private let writeFailureGrace: Duration
-    private var splitter: AirTTYPTYFrameSplitter
-    private var writableShellGeneration: UInt64
-    private var ackedShellGeneration: UInt64
-    private var permissionRevocationSeq: UInt64
+    var splitter: AirTTYPTYFrameSplitter
+    var writableShellGeneration: UInt64
+    var ackedShellGeneration: UInt64
+    var permissionRevocationSeq: UInt64
     private var pendingGeneration: UInt64?
     private var pending = Data()
     private var handoffState = HandoffState()
@@ -390,6 +384,7 @@ actor AirTTYPTYActivity {
             return [.controlDenied(reason: denied.reason, kind: .close)]
         case .route(let route): return splitter.applyRoute(route.route)
         case .outputGeneration(let generation): try splitter.applyOutputGeneration(generation); return []
+        case .outputSize(let size): return try splitter.applyOutputSize(size)
         case .replayBoundary(let boundary):
             guard boundary.shellGeneration >= writableShellGeneration else {
                 throw AirTTYConnectionHTTP.protocolError("PTY replay boundary shell generation regressed")
@@ -436,7 +431,8 @@ actor AirTTYPTYActivity {
 
     func claimControl(_ claim: AirTTYControlClaim, size: TerminalSize) async throws -> Bool {
         guard !stopped, !deliveryGate.isCancelled, deliveryGate.isHandoffDelivered,
-              claim.matches(sessionID, deliveryGate.clientInstanceID, writableShellGeneration) else { return false }
+              claim.matches(sessionID, deliveryGate.clientInstanceID, writableShellGeneration,
+                            replayLeg: splitter.replayLeg, arbitrationEpoch: splitter.arbitrationEpoch) else { return false }
         let payload = try claim.payload(size)
         let bytes = AirTTYStreamFrame.encode(AirTTYPTYFrame.control, payload)
         return try await send(bytes, frameType: AirTTYPTYFrame.control, payload: payload, claim: claim) == .sent
@@ -456,9 +452,9 @@ actor AirTTYPTYActivity {
     }
 
     @discardableResult
-    private func send(
+    func send(
         _ bytes: Data, frameType: UInt8, payload: Data, generation: UInt64? = nil, revocationSeq: UInt64? = nil,
-        isHandoff: Bool = false, claim: AirTTYControlClaim? = nil
+        isHandoff: Bool = false, claim: AirTTYControlClaim? = nil, resizeAuth: ResizeAuth? = nil
     ) async throws -> SendOutcome {
         let previous = writeTail; writeID &+= 1; let id = writeID; let onBeforeWrite = readHooks?.onBeforeWireWrite
         let task = Task { [wire] in
@@ -466,7 +462,12 @@ actor AirTTYPTYActivity {
             if let onBeforeWrite { await onBeforeWrite(frameType, payload) }
             if let claim {
                 guard !stopped, !deliveryGate.isCancelled,
-                      claim.matches(sessionID, deliveryGate.clientInstanceID, writableShellGeneration) else { return SendOutcome.discarded }
+                      claim.matches(sessionID, deliveryGate.clientInstanceID, writableShellGeneration,
+                                    replayLeg: splitter.replayLeg, arbitrationEpoch: splitter.arbitrationEpoch)
+                else { return SendOutcome.discarded }
+            }
+            if let resizeAuth {
+                guard canSendResize(resizeAuth) else { return SendOutcome.permissionRevoked }
             }
             if let generation {
                 guard !Task.isCancelled, inputState == .open, !handoffState.isUnreleased else { return SendOutcome.discarded }
@@ -474,11 +475,7 @@ actor AirTTYPTYActivity {
                 guard canWrite, revocationSeq.map({ $0 == permissionRevocationSeq }) ?? true else { return SendOutcome.permissionRevoked }
             }
             try await wire.write(bytes)
-            // Record success before publishing .sent. Stop may run before the
-            // caller resumes, or may already have settled the FIFO during write.
-            if isHandoff, !handoffState.chunks.isEmpty {
-                handoffState.retireFirst(flushed: true)
-            }
+            if isHandoff, !handoffState.chunks.isEmpty { handoffState.retireFirst(flushed: true) }
             return SendOutcome.sent
         }
         writeTail = task; defer { if id == writeID { writeTail = nil } }
