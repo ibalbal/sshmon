@@ -232,9 +232,8 @@ final class MacTerminalColdRestoreCoordinator {
                 read = nil
             }
             let cp = read?.checkpoint
-            let resolvedPTYID: String? = (cp != nil) ? cp?.ptySessionID : leaf.ptySessionID
             let isPeerLeaf = (peerNodeIDByServerID[leaf.serverID] != nil)
-            let (intent, mode) = Self.resolveLeafIntentAndMode(
+            let resolved = Self.resolveLeafIntentAndMode(
                 checkpoint: cp,
                 fallbackPTYID: leaf.ptySessionID,
                 isForeground: isForeground,
@@ -242,7 +241,7 @@ final class MacTerminalColdRestoreCoordinator {
                 livePTYSessions: livePTYSessions,
                 listSucceeded: listSucceeded
             )
-            if read == nil && mode == .historyOnly {
+            if read == nil && resolved.mode == .historyOnly {
                 continue
             }
             leafPlans.append(MacColdRestorePlan.LeafPlan(
@@ -252,10 +251,10 @@ final class MacTerminalColdRestoreCoordinator {
                 instanceNumber: leaf.instanceNumber,
                 splitPaneSlot: leaf.splitPaneSlot,
                 localDirectory: leaf.localDirectory ?? cp?.workingDirectory,
-                checkpointRead: read,
-                openIntent: intent,
-                restorationMode: mode,
-                ptySessionID: resolvedPTYID
+                checkpointRead: resolved.restoreScreen ? read : nil,
+                openIntent: resolved.intent,
+                restorationMode: resolved.mode,
+                ptySessionID: resolved.ptySessionID
             ))
         }
         guard let host = leafPlans.first else { return nil }
@@ -286,29 +285,24 @@ final class MacTerminalColdRestoreCoordinator {
         isPeerLeaf: Bool,
         livePTYSessions: [String: AirTTYPTYSessionInfo],
         listSucceeded: Bool
-    ) -> (AirTTYTerminalOpenIntent, TerminalRestorationMode) {
-        let ptyID: String? = (checkpoint != nil) ? checkpoint?.ptySessionID : fallbackPTYID
-        let offset = checkpoint?.streamOffset ?? 0
-
-        // `.inProcess` checkpoints have `ptySessionID == nil` — always history-only (no duplicate shell).
-        guard let ptyID, !ptyID.isEmpty else {
-            return (.new, .historyOnly)
+    ) -> (intent: AirTTYTerminalOpenIntent, mode: TerminalRestorationMode, restoreScreen: Bool, ptySessionID: String?) {
+        // Archive PTY wins over the layout PTY. An in-process archive has no target and stays history.
+        let target = AirTTYPTYControlState.coldRestoreTarget(archive: checkpoint, layoutPTY: fallbackPTYID)
+        guard let target else {
+            return (.new, .historyOnly, checkpoint != nil, nil)
         }
 
         // For local daemon PTYs, verify liveness against `ptySessions.list(peerNodeID: nil)` when available.
         if !isPeerLeaf, listSucceeded {
-            guard let live = livePTYSessions[ptyID], !live.exited else {
-                return (.new, .historyOnly)
+            guard let live = livePTYSessions[target], !live.exited else {
+                return (.new, .historyOnly, checkpoint != nil, target)
             }
         }
 
-        let resume = AirTTYPTYResume(
-            ptySessionID: ptyID,
-            resumeOffset: offset,
-            attachIntent: .observe,
-            controlLease: nil
+        let decision = AirTTYPTYControlState.resume(
+            ptySessionID: target, resumeOffset: 0, archive: checkpoint, confirmed: nil
         )
-        return (.restore(resume), isForeground ? .automatic : .deferredAttach)
+        return (.restore(decision.resume), isForeground ? .automatic : .deferredAttach, decision.screen != nil, target)
     }
 }
 
@@ -321,9 +315,12 @@ struct MacPaneRestore {
 
     init(read: AirTTYCheckpointRead?, intent: AirTTYTerminalOpenIntent,
          mode: TerminalRestorationMode, trigger: MacAttachmentTrigger) {
-        if mode == .historyOnly, let cp = read?.checkpoint, let pty = cp.ptySessionID, !pty.isEmpty {
-            self.intent = .restore(.init(ptySessionID: pty, resumeOffset: cp.streamOffset,
-                                         attachIntent: .observe, controlLease: nil))
+        if mode == .historyOnly,
+           let target = AirTTYPTYControlState.coldRestoreTarget(archive: read?.checkpoint, layoutPTY: nil) {
+            let decision = AirTTYPTYControlState.resume(
+                ptySessionID: target, resumeOffset: 0, archive: read?.checkpoint, confirmed: nil
+            )
+            self.intent = .restore(decision.resume)
             self.mode = .deferredAttach
             self.trigger = .request
         } else {

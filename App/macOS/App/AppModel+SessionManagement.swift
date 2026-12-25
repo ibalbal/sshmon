@@ -194,9 +194,12 @@ extension AppModel {
             if core.isAwaitingDeferredAttach {
                 guard await core.attachIfDeferred() != .revoked else { throw MacSessionError.changed }
             } else if case .hosted(_, _, let pty) = row.id, core.directoryState == .failed || core.directoryState == .disconnected {
+                let confirmed = core.hostedPTYSessionID == pty
+                    ? AirTTYConfirmedControl(delivered: core.state.controlState, latest: core.state.controlState) : nil
+                let decision = AirTTYPTYControlState.resume(
+                    ptySessionID: pty, resumeOffset: 0, archive: nil, confirmed: confirmed)
                 if let pane = directoryPane(ref) {
-                    pane.startRestored(read: nil, intent: .restore(.init(ptySessionID: pty, resumeOffset: 0,
-                        attachIntent: .observe, controlLease: nil)), restorationMode: .automatic)
+                    pane.startRestored(read: nil, intent: .restore(decision.resume), restorationMode: .automatic)
                 } else {
                     directoryLocalPane(ref)?.attachExisting(ptySessionID: pty)
                 }
@@ -212,21 +215,25 @@ extension AppModel {
         let mode: TerminalRestorationMode
         let intent: AirTTYTerminalOpenIntent
         let pty: String?
+        let leafRead: AirTTYCheckpointRead?
         switch row.id {
         case .hosted(_, let node, let key):
             guard hostNode(for: server) == node else { throw MacSessionError.unavailable }
+            let decision = AirTTYPTYControlState.resume(
+                ptySessionID: key, resumeOffset: 0, archive: read?.checkpoint, confirmed: nil)
             pty = key
-            intent = .restore(.init(ptySessionID: key, resumeOffset: read?.checkpoint?.streamOffset ?? 0,
-                                    attachIntent: .observe, controlLease: nil))
+            intent = .restore(decision.resume)
             mode = action == .attach ? .automatic : .deferredAttach
+            leafRead = decision.screen == nil ? nil : read
         case .direct:
             pty = nil
             intent = .new
             mode = .historyOnly
+            leafRead = read
         }
         let local = server == WorkbenchNodeItem.localMacNodeID
         let leaf = MacColdRestorePlan.LeafPlan(sessionID: id, serverID: server, isLocal: local, instanceNumber: 1,
-            splitPaneSlot: 0, localDirectory: read?.checkpoint?.workingDirectory, checkpointRead: read,
+            splitPaneSlot: 0, localDirectory: leafRead?.checkpoint?.workingDirectory, checkpointRead: leafRead,
             openIntent: intent, restorationMode: mode, ptySessionID: pty)
         let ref: TerminalOpenTabRef
         if local {
@@ -235,7 +242,7 @@ extension AppModel {
         } else {
             guard let pane = makeTerminalSession(for: server, explicitID: id) else { throw MacSessionError.unavailable }
             pane.attachmentTrigger = .request
-            pane.startRestored(read: read, intent: intent, restorationMode: mode)
+            pane.startRestored(read: leafRead, intent: intent, restorationMode: mode)
             ref = .init(tabID: pane.tabID, paneID: pane.id)
         }
         try focusDirectoryTab(ref, in: preferred)
