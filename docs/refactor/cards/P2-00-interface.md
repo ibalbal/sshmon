@@ -616,18 +616,20 @@ public struct TerminalScrollState: Sendable, Equatable {
 ### 6.1 存档内容与格式
 ```swift
 public struct TerminalCheckpoint: Sendable {
-    public static let formatVersion: UInt16 = 2  // 版本不符直接丢弃，不做迁移（尚无正式用户）。2：增加代次、账号、宿主（卡片审阅后补，2026-12-12）
+    public static let formatVersion: UInt16 = 3  // 版本不符直接丢弃，不做迁移（尚无正式用户）。2：增加代次、账号、宿主（2026-12-12）及 serverID（P2-0506D-0）；3：增加 controlLease（MAC-restore-control，2026-12-25）
     public let sessionID: UUID                   // TerminalSessionCore.id
     public let ptySessionID: String?             // 托管会话才有
     public let streamOffset: UInt64              // 已完成解析的 PTY 输出偏移（P1 Q21 的 resumeOffset 口径），不是已接收偏移（审阅 H6/H7 后补，2026-12-12）
     public let shellGeneration: UInt64?          // §8.3；托管会话才有（审阅 H6/H7 后补，2026-12-12）
     public let accountID: String                 // 存档所属账号；恢复前校验（审阅 H6/H7 后补，2026-12-12）
     public let hostNodeID: String                // PTY 所在宿主节点（本机即本机节点 ID）（审阅 H6/H7 后补，2026-12-12）
+    public let serverID: String?                 // 归属服务器 ID（P2-0506D-0 补充，本机或未绑定服务器可为 nil）
     public let cols: Int, rows: Int
     public let state: Data                       // SwiftTerm 序列化：主屏与备用屏、scrollback、光标、模式、字符集、制表位、标题栈
     public let title: String
     public let workingDirectory: String?
     public let savedAt: Date
+    public let controlLease: String?             // 仅本端确认为 controller 且非空时写入；nil 表示冷恢复旁观（v3，MAC-restore-control）
 }
 ```
 - 第 1 版存档**不含图片**（Sixel、Kitty 图形）：恢复后图片位置为空白，其余文字、颜色、超链接（OSC 8）完整保留。

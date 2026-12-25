@@ -304,3 +304,8 @@
 - **P0 · 关闭「允许远程打开终端」会杀掉全部本机终端**（2026-12-24，Codex 账号边界审查发现，Claude 核实）：`netd/daemon.go:555` 的 `terminateDisallowedBackends` 在关闭 `AllowHostPTY` 时调用 `ptyManager.CloseAll()`（`inbound_peer_registry.go:80`、`ptyhost/host.go:288-298`），本机 shell 与远端会话在同一个 ptyManager 里。根因是网络层能处置本机工作，归账号专项 ACC 里程碑 1（RemoteAccess 只撤销远端）结构性修复，不单独打补丁。项目尚无正式用户，暂列已知问题。
 - **P0 · 登出后旧账号设备已附着的流仍有效**（2026-12-24）：见 `design/mesh-membership.md` 第 1 节问题 6，归 ACC 里程碑 1–2。
 
+- **P2 · 冷恢复首次附着失败后重试只能旁观**（2026-12-24，Codex 复审 `dispatch/MAC-restore-control-r1-review-codex.last.md` P1-2，Claude 按影响降为 P2：多点一次「申请控制」即可）：`AirTTYPTYControlState.resume` 在传入 `confirmed`（哪怕尚未收到控制事件）时不再读存档租约；`AppModel+SessionManagement.swift:196-204`、`AirTTYLocalPTYSessionController.swift:383-387`。更好的规则：会话已收到控制事件时用会话自身状态，否则用匹配的存档。
+- **P2 · 存档租约用旁表 `capturedLeaseByOrder` 关联提交**（Claude 审 diff）：更好的做法是提交结果带回已写存档的元数据，去掉旁表。
+- **P2 · 换发租约后 2–30 秒内强退，存档里仍是旧租约**（现有存档节奏）：冷恢复降为旁观，需手动申请控制。
+- **P2 · `TerminalSessionScope.stopSaving` 栅栏守卫与 `endLocked` 对齐**（2026-12-25，MAC-restore-control verifier #11 复审）：`TerminalSessionScope.swift:102` 推进 `fences[binding.identity]` 时未检查 `if pending[binding.identity] == nil`（`TerminalCheckpointAuthority.swift:167` 的 `endLocked` 已有该守卫）。当前单 Core-per-sessionID 的 Mac/iOS 流程安全，但理论并发兄弟 Core 删除 + `stopSaving` 竞态下可能把栅栏推过删除许可；后续清理时对齐 `endLocked`。
+- **P2 · `TerminalSessionCore.protocolErrorFlag` 未再使用与过期注释清理**（2026-12-25，MAC-restore-control 返工 2 + verifier #11 复审）：协议错误已改由 `triggerProtocolError` 直接调用 `checkpointController.cancelTimers(permanently: true)` 结构性停写，`TerminalSessionCore.protocolErrorFlag` 已无读取方；另 `MacTerminalColdRestoreCoordinator.swift:310` 注释中残留旧词 `"observe"`，一并清理。
