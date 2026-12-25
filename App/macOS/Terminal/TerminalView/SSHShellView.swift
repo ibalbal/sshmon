@@ -50,6 +50,10 @@ final class SSHShellView: NSView, FloatingDragExcluding {
             && activeSelectionSceneRevision == snapshot.sceneRevision
     }
 
+    var currentViewportTransform: TerminalViewportTransform {
+        latestPresentedSnapshot?.layout.viewportTransform ?? .identity
+    }
+
     var rowHeight: CGFloat {
         if let snap = latestPresentedSnapshot {
             return max(8, CGFloat(snap.layout.cellMetrics.heightPoints))
@@ -141,10 +145,16 @@ final class SSHShellView: NSView, FloatingDragExcluding {
     var appearanceRevision: UInt64 = 0
     var engineConfigRevision: UInt64 = 0
     var inputEventSequence: UInt64 = 0
+    enum ScrollGestureDestination: Equatable {
+        case remoteMouse
+        case localHorizontalPan
+        case localPanOrScroll
+    }
+
     var subrowOffset: Double = 0
     var scrollAccumulator = TerminalScrollAccumulator()
     var momentumSuppressedUntilNextTrackpadBegin = false
-    var activeScrollGestureTargetsRemoteMouse: Bool?
+    var activeScrollGestureDestination: ScrollGestureDestination?
 
     // MARK: - View-Owned Transient Interaction State
 

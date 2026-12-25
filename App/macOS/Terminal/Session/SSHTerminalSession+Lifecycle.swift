@@ -312,11 +312,11 @@ extension SSHTerminalSession {
                     self?.handleOSC777Notification(title: title, body: body)
                 }
             },
-            sizeChanged: { [weak self] size in
+            sizeChanged: { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.columns = size.cols
-                    self.rows = size.rows
+                    // Displayed dimensions are projected strictly from `core.state.gridSize`
+                    // in `applyCoreStateProjection` to avoid racing ahead of coalesced Core snapshots.
+                    self?.syncDisplayedDimensions()
                 }
             },
             reconnectFailed: { [weak self] error in

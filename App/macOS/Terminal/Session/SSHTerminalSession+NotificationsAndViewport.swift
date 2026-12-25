@@ -145,15 +145,23 @@ extension SSHTerminalSession {
         refreshStickyCommandBanner()
     }
 
-    func refreshDimensions() {
+    /// Single projection point keeping `dimensionsState` synchronized with authoritative
+    /// `remoteGridSize` while attached and local viewport capacity while detached.
+    func syncDisplayedDimensions() {
         let layout = terminal.currentLayout
-        if columns != layout.columns { columns = layout.columns }
-        if rows != layout.rows { rows = layout.rows }
+        if dimensionsState.localColumns != layout.columns { dimensionsState.localColumns = layout.columns }
+        if dimensionsState.localRows != layout.rows { dimensionsState.localRows = layout.rows }
+        let displayCols = remoteGridSize?.cols ?? layout.columns
+        let displayRows = remoteGridSize?.rows ?? layout.rows
+        if columns != displayCols { columns = displayCols }
+        if rows != displayRows { rows = displayRows }
+    }
+
+    func refreshDimensions() {
+        syncDisplayedDimensions()
         if let companions = _splitContainer?.companions {
             for companion in companions {
-                let compLayout = companion.terminal.currentLayout
-                if companion.columns != compLayout.columns { companion.columns = compLayout.columns }
-                if companion.rows != compLayout.rows { companion.rows = compLayout.rows }
+                companion.syncDisplayedDimensions()
             }
         }
     }

@@ -31,8 +31,18 @@ final class LocalPTYSession: Identifiable {
         let layout = surfaceView.currentLayoutSnapshot
         return TerminalSize(cols: max(2, layout.columns), rows: max(1, layout.rows))
     }
-    var columns: Int { currentTerminalSize.cols }
-    var rows: Int { currentTerminalSize.rows }
+    var remoteGridSize: TerminalSize? {
+        guard !isDemo, let state = controller.state, !state.isHistoryOnly, case .attached = state.link else {
+            return nil
+        }
+        return state.gridSize
+    }
+    var hasViewportSizeMismatch: Bool {
+        guard let remote = remoteGridSize else { return false }
+        return remote != currentTerminalSize
+    }
+    var columns: Int { remoteGridSize?.cols ?? currentTerminalSize.cols }
+    var rows: Int { remoteGridSize?.rows ?? currentTerminalSize.rows }
 
     @ObservationIgnored let terminal: SSHShellView
     @ObservationIgnored let surfaceView: MacTerminalSurfaceView
@@ -255,13 +265,15 @@ final class LocalPTYSession: Identifiable {
     }
 
     private func startDemoTransport() {
+        let initialSize = currentTerminalSize
         let demoTransport = DemoTerminalPTYTransport(
-            scenario: .localPreview(directory: directory, launchCommand: launchCommand)
+            scenario: .localPreview(directory: directory, launchCommand: launchCommand),
+            initialSize: initialSize
         )
         controller.startCustomTransport(
             demoTransport,
             hostingResolver: DemoTerminalHostingResolver(),
-            size: currentTerminalSize
+            size: initialSize
         )
         syncTerminalDriverBinding()
     }

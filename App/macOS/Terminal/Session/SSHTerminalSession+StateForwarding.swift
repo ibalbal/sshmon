@@ -109,6 +109,24 @@ extension SSHTerminalSession {
         return state.controlState?.role == .observer && !state.canWrite
     }
 
+    /// Authoritative remote PTY grid dimensions when live-attached.
+    var remoteGridSize: TerminalSize? {
+        guard !isDemo, let state = core?.state, !state.isHistoryOnly, case .attached = state.link else {
+            return nil
+        }
+        return state.gridSize
+    }
+
+    /// Current local macOS viewport cell capacity (computed from view bounds, font, and insets).
+    var localViewportCapacity: TerminalSize {
+        TerminalSize(cols: max(2, dimensionsState.localColumns), rows: max(1, dimensionsState.localRows))
+    }
+
+    var hasViewportSizeMismatch: Bool {
+        guard let remote = remoteGridSize else { return false }
+        return remote != localViewportCapacity
+    }
+
     var connectionRoute: AirTTYRoute? {
         if let route = sessionSnapshot?.route { return route }
         if case .attached(let info) = core?.state.link { return info.route }
