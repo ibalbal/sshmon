@@ -41,10 +41,30 @@ struct R3ClientEvidence: Codable, Sendable {
     let restoreGap: Bool
 }
 
+/// Counts `claim_control` payloads that reach the wire write hook. A missing log must not be read as zero.
+final class AirTTYWireClaimLog: @unchecked Sendable {
+    private let frames = OSAllocatedUnfairLock(initialState: 0)
+
+    func observe(frameType: UInt8, payload: Data) {
+        guard frameType == AirTTYPTYFrame.control,
+              String(decoding: payload, as: UTF8.self).contains("claim_control") else { return }
+        frames.withLock { $0 += 1 }
+    }
+
+    var claimControlFrames: Int { frames.withLock { $0 } }
+
+    var hooks: AirTTYPTYReadHooks {
+        AirTTYPTYReadHooks(onBeforeWireWrite: { [self] type, payload in
+            self.observe(frameType: type, payload: payload)
+        })
+    }
+}
+
 /// Single-consumer recording wrapper around real `AirTTYTerminalAttachment` preserving exact order and backpressure.
 final class RecordingAttachmentTransport: TerminalPTYTransport {
     struct Summary: Sendable {
         var startedIntents: [AirTTYTerminalOpenIntent] = []
+        var claimControlCount = 0
         var attachedInfos: [AirTTYTerminalAttachedInfo] = []
         var streamGapResumeOffsets: [UInt64] = []
         var syntheticSegmentCount = 0
@@ -72,15 +92,18 @@ final class RecordingAttachmentTransport: TerminalPTYTransport {
         }
     }
 
+    let wireClaims: AirTTYWireClaimLog?
     private let inner: AirTTYTerminalAttachment
     private let onStart: (@Sendable (AirTTYTerminalOpenIntent) async -> Void)?
     private let lock = OSAllocatedUnfairLock(initialState: Summary())
 
     init(
         inner: AirTTYTerminalAttachment,
+        wireClaims: AirTTYWireClaimLog? = nil,
         onStart: (@Sendable (AirTTYTerminalOpenIntent) async -> Void)? = nil
     ) {
         self.inner = inner
+        self.wireClaims = wireClaims
         self.onStart = onStart
     }
 
@@ -125,7 +148,10 @@ final class RecordingAttachmentTransport: TerminalPTYTransport {
     }
 
     func write(_ data: Data, token: TerminalWriteToken) async { await inner.write(data, token: token) }
-    func claimControl(forSessionID id: String, expectedGeneration gen: UInt64, size: TerminalSize) async throws -> Bool { try await inner.claimControl(forSessionID: id, expectedGeneration: gen, size: size) }
+    func claimControl(forSessionID id: String, expectedGeneration gen: UInt64, size: TerminalSize) async throws -> Bool {
+        lock.withLock { $0.claimControlCount += 1 }
+        return try await inner.claimControl(forSessionID: id, expectedGeneration: gen, size: size)
+    }
     func writeImmediately(_ data: Data, forSessionID id: String, token: TerminalWriteToken) async throws -> Bool { try await inner.writeImmediately(data, forSessionID: id, token: token) }
     func resize(_ size: TerminalSize) async { await inner.resize(size) }
     func reconnectNow() async { await inner.reconnectNow() }

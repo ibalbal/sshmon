@@ -333,4 +333,55 @@ extension MacColdRestoreAndLifecycleTests {
         XCTAssertEqual(layout.workbenchTabs.flatMap(\.leaves).map(\.sessionID), [other.id])
         await model.shutdown()
     }
+
+    func testDirectoryAttachUsesArchivedControlLease() async throws {
+        _ = NSApplication.shared
+        let peer = ServerDefinition(name: "Studio", host: "peer.test", username: "ops",
+                                    usesSSHConfig: false, peerNodeID: "peer", isPeerSelfHost: true)
+        let h = try makeIsolatedTestHarness(servers: [peer])
+        scheduleDirectoryCleanup(h.stateDir)
+        let model = h.model
+        let session = try XCTUnwrap(model.makeTerminalSession(for: peer.id))
+        session.shellIntegrationAutoInject = false
+        let handle = try await openAirTTYTestTerminal(session, using: h.service, route: testRoute)
+        let pty = try XCTUnwrap(handle.ptySessionID)
+        handle.emitOutput("saved screen\r\n")
+        _ = try await waitForAirTTYTerminalOutput(session, containing: "saved screen")
+        let lease = "lease-dir"
+        handle.emitEvent(.controlChanged(AirTTYPTYControlState(
+            role: .controller, writeMode: "exclusive", controllerDeviceName: "Mac", controlLease: lease
+        )))
+        try await waitForAirTTYTerminalState("controller lease") {
+            session.core?.state.controlRole == .controller && session.core?.state.controlState?.controlLease == lease
+        }
+        await session.detach()
+        model.removeSettledRemoteTab(session.tabID)
+        let account = try XCTUnwrap(model.trustedIdentityProvider.activeLogin)
+        let archives = try await model.terminalCheckpointStore.all(for: account)
+        let saved = try XCTUnwrap(archives.compactMap(\.checkpoint).first { $0.ptySessionID == pty })
+        XCTAssertEqual(saved.controlLease, lease)
+        let listed = try await h.service.fakePTYSessions.list()
+        await h.service.fakePTYSessions.insert(try XCTUnwrap(listed.first { $0.ptySessionID == pty }), peerNodeID: "peer")
+        await model.readSessionArchives()
+        await model.refreshSessions(on: "peer")
+        let key = TerminalSessionKey.hosted(accountID: try XCTUnwrap(model.trustedIdentityProvider.activeAccountID),
+                                             hostNodeID: "peer", ptySessionID: pty)
+        try await waitForAirTTYTerminalState("unopened live row") {
+            guard let row = model.directoryRows.first(where: { $0.id == key }) else { return false }
+            return row.openTab == nil && row.actions.contains(.attach) && row.checkpoint != nil
+        }
+        let row = try XCTUnwrap(model.directoryRows.first { $0.id == key })
+        let fresh = try await model.terminalCheckpointStore.all(for: account)
+        let latest = try XCTUnwrap(fresh.compactMap(\.checkpoint).first { $0.ptySessionID == pty })
+        let expected = AirTTYPTYControlState.resume(
+            ptySessionID: pty, resumeOffset: 0, archive: latest, confirmed: nil
+        ).resume
+        XCTAssertEqual(expected.attachIntent, .auto)
+        XCTAssertEqual(expected.controlLease, lease)
+        async let opened: FakePTYHandle = nextAirTTYTestEvent(h.service.openedPTYHandles, "leased attach")
+        try await model.manage(.attach, target: model.managementTarget(row))
+        _ = try await opened
+        XCTAssertEqual(h.service.openedPTYRequests.last?.resume, expected)
+        await model.shutdown()
+    }
 }

@@ -1,0 +1,145 @@
+# AirTTY test-all summary
+运行目录: /Users/y/data/ios/sshmon-wt/mac-restore-control/.build/test-all/20261225-194028-15137
+命令: ./scripts/test-all.sh --track mas
+开始: 2026-12-25 19:40:28    结束: 2026-12-25 19:48:49    总耗时: 8m21s
+选择: 全量（默认）
+轨道: mas — Mac App Store Sandbox (Opt-in, SSHMON_MAS_BUILD=YES)
+构建配置: macOS: Debug, SSHMON_MAS_BUILD=YES, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: Debug, generic/platform=iOS Simulator; Go: GOFLAGS=-mod=readonly, race packages ./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...
+工具链: go version go1.25.14 darwin/arm64; Xcode 27.2 Build version 27B52 ; swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+结论: PASS
+标记: 无
+退出码: 0
+
+## 源码状态（范围: 仓库全部路径，排除 docs/ 与 *.md；另记被忽略的构建输入）
+[开始] HEAD a9bed9f72fa61ae46c897c76b7941fe267e4edc4
+[开始] git status --short（源码范围）22 项，sha256 c85688b4e9863213499dee53b9b92e55bb278eb3707f13e0c37d7d5985ad5eeb
+[开始]    M App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift
+[开始]    M App/iOS/Stores/TerminalStore+ColdRestore.swift
+[开始]    M App/iOS/Stores/TerminalStore+Recovery.swift
+[开始]    M App/macOS/App/AppModel+SessionManagement.swift
+[开始]    M App/macOS/Terminal/Session/MacTerminalColdRestoreCoordinator.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPTYCloseTracker.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/AirTTYLocalPTYSessionController.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpoint.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointAuthority.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCheckpointController.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCheckpointScheduler.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionEventHandler.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionLifecycle.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionRestoration.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionScope.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdFixture.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdIntegrationTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointServerTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreTests.swift
+[开始]   ?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointControlLeaseNetdTests.swift
+[开始]   ?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointControlLeaseTests.swift
+[开始]   ?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointEndCommitTests.swift
+[开始] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 未暂存差异 sha256 1e6e47738e5a791abc0bbc1f06cffe068b67bf8e2e8cf242c50d91bbad410b27
+[开始] 未跟踪源码 3 个，内容 sha256 10bb65fe69cbbaee91df0c442cb1c473962181920369eb0974a4115f9d60eecc
+[开始] 被忽略的构建输入 Config/Local.xcconfig:absent
+[结束] HEAD a9bed9f72fa61ae46c897c76b7941fe267e4edc4
+[结束] git status --short（源码范围）22 项，sha256 c85688b4e9863213499dee53b9b92e55bb278eb3707f13e0c37d7d5985ad5eeb
+[结束]    M App/Tests/SSHMonAppTests/MacSessionDirectoryTests.swift
+[结束]    M App/iOS/Stores/TerminalStore+ColdRestore.swift
+[结束]    M App/iOS/Stores/TerminalStore+Recovery.swift
+[结束]    M App/macOS/App/AppModel+SessionManagement.swift
+[结束]    M App/macOS/Terminal/Session/MacTerminalColdRestoreCoordinator.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPTYCloseTracker.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/AirTTYLocalPTYSessionController.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpoint.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalCheckpointAuthority.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCheckpointController.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCheckpointScheduler.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionEventHandler.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionLifecycle.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionRestoration.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionScope.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdFixture.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointNetdIntegrationTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointServerTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointStoreTests.swift
+[结束]   ?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointControlLeaseNetdTests.swift
+[结束]   ?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointControlLeaseTests.swift
+[结束]   ?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalCheckpointEndCommitTests.swift
+[结束] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 未暂存差异 sha256 1e6e47738e5a791abc0bbc1f06cffe068b67bf8e2e8cf242c50d91bbad410b27
+[结束] 未跟踪源码 3 个，内容 sha256 10bb65fe69cbbaee91df0c442cb1c473962181920369eb0974a4115f9d60eecc
+[结束] 被忽略的构建输入 Config/Local.xcconfig:absent
+源码一致性: 一致
+
+## netd 夹具
+来源: 本次运行从当前源码构建
+构建目录: /Users/y/data/ios/sshmon-wt/mac-restore-control/.build/test-all/20261225-194028-15137/netd-fixture
+传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): /Users/y/data/ios/sshmon-wt/mac-restore-control/.build/test-all/20261225-194028-15137/netd-fixture
+sshmon-netd: 本次构建 sha256 5da554d607f0b68884ded9537a9e0bc7ba446275bd767e7f5d806eca0c20ccf8
+sshmon-netd: 传给测试 sha256 5da554d607f0b68884ded9537a9e0bc7ba446275bd767e7f5d806eca0c20ccf8  （与本次构建相同）
+connection-ssh: 本次构建 sha256 f1268c3d4aaddaa42173f54d257d3a8d09093ac52adea9679ea0e89da2faf732
+connection-ssh: 传给测试 sha256 f1268c3d4aaddaa42173f54d257d3a8d09093ac52adea9679ea0e89da2faf732  （与本次构建相同）
+SSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。
+
+## 步骤
+步骤                结果           退出码    开始                   耗时       说明
+apple-standards   PASS         0      2026-12-25 19:40:29  0m07s    Apple 标准检查
+data-isolation    PASS         0      2026-12-25 19:40:36  0m02s    
+unwired-hooks     PASS         0      2026-12-25 19:40:38  0m00s    未接线钩子检查
+go-file-size      PASS         0      2026-12-25 19:40:38  0m00s    Go 文件行数检查
+go-vet            PASS         0      2026-12-25 19:40:38  0m01s    go vet ./...
+go-test           PASS         0      2026-12-25 19:40:39  1m02s    go test -count=1 -json ./...
+go-race           PASS         0      2026-12-25 19:41:41  0m55s    go test -race（ptyhost connsvc netd conn sshcore）
+swift-sshmonkit   PASS         0      2026-12-25 19:42:36  1m41s    swift test SSHMonKit
+swift-swiftterm   PASS         0      2026-12-25 19:44:17  0m19s    swift test SwiftTerm
+netd-fixture      PASS         0      2026-12-25 19:44:36  0m02s    从当前源码构建 netd 夹具
+macos-app         PASS         0      2026-12-25 19:44:38  3m38s    macOS App 测试（xcodebuild test）
+ios-build         PASS         0      2026-12-25 19:48:16  0m10s    iOS 与 Widget 构建
+ios-tests         PASS         0      2026-12-25 19:48:26  0m23s    iOS / iPadOS 模拟器验证套件（iPhone + iPad）
+required-tests    PASS         0      2026-12-25 19:48:49  0m00s    必跑真实进程用例
+日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult
+
+## 测试计数（解析自测试输出）
+go-race: 通过 1230，失败 0，跳过 1
+go-test: 通过 2132，失败 0，跳过 2，无测试包 4
+ios-tests: 通过 169，失败 0，跳过 0
+macos-app: 通过 575，失败 0，跳过 0
+swift-sshmonkit: 通过 1242，失败 0，跳过 2
+swift-swiftterm: 通过 300，失败 0，跳过 7
+
+## 必跑真实进程用例（mas 轨道）
+PASS          go-test         sshmon/mesh/connsvc/TestP209R34ProxyJumpCertificate
+PASS          go-test         sshmon/mesh/connsvc/TestP209R34MasterBusiness
+PASS          go-test         sshmon/mesh/connsvc/TestP209R34CancelDial
+PASS          swift-sshmonkit SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd
+PASS          macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealInProcessRuntimeSharesMeshAndLocalPTY
+PASS          macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent
+N/A           macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested — direct 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested — direct 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce — direct 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdControlPlaneWhenRequested — direct 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent — direct 轨道用例，本轨道编译排除，不计为通过
+
+## 跳过项
+### 无测试包（4）
+- [go-test] sshmon/mesh/internal/testkit
+- [go-test] sshmon/mesh/internal/winshell
+- [go-test] sshmon/mesh/mobile/cbridge
+- [go-test] sshmon/mesh/server/cmd/sshmon-server
+### 环境跳过（2）
+- [go-test] sshmon/mesh/internal/testkit/e2e/TestConnScripts — conn_selftest_test.go:36: run via scripts/e2e/selftest.sh
+- [swift-sshmonkit] SSHMonSSHMacTests.SSHAuthenticationTests/testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent — Build SSHMonAskpass first
+### 默认关闭的基准（8）
+- [swift-sshmonkit] SSHMonCoreTests.TerminalSessionThroughputTests/testBenchmarkFiftyMiBThroughputAndMainThreadHeartbeat — Opt-in benchmark (set AIRTTY_P202B1B_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalCheckpointTests/testBenchmark — (no reason given)
+- [swift-swiftterm] SwiftTermTests.TerminalFeedBenchmarkTests/testFiftyMiBWith120HzDisplay — Opt-in release benchmark
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationLockBenchmarks/testLockAndFrameCorporaAllSeven — Opt-in release benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks/testUXContinuity100kLinesAnd50MiBConcurrentScroll — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks/testUXFontThemeSwitch100kResizeReflowAndVisibleIdle — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks/testUXColdAndWarmFirstFrameAndResumeLatency — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks/testUXInteractionLatencyFourConditions — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+### 其他跳过（测试内无条件跳过，需人工确认）（2）
+- [go-race] sshmon/mesh/netd/cmd/sshmon-netd/TestChildDaemonProcess — single_instance_test.go:28: helper process for TestSecondDaemonExitsWithoutTouchingTheRunningOne
+- [go-test] sshmon/mesh/netd/cmd/sshmon-netd/TestChildDaemonProcess — single_instance_test.go:28: helper process for TestSecondDaemonExitsWithoutTouchingTheRunningOne
+### 未选择的步骤（0）
+
+## 失败用例（0）
