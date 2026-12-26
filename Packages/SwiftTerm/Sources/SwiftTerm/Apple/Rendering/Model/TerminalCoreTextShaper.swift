@@ -5,9 +5,7 @@ import CoreText
 
 /// Cross-platform CoreText shaped run output (zero AppKit/UIKit/Metal dependencies).
 struct TerminalShapedGlyphRun: Sendable {
-    let fontPostScriptName: String
-    let fontPointSize: Double
-    let isColorHint: Bool
+    let font: TerminalGlyphFont
     let glyphs: [UInt16]
     let positionsX: [Double]
     let positionsY: [Double]
@@ -25,8 +23,7 @@ struct TerminalShapedString: Sendable {
 /// so macOS and iOS follow identical shaping and ligature rules without `NSAttributedString.Key`.
 final class TerminalCoreTextShaper {
     private struct CacheKey: Hashable {
-        let fontPostScriptName: String
-        let fontPointSizeMilli: Int
+        let font: TerminalGlyphFont
         let ligaturesEnabled: Bool
         let text: String
     }
@@ -56,10 +53,9 @@ final class TerminalCoreTextShaper {
         fontCache: TerminalFontCache
     ) -> TerminalShapedString? {
         guard !text.isEmpty else { return nil }
-        let fontInfo = fontCache.identity(for: font)
+        let baseGlyphFont = fontCache.glyphFont(for: font)
         let key = CacheKey(
-            fontPostScriptName: fontInfo.postScriptName,
-            fontPointSizeMilli: Int((fontInfo.pointSize * 1000.0).rounded()),
+            font: baseGlyphFont,
             ligaturesEnabled: ligaturesEnabled,
             text: text
         )
@@ -103,7 +99,7 @@ final class TerminalCoreTextShaper {
             } else {
                 runFont = font
             }
-            let runFontInfo = fontCache.identity(for: runFont)
+            let runGlyphFont = fontCache.glyphFont(for: runFont)
 
             let glyphs = [CGGlyph](unsafeUninitializedCapacity: count) { ptr, outCount in
                 CTRunGetGlyphs(run, CFRange(location: 0, length: count), ptr.baseAddress!)
@@ -116,9 +112,7 @@ final class TerminalCoreTextShaper {
 
             shapedRuns.append(
                 TerminalShapedGlyphRun(
-                    fontPostScriptName: runFontInfo.postScriptName,
-                    fontPointSize: runFontInfo.pointSize,
-                    isColorHint: runFontInfo.isColorHint,
+                    font: runGlyphFont,
                     glyphs: glyphs,
                     positionsX: positions.map { Double($0.x) },
                     positionsY: positions.map { Double($0.y) },

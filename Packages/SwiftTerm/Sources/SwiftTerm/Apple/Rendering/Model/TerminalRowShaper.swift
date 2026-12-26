@@ -269,7 +269,7 @@ final class TerminalRowShaper {
         let exactRowHeightPx = metrics.cellHeightPx
         let minThicknessPx = max(1, Int(ctx.scale.rounded()))
         let proceduralThicknessPx = max(minThicknessPx, Int((ctx.scale * metrics.underlineThicknessPoints * 1.35).rounded()))
-        let scaleMilli = max(1000, Int((ctx.scale * 1000.0).rounded()))
+        let scaleMilli = TerminalLogicalGlyphKey.quantizedScaleMilli(for: ctx.scale)
         let ligaturesEnabled = ctx.layoutPresentation.ligaturesEnabled
 
         var runCells: [RawShapeCell] = []
@@ -382,8 +382,10 @@ final class TerminalRowShaper {
             return
         }
 
+        let scaleMilli = TerminalLogicalGlyphKey.quantizedScaleMilli(for: ctx.scale)
+        let glyphScale = TerminalLogicalGlyphKey.scale(fromScaleMilli: scaleMilli)
         for run in shaped.runs {
-            let scaledSizeMilli = max(1, Int((run.fontPointSize * max(1.0, ctx.scale) * 1000.0).rounded()))
+            let isColorHint = run.font.isColorHint
             var lastStringIndex = -1
             var clusterAnchorX = 0.0
             for i in 0..<run.glyphs.count {
@@ -393,18 +395,18 @@ final class TerminalRowShaper {
 
                 let baseXPx: Double
                 if rawIndex == lastStringIndex {
-                    baseXPx = Double(info.col) * ctx.cellWidthPx + (run.positionsX[i] - clusterAnchorX) * ctx.scale
+                    baseXPx = Double(info.col) * ctx.cellWidthPx + (run.positionsX[i] - clusterAnchorX) * glyphScale
                 } else {
                     lastStringIndex = rawIndex
                     clusterAnchorX = run.positionsX[i]
                     baseXPx = Double(info.col) * ctx.cellWidthPx
                 }
-                let baseYPx = (ctx.baselinePts + run.positionsY[i]) * ctx.scale
+                let baseYPx = (ctx.baselinePts + run.positionsY[i]) * glyphScale
 
                 let scalarVal = info.cluster.unicodeScalars.first?.value
                 let isPrivateUse = scalarVal.map { (0xE000...0xF8FF).contains($0) || (0xF0000...0x10FFFF).contains($0) } ?? false
                 let fitBox: TerminalGPUClipRect?
-                if isPrivateUse || run.isColorHint {
+                if isPrivateUse || isColorHint {
                     let cellX0 = Float((Double(info.col) * ctx.cellWidthPx).rounded())
                     fitBox = TerminalGPUClipRect(
                         minX: cellX0, minY: 0,
@@ -418,17 +420,12 @@ final class TerminalRowShaper {
                 glyphs.append(
                     TerminalShapedGlyphTemplate(
                         cellIndex: info.cellIndex,
-                        key: .fontGlyph(
-                            fontPostScriptName: run.fontPostScriptName,
-                            scaledPointSizeMilli: scaledSizeMilli,
-                            glyphID: run.glyphs[i],
-                            isColorHint: run.isColorHint
-                        ),
+                        key: .fontGlyph(font: run.font, scaleMilli: scaleMilli, glyphID: run.glyphs[i]),
                         originX: Float(baseXPx),
                         originY: Float(baseYPx),
                         explicitWidth: 0,
                         explicitHeight: 0,
-                        isColorHint: run.isColorHint,
+                        isColorHint: isColorHint,
                         bypassStemWeight: false,
                         fitBox: fitBox,
                         renderMode: ctx.renderMode,
@@ -455,13 +452,15 @@ final class TerminalRowShaper {
         let firstScalarVal = info.cluster.unicodeScalars.first?.value
         let isPrivateUse = firstScalarVal.map { (0xE000...0xF8FF).contains($0) || (0xF0000...0x10FFFF).contains($0) } ?? false
 
+        let scaleMilli = TerminalLogicalGlyphKey.quantizedScaleMilli(for: ctx.scale)
+        let glyphScale = TerminalLogicalGlyphKey.scale(fromScaleMilli: scaleMilli)
         for run in shaped.runs {
-            let scaledSizeMilli = max(1, Int((run.fontPointSize * max(1.0, ctx.scale) * 1000.0).rounded()))
+            let isColorHint = run.font.isColorHint
             let baseFirstX = run.positionsX.first ?? 0.0
             for i in 0..<run.glyphs.count {
-                let originXPx = segOriginXPx + (i == 0 ? 0.0 : (run.positionsX[i] - baseFirstX) * ctx.scale)
-                let originYPx = (ctx.baselinePts + run.positionsY[i]) * ctx.scale
-                let shouldFit = singleGlyphIsolated && (isMultiScalarCluster || isPrivateUse || run.isColorHint)
+                let originXPx = segOriginXPx + (i == 0 ? 0.0 : (run.positionsX[i] - baseFirstX) * glyphScale)
+                let originYPx = (ctx.baselinePts + run.positionsY[i]) * glyphScale
+                let shouldFit = singleGlyphIsolated && (isMultiScalarCluster || isPrivateUse || isColorHint)
                 let fitBox: TerminalGPUClipRect? = shouldFit
                     ? TerminalGPUClipRect(
                         minX: Float(segOriginXPx.rounded()), minY: 0,
@@ -473,17 +472,12 @@ final class TerminalRowShaper {
                 glyphs.append(
                     TerminalShapedGlyphTemplate(
                         cellIndex: info.cellIndex,
-                        key: .fontGlyph(
-                            fontPostScriptName: run.fontPostScriptName,
-                            scaledPointSizeMilli: scaledSizeMilli,
-                            glyphID: run.glyphs[i],
-                            isColorHint: run.isColorHint
-                        ),
+                        key: .fontGlyph(font: run.font, scaleMilli: scaleMilli, glyphID: run.glyphs[i]),
                         originX: Float(originXPx),
                         originY: Float(originYPx),
                         explicitWidth: 0,
                         explicitHeight: 0,
-                        isColorHint: run.isColorHint,
+                        isColorHint: isColorHint,
                         bypassStemWeight: false,
                         fitBox: fitBox,
                         renderMode: ctx.renderMode,

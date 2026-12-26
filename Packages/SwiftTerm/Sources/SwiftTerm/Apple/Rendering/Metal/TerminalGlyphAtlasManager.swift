@@ -57,11 +57,6 @@ public enum TerminalAtlasPrepareOutcome: Equatable, Sendable {
 /// - When a single frame contains more unique glyphs than fit in one atlas page (`.frameCapacityExhausted`),
 ///   spills deterministically onto bounded overflow pages (up to `maxPagesPerKind`) with ZERO reset-rebuild livelock.
 public final class TerminalGlyphAtlasManager {
-    private struct FontCacheKey: Hashable {
-        let postScriptName: String
-        let scaledPointSizeMilli: Int
-    }
-
     private var device: MTLDevice
     private let initialAtlasSize: Int
     private let maxAtlasSize: Int
@@ -75,7 +70,6 @@ public final class TerminalGlyphAtlasManager {
     private var activeColorPage: Int = 0
 
     private var cache: [TerminalLogicalGlyphKey: TerminalResolvedGlyph] = [:]
-    private var fontCache: [FontCacheKey: CTFont] = [:]
     private var combinedGen: UInt64 = 1
     private var totalResetCount: UInt64 = 0
     private var didResetDuringCurrentPrepare = false
@@ -242,9 +236,10 @@ public final class TerminalGlyphAtlasManager {
             return .resolved(cached)
         }
         switch key {
-        case .fontGlyph(let fontName, let scaledPointSizeMilli, let glyphID, _):
-            let ctFont = resolveCTFont(postScriptName: fontName, scaledPointSizeMilli: scaledPointSizeMilli)
-            guard let bitmap = rasterizer.rasterize(font: ctFont, glyph: glyphID) else {
+        #if canImport(CoreText)
+        case .fontGlyph(let glyphFont, let scaleMilli, let glyphID):
+            let scale = CGFloat(TerminalLogicalGlyphKey.scale(fromScaleMilli: scaleMilli))
+            guard let bitmap = rasterizer.rasterize(font: glyphFont.ctFont, glyph: glyphID, scale: scale) else {
                 return .empty
             }
             return packBitmap(
@@ -257,12 +252,13 @@ public final class TerminalGlyphAtlasManager {
                 isColor: bitmap.isColor,
                 isProcedural: false
             )
+        #endif
         case .procedural(let codePoint, let cellWidthPx, let cellHeightPx, let baseThicknessPx, let scaleMilli, let antiAlias):
             guard let pixels = ProceduralGlyphRenderer.rasterizeProceduralMask(
                 codePoint: codePoint,
                 cellWidthPx: cellWidthPx,
                 cellHeightPx: cellHeightPx,
-                scale: CGFloat(scaleMilli) / 1000.0,
+                scale: CGFloat(TerminalLogicalGlyphKey.scale(fromScaleMilli: scaleMilli)),
                 baseThicknessPx: baseThicknessPx,
                 antiAlias: antiAlias
             ) else {
@@ -452,20 +448,6 @@ public final class TerminalGlyphAtlasManager {
                 bearingY: value.bearingY
             )
         }
-    }
-
-    private func resolveCTFont(postScriptName: String, scaledPointSizeMilli: Int) -> CTFont {
-        let key = FontCacheKey(postScriptName: postScriptName, scaledPointSizeMilli: scaledPointSizeMilli)
-        if let cached = fontCache[key] {
-            return cached
-        }
-        if fontCache.count >= 256 {
-            fontCache.removeAll(keepingCapacity: true)
-        }
-        let pointSize = max(1.0, CGFloat(scaledPointSizeMilli) / 1000.0)
-        let font = CTFontCreateWithName(postScriptName as CFString, pointSize, nil)
-        fontCache[key] = font
-        return font
     }
 }
 #endif
