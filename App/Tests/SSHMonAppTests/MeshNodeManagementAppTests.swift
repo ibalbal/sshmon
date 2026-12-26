@@ -95,7 +95,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
         // 1. Self node cannot be deleted
         let selfDeleted = await controller.deletePeerNode(nodeID: "node-this-mac")
         XCTAssertFalse(selfDeleted)
-        XCTAssertTrue(controller.bannerIsError)
+        XCTAssertTrue(controller.operationBannerIsError)
         XCTAssertTrue(stub.deletedNodeIDs.isEmpty)
 
         // 2. Approve pending node
@@ -111,7 +111,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
         XCTAssertEqual(stub.deletedNodeIDs, ["node-stale-local"])
         XCTAssertEqual(deletedCallbacks, ["node-stale-local"])
         XCTAssertTrue(controller.staleLocalPeers.isEmpty)
-        XCTAssertFalse(controller.bannerIsError)
+        XCTAssertFalse(controller.operationBannerIsError)
 
         // 4. Delete remote peer node
         let remoteDeleted = await controller.deletePeerNode(nodeID: "node-pending-mac")

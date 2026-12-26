@@ -4,33 +4,49 @@ import SSHMonCore
 import SSHMonShared
 import SSHMonSSHMac
 
+/// Outcome of a single serialized netd ensure / restart attempt.
+/// Carrying typed `NetdLifecycleFeedback` in the return value ensures a
+/// `silent: false` caller coalescing onto an in-flight `silent: true` ensure
+/// still surfaces the exact failure or refusal instead of failing silently.
+enum EnsureDaemonOutcome: Equatable, Sendable {
+    case ready
+    case failed(feedback: NetdLifecycleFeedback?)
+
+    static func daemonError(_ content: NetdLifecycleFeedback.Content) -> Self {
+        .failed(feedback: NetdLifecycleFeedback(kind: .daemonError, content: content))
+    }
+
+    static func staleBundleGuidance() -> Self {
+        .failed(feedback: NetdLifecycleFeedback(kind: .staleBundleGuidance, content: .staleBundleGuidance))
+    }
+
+    static func refused(_ content: NetdLifecycleFeedback.Content) -> Self {
+        .failed(feedback: NetdLifecycleFeedback(kind: .restartRefused, content: content))
+    }
+}
+
 /// netd's lifecycle (P2-11 patches F, F.1, F.2). The App registers, talks and
 /// asks; it never signals a process. launchd owns netd in managed mode, the
 /// stdin pipe of the App's child in "with App" mode, and netd itself decides
 /// when a replaced executable can restart.
 extension MeshDaemonController {
-    /// Recovery attempts while netd is unreachable: now, then 1, 2, 5, 10 and
-    /// every 30 seconds.
     static let recoveryBackoff: [Duration] = [.zero, .seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30)]
 
-    @discardableResult
-    func performEnsureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
-        guard !isDemo, !isShuttingDown else { return isDemo }
+    func performEnsureDaemonRunningIfNeeded() async -> EnsureDaemonOutcome {
+        guard !isDemo, !isShuttingDown else { return isDemo ? .ready : .failed(feedback: nil) }
         if usesInProcessEngine {
             switch await probeDaemonStatus(timeout: 2) {
             case .success(let reachable):
-                applyStatus(reachable)
-                return true
+                adoptDaemon(reachable)
+                return .ready
             case .failure(let error):
-                if !silent {
-                    setBanner(cleanLabel(error.localizedDescription), isError: true, source: .daemonLifecycle)
-                }
-                return false
+                guard !presentIncompatibleNetd(error), !isShuttingDown else { return .failed(feedback: nil) }
+                return .daemonError(Self.daemonErrorContent(for: error))
             }
         }
         #if SSHMON_MAS
         runMode = .attachOnly
-        return await attachToRunningDaemon(silent: silent, unavailableMessage: AppLanguageStore.shared.tr("连接服务不可用"))
+        return await attachToRunningDaemon(unavailableContent: .daemonFailure(.connectionServiceUnavailable))
         #else
         var mode = resolveRunMode()
         // A child launched before the user approved background running keeps
@@ -40,11 +56,40 @@ extension MeshDaemonController {
         }
         runMode = mode
         switch mode {
-        case .attachOnly: return await attachToRunningDaemon(silent: silent, unavailableMessage: nil)
-        case .managed: return await ensureManagedDaemon(silent: silent)
-        case .withApp: return await ensureChildDaemon(silent: silent)
+        case .attachOnly: return await attachToRunningDaemon(unavailableContent: nil)
+        case .managed: return await ensureManagedDaemon()
+        case .withApp: return await ensureChildDaemon()
         }
         #endif
+    }
+
+    /// Single owner mapping an ensure/restart outcome into visible UI feedback.
+    /// Guarantees that whenever `!silent && !isShuttingDown`, returning `false`
+    /// leaves either `lifecycleNotice != nil` or `daemonLifecycleFeedback != nil`.
+    @discardableResult
+    func applyEnsureOutcome(_ outcome: EnsureDaemonOutcome, silent: Bool) -> Bool {
+        switch outcome {
+        case .ready:
+            return true
+        case .failed(let feedback):
+            if let feedback, feedback.kind == .restartRefused {
+                if !isShuttingDown {
+                    setDaemonLifecycleFeedback(feedback.kind, content: feedback.content)
+                }
+                return false
+            }
+            guard !silent, !isShuttingDown else { return false }
+            if let feedback, !feedback.message.isEmpty {
+                setDaemonLifecycleFeedback(feedback.kind, content: feedback.content)
+            } else if lifecycleNotice == nil && daemonLifecycleFeedback == nil {
+                setDaemonLifecycleFeedback(.daemonError, content: .serviceTemporarilyUnavailable)
+            }
+            return false
+        }
+    }
+
+    nonisolated static func daemonErrorContent(for error: any Error) -> NetdLifecycleFeedback.Content {
+        .daemonFailure(.from(error))
     }
 
     /// One status probe. A cached `upgradeRequired(localNetd)` may belong to a
@@ -65,16 +110,15 @@ extension MeshDaemonController {
     }
 
     /// Without lifecycle ownership the App only attaches to the netd that answers.
-    private func attachToRunningDaemon(silent: Bool, unavailableMessage: String?) async -> Bool {
+    private func attachToRunningDaemon(unavailableContent: NetdLifecycleFeedback.Content?) async -> EnsureDaemonOutcome {
         switch await probeDaemonStatus(timeout: 1.2) {
         case .success(let reachable):
-            guard !isShuttingDown else { return false }
+            guard !isShuttingDown else { return .failed(feedback: nil) }
             adoptDaemon(reachable)
-            return true
+            return .ready
         case .failure(let error):
-            guard !presentIncompatibleNetd(error), !silent else { return false }
-            setBanner(unavailableMessage ?? cleanLabel(error.localizedDescription), isError: true, source: .daemonLifecycle)
-            return false
+            guard !presentIncompatibleNetd(error), !isShuttingDown else { return .failed(feedback: nil) }
+            return .daemonError(unavailableContent ?? Self.daemonErrorContent(for: error))
         }
     }
 
@@ -83,17 +127,39 @@ extension MeshDaemonController {
         guard let failure = error as? AirTTYConnError, failure.code == .upgradeRequired else { return false }
         switch failure.upgrade?.target {
         case .app:
-            lifecycleNotice = .appUpdateRequired
+            recordLifecycleNotice(.appUpdateRequired)
         case .localNetd:
-            lifecycleNotice = .restartPending(sessions: nil, featuresLimited: true)
+            recordLifecycleNotice(.restartPending(sessions: nil, featuresLimited: true))
         case .peerNetd, nil:
             return false
         }
         return true
     }
 
+    /// Records an authoritative lifecycle notice while respecting feedback
+    /// lifetime: generic daemon errors are superseded by the notice, whereas
+    /// duplicate-bundle guidance survives repeated observations of the same
+    /// incompatible-netd notice until recovery or explicit dismissal.
+    func recordLifecycleNotice(_ notice: NetdNotice) {
+        lifecycleNotice = notice
+        if let feedback = daemonLifecycleFeedback {
+            switch feedback.kind {
+            case .daemonError:
+                daemonLifecycleFeedback = nil
+            case .staleBundleGuidance:
+                if notice != .restartPending(sessions: nil, featuresLimited: true) {
+                    daemonLifecycleFeedback = nil
+                }
+            case .restartRefused:
+                break
+            }
+        }
+    }
+
     func adoptDaemon(_ reachable: MeshDaemonStatus) {
+        daemonInstanceEpoch &+= 1
         lifecycleNotice = nil
+        daemonLifecycleFeedback = nil
         applyStatus(reachable)
     }
 
@@ -109,9 +175,6 @@ extension MeshDaemonController {
 
     // MARK: - Recovery
 
-    /// Keeps one controller-owned task retrying the ensure with bounded backoff
-    /// until netd answers, the link comes back, or the App quits. `step` 0
-    /// tries at once; 1 waits for the first backoff interval.
     func scheduleDaemonRecovery(from step: Int) {
         guard !isDemo, !isShuttingDown, !usesInProcessEngine, daemonRecoveryTask == nil else { return }
         let wait = recoveryDelay
@@ -137,10 +200,6 @@ extension MeshDaemonController {
 
     // MARK: - Shutdown
 
-    /// Detaches UI observers and assertions. A managed netd and its PTYs
-    /// survive the App by default; `stopBackgroundDaemon` (⌥⌘Q) asks it to
-    /// exit over the socket. The App's own child exits with the App: its pipe
-    /// closes here, and in any case when the App process ends.
     func shutdown(stopBackgroundDaemon: Bool = false) async {
         guard !isShuttingDown else { return }
         isShuttingDown = true
@@ -161,7 +220,6 @@ extension MeshDaemonController {
         do {
             try await client.shutdown(timeout: 2)
         } catch {
-            // The App is quitting: a netd that cannot be reached has nothing to stop.
             NSLog("AirTTY: netd shutdown request failed: %@", String(describing: error))
         }
     }
@@ -169,12 +227,6 @@ extension MeshDaemonController {
 
 #if !SSHMON_MAS
 extension MeshDaemonController {
-    /// The one run-mode decision. The plist runs netd on the user's default
-    /// data root, so launchd can own netd only for a controller on that root:
-    /// no custom paths and no `AIRTTY_DATA_ROOT` (a test host always has one).
-    /// Any other root runs netd with the App and never asks launchd anything.
-    /// Until the user approves the agent, or when registering it fails (shown,
-    /// with a retry), the App runs netd itself.
     private func resolveRunMode() -> NetdRunMode {
         guard autoLaunchDaemon else { return .attachOnly }
         guard !usesCustomPaths, !dataRoot.isOverridden, launchAgentController.isPlistBundled else {
@@ -185,9 +237,16 @@ extension MeshDaemonController {
         do {
             agent = try launchAgentController.ensureRegistered()
         } catch {
-            backgroundNotice = .backgroundUnavailable(reason: cleanLabel(error.localizedDescription))
+            backgroundNotice = .backgroundUnavailable(reason: .from(error))
             return .withApp
         }
+        return applyLaunchAgentFallbackStatus(agent, errorDetail: nil)
+    }
+
+    func applyLaunchAgentFallbackStatus(
+        _ agent: DaemonLaunchAgentStatus,
+        errorDetail: NetdDiagnosticDetail?
+    ) -> NetdRunMode {
         switch agent {
         case .enabled:
             backgroundNotice = nil
@@ -196,125 +255,147 @@ extension MeshDaemonController {
             backgroundNotice = .needsBackgroundApproval
             return .withApp
         case .notRegistered, .notFound, .unsupportedInSandbox, .unknown:
-            backgroundNotice = .backgroundUnavailable(reason: "登录项未能启用")
+            let resolved: NetdDiagnosticDetail = switch errorDetail {
+            case .external(let raw) where raw.isEmpty:
+                .loginItemNotEnabled
+            case let detail?:
+                detail
+            case nil:
+                .loginItemNotEnabled
+            }
+            backgroundNotice = .backgroundUnavailable(reason: resolved)
             return .withApp
         }
     }
 
-    /// Ends the App's idle child so launchd's netd can take the state
-    /// directory: a restart confirming no session, which netd refuses (and the
-    /// child stays) if a session exists or is starting. False keeps the child.
     private func retireIdleChild(_ child: SpawnedDaemonHandle) async -> Bool {
         do {
             try await client.restart(confirmedSessions: [], timeout: 2)
         } catch MeshIPCError.sessionsChanged {
             return false
         } catch {
-            // Not confirmed idle, so it keeps its sessions; the next ensure asks again.
             NSLog("AirTTY: the idle netd child did not confirm its restart: %@", String(describing: error))
             return false
         }
-        if spawnedDaemon === child { spawnedDaemon = nil }
-        // A child still exiting at the deadline holds the lock; launchd's
-        // netd then waits for it, and the managed ensure reports the outcome.
+        if spawnedDaemon === child {
+            spawnedDaemon = nil
+            spawnedDaemonServed = false
+            daemonInstanceEpoch &+= 1
+        }
         _ = await child.exit(before: .now + startupTimeout)
         return true
     }
 
     /// launchd starts netd if it is not running (`kickstart` without `-k`),
-    /// then the App talks to it.
-    private func ensureManagedDaemon(silent: Bool) async -> Bool {
-        guard await launchAgentController.start() else {
-            if !silent {
-                setBanner("无法启动后台服务：\(launchAgentController.lastError ?? "")", isError: true, source: .daemonLifecycle)
-            }
-            return false
-        }
-        let failure: any Error
-        switch await probeDaemonStatus(timeout: 1.2) {
-        case .success(let reachable):
-            guard !isShuttingDown else { return false }
-            adoptDaemon(reachable)
-            return true
-        case .failure(let error):
-            failure = error
-        }
-        guard !presentIncompatibleNetd(failure), !isShuttingDown else { return false }
-        let failedSocket = AirTTYControlSocketIdentity(path: controlSocketPath)
-        do {
-            // The wait watches the socket's directory, which may not exist
-            // before the agent's netd first runs.
-            try prepareDirectories()
-            let ready = try await waitForDaemonReadiness(observing: nil, replacing: failedSocket, until: .now + startupTimeout)
-            guard !isShuttingDown else { return false }
-            adoptDaemon(ready)
-            return true
-        } catch AirTTYDaemonStartupError.deadline {
-            lifecycleNotice = .unresponsive
-            return false
-        } catch {
-            guard !isShuttingDown, !presentIncompatibleNetd(error), !silent else { return false }
-            setBanner("后台服务启动失败（\(cleanLabel(error.localizedDescription))）", isError: true, source: .daemonLifecycle)
-            return false
+    /// then the App talks to it. Advancing `daemonInstanceEpoch` before any
+    /// launchd start or recovery invalidates prior managed restart
+    /// confirmations even if a replacement daemon fails compatibility checks.
+    private func ensureManagedDaemon() async -> EnsureDaemonOutcome {
+        daemonInstanceEpoch &+= 1
+        switch await launchAgentController.startDetailed() {
+        case .started:
+            return await awaitManagedDaemonReadiness()
+        case .fallbackToApp(let status, let reason):
+            guard !isShuttingDown else { return .failed(feedback: nil) }
+            runMode = applyLaunchAgentFallbackStatus(status, errorDetail: reason)
+            return await ensureChildDaemon()
+        case .failed(let failure):
+            return .daemonError(.unableToStartService(failure))
+        case .cancelled:
+            return .failed(feedback: nil)
         }
     }
 
-    /// Uses the netd that answers; launches the App's own child only when none does.
-    private func ensureChildDaemon(silent: Bool) async -> Bool {
+    /// Probes the managed netd and, if unreachable, waits until a replacement
+    /// control socket appears before `startupTimeout`. Capturing the baseline
+    /// socket identity BEFORE the probe ensures a replacement published while
+    /// the failing probe was in flight is recognized immediately rather than
+    /// waiting for a third socket.
+    func awaitManagedDaemonReadiness() async -> EnsureDaemonOutcome {
+        let socketBeforeProbe = AirTTYControlSocketIdentity(path: controlSocketPath)
         let failure: any Error
         switch await probeDaemonStatus(timeout: 1.2) {
         case .success(let reachable):
-            guard !isShuttingDown else { return false }
-            if spawnedDaemon?.isRunning == true { spawnedDaemonServed = true }
+            guard !isShuttingDown else { return .failed(feedback: nil) }
             adoptDaemon(reachable)
-            return true
+            return .ready
         case .failure(let error):
             failure = error
         }
-        guard !presentIncompatibleNetd(failure), !isShuttingDown else { return false }
-        let previousSocket = AirTTYControlSocketIdentity(path: controlSocketPath)
+        guard !presentIncompatibleNetd(failure), !isShuttingDown else { return .failed(feedback: nil) }
+        do {
+            try prepareDirectories()
+            let ready = try await waitForDaemonReadiness(observing: nil, replacing: socketBeforeProbe, until: .now + startupTimeout)
+            guard !isShuttingDown else { return .failed(feedback: nil) }
+            adoptDaemon(ready)
+            return .ready
+        } catch AirTTYDaemonStartupError.deadline {
+            recordLifecycleNotice(.unresponsive)
+            return .failed(feedback: nil)
+        } catch {
+            guard !isShuttingDown, !presentIncompatibleNetd(error) else { return .failed(feedback: nil) }
+            return .daemonError(.serviceStartFailed(.from(error)))
+        }
+    }
+
+    private enum ChildLaunchOutcome {
+        case launched(SpawnedDaemonHandle, UInt64)
+        case failed(NetdLifecycleFeedback.Content)
+    }
+
+    /// Uses the netd that answers; launches the App's own child only when none does.
+    func ensureChildDaemon() async -> EnsureDaemonOutcome {
+        let socketBeforeProbe = AirTTYControlSocketIdentity(path: controlSocketPath)
+        let failure: any Error
+        switch await probeDaemonStatus(timeout: 1.2) {
+        case .success(let reachable):
+            guard !isShuttingDown else { return .failed(feedback: nil) }
+            if spawnedDaemon?.isRunning == true { spawnedDaemonServed = true }
+            adoptDaemon(reachable)
+            return .ready
+        case .failure(let error):
+            failure = error
+        }
+        guard !presentIncompatibleNetd(failure), !isShuttingDown else { return .failed(feedback: nil) }
         var logStartOffset: UInt64?
         let child: SpawnedDaemonHandle
         if let starting = spawnedDaemon, starting.isRunning {
             child = starting
         } else {
-            guard let launched = launchChildDaemon(silent: silent) else { return false }
-            (child, logStartOffset) = launched
+            switch launchChildDaemon() {
+            case .launched(let launched, let offset):
+                child = launched
+                logStartOffset = offset
+            case .failed(let content):
+                return .daemonError(content)
+            }
         }
         do {
-            let ready = try await waitForDaemonReadiness(observing: child, replacing: previousSocket, until: .now + startupTimeout)
-            guard !isShuttingDown else { return false }
+            let ready = try await waitForDaemonReadiness(observing: child, replacing: socketBeforeProbe, until: .now + startupTimeout)
+            guard !isShuttingDown else { return .failed(feedback: nil) }
             if spawnedDaemon === child { spawnedDaemonServed = true }
             adoptDaemon(ready)
-            return true
+            return .ready
         } catch AirTTYDaemonStartupError.exited(let exit) where exit == .stateDirectoryLocked {
-            lifecycleNotice = .lockedByAnotherProcess
-            return false
+            recordLifecycleNotice(.lockedByAnotherProcess)
+            return .failed(feedback: nil)
         } catch AirTTYDaemonStartupError.deadline {
-            lifecycleNotice = .unresponsive
-            return false
+            recordLifecycleNotice(.unresponsive)
+            return .failed(feedback: nil)
         } catch {
-            guard !isShuttingDown, !presentIncompatibleNetd(error), !silent else { return false }
-            var detail = cleanLabel(error.localizedDescription)
-            if let logStartOffset, let log = readDaemonLogSnippet(fromOffset: logStartOffset, maxBytes: 512), !log.isEmpty {
-                detail += " · " + log
-            }
-            setBanner("本地组网守护进程启动失败（\(detail)）", isError: true, source: .daemonLifecycle)
-            return false
+            guard !isShuttingDown, !presentIncompatibleNetd(error) else { return .failed(feedback: nil) }
+            let snippet = logStartOffset.flatMap { readDaemonLogSnippet(fromOffset: $0, maxBytes: 512) }
+            let nonEmptySnippet = snippet?.isEmpty == false ? snippet : nil
+            return .daemonError(.childDaemonStartFailed(cause: .from(error), logSnippet: nonEmptySnippet))
         }
     }
 
-    private func launchChildDaemon(silent: Bool) -> (SpawnedDaemonHandle, UInt64)? {
+    private func launchChildDaemon() -> ChildLaunchOutcome {
         guard let netdURL = netdURLProvider?() ?? SSHAppSupport.netdURL() else {
-            if !silent {
-                setBanner("未找到组网组件 sshmon-netd，请通过 scripts/build-app.sh 编译完整应用包。", isError: true, source: .daemonLifecycle)
-            }
-            return nil
+            return .failed(.missingNetdComponent)
         }
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("LC_") }
         if environment["LANG"] == nil { environment["LANG"] = "en_US.UTF-8" }
-        // netd gives up on the lock well before the App's startup deadline,
-        // so a held lock is reported as such (exit 75), not as silence.
         let lockWait = startupTimeout / 2
         let lockWaitMilliseconds = lockWait.components.seconds * 1000 + lockWait.components.attoseconds / 1_000_000_000_000_000
         do {
@@ -331,20 +412,14 @@ extension MeshDaemonController {
             )
             spawnedDaemon = child
             spawnedDaemonServed = false
+            daemonInstanceEpoch &+= 1
             observeExit(of: child)
-            return (child, startOffset)
+            return .launched(child, startOffset)
         } catch {
-            if !silent {
-                setBanner("无法启动本地组网守护进程：\(cleanLabel(error.localizedDescription))", isError: true, source: .daemonLifecycle)
-            }
-            return nil
+            return .failed(.unableToLaunchChildDaemon(.from(error)))
         }
     }
 
-    /// The child's exit is this App's own event. A netd that restarted for a
-    /// replaced executable (76) is launched again at once; one that crashed
-    /// after serving, after the first backoff interval. A child that never
-    /// served is reported by the ensure that launched it.
     private func observeExit(of child: SpawnedDaemonHandle) {
         Task { @MainActor [weak self] in
             var events = child.exitEvents().makeAsyncIterator()
@@ -352,6 +427,7 @@ extension MeshDaemonController {
             let served = self.spawnedDaemonServed
             self.spawnedDaemon = nil
             self.spawnedDaemonServed = false
+            self.daemonInstanceEpoch &+= 1
             if exit == .binaryReplaced {
                 self.scheduleDaemonRecovery(from: 0)
             } else if served {
@@ -363,7 +439,6 @@ extension MeshDaemonController {
 #endif
 
 extension SpawnedDaemonHandle {
-    /// The child's exit, or nil if it is still running at `deadline`.
     func exit(before deadline: ContinuousClock.Instant) async -> AirTTYDaemonExit? {
         await withTaskGroup(of: AirTTYDaemonExit?.self) { group in
             group.addTask {

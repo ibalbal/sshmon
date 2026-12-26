@@ -28,6 +28,8 @@ extension WorkbenchRootView {
 
         return GeometryReader { stageGeometry in
             VStack(spacing: 0) {
+                NetdNoticeCallout(mesh: model.meshController, presentation: .workbenchStrip)
+
                 if let bot {
                     botHeader(for: bot, stage: stage, canSplit: canSplit)
                 }

@@ -24,8 +24,26 @@ extension MeshCoreTests {
         do {
             let result = try await client.status()
             XCTFail("Unexpected status \(result)")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error.code, .policyDenied)
+            XCTAssertEqual(error.stage, .channel)
+            XCTAssertEqual(error.message, denied.message)
+        }
+
+        let badHelloServer = MockUnixSocketPairServer(
+            hello: .json(statusCode: 200, body: Data("{not-valid-hello-json".utf8))
+        ) { _, _, _ in
+            XCTFail("Status must never be sent after malformed /hello")
+            return .json(statusCode: 500, body: Data())
+        }
+        let badHelloClient = MeshIPCClient(connectionProvider: { _ in try badHelloServer.connectClientFD() })
+        do {
+            let result = try await badHelloClient.status()
+            XCTFail("Unexpected status \(result)")
         } catch let error as MeshIPCError {
-            XCTAssertEqual(error, .apiError(statusCode: 401, message: denied.message))
+            guard case .decodingFailed = error else {
+                return XCTFail("Expected decodingFailed for malformed /hello, got \(error)")
+            }
         }
     }
 

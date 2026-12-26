@@ -136,7 +136,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
         )
         addTeardownBlock { @MainActor in await controller.shutdown() }
 
-        controller.setBanner("上一轮残留提示", isError: true, source: .operation)
+        controller.setOperationBanner("上一轮残留提示", isError: true)
 
         // Step 1: password with trailing CRLF is sanitized, succeeds Step 1, opens 2FA modal WITHOUT background error banner
         await controller.authenticate(
@@ -151,15 +151,15 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
         XCTAssertTrue(controller.isTOTPModalPresented)
         XCTAssertEqual(controller.pendingTOTPUsername, "ops")
         XCTAssertEqual(controller.totpModalError, "")
-        XCTAssertEqual(controller.bannerMessage, "", "Step 1 2FA challenge must not display an error banner on background form")
-        XCTAssertFalse(controller.bannerIsError)
+        XCTAssertEqual(controller.operationBannerMessage, "", "Step 1 2FA challenge must not display an error banner on background form")
+        XCTAssertFalse(controller.operationBannerIsError)
 
         // Step 2 (invalid code): keeps modal open and surfaces error inside totpModalError
         await controller.submitTOTPChallenge(code: "000000")
         XCTAssertFalse(controller.status.loggedIn)
         XCTAssertTrue(controller.isTOTPModalPresented)
         XCTAssertEqual(controller.totpModalError, "两步验证码或恢复码无效")
-        XCTAssertEqual(controller.bannerMessage, "")
+        XCTAssertEqual(controller.operationBannerMessage, "")
 
         // Step 2 (valid code): completes login, closes 2FA modal, clears modal error
         await controller.submitTOTPChallenge(code: "246810")
@@ -168,7 +168,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
         XCTAssertFalse(controller.isTOTPModalPresented)
         XCTAssertFalse(controller.totpRequiredForLogin)
         XCTAssertEqual(controller.totpModalError, "")
-        XCTAssertFalse(controller.bannerIsError)
+        XCTAssertFalse(controller.operationBannerIsError)
 
         // Verify cancelTOTPChallenge resets modal state cleanly after logout + re-challenge
         await controller.logout()
@@ -213,7 +213,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
             await model.shutdown()
         }
 
-        mesh.setBanner("陈旧报错应在打开弹窗时清除", isError: true, source: .operation)
+        mesh.setOperationBanner("陈旧报错应在打开弹窗时清除", isError: true)
         let dismissal = AsyncStream<Void>.makeStream()
 
         let window = NSWindow(

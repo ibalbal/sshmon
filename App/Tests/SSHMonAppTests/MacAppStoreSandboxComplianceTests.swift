@@ -275,9 +275,10 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
                 throw NSError(domain: "MeshFixture", code: 1, userInfo: [NSLocalizedDescriptionKey: "Mesh response missing"])
             }.status(timeout: 2)
             XCTFail("Expected the bridge failure to reach the Mesh caller")
-        } catch let MeshIPCError.apiError(statusCode, message) {
-            XCTAssertEqual(statusCode, 500)
-            XCTAssertEqual(message, "Mesh response missing")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error.code, .daemonUnavailable)
+            XCTAssertEqual(error.stage, .channel)
+            XCTAssertEqual(error.message, "Mesh response missing")
         }
     }
 
@@ -435,7 +436,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         )
         await controller.updateSelfPolicy(MeshNodeSelfPolicy(allowHostMetrics: true, allowHostPTY: true, actAsConnector: false))
         XCTAssertFalse(controller.status.selfPolicy.allowHostPTY)
-        XCTAssertTrue(controller.bannerIsError, "Refused allowHostPTY must display an error banner instead of silent success")
+        XCTAssertTrue(controller.operationBannerIsError, "Refused allowHostPTY must display an error banner instead of silent success")
     }
 
     @MainActor

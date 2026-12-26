@@ -37,7 +37,7 @@ struct SidebarAccountModalSheet: View {
             if !mesh.status.loggedIn {
                 isRegisterMode = mesh.accountSheetRegisterMode
             }
-            mesh.clearBanner()
+            mesh.clearOperationBanner()
         }
         .onChange(of: mesh.accountSheetRegisterMode) { _, nextRegisterMode in
             if !mesh.status.loggedIn {
@@ -47,14 +47,14 @@ struct SidebarAccountModalSheet: View {
         .onChange(of: mesh.status.loggedIn) { wasLoggedIn, isLoggedIn in
             if !wasLoggedIn && isLoggedIn {
                 password = ""
-                mesh.clearBanner()
+                mesh.clearOperationBanner()
                 mesh.dismissAccountSheet()
                 onClose()
             }
         }
         .onDisappear {
             password = ""
-            mesh.clearBanner()
+            mesh.clearOperationBanner()
             if mesh.isTOTPModalPresented {
                 mesh.cancelTOTPChallenge()
             }
@@ -67,11 +67,13 @@ struct SidebarAccountModalSheet: View {
             width: 460,
             onClose: closeSheet
         ) {
-            if !mesh.bannerMessage.isEmpty {
+            NetdNoticeCallout(mesh: mesh)
+
+            if !mesh.operationBannerMessage.isEmpty {
                 SettingsCallout(
-                    text: mesh.bannerMessage,
-                    icon: mesh.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle",
-                    tint: mesh.bannerIsError ? MonitorColor.copper : MonitorColor.mint
+                    text: mesh.operationBannerMessage,
+                    icon: mesh.operationBannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle",
+                    tint: mesh.operationBannerIsError ? MonitorColor.copper : MonitorColor.mint
                 )
             }
 
@@ -173,7 +175,7 @@ struct SidebarAccountModalSheet: View {
     }
 
     private func closeSheet() {
-        mesh.clearBanner()
+        mesh.clearOperationBanner()
         if mesh.isTOTPModalPresented {
             mesh.cancelTOTPChallenge()
         }

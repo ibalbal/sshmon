@@ -13,7 +13,7 @@ extension MacDaemonLifecycleTests {
     @MainActor
     private func startChild(_ netd: AirTTYFakeNetd, _ controller: MeshDaemonController) async throws -> SpawnedDaemonHandle {
         let started = await controller.ensureDaemonRunningIfNeeded()
-        XCTAssertTrue(started, controller.bannerMessage)
+        XCTAssertTrue(started, controller.daemonLifecycleFeedback?.message ?? "")
         XCTAssertEqual(controller.runMode, .withApp)
         return try XCTUnwrap(controller.spawnedDaemon)
     }
@@ -28,7 +28,7 @@ extension MacDaemonLifecycleTests {
         addTeardownBlock { @MainActor in await controller.shutdown() }
 
         let ready = await controller.ensureDaemonRunningIfNeeded()
-        XCTAssertTrue(ready, controller.bannerMessage)
+        XCTAssertTrue(ready, controller.daemonLifecycleFeedback?.message ?? "")
         XCTAssertEqual(controller.runMode, .withApp)
         XCTAssertEqual(controller.status.pid, 4242)
         XCTAssertNil(controller.spawnedDaemon)
@@ -125,7 +125,7 @@ extension MacDaemonLifecycleTests {
             controller.spawnedDaemon.map { $0 !== first } ?? false
         }
         XCTAssertNil(controller.lifecycleNotice)
-        XCTAssertFalse(controller.bannerIsError, controller.bannerMessage)
+        XCTAssertNil(controller.daemonLifecycleFeedback, controller.daemonLifecycleFeedback?.message ?? "")
         XCTAssertEqual(pauses.pauses, [], "an unpublished socket is not a failed ensure")
         XCTAssertNotNil(controller.daemonRecoveryTask, "recovery is still waiting for the successor to publish")
         XCTAssertNotEqual(controller.status.pid, successorPID, "the successor has not answered status yet")
@@ -207,19 +207,23 @@ extension MacDaemonLifecycleTests {
         netd.report(MeshDaemonStatus(running: true, activePTYCount: 2, pendingRestart: MeshPendingRestart(sessions: ["s1", "s2"])))
         await controller.refreshStatusSilently()
         let notice = try XCTUnwrap(controller.netdNotices.first)
-        XCTAssertEqual(controller.action(for: notice), .restartNetd(title: "立即重启…", confirmation: "将结束 2 个本机会话。"))
+        XCTAssertEqual(controller.action(for: notice), .restartNetd(title: "立即重启…"))
         XCTAssertTrue(first.isRunning, "nothing happens before the confirmation")
 
         // One session ended and another began while the dialog was open.
+        guard case .ready(let target) = await controller.prepareRestartConfirmation(for: notice) else {
+            return XCTFail("Expected ready target for child session-list restart")
+        }
+        XCTAssertEqual(target.confirmation, "将结束 2 个本机会话。")
         netd.report(MeshDaemonStatus(running: true, activePTYCount: 2, pendingRestart: MeshPendingRestart(sessions: ["s1", "s3"])))
-        let stale = await controller.restartNetd(confirmed: notice)
+        let stale = await controller.restartNetd(confirmed: target)
         XCTAssertFalse(stale)
-        XCTAssertEqual(controller.bannerMessage, "本机会话已变化，未执行重启。")
+        XCTAssertEqual(controller.daemonLifecycleFeedback?.message, "本机会话已变化，未执行重启。")
         XCTAssertTrue(first.isRunning)
 
         netd.report(MeshDaemonStatus(running: true, activePTYCount: 2, pendingRestart: MeshPendingRestart(sessions: ["s1", "s2"])))
-        let confirmed = await controller.restartNetd(confirmed: notice)
-        XCTAssertTrue(confirmed, controller.bannerMessage)
+        let confirmed = await controller.restartNetd(confirmed: target)
+        XCTAssertTrue(confirmed, controller.daemonLifecycleFeedback?.message ?? "")
         let exit = try await nextAirTTYTestEvent(first.exitEvents(), "first child exit", timeout: airTTYRealProcessTestHangLimit)
         XCTAssertEqual(exit, .binaryReplaced)
         try await waitForAirTTYTerminalState("replacement child answered", timeout: airTTYRealProcessTestHangLimit) {
@@ -241,11 +245,15 @@ extension MacDaemonLifecycleTests {
         controller.lifecycleNotice = .unresponsive
         XCTAssertEqual(
             controller.action(for: .unresponsive),
-            .restartNetd(title: "重启后台服务…", confirmation: "将结束全部本机会话（数量未知）。")
+            .restartNetd(title: "重启后台服务…")
         )
 
-        let restarted = await controller.restartNetd(confirmed: .unresponsive)
-        XCTAssertTrue(restarted, controller.bannerMessage)
+        guard case .ready(let target) = await controller.prepareRestartConfirmation(for: .unresponsive) else {
+            return XCTFail("Expected ready target for unresponsive child restart")
+        }
+        XCTAssertEqual(target.confirmation, "将结束全部本机会话（数量未知）。")
+        let restarted = await controller.restartNetd(confirmed: target)
+        XCTAssertTrue(restarted, controller.daemonLifecycleFeedback?.message ?? "")
         let exit = try await nextAirTTYTestEvent(first.exitEvents(), "first child exit")
         XCTAssertEqual(exit, .status(0))
         XCTAssertNotNil(controller.spawnedDaemon.map { $0 !== first })
@@ -271,7 +279,7 @@ extension MacDaemonLifecycleTests {
 
         agent.setStatus(.enabled)
         let ready = await controller.ensureDaemonRunningIfNeeded()
-        XCTAssertTrue(ready, controller.bannerMessage)
+        XCTAssertTrue(ready, controller.daemonLifecycleFeedback?.message ?? "")
         XCTAssertEqual(controller.runMode, .withApp, "a child with sessions is kept")
         XCTAssertTrue(controller.spawnedDaemon === child)
         XCTAssertTrue(child.isRunning)
@@ -314,8 +322,11 @@ extension MacDaemonLifecycleTests {
 
         let started = await startup.value
         XCTAssertFalse(started)
-        XCTAssertEqual(controller.bannerSource, .daemonLifecycle)
-        XCTAssertTrue(controller.bannerMessage.contains(MeshIPCError.socketPermissionDenied.localizedDescription), controller.bannerMessage)
+        XCTAssertEqual(controller.daemonLifecycleFeedback?.kind, .daemonError)
+        XCTAssertTrue(
+            controller.daemonLifecycleFeedback?.message.contains(MeshIPCError.socketPermissionDenied.localizedDescription) == true,
+            controller.daemonLifecycleFeedback?.message ?? ""
+        )
         XCTAssertTrue(child.isRunning)
         XCTAssertEqual(ipc.recordedStatusTimeouts.count, 2)
         XCTAssertEqual(try netd.launchArguments().count, 1)
@@ -331,9 +342,9 @@ extension MacDaemonLifecycleTests {
 
         let started = await controller.ensureDaemonRunningIfNeeded()
         XCTAssertFalse(started)
-        XCTAssertTrue(controller.bannerIsError)
-        XCTAssertEqual(controller.bannerSource, .daemonLifecycle)
-        XCTAssertTrue(controller.bannerMessage.contains("23"), controller.bannerMessage)
+        XCTAssertEqual(controller.daemonLifecycleFeedback?.kind, .daemonError)
+        XCTAssertTrue(controller.daemonLifecycleFeedback?.isError == true)
+        XCTAssertTrue(controller.daemonLifecycleFeedback?.message.contains("23") == true, controller.daemonLifecycleFeedback?.message ?? "")
         XCTAssertFalse(controller.status.running)
         XCTAssertEqual(try netd.launchArguments().count, 1)
         XCTAssertEqual(pauses.pauses, [])

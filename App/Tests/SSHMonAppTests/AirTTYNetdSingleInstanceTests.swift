@@ -54,7 +54,7 @@ final class AirTTYNetdSingleInstanceTests: XCTestCase {
 
     private func startChild(_ controller: MeshDaemonController) async throws -> SpawnedDaemonHandle {
         let started = await controller.ensureDaemonRunningIfNeeded()
-        XCTAssertTrue(started, controller.bannerMessage)
+        XCTAssertTrue(started, controller.daemonLifecycleFeedback?.message ?? "")
         let child = try XCTUnwrap(controller.spawnedDaemon)
         XCTAssertEqual(controller.status.pid, Int(child.pid))
         return child
@@ -72,7 +72,7 @@ final class AirTTYNetdSingleInstanceTests: XCTestCase {
         addTeardownBlock { @MainActor in await second.shutdown() }
         let ready = await second.ensureDaemonRunningIfNeeded()
 
-        XCTAssertTrue(ready, second.bannerMessage)
+        XCTAssertTrue(ready, second.daemonLifecycleFeedback?.message ?? "")
         XCTAssertNil(second.spawnedDaemon, "a second netd was launched")
         XCTAssertEqual(second.status.pid, Int(child.pid))
         XCTAssertEqual(AirTTYControlSocketIdentity(path: scratch.socketPath), socket)

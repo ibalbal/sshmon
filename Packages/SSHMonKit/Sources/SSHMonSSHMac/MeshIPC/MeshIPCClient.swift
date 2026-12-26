@@ -9,8 +9,12 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
     public let socketPath: String
     /// The state directory of the netd behind `socketPath`.
     public let stateDirectory: String?
-    private let negotiator = AirTTYControlNegotiator { status, failure in
-        MeshIPCError.apiError(statusCode: status, message: String(SSHOutputSanitizer.clean(failure.message).prefix(512)))
+    private let negotiator = AirTTYControlNegotiator { _, failure in
+        AirTTYConnError(
+            code: failure.code,
+            message: String(SSHOutputSanitizer.clean(failure.message).prefix(512)),
+            stage: .channel
+        )
     }
     private let connectionProvider: (@Sendable (TimeInterval) throws -> Int32)?
 
@@ -45,6 +49,8 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         } catch let error as AirTTYHTTPError {
             if case .responseTooLarge = error { throw MeshIPCError.responseTooLarge }
             throw MeshIPCError.malformedHTTPResponse
+        } catch let error as DecodingError {
+            throw MeshIPCError.decodingFailed(SSHOutputSanitizer.clean(error.localizedDescription))
         }
     }
 
@@ -231,6 +237,8 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         } catch let error as AirTTYHTTPError {
             if case .responseTooLarge = error { throw MeshIPCError.responseTooLarge }
             throw MeshIPCError.malformedHTTPResponse
+        } catch let error as DecodingError {
+            throw MeshIPCError.decodingFailed(SSHOutputSanitizer.clean(error.localizedDescription))
         }
         return try Self.decodeResponse(statusCode: response.statusCode, body: responseBody)
     }

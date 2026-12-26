@@ -179,7 +179,7 @@ final class AirTTYDaemonStatusTests: XCTestCase {
         )
         addTeardownBlock { @MainActor in await starter.shutdown(stopBackgroundDaemon: true) }
         let started = await starter.ensureDaemonRunningIfNeeded()
-        XCTAssertTrue(started, starter.bannerMessage)
+        XCTAssertTrue(started, starter.daemonLifecycleFeedback?.message ?? "")
         _ = try XCTUnwrap(starter.spawnedDaemon)
 
         let live = MeshIPCClient(socketPath: socketPath, stateDirectory: stateDirectory.path)

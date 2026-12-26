@@ -35,14 +35,8 @@ final class MeshDaemonController {
         var deviceName: String
     }
 
-    enum BannerSource: Equatable, Sendable {
-        case daemonLifecycle
-        case operation
-    }
-
     private struct StatusRefresh {
-        var afterLinkUp = false
-        var bootstrap = false
+        var bootstrapEpoch: String?
     }
 
     static let defaultServerURL = "https://api.sshmon.com"
@@ -64,9 +58,13 @@ final class MeshDaemonController {
     var pingingNodeIDs: Set<String> = []
     var upgradingNodeIDs: Set<String> = []
     var deletingNodeIDs: Set<String> = []
-    private(set) var bannerMessage = ""
-    private(set) var bannerIsError = false
-    private(set) var bannerSource: BannerSource?
+    struct OperationBanner: Equatable, Sendable {
+        let message: String
+        let isError: Bool
+    }
+
+    var operationBanner: OperationBanner?
+    var daemonLifecycleFeedback: NetdLifecycleFeedback?
 
     // Unified bottom-left account sheet presentation state
     var isAccountSheetPresented = false
@@ -166,10 +164,13 @@ final class MeshDaemonController {
     /// The one recovery loop while netd is unreachable (observable, so tests
     /// and UI can see when recovery ends).
     var daemonRecoveryTask: Task<Void, Never>?
-    @ObservationIgnored var inFlightLifecycleTask: Task<Bool, Never>?
+    @ObservationIgnored var inFlightLifecycleTask: Task<EnsureDaemonOutcome, Never>?
     @ObservationIgnored var inFlightLifecycleTaskID: UUID?
+    @ObservationIgnored var daemonInstanceEpoch: UInt64 = 0
+    @ObservationIgnored var totpChallengeGeneration: UInt64 = 0
+    @ObservationIgnored private var bootstrappedEpoch: String?
     @ObservationIgnored private(set) var daemonLinkTask: Task<Void, Never>?
-    @ObservationIgnored private var statusRefreshTask: Task<Bool, Never>?
+    @ObservationIgnored private(set) var statusRefreshTask: Task<Bool, Never>?
     @ObservationIgnored private var pendingStatusRefresh: StatusRefresh?
     @ObservationIgnored var snapshotSyncTask: Task<Void, Never>?
     @ObservationIgnored var syncSleepTask: Task<Void, Never>?
@@ -310,7 +311,6 @@ final class MeshDaemonController {
             }
             var previousLink: AirTTYDaemonLink?
             var previousStatusRevision: UInt64?
-            var bootstrappedEpoch: String?
             let states = await updates()
             for await state in states {
                 guard let self, !self.isShuttingDown, !Task.isCancelled else { break }
@@ -326,11 +326,9 @@ final class MeshDaemonController {
                     }
                 case .up(let epoch) where linkChanged:
                     self.cancelDaemonRecovery()
-                    let bootstrap = epoch != bootstrappedEpoch
-                    bootstrappedEpoch = epoch
-                    self.requestStatusRefresh(afterLinkUp: true, bootstrap: bootstrap)
-                case .up where statusChanged:
-                    self.requestStatusRefresh()
+                    self.requestStatusRefresh(bootstrapEpoch: epoch)
+                case .up(let epoch) where statusChanged:
+                    self.requestStatusRefresh(bootstrapEpoch: epoch)
                 default:
                     break
                 }
@@ -342,22 +340,21 @@ final class MeshDaemonController {
         daemonLinkTask?.cancel()
         daemonLinkTask = nil
         pendingStatusRefresh = nil
+        bootstrappedEpoch = nil
         statusRefreshTask?.cancel()
     }
 
-    private func finishLinkRefresh(refreshedStatus: Bool, bootstrap: Bool) async {
-        if refreshedStatus, bannerIsError, bannerSource == .daemonLifecycle { clearBanner() }
-        if bootstrap && status.loggedIn {
-            triggerLocalNetworkAuthorizationIfNeeded()
-            markServerSyncStarted()
+    private func finishLinkBootstrap() async {
+        guard status.loggedIn else { return }
+        triggerLocalNetworkAuthorizationIfNeeded()
+        markServerSyncStarted()
+        onPeersUpdatedForSync?()
+        if let refreshed = try? await client.refreshPeers(), !isShuttingDown, !Task.isCancelled {
+            applyStatus(refreshed)
             onPeersUpdatedForSync?()
-            if let refreshed = try? await client.refreshPeers(), !isShuttingDown, !Task.isCancelled {
-                applyStatus(refreshed)
-                onPeersUpdatedForSync?()
-            }
-            if onPeersUpdatedForSync == nil, case .syncing = serverSyncState {
-                resetServerSyncState()
-            }
+        }
+        if onPeersUpdatedForSync == nil, case .syncing = serverSyncState {
+            resetServerSyncState()
         }
     }
 
@@ -382,10 +379,9 @@ final class MeshDaemonController {
     }
 
     @discardableResult
-    private func requestStatusRefresh(afterLinkUp: Bool = false, bootstrap: Bool = false) -> Task<Bool, Never> {
+    private func requestStatusRefresh(bootstrapEpoch: String? = nil) -> Task<Bool, Never> {
         var pending = pendingStatusRefresh ?? StatusRefresh()
-        pending.afterLinkUp = pending.afterLinkUp || afterLinkUp
-        pending.bootstrap = pending.bootstrap || bootstrap
+        if let bootstrapEpoch { pending.bootstrapEpoch = bootstrapEpoch }
         pendingStatusRefresh = pending
 
         let previous = statusRefreshTask
@@ -399,8 +395,9 @@ final class MeshDaemonController {
                 self.pendingStatusRefresh = nil
                 refreshed = await self.readDaemonStatus()
                 guard !self.isShuttingDown, !Task.isCancelled else { break }
-                if pending.afterLinkUp {
-                    await self.finishLinkRefresh(refreshedStatus: refreshed, bootstrap: pending.bootstrap)
+                if refreshed, let epoch = pending.bootstrapEpoch, epoch != self.bootstrappedEpoch {
+                    self.bootstrappedEpoch = epoch
+                    await self.finishLinkBootstrap()
                 }
             }
             return refreshed
@@ -410,13 +407,14 @@ final class MeshDaemonController {
     }
 
     private func readDaemonStatus() async -> Bool {
-        do {
-            let latest = try await client.status(timeout: 3)
+        switch await probeDaemonStatus(timeout: 3) {
+        case .success(let latest):
             guard !isShuttingDown, !Task.isCancelled else { return false }
-            applyStatus(latest)
+            adoptDaemon(latest)
             return true
-        } catch {
+        case .failure(let error):
             guard !isShuttingDown, !Task.isCancelled else { return false }
+            _ = presentIncompatibleNetd(error)
             if status.running { status.running = false }
             updateSleepAssertion()
             return false
@@ -455,18 +453,6 @@ final class MeshDaemonController {
         if sanitized.loggedIn && (!wasLoggedIn || prevSignalConnected != sanitized.signalConnected || prevSelfID != sanitized.selfNodeId || prevPeerSig != nextPeerSig) {
             onPeersUpdatedForSync?()
         }
-    }
-
-    func setBanner(_ text: String, isError: Bool, source: BannerSource) {
-        bannerMessage = text
-        bannerIsError = isError
-        bannerSource = source
-    }
-
-    func clearBanner() {
-        bannerMessage = ""
-        bannerIsError = false
-        bannerSource = nil
     }
 
     func clearInFlightLifecycleTask(id: UUID) {

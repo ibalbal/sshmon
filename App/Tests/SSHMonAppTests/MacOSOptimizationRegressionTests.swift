@@ -98,7 +98,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         addTeardownBlock { @MainActor in await heavyController.shutdown(stopBackgroundDaemon: true) }
 
         let started = await heavyController.ensureDaemonRunningIfNeeded(silent: false)
-        XCTAssertTrue(started, heavyController.bannerMessage)
+        XCTAssertTrue(started, heavyController.daemonLifecycleFeedback?.message ?? "")
 
         let logData = try Data(contentsOf: heavyController.daemonLogURL)
         XCTAssertTrue(
@@ -142,10 +142,10 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
 
         let failStarted = await failController.ensureDaemonRunningIfNeeded(silent: false)
         XCTAssertFalse(failStarted)
-        XCTAssertTrue(failController.bannerIsError)
-        XCTAssertFalse(failController.bannerMessage.contains("OLD_STALE_LOG_LINE_MUST_NOT_APPEAR"))
-        XCTAssertTrue(failController.bannerMessage.contains("FATAL_BIND_ERROR: address already in use"))
-        XCTAssertTrue(failController.bannerMessage.contains(String(repeating: "Z", count: 300)))
+        XCTAssertEqual(failController.daemonLifecycleFeedback?.kind, .daemonError)
+        XCTAssertFalse((failController.daemonLifecycleFeedback?.message ?? "").contains("OLD_STALE_LOG_LINE_MUST_NOT_APPEAR"))
+        XCTAssertTrue((failController.daemonLifecycleFeedback?.message ?? "").contains("FATAL_BIND_ERROR: address already in use"))
+        XCTAssertTrue((failController.daemonLifecycleFeedback?.message ?? "").contains(String(repeating: "Z", count: 300)))
     }
     #endif
 

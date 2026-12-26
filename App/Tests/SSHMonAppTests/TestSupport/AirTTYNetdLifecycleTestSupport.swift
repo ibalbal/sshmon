@@ -11,34 +11,53 @@ import SSHMonShared
 
 /// launchd as the tests see it: records every call, registration and kickstarts.
 final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked Sendable {
+    enum RecordedEvent: Equatable, Sendable {
+        case register
+        case unregister
+        case kickstart(restarting: Bool)
+    }
+
     let plistName: String = DaemonLaunchAgentController.defaultPlistName
     private let lock = NSLock()
     private let bundled: Bool
     private var status: DaemonLaunchAgentStatus
     private let statusAfterRegister: DaemonLaunchAgentStatus
+    private var jobState: DaemonLaunchAgentJobState
+    private var nextMockPID: Int32 = 10_000
     private var registerError: (any Error)?
+    private let registerHandler: (@Sendable (Int) throws -> DaemonLaunchAgentStatus)?
+    private let unregisterHandler: (@Sendable (Int) throws -> Void)?
     private let kickstartError: (any Error)?
-    private var registrations = 0
-    private var kickstartRequests: [Bool] = []
-    /// Subscribers of `kickstartEvents`. The same lock as the request log, so a
+    private let kickstartHandler: (@Sendable (Bool, Int) throws -> Void)?
+    private var recordedEvents: [RecordedEvent] = []
+    /// Subscribers of `kickstartEvents`. The same lock as the event log, so a
     /// subscriber either sees a kickstart in the log or receives it afterwards.
     private var kickstartWaiters: [UUID: AsyncStream<Bool>.Continuation] = [:]
     private var loginItemOpens = 0
-    private var unregistrations = 0
     private var calls = 0
 
     init(
         bundled: Bool,
         status: DaemonLaunchAgentStatus,
         statusAfterRegister: DaemonLaunchAgentStatus? = nil,
+        initialJobState: DaemonLaunchAgentJobState? = nil,
         registerError: (any Error)? = nil,
-        kickstartError: (any Error)? = nil
+        registerHandler: (@Sendable (Int) throws -> DaemonLaunchAgentStatus)? = nil,
+        unregisterHandler: (@Sendable (Int) throws -> Void)? = nil,
+        kickstartError: (any Error)? = nil,
+        kickstartHandler: (@Sendable (Bool, Int) throws -> Void)? = nil
     ) {
         self.bundled = bundled
         self.status = status
         self.statusAfterRegister = statusAfterRegister ?? status
+        self.jobState = initialJobState ?? (status == .enabled
+            ? .running(DaemonLaunchAgentJobIdentity(pid: 10_000, startSeconds: 1, startMicroseconds: 0))
+            : .stopped)
         self.registerError = registerError
+        self.registerHandler = registerHandler
+        self.unregisterHandler = unregisterHandler
         self.kickstartError = kickstartError
+        self.kickstartHandler = kickstartHandler
     }
 
     deinit {
@@ -50,9 +69,18 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
         for waiter in waiters { waiter.finish() }
     }
 
-    var registerCalls: Int { lock.withLock { registrations } }
+    private static func projectKickstarts(from events: [RecordedEvent]) -> [Bool] {
+        events.compactMap { event in
+            if case .kickstart(let restarting) = event { return restarting }
+            return nil
+        }
+    }
+
+    var registerCalls: Int { lock.withLock { recordedEvents.reduce(0) { $0 + ($1 == .register ? 1 : 0) } } }
     /// One entry per `kickstart`: true when it carried `-k`.
-    var kickstarts: [Bool] { lock.withLock { kickstartRequests } }
+    var kickstarts: [Bool] { lock.withLock { Self.projectKickstarts(from: recordedEvents) } }
+    /// Ordered lifecycle operations (`register`, `unregister`, `kickstart`).
+    var events: [RecordedEvent] { lock.withLock { recordedEvents } }
 
     /// Every kickstart, including ones that happened before the caller subscribed.
     /// `true` means the call carried `-k`. Observation cannot see `kickstarts`.
@@ -61,7 +89,7 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
         let id = UUID()
         let pending = lock.withLock { () -> [Bool] in
             kickstartWaiters[id] = waiter
-            return kickstartRequests
+            return Self.projectKickstarts(from: recordedEvents)
         }
         waiter.onTermination = { [weak self] _ in
             self?.lock.withLock { _ = self?.kickstartWaiters.removeValue(forKey: id) }
@@ -70,7 +98,7 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
         return events
     }
     var loginItemSettingsOpens: Int { lock.withLock { loginItemOpens } }
-    var unregisterCalls: Int { lock.withLock { unregistrations } }
+    var unregisterCalls: Int { lock.withLock { recordedEvents.reduce(0) { $0 + ($1 == .unregister ? 1 : 0) } } }
     /// Calls that would reach SMAppService or launchctl: status, register,
     /// kickstart, Login Items and unregister.
     var serviceCalls: Int { lock.withLock { calls } }
@@ -78,6 +106,21 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
     /// The user approved (or revoked) the agent in Login Items.
     func setStatus(_ next: DaemonLaunchAgentStatus) {
         lock.withLock { status = next }
+    }
+
+    func setJobState(_ next: DaemonLaunchAgentJobState) {
+        lock.withLock { jobState = next }
+    }
+
+    /// Simulates launchd replacing the running job with a distinct PID/start-time instance.
+    @discardableResult
+    func replaceRunningJob() -> DaemonLaunchAgentJobIdentity {
+        lock.withLock {
+            nextMockPID += 1
+            let identity = DaemonLaunchAgentJobIdentity(pid: nextMockPID, startSeconds: UInt64(nextMockPID), startMicroseconds: 0)
+            jobState = .running(identity)
+            return identity
+        }
     }
 
     /// What the next `register` meets: an error, or nil to succeed.
@@ -93,23 +136,47 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
         }
     }
 
+    func currentJobState() async -> DaemonLaunchAgentJobState {
+        lock.withLock { jobState }
+    }
+
     func register() throws {
-        try lock.withLock {
+        let (attempt, handler, error, fallbackStatus) = lock.withLock {
+            () -> (Int, (@Sendable (Int) throws -> DaemonLaunchAgentStatus)?, (any Error)?, DaemonLaunchAgentStatus) in
             calls += 1
-            registrations += 1
-            if let registerError { throw registerError }
-            status = statusAfterRegister
+            recordedEvents.append(.register)
+            let count = recordedEvents.reduce(0) { $0 + ($1 == .register ? 1 : 0) }
+            return (count, registerHandler, registerError, statusAfterRegister)
         }
+        if let handler {
+            let nextStatus = try handler(attempt)
+            lock.withLock { status = nextStatus }
+            return
+        }
+        if let error { throw error }
+        lock.withLock { status = fallbackStatus }
     }
 
     func kickstart(restarting: Bool) async throws {
-        let (waiters, error) = lock.withLock { () -> ([AsyncStream<Bool>.Continuation], (any Error)?) in
+        let (waiters, attempt, handler, error) = lock.withLock {
+            () -> ([AsyncStream<Bool>.Continuation], Int, (@Sendable (Bool, Int) throws -> Void)?, (any Error)?) in
             calls += 1
-            kickstartRequests.append(restarting)
-            return (Array(kickstartWaiters.values), kickstartError)
+            recordedEvents.append(.kickstart(restarting: restarting))
+            let count = Self.projectKickstarts(from: recordedEvents).count
+            return (Array(kickstartWaiters.values), count, kickstartHandler, kickstartError)
         }
         for waiter in waiters { waiter.yield(restarting) }
-        if let error { throw error }
+        if let handler {
+            try handler(restarting, attempt)
+        } else if let error {
+            throw error
+        }
+        lock.withLock {
+            if restarting || jobState == .stopped {
+                nextMockPID += 1
+                jobState = .running(DaemonLaunchAgentJobIdentity(pid: nextMockPID, startSeconds: UInt64(nextMockPID), startMicroseconds: 0))
+            }
+        }
     }
 
     func openLoginItemsSettings() {
@@ -120,11 +187,16 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
     }
 
     func unregister() async throws {
-        lock.withLock {
+        let (attempt, handler) = lock.withLock { () -> (Int, (@Sendable (Int) throws -> Void)?) in
             calls += 1
-            unregistrations += 1
-            status = .notRegistered
+            recordedEvents.append(.unregister)
+            let count = recordedEvents.reduce(0) { $0 + ($1 == .unregister ? 1 : 0) }
+            return (count, unregisterHandler)
         }
+        if let handler {
+            try handler(attempt)
+        }
+        lock.withLock { status = .notRegistered }
     }
 }
 

@@ -201,11 +201,11 @@ struct MeshNetworkView: View {
     @ViewBuilder
     var bannerCalloutIfNeeded: some View {
         NetdNoticeCallout(mesh: mesh)
-        if !mesh.bannerMessage.isEmpty {
+        if !mesh.operationBannerMessage.isEmpty {
             SettingsCallout(
-                text: mesh.bannerMessage,
-                icon: mesh.bannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle",
-                tint: mesh.bannerIsError ? MonitorColor.copper : MonitorColor.secondary
+                text: mesh.operationBannerMessage,
+                icon: mesh.operationBannerIsError ? "exclamationmark.triangle.fill" : "checkmark.circle",
+                tint: mesh.operationBannerIsError ? MonitorColor.copper : MonitorColor.secondary
             )
         }
     }

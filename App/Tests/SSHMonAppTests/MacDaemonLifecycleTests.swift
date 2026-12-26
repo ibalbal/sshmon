@@ -61,14 +61,14 @@ final class MacDaemonLifecycleTests: XCTestCase {
         )
         let failing = DaemonLaunchAgentController(service: failingService)
         XCTAssertThrowsError(try failing.ensureRegistered(), "a failed registration is not reported as a status")
-        XCTAssertEqual(failing.lastError, "ad-hoc signature")
+        XCTAssertEqual(failing.lastFailure, .external("ad-hoc signature"))
 
         let enabledService = AirTTYMockLaunchAgentService(bundled: true, status: .notRegistered, statusAfterRegister: .enabled)
         let enabled = DaemonLaunchAgentController(service: enabledService)
         XCTAssertEqual(try enabled.ensureRegistered(), .enabled)
         XCTAssertEqual(try enabled.ensureRegistered(), .enabled)
         XCTAssertEqual(enabledService.registerCalls, 1, "an enabled agent is not registered again")
-        XCTAssertNil(enabled.lastError)
+        XCTAssertNil(enabled.lastFailure)
         await enabled.unregister()
         XCTAssertEqual(enabledService.unregisterCalls, 1)
         XCTAssertEqual(enabled.status, .notRegistered)
@@ -78,9 +78,11 @@ final class MacDaemonLifecycleTests: XCTestCase {
     func testLaunchAgentKickstartReportsFailure() async {
         let service = AirTTYMockLaunchAgentService(bundled: true, status: .enabled, kickstartError: POSIXError(.EPERM))
         let controller = DaemonLaunchAgentController(service: service)
-        let started = await controller.start()
-        XCTAssertFalse(started)
-        XCTAssertNotNil(controller.lastError)
+        let result = await controller.startDetailed()
+        guard case .failed = result else {
+            return XCTFail("Expected .failed result, got \(result)")
+        }
+        XCTAssertNotNil(controller.lastFailure)
         XCTAssertEqual(service.kickstarts, [false])
     }
     #endif
