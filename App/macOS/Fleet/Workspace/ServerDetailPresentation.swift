@@ -107,7 +107,7 @@ final class ServerDetailPresentation {
             window.minSize = NSSize(width: 1, height: 1)
             window.maxSize = NSSize(width: max(maximumSize.width, target.width),
                                     height: max(maximumSize.height, target.height))
-            window.setFrame(target, display: true)
+            window.setFrame(target, display: window.isVisible)
             window.maxSize = maximumSize
             window.minSize = minimumSize
             self.releaseGeometry()

@@ -72,11 +72,11 @@ extension MultiHostStripController {
         if processIdentifier != ProcessInfo.processInfo.processIdentifier { session.dismiss() }
     }
 
-    func closeIfOutside(event: NSEvent? = nil) {
-        let point = NSEvent.mouseLocation
-        edge.outsideClick(point, window: event?.window)
+    func closeIfOutside(window: NSWindow? = nil) {
+        let point = environment.pointerLocation()
+        edge.outsideClick(point, window: window)
         guard session.previewID != nil, !keepsPreviewPersistent, !session.interaction.menuOpen, !draggingPreview else { return }
-        if let window = event?.window, window === panel || window === preview || window.level == .modalPanel { return }
+        if let window, window === panel || window === preview || window.level == .modalPanel { return }
         let onDrawer = edge.drawerOpen && panel.frame.contains(point)
         if !onDrawer && !edge.handleFrame.contains(point) && !(preview.isVisible && preview.frame.contains(point)) { session.dismiss() }
     }
@@ -233,7 +233,7 @@ extension MultiHostStripController {
                     }
                 })
             hosting.sizingOptions = []
-            let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let reduced = environment.reduceMotionEnabled()
             let duration = reduced ? 0 : (session.held ? 0.22 : 0.1)
             let container: DockTrackingHostView = {
                 if let existing = preview.contentView as? DockTrackingHostView {
@@ -248,23 +248,24 @@ extension MultiHostStripController {
             }()
             container.wantsLayer = true
             let previous = container.subviews.last
-            for child in container.subviews where !switching || child !== previous { child.removeFromSuperview() }
+            for child in container.subviews where !switching || duration == 0 || child !== previous { child.removeFromSuperview() }
             previous?.alphaValue = 1
             hosting.frame = container.bounds
             hosting.autoresizingMask = [.width, .height]
-            hosting.alphaValue = switching ? 0 : 1
+            hosting.alphaValue = (switching && duration > 0) ? 0 : 1
             container.addSubview(hosting)
             if preview.contentView !== container { preview.contentView = container }
-            if switching {
-                NSAnimationContext.runAnimationGroup { context in
+            if switching && duration > 0 {
+                NSAnimationContext.runAnimationGroup({ context in
                     context.duration = duration
                     context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                     hosting.animator().alphaValue = 1
-                }
-                Task { @MainActor [weak previous] in
-                    try? await Task.sleep(for: .seconds(duration))
-                    previous?.removeFromSuperview()
-                }
+                }, completionHandler: { [weak container, weak previous] in
+                    Task { @MainActor in
+                        guard let container, let previous, container.subviews.last !== previous else { return }
+                        previous.removeFromSuperview()
+                    }
+                })
             }
             renderedHostID = id
         }
@@ -287,8 +288,9 @@ extension MultiHostStripController {
         sftp?.activate()
         model.refreshDetailVisibility()
         DispatchQueue.main.async { [weak self] in
-            self?.preview.contentView?.layoutSubtreeIfNeeded()
-            self?.presentedTerminal?.refreshDimensions()
+            guard let self, !self.stopped else { return }
+            self.preview.contentView?.layoutSubtreeIfNeeded()
+            self.presentedTerminal?.refreshDimensions()
         }
     }
 
