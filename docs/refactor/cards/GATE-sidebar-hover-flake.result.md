@@ -98,13 +98,13 @@ git diff --check
 | 单窗口收起态初始化零轮询 | `MultiHostStripController.swift:120–175,247–278` | `ObservationAndActivitySnapshotTests.testServerSidebarUsesOneWindowAndStartsCollapsedWithoutPolling` |
 | 指针贴边 65ms 弹出抽屉、160ms 动画展开、移出 380ms 收起且不关已固定详情页 | `MonitorDockEdgeController.swift:103–226` | `ObservationAndActivitySnapshotTests.testEdgeDockHoverRevealsAndRetractsWithoutClosingPinnedDetail` |
 | 悬停行 120ms 展示预览、经桥接走廊移入预览不关闭、移入后立即停止桥接轮询、离开 350ms 关预览且抽屉在 380ms 才收起 | `MonitorDock.swift:136–162`、`MultiHostStripController.swift:252–298,371–384` | `ObservationAndActivitySnapshotTests.testSidebarRowHoverPreviewsAndAllowsMovingIntoMonitoring` |
-| 切换其他应用立即取消待悬停并关闭预览、380ms 后收起抽屉 | `MultiHostStripController.swift:177–190`、`MultiHostStripController+PreviewAndGeometry.swift:67–73` | `SidebarHoverDeterminismTests.testOtherApplicationActivationCancelsPendingHoverAndDismissesPreview` |
-| 快速滑过主机 A 到 B，取消 A 并在 B 的 120ms 处精准展示 B | `MonitorDock.swift:86–92,136–162`、`MultiHostStripController.swift:252–278` | `SidebarHoverDeterminismTests.testFastHoverSwitchReschedulesExactDeadlineForLatestHost`、`MonitorDockTests.testFastHoverSwitchDoesNotOpenWrongServer` |
+| 切换其他应用立即取消待悬停并关闭预览、380ms 后收起抽屉 | `MultiHostStripController.swift:177–190`、`MultiHostStripController+PreviewAndGeometry.swift:67–73` | `SidebarHoverDeterminismTests.testExternalAppActivationDismissesPreviewAndRetractsDrawerAndCancelsPendingHover` |
+| 快速滑过主机 A 到 B，取消 A 并在 B 的 120ms 处精准展示 B | `MonitorDock.swift:86–92,136–162`、`MultiHostStripController.swift:252–278` | `SidebarHoverDeterminismTests.testFastHoverSwitchReschedulesExactDeadlineToSecondHost`、`MonitorDockTests.testFastHoverSwitchDoesNotOpenWrongServer` |
 | 点击抽屉/预览外区域按统一指针位置关闭，点击内部不误关 | `MultiHostStripController+PreviewAndGeometry.swift:75–84`、`MonitorDockEdgeController.swift:146–152` | `SidebarHoverDeterminismTests.testOutsideMouseDownUsesEnvironmentPointerLocation` |
-| 减弱动态偏好下抽屉与预览切换无动画等待立即到位 | `MonitorDockEdgeController.swift:188–226`、`MultiHostStripController+PreviewAndGeometry.swift:236–269` | `SidebarHoverDeterminismTests.testReduceMotionCompletesRevealAndRetractSynchronously` |
-| 关闭 `shutdown()` 取消全部活跃定时器与系统监听 | `MultiHostStripController.swift:330–335`、`MonitorDockEdgeController.swift:69–75,154–157` | `SidebarHoverDeterminismTests.testShutdownCancelsActiveTimersAndSystemEventSubscriptions` |
-| 菜单打开跨越悬停截止点期间停表不空转，菜单关闭后恢复展示 | `MonitorDock.swift:100–104,136–162`、`MonitorDockSession.swift:151` | `SidebarHoverDeterminismTests.testMenuOpenAcrossHoverDeadlinePausesWithoutSpinningAndResumesOnClose`、`MonitorDockTests.testMenusAndDraggingPauseAndPreventAccidentalPreview` |
-| 真实 RunLoop 定时器取消/连续重复触发及系统通知隔离与取消后丢弃已排队异步派发 | `MonitorDockEnvironment.swift:228–337` | `SidebarHoverDeterminismTests.testLiveEnvironmentTimersAndNotificationsHonorCancellation` |
+| 减弱动态偏好下抽屉与预览切换无动画等待立即到位 | `MonitorDockEdgeController.swift:188–226`、`MultiHostStripController+PreviewAndGeometry.swift:236–269` | `SidebarHoverDeterminismTests.testReduceMotionRevealsAndRetractsDrawerSynchronouslyWithoutAnimationTimer` |
+| 关闭 `shutdown()` 取消全部活跃定时器与系统监听 | `MultiHostStripController.swift:330–335`、`MonitorDockEdgeController.swift:69–75,154–157` | `SidebarHoverDeterminismTests.testShutdownCancelsPendingTimersAndDetachesSystemObservers` |
+| 菜单打开跨越悬停截止点期间停表不空转，菜单关闭后恢复展示 | `MonitorDock.swift:100–104,136–162`、`MonitorDockSession.swift:151` | `SidebarHoverDeterminismTests.testMenuOpenAcrossHoverDeadlinePausesTimerWithoutSpinningAndResumesAfterMenuCloses`、`MonitorDockTests.testMenusAndDraggingPauseAndPreventAccidentalPreview` |
+| 真实 RunLoop 定时器取消/连续重复触发及系统通知隔离与取消后丢弃已排队异步派发 | `MonitorDockEnvironment.swift:228–337` | `SidebarHoverDeterminismTests.testLiveMonitorDockEnvironmentSchedulesTimersAndForwardsSystemEvents` |
 
 ## Codex 只读对抗审查闭环（`gpt-6.3-astra`, `model_reasoning_effort=high`）
 
