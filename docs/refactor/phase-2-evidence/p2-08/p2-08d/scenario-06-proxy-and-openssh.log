@@ -1,0 +1,184 @@
+# P1-07 Scenario 6 (Q28): ProxyCommand via native sshcore + OpenSSH fallback triggers
+# HEAD: 5f6962a83684b5291e85c2640d673dd02b9669a1
+# Timestamp: 2026-12-26T01:01:37Z
+# Isolated root: /tmp/airtty-p208d.52wnp6wy
+
+Local temp sshd listening on 127.0.0.1:61802 (user=y, fpA=SHA256:Q3kr1HDC3nkUN1TMCMoIFCv4olM0b+MwMLpqBl7a9Kk)
+
+## 6.1 Standalone freshly-built sshmon-netd binary + real /usr/sbin/sshd
+Non-interactive exec on standalone sshmon-netd -> local sshd (127.0.0.1 classifies as kind=lan):
+{"httpStatus": 101, "sessionId": "0d127ff7-51c2-4dde-afa5-193939a73597", "route": {"kind": "lan", "engine": "sshcore", "rttMs": 44, "bypassTUN": false, "observedAt": "2026-12-26T01:01:37.360861Z"}, "stdout": "STANDALONE_NETD_OK\n", "stderr": "", "exit": {"exitCode": 0}}
+
+POST /v1/conn/plan (FIDO2 sk- key on standalone sshmon-netd) -> HTTP 200:
+{
+  "target": {
+    "serverId": "4018c24a-0a07-4b82-9074-a88d0f3f4a7f",
+    "credentialRevision": "7b7bd4c1-3179-42e5-a16f-b34ec4ea5c2e",
+    "host": "127.0.0.1",
+    "port": 61802,
+    "username": "y",
+    "authMethod": "automatic",
+    "privateKeyPath": "/tmp/airtty-p208d.52wnp6wy/s6-standalone/id_p208d_sk.pub",
+    "identityAgent": "none",
+    "timeoutSeconds": 0,
+    "bypassOverride": "off"
+  },
+  "candidates": [
+    {
+      "kind": "lan",
+      "engine": "openssh",
+      "bypassTUN": false
+    }
+  ],
+  "reason": "LAN private/local address; openssh fallback: fido2"
+}
+
+## 6.2 Isolated ssh_config (WithSSHConfigFile): ProxyCommand -> sshcore + GSSAPI/PKCS11/ProxyJump -> openssh
+### 6.2a ProxyCommand plan (Q28) -> HTTP 200:
+{
+  "target": {
+    "serverId": "e92327f9-16d3-4fda-9d53-6bb5cedf7ae0",
+    "credentialRevision": "1df1b80a-3136-4950-9f10-0e5228e0e8dd",
+    "host": "127.0.0.1",
+    "port": 61802,
+    "username": "y",
+    "sshConfigAlias": "p208d-proxycmd",
+    "authMethod": "privateKey",
+    "privateKeyPath": "/tmp/airtty-p208d.52wnp6wy/s6-sshd/client_key",
+    "identityAgent": "none",
+    "timeoutSeconds": 0,
+    "bypassOverride": "inherit"
+  },
+  "candidates": [
+    {
+      "kind": "direct",
+      "engine": "sshcore",
+      "bypassTUN": false
+    }
+  ],
+  "reason": "ProxyCommand"
+}
+$ scripts/e2e/conn-direct.sh with AIRTTY_E2E_SSH_CONFIG_ALIAS=p208d-proxycmd (exit=0)
+{"kind":"direct","engine":"sshcore","rttMs":848,"bypassTUN":false,"observedAt":"2026-12-26T01:01:38.405569Z"}
+airtty-e2e-abc5980c518347a883545e781baa5976
+PASS
+ProxyCommand wrapper execution proof (/tmp/airtty-p208d.52wnp6wy/s6-sshcfg/proxycmd.log):
+PROXYCMD_INVOKED host=127.0.0.1 port=61802
+
+### 6.2b GSSAPIAuthentication yes -> OpenSSH fallback via scripts/e2e/conn-openssh.sh
+$ AIRTTY_E2E_OPENSSH_KIND=lan scripts/e2e/conn-openssh.sh with AIRTTY_E2E_SSH_CONFIG_ALIAS=p208d-gssapi (exit=0)
+Plan reason: LAN private/local address; openssh fallback: gssapi
+{"kind":"lan","engine":"openssh","rttMs":-1,"bypassTUN":false,"observedAt":"2026-12-26T01:01:38.555619Z"}
+airtty-e2e-5b8022fd408543adb19a96654a104474
+PASS
+Plan for p208d-gssapi on public/TEST-NET-1 host -> HTTP 200:
+{
+  "target": {
+    "serverId": "13965535-391b-4c3d-a03e-c4431e03003a",
+    "credentialRevision": "18861ea6-8e6b-481c-a9ea-1a7d3db1e630",
+    "host": "192.0.2.10",
+    "port": 22,
+    "username": "y",
+    "sshConfigAlias": "p208d-gssapi",
+    "authMethod": "automatic",
+    "identityFiles": [
+      "~/.ssh/id_rsa",
+      "~/.ssh/id_ecdsa",
+      "~/.ssh/id_ecdsa_sk",
+      "~/.ssh/id_ed25519",
+      "~/.ssh/id_ed25519_sk"
+    ],
+    "timeoutSeconds": 0,
+    "bypassOverride": "inherit"
+  },
+  "candidates": [
+    {
+      "kind": "direct",
+      "engine": "openssh",
+      "bypassTUN": true
+    }
+  ],
+  "reason": "direct TCP; openssh fallback: gssapi"
+}
+
+### 6.2c Plan for p208d-pkcs11 -> HTTP 200:
+{
+  "target": {
+    "serverId": "85f5be6c-b671-4e28-bc9c-b43472153274",
+    "credentialRevision": "eeece472-009d-4dc4-8e29-d65b73ccaae8",
+    "host": "127.0.0.1",
+    "port": 61802,
+    "username": "y",
+    "sshConfigAlias": "p208d-pkcs11",
+    "authMethod": "automatic",
+    "identityFiles": [
+      "~/.ssh/id_rsa",
+      "~/.ssh/id_ecdsa",
+      "~/.ssh/id_ecdsa_sk",
+      "~/.ssh/id_ed25519",
+      "~/.ssh/id_ed25519_sk"
+    ],
+    "timeoutSeconds": 0,
+    "bypassOverride": "inherit"
+  },
+  "candidates": [
+    {
+      "kind": "lan",
+      "engine": "openssh",
+      "bypassTUN": true
+    }
+  ],
+  "reason": "LAN private/local address; openssh fallback: pkcs11"
+}
+
+### 6.2c Plan for p208d-unmanaged-jump -> HTTP 200:
+{
+  "target": {
+    "serverId": "741fc20d-6183-4404-9e47-15bb30030a4f",
+    "credentialRevision": "f7e1d034-257e-4c91-932a-a1b6cc6186d5",
+    "host": "127.0.0.1",
+    "port": 61802,
+    "username": "y",
+    "sshConfigAlias": "p208d-unmanaged-jump",
+    "authMethod": "automatic",
+    "identityFiles": [
+      "~/.ssh/id_rsa",
+      "~/.ssh/id_ecdsa",
+      "~/.ssh/id_ecdsa_sk",
+      "~/.ssh/id_ed25519",
+      "~/.ssh/id_ed25519_sk"
+    ],
+    "timeoutSeconds": 0,
+    "bypassOverride": "inherit",
+    "jumpChain": [
+      {
+        "id": "sshconfig:p208d-bastion",
+        "credentialRevision": "53d599f3-17be-4148-8949-19f1fa6dc66d",
+        "host": "192.0.2.20",
+        "port": 2201,
+        "username": "jumpuser",
+        "authMethod": "",
+        "identityFiles": [
+          "~/.ssh/id_rsa",
+          "~/.ssh/id_ecdsa",
+          "~/.ssh/id_ecdsa_sk",
+          "~/.ssh/id_ed25519",
+          "~/.ssh/id_ed25519_sk"
+        ]
+      }
+    ]
+  },
+  "candidates": [
+    {
+      "kind": "jump",
+      "engine": "openssh",
+      "via": [
+        "192.0.2.20:2201"
+      ],
+      "bypassTUN": true
+    }
+  ],
+  "reason": "jump chain (1 hop); openssh fallback: proxyJump"
+}
+
+SCENARIO 6 VERDICT: PASS

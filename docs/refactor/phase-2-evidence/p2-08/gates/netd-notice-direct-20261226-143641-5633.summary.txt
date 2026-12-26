@@ -1,0 +1,101 @@
+# AirTTY test-all summary
+运行目录: /Users/y/.gemini/antigravity-cli/worktrees/b2373fa2-f118-4d6c-a684-239c21dac7d7/swarm-netd-notice-fix-cb332163/.build/test-all/20261226-143641-5633
+命令: ./scripts/test-all.sh
+开始: 2026-12-26 14:36:41    结束: 2026-12-26 14:45:35    总耗时: 8m54s
+选择: 全量（默认）
+轨道: direct — Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+构建配置: macOS: Debug, SSHMON_MAS_BUILD=NO, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: Debug, generic/platform=iOS Simulator; Go: GOFLAGS=-mod=readonly, race packages ./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...
+工具链: go version go1.25.14 darwin/arm64; Xcode 27.2 Build version 27B52 ; swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+结论: PASS
+标记: 无
+退出码: 0
+
+## 源码状态（范围: 仓库全部路径，排除 docs/ 与 *.md；另记被忽略的构建输入）
+[开始] HEAD cfc7cd06a97545b37d00ad7beaaf10f058b22cf4
+[开始] git status --short（源码范围）0 项，sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 未暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 未跟踪源码 0 个，内容 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 被忽略的构建输入 Config/Local.xcconfig:absent
+[结束] HEAD cfc7cd06a97545b37d00ad7beaaf10f058b22cf4
+[结束] git status --short（源码范围）0 项，sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 未暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 未跟踪源码 0 个，内容 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 被忽略的构建输入 Config/Local.xcconfig:absent
+源码一致性: 一致
+
+## netd 夹具
+来源: 本次运行从当前源码构建
+构建目录: /Users/y/.gemini/antigravity-cli/worktrees/b2373fa2-f118-4d6c-a684-239c21dac7d7/swarm-netd-notice-fix-cb332163/.build/test-all/20261226-143641-5633/netd-fixture
+传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): /Users/y/.gemini/antigravity-cli/worktrees/b2373fa2-f118-4d6c-a684-239c21dac7d7/swarm-netd-notice-fix-cb332163/.build/test-all/20261226-143641-5633/netd-fixture
+sshmon-netd: 本次构建 sha256 ffa9d8b0bc25db6137fbe573f3170d69468b5fe4607a3fc047fdc00b8867f2ca
+sshmon-netd: 传给测试 sha256 ffa9d8b0bc25db6137fbe573f3170d69468b5fe4607a3fc047fdc00b8867f2ca  （与本次构建相同）
+connection-ssh: 本次构建 sha256 726d3e3163fa372d3180f01d411e2c51f012cc1c927c35eabdd0f32076a23bce
+connection-ssh: 传给测试 sha256 726d3e3163fa372d3180f01d411e2c51f012cc1c927c35eabdd0f32076a23bce  （与本次构建相同）
+SSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。
+
+## 步骤
+步骤                结果           退出码    开始                   耗时       说明
+apple-standards   PASS         0      2026-12-26 14:36:43  0m07s    Apple 标准检查
+data-isolation    PASS         0      2026-12-26 14:36:50  0m02s    
+unwired-hooks     PASS         0      2026-12-26 14:36:52  0m00s    未接线钩子检查
+go-file-size      PASS         0      2026-12-26 14:36:52  0m00s    Go 文件行数检查
+go-vet            PASS         0      2026-12-26 14:36:52  0m02s    go vet ./...
+go-test           PASS         0      2026-12-26 14:36:54  1m02s    go test -count=1 -json ./...
+go-race           PASS         0      2026-12-26 14:37:56  0m59s    go test -race（ptyhost connsvc netd conn sshcore）
+swift-sshmonkit   PASS         0      2026-12-26 14:38:55  1m45s    swift test SSHMonKit
+swift-swiftterm   PASS         0      2026-12-26 14:40:40  0m18s    swift test SwiftTerm
+netd-fixture      PASS         0      2026-12-26 14:40:58  0m03s    从当前源码构建 netd 夹具
+macos-app         PASS         0      2026-12-26 14:41:01  3m57s    macOS App 测试（xcodebuild test）
+ios-build         PASS         0      2026-12-26 14:44:58  0m11s    iOS 与 Widget 构建
+ios-tests         PASS         0      2026-12-26 14:45:09  0m26s    iOS / iPadOS 模拟器验证套件（iPhone + iPad）
+required-tests    PASS         0      2026-12-26 14:45:35  0m00s    必跑真实进程用例
+日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult
+
+## 测试计数（解析自测试输出）
+go-race: 通过 1253，失败 0，跳过 1
+go-test: 通过 2156，失败 0，跳过 2，无测试包 4
+ios-tests: 通过 179，失败 0，跳过 0
+macos-app: 通过 655，失败 0，跳过 0
+swift-sshmonkit: 通过 1256，失败 0，跳过 2
+swift-swiftterm: 通过 312，失败 0，跳过 7
+
+## 必跑真实进程用例（direct 轨道）
+PASS          go-test         sshmon/mesh/connsvc/TestP209R34ProxyJumpCertificate
+PASS          go-test         sshmon/mesh/connsvc/TestP209R34MasterBusiness
+PASS          go-test         sshmon/mesh/connsvc/TestP209R34CancelDial
+PASS          swift-sshmonkit SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdControlPlaneWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealInProcessRuntimeSharesMeshAndLocalPTY — mas 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent — mas 轨道用例，本轨道编译排除，不计为通过
+
+## 跳过项
+### 无测试包（4）
+- [go-test] sshmon/mesh/internal/testkit
+- [go-test] sshmon/mesh/internal/winshell
+- [go-test] sshmon/mesh/mobile/cbridge
+- [go-test] sshmon/mesh/server/cmd/sshmon-server
+### 环境跳过（2）
+- [go-test] sshmon/mesh/internal/testkit/e2e/TestConnScripts — conn_selftest_test.go:36: run via scripts/e2e/selftest.sh
+- [swift-sshmonkit] SSHMonSSHMacTests.SSHAuthenticationTests/testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent — Build SSHMonAskpass first
+### 默认关闭的基准（8）
+- [swift-sshmonkit] SSHMonCoreTests.TerminalSessionThroughputTests/testBenchmarkFiftyMiBThroughputAndMainThreadHeartbeat — Opt-in benchmark (set AIRTTY_P202B1B_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalCheckpointTests/testBenchmark — (no reason given)
+- [swift-swiftterm] SwiftTermTests.TerminalFeedBenchmarkTests/testFiftyMiBWith120HzDisplay — Opt-in release benchmark
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationLockBenchmarks/testLockAndFrameCorporaAllSeven — Opt-in release benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks/testUXContinuity100kLinesAnd50MiBConcurrentScroll — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks/testUXFontThemeSwitch100kResizeReflowAndVisibleIdle — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks/testUXColdAndWarmFirstFrameAndResumeLatency — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks/testUXInteractionLatencyFourConditions — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+### 其他跳过（测试内无条件跳过，需人工确认）（2）
+- [go-race] sshmon/mesh/netd/cmd/sshmon-netd/TestChildDaemonProcess — single_instance_test.go:28: helper process for TestSecondDaemonExitsWithoutTouchingTheRunningOne
+- [go-test] sshmon/mesh/netd/cmd/sshmon-netd/TestChildDaemonProcess — single_instance_test.go:28: helper process for TestSecondDaemonExitsWithoutTouchingTheRunningOne
+### 未选择的步骤（0）
+
+## 失败用例（0）

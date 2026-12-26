@@ -151,7 +151,7 @@ grep -rn 'launchAgent.*\.lastError\|DaemonLaunchAgentController.*lastError' App/
 ### 5.1 全量双轨验收门禁（`HEAD cfc7cd06`，串联执行，从当前源码构建 netd 夹具，零外部夹具）
 
 1. **Direct 轨道全量门禁**（`./scripts/test-all.sh`）：
-   - **Summary 路径**：`.build/test-all/20261226-143641-5633/summary.txt`
+   - **归档 Summary 路径**：`docs/refactor/phase-2-evidence/p2-08/gates/netd-notice-direct-20261226-143641-5633.summary.txt`（原始工作树产物：`.build/test-all/20261226-143641-5633/summary.txt`）
    - **结论**：**`PASS`**（退出码 `0`，标记：无，源码一致性：**一致**，总耗时 `8m54s`）
    - **步骤全绿**：`apple-standards`（2,643 keys / 0 缺失 `'en'`）、`data-isolation`、`unwired-hooks`（151 scanned / 139 wired / 12 allowlisted）、`go-file-size`、`go-vet`、`go-test`、`go-race`、`swift-sshmonkit`、`swift-swiftterm`、`netd-fixture`、`macos-app`、`ios-build`、`ios-tests`、`required-tests` 全部 **PASS**。
    - **完整测试计数**：
@@ -163,7 +163,7 @@ grep -rn 'launchAgent.*\.lastError\|DaemonLaunchAgentController.*lastError' App/
      - `ios-tests`：**179 通过 / 0 失败 / 0 跳过**
 
 2. **MAS 轨道全量门禁**（`./scripts/test-all.sh --track mas`）：
-   - **Summary 路径**：`.build/test-all/20261226-145607-39064/summary.txt`
+   - **归档 Summary 路径**：`docs/refactor/phase-2-evidence/p2-08/gates/netd-notice-mas-20261226-145607-39064.summary.txt`（原始工作树产物：`.build/test-all/20261226-145607-39064/summary.txt`）
    - **结论**：**`PASS`**（退出码 `0`，标记：无，源码一致性：**一致**，总耗时 `7m44s`）
    - **步骤全绿**：全部 14 个门禁步骤 **PASS**，含全部 2 个 MAS 必跑沙盒 C-bridge / in-process 用例。
    - **完整测试计数**：
@@ -186,8 +186,8 @@ grep -rn 'launchAgent.*\.lastError\|DaemonLaunchAgentController.*lastError' App/
 ## 6. 遗留与架构说明
 
 1. **BACKLOG 销项**：
-   - 双轨全量验收已全部 PASS；`docs/refactor/BACKLOG.md:201,299`（`NETD-single-instance` 与 `P2-08c` 的 Workbench 可见性条项）可在统筹将本分支合入主干后统一销项。
-   - `docs/refactor/BACKLOG.md:300`（同一 `SMAppService` 标识符跨不同 `.app` 路径重复注册导致的旧 bundle 残留问题，超出本卡范围）已独立登记追踪。
+   - 双轨全量验收已全部 PASS 并已合入 `refactor/p1-03`（合入提交 `43543ff7`）；`docs/refactor/BACKLOG.md` 中 `NETD-single-instance` 与 `P2-08c` 的 Workbench 可见性条项已销项关闭。
+   - `docs/refactor/BACKLOG.md` 中同一 `SMAppService` 标识符跨不同 `.app` 路径重复注册导致的旧 bundle 残留问题（超出本卡范围）继续独立登记追踪。
 2. **已知架构前提（已在 R4–R7 审查记录中明确）**：
    - macOS `launchctl print` 身份观测与随后按 label 发起的 `launchctl kickstart` 属于两次独立外部系统调用（无内核原子 PID-bound kickstart API），当前通过捕获 `(pid, startSeconds, startMicroseconds)` 并在确认执行前复核、禁止缺失身份触发 `-k` 及停止态非破坏性启动将风险收窄至最小。
 3. **提交栈（分支 `swarm-netd-notice-fix-cb332163`，基于 `5f6962a8`，未合入主干/未推送）**：
@@ -197,4 +197,5 @@ grep -rn 'launchAgent.*\.lastError\|DaemonLaunchAgentController.*lastError' App/
    - `d67908e3`: `docs(refactor): add NETD-notice-visibility Codex R1-R7 verdicts, BACKLOG note, and result report`
    - `2ba1f52f`: `test(macos-mesh): activate SwiftUI AX tree and order offscreen windows in NetdNoticeVisibilityUITests`
    - `cfc7cd06`: `test(p2-07): make JumpToLatestPrototypeTests bitmap deterministic across display scales`
-   - 最终 docs-only 提交：补充 R8–R10 审查结论与双轨全量 PASS 验收摘要（零源码变更）。
+   - `fb3086c6`: `docs(refactor): record NETD-notice-visibility Codex R8-R10 verdicts and dual-track PASS acceptance`
+   - 主干合入提交（`refactor/p1-03`）：`43543ff7`（`merge NETD-notice-visibility: orthogonal daemon lifecycle feedback, global NetdNoticeCallout, exit-113 recovery, and scale-independent P2-07 snapshot test`）。

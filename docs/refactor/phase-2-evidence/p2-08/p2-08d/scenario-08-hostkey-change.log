@@ -1,0 +1,34 @@
+# P1-07 Scenario 8: Host key fingerprint change -> prompt -> cancel rejects -> trust & reconnect succeeds
+# HEAD: 5f6962a83684b5291e85c2640d673dd02b9669a1
+# Timestamp: 2026-12-26T01:01:38Z
+# Isolated root: /tmp/airtty-p208d.52wnp6wy
+
+Standalone sshmon-netd + local sshd on 127.0.0.1:61868
+Host Key A fingerprint: SHA256:AYSGOQXNuIPDZxtZ516rorzVaqfzCjOB//DHwage5oU
+Host Key B fingerprint: SHA256:pi1KIsp0Qn4y9hRlH3ldc/9UT/EvTtFD2RWo+BUzgK0
+
+## Step 8.1: Initial connection (Key A) -> hostKeyUnknown -> accept
+Received SSE prompt: {"algorithm": "ssh-ed25519", "attemptId": "DY32EMXUIVWUKIMJ37RZHHU4DH", "echo": false, "fingerprint": "SHA256:AYSGOQXNuIPDZxtZ516rorzVaqfzCjOB//DHwage5oU", "flightId": "JBQWSCPLCOHHELPKNLBZ6CJ4XM", "host": "127.0.0.1", "instruction": "", "kind": "hostKeyUnknown", "port": 61868, "promptId": "pr-c1a3c507f33eabfcd3d8080f14c3e7eb", "promptText": "The authenticity of host '127.0.0.1:61868' can't be established.\nssh-ed25519 key fingerprint is SHA256:AYSGOQXNuIPDZxtZ516rorzVaqfzCjOB//DHwage5oU.\nAre you sure you want to continue connecting?", "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIImkLE19JhdQax1c+gDDrwUm4pmcPdS5VXZujgW5RNNp", "requestIds": ["136adb8e-9b09-44be-85da-bee121c80425"], "serverId": "872cd8df-73bd-4522-8e4d-260231f68621", "sessionId": "ae9db978-fecf-484a-a99f-55dac91ffadd", "title": "\u9a8c\u8bc1\u670d\u52a1\u5668\u4e3b\u673a\u6307\u7eb9", "username": "y"}
+Exec result (Key A): {"httpStatus": 101, "sessionId": "ae9db978-fecf-484a-a99f-55dac91ffadd", "route": {"kind": "lan", "engine": "sshcore", "rttMs": 39, "bypassTUN": false, "observedAt": "2026-12-26T01:01:38.730912Z"}, "stdout": "HOSTKEY_A_OK\n", "stderr": "", "exit": {"exitCode": 0}}
+GET /v1/conn/trust after Key A: [{"id": "7626f6ba8e6be856", "host": "127.0.0.1", "port": 61868, "algorithm": "ssh-ed25519", "fingerprintSHA256": "SHA256:AYSGOQXNuIPDZxtZ516rorzVaqfzCjOB//DHwage5oU", "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIImkLE19JhdQax1c+gDDrwUm4pmcPdS5VXZujgW5RNNp", "source": "app", "addedAt": "2026-12-26T01:01:38Z"}]
+
+## Step 8.2: Rotate sshd host key A -> B on same 127.0.0.1:<port> & evict pooled transport
+POST /v1/conn/servers/872cd8df-73bd-4522-8e4d-260231f68621/evict -> HTTP 200: {"ok": true, "serverId": "872cd8df-73bd-4522-8e4d-260231f68621", "evicted": 1}
+
+## Step 8.3: Reconnect against Key B -> hostKeyChanged prompt -> CANCEL
+Received SSE prompt: {"algorithm": "ssh-ed25519", "attemptId": "BQRG4XTNRRD6R4ZCYCPLG2Z57G", "echo": false, "fingerprint": "SHA256:pi1KIsp0Qn4y9hRlH3ldc/9UT/EvTtFD2RWo+BUzgK0", "flightId": "2ZIHCEIXCEANCPJB7R22SGZ7LV", "host": "127.0.0.1", "instruction": "", "kind": "hostKeyChanged", "port": 61868, "previousAlgorithm": "ssh-ed25519", "previousFingerprint": "SHA256:AYSGOQXNuIPDZxtZ516rorzVaqfzCjOB//DHwage5oU", "promptId": "pr-907e59d63ad703766ca8321bff953a70", "promptText": "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED for '127.0.0.1:61868'!\nPresented ssh-ed25519 key fingerprint: SHA256:pi1KIsp0Qn4y9hRlH3ldc/9UT/EvTtFD2RWo+BUzgK0.\nAccept new host key?", "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILPC7+LM17f8OfUTCg6kJN6cZQqRWXV8ArdflRs93C+H", "requestIds": ["cac37012-5ae6-45a6-b9c8-461fff99e09b"], "serverId": "872cd8df-73bd-4522-8e4d-260231f68621", "sessionId": "52b40c9e-c616-4a55-b2fd-1b7a1c5129fb", "title": "\u8b66\u544a\uff1a\u670d\u52a1\u5668\u4e3b\u673a\u5bc6\u94a5\u5df2\u53d8\u66f4", "username": "y"}
+Exec result after cancel: {"httpStatus": 101, "sessionId": "52b40c9e-c616-4a55-b2fd-1b7a1c5129fb", "route": null, "stdout": "", "stderr": "", "exit": {"error": {"code": "cancelled", "message": "SSH authentication cancelled", "retryable": false}}}
+GET /v1/conn/trust after cancel (Key A must remain pinned): [{"id": "7626f6ba8e6be856", "host": "127.0.0.1", "port": 61868, "algorithm": "ssh-ed25519", "fingerprintSHA256": "SHA256:AYSGOQXNuIPDZxtZ516rorzVaqfzCjOB//DHwage5oU", "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIImkLE19JhdQax1c+gDDrwUm4pmcPdS5VXZujgW5RNNp", "source": "app", "addedAt": "2026-12-26T01:01:38Z"}]
+
+## Step 8.4: Verify POST /v1/conn/trust replace=false returns HTTP 409 (hostKeyChanged)
+POST /v1/conn/trust (replace=false) -> HTTP 409: {"code": "hostKeyChanged", "message": "host key changed", "retryable": false, "stage": "hostIdentity"}
+
+## Step 8.5: Reconnect against Key B -> fresh hostKeyChanged prompt -> TRUST
+Received fresh SSE prompt: {"algorithm": "ssh-ed25519", "attemptId": "4VIDEOIYVQXYRDUYXK6HU4RXVG", "echo": false, "fingerprint": "SHA256:pi1KIsp0Qn4y9hRlH3ldc/9UT/EvTtFD2RWo+BUzgK0", "flightId": "GINOX5TMNZ5PRWQHSISQ2XXB5D", "host": "127.0.0.1", "instruction": "", "kind": "hostKeyChanged", "port": 61868, "previousAlgorithm": "ssh-ed25519", "previousFingerprint": "SHA256:AYSGOQXNuIPDZxtZ516rorzVaqfzCjOB//DHwage5oU", "promptId": "pr-1d2b26fe66ba2f4bd1f7822e27d3e1dd", "promptText": "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED for '127.0.0.1:61868'!\nPresented ssh-ed25519 key fingerprint: SHA256:pi1KIsp0Qn4y9hRlH3ldc/9UT/EvTtFD2RWo+BUzgK0.\nAccept new host key?", "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILPC7+LM17f8OfUTCg6kJN6cZQqRWXV8ArdflRs93C+H", "requestIds": ["434643dc-e2ec-47e0-8129-61df2ec48973"], "serverId": "872cd8df-73bd-4522-8e4d-260231f68621", "sessionId": "89cd0a4e-59a6-4fff-ac32-57d872422da2", "title": "\u8b66\u544a\uff1a\u670d\u52a1\u5668\u4e3b\u673a\u5bc6\u94a5\u5df2\u53d8\u66f4", "username": "y"}
+Exec result on trust-replacement attempt (K5-4): {"httpStatus": 101, "sessionId": "89cd0a4e-59a6-4fff-ac32-57d872422da2", "route": null, "stdout": "", "stderr": "", "exit": {"error": {"code": "policyDenied", "message": "SSH connection invalidated", "retryable": false}}}
+GET /v1/conn/trust after trust (Key B must replace Key A): [{"id": "509dd2f94d082712", "host": "127.0.0.1", "port": 61868, "algorithm": "ssh-ed25519", "fingerprintSHA256": "SHA256:pi1KIsp0Qn4y9hRlH3ldc/9UT/EvTtFD2RWo+BUzgK0", "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILPC7+LM17f8OfUTCg6kJN6cZQqRWXV8ArdflRs93C+H", "source": "app", "addedAt": "2026-12-26T01:01:38Z"}]
+
+## Step 8.6: Reconnect against Key B after trust replacement (fresh handshake, zero prompts)
+Reconnect exec result (Key B): {"httpStatus": 101, "sessionId": "14b9f5dc-27f0-4053-baf0-515b9593ba88", "route": {"kind": "lan", "engine": "sshcore", "rttMs": 31, "bypassTUN": false, "observedAt": "2026-12-26T01:01:38.818181Z"}, "stdout": "HOSTKEY_B_RECONNECT_OK\n", "stderr": "", "exit": {"exitCode": 0}}
+
+SCENARIO 8 VERDICT: PASS

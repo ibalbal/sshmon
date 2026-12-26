@@ -1,0 +1,111 @@
+# Stage 1 & Stage 2 Symbol Deletion Audit
+# HEAD: 5f6962a83684b5291e85c2640d673dd02b9669a1
+
+## 1. Code scope (mesh/ App/ Packages/) - git grep -w
+### MeshLinkType (matches=0)
+(0 matches)
+
+### SSHEngineMode (matches=0)
+(0 matches)
+
+### MobileChannelTransport (matches=0)
+(0 matches)
+
+### resolvesToBypass (matches=0)
+(0 matches)
+
+### bootstrapDirectClientSSHIfNeeded (matches=0)
+(0 matches)
+
+### NativeSSHPromptBridge (matches=0)
+(0 matches)
+
+### dialTCPForLane (matches=0)
+(0 matches)
+
+### parseNetstat (matches=0)
+(0 matches)
+
+### LocalPTYMasterIO (matches=0)
+(0 matches)
+
+### LocalPTYProcessTransport (matches=0)
+(0 matches)
+
+### MobileTerminalRowShaper (matches=0)
+(0 matches)
+
+### PersistentPTYSessionStore (matches=0)
+(0 matches)
+
+## 2. Prefix/substring check for parseNetstat* (mesh/ App/ Packages/) - git grep
+### parseNetstat* (matches=0)
+(0 matches)
+
+## 3. SwiftTerm LocalProcess references in App/ - git grep -w LocalProcess -- App/
+### LocalProcess in App/ (matches=0)
+(0 matches)
+
+## 4. Full-repo (excluding docs/) - git grep -w (to catch Windows or other clients)
+### MeshLinkType [non-docs] (matches=24)
+windows/src/SSHMon.App/ViewModels/AppViewModel.cs:1955:            return (true, peer.LinkType == MeshLinkType.Direct
+windows/src/SSHMon.App/Views/MeshNetworkView.xaml.cs:231:            : peer.LinkType == MeshLinkType.Direct ? "MintBrush" : "CopperBrush");
+windows/src/SSHMon.App/Views/MeshNetworkView.xaml.cs:276:                    MeshLinkType.Direct => peer.RttMillis > 0 ? $"P2P 直连 · {peer.RttMillis}ms" : "P2P 直连",
+windows/src/SSHMon.App/Views/MeshNetworkView.xaml.cs:277:                    MeshLinkType.Relay => peer.RttMillis > 0 ? $"中继 Relay · {peer.RttMillis}ms" : "中继 Relay",
+windows/src/SSHMon.App/Views/MeshNetworkView.xaml.cs:282:            : peer.LinkType == MeshLinkType.Direct ? "MintSoftBrush"
+windows/src/SSHMon.App/Views/MeshNetworkView.xaml.cs:283:            : peer.LinkType == MeshLinkType.Relay ? "CopperSoftBrush" : "CardElevatedBrush";
+windows/src/SSHMon.App/Views/MeshNetworkView.xaml.cs:286:            : peer.LinkType == MeshLinkType.Direct ? "MintBrush"
+windows/src/SSHMon.App/Views/MeshNetworkView.xaml.cs:287:            : peer.LinkType == MeshLinkType.Relay ? "CopperBrush" : "TextMutedBrush";
+windows/src/SSHMon.App/Views/MeshNetworkView.xaml.cs:408:            if (peer.LinkType == MeshLinkType.Relay && peer.Node.Online && !peer.KeyConflict)
+windows/src/SSHMon.Core/Demo/DemoFleetService.cs:352:                LinkType = MeshLinkType.Direct,
+windows/src/SSHMon.Core/Demo/DemoFleetService.cs:358:                LinkType = MeshLinkType.Relay,
+windows/src/SSHMon.Core/Mesh/MeshDaemonController.cs:144:            MeshLinkType.Direct => $"🟢 P2P 直连 · {Math.Max(1, peer.RttMillis)}ms",
+windows/src/SSHMon.Core/Mesh/MeshDaemonController.cs:145:            MeshLinkType.Relay => $"🟡 加密中继 · {Math.Max(1, peer.RttMillis)}ms",
+windows/src/SSHMon.Core/Mesh/MeshModels.cs:28:public enum MeshLinkType
+windows/src/SSHMon.Core/Mesh/MeshModels.cs:255:    public MeshLinkType LinkType { get; init; } = MeshLinkType.Disconnected;
+windows/src/SSHMon.Core/Mesh/MeshModels.cs:908:internal sealed class MeshLinkTypeConverter : JsonConverter<MeshLinkType>
+windows/src/SSHMon.Core/Mesh/MeshModels.cs:910:    public override MeshLinkType Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+windows/src/SSHMon.Core/Mesh/MeshModels.cs:913:            "direct" => MeshLinkType.Direct,
+windows/src/SSHMon.Core/Mesh/MeshModels.cs:914:            "relay" => MeshLinkType.Relay,
+windows/src/SSHMon.Core/Mesh/MeshModels.cs:915:            _ => MeshLinkType.Disconnected
+windows/src/SSHMon.Core/Mesh/MeshModels.cs:918:    public override void Write(Utf8JsonWriter writer, MeshLinkType value, JsonSerializerOptions options) =>
+windows/src/SSHMon.Core/Mesh/MeshModels.cs:921:            MeshLinkType.Direct => "direct",
+windows/src/SSHMon.Core/Mesh/MeshModels.cs:922:            MeshLinkType.Relay => "relay",
+windows/tests/SSHMon.Tests/Core/SftpAndMeshTests.cs:112:                    LinkType = MeshLinkType.Direct,
+
+### SSHEngineMode [non-docs] (matches=0)
+(0 matches)
+
+### MobileChannelTransport [non-docs] (matches=0)
+(0 matches)
+
+### resolvesToBypass [non-docs] (matches=0)
+(0 matches)
+
+### bootstrapDirectClientSSHIfNeeded [non-docs] (matches=0)
+(0 matches)
+
+### NativeSSHPromptBridge [non-docs] (matches=0)
+(0 matches)
+
+### dialTCPForLane [non-docs] (matches=0)
+(0 matches)
+
+### parseNetstat [non-docs] (matches=0)
+(0 matches)
+
+### LocalPTYMasterIO [non-docs] (matches=0)
+(0 matches)
+
+### LocalPTYProcessTransport [non-docs] (matches=0)
+(0 matches)
+
+### MobileTerminalRowShaper [non-docs] (matches=0)
+(0 matches)
+
+### PersistentPTYSessionStore [non-docs] (matches=0)
+(0 matches)
+
+## 5. Check LocalProcess across Packages/SSHMonKit/ (informational)
+### LocalProcess in Packages/SSHMonKit/ (matches=0)
+(0 matches)

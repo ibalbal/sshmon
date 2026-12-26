@@ -1,0 +1,59 @@
+# Targeted real-process Go tests for P1-07 Scenarios 6, 8, 12
+# HEAD: 5f6962a83684b5291e85c2640d673dd02b9669a1
+# Timestamp: 2026-12-26T00:54:30Z
+
+=== [1/3] mesh/conn: ProxyCommand (Q28), OpenSSH ProxyJump/fallback, TrustStore hostKeyChanged ===
+=== RUN   TestProxyCommandExpansion
+--- PASS: TestProxyCommandExpansion (0.00s)
+=== RUN   TestPlanNativeProxyCommand
+--- PASS: TestPlanNativeProxyCommand (0.00s)
+=== RUN   TestPlannerNestedProxyJump
+--- PASS: TestPlannerNestedProxyJump (0.00s)
+=== RUN   TestPlannerOpenSSHProxyDirectivePrecedence
+=== RUN   TestPlannerOpenSSHProxyDirectivePrecedence/command_first
+=== RUN   TestPlannerOpenSSHProxyDirectivePrecedence/jump_first
+=== RUN   TestPlannerOpenSSHProxyDirectivePrecedence/command_none
+=== RUN   TestPlannerOpenSSHProxyDirectivePrecedence/jump_none
+--- PASS: TestPlannerOpenSSHProxyDirectivePrecedence (0.04s)
+    --- PASS: TestPlannerOpenSSHProxyDirectivePrecedence/command_first (0.01s)
+    --- PASS: TestPlannerOpenSSHProxyDirectivePrecedence/jump_first (0.01s)
+    --- PASS: TestPlannerOpenSSHProxyDirectivePrecedence/command_none (0.01s)
+    --- PASS: TestPlannerOpenSSHProxyDirectivePrecedence/jump_none (0.01s)
+=== RUN   TestProxyCommandPipeLifecycle
+--- PASS: TestProxyCommandPipeLifecycle (0.03s)
+=== RUN   TestProxyCommandStderrSanitizedBounded
+--- PASS: TestProxyCommandStderrSanitizedBounded (0.01s)
+=== RUN   TestDialOpenSSHProxyHalfClose
+--- PASS: TestDialOpenSSHProxyHalfClose (0.01s)
+=== RUN   TestProxyCommandSSHCoreHandshake
+--- PASS: TestProxyCommandSSHCoreHandshake (0.02s)
+=== RUN   TestTrustStoreVerifyAcceptAndReset
+--- PASS: TestTrustStoreVerifyAcceptAndReset (0.00s)
+=== RUN   TestTrustStoreHostKeyCallback
+--- PASS: TestTrustStoreHostKeyCallback (0.00s)
+PASS
+ok  	sshmon/mesh/conn	0.630s
+
+=== [2/3] mesh/connsvc: OpenSSH direct-dial native ProxyCommand, 3-hop real sshd ProxyJump, SSHCore hostKeyChanged prompt ===
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    openssh_integration_test.go:88: GET /v1/conn/internal/dial AirTTY-Protocol absent, helper credential only
+--- PASS: TestOpenSSHInternalDialNativeProxy (2.33s)
+=== RUN   TestP209R34ProxyJumpCertificate
+    openssh_integration_test.go:88: GET /v1/conn/internal/dial AirTTY-Protocol absent, helper credential only
+    openssh_integration_test.go:88: POST /v1/conn/internal/askpass AirTTY-Protocol absent, helper credential only
+--- PASS: TestP209R34ProxyJumpCertificate (0.44s)
+=== RUN   TestSSHCoreHostKeyPromptMovesToNextAttachment
+--- PASS: TestSSHCoreHostKeyPromptMovesToNextAttachment (0.02s)
+PASS
+ok  	sshmon/mesh/connsvc	3.351s
+
+=== [3/3] mesh/connsvc/openssh: known_hosts app-first & hostKeyChanged rejection ===
+=== RUN   TestOpenSSHKnownHostsAppFirstBehavior
+--- PASS: TestOpenSSHKnownHostsAppFirstBehavior (0.03s)
+=== RUN   TestOpenSSHUsesIndependentKnownHostsForJumpHops
+--- PASS: TestOpenSSHUsesIndependentKnownHostsForJumpHops (0.00s)
+PASS
+ok  	sshmon/mesh/connsvc/openssh	0.559s
+
+ALL TARGETED GO REAL-PROCESS TESTS PASSED
+EXIT_CODE=0

@@ -197,8 +197,8 @@
 - **访客 PTY ID 与旧的删除失败记录冲突**（05D-2 审查 P0 → P2）：ID 由客户端随机生成（UUID，或 `mpty-` 加 96 位随机数），只有故意构造才会冲突，这不在同用户威胁模型之内。
 - **移除主机期间登录状态变化，清理被静默跳过**（`AppModel+TerminalHostRemoval.swift:45-49`）：配置已经删除，但本机历史可能有残留，应改为「清理未完成」时保留可重试的记录。
 
-### P2 · NETD-single-instance 遗留（Claude 2026-12-23）
-- 「立即重启」横幅（pendingRestart / target=localNetd）目前只在组网页显示。05D-2 合入后，改为在工作台窗口全局可见。当 App 已更新而 netd 还在等待重启时，用户必须能在任意窗口看到原因。（`NETD-notice-visibility` 已在分支实现，待双轨实机/GUI 门禁验证后关闭。）
+### ~~P2 · NETD-single-instance 遗留（Claude 2026-12-23）~~ → ✅ NETD-notice-visibility 合入 43543ff7
+- ~~「立即重启」横幅（pendingRestart / target=localNetd）目前只在组网页显示。05D-2 合入后，改为在工作台窗口全局可见。当 App 已更新而 netd 还在等待重启时，用户必须能在任意窗口看到原因。~~ → ✅ 已在 `NETD-notice-visibility`（合入 `43543ff7`，direct `20261226-143641-5633` / mas `20261226-145607-39064` PASS）统一经 `NetdNoticeCallout` 在 Workbench 顶部条、登录/2FA 弹窗与组网页全局呈现。
 
 ### P2 · 05D-2 / netd 最终审查遗留（Claude 2026-12-23）
 - **删除失败行的角色**（05D-2 返工第 7 项，移出本卡）：Directory 为未验证宿主生成的 retryRemoval 行，`callerRole` 硬编码为 `.owner`。目前这类行只有 retryRemoval 一个动作，不会提权，但不符合 C14。修法：`TerminalRemovalFailure` 记录角色，需要 Claude 先修订接口；06D 合入后再做。
@@ -296,7 +296,7 @@
   - 更好的做法：改用非阻塞 FIFO，直接复用 `SpawnedDaemonHandle.swift:66–81` 已有的退出事件，删掉退出码文件和目录监听。
   - 另外 `AirTTYNetdLifecycleTestSupport.swift:105–112,321–325`：kickstart 抛错时也会被记录，之后假客户端照样返回 8801，可能导致假通过。应答是否就绪要单独控制。
 - **P2 · 崩溃后上次画面缺尾段**（2026-12-24，P2-08c）：随 App 模式下强杀 App，恢复的「上次画面 · 只读」缺少强杀前约 15 秒的输出，且无缺口提示（证据 `phase-2-evidence/p2-08/e2e-mac.md`）。查存档写入节奏，决定是缩短间隔还是提示「最后 N 秒可能缺失」。
-- **P2 · 后台运行提示不可发现**（2026-12-24，P2-08c）：`NetdNoticeCallout` 只在 设置 → 组网与协作 中渲染（`MeshNetworkView.swift:203`），主窗口看不到「允许后台运行，退出 App 后也能保留本机会话」。（`NETD-notice-visibility` 已在分支实现顶栏 `.workbenchStrip` 呈现，待双轨实机/GUI 门禁验证后关闭。）
+- ✅ **（NETD-notice-visibility 已修，合入 `43543ff7`）P2 · 后台运行提示不可发现**（2026-12-24，P2-08c）：~~`NetdNoticeCallout` 只在 设置 → 组网与协作 中渲染（`MeshNetworkView.swift:203`），主窗口看不到「允许后台运行，退出 App 后也能保留本机会话」。~~ 已在 `NETD-notice-visibility`（合入 `43543ff7`，direct `20261226-143641-5633` / mas `20261226-145607-39064` PASS）通过 Workbench 顶栏 `.workbenchStrip` 与登录/2FA 弹窗统一呈现。
 - **P2 · 同 `CFBundleVersion` 多副本并存时的 `SMAppService` 跨路径重绑**（2026-12-26，NETD-notice-visibility）：当同一台 Mac 同时存在两个同 `CFBundleIdentifier`/`CFBundleVersion` 的已签名 `.app` 副本且旧副本曾注册 `com.airtty.netd` 时，`kickstart -k` 会拉起旧副本的 `sshmon-netd`。现已通过 `restartNetd` 明确提示用户前往「系统设置 → 登录项」关闭旧副本，且 `kickstart` 返回 113（launchd 缺 job）时自动经 `SMAppService.register()` / `unregister()+register()` 重提；是否对「运行中且仍指向旧副本」场景执行跨路径 `SMAppService` 重绑，需实机核验不误撤登录项授权后再评估。
 - **P2 · 标签标题被 TUI 文字污染**（2026-12-24，P2-08c）：运行 claude 时，标签和侧栏标题变成信任提示里的选项文字「No, exit Yes, I trust this folder」。标题推断应只取 shell 集成标记的命令行（OSC 133 B→C 之间），不应取全屏程序的屏幕内容。
 - **P2 · 提示符跳转菜单无目标仍可点**（2026-12-24，MAC-host-binding Codex 审查）：`SSHShellView+ContextMenu.swift` 中「上 / 下一个提示符」在没有可跳转的提示符时仍然可以点击，属于零假按钮问题，早已存在。应在没有目标时禁用。

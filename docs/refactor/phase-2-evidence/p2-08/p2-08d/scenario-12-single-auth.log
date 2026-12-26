@@ -1,0 +1,27 @@
+# P1-07 Scenario 12 (Q47): Simultaneous Terminal (PTY) + SFTP + Monitor -> strictly 1 auth
+# HEAD: 5f6962a83684b5291e85c2640d673dd02b9669a1
+# Timestamp: 2026-12-26T01:01:38Z
+# Isolated root: /tmp/airtty-p208d.52wnp6wy
+
+Standalone sshmon-netd + local sshd on 127.0.0.1:61942 (publickey-only, internal-sftp)
+
+## Concurrent stream verification (all 3 launched simultaneously via Barrier(3)):
+PTY:     {"route": {"kind": "lan", "engine": "sshcore", "rttMs": 34, "bypassTUN": false, "observedAt": "2026-12-26T01:01:38.960177Z"}, "markerSeen": true}
+SFTP:    {"version": 3, "realpathDot": "/Users/y"}
+Monitor: {"routeLine": "SM2\t{\"kind\":\"route\",\"route\":{\"kind\":\"lan\",\"engine\":\"sshcore\",\"rttMs\":34,\"bypassTUN\":false,\"observedAt\":\"2026-12-26T01:01:38.960174Z\"}}", "sampleLine": "SM2\t{\"kind\":\"sample\",\"marker\":\"Q47_MON_VERIFIED\"}"}
+
+## Authentication & transport counts (Q47 hard invariant: must all be 1):
+sshd TCP connections accepted:     1
+sshd 'Accepted publickey' count:   1
+netd SSE credential prompt count:  1
+
+## SSE credential prompt payload(s):
+{"attemptId": "YJ7PQJWCE7CDV74EYGJNEWUJD4", "credentialRevision": "4ef128c8-1d1b-4a22-bf08-7802d52be1a3", "endpoint": {"index": 0, "role": "target", "recordId": "92b5e87a-8e0c-4d23-a36b-8f8c6849b2bd", "host": "127.0.0.1", "port": 61942, "username": "y"}, "flightId": "CTKPUZDB3WZNRUB23IQWQO6RCI", "kind": "credential", "need": ["privateKey"], "promptId": "pr-cdceff331630ec8a55301ea10416c646", "requestIds": ["800a6ea8-6300-4540-bdd7-9ef5a2f94853", "411ab648-3587-4e58-8202-89c870b64165", "a758a1ee-8736-4407-880e-735c93591018"], "serverId": "92b5e87a-8e0c-4d23-a36b-8f8c6849b2bd"}
+
+## Raw sshd -e log lines:
+  Accepted publickey for y from 127.0.0.1 port 61947 ssh2: ED25519 SHA256:2davedZ9yHDUo3XYGQuMkwc9VivI6TQiGQnjjvMAMUY
+  BSM audit: bsm_audit_session_setup: setaudit_addr failed: Operation not permitted
+  Attempt to write login records by non-root user (aborting)
+  Attempt to write login records by non-root user (aborting)
+
+SCENARIO 12 VERDICT: PASS
