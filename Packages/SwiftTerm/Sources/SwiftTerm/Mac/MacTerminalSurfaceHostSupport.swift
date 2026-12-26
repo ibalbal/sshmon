@@ -12,11 +12,17 @@ final class MacTerminalDirectMetalBackingView: NSView {
     let metalLayer: CAMetalLayer
     let layerID: UInt64
 
-    init(frame frameRect: NSRect, metalLayer: CAMetalLayer, layerID: UInt64) {
+    init(
+        frame frameRect: NSRect,
+        metalLayer: CAMetalLayer,
+        layerID: UInt64,
+        layerContentsPlacement: NSView.LayerContentsPlacement = .topLeft
+    ) {
         self.metalLayer = metalLayer
         self.layerID = layerID
         super.init(frame: frameRect)
         self.wantsLayer = true
+        self.layerContentsPlacement = layerContentsPlacement
         self.layerContentsRedrawPolicy = .duringViewResize
         self.autoresizingMask = [.width, .height]
     }

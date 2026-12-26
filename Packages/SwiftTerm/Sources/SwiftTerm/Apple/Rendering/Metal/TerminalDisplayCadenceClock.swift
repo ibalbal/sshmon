@@ -8,6 +8,26 @@ import os
 import AppKit
 #endif
 
+public extension TerminalLayerContentsGravity {
+    var caLayerContentsGravity: CALayerContentsGravity {
+        switch self {
+        case .resize: .resize
+        case .topLeft: .topLeft
+        case .bottomLeft: .bottomLeft
+        }
+    }
+
+    #if os(macOS)
+    var nsViewLayerContentsPlacement: NSView.LayerContentsPlacement {
+        switch self {
+        case .resize: .scaleAxesIndependently
+        case .topLeft: .topLeft
+        case .bottomLeft: .bottomLeft
+        }
+    }
+    #endif
+}
+
 public extension TerminalMetalLayerConfiguration {
     /// Applies this layer configuration to a `CAMetalLayer` on the host/UI thread (B1/B2/§5.2.1).
     func apply(to layer: CAMetalLayer) {
@@ -16,6 +36,7 @@ public extension TerminalMetalLayerConfiguration {
         layer.presentsWithTransaction = presentsWithTransaction
         layer.framebufferOnly = framebufferOnly
         layer.isOpaque = isOpaque
+        layer.contentsGravity = contentsGravity.caLayerContentsGravity
         #if os(macOS)
         layer.displaySyncEnabled = displaySyncEnabled
         layer.wantsExtendedDynamicRangeContent = wantsExtendedDynamicRangeContent

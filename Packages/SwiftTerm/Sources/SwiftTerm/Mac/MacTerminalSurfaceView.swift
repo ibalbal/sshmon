@@ -209,6 +209,7 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
         weakBox.view = self
 
         self.wantsLayer = true
+        self.layerContentsPlacement = layerConfiguration.contentsGravity.nsViewLayerContentsPlacement
         self.layerContentsRedrawPolicy = .duringViewResize
         CATransaction.begin()
         CATransaction.setDisableActions(true)

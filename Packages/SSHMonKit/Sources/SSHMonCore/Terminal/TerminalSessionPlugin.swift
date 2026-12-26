@@ -47,6 +47,36 @@ public struct TerminalSessionState: Sendable, Equatable {
         default: return false
         }
     }
+    /// True resize permission distinguishing confirmed controller, shared writer, and non-resizable states
+    /// (`mesh/ptyhost/attach_input.go:124-132`). Live-attached only (reconnecting/history-only cannot resize).
+    public var resizePermission: TerminalResizePermission {
+        guard !isHistoryOnly, case .attached = link, let control = controlState else {
+            return .none
+        }
+        if control.role == .controller {
+            return .controller
+        }
+        if control.writeMode == "shared" {
+            return .sharedWriter
+        }
+        return .none
+    }
+    public var canResize: Bool { resizePermission.canResize }
+    /// Immutable Core-owned facts consumed synchronously by stateless `ViewportFit.resolve(...)`.
+    public var viewportFitFacts: ViewportFitFacts {
+        let attached: Bool
+        if !isHistoryOnly, case .attached = link {
+            attached = true
+        } else {
+            attached = false
+        }
+        return ViewportFitFacts(
+            isLiveAttached: attached,
+            authoritativeGrid: gridSize,
+            controlRole: controlRole,
+            resizePermission: resizePermission
+        )
+    }
     public var inputNotice: TerminalInputNotice? = nil
     public var checkpoint: TerminalCheckpointStatus = TerminalCheckpointStatus()
     public var isHistoryOnly: Bool = false
