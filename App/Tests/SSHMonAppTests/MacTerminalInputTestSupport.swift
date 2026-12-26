@@ -45,6 +45,7 @@ final class StubMacTerminalSurfaceHost: NSView, MacTerminalSurfaceHosting {
     var hostedSurfaceView: NSView? { self }
     var renderSurface: TerminalRenderSurface?
     var hostedRenderSurface: TerminalRenderSurface? { renderSurface }
+    private(set) var isSurfaceBound = false
     var latestPresentedSnapshot: TerminalPresentedSnapshot?
     weak var eventDelegate: (any MacTerminalViewEventDelegate)?
 
@@ -73,10 +74,12 @@ final class StubMacTerminalSurfaceHost: NSView, MacTerminalSurfaceHosting {
     required init?(coder: NSCoder) { nil }
 
     func bind(source: TerminalRenderSource, clearColor: TerminalLinearColor) {
+        isSurfaceBound = true
         boundSourceIDs.append(source.sourceID)
     }
 
     func unbind() {
+        isSurfaceBound = false
         unbindCount += 1
         latestPresentedSnapshot = nil
     }

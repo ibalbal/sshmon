@@ -55,7 +55,12 @@ extension MacTerminalFlickerStructuralTests {
         let ptyB = try await openAirTTYTestTerminal(remoteB, using: serviceB, route: route)
 
         let resizesA = OSAllocatedUnfairLock(initialState: [TerminalSize]())
-        ptyA.setResizeAction { sz in resizesA.withLock { $0.append(sz) } }
+        let (resizeStreamA, resizeContA) = AsyncStream<TerminalSize>.makeStream()
+        defer { resizeContA.finish() }
+        ptyA.setResizeAction { sz in
+            resizesA.withLock { $0.append(sz) }
+            resizeContA.yield(sz)
+        }
         let resizesB = OSAllocatedUnfairLock(initialState: [TerminalSize]())
         let (resizeStreamB, resizeContB) = AsyncStream<TerminalSize>.makeStream()
         defer { resizeContB.finish() }
@@ -96,10 +101,11 @@ extension MacTerminalFlickerStructuralTests {
         XCTAssertTrue(remoteA.terminal.superview === containerLocal)
         XCTAssertNil(localA.terminal.superview)
         let mountedSizeA = remoteA.localViewportCapacity
-        try await waitForAirTTYTerminalState("tabA mount resize committed before switching to tabB") {
-            resizesA.withLock { $0.last == mountedSizeA }
+        try await nextAirTTYTestEvent(resizeStreamA, "tabA mount resize committed before switching to tabB") {
+            $0 == mountedSizeA
         }
         await remoteA.core?.waitUntilParserIdle()
+        XCTAssertEqual(resizesA.withLock { $0.last }, mountedSizeA)
 
         // 2. Remote A -> Remote B unmounts A (real tab in `tabs`), reuses exact same container, and settles B's mount.
         hosting.rootView = WorkbenchTerminalStageHost(configuration: remoteConfig(for: remoteB))
@@ -107,10 +113,11 @@ extension MacTerminalFlickerStructuralTests {
         XCTAssertTrue(remoteB.terminal.superview === containerLocal)
         XCTAssertNil(remoteA.terminal.superview, "Hidden background tab A must be unmounted")
         let mountedSizeB = remoteB.localViewportCapacity
-        try await waitForAirTTYTerminalState("tabB mount resize committed before window resize") {
-            resizesB.withLock { $0.last == mountedSizeB }
+        try await nextAirTTYTestEvent(resizeStreamB, "tabB mount resize committed before window resize") {
+            $0 == mountedSizeB
         }
         await remoteB.core?.waitUntilParserIdle()
+        XCTAssertEqual(resizesB.withLock { $0.last }, mountedSizeB)
 
         // Drain any mount resize events from B's stream and record clean baseline AFTER both mounts settled!
         let baselineCountA = resizesA.withLock { $0.count }
@@ -119,16 +126,17 @@ extension MacTerminalFlickerStructuralTests {
         let hiddenSurfaceLayoutRevA = remoteA.surfaceView.presentationState.layout.layoutRevision
 
         // Resize visible stage window -> wait for B to receive the EXACT new target size!
+        window.setContentSize(NSSize(width: 960, height: 540))
         hosting.frame = NSRect(x: 0, y: 0, width: 960, height: 540)
         hosting.layoutSubtreeIfNeeded()
         let resizedSizeB = remoteB.localViewportCapacity
         XCTAssertNotEqual(resizedSizeB, mountedSizeB)
-        while true {
-            let received = try await nextAirTTYTestEvent(resizeStreamB, "visible tab B received post-resize size")
-            if received == resizedSizeB { break }
+        try await nextAirTTYTestEvent(resizeStreamB, "visible tab B received post-resize size") {
+            $0 == resizedSizeB
         }
         await remoteB.core?.waitUntilParserIdle()
         await remoteA.core?.waitUntilParserIdle()
+        XCTAssertEqual(resizesB.withLock { $0.last }, resizedSizeB)
 
         XCTAssertNil(remoteA.terminal.superview, "Hidden tab A must remain unmounted after window resize")
         XCTAssertEqual(resizesA.withLock { $0.count }, baselineCountA, "Hidden tab A must receive ZERO transport resizes")
@@ -201,34 +209,61 @@ extension MacTerminalFlickerStructuralTests {
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
 
-        // 1. Pre-visible focus cancellation: request pending focus on primary before window is visible,
-        //    then switch logical focus to unstarted companion BEFORE window becomes visible/key.
+        // 1. Default NSWindow (`initialFirstResponder == nil`) + pre-visible focus cancellation:
+        //    request pending focus on primary, switch logical focus to unstarted companion BEFORE window
+        //    appears, then orderFront + key transition must preserve companion focus and keep primary unfocused.
         primary.terminal.requestFocusWhenAttached()
+        XCTAssertTrue(primary.terminal.pendingFocusOnAttach)
         primary.splitContainer.focus(companion.id, makeFirstResponder: true)
         XCTAssertEqual(primary.splitContainer.focusedSessionID, companion.id)
+        XCTAssertFalse(primary.terminal.pendingFocusOnAttach)
 
         window.orderFront(nil)
         primary.terminal.handleWindowKeyStateChanged(isKey: true)
-        XCTAssertFalse(window.firstResponder === primary.terminal, "Cancelled pending focus on primary must NOT fire when window becomes visible/key")
-        XCTAssertFalse(window.firstResponder === companion.terminal, "Hidden unstarted canvas must NOT become responder")
+        XCTAssertEqual(primary.splitContainer.focusedSessionID, companion.id)
+        XCTAssertFalse(primary.terminal.ownsInputResponder, "Default orderFront + cancelled pending focus must NOT focus primary or its surface")
+        XCTAssertFalse(companion.terminal.ownsInputResponder, "Hidden unstarted canvas or its surface must NOT become responder")
 
         // 2. Verify empty corner inside companion's half (x=780, y=20) is covered by the full-area unstarted overlay.
         let emptyCornerHit = hosting.hitTest(NSPoint(x: 780, y: 20))
         XCTAssertNotNil(emptyCornerHit)
         XCTAssertFalse(emptyCornerHit === companion.terminal || emptyCornerHit?.isDescendant(of: companion.terminal) == true)
 
-        // 3. Started primary accepts first responder; keyboard cycle to unstarted companion resigns primary
-        //    and blocks both acceptsFirstResponder and direct becomeFirstResponder() on unstarted companion!
+        // 3. Started primary accepts first responder (including child NSTextField field editor); switching to
+        //    unstarted companion resigns both terminal & descendant field editor and blocks unstarted responder.
         primary.splitContainer.focus(primary.id, makeFirstResponder: true)
         XCTAssertTrue(window.firstResponder === primary.terminal)
+        let findField = NSTextField(frame: NSRect(x: 8, y: 8, width: 120, height: 22))
+        primary.terminal.addSubview(findField)
+        defer { findField.removeFromSuperview() }
+        _ = window.makeFirstResponder(findField)
+        XCTAssertTrue(primary.terminal.ownsInputResponder)
 
         primary.splitContainer.focusNextPane()
         XCTAssertEqual(primary.splitContainer.focusedSessionID, companion.id)
-        XCTAssertFalse(window.firstResponder === primary.terminal, "Old started pane must resign responder on pane switch")
+        XCTAssertFalse(primary.terminal.ownsInputResponder, "Old started pane & child field editor must resign on pane switch")
         XCTAssertFalse(window.firstResponder === companion.terminal, "Hidden unstarted canvas must NOT take responder focus")
         XCTAssertFalse(companion.terminal.acceptsFirstResponder)
         XCTAssertFalse(companion.terminal.becomeFirstResponder())
-        XCTAssertFalse(window.makeFirstResponder(companion.terminal))
+        XCTAssertFalse(companion.surfaceView.acceptsFirstResponder)
+        XCTAssertFalse(companion.surfaceView.becomeFirstResponder())
+        _ = window.makeFirstResponder(companion.terminal)
+        _ = window.makeFirstResponder(companion.surfaceView)
+        XCTAssertFalse(companion.terminal.ownsInputResponder, "Direct makeFirstResponder on shell or hosted surface must NOT focus unstarted canvas")
+
+        // 3B. Direct `tabState.status` and `canvasState.setHasStarted` transitions preserve single-owner responder isolation.
+        companion.tabState.status = .connected
+        XCTAssertTrue(companion.isCanvasInteractive && companion.terminal.acceptsFirstResponder)
+        _ = window.makeFirstResponder(companion.terminal)
+        XCTAssertTrue(companion.terminal.ownsInputResponder)
+        companion.tabState.status = .ended
+        XCTAssertFalse(companion.isCanvasInteractive || companion.terminal.ownsInputResponder)
+        companion.tabState.status = .idle
+        companion.canvasState.setHasStarted(true)
+        _ = window.makeFirstResponder(companion.terminal)
+        XCTAssertTrue(companion.terminal.ownsInputResponder)
+        companion.canvasState.setHasStarted(false)
+        XCTAssertFalse(companion.isCanvasInteractive || companion.terminal.ownsInputResponder)
 
         // 4. Production `stageView.connectPane(companion)` starts companion and automatically hands off responder focus!
         stageView.connectPane(companion)
@@ -315,6 +350,26 @@ extension MacTerminalFlickerStructuralTests {
             },
             "First mount configuration sequence must use target 1x window scale and final grid"
         )
+
+        // 1B. Window close (`unbindSurface()`) + un-held offscreen `rebindSurfaceIfNeeded()` + reopen
+        //     must emit ZERO commits offscreen (even with `!geometrySuspended`) and EXACTLY ONE 1x commit on attach.
+        let reopenBaselineRev = shellA.engineConfigRevision
+        let reopenBaselineConfigs = driverA.appliedConfigurations.count
+        shellA.unbindSurface()
+        shellA.removeFromSuperview()
+        XCTAssertNil(shellA.window)
+        XCTAssertFalse(shellA.geometrySuspended)
+        shellA.rebindSurfaceIfNeeded()
+        XCTAssertTrue(shellA.surfaceHost?.isSurfaceBound == true)
+        XCTAssertEqual(shellA.engineConfigRevision, reopenBaselineRev, "Offscreen rebind without hold must NOT commit before window attach")
+        containerA.install(terminal: shellA)
+        containerA.layoutSubtreeIfNeeded()
+        XCTAssertEqual(shellA.engineConfigRevision, reopenBaselineRev &+ 1, "Reattach after offscreen rebind must commit ONCE")
+        try await waitForAirTTYTerminalState("reattach after offscreen rebind committed once") {
+            driverA.appliedConfigurations.count > reopenBaselineConfigs
+        }
+        XCTAssertEqual(driverA.appliedConfigurations.count - reopenBaselineConfigs, 1)
+        XCTAssertEqual(driverA.appliedConfigurations.last?.layout.scale ?? 0, 1.0, accuracy: 1e-4)
 
         // 2. install / layout reclaim / mouseDown reclaim all set final frame BEFORE addSubview.
         let shellB = SSHShellView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
@@ -418,16 +473,26 @@ extension MacTerminalFlickerStructuralTests {
         XCTAssertEqual(crossFramesAtAttach, [expectedInsetFrame], "Windowed container B must apply its final frame BEFORE addSubview")
         XCTAssertEqual(crossShell.frame, expectedInsetFrame)
 
-        // 5. True external `geometrySuspended` is preserved across mount (even across offscreen container reclaim).
+        // 5. External `geometrySuspended` preserves frame across mount AND commits scale delta (2x -> 1x
+        //    at identical frame) ONCE when `endGeometryTransition()` drops holds to zero while windowed.
+        let frozenDriver = RecordingMacTerminalSessionDriver(writable: true)
         let frozenShell = SSHShellView(frame: NSRect(x: 0, y: 0, width: 300, height: 180))
+        frozenShell.bind(driver: frozenDriver, surfaceHost: StubMacTerminalSurfaceHost(frame: frozenShell.bounds))
+        let win2x = ScaledTestWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 180), styleMask: [.titled], backing: .buffered, defer: false)
+        win2x.isReleasedWhenClosed = false; win2x.forcedBackingScale = 2.0; defer { win2x.close() }
+        win2x.contentView = frozenShell
+        XCTAssertEqual(frozenShell.currentLayout.scale, 2.0, accuracy: 1e-4)
         frozenShell.beginGeometryTransition()
+        let suspendedRev = frozenShell.engineConfigRevision
         let frozenOffscreen = TerminalContainer(terminal: frozenShell)
         frozenOffscreen.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
         XCTAssertEqual(frozenShell.frame, NSRect(x: 0, y: 0, width: 300, height: 180))
         containerA.install(terminal: frozenShell)
         XCTAssertEqual(frozenShell.frame, NSRect(x: 0, y: 0, width: 300, height: 180))
-        XCTAssertTrue(frozenShell.geometrySuspended)
+        XCTAssertEqual(frozenShell.engineConfigRevision, suspendedRev, "No commits while externally geometrySuspended")
         frozenShell.endGeometryTransition()
         XCTAssertFalse(frozenShell.geometrySuspended)
+        XCTAssertEqual(frozenShell.currentLayout.scale, 1.0, accuracy: 1e-4)
+        XCTAssertEqual(frozenShell.engineConfigRevision, suspendedRev &+ 1, "endGeometryTransition reconciles scale once")
     }
 }

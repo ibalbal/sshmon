@@ -295,7 +295,6 @@ final class SSHShellView: NSView, FloatingDragExcluding {
     var geometryHolds = 0
     var geometrySuspended: Bool { geometryHolds > 0 }
     func beginGeometryTransition() { geometryHolds += 1 }
-    func endGeometryTransition() { geometryHolds = max(0, geometryHolds - 1) }
 
     lazy var scrollIndicatorController = ScrollIndicatorFadeController(owner: self)
 
@@ -345,16 +344,13 @@ final class SSHShellView: NSView, FloatingDragExcluding {
 
     // MARK: - NSView Responder, Layout & Event Overrides
 
-    private(set) var isCanvasInteractive: Bool = true
-
-    func setCanvasInteractive(_ interactive: Bool) {
-        guard isCanvasInteractive != interactive else { return }
-        isCanvasInteractive = interactive
-        guard !interactive else { return }
-        pendingFocusOnAttach = false
-        if window?.firstResponder === self { _ = window?.makeFirstResponder(nil) }
-    }
+    var isCanvasInteractiveProvider: (() -> Bool)?
+    var isLogicallyFocusedPaneProvider: (() -> Bool)?
+    var isCanvasInteractive: Bool { isCanvasInteractiveProvider?() ?? true }
     override var acceptsFirstResponder: Bool { isCanvasInteractive }
+    override var canBecomeKeyView: Bool {
+        super.canBecomeKeyView && (isLogicallyFocusedPaneProvider?() ?? true)
+    }
     override var isOpaque: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 

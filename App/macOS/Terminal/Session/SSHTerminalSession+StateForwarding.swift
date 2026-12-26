@@ -4,18 +4,14 @@ import SSHMonCore
 extension SSHTerminalSession {
     // MARK: - Single-Source Read-Only Projections & Sub-State Accessors
 
+    var hasStarted: Bool {
+        get { canvasState.hasStarted }
+        set { setHasStarted(newValue) }
+    }
+
     var status: Status {
         get { tabState.status }
-        set {
-            let oldValue = tabState.status
-            tabState.status = newValue
-            if newValue != oldValue {
-                TerminalActivityAssertion.shared.setActive(
-                    id,
-                    active: !isDemo && (newValue == .connecting || newValue == .daemonRestarting || newValue == .connected)
-                )
-            }
-        }
+        set { tabState.status = newValue }
     }
 
     var message: String {
@@ -36,6 +32,18 @@ extension SSHTerminalSession {
     var allowOSC52Clipboard: Bool {
         get { osc52Policy != .block }
         set { setOSC52Policy(newValue ? .allow : .block) }
+    }
+
+    /// Single source of truth for whether this remote pane displays its interactive terminal
+    /// canvas (as opposed to the unstarted landing card) and accepts AppKit responder focus.
+    var isCanvasInteractive: Bool {
+        if canvasState.hasStarted { return true }
+        switch tabState.status {
+        case .preview, .connecting, .daemonRestarting, .connected:
+            return true
+        case .idle, .ended, .failed:
+            return false
+        }
     }
 
     var isAutoReconnecting: Bool { linkChrome.isAutoReconnecting }

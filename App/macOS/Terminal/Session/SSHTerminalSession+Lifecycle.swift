@@ -186,9 +186,7 @@ extension SSHTerminalSession {
     }
 
     func setHasStarted(_ value: Bool) {
-        if hasStarted != value { hasStarted = value }
-        if canvasState.hasStarted != value { canvasState.hasStarted = value }
-        if value { terminal.setCanvasInteractive(true) }
+        canvasState.setHasStarted(value)
     }
 
     func attachedAccessScope(from state: TerminalSessionState) -> AirTTYAttachAccessScope? {

@@ -89,7 +89,7 @@ struct WorkbenchUnifiedSplitTreeView: View {
                     theme: cfg.session.canvasState.colorTheme,
                     appIsDark: colorScheme == .dark
                 ))
-                return (pane.terminal, bg, pane.canvasState.hasStarted)
+                return (pane.terminal, bg, pane.isCanvasInteractive)
             case .local(let tab, _):
                 guard let pane = tab.session(for: paneID) else { return nil }
                 return (pane.terminal, WorkbenchLocalTerminalPane.canvasColor(for: pane, colorScheme: colorScheme), true)

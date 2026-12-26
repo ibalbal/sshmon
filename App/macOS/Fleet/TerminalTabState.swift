@@ -7,7 +7,13 @@ import SSHMonCore
 @MainActor
 @Observable
 final class TerminalTabState {
-    var status: SSHTerminalSession.Status = .idle
+    @ObservationIgnored var onStatusChanged: (@MainActor (SSHTerminalSession.Status) -> Void)?
+    var status: SSHTerminalSession.Status = .idle {
+        didSet {
+            guard status != oldValue else { return }
+            onStatusChanged?(status)
+        }
+    }
     var message = ""
     var remoteDirectory = ""
     var fullRemoteDirectory = ""
