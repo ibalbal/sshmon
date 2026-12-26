@@ -284,8 +284,8 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
     func testServerSidebarUsesOneWindowAndStartsCollapsedWithoutPolling() {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
-        let strip = MultiHostStripController(model: model)
-        strip.edge.pointerLocation = { CGPoint(x: -9_000, y: -9_000) }
+        let environment = ControlledMonitorDockEnvironment(pointer: CGPoint(x: -9_000, y: -9_000))
+        let strip = MultiHostStripController(model: model, environment: environment)
         defer { strip.shutdown() }
 
         strip.show()
@@ -333,34 +333,43 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
     }
 
     @MainActor
-    func testEdgeDockHoverRevealsAndRetractsWithoutClosingPinnedDetail() async throws {
+    func testEdgeDockHoverRevealsAndRetractsWithoutClosingPinnedDetail() throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
-        let strip = MultiHostStripController(model: model)
         let outside = CGPoint(x: -9_000, y: -9_000)
-        var pointer = outside
-        strip.edge.pointerLocation = { pointer }
+        let environment = ControlledMonitorDockEnvironment(pointer: outside, reduceMotion: false)
+        let strip = MultiHostStripController(model: model, environment: environment)
         defer { strip.shutdown() }
         strip.show()
         let originalWindow = strip.panel.windowNumber
 
-        pointer = CGPoint(x: strip.edge.handleFrame.midX, y: strip.edge.handleFrame.midY)
+        environment.pointer = CGPoint(x: strip.edge.handleFrame.midX, y: strip.edge.handleFrame.midY)
         strip.edge.pointerChanged()
         XCTAssertFalse(strip.edge.drawerOpen, "A pointer passing the edge must not reveal immediately.")
-        try await waitForDrawer(strip)
+        environment.advance(by: 0.064)
+        XCTAssertFalse(strip.edge.drawerOpen, "Drawer must remain collapsed before the 65ms reveal dwell elapses.")
+        environment.advance(by: 0.001)
+        XCTAssertTrue(strip.edge.drawerOpen)
+        XCTAssertTrue(strip.edge.isAnimating)
+        environment.advance(by: 0.17)
+        XCTAssertFalse(strip.edge.isAnimating)
         XCTAssertTrue(strip.panel.isVisible)
+        XCTAssertEqual(strip.panel.frame.width, strip.edge.geometry.expandedFrame.width, accuracy: 0.5)
 
-        pointer = CGPoint(x: strip.panel.frame.midX, y: strip.panel.frame.midY)
+        environment.pointer = CGPoint(x: strip.panel.frame.midX, y: strip.panel.frame.midY)
         strip.edge.pointerChanged()
-        try await Task.sleep(for: .milliseconds(440))
+        environment.advance(by: 0.44)
         XCTAssertTrue(strip.edge.drawerOpen)
 
         let id = try XCTUnwrap(model.servers.first?.id)
         strip.session.open(id)
-        pointer = outside
+        environment.pointer = outside
         strip.syncPointerFromCurrentMouseLocation()
-        try await waitForAirTTYTerminalState("sidebar presentation") { !strip.edge.presentation.mountsDrawer }
+        environment.advance(by: 0.37)
+        XCTAssertTrue(strip.edge.drawerOpen, "Drawer must stay open before the 380ms retract delay elapses.")
+        environment.advance(by: 0.20)
         XCTAssertFalse(strip.edge.drawerOpen)
+        XCTAssertFalse(strip.edge.isAnimating)
         XCTAssertTrue(strip.panel.isVisible)
         XCTAssertFalse(strip.edge.presentation.mountsDrawer)
         XCTAssertEqual(strip.panel.windowNumber, originalWindow)
@@ -369,25 +378,32 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
     }
 
     @MainActor
-    func testSidebarRowHoverPreviewsAndAllowsMovingIntoMonitoring() async throws {
+    func testSidebarRowHoverPreviewsAndAllowsMovingIntoMonitoring() throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
-        let strip = MultiHostStripController(model: model)
         let outside = CGPoint(x: -9_000, y: -9_000)
-        var pointer = outside
-        strip.edge.pointerLocation = { pointer }
+        let environment = ControlledMonitorDockEnvironment(pointer: outside, reduceMotion: false)
+        let strip = MultiHostStripController(model: model, environment: environment)
         defer { strip.shutdown() }
 
         strip.show()
-        pointer = CGPoint(x: strip.edge.handleFrame.midX, y: strip.edge.handleFrame.midY)
+        environment.pointer = CGPoint(x: strip.edge.handleFrame.midX, y: strip.edge.handleFrame.midY)
         strip.edge.pointerChanged()
-        try await waitForDrawer(strip)
+        environment.advance(by: 0.065)
+        XCTAssertTrue(strip.edge.drawerOpen)
+        environment.advance(by: 0.17)
+        XCTAssertFalse(strip.edge.isAnimating)
+        XCTAssertEqual(strip.panel.frame.width, strip.edge.geometry.expandedFrame.width, accuracy: 0.5)
 
         let host = try XCTUnwrap(model.servers.first?.id)
-        pointer = CGPoint(x: strip.edge.drawerFrame.midX, y: strip.edge.drawerFrame.midY)
+        environment.pointer = CGPoint(x: strip.edge.drawerFrame.midX, y: strip.edge.drawerFrame.midY)
         strip.syncPointerFromCurrentMouseLocation()
         strip.session.hoverServer(host, entered: true)
-        try await waitForAirTTYTerminalState("sidebar presentation") { strip.session.previewID == host && strip.preview.isVisible }
+        environment.advance(by: 0.119)
+        XCTAssertNil(strip.session.previewID, "Hover preview must wait for the 120ms dwell before presenting.")
+        environment.advance(by: 0.002)
+        XCTAssertEqual(strip.session.previewID, host)
+        XCTAssertTrue(strip.preview.isVisible)
         XCTAssertFalse(strip.session.held)
         XCTAssertFalse(strip.session.workspaceExpanded)
 
@@ -397,36 +413,35 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
                    width: strip.edge.drawerFrame.width, height: strip.preview.frame.height)
         ).midY
         strip.session.hoverServer(host, entered: false)
-        pointer = CGPoint(x: bridge.midX, y: sharedY)
+        environment.pointer = CGPoint(x: bridge.midX, y: sharedY)
         strip.syncPointerFromCurrentMouseLocation()
         XCTAssertTrue(strip.isTrackingBridgeCorridor)
+        XCTAssertTrue(strip.hasActiveTimerForTesting)
 
-        pointer = CGPoint(x: strip.preview.frame.midX, y: strip.preview.frame.midY)
+        environment.pointer = CGPoint(x: strip.preview.frame.midX, y: strip.preview.frame.midY)
         strip.syncPointerFromCurrentMouseLocation()
         XCTAssertTrue(strip.session.interaction.overPreview)
-        try await Task.sleep(for: .milliseconds(420))
+        XCTAssertFalse(strip.isTrackingBridgeCorridor)
+        XCTAssertFalse(strip.hasActiveTimerForTesting)
+        environment.advance(by: 0.42)
         XCTAssertTrue(strip.preview.isVisible)
         XCTAssertTrue(strip.edge.drawerOpen)
 
-        pointer = outside
+        environment.pointer = outside
         strip.syncPointerFromCurrentMouseLocation()
-        try await waitForAirTTYTerminalState("sidebar presentation") { strip.session.previewID == nil && !strip.edge.presentation.mountsDrawer }
+        environment.advance(by: 0.34)
+        XCTAssertEqual(strip.session.previewID, host)
+        XCTAssertTrue(strip.preview.isVisible)
+        XCTAssertTrue(strip.edge.drawerOpen)
+        environment.advance(by: 0.02)
+        XCTAssertNil(strip.session.previewID)
+        XCTAssertFalse(strip.preview.isVisible)
+        XCTAssertTrue(strip.edge.drawerOpen, "Preview must dismiss at 350ms independently before the 380ms drawer retract.")
+        environment.advance(by: 0.20)
+        XCTAssertFalse(strip.edge.drawerOpen)
+        XCTAssertFalse(strip.edge.isAnimating)
+        XCTAssertFalse(strip.edge.presentation.mountsDrawer)
         XCTAssertTrue(strip.panel.isVisible)
         XCTAssertFalse(strip.preview.isVisible)
-    }
-
-    @MainActor
-    private func waitForDrawer(_ strip: MultiHostStripController) async throws {
-        let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let token = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification,
-                                                          object: strip.panel, queue: .main) { _ in
-            changes.continuation.yield(())
-        }
-        defer { NotificationCenter.default.removeObserver(token); changes.continuation.finish() }
-        try await waitForAirTTYTerminalState("drawer expanded") { strip.edge.drawerOpen }
-        changes.continuation.yield(())
-        try await nextAirTTYTestEvent(changes.stream, "drawer reaches expanded frame", timeout: airTTYTestHangLimit) { @MainActor _ in
-            abs(strip.panel.frame.width - strip.edge.geometry.expandedFrame.width) < 0.5 ? () : nil
-        }
     }
 }
