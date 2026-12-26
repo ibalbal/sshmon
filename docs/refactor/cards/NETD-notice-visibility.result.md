@@ -2,7 +2,9 @@
 
 - **任务来源**：Swarm Board `#75`（静默登录 / `NetdNoticeCallout` 不可见缺陷，源自 `HandsOnSignedD` `#72` 与 `docs/refactor/BACKLOG.md` `NETD-single-instance` / `P2-08c`）+ `#77`（LaunchAgent `SMAppService.status == .enabled` 但 `launchctl kickstart` 退出码 `113` 死循环恢复缺陷，源自 `#76`）
 - **分支 / 基线**：`swarm-netd-notice-fix-cb332163`（基于 `refactor/p1-03` `5f6962a83684b5291e85c2640d673dd02b9669a1`）
-- **Codex 只读对抗审查结论**：Round 7 **`APPROVE — P0: 0 | P1: 0 | P2: 0`**（模型 `gpt-6.3-astra`，`model_reasoning_effort=high`，`-s read-only`；各轮完整审查结论见 `docs/refactor/dispatch/NETD-notice-visibility-review{1..7}-codex.last.md`）
+- **Codex 只读对抗审查结论**：Round 7 主体 **`APPROVE — P0: 0 | P1: 0 | P2: 0`**；增量测试夹具修复 Round 9 **`APPROVE — P0: 0 | P1: 0 | P2: 0`**；P2-07 Retina 快照修复 Round 10 **`APPROVE — P0: 0 | P1: 0 | P2: 0`**（均锁定 `gpt-6.3-astra`，`model_reasoning_effort=high`，`-s read-only`；各轮审查结论见 `docs/refactor/dispatch/NETD-notice-visibility-review{1..10}-codex.last.md`）
+- **独立反补丁复审**：`@verifier-notice` **`APPROVE — P0: 0 | P1: 0 | Anti-patch Rule #8: PASS`**（Board `#80`）
+- **双轨全量验收门禁**：**Direct PASS（exit 0）+ MAS PASS（exit 0）**（`HEAD cfc7cd06`，源码一致性均为「一致」，零失败用例）
 - **Apple HIG 5 维度审计**：**Good — Critical: 0 | High: 0**
 
 ---
@@ -72,15 +74,17 @@
   - `App/Tests/SSHMonAppTests/TerminalPerformanceBaselineBench+Pipeline.swift`
   - `App/Tests/SSHMonAppTests/TestSupport/AirTTYNetdLifecycleTestSupport.swift`
 - 新增确定性回归测试与测试支撑（5 个文件，全部 ≤ 494 行，零编译警告）：
-  - `App/Tests/SSHMonAppTests/TestSupport/NetdNoticeTestSupport.swift`（493 行）
+  - `App/Tests/SSHMonAppTests/TestSupport/NetdNoticeTestSupport.swift`（481 行）
   - `App/Tests/SSHMonAppTests/NetdNoticeAuthLifecycleTests.swift`（494 行）
   - `App/Tests/SSHMonAppTests/NetdNoticeVisibilityUITests.swift`（482 行）
   - `App/Tests/SSHMonAppTests/NetdNoticeRecoveryAndFeedbackTests.swift`（265 行）
   - `App/Tests/SSHMonAppTests/NetdNoticeRestartAndFeedbackTests.swift`（220 行）
+- 附带清理的本阶段既有测试缺陷（独立提交 `cfc7cd06`，经 `#88` 批准）：
+  - `App/Tests/SSHMonAppTests/JumpToLatestPrototypeTests.swift`（138 行）：改用显式 1× 8-bit RGBA `NSBitmapImageRep`（`bitmap.size = canvas`，显式 `pixelsWide`/`pixelsHigh`），消除 2× Retina 显示器下 `bitmapImageRepForCachingDisplay(in:)` 导致的 `1960 != 980` / `1240 != 620` 误报，并同时校验逻辑点尺寸与像素尺寸。
 
 ### 1.4 文档与审查日志
-- `docs/refactor/BACKLOG.md`（保留 `NETD-single-instance` & `P2-08c` 可见性项待双轨实机门禁验收，补充跨路径 `SMAppService` 重复注册独立追踪项）
-- `docs/refactor/dispatch/NETD-notice-visibility-review{1..7}-codex.last.md`
+- `docs/refactor/BACKLOG.md`（保留 `NETD-single-instance` & `P2-08c` 可见性项待主干合入销项，补充跨路径 `SMAppService` 重复注册独立追踪项）
+- `docs/refactor/dispatch/NETD-notice-visibility-review{1..10}-codex.last.md`
 - `docs/refactor/cards/NETD-notice-visibility.result.md`
 
 ---
@@ -144,41 +148,53 @@ grep -rn 'launchAgent.*\.lastError\|DaemonLaunchAgentController.*lastError' App/
 
 ## 5. 测试与验证结果摘要
 
-> **执行环境说明**：因用户正在本机进行 `HandsOnSignedD` 真机实测，按 `#75` 约束本轮**未运行**会弹窗抢焦点的 macOS App GUI `xcodebuild test`，仅执行无头门禁、SwiftPM 全量套件与双轨 `xcodebuild build-for-testing` 编译校验。
+### 5.1 全量双轨验收门禁（`HEAD cfc7cd06`，串联执行，从当前源码构建 netd 夹具，零外部夹具）
 
-### 5.1 无头门禁与 SwiftPM 测试（`./scripts/test-all.sh --only standards,swift`）
-- **Summary 路径**：`.build/test-all/20261226-120100-98275/summary.txt`
-- **结论**：`PARTIAL`（exit 0，源码快照起止**完全一致 / 非 STALE**，已由 Codex R7 独立重算 SHA-256 核验匹配当前树）
-  - `apple-standards`：**PASS**（macOS `Localizable.xcstrings` 2,643 keys / **0 缺失 `'en'`**；所有 Swift 源码 ≤ 500 行；所有改动 macOS SwiftUI 视图 ≤ 350 行）
-  - `data-isolation`：**PASS**
-  - `unwired-hooks`：**PASS**（151 scanned, 139 wired, 12 allowlisted across 798 files）
-  - `go-file-size`：**PASS**
-  - `swift-sshmonkit`：**PASS**（**1,256 通过，0 失败，2 跳过**；含更新的 Direct `/hello` 通道错误回归用例及必跑真 netd 集成测试 `testPlanPTYRoundTripAndExecAgainstRealNetd`）
-  - `swift-swiftterm`：**PASS**（**312 通过，0 失败，7 跳过**）
-  - `required-tests`（已选步骤）：**PASS**
+1. **Direct 轨道全量门禁**（`./scripts/test-all.sh`）：
+   - **Summary 路径**：`.build/test-all/20261226-143641-5633/summary.txt`
+   - **结论**：**`PASS`**（退出码 `0`，标记：无，源码一致性：**一致**，总耗时 `8m54s`）
+   - **步骤全绿**：`apple-standards`（2,643 keys / 0 缺失 `'en'`）、`data-isolation`、`unwired-hooks`（151 scanned / 139 wired / 12 allowlisted）、`go-file-size`、`go-vet`、`go-test`、`go-race`、`swift-sshmonkit`、`swift-swiftterm`、`netd-fixture`、`macos-app`、`ios-build`、`ios-tests`、`required-tests` 全部 **PASS**。
+   - **完整测试计数**：
+     - `go-test`：**2,156 通过 / 0 失败**（跳过 2，无测试包 4）
+     - `go-race`：**1,253 通过 / 0 失败**（跳过 1）
+     - `swift-sshmonkit`：**1,256 通过 / 0 失败**（跳过 2）
+     - `swift-swiftterm`：**312 通过 / 0 失败**（跳过 7）
+     - `macos-app`：**655 通过 / 0 失败 / 0 跳过**（含全部新增 `NetdNoticeVisibilityUITests` 4/4、`NetdNoticeAuthLifecycleTests`、`NetdNoticeRecoveryAndFeedbackTests`、`NetdNoticeRestartAndFeedbackTests`、`JumpToLatestPrototypeTests` 5/5 及全部 5 个 Direct 必跑真 netd 用例）
+     - `ios-tests`：**179 通过 / 0 失败 / 0 跳过**
 
-### 5.2 双轨 macOS 编译校验（headless `xcodebuild build-for-testing`）
-- **Direct 轨道**（`SSHMON_MAS_BUILD=NO`，`.build/XcodeDerivedData`）：`** TEST BUILD SUCCEEDED **`（0 errors，本卡新增/改动文件 **0 warnings**）
-- **MAS 轨道**（`SSHMON_MAS_BUILD=YES`，`.build/XcodeDerivedData-mas`）：`** TEST BUILD SUCCEEDED **`（0 errors，本卡新增/改动文件 **0 warnings**）
+2. **MAS 轨道全量门禁**（`./scripts/test-all.sh --track mas`）：
+   - **Summary 路径**：`.build/test-all/20261226-145607-39064/summary.txt`
+   - **结论**：**`PASS`**（退出码 `0`，标记：无，源码一致性：**一致**，总耗时 `7m44s`）
+   - **步骤全绿**：全部 14 个门禁步骤 **PASS**，含全部 2 个 MAS 必跑沙盒 C-bridge / in-process 用例。
+   - **完整测试计数**：
+     - `go-test`：**2,156 通过 / 0 失败**（跳过 2，无测试包 4）
+     - `go-race`：**1,253 通过 / 0 失败**（跳过 1）
+     - `swift-sshmonkit`：**1,256 通过 / 0 失败**（跳过 2）
+     - `swift-swiftterm`：**312 通过 / 0 失败**（跳过 7）
+     - `macos-app`：**587 通过 / 0 失败 / 0 跳过**
+     - `ios-tests`：**179 通过 / 0 失败 / 0 跳过**
 
-### 5.3 Codex 只读对抗审查历程（`gpt-6.3-astra`, `model_reasoning_effort=high`, `-s read-only`）
-- R1 (`NETD-notice-visibility-review1-codex.last.md`): `REQUEST_CHANGES — P0: 1 | P1: 6 | P2: 3`
-- R2 (`NETD-notice-visibility-review2-codex.last.md`): `REQUEST_CHANGES — P0: 1 | P1: 7 | P2: 1`
-- R3 (`NETD-notice-visibility-review3-codex.last.md`): `REQUEST_CHANGES — P0: 1 | P1: 5 | P2: 2`
-- R4 (`NETD-notice-visibility-review4-codex.last.md`): `REQUEST_CHANGES — P0: 0 | P1: 2 | P2: 3`（P0 彻底闭环）
-- R5 (`NETD-notice-visibility-review5-codex.last.md`): `REQUEST_CHANGES — P0: 0 | P1: 2 | P2: 2`（Apple HIG 5 维度 PASS，生产代码 0 P0 / 0 P1）
-- R6 (`NETD-notice-visibility-review6-codex.last.md`): `REQUEST_CHANGES — P0: 0 | P1: 0 | P2: 1`
-- R7 (`NETD-notice-visibility-review7-codex.last.md`): **`APPROVE — P0: 0 | P1: 0 | P2: 0`**（全量生产、HIG、卫生与源码指纹核验通过）
+### 5.2 Codex 只读对抗审查历程（`gpt-6.3-astra`, `model_reasoning_effort=high`, `-s read-only`）
+- R1–R6 (`NETD-notice-visibility-review{1..6}-codex.last.md`): `REQUEST_CHANGES`（从 P0:1/P1:6/P2:3 逐轮结构性收敛至 P0:0/P1:0/P2:1）
+- R7 (`NETD-notice-visibility-review7-codex.last.md`): **`APPROVE — P0: 0 | P1: 0 | P2: 0`**（主体代码、HIG 5 维度、卫生与源码指纹全部通过）
+- R8 (`NETD-notice-visibility-review8-codex.last.md`): `REQUEST_CHANGES — P0: 0 | P1: 0 | P2: 2`（指出测试辅助 `NetdNoticeTestSupport` 中 `isAccessibilityEnabled?() ?? true` 与 `NSButton.performClick` 旁路弱化断言）
+- R9 (`NETD-notice-visibility-review9-codex.last.md`): **`APPROVE — P0: 0 | P1: 0 | P2: 0`**（关闭 R8 两项 P2，确认 `2ba1f52f` 零断言弱化）
+- R10 (`NETD-notice-visibility-review10-codex.last.md`): **`APPROVE — P0: 0 | P1: 0 | P2: 0`**（确认 `cfc7cd06` 跨 1×/2× 显示器 1× RGBA 位图确定性修复）
 
 ---
 
-## 6. 未完成项与后续动作（待用户暂停实测后执行）
+## 6. 遗留与架构说明
 
-1. **macOS App GUI 测试与完整双轨门禁（待用户暂停 `HandsOnSignedD` 后由 `@verifier` / 统筹放行执行）**：
-   - `./scripts/test-all.sh`（Direct 轨道全量 PASS，运行全部新增 `NetdNotice*` 与迁移的 `MacDaemonLifecycleTests*` 等 App 测试，并核验实渲染对比度、420pt 几何框、VoiceOver 与热切换语言表现）
-   - `./scripts/test-all.sh --track mas`（MAS 轨道全量 PASS）
-2. **BACKLOG 销项时机**：
-   - `docs/refactor/BACKLOG.md:201,299`（`NETD-single-instance` 与 `P2-08c` 的 Workbench 可见性条项）按纪律保持打开，待上述双轨门禁实际跑绿后统一销项。
+1. **BACKLOG 销项**：
+   - 双轨全量验收已全部 PASS；`docs/refactor/BACKLOG.md:201,299`（`NETD-single-instance` 与 `P2-08c` 的 Workbench 可见性条项）可在统筹将本分支合入主干后统一销项。
    - `docs/refactor/BACKLOG.md:300`（同一 `SMAppService` 标识符跨不同 `.app` 路径重复注册导致的旧 bundle 残留问题，超出本卡范围）已独立登记追踪。
-3. **已知架构前提（已在 R4–R7 审查记录中明确）**：
+2. **已知架构前提（已在 R4–R7 审查记录中明确）**：
    - macOS `launchctl print` 身份观测与随后按 label 发起的 `launchctl kickstart` 属于两次独立外部系统调用（无内核原子 PID-bound kickstart API），当前通过捕获 `(pid, startSeconds, startMicroseconds)` 并在确认执行前复核、禁止缺失身份触发 `-k` 及停止态非破坏性启动将风险收窄至最小。
+3. **提交栈（分支 `swarm-netd-notice-fix-cb332163`，基于 `5f6962a8`，未合入主干/未推送）**：
+   - `4c171071`: `feat(netd-ipc): preserve Direct and MAS control-channel error provenance`
+   - `0df83bf1`: `feat(macos-mesh): unify netd notice/lifecycle ownership, LaunchAgent exit-113 recovery, and surface NetdNoticeCallout`
+   - `da82d1b1`: `test(macos-mesh): migrate app tests and add deterministic netd notice, auth provenance, and LaunchAgent recovery suites`
+   - `d67908e3`: `docs(refactor): add NETD-notice-visibility Codex R1-R7 verdicts, BACKLOG note, and result report`
+   - `2ba1f52f`: `test(macos-mesh): activate SwiftUI AX tree and order offscreen windows in NetdNoticeVisibilityUITests`
+   - `cfc7cd06`: `test(p2-07): make JumpToLatestPrototypeTests bitmap deterministic across display scales`
+   - 最终 docs-only 提交：补充 R8–R10 审查结论与双轨全量 PASS 验收摘要（零源码变更）。
