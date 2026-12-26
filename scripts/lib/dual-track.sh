@@ -57,6 +57,27 @@ sshmon_read_local_setting() {
   sshmon_read_local_xcconfig_file "$key"
 }
 
+# Resolve DEVELOPMENT_TEAM with unified precedence:
+#   CLI/env > Config/Local.xcconfig > SSHMon.xcodeproj/project.pbxproj > Config/Base.xcconfig
+# Usage: sshmon_read_team_id [target_name] [configuration]
+sshmon_read_team_id() {
+  local target_name="${1:-}"
+  local configuration="${2:-${CONFIGURATION:-}}"
+  local root="${SSHMON_ROOT:-$(sshmon_repo_root)}"
+  local sync_script="$root/scripts/sync-signing-config.py"
+  if [[ ! -f "$sync_script" ]]; then
+    sync_script="$(sshmon_repo_root)/scripts/sync-signing-config.py"
+  fi
+  local args=("--root" "$root" "--print-team")
+  if [[ -n "$target_name" ]]; then
+    args+=("--target" "$target_name")
+  fi
+  if [[ -n "$configuration" ]]; then
+    args+=("--configuration" "$configuration")
+  fi
+  python3 -B "$sync_script" "${args[@]}"
+}
+
 sshmon_normalize_bool_flag() {
   local name="$1"
   local raw="$2"
@@ -88,16 +109,6 @@ sshmon_normalize_track_name() {
 
 # Resolve effective macOS distribution track.
 # Usage: sshmon_resolve_track [cli_track_override] [default_source: local|direct|mas]
-#   - cli_track_override: optional "direct" or "mas" from --track flag (highest priority)
-#   - default_source:
-#       "local" (default): CLI --track > env (SSHMON_TRACK / SSHMON_MAS_BUILD) > Config/Local.xcconfig > direct
-#       "direct":          CLI --track > env (SSHMON_TRACK / SSHMON_MAS_BUILD) > direct (ignores Local.xcconfig)
-#       "mas":             CLI --track > env (SSHMON_TRACK / SSHMON_MAS_BUILD) > mas (ignores Local.xcconfig)
-# Exports:
-#   SSHMON_TRACK        = direct | mas
-#   SSHMON_MAS_BUILD    = NO | YES
-#   SSHMON_MAS_BOOL     = 0 | 1
-#   SSHMON_TRACK_LABEL  = human-readable track description
 sshmon_resolve_track() {
   local cli_track="${1:-}"
   local default_source="${2:-local}"
@@ -132,13 +143,13 @@ sshmon_resolve_track() {
       resolved_mas="$env_track_mas"
     elif [[ "$default_source" == "local" ]]; then
       local local_track_val local_mas_val local_track_mas="" local_flag_mas=""
-      local_track_val="$(sshmon_read_local_xcconfig_file SSHMON_TRACK)"
+      local_track_val="$(sshmon_read_local_xcconfig_file SSHMON_TRACK)" || return 1
       if [[ -n "$local_track_val" ]]; then
         local norm_local_track
         norm_local_track="$(sshmon_normalize_track_name "$local_track_val")" || return 1
         [[ "$norm_local_track" == "mas" ]] && local_track_mas="YES" || local_track_mas="NO"
       fi
-      local_mas_val="$(sshmon_read_local_xcconfig_file SSHMON_MAS_BUILD)"
+      local_mas_val="$(sshmon_read_local_xcconfig_file SSHMON_MAS_BUILD)" || return 1
       if [[ -n "$local_mas_val" ]]; then
         local_flag_mas="$(sshmon_normalize_bool_flag "SSHMON_MAS_BUILD (Config/Local.xcconfig)" "$local_mas_val")" || return 1
       fi
@@ -174,15 +185,42 @@ sshmon_resolve_track() {
 }
 
 # Verify a built/signed macOS .app bundle satisfies all invariants of the target track.
-# Usage: sshmon_verify_bundle_track <app_dir> <direct|mas> [--universal]
+# Usage: sshmon_verify_bundle_track <app_dir> <direct|mas> [--universal] [--team <team_id>]
 sshmon_verify_bundle_track() {
   local app_dir="$1"
   local track
   track="$(sshmon_normalize_track_name "$2")" || return 1
+  shift 2
   local require_universal=0
-  if [[ "${3:-}" == "--universal" ]]; then
-    require_universal=1
-  fi
+  local expected_team=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --universal)
+        require_universal=1
+        shift
+        ;;
+      --team)
+        if [[ $# -lt 2 || -z "${2// }" ]]; then
+          echo "error: --team requires a non-empty 10-character Apple Team ID." >&2
+          return 1
+        fi
+        expected_team="$2"
+        shift 2
+        ;;
+      --team=*)
+        expected_team="${1#*=}"
+        if [[ -z "${expected_team// }" ]]; then
+          echo "error: --team requires a non-empty 10-character Apple Team ID." >&2
+          return 1
+        fi
+        shift
+        ;;
+      *)
+        echo "error: Unknown sshmon_verify_bundle_track argument: $1" >&2
+        return 1
+        ;;
+    esac
+  done
 
   local root="${SSHMON_ROOT:-$(sshmon_repo_root)}"
   local main_bin="$app_dir/Contents/MacOS/SSHMonApp"
@@ -230,55 +268,67 @@ sshmon_verify_bundle_track() {
       echo "error: Direct bundle is missing executable helper: $askpass_bin" >&2
       return 1
     fi
-    /usr/bin/codesign "${verify_flags[@]}" "$askpass_bin"
+    /usr/bin/codesign "${verify_flags[@]}" "$askpass_bin" || return 1
 
     if [[ -f "$root/mesh/netd/cmd/sshmon-netd/main.go" ]]; then
       if [[ ! -x "$netd_bin" ]]; then
         echo "error: Direct bundle is missing executable helper: $netd_bin" >&2
         return 1
       fi
-      /usr/bin/codesign "${verify_flags[@]}" "$netd_bin"
+      /usr/bin/codesign "${verify_flags[@]}" "$netd_bin" || return 1
     fi
   fi
 
   # 3. Verify no hosted XCTest bundles leaked into Contents/PlugIns, then verify widget & deep app signature.
   if [[ -d "$app_dir/Contents/PlugIns" ]]; then
     local leaked_xctest
-    leaked_xctest="$(find "$app_dir/Contents/PlugIns" -maxdepth 1 -name '*.xctest' -print -quit 2>/dev/null || true)"
+    leaked_xctest="$(find "$app_dir/Contents/PlugIns" -maxdepth 1 -name '*.xctest' -print -quit)" || return 1
     if [[ -n "$leaked_xctest" ]]; then
       echo "error: Packaged app bundle must NOT contain test bundles, found: $leaked_xctest" >&2
       return 1
     fi
   fi
   if [[ -d "$widget_appex" ]]; then
-    /usr/bin/codesign "${verify_flags[@]}" "$widget_appex"
+    /usr/bin/codesign "${verify_flags[@]}" "$widget_appex" || return 1
   fi
-  /usr/bin/codesign "${verify_flags[@]}" --deep "$app_dir"
+  /usr/bin/codesign "${verify_flags[@]}" --deep "$app_dir" || return 1
 
-  # 4. Verify embedded entitlements match track (app-sandbox MUST be true for MAS, absent for Direct)
-  #    and verify Developer ID notarization flags (Hardened Runtime + secure Timestamp) when signed with Developer ID.
-  python3 - "$app_dir" "$track" "$askpass_bin" "$netd_bin" "$widget_appex" <<'PYEOF'
+  # 4. Verify embedded entitlements match track (app-sandbox MUST be boolean true for MAS, absent for Direct),
+  #    Widget stays sandboxed, native codesign TeamIdentifier matches expected --team (when non-adhoc / requested),
+  #    and Developer ID notarization flags (Hardened Runtime + Timestamp) are present.
+  python3 -B - "$app_dir" "$track" "$askpass_bin" "$netd_bin" "$widget_appex" "$expected_team" <<'PYEOF' || return 1
 import os
 import plistlib
 import re
 import subprocess
 import sys
 
-app_dir, track, askpass_bin, netd_bin, widget_appex = sys.argv[1:6]
-proc = subprocess.run(
-    ["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", app_dir],
-    capture_output=True,
-)
-if proc.returncode != 0:
-    sys.stderr.write(f"error: codesign entitlement inspection failed for {app_dir}: {proc.stderr.decode('utf-8', 'replace')}\n")
-    sys.exit(1)
+app_dir, track, askpass_bin, netd_bin, widget_appex, expected_team = sys.argv[1:7]
 
-entitlements = plistlib.loads(proc.stdout) if proc.stdout.strip() else {}
-sandbox = bool(entitlements.get("com.apple.security.app-sandbox", False))
 
+def inspect_entitlements(target: str) -> dict[str, object]:
+    proc = subprocess.run(
+        ["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", target],
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        sys.stderr.write(f"error: codesign entitlement inspection failed for {target}: {proc.stderr.decode('utf-8', 'replace')}\n")
+        sys.exit(1)
+    return plistlib.loads(proc.stdout) if proc.stdout.strip() else {}
+
+
+def inspect_codesign(target: str) -> str:
+    res = subprocess.run(["/usr/bin/codesign", "-dvv", target], capture_output=True, text=True)
+    if res.returncode != 0:
+        sys.stderr.write(f"error: codesign -dvv failed for {target}: {res.stderr}\n")
+        sys.exit(1)
+    return res.stderr
+
+
+entitlements = inspect_entitlements(app_dir)
 if track == "mas":
-    if not sandbox:
-        sys.stderr.write(f"error: MAS bundle {app_dir} is missing com.apple.security.app-sandbox = true.\n")
+    if entitlements.get("com.apple.security.app-sandbox") is not True:
+        sys.stderr.write(f"error: MAS bundle {app_dir} must set com.apple.security.app-sandbox = true (boolean).\n")
         sys.exit(1)
     required = [
         "com.apple.security.network.client",
@@ -286,39 +336,51 @@ if track == "mas":
         "com.apple.security.files.user-selected.read-write",
         "com.apple.security.files.bookmarks.app-scope",
     ]
-    missing = [k for k in required if not entitlements.get(k)]
+    missing = [k for k in required if entitlements.get(k) is not True]
     if missing:
         sys.stderr.write(f"error: MAS bundle {app_dir} is missing required sandbox entitlements: {', '.join(missing)}\n")
         sys.exit(1)
 else:
-    if sandbox or "com.apple.security.app-sandbox" in entitlements:
+    if "com.apple.security.app-sandbox" in entitlements:
         sys.stderr.write(f"error: Direct bundle {app_dir} MUST NOT carry com.apple.security.app-sandbox.\n")
         sys.exit(1)
 
-    # When signed with a Developer ID Application certificate, verify notarization readiness
-    # (Hardened Runtime + secure Timestamp) on the main app and every embedded executable/extension.
-    def inspect_codesign(target: str) -> str:
-        res = subprocess.run(["/usr/bin/codesign", "-dvv", target], capture_output=True, text=True)
-        if res.returncode != 0:
-            sys.stderr.write(f"error: codesign -dvv failed for {target}: {res.stderr}\n")
-            sys.exit(1)
-        return res.stderr
+if os.path.isdir(widget_appex):
+    widget_ent = inspect_entitlements(widget_appex)
+    if widget_ent.get("com.apple.security.app-sandbox") is not True:
+        sys.stderr.write(f"error: macOS Widget {widget_appex} must set com.apple.security.app-sandbox = true.\n")
+        sys.exit(1)
 
-    main_info = inspect_codesign(app_dir)
-    if "Authority=Developer ID Application:" in main_info:
-        targets = [app_dir, askpass_bin]
-        if os.path.isfile(netd_bin):
-            targets.append(netd_bin)
-        if os.path.isdir(widget_appex):
-            targets.append(widget_appex)
-        for target in targets:
-            info = main_info if target == app_dir else inspect_codesign(target)
-            if not re.search(r"flags=.*\bruntime\b", info):
-                sys.stderr.write(f"error: Developer ID target {target} is missing Hardened Runtime (--options runtime).\n")
-                sys.exit(1)
-            if "Timestamp=" not in info:
-                sys.stderr.write(f"error: Developer ID target {target} is missing a secure timestamp (--timestamp).\n")
-                sys.exit(1)
+main_info = inspect_codesign(app_dir)
+signed_targets = [app_dir]
+if track == "direct":
+    signed_targets.append(askpass_bin)
+    if os.path.isfile(netd_bin):
+        signed_targets.append(netd_bin)
+if os.path.isdir(widget_appex):
+    signed_targets.append(widget_appex)
+
+if expected_team:
+    for target in signed_targets:
+        info = main_info if target == app_dir else inspect_codesign(target)
+        m = re.search(r"^TeamIdentifier=([A-Z0-9]{10})$", info, re.MULTILINE)
+        actual = m.group(1) if m else ""
+        if "Signature=adhoc" in info or actual != expected_team:
+            sys.stderr.write(
+                f"error: Target {target} signed with TeamIdentifier={actual or '(none/adhoc)'!r}, "
+                f"expected {expected_team!r}.\n"
+            )
+            sys.exit(1)
+
+if track == "direct" and "Authority=Developer ID Application:" in main_info:
+    for target in signed_targets:
+        info = main_info if target == app_dir else inspect_codesign(target)
+        if not re.search(r"flags=.*\bruntime\b", info):
+            sys.stderr.write(f"error: Developer ID target {target} is missing Hardened Runtime (--options runtime).\n")
+            sys.exit(1)
+        if "Timestamp=" not in info:
+            sys.stderr.write(f"error: Developer ID target {target} is missing a secure timestamp (--timestamp).\n")
+            sys.exit(1)
 PYEOF
 
   # 5. Verify universal architectures when requested.
@@ -335,7 +397,7 @@ PYEOF
     fi
     local bin archs
     for bin in "${bins[@]}"; do
-      archs="$(/usr/bin/lipo -archs "$bin")"
+      archs="$(/usr/bin/lipo -archs "$bin")" || return 1
       if [[ " $archs " != *" arm64 "* || " $archs " != *" x86_64 "* ]]; then
         echo "error: Expected universal binary (arm64 + x86_64) for $bin, got: $archs" >&2
         return 1

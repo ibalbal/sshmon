@@ -13,7 +13,7 @@ macOS 工程由 `Config/Base.xcconfig` 中的 `SSHMON_MAS_BUILD`（**默认 `NO`
 | --- | --- | --- |
 | 开关（CLI / 环境变量 / xcconfig） | 默认 / `--track direct` / `SSHMON_TRACK=direct` / `SSHMON_MAS_BUILD=NO` | `--track mas` / `SSHMON_TRACK=mas` / `SSHMON_MAS_BUILD=YES` |
 | Swift 条件编译宏 | 未定义 `SSHMON_MAS` | `SSHMON_MAS`（定义） |
-| App Sandbox 权限 | **关闭**（零 `com.apple.security.app-sandbox`，基线见 `Config/macOS.entitlements` `<dict/>`） | **启用**（`com.apple.security.app-sandbox = true`，基线见 `Config/macOS-MAS.entitlements`） |
+| App Sandbox 权限 | **关闭**（零 `com.apple.security.app-sandbox`，在 `Config/macOS.entitlements` 中可自由添加非沙盒 Apple 能力） | **启用**（`com.apple.security.app-sandbox = true`，见 `Config/macOS-MAS.entitlements`） |
 | 进程内 Go 核心（`SSHMonMobileCore`） | **启用**（静态链接 `libSSHMonCoreMac.a`，支持进程内 NativeSSH 引擎） | **启用**（Mesh + NativeSSH + `HOST_SSH` 全进程内运行） |
 | `Contents/Helpers` 外部可执行文件 | **完整嵌入** `Contents/Helpers/sshmon-netd` 与 `Contents/Helpers/SSHMonAskpass`（Hardened Runtime 嵌套签名） | **零外部 helper**（构建期自动删除 `Contents/Helpers`，禁止包含 `sshmon-netd` / `SSHMonAskpass`） |
 | 入站远程访问本机 Mac 终端与指标 | 完整零 SSHD 宿主 PTY（`PEER_PTY` / `PEER_SFTP`）+ 完整本机 macOS 指标（`PEER_METRICS`）+ `HOST_SSH` | 通过 opt-in `HOST_SSH` 隧道连接本机 macOS 远程登录（`127.0.0.1:<port>`）+ `PEER_METRICS` |
@@ -75,17 +75,18 @@ spctl --assess --type execute --verbose=4 "build/SSH Mon.app"
 
 默认仅编译当前架构。可设置 `CONFIGURATION=Release`（或 `--configuration Release`）及 `ONLY_ACTIVE_ARCH=NO` 构建其他配置/通用架构；是否成功以实际构建结果为准。
 
-## 使用你自己的团队签名
+## Xcode 原生团队签名与 Capabilities 工作流
 
-1. 复制 `Config/Local.xcconfig.example` 为 `Config/Local.xcconfig`。
-2. 填入真实 `DEVELOPMENT_TEAM`（10 位 Team ID）和 `SSHMON_APP_GROUP`。macOS App Group 使用真实 Team ID 前缀，例如“你的 Team ID + `.com.sshmon.shared`”；不要虚构 Team ID。
-3. 工程默认按**官网直发 Direct Developer ID（`SSHMON_MAS_BUILD = NO`）**构建；正式直发归档可在 `Config/Local.xcconfig` 中配置 `CODE_SIGN_STYLE = Manual` 与 `CODE_SIGN_IDENTITY = Developer ID Application: ...`。如需临时或默认构建 Mac App Store 沙盒版，可传入 `--track mas` 或在 `Config/Local.xcconfig` 中设置 `SSHMON_MAS_BUILD = YES`。
-4. 在 Apple Developer / Xcode 中确认 App 与 Widget 的签名资源允许同一个 App Group。脚本不会注册证书、注册组、下载配置或自动启用 provisioning updates，也不读取私钥文件。
-5. 运行 `CODE_SIGNING_ALLOWED=YES ./scripts/build-xcode.sh`（或 `./scripts/build-universal.sh`），或直接在 Xcode 打开 `SSHMon.xcodeproj`（共享 Scheme 的 `BuildAction` Pre-Action 已自动挂载 `scripts/sync-signing-config.py --xcode-preaction`）。有效签名身份及必要的 provisioning profile 必须已存在。
+1. **团队（`DEVELOPMENT_TEAM`）直接在 Xcode 中管理**：`SSHMon.xcodeproj` 全部 6 个原生目标（Debug 与 Release 共 12 个配置）均已配置 `DEVELOPMENT_TEAM = KFP79FTT2F` 并继承 `CODE_SIGN_STYLE = Automatic`。在任意登录对应 Apple ID 的 Mac 上克隆仓库后，直接打开 `SSHMon.xcodeproj` 即可开箱即用进行自动签名构建，无需手动创建 `Config/Local.xcconfig`。按 Apple Xcode 构建设置优先级，目标级设置优先于 xcconfig，因此在 Xcode GUI 中切换团队请直接在目标的 **Signing & Capabilities** 修改。
+2. **Capabilities 直接在 Xcode 中增删**：可在 Xcode **Signing & Capabilities** 中直接为 Direct（`Config/macOS.entitlements`，必须保持无 `com.apple.security.app-sandbox`）、MAS（`Config/macOS-MAS.entitlements`，启用 App Sandbox）、macOS Widget（`Config/macOSWidget.entitlements`）及 iOS（`Config/iOS.entitlements`、`Config/iOSWidget.entitlements`）自由添加 `App Groups`、`iCloud` / CloudKit、`APNs` Push Notifications、`Associated Domains` 等能力。
+   - `scripts/sync-signing-config.py` 以仓库内真实 `Config/*.entitlements` 为唯一真源；无本地覆盖时不会重写 `SSHMON_APP_ENTITLEMENTS`，确保 Xcode 直接编辑受控 `.entitlements` 文件；有本地覆盖（如 `SSHMON_APP_GROUP` 或 iOS 免费账号剔除项）时仅做增量合并/剔除，绝不抹除已有能力键，并强制守住 Direct 非沙盒与 MAS/Widget 沙盒不变量。
+   - 若通过 Xcode 直接为 `SSHMonApp` 与 `SSHMonWidget` 添加相同的 App Group（推荐方式，无需配置 `Config/Local.xcconfig`），`scripts/sync-signing-config.py` 会自动推导共享组并写入 `.build/XcodeConfig/Signing.xcconfig` 的 `SSHMON_APP_GROUP`，使原生 Xcode GUI 构建与 CLI 构建的 `Info.plist` 同步生效。
+3. **可选的 `Config/Local.xcconfig` 个人覆盖**：`Config/Local.xcconfig`（gitignored）仅用于本机可选覆盖（如 CLI 构建临时切换 Team ID、显式指定 `SSHMON_APP_GROUP`、固定 `CODE_SIGN_STYLE = Manual` 与 `Developer ID Application` 证书、将默认轨道设为 `SSHMON_MAS_BUILD = YES`，或关闭 iOS 个人免费账号受限能力）。参考 `Config/Local.xcconfig.example`。
+4. **统一的 `DEVELOPMENT_TEAM` 与 CLI 打包**：
+   - CLI / 脚本（`scripts/sync-signing-config.py`、`scripts/lib/dual-track.sh` 的 `sshmon_read_team_id`、`scripts/build-app.sh`）统一支持 `--team <id>` 与 `DEVELOPMENT_TEAM` 环境变量，按 `CLI (--team) > 环境变量 > Config/Local.xcconfig > SSHMon.xcodeproj/project.pbxproj > Config/Base.xcconfig` 解析 Team ID，绝不静默跨团队签名；Xcode GUI Scheme Pre-Action（`--xcode-preaction`）直接采用 Xcode 实际解析出的目标 `DEVELOPMENT_TEAM`。
+   - 直接运行 `CODE_SIGNING_ALLOWED=YES ./scripts/build-xcode.sh`、`./scripts/build-app.sh` 或 `./scripts/build-universal.sh`，或直接在 Xcode 打开 `SSHMon.xcodeproj`。当 Direct `Config/macOS.entitlements`（或合并后的 `.build/XcodeConfig/macOS.entitlements`）非空时，`scripts/build-app.sh` 始终向 `codesign` 传递 `--entitlements`（即使未配置共享 App Group），保留 Xcode 嵌入的 `Contents/embedded.provisionprofile`，在暂存目录验签通过后安全替换目标 `.app`。Provisioning profile 的签发与密码学信任由 Xcode / `codesign` / macOS AMFI 原生负责；脚本不会注册证书、注册组或下载配置。
 
-也可用同名环境变量覆盖本地配置。已入库的基线文件 `Config/macOS.entitlements`（洁净 `<dict/>`，无 `app-sandbox`，对应默认官网直发版）、`Config/macOS-MAS.entitlements`（启用 App Sandbox，对应 `--track mas` 可选沙盒版）与 `Config/macOSWidget.entitlements`（启用 App Sandbox）保证新克隆仓库直接用 Xcode 打开 `SSHMon.xcodeproj` 即可零预处理按官网直发版编译运行；当配置真实 Team/Group、启用 `--track mas`，或 iOS 个人免费账号置空受限权限时，`scripts/sync-signing-config.py` 会在 `.build/XcodeConfig/` 下生成对应的 entitlements 与 `Signing.xcconfig` 覆盖项。`Config/Local.xcconfig` 和 `.build` 已忽略。签名能力取决于真实账号、证书、组和配置，字符串配置本身不能证明授权。
-
-版本号统一由 `Config/Base.xcconfig` 中的 `MARKETING_VERSION` 与 `CURRENT_PROJECT_VERSION` 驱动全部 `Config/*-Info.plist`。Bundle ID 统一使用 `com.sshmon` 命名空间：Mac 主 App 为 `com.sshmon.mac`，直发版 helper 为 `com.sshmon.mac.askpass` / `com.sshmon.mac.netd`，macOS Widget 为 `com.sshmon.mac.widgets`；iOS 主 App 为 `com.sshmon.ios`（iOS 小组件 `com.sshmon.ios.widgets`）。正式安装前需在正常桌面验证签名、Keychain、共享容器和更新保留配置。
+版本号统一由 `Config/Base.xcconfig` 中的 `MARKETING_VERSION` 与 `CURRENT_PROJECT_VERSION` 驱动全部 `Config/*-Info.plist`。Bundle ID 统一由 `Config/Base.xcconfig` 驱动（`AIRTTY_BUNDLE_ID_PREFIX = com.airtty`：Mac 主 App 为 `com.airtty.mac`，直发版 helper 为 `com.airtty.mac.askpass` / `com.airtty.mac.netd`，macOS Widget 为 `com.airtty.mac.widgets`，iOS 主 App 为 `com.airtty.ios`，iOS 小组件为 `com.airtty.ios.widgets`）。正式安装前需在正常桌面验证签名、Keychain、共享容器和更新保留配置。
 
 ## 数据与刷新
 

@@ -1,14 +1,24 @@
-// Copy to Config/Local.xcconfig and use your own Apple Developer team's values.
+// OPTIONAL personal overrides — copy to Config/Local.xcconfig only when needed.
+// Out of the box, DEVELOPMENT_TEAM (KFP79FTT2F) and Apple capabilities (App Groups, iCloud/CloudKit,
+// APNs Push Notifications, Associated Domains) are managed directly in Xcode Signing & Capabilities
+// (SSHMon.xcodeproj/project.pbxproj + Config/*.entitlements).
 // Config/Local.xcconfig is gitignored and never modified by build scripts or sync-signing-config.py.
-// macOS App Groups must use your real 10-character Team ID prefix; do not paste a placeholder Team ID.
-DEVELOPMENT_TEAM = YOUR_REAL_TEAM_ID
-SSHMON_APP_GROUP = YOUR_REAL_TEAM_ID.com.airtty.shared
+//
+// DEVELOPMENT_TEAM precedence:
+//   - Xcode GUI: target-level Signing & Capabilities (project.pbxproj) overrides xcconfig; change Team in Xcode GUI.
+//   - CLI scripts (build-app.sh / sync-signing-config.py):
+//       CLI (--team)/env > Config/Local.xcconfig > SSHMon.xcodeproj/project.pbxproj > Config/Base.xcconfig
+// Uncomment to override for CLI builds with another Apple Developer team (macOS App Groups must use your 10-char Team ID).
+// Tip: For Xcode-native Signing & Capabilities editing, prefer adding App Groups directly in Xcode
+// (`Config/macOS*.entitlements` + `Config/macOSWidget.entitlements`) and leave SSHMON_APP_GROUP unset here.
+// DEVELOPMENT_TEAM = YOUR_REAL_TEAM_ID
+// SSHMON_APP_GROUP = YOUR_REAL_TEAM_ID.com.airtty.shared
 
 // -----------------------------------------------------------------------------
 // Dual-Track macOS Distribution (see Config/README.md for full build & verify guide)
 // -----------------------------------------------------------------------------
 // Primary Track — Official Website Direct Developer ID (DEFAULT: SSHMON_MAS_BUILD = NO)
-//   - Non-sandboxed (Config/macOS.entitlements -> <dict/>; zero com.apple.security.app-sandbox)
+//   - Non-sandboxed (Config/macOS.entitlements — zero com.apple.security.app-sandbox; non-sandbox capabilities allowed)
 //   - Hardened Runtime + secure timestamp, ready for Developer ID signing & notarytool notarization
 //   - Embeds signed Contents/Helpers/sshmon-netd, Contents/Helpers/SSHMonAskpass & libSSHMonCoreMac.a
 //   - Full zero-SSHD host PTY (PEER_PTY / PEER_SFTP), full macOS metrics, System OpenSSH + ~/.ssh/config + ssh-agent
