@@ -105,11 +105,29 @@ final class JumpToLatestPrototypeTests: XCTestCase {
         host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         host.frame = bounds
         host.layoutSubtreeIfNeeded()
-        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: bounds), name)
+        let pixelWidth = Int(canvas.width)
+        let pixelHeight = Int(canvas.height)
+        let bitmap = try XCTUnwrap(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: pixelWidth,
+                pixelsHigh: pixelHeight,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ),
+            name
+        )
+        bitmap.size = canvas
         host.cacheDisplay(in: bounds, to: bitmap)
         let image = try XCTUnwrap(bitmap.cgImage, name)
-        XCTAssertEqual(image.width, Int(canvas.width), name)
-        XCTAssertEqual(image.height, Int(canvas.height), name)
+        XCTAssertEqual(bitmap.size, canvas, name)
+        XCTAssertEqual(image.width, pixelWidth, name)
+        XCTAssertEqual(image.height, pixelHeight, name)
         let data = NSMutableData()
         let writer = try XCTUnwrap(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil), name)
         CGImageDestinationAddImage(writer, image, nil)
