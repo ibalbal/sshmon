@@ -182,11 +182,10 @@ extension WorkbenchRootView {
                 botChildTerminalPane(bot: bot, terminal: terminal, isSplitPane: false)
             }
 
-        case .localTerminal(let tabID, let paneID):
-            terminalCanvasSlot(for: .local(tabID: tabID, paneID: paneID))
-
-        case .remoteTerminal(let tabID, let paneID):
-            terminalCanvasSlot(for: .remote(tabID: tabID, paneID: paneID))
+        case .localTerminal, .remoteTerminal:
+            if let terminal = stage.standaloneTerminal {
+                terminalCanvasSlot(for: terminal)
+            }
         }
     }
 
@@ -257,11 +256,14 @@ extension WorkbenchRootView {
 
     @ViewBuilder
     func terminalCanvasSlot(for terminal: WorkbenchStageTerminal) -> some View {
-        switch terminal {
-        case .remote(let tabID, let paneID):
-            if let remoteSession = model.session(byTabID: tabID),
-               let hostState = model.states[remoteSession.server.id] {
-                WorkbenchRemoteTerminalStageHost(
+        let config: WorkbenchTerminalStageHost.Configuration? = {
+            switch terminal {
+            case .remote(let tabID, _):
+                guard let remoteSession = model.session(byTabID: tabID),
+                      let hostState = model.states[remoteSession.server.id] else {
+                    return nil
+                }
+                return .remote(WorkbenchTerminalStageHost.RemoteConfiguration(
                     session: remoteSession,
                     hostState: hostState,
                     tabs: model.sessions(for: hostState.server.id),
@@ -275,15 +277,16 @@ extension WorkbenchRootView {
                     stepSession: { model.workbenchRouter.stepActiveSession(by: $0, in: ownerWindow) },
                     selectSessionIndex: { model.workbenchRouter.selectSession(atShortcutIndex: $0, in: ownerWindow) },
                     connect: { remoteSession.splitContainer.displaySession.start(focusOnConnect: true) }
-                )
-                .equatable()
-                .accessibilityIdentifier(WorkbenchStageAccessibility.terminalIdentifier(for: paneID))
+                ))
+            case .local(let sessionID, _):
+                guard let tab = model.workbenchApp.localTabs[sessionID] else { return nil }
+                return .local(tab: tab) { model.restartLocalPTYSession($0, in: ownerWindow) }
             }
+        }()
 
-        case .local(let sessionID, _):
-            if let tab = model.workbenchApp.localTabs[sessionID] {
-                WorkbenchLocalTerminalStage(tab: tab) { model.restartLocalPTYSession($0, in: ownerWindow) }
-            }
+        if let config {
+            WorkbenchTerminalStageHost(configuration: config)
+                .equatable()
         }
     }
 

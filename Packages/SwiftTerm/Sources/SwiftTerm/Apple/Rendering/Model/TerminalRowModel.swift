@@ -119,7 +119,8 @@ public final class TerminalRowModel: TerminalRowModeling {
             contentInsets: presentation.transform.contentInsets,
             minViewportScale: presentation.transform.minViewportScale,
             manualViewportScale: presentation.transform.manualViewportScale,
-            requestedPanOffset: presentation.transform.panOffset
+            requestedPanOffset: presentation.transform.panOffset,
+            scalePolicy: presentation.transform.viewportScalePolicy
         )
         let effectiveLayout = TerminalLayoutSnapshot(
             revision: baseLayout.revision,

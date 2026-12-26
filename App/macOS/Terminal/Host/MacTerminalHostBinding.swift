@@ -18,13 +18,17 @@ final class MacTerminalHostBinding {
     let appearanceStore: TerminalAppearanceStore
     /// Demo sessions share in-memory flags with their split companions and do not write defaults.
     let persistsPreferences: Bool
+    let isDemo: Bool
     /// The defaults this host reads and writes. Nil when preferences are not persisted.
     @ObservationIgnored let preferenceDefaults: AirTTYPreferences?
 
     var inputFocused = false
     /// Single `@Observable` owner of local shell viewport cell capacity shared by `SSHTerminalSession`
-    /// and `LocalPTYSession` so SwiftUI size-mismatch banners react immediately to window/pane/font resizes.
+    /// and `LocalPTYSession` so `ViewportFit.resolve(...)` reacts immediately to window/pane/font resizes.
     private(set) var localViewportSize = TerminalSize(cols: 80, rows: 24)
+    var isInteractiveResizeActive = false
+    var lastLocalLayoutChangeAt: ContinuousClock.Instant?
+    var fitEvaluationTick: UInt64 = 0
     private(set) var optionAsMeta: Bool
     private(set) var confirmMultilinePaste: Bool
     private(set) var copyOnSelect: Bool
@@ -75,14 +79,25 @@ final class MacTerminalHostBinding {
     @ObservationIgnored var statusToastTask: Task<Void, Never>?
     @ObservationIgnored var statusToastToken = UUID()
     @ObservationIgnored var preferencesObservation: NotificationObserverToken?
+    @ObservationIgnored var viewportClock: any ViewportFitClock
+    @ObservationIgnored var viewportSettleWindow: Duration
+    @ObservationIgnored var viewportSettleTimer: (any ViewportFitTimerToken)?
+    @ObservationIgnored var viewportSettleDeadline: ContinuousClock.Instant?
+    @ObservationIgnored var viewportSettleGeneration: UInt64 = 0
 
     init(
         appearanceStore: TerminalAppearanceStore,
         persistsPreferences: Bool,
-        preferences: AirTTYPreferences? = nil
+        isDemo: Bool = false,
+        preferences: AirTTYPreferences? = nil,
+        viewportClock: any ViewportFitClock = SystemViewportFitClock(),
+        viewportSettleWindow: Duration = ViewportFit.defaultSettleWindow
     ) {
         self.appearanceStore = appearanceStore
         self.persistsPreferences = persistsPreferences
+        self.isDemo = isDemo
+        self.viewportClock = viewportClock
+        self.viewportSettleWindow = viewportSettleWindow
         let saved = persistsPreferences ? (preferences ?? appearanceStore.defaults) : nil
         self.preferenceDefaults = saved
         optionAsMeta = SSHTerminalAppearance.preferredOptionAsMeta(defaults: saved)
@@ -114,10 +129,18 @@ final class MacTerminalHostBinding {
         shell.allowRightClickMouseReporting = allowRightClickMouseReporting
 
         shell.viewportChanged = { [weak self] in self?.refreshStickyCommandBanner() }
-        updateLocalViewportSize(TerminalSize(cols: max(2, shell.currentLayout.columns), rows: max(1, shell.currentLayout.rows)))
+        localViewportSize = TerminalSize(
+            cols: max(2, shell.currentLayout.columns),
+            rows: max(1, shell.currentLayout.rows)
+        )
+        isInteractiveResizeActive = shell.isInInteractiveLiveResize
         shell.localViewportSizeChanged = { [weak self] nextSize in
             self?.updateLocalViewportSize(nextSize)
         }
+        shell.interactiveResizeStateChanged = { [weak self] active in
+            self?.setInteractiveResizeActive(active)
+        }
+        syncViewportFitState()
         shell.selectionDidChange = { [weak self] selected in
             guard let self, self.overlay.canCopy != selected else { return }
             self.overlay.canCopy = selected
@@ -168,6 +191,7 @@ final class MacTerminalHostBinding {
         }
         boundCore = driver
         shell?.bind(driver: driver, surfaceHost: surfaceHost)
+        syncViewportFitState()
     }
 
     /// Ends the relationship with the current shell and core, including pending paste and OSC 52.
@@ -189,6 +213,8 @@ final class MacTerminalHostBinding {
         let clamped = TerminalSize(cols: max(2, next.cols), rows: max(1, next.rows))
         guard localViewportSize != clamped else { return }
         localViewportSize = clamped
+        lastLocalLayoutChangeAt = viewportClock.now
+        syncViewportFitState()
         onLocalViewportSizeChanged?(clamped)
     }
 
@@ -272,6 +298,7 @@ final class MacTerminalHostBinding {
     /// would still write the clipboard. SSH reconnect and port forwards live on
     /// `SSHTerminalSession.linkChrome`.
     func cancelTransientChrome() {
+        cancelViewportFitSettleTimer()
         copiedBannerTask?.cancel()
         copiedBannerTask = nil
         statusToastTask?.cancel()

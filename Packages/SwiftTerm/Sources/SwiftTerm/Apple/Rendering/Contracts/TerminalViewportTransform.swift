@@ -1,6 +1,14 @@
 import Foundation
 import simd
 
+/// Controls whether an overflowing authoritative grid scales down automatically (`autoFit`)
+/// or stays at natural `1.0` scale while still computing 2D overflow and pan bounds (`naturalScale`).
+/// Explicit `manualViewportScale` (e.g. iOS pinch overview) always takes precedence over this policy.
+public enum TerminalViewportScalePolicy: UInt8, Equatable, Hashable, Sendable {
+    case autoFit = 0
+    case naturalScale = 1
+}
+
 /// Uniform viewport scale and 2D pan transform mapping unscaled grid-space points
 /// (anchored at `usableContentRectPoints.origin`) into top-down view points.
 ///
@@ -59,7 +67,8 @@ public struct TerminalViewportTransform: Equatable, Hashable, Sendable {
         contentInsets: TerminalEdgeInsets,
         minViewportScale: Double = 0.0,
         manualViewportScale: Double? = nil,
-        requestedPanOffset: TerminalPoint = .zero
+        requestedPanOffset: TerminalPoint = .zero,
+        scalePolicy: TerminalViewportScalePolicy = .autoFit
     ) -> TerminalViewportTransform {
         let usableW = max(0.0, viewportBoundsPoints.width - contentInsets.horizontal)
         let usableH = max(0.0, viewportBoundsPoints.height - contentInsets.vertical)
@@ -90,7 +99,12 @@ public struct TerminalViewportTransform: Equatable, Hashable, Sendable {
         if let manual = manualViewportScale, manual.isFinite, manual > 0 {
             rawEffective = min(1.0, max(1e-4, manual))
         } else {
-            rawEffective = autoFitScale
+            switch scalePolicy {
+            case .autoFit:
+                rawEffective = autoFitScale
+            case .naturalScale:
+                rawEffective = 1.0
+            }
         }
         let effectiveScale = abs(rawEffective - 1.0) <= 1e-6 ? 1.0 : rawEffective
 

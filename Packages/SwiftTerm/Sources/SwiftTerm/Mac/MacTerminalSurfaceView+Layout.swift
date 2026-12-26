@@ -32,8 +32,21 @@ extension MacTerminalSurfaceView {
             contentInsets: baseLayout.contentInsets,
             minViewportScale: presentationState.transform.minViewportScale,
             manualViewportScale: presentationState.transform.manualViewportScale,
-            requestedPanOffset: presentationState.transform.panOffset
+            requestedPanOffset: presentationState.transform.panOffset,
+            scalePolicy: presentationState.transform.viewportScalePolicy
         )
+    }
+
+    public func updateViewportScalePolicy(_ policy: TerminalViewportScalePolicy) {
+        guard presentationState.transform.viewportScalePolicy != policy else { return }
+        presentationState.transform.viewportScalePolicy = policy
+        let maxPan = liveViewportTransform.maxPanOffset
+        presentationState.transform.panOffset = TerminalPoint(
+            x: min(maxPan.x, max(0.0, presentationState.transform.panOffset.x)),
+            y: min(maxPan.y, max(0.0, presentationState.transform.panOffset.y))
+        )
+        presentationState.transform.transformRevision &+= 1
+        renderSurface.updatePresentation(presentationState)
     }
 
     public func updateViewportPanOffset(_ panOffset: TerminalPoint) {
@@ -271,7 +284,12 @@ extension MacTerminalSurfaceView {
         freshLayer.drawableSize = CGSize(width: wPx, height: hPx)
 
         let previousView = metalBackingView
-        let freshView = MacTerminalDirectMetalBackingView(frame: bounds, metalLayer: freshLayer, layerID: freshID)
+        let freshView = MacTerminalDirectMetalBackingView(
+            frame: bounds,
+            metalLayer: freshLayer,
+            layerID: freshID,
+            layerContentsPlacement: layerConfiguration.contentsGravity.nsViewLayerContentsPlacement
+        )
         if let firstOverlay = subviews.first(where: { $0 !== previousView }) {
             addSubview(freshView, positioned: .below, relativeTo: firstOverlay)
         } else {

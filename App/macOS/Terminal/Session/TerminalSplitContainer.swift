@@ -252,8 +252,19 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
                 target.attachIfDeferred()
             }
             syncFocusFlags()
+            for pane in panes where pane.id != target.id {
+                pane.terminal.cancelPendingFocusRequest()
+            }
             if makeFirstResponder {
-                target.terminal.requestFocusWhenAttached()
+                if target.terminal.isCanvasInteractive {
+                    target.terminal.requestFocusWhenAttached()
+                } else {
+                    for pane in panes where pane.id != target.id {
+                        if let window = pane.terminal.window, window.firstResponder === pane.terminal {
+                            _ = window.makeFirstResponder(nil)
+                        }
+                    }
+                }
             }
         }
     }

@@ -2,13 +2,27 @@ import AppKit
 import QuartzCore
 import SwiftTerm
 
-/// Hosts an `SSHShellView` alongside `SemanticCommandGutterView`, maintains opaque solid canvas
-/// padding, and coordinates per-window `TerminalWindowRenderThread` attachment & cross-window
-/// `movePane` handoff via `NSWindow.macWindowRenderThreadProvider`.
+/// Hosts an `SSHShellView` alongside `SemanticCommandGutterView` and maintains opaque solid canvas
+/// padding. Render-thread handoff is owned exclusively by `MacTerminalSurfaceView`.
+///
+/// Target registration (`terminal`) is kept strictly separate from live ownership/mounting:
+/// - `init(terminal:)` registers the desired target without mounting at zero bounds so a newly
+///   created container never attaches a shell at a stale frame before layout.
+/// - While offscreen (`window == nil`), this container holds a single geometry transition on its
+///   mounted terminal (`offscreenHeldTerminal`) so repeated offscreen resizes and layouts update
+///   frame geometry without emitting premature main-screen-scale configuration commits; the hold
+///   releases in `viewWillMove(toWindow:)` (pre-order, before child `viewDidMoveToWindow()`) or
+///   `willRemoveSubview(_:)` so the first live commit uses the target window's true backing scale.
+/// - All mount/reclaim entry points (`setFrameSize`, `viewDidMoveToWindow`, `install`, `layout`,
+///   and `mouseDown`) flow through one zero-flag `mountTargetIfReady()` owner that enforces
+///   minimum mountable bounds, multi-window `shouldClaimTerminal(_:)` ownership, detach-before-
+///   resize, frame-before-`addSubview`, responder preservation, and `geometrySuspended`.
 final class TerminalContainer: NSView, FloatingDragExcluding {
     private static let horizontalInset: CGFloat = 12
     private static let compactHorizontalInset: CGFloat = 6
     private static let verticalInset: CGFloat = 4
+    private static let minTerminalWidth: CGFloat = 60
+    private static let minTerminalHeight: CGFloat = 36
     private static let disabledLayerActions: [String: any CAAction] = [
         "bounds": NSNull(),
         "position": NSNull(),
@@ -19,22 +33,19 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
     ]
 
     private var terminal: SSHShellView
+    private weak var offscreenHeldTerminal: SSHShellView?
     private let semanticGutterView = SemanticCommandGutterView(frame: .zero)
     private var lastSyncedBackgroundColor: CGColor?
-    private weak var attachedRenderThread: TerminalWindowRenderThread?
-    private var attachedSurfaceID: UInt64?
 
     init(terminal: SSHShellView) {
         self.terminal = terminal
-        super.init(frame: terminal.frame)
+        super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
         layerContentsPlacement = .topLeft
         configureBackingLayer()
-        syncBackgroundColor()
-        attachTerminalPreservingFocus(terminal)
         semanticGutterView.terminal = terminal
-        addSubview(semanticGutterView, positioned: .above, relativeTo: terminal)
+        syncBackgroundColor()
     }
 
     required init?(coder: NSCoder) { nil }
@@ -43,6 +54,30 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
 
     var visibleSemanticMarkers: [SemanticCommandGutterView.VisibleMarker] {
         semanticGutterView.visibleMarkers
+    }
+
+    private var hasMountableBounds: Bool {
+        let candidate = computedTerminalFrame(for: bounds)
+        return candidate.width >= Self.minTerminalWidth && candidate.height >= Self.minTerminalHeight
+    }
+
+    private func isExternallyGeometrySuspended(_ target: SSHShellView) -> Bool {
+        let ownedHolds = (offscreenHeldTerminal === target) ? 1 : 0
+        return target.geometryHolds > ownedHolds
+    }
+
+    private func acquireOffscreenGeometryHoldIfNeeded(for target: SSHShellView) {
+        guard window == nil, target.superview === self else { return }
+        if offscreenHeldTerminal === target { return }
+        releaseOffscreenGeometryHold()
+        target.beginGeometryTransition()
+        offscreenHeldTerminal = target
+    }
+
+    private func releaseOffscreenGeometryHold() {
+        guard let held = offscreenHeldTerminal else { return }
+        offscreenHeldTerminal = nil
+        held.endGeometryTransition()
     }
 
     private func configureBackingLayer() {
@@ -75,57 +110,15 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
         semanticGutterView.refresh(terminalFrame: terminal.frame)
     }
 
-    func syncWindowRenderThreadBinding() {
-        if terminal.surfaceHost?.managesOwnRenderThreadHandoff == true {
-            if let prevThread = attachedRenderThread, let prevID = attachedSurfaceID {
-                prevThread.detachPaneAsync(surfaceID: prevID)
-                attachedRenderThread = nil
-                attachedSurfaceID = nil
-            }
-            return
-        }
-        let nextProvider = window?.macWindowRenderThreadProvider
-        let nextThread = nextProvider?.windowRenderThread
-        let surface = terminal.surfaceHost?.hostedRenderSurface
-        let metalLayer = terminal.surfaceHost?.hostedSurfaceView?.layer as? CAMetalLayer
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        mountTargetIfReady()
+    }
 
-        if let surface, let metalLayer, let nextThread {
-            if let prevThread = attachedRenderThread, prevThread !== nextThread {
-                if let prevID = attachedSurfaceID, prevID != surface.surfaceID {
-                    prevThread.detachPaneAsync(surfaceID: prevID)
-                    nextThread.attachPane(surface: surface, layer: metalLayer)
-                } else {
-                    TerminalWindowRenderThread.movePane(
-                        surface: surface,
-                        from: prevThread,
-                        to: nextThread,
-                        layer: metalLayer
-                    )
-                }
-                attachedRenderThread = nextThread
-                attachedSurfaceID = surface.surfaceID
-                nextProvider?.refreshDisplayCadence(for: terminal)
-                return
-            }
-
-            if attachedRenderThread === nextThread && attachedSurfaceID == surface.surfaceID {
-                return
-            }
-
-            if let prevThread = attachedRenderThread, let prevID = attachedSurfaceID {
-                prevThread.detachPaneAsync(surfaceID: prevID)
-            }
-            nextThread.attachPane(surface: surface, layer: metalLayer)
-            attachedRenderThread = nextThread
-            attachedSurfaceID = surface.surfaceID
-            nextProvider?.refreshDisplayCadence(for: terminal)
-            return
-        }
-
-        if let prevThread = attachedRenderThread, let prevID = attachedSurfaceID {
-            prevThread.detachPaneAsync(surfaceID: prevID)
-            attachedRenderThread = nil
-            attachedSurfaceID = nil
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow != nil {
+            releaseOffscreenGeometryHold()
         }
     }
 
@@ -133,77 +126,102 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
         super.viewDidMoveToWindow()
         configureBackingLayer()
         syncBackgroundColor()
-        syncWindowRenderThreadBinding()
+        if window == nil {
+            acquireOffscreenGeometryHoldIfNeeded(for: terminal)
+        }
+        mountTargetIfReady()
         refreshSemanticCommandGutter()
+    }
+
+    override func willRemoveSubview(_ subview: NSView) {
+        super.willRemoveSubview(subview)
+        if subview === offscreenHeldTerminal {
+            releaseOffscreenGeometryHold()
+        }
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        terminal.handleBackingPropertiesChanged()
+        if terminal.superview === self {
+            terminal.handleBackingPropertiesChanged()
+        }
         refreshSemanticCommandGutter()
     }
 
+    /// Registers `next` as this container's target terminal and mounts it when bounds and
+    /// multi-window ownership permit. Never steals a terminal owned by another visible key window.
     func install(terminal next: SSHShellView) {
-        if terminal === next && next.superview === self {
+        if terminal !== next {
+            if terminal.superview === self {
+                terminal.removeFromSuperview()
+            }
+            terminal = next
+            semanticGutterView.terminal = next
             syncBackgroundColor()
-            syncWindowRenderThreadBinding()
-            refreshSemanticCommandGutter()
-            return
         }
-        if terminal === next && !shouldClaimTerminal(next) {
-            syncBackgroundColor()
-            return
-        }
-        let previous = terminal
-        if previous !== next {
-            if let prevThread = attachedRenderThread, let prevID = attachedSurfaceID {
-                prevThread.detachPaneAsync(surfaceID: prevID)
-                attachedRenderThread = nil
-                attachedSurfaceID = nil
-            }
-            if previous.superview === self {
-                previous.removeFromSuperview()
-            }
-        }
-        terminal = next
-        semanticGutterView.terminal = next
-        syncBackgroundColor()
-        attachTerminalPreservingFocus(next)
-        addSubview(semanticGutterView, positioned: .above, relativeTo: next)
-        if !next.geometrySuspended {
-            let targetFrame = computedTerminalFrame(for: bounds)
-            if targetFrame.width >= 60, targetFrame.height >= 36, next.frame != targetFrame {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                next.frame = targetFrame
-                CATransaction.commit()
-            }
-        }
-        syncWindowRenderThreadBinding()
-        refreshSemanticCommandGutter()
+        mountTargetIfReady()
         needsLayout = true
     }
 
     func detachIfOwned() {
-        if let prevThread = attachedRenderThread, let prevID = attachedSurfaceID {
-            prevThread.detachPaneAsync(surfaceID: prevID)
-            attachedRenderThread = nil
-            attachedSurfaceID = nil
-        }
         if terminal.superview === self {
             terminal.removeFromSuperview()
         }
     }
 
-    private func attachTerminalPreservingFocus(_ target: SSHShellView) {
-        guard target.superview !== self else { return }
+    /// Single unified mount/reclaim owner for `setFrameSize`, `viewDidMoveToWindow`, `install`,
+    /// `layout`, and `mouseDown`.
+    private func mountTargetIfReady() {
+        let target = terminal
+        syncBackgroundColor()
+
+        if target.superview === self {
+            semanticGutterView.terminal = target
+            if window == nil {
+                acquireOffscreenGeometryHoldIfNeeded(for: target)
+            }
+            applyTerminalFrameIfAllowed(target)
+            ensureSemanticGutterOrder(above: target)
+            refreshSemanticCommandGutter()
+            return
+        }
+
+        guard hasMountableBounds else { return }
+        guard shouldClaimTerminal(target) else { return }
+
         let priorWindow = target.window
         let hadResponder = (priorWindow != nil) && (priorWindow?.firstResponder === target)
+
+        semanticGutterView.terminal = target
+
+        // Detach before checking remaining external geometry suspension and assigning the
+        // destination frame so any prior offscreen container's `willRemoveSubview(_:)` releases
+        // its hold first and the view never commits layout using an old window's backing scale.
+        if target.superview != nil {
+            target.removeFromSuperview()
+        }
+        let externallySuspended = isExternallyGeometrySuspended(target)
+        let targetFrame = resolvedTargetTerminalFrame(for: target, externallySuspended: externallySuspended)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        addSubview(target, positioned: .below, relativeTo: semanticGutterView.superview === self ? semanticGutterView : nil)
+        if let targetFrame {
+            target.beginGeometryTransition()
+            target.frame = targetFrame
+            target.endGeometryTransition()
+        }
+        addSubview(
+            target,
+            positioned: .below,
+            relativeTo: semanticGutterView.superview === self ? semanticGutterView : nil
+        )
+        ensureSemanticGutterOrder(above: target)
         CATransaction.commit()
-        if hadResponder {
+
+        if window == nil {
+            acquireOffscreenGeometryHoldIfNeeded(for: target)
+        }
+
+        if hadResponder && target.isCanvasInteractive {
             if let currentWindow = window, currentWindow.isVisible {
                 if currentWindow.firstResponder !== target {
                     _ = currentWindow.makeFirstResponder(target)
@@ -212,12 +230,51 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
                 target.requestFocusWhenAttached()
             }
         }
+        refreshSemanticCommandGutter()
+    }
+
+    private func resolvedTargetTerminalFrame(
+        for target: SSHShellView,
+        externallySuspended: Bool
+    ) -> CGRect? {
+        guard !externallySuspended else { return nil }
+        let candidate = computedTerminalFrame(for: bounds)
+        guard candidate.width >= Self.minTerminalWidth,
+              candidate.height >= Self.minTerminalHeight,
+              target.frame != candidate else {
+            return nil
+        }
+        return candidate
+    }
+
+    private func applyTerminalFrameIfAllowed(_ target: SSHShellView) {
+        guard target.superview === self,
+              let targetFrame = resolvedTargetTerminalFrame(
+                  for: target,
+                  externallySuspended: isExternallyGeometrySuspended(target)
+              ) else {
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        target.frame = targetFrame
+        CATransaction.commit()
+    }
+
+    private func ensureSemanticGutterOrder(above target: SSHShellView) {
+        if semanticGutterView.superview !== self {
+            addSubview(semanticGutterView, positioned: .above, relativeTo: target)
+        } else if subviews.last !== semanticGutterView {
+            addSubview(semanticGutterView, positioned: .above, relativeTo: target)
+        }
     }
 
     private func computedTerminalFrame(for containerBounds: CGRect) -> CGRect {
         let dx = containerBounds.width >= 224 ? Self.horizontalInset : Self.compactHorizontalInset
         let insetBounds = containerBounds.insetBy(dx: dx, dy: Self.verticalInset)
-        return (insetBounds.width >= 60 && insetBounds.height >= 36) ? insetBounds : containerBounds
+        return (insetBounds.width >= Self.minTerminalWidth && insetBounds.height >= Self.minTerminalHeight)
+            ? insetBounds
+            : containerBounds
     }
 
     func shouldClaimTerminal(_ target: SSHShellView) -> Bool {
@@ -245,56 +302,34 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
 
     override func layout() {
         super.layout()
-        syncBackgroundColor()
-        if shouldClaimTerminal(terminal) {
-            attachTerminalPreservingFocus(terminal)
-            syncWindowRenderThreadBinding()
-        }
-        let ownsTerminal = (terminal.superview === self)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if semanticGutterView.frame != bounds {
             semanticGutterView.frame = bounds
         }
-        if ownsTerminal, !terminal.geometrySuspended {
-            let targetFrame = computedTerminalFrame(for: bounds)
-            if targetFrame.width >= 60, targetFrame.height >= 36, terminal.frame != targetFrame {
-                terminal.frame = targetFrame
-            }
-        }
         CATransaction.commit()
-        if ownsTerminal {
-            refreshSemanticCommandGutter()
-        }
+        mountTargetIfReady()
     }
 
     override func mouseDown(with event: NSEvent) {
         if terminal.superview !== self {
-            attachTerminalPreservingFocus(terminal)
-            if !terminal.geometrySuspended {
-                let targetFrame = computedTerminalFrame(for: bounds)
-                if targetFrame.width >= 60, targetFrame.height >= 36, terminal.frame != targetFrame {
-                    CATransaction.begin()
-                    CATransaction.setDisableActions(true)
-                    terminal.frame = targetFrame
-                    CATransaction.commit()
-                }
-            }
-            syncWindowRenderThreadBinding()
-            refreshSemanticCommandGutter()
+            mountTargetIfReady()
             needsLayout = true
         }
-        if window?.firstResponder !== terminal {
+        guard terminal.superview === self else { return }
+        if terminal.isCanvasInteractive, window?.firstResponder !== terminal {
             _ = window?.makeFirstResponder(terminal)
         }
         terminal.mouseDown(with: event)
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        guard terminal.superview === self else { return }
         terminal.rightMouseDown(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        terminal.menu(for: event)
+        guard terminal.superview === self else { return nil }
+        return terminal.menu(for: event)
     }
 }

@@ -25,7 +25,8 @@ enum TerminalRowModelTransformUpdater {
             contentInsets: transform.contentInsets,
             minViewportScale: transform.minViewportScale,
             manualViewportScale: transform.manualViewportScale,
-            requestedPanOffset: transform.panOffset
+            requestedPanOffset: transform.panOffset,
+            scalePolicy: transform.viewportScalePolicy
         )
 
         let updatedClipRect = updatedLayout.effectiveClipRect(transformClip: transform.clipRect)

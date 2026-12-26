@@ -396,6 +396,7 @@ extension SSHTerminalSession {
         }
 
         syncDisplayedDimensions()
+        host.syncViewportFitState()
 
         let nextActivity = TerminalSessionPresentation.tabActivityState(from: state.activity)
         if tabState.activityState != nextActivity {

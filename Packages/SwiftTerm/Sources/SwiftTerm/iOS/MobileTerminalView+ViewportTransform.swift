@@ -73,7 +73,8 @@ extension MobileTerminalView {
             contentInsets: insets,
             minViewportScale: minScale,
             manualViewportScale: normalizedManual,
-            requestedPanOffset: lastAppliedTransform.panOffset
+            requestedPanOffset: lastAppliedTransform.panOffset,
+            scalePolicy: lastAppliedTransform.viewportScalePolicy
         )
     }
 

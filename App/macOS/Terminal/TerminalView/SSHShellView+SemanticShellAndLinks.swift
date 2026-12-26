@@ -155,6 +155,7 @@ extension SSHShellView {
 
     func resolveStickyCommandBanner() -> TerminalStickyCommandBanner? {
         guard !isAlternateScreen,
+              scrollbackDistance > 0,
               let blocks = cachedSemanticSnapshot?.blocks,
               !blocks.isEmpty else {
             return nil
@@ -181,9 +182,6 @@ extension SSHShellView {
             idx -= 1
         }
         guard let covering else { return nil }
-        if scrollbackDistance == 0 && covering.phase != .running {
-            return nil
-        }
 
         let rawCommand = (covering.commandText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let commandTitle: String

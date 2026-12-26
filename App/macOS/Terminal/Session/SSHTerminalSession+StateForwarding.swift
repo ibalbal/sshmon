@@ -122,9 +122,9 @@ extension SSHTerminalSession {
         host.localViewportSize
     }
 
-    var hasViewportSizeMismatch: Bool {
-        guard let remote = remoteGridSize else { return false }
-        return remote != localViewportCapacity
+    /// Single-owner stateless synchronous viewport fit projection (replaces duplicated mismatch booleans).
+    var viewportFit: ViewportFit {
+        host.viewportFit
     }
 
     var connectionRoute: AirTTYRoute? {

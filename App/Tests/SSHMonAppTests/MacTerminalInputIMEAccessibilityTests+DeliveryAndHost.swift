@@ -270,11 +270,30 @@ extension MacTerminalInputIMEAccessibilityTests {
         final class WindowProvider: NSObject, NSWindowDelegate, MacWindowRenderThreadProviding {
             let windowRenderThread: TerminalWindowRenderThread?
             let displayMaxRefreshRateHz: Int = 120
-            var cadenceRefreshCount = 0
+            var cadenceRefreshedViews: [ObjectIdentifier] = []
+            var cadenceRefreshCount: Int { cadenceRefreshedViews.count }
             init(_ thread: TerminalWindowRenderThread) { self.windowRenderThread = thread }
-            func refreshDisplayCadence(for view: NSView) { cadenceRefreshCount += 1 }
+            func refreshDisplayCadence(for view: NSView) {
+                cadenceRefreshedViews.append(ObjectIdentifier(view))
+            }
             func captureOffscreen(surface: TerminalRenderSurface, completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void) {
                 completion(.success(nil))
+            }
+        }
+        final class CountingSurfaceView: MacTerminalSurfaceView {
+            var windowAttachEvents: [ObjectIdentifier: Int] = [:]
+            var backingPropertyEvents: [ObjectIdentifier: Int] = [:]
+            override func viewDidMoveToWindow() {
+                if let window {
+                    windowAttachEvents[ObjectIdentifier(window), default: 0] += 1
+                }
+                super.viewDidMoveToWindow()
+            }
+            override func viewDidChangeBackingProperties() {
+                if let window {
+                    backingPropertyEvents[ObjectIdentifier(window), default: 0] += 1
+                }
+                super.viewDidChangeBackingProperties()
             }
         }
         final class DummyBackend: TerminalGPUBackend {
@@ -319,15 +338,14 @@ extension MacTerminalInputIMEAccessibilityTests {
             }
         }
 
-        let host = StubMacTerminalSurfaceHost(frame: NSRect(x: 0, y: 0, width: 400, height: 240))
-        host.layer = CAMetalLayer()
-        host.wantsLayer = true
-        let surface = TerminalRenderSurface(rowModel: TerminalRowModel(), gpuBackend: DummyBackend())
-        host.renderSurface = surface
-
+        // Render-thread handoff is owned solely by `MacTerminalSurfaceView` (no duplicate owner on `TerminalContainer`).
+        let surfaceView = CountingSurfaceView(
+            frame: NSRect(x: 0, y: 0, width: 400, height: 240),
+            gpuBackend: DummyBackend()
+        )
         let driver = RecordingMacTerminalSessionDriver()
         let shell = SSHShellView(frame: NSRect(x: 0, y: 0, width: 400, height: 240))
-        shell.bind(driver: driver, surfaceHost: host)
+        shell.bind(driver: driver, surfaceHost: surfaceView)
         let container = TerminalContainer(terminal: shell)
 
         let provA = WindowProvider(threadA)
@@ -344,10 +362,27 @@ extension MacTerminalInputIMEAccessibilityTests {
         }
 
         await drainRenderThread(threadA)
+        let winAID = ObjectIdentifier(winA)
+        let expectedWinARefreshes = (surfaceView.windowAttachEvents[winAID] ?? 0)
+            + (surfaceView.backingPropertyEvents[winAID] ?? 0)
         XCTAssertEqual(threadA.attachedPaneCount, 1)
-        XCTAssertEqual(provA.cadenceRefreshCount, 1)
+        XCTAssertEqual(surfaceView.windowAttachEvents[winAID], 1, "Initial window attach must happen exactly once")
+        XCTAssertEqual(provA.cadenceRefreshCount, expectedWinARefreshes, "Every cadence refresh must map 1:1 to a surface lifecycle event")
+        XCTAssertTrue(
+            provA.cadenceRefreshedViews.allSatisfy { $0 == ObjectIdentifier(surfaceView) },
+            "Sole handoff owner must be MacTerminalSurfaceView (zero calls from TerminalContainer)"
+        )
 
-        // Move container to window B -> movePane detaches from threadA and attaches to threadB.
+        // Layout-only container pass must emit ZERO extra cadence refreshes; explicit backing change emits +1.
+        let beforeLayoutCount = provA.cadenceRefreshCount
+        container.needsLayout = true
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(provA.cadenceRefreshCount, beforeLayoutCount)
+        surfaceView.viewDidChangeBackingProperties()
+        XCTAssertEqual(provA.cadenceRefreshCount, beforeLayoutCount + 1)
+        let provACountBeforeMove = provA.cadenceRefreshCount
+
+        // Move container to window B -> `MacTerminalSurfaceView` migrates pane from threadA to threadB.
         let provB = WindowProvider(threadB)
         let winB = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 420, height: 260), styleMask: [.titled], backing: .buffered, defer: false)
         winB.isReleasedWhenClosed = false
@@ -358,8 +393,17 @@ extension MacTerminalInputIMEAccessibilityTests {
 
         await drainRenderThread(threadA)
         await drainRenderThread(threadB)
+        let winBID = ObjectIdentifier(winB)
+        let expectedWinBRefreshes = (surfaceView.windowAttachEvents[winBID] ?? 0)
+            + (surfaceView.backingPropertyEvents[winBID] ?? 0)
         XCTAssertEqual(threadA.attachedPaneCount, 0)
         XCTAssertEqual(threadB.attachedPaneCount, 1)
-        XCTAssertGreaterThanOrEqual(provB.cadenceRefreshCount, 1)
+        XCTAssertEqual(surfaceView.windowAttachEvents[winBID], 1, "Window migration attach must happen exactly once")
+        XCTAssertEqual(provB.cadenceRefreshCount, expectedWinBRefreshes)
+        XCTAssertEqual(provA.cadenceRefreshCount, provACountBeforeMove, "Detached window A must receive zero refreshes during move")
+        XCTAssertTrue(
+            provB.cadenceRefreshedViews.allSatisfy { $0 == ObjectIdentifier(surfaceView) },
+            "Sole handoff owner after move must remain MacTerminalSurfaceView"
+        )
     }
 }

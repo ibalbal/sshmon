@@ -53,10 +53,9 @@ struct MacTerminalOSC52PromptSlot: View {
     }
 }
 
-/// Paste, copy, toast, and sticky chrome for a This Mac pane.
-///
-/// Lives beside `WorkbenchLocalTerminalPane`, not inside it: that pane is wrapped in
-/// `.equatable()` and only republishes when the session identity changes.
+/// Actionable top safety/confirmation bars for a This Mac pane (broadcast safety, multiline paste,
+/// and OSC 52 confirmation). Transient non-layout-shifting chrome (sticky command banner, copy/toast
+/// pills, constrained size HUD) lives in canvas overlays so terminal height never oscillates.
 struct LocalTerminalHostChrome: View {
     let host: MacTerminalHostBinding
     let splitContainer: TerminalSplitContainer<LocalPTYSession>
@@ -91,34 +90,6 @@ struct LocalTerminalHostChrome: View {
                 mint: mint,
                 lineSeparator: lineSeparator
             )
-            TerminalStickyCommandBannerSlot(
-                host: host,
-                isDark: isDark,
-                primaryText: primaryText,
-                secondary: secondary,
-                mint: mint,
-                lineSeparator: lineSeparator
-            )
-            if host.overlay.statusToastMessage != nil || host.overlay.copiedBannerVisible {
-                HStack(spacing: 8) {
-                    if let toast = host.overlay.statusToastMessage {
-                        Text(toast)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(primaryText)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 6)
-                    if host.overlay.copiedBannerVisible {
-                        Label("已复制", systemImage: "checkmark")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(mint)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
-                .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
-            }
         }
     }
 }

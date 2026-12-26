@@ -3,33 +3,35 @@ import SwiftUI
 import SSHMonCore
 
 struct SplitDividerHandleRepresentable: NSViewRepresentable {
+    let splitID: UUID
     let axis: TerminalSplitTree.Axis
     let onHoverChanged: (Bool) -> Void
-    let onDragStart: () -> Void
-    let onDragDelta: (CGFloat) -> Void
-    let onDragEnd: () -> Void
+    let onBeginDrag: () -> SplitDividerDragSession
     let onDoubleClick: () -> Void
 
     func makeNSView(context: Context) -> SplitDividerGrabNSView {
         let view = SplitDividerGrabNSView()
-        view.axis = axis
-        view.onHoverChanged = onHoverChanged
-        view.onDragStart = onDragStart
-        view.onDragDelta = onDragDelta
-        view.onDragEnd = onDragEnd
-        view.onDoubleClick = onDoubleClick
+        view.updateTarget(
+            splitID: splitID,
+            axis: axis,
+            onHoverChanged: onHoverChanged,
+            onBeginDrag: onBeginDrag,
+            onDoubleClick: onDoubleClick
+        )
         return view
     }
 
     func updateNSView(_ nsView: SplitDividerGrabNSView, context: Context) {
-        if nsView.axis != axis {
-            nsView.axis = axis
-            nsView.window?.invalidateCursorRects(for: nsView)
-        }
-        nsView.onHoverChanged = onHoverChanged
-        nsView.onDragStart = onDragStart
-        nsView.onDragDelta = onDragDelta
-        nsView.onDragEnd = onDragEnd
-        nsView.onDoubleClick = onDoubleClick
+        nsView.updateTarget(
+            splitID: splitID,
+            axis: axis,
+            onHoverChanged: onHoverChanged,
+            onBeginDrag: onBeginDrag,
+            onDoubleClick: onDoubleClick
+        )
+    }
+
+    static func dismantleNSView(_ nsView: SplitDividerGrabNSView, coordinator: ()) {
+        nsView.finishActiveDrag(resetHover: true)
     }
 }

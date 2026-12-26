@@ -36,9 +36,9 @@ final class LocalPTYSession: Identifiable {
         }
         return state.gridSize
     }
-    var hasViewportSizeMismatch: Bool {
-        guard let remote = remoteGridSize else { return false }
-        return remote != currentTerminalSize
+    /// Single-owner stateless synchronous viewport fit projection.
+    var viewportFit: ViewportFit {
+        host.viewportFit
     }
     var columns: Int { remoteGridSize?.cols ?? currentTerminalSize.cols }
     var rows: Int { remoteGridSize?.rows ?? currentTerminalSize.rows }
@@ -90,6 +90,7 @@ final class LocalPTYSession: Identifiable {
         self.host = MacTerminalHostBinding(
             appearanceStore: appearanceStore,
             persistsPreferences: !isDemo,
+            isDemo: isDemo,
             preferences: defaults
         )
         let resolvedCols = max(2, initialSize.cols)
@@ -371,6 +372,7 @@ final class LocalPTYSession: Identifiable {
 
     func rebindPresentedSurfaceIfNeeded() {
         terminal.rebindSurfaceIfNeeded()
+        host.syncViewportFitState()
     }
 
     func clearScreen() {
@@ -425,6 +427,8 @@ final class LocalPTYSession: Identifiable {
         if host.boundCore !== nextCore {
             lastObservedBellCount = 0
             host.bind(driver: nextCore, surfaceHost: surfaceView)
+        } else {
+            host.syncViewportFitState()
         }
         if let bellCount = nextCore.state.bellCount as UInt64?, bellCount > lastObservedBellCount {
             lastObservedBellCount = bellCount
@@ -440,6 +444,7 @@ final class LocalPTYSession: Identifiable {
             let attachment = self.core.flatMap { TerminalOpenTab.Attachment(observing: $0, previous: self.directoryAttachment) }
             if attachment != self.directoryAttachment { self.directoryAttachment = attachment }
             self.syncTerminalDriverBinding()
+            self.host.syncViewportFitState()
             self.onStateChanged?()
         }
         controller.onOutputChunk = { [weak self] text in self?.onOutputChunk?(text) }

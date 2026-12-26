@@ -112,6 +112,10 @@ public protocol MacTerminalPresentationSink: AnyObject {
     @discardableResult
     func adjustViewportPanOffset(deltaX: Double, deltaY: Double) -> TerminalPoint
 
+    /// Updates zero-reshape viewport scaling policy (`.autoFit` vs `.naturalScale`) advancing only
+    /// `transformRevision` without re-shaping rows.
+    func updateViewportScalePolicy(_ policy: TerminalViewportScalePolicy)
+
     /// Applies layout geometry and font presentation to the surface, advancing `layoutRevision`
     /// (and `transformRevision` when drawable size or insets change) without overwriting IME or appearance.
     /// Host pairs this with `TerminalSessionCore.applyConfiguration(_:)` for engine-side grid commit.

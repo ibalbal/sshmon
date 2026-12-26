@@ -6,11 +6,11 @@ import SSHMonCore
 
 private typealias Color = SwiftUI.Color
 
-/// Pure, chrome-free remote SSH / Mesh terminal stage containing only the split tree / Metal canvas,
-/// inline safety & prompt slots, and floating overlay pills.
+/// Pure, chrome-free remote SSH / Mesh terminal stage containing only the unified split tree /
+/// Metal canvas, inline safety & prompt slots, and floating overlay pills.
 ///
-/// Embedded inside `WorkbenchRootView` (which owns the single `38pt` top bar and single `26pt`
-/// bottom status bar) and composed by legacy `SSHTerminalPane` for standalone detail columns.
+/// Always renders through `SSHSplitTreeView` (whether single-pane `.leaf` or multi-pane `.split`)
+/// so started/unstarted and single/split transitions share one stable leaf host identity.
 struct TerminalStageView: View {
     let session: SSHTerminalSession
     private let canvasState: SSHTerminalSession.CanvasViewState
@@ -112,7 +112,6 @@ struct TerminalStageView: View {
 
     var body: some View {
         let focusedPane = activePaneSession
-        let singlePaneStarted = focusedPane.canvasState.hasStarted
         ZStack {
             canvasColor
             VStack(spacing: 0) {
@@ -131,81 +130,23 @@ struct TerminalStageView: View {
                     lineSeparator: lineSeparator
                 )
 
-                if !splitContainer.hasSplits {
-                    TerminalSessionStatusBanner(
-                        session: focusedPane,
+                if let rootNode = splitContainer.rootNode {
+                    SSHSplitTreeView(
+                        node: rootNode,
+                        splitContainer: splitContainer,
+                        hostState: hostState,
+                        canvasColor: canvasColor,
                         isDark: isDark,
                         primaryText: primaryText,
                         secondary: secondary,
                         mint: mint,
-                        lineSeparator: lineSeparator
+                        pillBackground: pillBackground,
+                        lineSeparator: lineSeparator,
+                        reduceMotion: reduceMotion,
+                        connectPane: connectPane
                     )
-
-                    TerminalInlineActionPromptsSlot(
-                        session: focusedPane,
-                        isDark: isDark,
-                        primaryText: primaryText,
-                        secondary: secondary,
-                        mint: mint,
-                        lineSeparator: lineSeparator
-                    )
-
-                    TerminalStickyCommandBannerSlot(
-                        host: focusedPane.host,
-                        isDark: isDark,
-                        primaryText: primaryText,
-                        secondary: secondary,
-                        mint: mint,
-                        lineSeparator: lineSeparator
-                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-
-                ZStack(alignment: .bottomTrailing) {
-                    if splitContainer.hasSplits, let rootNode = splitContainer.rootNode {
-                        SSHSplitTreeView(
-                            node: rootNode,
-                            splitContainer: splitContainer,
-                            isDark: isDark,
-                            primaryText: primaryText,
-                            secondary: secondary,
-                            mint: mint,
-                            pillBackground: pillBackground,
-                            lineSeparator: lineSeparator,
-                            reduceMotion: reduceMotion,
-                            connectPane: connectPane
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if singlePaneStarted {
-                        TerminalEmulatorSurface(sessionID: focusedPane.id, view: focusedPane.terminal)
-                            .equatable()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        TerminalFloatingOverlayPills(
-                            session: focusedPane,
-                            isDark: isDark,
-                            primaryText: primaryText,
-                            mint: mint,
-                            pillBackground: pillBackground,
-                            lineSeparator: lineSeparator,
-                            reduceMotion: reduceMotion,
-                            focusPane: { splitContainer.focus(focusedPane.id) }
-                        )
-                    } else {
-                        unstartedEmptyState(for: focusedPane)
-
-                        TerminalFloatingOverlayPills(
-                            session: focusedPane,
-                            isDark: isDark,
-                            primaryText: primaryText,
-                            mint: mint,
-                            pillBackground: pillBackground,
-                            lineSeparator: lineSeparator,
-                            reduceMotion: reduceMotion,
-                            focusPane: { splitContainer.focus(focusedPane.id) }
-                        )
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .foregroundStyle(primaryText)
@@ -224,20 +165,49 @@ struct TerminalStageView: View {
     }
 
     private func bindTabShortcuts() {
+        Self.bindShortcuts(
+            session: session,
+            effectiveTabs: effectiveTabs,
+            availableServers: availableServers,
+            toggleSFTP: toggleSFTP,
+            selectTab: selectTab,
+            closeTab: closeTab,
+            addSameServerTab: addSameServerTab,
+            openTabInCurrentDirectory: openTabInCurrentDirectory,
+            openServerTab: openServerTab,
+            stepSession: stepSession,
+            selectSessionIndex: selectSessionIndex
+        )
+    }
+
+    static func bindShortcuts(
+        session: SSHTerminalSession,
+        effectiveTabs: [SSHTerminalSession],
+        availableServers: [ServerDefinition],
+        toggleSFTP: @escaping () -> Void,
+        selectTab: @escaping (TerminalTabID) -> Void,
+        closeTab: @escaping (TerminalTabID) -> Void,
+        addSameServerTab: @escaping () -> Void,
+        openTabInCurrentDirectory: ((TerminalTabID) -> Void)?,
+        openServerTab: @escaping (UUID) -> Void,
+        stepSession: ((Int) -> Void)?,
+        selectSessionIndex: ((Int) -> Void)?
+    ) {
         let tabID = session.tabID
         if let openTabInCurrentDirectory {
             session.onOpenTabInCurrentDirectory = { openTabInCurrentDirectory(tabID) }
         }
         session.onOpenSFTP = toggleSFTP
         if session.onOpenCommandPalette == nil {
-            session.onOpenCommandPalette = {
+            session.onOpenCommandPalette = { [weak session] in
+                guard let session else { return }
                 TerminalCommandPaletteController.shared.present(
-                    activeSession: self.activePaneSession,
-                    tabs: self.effectiveTabs,
-                    availableServers: self.availableServers,
-                    selectTab: self.selectTab,
-                    openServerTab: self.openServerTab,
-                    toggleSFTP: self.toggleSFTP
+                    activeSession: session.splitContainer.displaySession,
+                    tabs: effectiveTabs,
+                    availableServers: availableServers,
+                    selectTab: selectTab,
+                    openServerTab: openServerTab,
+                    toggleSFTP: toggleSFTP
                 )
             }
         }
@@ -252,11 +222,10 @@ struct TerminalStageView: View {
                     stepSession(delta)
                     return
                 }
-                let list = effectiveTabs
-                guard list.count > 1,
-                      let currentIdx = list.firstIndex(where: { $0.tabID == session.tabID }) else { return }
-                let nextIdx = (currentIdx + delta % list.count + list.count) % list.count
-                let target = list[nextIdx]
+                guard effectiveTabs.count > 1,
+                      let currentIdx = effectiveTabs.firstIndex(where: { $0.tabID == session.tabID }) else { return }
+                let nextIdx = (currentIdx + delta % effectiveTabs.count + effectiveTabs.count) % effectiveTabs.count
+                let target = effectiveTabs[nextIdx]
                 target.splitContainer.markAllRead()
                 selectTab(target.tabID)
             case .selectIndex(let oneBased):
@@ -264,54 +233,13 @@ struct TerminalStageView: View {
                     selectSessionIndex(oneBased)
                     return
                 }
-                let list = effectiveTabs
-                guard !list.isEmpty else { return }
-                let targetIdx = oneBased == 9 ? (list.count - 1) : (oneBased - 1)
-                guard list.indices.contains(targetIdx) else { return }
-                let target = list[targetIdx]
+                guard !effectiveTabs.isEmpty else { return }
+                let targetIdx = oneBased == 9 ? (effectiveTabs.count - 1) : (oneBased - 1)
+                guard effectiveTabs.indices.contains(targetIdx) else { return }
+                let target = effectiveTabs[targetIdx]
                 target.splitContainer.markAllRead()
                 selectTab(target.tabID)
             }
         }
-    }
-
-    private func unstartedEmptyState(for target: SSHTerminalSession) -> some View {
-        let server = hostState.server.id == target.server.id ? hostState.server : target.server
-        let symbol = server.isPeerDirect ? "point.3.connected.trianglepath.dotted" : (server.jumpChannelID != nil || server.peerNodeID != nil ? "network" : "server.rack")
-        return VStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(secondary)
-                .accessibilityHidden(true)
-            VStack(spacing: 4) {
-                Text(cleanLabel(server.displayName))
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(primaryText)
-                Group {
-                    if target.isDemo {
-                        Text("演示终端不会连接服务器")
-                    } else if target.isPeerDirect {
-                        Text("组网节点")
-                    } else {
-                        Text(verbatim: server.username.isEmpty ? server.host : "\(server.username)@\(server.host)")
-                    }
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(secondary)
-            }
-            Button {
-                connectPane(target)
-            } label: {
-                Text(target.isDemo ? "预览终端" : (target.isPeerDirect ? "启动终端" : "连接 SSH"))
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(SettingsPalette.onAccent)
-                    .padding(.horizontal, 10)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(mint)
-            .controlSize(.regular)
-            .disabled(!target.isDemo && !target.canStartConnection)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

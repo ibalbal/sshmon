@@ -321,9 +321,11 @@ final class MacTerminalParityCoverageTests: XCTestCase {
         let demoStore = TerminalAppearanceStore(defaults: .init())
         XCTAssertEqual(demoStore.scrollbackLines, 10_000)
 
-        // TerminalContainer reclaim & detach parity.
+        // TerminalContainer reclaim & detach parity (mount waits for valid bounds).
         let containerA = TerminalContainer(terminal: shell)
+        containerA.frame = NSRect(x: 0, y: 0, width: 400, height: 240)
         let containerB = TerminalContainer(terminal: shell)
+        containerB.frame = NSRect(x: 0, y: 0, width: 400, height: 240)
         XCTAssertTrue(shell.superview === containerB)
         containerB.detachIfOwned()
         XCTAssertNil(shell.superview)

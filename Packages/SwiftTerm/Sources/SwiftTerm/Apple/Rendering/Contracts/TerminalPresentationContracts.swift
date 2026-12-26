@@ -274,6 +274,8 @@ public struct TerminalTransformPresentation: Equatable, Hashable, Sendable {
     public var manualViewportScale: Double?
     /// Requested top-left 2D canvas pan offset in view points (clamped to `[0, maxPanOffset]`).
     public var panOffset: TerminalPoint
+    /// Scaling policy when `manualViewportScale == nil` (`.autoFit` vs `.naturalScale` during convergence).
+    public var viewportScalePolicy: TerminalViewportScalePolicy
 
     public init(
         transformRevision: UInt64 = 0,
@@ -283,7 +285,8 @@ public struct TerminalTransformPresentation: Equatable, Hashable, Sendable {
         clipRect: TerminalRect? = nil,
         minViewportScale: Double = 0.0,
         manualViewportScale: Double? = nil,
-        panOffset: TerminalPoint = .zero
+        panOffset: TerminalPoint = .zero,
+        viewportScalePolicy: TerminalViewportScalePolicy = .autoFit
     ) {
         self.transformRevision = transformRevision
         self.drawableSize = drawableSize
@@ -293,6 +296,7 @@ public struct TerminalTransformPresentation: Equatable, Hashable, Sendable {
         self.minViewportScale = minViewportScale
         self.manualViewportScale = manualViewportScale
         self.panOffset = panOffset
+        self.viewportScalePolicy = viewportScalePolicy
     }
 
     public static let `default` = TerminalTransformPresentation()

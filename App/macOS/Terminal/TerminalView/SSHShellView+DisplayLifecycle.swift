@@ -7,6 +7,10 @@ extension SSHShellView {
     // MARK: - Window Lifecycle & DEC 1004 Focus Reporting
 
     func requestFocusWhenAttached() {
+        guard isCanvasInteractive else {
+            pendingFocusOnAttach = false
+            return
+        }
         if let window, window.isVisible {
             pendingFocusOnAttach = false
             if window.firstResponder !== self {
@@ -30,6 +34,7 @@ extension SSHShellView {
 
     func handleViewDidMoveToWindow() {
         rebindWindowObservers(to: window)
+        notifyInteractiveResizeStateChanged()
         guard let window else {
             cancelMomentumScrolling()
             clearIMEComposition()
@@ -41,7 +46,9 @@ extension SSHShellView {
         lastAppliedBackingScaleFactor = window.backingScaleFactor
         rebindSurfaceIfNeeded()
         windowAttachmentChanged?(true)
-        recomputeLayoutAndCommitIfNeeded(force: true)
+        if !geometrySuspended {
+            recomputeLayoutAndCommitIfNeeded(force: true)
+        }
         notifyViewport()
         fulfillPendingFocusIfPossible(in: window)
     }
@@ -86,7 +93,7 @@ extension SSHShellView {
     }
 
     private func fulfillPendingFocusIfPossible(in window: NSWindow) {
-        guard pendingFocusOnAttach else { return }
+        guard pendingFocusOnAttach, isCanvasInteractive else { return }
         if window.isVisible {
             pendingFocusOnAttach = false
             if window.firstResponder !== self {
@@ -97,6 +104,7 @@ extension SSHShellView {
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, let window,
                   self.pendingFocusOnAttach,
+                  self.isCanvasInteractive,
                   self.window === window,
                   window.isVisible else { return }
             self.pendingFocusOnAttach = false

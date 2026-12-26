@@ -6,7 +6,7 @@ private typealias Color = SwiftUI.Color
 
 /// Standalone terminal column composing `TerminalTopToolbar` + pure `TerminalStageView` +
 /// `TerminalBottomStatusBar` for legacy `ServerDetailColumnsStage` callers.
-/// `WorkbenchRootView` mounts `WorkbenchRemoteTerminalStageHost` (`TerminalStageView`) directly
+/// `WorkbenchRootView` mounts `WorkbenchTerminalStageHost` directly
 /// to avoid double toolbars and double bottom status bars.
 struct SSHTerminalPane: View {
     let session: SSHTerminalSession

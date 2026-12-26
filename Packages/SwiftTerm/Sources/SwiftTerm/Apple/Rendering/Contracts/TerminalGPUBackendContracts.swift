@@ -86,6 +86,28 @@ public enum TerminalGPUNonScreenCompletionKind: UInt8, Equatable, Hashable, Send
     case offscreen = 2
 }
 
+/// Content anchoring policy for `CAMetalLayer.contentsGravity` when bounds change before the
+/// render thread presents a resized drawable.
+///
+/// Empirically verified on macOS (`MacTerminalSurfaceView.isFlipped == true`,
+/// `MacTerminalDirectMetalBackingView.isFlipped == false`, `contentsAreFlipped() == false`):
+/// `.topLeft` (paired with `NSView.layerContentsPlacement = .topLeft`) anchors stale drawables
+/// at the visual top-left at 1:1 scale and fills newly exposed areas with clear background color.
+/// iOS stays `.resize` by default until independently verified on device.
+public enum TerminalLayerContentsGravity: UInt8, Equatable, Hashable, Sendable {
+    case resize = 0
+    case topLeft = 1
+    case bottomLeft = 2
+
+    public static var platformDefault: TerminalLayerContentsGravity {
+        #if os(macOS)
+        return .topLeft
+        #else
+        return .resize
+        #endif
+    }
+}
+
 /// Authoritative Metal layer configuration for on-demand `nextDrawable()` rendering (B1/B2/§5.2.1).
 /// Default matches the B1 standalone probe optimal baseline (`direct_opt_backing_d3`: direct backing
 /// layer, `maximumDrawableCount = 3`, `allowsNextDrawableTimeout = true`, `displaySyncEnabled = true`,
@@ -99,6 +121,7 @@ public struct TerminalMetalLayerConfiguration: Equatable, Hashable, Sendable {
     public var framebufferOnly: Bool
     public var isOpaque: Bool
     public var wantsExtendedDynamicRangeContent: Bool
+    public var contentsGravity: TerminalLayerContentsGravity
 
     public init(
         useDirectBackingLayer: Bool = true,
@@ -108,7 +131,8 @@ public struct TerminalMetalLayerConfiguration: Equatable, Hashable, Sendable {
         presentsWithTransaction: Bool = false,
         framebufferOnly: Bool = true,
         isOpaque: Bool = true,
-        wantsExtendedDynamicRangeContent: Bool = false
+        wantsExtendedDynamicRangeContent: Bool = false,
+        contentsGravity: TerminalLayerContentsGravity = .platformDefault
     ) {
         self.useDirectBackingLayer = useDirectBackingLayer
         self.maximumDrawableCount = max(2, min(3, maximumDrawableCount))
@@ -118,6 +142,7 @@ public struct TerminalMetalLayerConfiguration: Equatable, Hashable, Sendable {
         self.framebufferOnly = framebufferOnly
         self.isOpaque = isOpaque
         self.wantsExtendedDynamicRangeContent = wantsExtendedDynamicRangeContent
+        self.contentsGravity = contentsGravity
     }
 
     public static let `default` = TerminalMetalLayerConfiguration()
