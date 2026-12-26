@@ -13,6 +13,12 @@ extension SSHShellView {
         inLiveResize || isInteractiveDividerResizing || (window?.inLiveResize == true)
     }
 
+    func notifyInteractiveResizeStateChanged() {
+        let active = isInInteractiveLiveResize
+        surfaceHost?.updateInteraction(.interactiveGesture(active))
+        interactiveResizeStateChanged?(active)
+    }
+
     /// Recomputes the authoritative `TerminalLayoutSnapshot` from current view bounds, backing scale,
     /// and font description, publishes it to `surfaceHost`, and commits the matching
     /// `TerminalEngineConfiguration` to `driver` immediately (Core coalesces superseded configs on

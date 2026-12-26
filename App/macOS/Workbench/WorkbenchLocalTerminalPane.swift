@@ -1,85 +1,36 @@
 import SSHMonCore
 import SwiftUI
 
-/// Solid-canvas local `This Mac` terminal stage hosting `SSHShellView` over netd-managed `LocalPTYSession`.
+/// Solid-canvas local `This Mac` terminal pane hosting `SSHShellView` over netd-managed `LocalPTYSession`.
 ///
 /// Design invariants (`PLAN §5.2`, `terminal-session-state.md`, `interaction-motion.md`):
 /// - Terminal canvas stays solid opaque and silent during normal controller use.
-/// - Transient/error/control/checkpoint indicators live in a single compact top functional bar
-///   (never bottom, never modal alerts, never injecting text into terminal output).
-/// - Uses `fade.quick` (`0.15s easeOut`), honoring `accessibilityReduceMotion`, `accessibilityReduceTransparency`,
-///   and `colorSchemeContrast`. Reserves `"需要你"` strictly for external approval requests.
+/// - Real actionable lifecycle/role/checkpoint bars live in one-pass top layout (never animating
+///   terminal frame height).
+/// - Non-layout-shifting chrome (sticky command banner when scrolled back, writable constrained
+///   size HUD, copy/toast pills, jump-to-latest) floats in canvas overlays so terminal height
+///   never oscillates.
 struct WorkbenchLocalTerminalPane: View, Equatable {
     let activeSession: LocalPTYSession
     let onRestartSession: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var checkpointPopoverPresented = false
-
-    private static let quickFadeDuration: Double = 0.15
 
     nonisolated static func == (lhs: WorkbenchLocalTerminalPane, rhs: WorkbenchLocalTerminalPane) -> Bool {
         lhs.activeSession === rhs.activeSession
     }
 
-    private var canvasColor: Color {
+    static func canvasColor(for session: LocalPTYSession, colorScheme: ColorScheme) -> Color {
         let isDark = (colorScheme == .dark)
-        let theme = SSHTerminalAppearance.resolvedTheme(from: activeSession.appearanceStore, isDark: isDark)
+        let theme = SSHTerminalAppearance.resolvedTheme(from: session.appearanceStore, isDark: isDark)
         return Color(nsColor: SSHTerminalAppearance.swiftUICanvasColor(theme: theme, appIsDark: isDark))
-    }
-
-    private var quickFade: Animation? { reduceMotion ? nil : .easeOut(duration: Self.quickFadeDuration) }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if primaryBanner != nil || activeSession.checkpointStatus.failure != nil || oneShotNotice != nil {
-                topStatusChrome.padding(.horizontal, 12).padding(.vertical, 6).transition(.opacity)
-            }
-            TerminalEmulatorSurface(sessionID: activeSession.id, view: activeSession.terminal)
-                .equatable()
-                .overlay(alignment: .bottomTrailing) {
-                    JumpToLatestOverlay(hint: .init(count: activeSession.core?.historyOutputCount)) {
-                        activeSession.terminal.returnToLatest()
-                        activeSession.terminal.requestFocusWhenAttached()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background(canvasColor)
-        .animation(quickFade, value: statusAnimationKey)
-        .onChange(of: colorScheme) { _, next in activeSession.refreshAppearance(isDark: next == .dark) }
-        .onAppear { activeSession.refreshAppearance(isDark: colorScheme == .dark) }
-    }
-
-    // MARK: - Top Functional Chrome
-
-    private var statusAnimationKey: String {
-        let p = primaryBanner?.id ?? "none", n = oneShotNotice?.id ?? "none"
-        let c = activeSession.checkpointStatus.failure.map { String(describing: $0) } ?? "ok"
-        return "\(p)|\(n)|\(c)|\(activeSession.isRequestingControl)"
-    }
-
-    private var topStatusChrome: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                if let banner = primaryBanner { primaryStatusStrip(banner) }
-                Spacer(minLength: 8)
-                if let failure = activeSession.checkpointStatus.failure { checkpointFailurePill(failure) }
-            }
-            if let notice = oneShotNotice {
-                statusStrip(symbol: notice.symbol, tint: MonitorColor.secondary, text: notice.text, cornerRadius: 8) {
-                    actionButton("知道了", systemImage: "xmark", action: notice.dismiss)
-                }
-            }
-        }
     }
 
     enum PrimaryBanner: Equatable, Identifiable {
         case loading(String), reconnecting(Int), reconciledExited(Int32?)
         case createFailed(AirTTYLocalPTYLaunchError), creationAbandoned
         case attachFailed(String), linkFailed(AirTTYConnError), disconnected
-        case observer(holder: String?, requesting: Bool, error: String?, mismatchedSize: TerminalSize?), constrainedWritable(remoteSize: TerminalSize), historyOnly
+        case observer(holder: String?, requesting: Bool, error: String?, mismatchedSize: TerminalSize?), historyOnly
         case lifecycle(AirTTYLocalPTYLifecycleNotice), exited(Int32)
 
         var id: String {
@@ -93,7 +44,6 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
             case .linkFailed(let e): "linkFailed:\(e.code.rawValue)"
             case .disconnected: "disconnected"
             case .observer(_, let r, let e, let sz): "observer:\(r):\(e != nil):\(sz?.cols ?? 0)x\(sz?.rows ?? 0)"
-            case .constrainedWritable(let sz): "constrained:\(sz.cols)x\(sz.rows)"
             case .historyOnly: "historyOnly"
             case .lifecycle: "lifecycle"
             case .exited(let c): "exited:\(c)"
@@ -101,36 +51,90 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
         }
     }
 
-    var primaryBanner: PrimaryBanner? {
-        guard !activeSession.isDemo else { return nil }
-        if let notice = activeSession.lastLifecycleNotice { return .lifecycle(notice) }
-        if activeSession.isReconciling { return .loading("正在核对后台会话…") }
-        if let reconciled = activeSession.reconciledExit { return .reconciledExited(reconciled.exitCode) }
-        if let failure = activeSession.createFailure { return .createFailed(failure) }
-        if activeSession.isCreationAbandoned { return .creationAbandoned }
-        if activeSession.canRetryAttachOnly {
-            return .attachFailed(activeSession.linkError?.message ?? "后台终端已创建，但未能建立附着连接。")
+    static func resolvePrimaryBanner(for session: LocalPTYSession) -> PrimaryBanner? {
+        guard !session.isDemo else { return nil }
+        if let notice = session.lastLifecycleNotice { return .lifecycle(notice) }
+        if session.isReconciling { return .loading("正在核对后台会话…") }
+        if let reconciled = session.reconciledExit { return .reconciledExited(reconciled.exitCode) }
+        if let failure = session.createFailure { return .createFailed(failure) }
+        if session.isCreationAbandoned { return .creationAbandoned }
+        if session.canRetryAttachOnly {
+            return .attachFailed(session.linkError?.message ?? "后台终端已创建，但未能建立附着连接。")
         }
-        if let linkError = activeSession.linkError { return .linkFailed(linkError) }
-        if activeSession.isHistoryOnly { return .historyOnly }
-        if activeSession.isConnecting { return .loading("正在启动本机终端…") }
-        if case .reconnecting(let attempt, _) = activeSession.sessionState?.link { return .reconnecting(attempt) }
-        if case .daemonRestarting = activeSession.sessionState?.link { return .loading("本地后台服务正在重启…") }
-        if activeSession.isObserverReadOnly {
-            let mismatched = activeSession.hasViewportSizeMismatch ? activeSession.remoteGridSize : nil
+        if let linkError = session.linkError { return .linkFailed(linkError) }
+        if session.isHistoryOnly { return .historyOnly }
+        if session.isConnecting { return .loading("正在启动本机终端…") }
+        if case .reconnecting(let attempt, _) = session.sessionState?.link { return .reconnecting(attempt) }
+        if case .daemonRestarting = session.sessionState?.link { return .loading("本地后台服务正在重启…") }
+        if session.isObserverReadOnly {
             return .observer(
-                holder: activeSession.sessionState?.controllerDeviceName,
-                requesting: activeSession.isRequestingControl,
-                error: activeSession.lastControlClaimError,
-                mismatchedSize: mismatched
+                holder: session.sessionState?.controllerDeviceName,
+                requesting: session.isRequestingControl,
+                error: session.lastControlClaimError,
+                mismatchedSize: session.viewportFit.constrainedRemoteSize
             )
         }
-        if activeSession.hasViewportSizeMismatch, let remote = activeSession.remoteGridSize {
-            return .constrainedWritable(remoteSize: remote)
-        }
-        if !activeSession.isRunning, let code = activeSession.exitCode { return .exited(code) }
-        if case .ended(nil, nil) = activeSession.sessionState?.link { return .disconnected }
+        if !session.isRunning, let code = session.exitCode { return .exited(code) }
+        if case .ended(nil, nil) = session.sessionState?.link { return .disconnected }
         return nil
+    }
+
+    var primaryBanner: PrimaryBanner? {
+        Self.resolvePrimaryBanner(for: activeSession)
+    }
+
+    var body: some View {
+        TerminalStageLeafHost(
+            paneID: activeSession.id,
+            terminal: activeSession.terminal,
+            canvasColor: Self.canvasColor(for: activeSession, colorScheme: colorScheme),
+            isCanvasInteractive: true,
+            topChrome: {
+                WorkbenchLocalTerminalTopChrome(
+                    activeSession: activeSession,
+                    onRestartSession: onRestartSession
+                )
+            },
+            canvasOverlay: {
+                WorkbenchLocalTerminalCanvasOverlays(activeSession: activeSession)
+            }
+        )
+        .onChange(of: colorScheme) { _, next in activeSession.refreshAppearance(isDark: next == .dark) }
+        .onAppear { activeSession.refreshAppearance(isDark: colorScheme == .dark) }
+    }
+}
+
+/// One-pass top functional chrome for `LocalPTYSession` (never wraps or animates the terminal canvas).
+struct WorkbenchLocalTerminalTopChrome: View {
+    let activeSession: LocalPTYSession
+    let onRestartSession: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var checkpointPopoverPresented = false
+
+    private typealias PrimaryBanner = WorkbenchLocalTerminalPane.PrimaryBanner
+
+    private var primaryBanner: PrimaryBanner? {
+        WorkbenchLocalTerminalPane.resolvePrimaryBanner(for: activeSession)
+    }
+
+    var body: some View {
+        if primaryBanner != nil || activeSession.checkpointStatus.failure != nil || oneShotNotice != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    if let banner = primaryBanner { primaryStatusStrip(banner) }
+                    Spacer(minLength: 8)
+                    if let failure = activeSession.checkpointStatus.failure { checkpointFailurePill(failure) }
+                }
+                if let notice = oneShotNotice {
+                    statusStrip(symbol: notice.symbol, tint: MonitorColor.secondary, text: notice.text, cornerRadius: 8) {
+                        actionButton("知道了", systemImage: "xmark", action: notice.dismiss)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
     }
 
     @ViewBuilder
@@ -163,7 +167,6 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
                 else if case .upgradeRequired = error { EmptyView() }
                 else { actionButton("新建会话重试", systemImage: "arrow.clockwise", action: onRestartSession) }
             }
-
         case .creationAbandoned:
             statusStrip(symbol: "terminal", tint: MonitorColor.secondary, text: "已放弃本次创建") {
                 actionButton("新建会话", systemImage: "plus.circle", action: onRestartSession)
@@ -177,18 +180,14 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
             let symbol = error.code == .policyDenied ? "lock.shield"
                 : (error.code == .upgradeRequired ? "arrow.up.circle" : "exclamationmark.triangle")
             let text = error.message.isEmpty ? "本机终端连接失败" : error.message
-            statusStrip(symbol: symbol, tint: MonitorColor.coral, text: text) {
-                resumeAction
-            }
+            statusStrip(symbol: symbol, tint: MonitorColor.coral, text: text) { resumeAction }
         case .disconnected:
-            statusStrip(symbol: "exclamationmark.triangle", tint: MonitorColor.secondary, text: "本机终端连接已断开") {
-                resumeAction
-            }
+            statusStrip(symbol: "exclamationmark.triangle", tint: MonitorColor.secondary, text: "本机终端连接已断开") { resumeAction }
         case .observer(let holder, let requesting, let error, let mismatchedSize):
             let text = TerminalSessionStatusBanner.observerBannerText(
                 holder: holder, error: error, mismatchedSize: mismatchedSize
             )
-            statusStrip(symbol: "eye", tint: MonitorColor.secondary, text: text) {
+            statusStrip(symbol: "eye", tint: MonitorColor.secondary, text: text, fixedSingleLineHeight: 36) {
                 if requesting {
                     HStack(spacing: 5) {
                         progressIndicator(fallbackSymbol: "hourglass")
@@ -201,19 +200,8 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
                     }
                 }
             }
-
-        case .constrainedWritable(let remoteSize):
-            statusStrip(
-                symbol: "rectangle.arrowtriangle.2.inward",
-                tint: MonitorColor.secondary,
-                text: TerminalSessionStatusBanner.constrainedWritableBannerText(remoteSize: remoteSize)
-            ) { EmptyView() }
-
         case .historyOnly:
-            statusStrip(symbol: "clock.arrow.circlepath", tint: MonitorColor.secondary, text: "上次画面 · 只读（可阅读、复制与搜索）") {
-                resumeAction
-            }
-
+            statusStrip(symbol: "clock.arrow.circlepath", tint: MonitorColor.secondary, text: "上次画面 · 只读（可阅读、复制与搜索）") { resumeAction }
         case .lifecycle(let notice):
             switch notice {
             case .closeDenied(let reason):
@@ -241,15 +229,10 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
                     actionButton("知道了", systemImage: "xmark") { activeSession.clearLifecycleNotice() }
                 }
             }
-
         case .exited(let code):
-            statusStrip(symbol: "terminal", tint: code == 0 ? MonitorColor.secondary : MonitorColor.coral, text: "进程已退出（状态码 \(code)）") {
-                resumeAction
-            }
+            statusStrip(symbol: "terminal", tint: code == 0 ? MonitorColor.secondary : MonitorColor.coral, text: "进程已退出（状态码 \(code)）") { resumeAction }
         }
     }
-
-    // MARK: - Checkpoint Failure Popover & One-Shot Notices
 
     @ViewBuilder private var resumeAction: some View {
         if let command = activeSession.terminal.resumeCommand {
@@ -260,8 +243,7 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
     private func checkpointFailurePill(_ failure: TerminalCheckpointFailure) -> some View {
         Button { checkpointPopoverPresented.toggle() } label: {
             Label("存档暂未保存", systemImage: "exclamationmark.circle")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(MonitorColor.text)
+                .font(.system(size: 11.5, weight: .medium)).foregroundStyle(MonitorColor.text)
                 .padding(.horizontal, 10).padding(.vertical, 4)
         }
         .buttonStyle(WorkbenchPressableStyle(cornerRadius: 10, minWidth: 28, minHeight: 28))
@@ -310,8 +292,6 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
         return nil
     }
 
-    // MARK: - Shared Controls
-
     private func loadingStrip<Actions: View>(_ title: String, @ViewBuilder actions: () -> Actions) -> some View {
         HStack(spacing: 8) {
             progressIndicator(fallbackSymbol: "arrow.triangle.2.circlepath")
@@ -324,25 +304,23 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
 
     private func statusStrip<Actions: View>(
         symbol: String, tint: Color, text: String, cornerRadius: CGFloat = 10,
-        @ViewBuilder actions: () -> Actions
+        fixedSingleLineHeight: CGFloat? = nil, @ViewBuilder actions: () -> Actions
     ) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(tint).accessibilityHidden(true)
-            Text(text)
-                .font(.system(size: 11.5, weight: .medium)).monospacedDigit()
-                .foregroundStyle(MonitorColor.text).lineLimit(2)
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint).accessibilityHidden(true)
+            Text(text).font(.system(size: 11.5, weight: .medium)).monospacedDigit()
+                .foregroundStyle(MonitorColor.text).lineLimit(fixedSingleLineHeight != nil ? 1 : 2).truncationMode(.tail)
             actions()
         }
-        .padding(.horizontal, 10).padding(.vertical, 4)
-        .modifier(WorkbenchGlassSurface(cornerRadius: cornerRadius))
+        .padding(.horizontal, 10).padding(.vertical, fixedSingleLineHeight != nil ? 0 : 4)
+        .frame(minHeight: fixedSingleLineHeight, maxHeight: fixedSingleLineHeight)
+        .modifier(WorkbenchGlassSurface(cornerRadius: cornerRadius)).help(text)
     }
 
     @ViewBuilder
     private func progressIndicator(fallbackSymbol: String) -> some View {
         if reduceMotion {
-            Image(systemName: fallbackSymbol)
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(MonitorColor.secondary).accessibilityHidden(true)
+            Image(systemName: fallbackSymbol).font(.system(size: 12, weight: .medium)).foregroundStyle(MonitorColor.secondary).accessibilityHidden(true)
         } else {
             ProgressView().controlSize(.small).accessibilityHidden(true)
         }

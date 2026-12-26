@@ -3,20 +3,6 @@ import Foundation
 import SSHMonCore
 import SwiftTerm
 
-// MARK: - Window Render Thread Lookup (Adopts SwiftTerm.MacWindowRenderThreadProviding)
-
-extension NSWindow {
-    /// Stateless lookup for the window's `SwiftTerm.MacWindowRenderThreadProviding` host
-    /// (checks the window itself, its `NSWindowDelegate`, and its `NSWindowController`).
-    @MainActor
-    var macWindowRenderThreadProvider: (any MacWindowRenderThreadProviding)? {
-        if let direct = self as? any MacWindowRenderThreadProviding { return direct }
-        if let delegateProvider = delegate as? any MacWindowRenderThreadProviding { return delegateProvider }
-        if let controllerProvider = windowController as? any MacWindowRenderThreadProviding { return controllerProvider }
-        return nil
-    }
-}
-
 // MARK: - Search Direction Mapping & Production Protocol Conformances
 
 extension TerminalSearchDirection {
@@ -35,7 +21,6 @@ extension TerminalSessionCore: MacTerminalSessionDriver {}
 extension MacTerminalSurfaceView: MacTerminalSurfaceHosting {
     var hostedSurfaceView: NSView? { self }
     var hostedRenderSurface: TerminalRenderSurface? { renderSurface }
-    var managesOwnRenderThreadHandoff: Bool { true }
 
     func bind(source: TerminalRenderSource, clearColor: TerminalLinearColor) {
         bind(to: source, clearColor: clearColor)

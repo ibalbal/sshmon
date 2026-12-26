@@ -51,6 +51,18 @@ enum WorkbenchStageContent: Equatable, Hashable, Sendable {
     case localTerminal(tabID: TerminalTabID, paneID: TerminalPaneID)
     case remoteTerminal(tabID: TerminalTabID, paneID: TerminalPaneID)
 
+    /// Standalone terminal when the stage shows a top-level local or remote terminal tab.
+    var standaloneTerminal: WorkbenchStageTerminal? {
+        switch self {
+        case .localTerminal(let tabID, let paneID):
+            return .local(tabID: tabID, paneID: paneID)
+        case .remoteTerminal(let tabID, let paneID):
+            return .remote(tabID: tabID, paneID: paneID)
+        case .empty, .botConversation, .botSplit, .botTerminal:
+            return nil
+        }
+    }
+
     /// The displayed terminal on stage, or `nil` when no terminal is shown.
     var terminal: WorkbenchStageTerminal? {
         switch self {

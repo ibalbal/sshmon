@@ -39,6 +39,7 @@ extension SSHTerminalSession {
     func rebindPresentedSurfaceIfNeeded() {
         for pane in splitContainer.panes {
             pane.terminal.rebindSurfaceIfNeeded()
+            pane.host.syncViewportFitState()
         }
     }
 
@@ -187,6 +188,7 @@ extension SSHTerminalSession {
     func setHasStarted(_ value: Bool) {
         if hasStarted != value { hasStarted = value }
         if canvasState.hasStarted != value { canvasState.hasStarted = value }
+        if value { terminal.setCanvasInteractive(true) }
     }
 
     func attachedAccessScope(from state: TerminalSessionState) -> AirTTYAttachAccessScope? {

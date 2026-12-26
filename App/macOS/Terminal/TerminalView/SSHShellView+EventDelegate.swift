@@ -12,7 +12,6 @@ protocol MacTerminalSurfaceHosting: MacTerminalPresentationSink {
     var hostedRenderSurface: TerminalRenderSurface? { get }
     var latestPresentedSnapshot: TerminalPresentedSnapshot? { get }
     var eventDelegate: (any MacTerminalViewEventDelegate)? { get set }
-    var managesOwnRenderThreadHandoff: Bool { get }
 
     func bind(source: TerminalRenderSource, clearColor: TerminalLinearColor)
     func unbind()
@@ -23,7 +22,6 @@ protocol MacTerminalSurfaceHosting: MacTerminalPresentationSink {
 }
 
 extension MacTerminalSurfaceHosting {
-    var managesOwnRenderThreadHandoff: Bool { false }
     func captureOffscreen(
         completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void
     ) {
@@ -265,6 +263,7 @@ extension SSHShellView: MacTerminalViewEventDelegate {
     }
 
     func terminalView(_ view: NSView, didChangeLayout layout: TerminalLayoutSnapshot) {
+        guard !geometrySuspended else { return }
         let gridChanged = layout.columns != currentLayout.columns || layout.rows != currentLayout.rows
         currentLayout = layout
         commitCurrentEngineConfiguration()

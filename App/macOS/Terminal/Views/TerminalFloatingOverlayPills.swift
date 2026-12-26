@@ -29,7 +29,19 @@ struct TerminalFloatingOverlayPills: View {
     }
 
     var body: some View {
+        let secondary = isDark ? Color(red: 0.68, green: 0.71, blue: 0.74) : Color(red: 0.35, green: 0.39, blue: 0.42)
         VStack(alignment: .trailing, spacing: 0) {
+            TerminalViewportFitHUD(
+                fit: session.viewportFit,
+                isDark: isDark,
+                primaryText: primaryText,
+                secondary: secondary,
+                lineSeparator: lineSeparator,
+                reduceMotion: reduceMotion
+            )
+            .padding(.trailing, 16)
+            .padding(.bottom, 6)
+
             feedbackPills
             JumpToLatestOverlay(hint: .init(count: session.core?.historyOutputCount)) {
                 focusPane()

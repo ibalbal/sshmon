@@ -2,12 +2,15 @@ import SwiftUI
 
 struct TerminalEmulator: NSViewRepresentable {
     let view: SSHShellView
+    var isCanvasInteractive: Bool = true
 
     func makeNSView(context: Context) -> TerminalContainer {
-        TerminalContainer(terminal: view)
+        view.setCanvasInteractive(isCanvasInteractive)
+        return TerminalContainer(terminal: view)
     }
 
     func updateNSView(_ nsView: TerminalContainer, context: Context) {
+        view.setCanvasInteractive(isCanvasInteractive)
         nsView.install(terminal: view)
     }
 

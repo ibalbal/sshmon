@@ -190,7 +190,8 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         self.colorTheme = initialTheme
         self.host = MacTerminalHostBinding(
             appearanceStore: appearanceStore,
-            persistsPreferences: !isDemo
+            persistsPreferences: !isDemo,
+            isDemo: isDemo
         )
         self.canvasState = CanvasViewState(hasStarted: false, colorTheme: initialTheme)
         self.tabState.status = .idle

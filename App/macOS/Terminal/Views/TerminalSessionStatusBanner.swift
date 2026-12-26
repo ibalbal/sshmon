@@ -29,14 +29,12 @@ struct TerminalSessionStatusBanner: View {
     enum PrimaryState: Equatable, Identifiable {
         case lifecycle(SSHTerminalSession.LifecycleNotice)
         case observer(holder: String?, requesting: Bool, error: String?, mismatchedSize: TerminalSize?)
-        case constrainedWritable(remoteSize: TerminalSize)
         case historyOnly(savedAt: Date?)
 
         var id: String {
             switch self {
             case .lifecycle(let n): "lifecycle:\(String(describing: n))"
             case .observer(_, let r, let e, let sz): "observer:\(r):\(e != nil):\(sz?.cols ?? 0)x\(sz?.rows ?? 0)"
-            case .constrainedWritable(let sz): "constrained:\(sz.cols)x\(sz.rows)"
             case .historyOnly: "historyOnly"
             }
         }
@@ -53,16 +51,12 @@ struct TerminalSessionStatusBanner: View {
             return .historyOnly(savedAt: savedAt)
         }
         if session.isObserverReadOnly {
-            let mismatched = session.hasViewportSizeMismatch ? session.remoteGridSize : nil
             return .observer(
                 holder: session.controllerDeviceName,
                 requesting: session.isRequestingControl,
                 error: session.lastControlClaimError,
-                mismatchedSize: mismatched
+                mismatchedSize: session.viewportFit.constrainedRemoteSize
             )
-        }
-        if session.hasViewportSizeMismatch, let remote = session.remoteGridSize {
-            return .constrainedWritable(remoteSize: remote)
         }
         return nil
     }
@@ -107,35 +101,29 @@ struct TerminalSessionStatusBanner: View {
     }
 
     var body: some View {
-        let animation: Animation? = reduceMotion ? nil : .easeOut(duration: Self.quickFadeDuration)
-        Group {
-            if hasAnyVisibleRow {
-                VStack(alignment: .leading, spacing: 6) {
-                    if primaryState != nil || session.checkpointStatus.failure != nil || session.checkpointPolicyNote != nil {
-                        HStack(spacing: 8) {
-                            if let state = primaryState { primaryRow(state) }
-                            Spacer(minLength: 8)
-                            if let failure = session.checkpointStatus.failure {
-                                checkpointFailureButton(failure)
-                            } else if let policyNote = session.checkpointPolicyNote {
-                                policyNotePill(policyNote)
-                            }
-                        }
-                    }
-                    if let notice = oneShotNotice {
-                        strip(symbol: notice.symbol, tint: secondary, text: notice.text) {
-                            actionButton("知道了", systemImage: "xmark", action: notice.dismiss)
+        if hasAnyVisibleRow {
+            VStack(alignment: .leading, spacing: 6) {
+                if primaryState != nil || session.checkpointStatus.failure != nil || session.checkpointPolicyNote != nil {
+                    HStack(spacing: 8) {
+                        if let state = primaryState { primaryRow(state) }
+                        Spacer(minLength: 8)
+                        if let failure = session.checkpointStatus.failure {
+                            checkpointFailureButton(failure)
+                        } else if let policyNote = session.checkpointPolicyNote {
+                            policyNotePill(policyNote)
                         }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
-                .transition(.opacity)
+                if let notice = oneShotNotice {
+                    strip(symbol: notice.symbol, tint: secondary, text: notice.text) {
+                        actionButton("知道了", systemImage: "xmark", action: notice.dismiss)
+                    }
+                }
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .overlay(alignment: .bottom) { lineSeparator.frame(height: 0.5) }
         }
-        .animation(animation, value: primaryState?.id ?? "none")
-        .animation(animation, value: oneShotNotice?.id ?? "none")
     }
 
     static func observerBannerText(holder: String?, error: String?, mismatchedSize: TerminalSize?) -> String {
@@ -164,7 +152,7 @@ struct TerminalSessionStatusBanner: View {
         switch state {
         case .observer(let holder, let requesting, let error, let mismatchedSize):
             let text = Self.observerBannerText(holder: holder, error: error, mismatchedSize: mismatchedSize)
-            strip(symbol: "eye", tint: secondary, text: text) {
+            strip(symbol: "eye", tint: secondary, text: text, fixedSingleLineHeight: 34) {
                 if requesting {
                     HStack(spacing: 5) {
                         if reduceMotion {
@@ -182,11 +170,6 @@ struct TerminalSessionStatusBanner: View {
                         performTakeoverAction()
                     }
                 }
-            }
-
-        case .constrainedWritable(let remoteSize):
-            strip(symbol: "rectangle.arrowtriangle.2.inward", tint: secondary, text: Self.constrainedWritableBannerText(remoteSize: remoteSize)) {
-                EmptyView()
             }
 
         case .historyOnly(let savedAt):
@@ -282,7 +265,11 @@ struct TerminalSessionStatusBanner: View {
     }
 
     private func strip<Actions: View>(
-        symbol: String, tint: Color, text: String, @ViewBuilder actions: () -> Actions
+        symbol: String,
+        tint: Color,
+        text: String,
+        fixedSingleLineHeight: CGFloat? = nil,
+        @ViewBuilder actions: () -> Actions
     ) -> some View {
         HStack(spacing: 8) {
             Image(systemName: symbol)
@@ -293,13 +280,16 @@ struct TerminalSessionStatusBanner: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(primaryText)
-                .lineLimit(2)
+                .lineLimit(fixedSingleLineHeight != nil ? 1 : 2)
+                .truncationMode(.tail)
             actions()
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 3)
+        .padding(.vertical, fixedSingleLineHeight != nil ? 0 : 3)
+        .frame(minHeight: fixedSingleLineHeight, maxHeight: fixedSingleLineHeight)
         .background(pillFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(lineSeparator, lineWidth: 0.75) }
+        .help(text)
     }
 
     private func actionButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {

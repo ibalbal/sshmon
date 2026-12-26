@@ -201,6 +201,7 @@ final class SSHShellView: NSView, FloatingDragExcluding {
 
     var viewportChanged: (() -> Void)?
     var localViewportSizeChanged: ((TerminalSize) -> Void)?
+    var interactiveResizeStateChanged: ((Bool) -> Void)?
     var selectionDidChange: ((Bool) -> Void)?
     var fontAdjustment: ((CGFloat) -> Void)?
     var resetFontRequested: (() -> Void)?
@@ -269,7 +270,7 @@ final class SSHShellView: NSView, FloatingDragExcluding {
         set {
             guard newValue != dividerResizingActive else { return }
             dividerResizingActive = newValue
-            surfaceHost?.updateInteraction(.interactiveGesture(isInInteractiveLiveResize))
+            notifyInteractiveResizeStateChanged()
             if newValue {
                 recomputeLayoutAndCommitIfNeeded(force: true)
             } else {
@@ -344,11 +345,21 @@ final class SSHShellView: NSView, FloatingDragExcluding {
 
     // MARK: - NSView Responder, Layout & Event Overrides
 
-    override var acceptsFirstResponder: Bool { true }
+    private(set) var isCanvasInteractive: Bool = true
+
+    func setCanvasInteractive(_ interactive: Bool) {
+        guard isCanvasInteractive != interactive else { return }
+        isCanvasInteractive = interactive
+        guard !interactive else { return }
+        pendingFocusOnAttach = false
+        if window?.firstResponder === self { _ = window?.makeFirstResponder(nil) }
+    }
+    override var acceptsFirstResponder: Bool { isCanvasInteractive }
     override var isOpaque: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func becomeFirstResponder() -> Bool {
+        guard isCanvasInteractive else { return false }
         let accepted = super.becomeFirstResponder()
         if accepted {
             pendingFocusOnAttach = false
@@ -376,6 +387,7 @@ final class SSHShellView: NSView, FloatingDragExcluding {
             hostedView.frame = bounds
             CATransaction.commit()
         }
+        guard !geometrySuspended else { return }
         recomputeLayoutAndCommitIfNeeded(force: false)
     }
 
@@ -387,7 +399,9 @@ final class SSHShellView: NSView, FloatingDragExcluding {
             hostedView.frame = bounds
             CATransaction.commit()
         }
-        recomputeLayoutAndCommitIfNeeded(force: false)
+        if !geometrySuspended {
+            recomputeLayoutAndCommitIfNeeded(force: false)
+        }
         layoutLiveResizeHUDIfNeeded()
         layoutVisualBellLayerIfNeeded()
         (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
@@ -395,12 +409,12 @@ final class SSHShellView: NSView, FloatingDragExcluding {
 
     override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
-        surfaceHost?.updateInteraction(.interactiveGesture(true))
+        notifyInteractiveResizeStateChanged()
     }
 
     override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
-        surfaceHost?.updateInteraction(.interactiveGesture(isInteractiveDividerResizing))
+        notifyInteractiveResizeStateChanged()
         recomputeLayoutAndCommitIfNeeded(force: true)
         scheduleLiveResizeHUDAutoHide()
     }

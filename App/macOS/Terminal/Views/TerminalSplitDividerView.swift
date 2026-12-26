@@ -4,12 +4,11 @@ import SwiftUI
 import SSHMonCore
 
 struct TerminalSplitDividerView: View {
+    let splitID: UUID
     let axis: TerminalSplitTree.Axis
     let mint: Color
     let lineSeparator: Color
-    let onDragStart: () -> Void
-    let onDragDelta: (CGFloat) -> Void
-    let onDragEnd: () -> Void
+    let onBeginDrag: () -> SplitDividerDragSession
     let onDoubleClickReset: () -> Void
 
     @State private var hovered = false
@@ -22,16 +21,19 @@ struct TerminalSplitDividerView: View {
             .frame(width: axis == .horizontal ? 1 : nil, height: axis == .vertical ? 1 : nil)
             .overlay {
                 SplitDividerHandleRepresentable(
+                    splitID: splitID,
                     axis: axis,
                     onHoverChanged: { hovered = $0 },
-                    onDragStart: {
+                    onBeginDrag: {
                         dragging = true
-                        onDragStart()
-                    },
-                    onDragDelta: onDragDelta,
-                    onDragEnd: {
-                        dragging = false
-                        onDragEnd()
+                        let session = onBeginDrag()
+                        return SplitDividerDragSession(
+                            onDelta: session.onDelta,
+                            onEnd: {
+                                dragging = false
+                                session.onEnd()
+                            }
+                        )
                     },
                     onDoubleClick: onDoubleClickReset
                 )
