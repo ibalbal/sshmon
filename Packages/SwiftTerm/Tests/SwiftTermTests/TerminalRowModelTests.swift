@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(CoreText)
+import CoreText
+#endif
 @testable import SwiftTerm
 
 final class TerminalRowModelTests: XCTestCase {
@@ -95,10 +98,12 @@ final class TerminalRowModelTests: XCTestCase {
         var sawProcedural = false
         for glyph in scene.rows[0].content.glyphs {
             switch glyph.key {
-            case .fontGlyph(let psName, let sizeMilli, _, _):
-                XCTAssertFalse(psName.isEmpty)
-                XCTAssertGreaterThan(sizeMilli, 0)
+            #if canImport(CoreText)
+            case .fontGlyph(let glyphFont, let scaleMilli, _):
+                XCTAssertFalse((CTFontCopyPostScriptName(glyphFont.ctFont) as String).isEmpty)
+                XCTAssertEqual(scaleMilli, 2000)
                 sawFontGlyph = true
+            #endif
             case .procedural(let cp, let w, let h, _, let scaleMilli, _):
                 XCTAssertTrue(cp == 0x2500 || cp == 0x2588)
                 XCTAssertGreaterThan(w, 0)
@@ -196,14 +201,24 @@ final class TerminalRowModelTests: XCTestCase {
         let s2 = model.buildScene(frame: frame, presentation: p2, sessionID: 1, bindingGeneration: 1, sceneRevision: 2)
 
         XCTAssertFalse(s1.rows[0].content === s2.rows[0].content)
-        let fontKey1 = s1.rows[0].content.glyphs.compactMap { g -> Int? in
-            if case .fontGlyph(_, let sz, _, _) = g.key { return sz } else { return nil }
+        #if canImport(CoreText)
+        let fontKey1 = s1.rows[0].content.glyphs.compactMap { g -> (Double, Int)? in
+            if case .fontGlyph(let font, let scaleMilli, _) = g.key {
+                return (Double(CTFontGetSize(font.ctFont)), scaleMilli)
+            }
+            return nil
         }.first
-        let fontKey2 = s2.rows[0].content.glyphs.compactMap { g -> Int? in
-            if case .fontGlyph(_, let sz, _, _) = g.key { return sz } else { return nil }
+        let fontKey2 = s2.rows[0].content.glyphs.compactMap { g -> (Double, Int)? in
+            if case .fontGlyph(let font, let scaleMilli, _) = g.key {
+                return (Double(CTFontGetSize(font.ctFont)), scaleMilli)
+            }
+            return nil
         }.first
-        XCTAssertEqual(fontKey1, 13000)
-        XCTAssertEqual(fontKey2, 48000)
+        XCTAssertEqual(fontKey1?.0 ?? 0, 13.0, accuracy: 0.01)
+        XCTAssertEqual(fontKey1?.1, 1000)
+        XCTAssertEqual(fontKey2?.0 ?? 0, 16.0, accuracy: 0.01)
+        XCTAssertEqual(fontKey2?.1, 3000)
+        #endif
 
         let procScale2 = s2.rows[0].content.glyphs.compactMap { g -> Int? in
             if case .procedural(_, _, _, _, let sm, _) = g.key { return sm } else { return nil }

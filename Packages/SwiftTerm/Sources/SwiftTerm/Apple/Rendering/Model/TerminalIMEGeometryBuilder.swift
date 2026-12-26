@@ -349,6 +349,8 @@ enum TerminalIMEGeometryBuilder {
         // Shape ONLY the preedit segment glyphs (never terminal content!).
         let font = fontCache.font(for: fontDescription, isBold: false, isItalic: false)
         let baselinePts = layout.cellMetrics.baselinePoints
+        let scaleMilli = TerminalLogicalGlyphKey.quantizedScaleMilli(for: scale)
+        let glyphScale = TerminalLogicalGlyphKey.scale(fromScaleMilli: scaleMilli)
         let fgColor = colorResolver.effectiveDefaultForeground
         let bgLum = pillBg.relativeLuminance
 
@@ -369,27 +371,26 @@ enum TerminalIMEGeometryBuilder {
             let totalGlyphCount = shaped.runs.reduce(0) { $0 + $1.glyphs.count }
 
             for run in shaped.runs {
-                let scaledSizeMilli = max(1, Int((run.fontPointSize * max(1.0, scale) * 1000.0).rounded()))
+                let isColorHint = run.font.isColorHint
                 let baseFirstX = run.positionsX.first ?? 0.0
                 for i in 0..<run.glyphs.count {
-                    let originX = segOriginXPx + (i == 0 ? 0.0 : (run.positionsX[i] - baseFirstX) * scale)
-                    let originY = segBottomYPx + (baselinePts + run.positionsY[i]) * scale
-                    let fitBox: TerminalGPUClipRect? = (totalGlyphCount == 1 && (seg.widthCols > 1 || run.isColorHint))
+                    let originX = segOriginXPx + (i == 0 ? 0.0 : (run.positionsX[i] - baseFirstX) * glyphScale)
+                    let originY = segBottomYPx + (baselinePts + run.positionsY[i]) * glyphScale
+                    let fitBox: TerminalGPUClipRect? = (totalGlyphCount == 1 && (seg.widthCols > 1 || isColorHint))
                         ? segClip
                         : nil
                     glyphs.append(
                         TerminalPreparedGlyph(
                             key: .fontGlyph(
-                                fontPostScriptName: run.fontPostScriptName,
-                                scaledPointSizeMilli: scaledSizeMilli,
-                                glyphID: run.glyphs[i],
-                                isColorHint: run.isColorHint
+                                font: run.font,
+                                scaleMilli: scaleMilli,
+                                glyphID: run.glyphs[i]
                             ),
                             originX: Float(originX),
                             originY: Float(originY),
                             explicitWidth: 0,
                             explicitHeight: 0,
-                            color: run.isColorHint ? .white : fgColor,
+                            color: isColorHint ? .white : fgColor,
                             backgroundLuminance: bgLum,
                             bypassStemWeight: false,
                             fitBox: fitBox,

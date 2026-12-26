@@ -215,7 +215,7 @@ enum TerminalOverlayBuilder {
                         cellWidthPx: itemW,
                         cellHeightPx: itemH,
                         baseThicknessPx: thickness,
-                        scaleMilli: max(1000, Int((scale * 1000.0).rounded())),
+                        scaleMilli: TerminalLogicalGlyphKey.quantizedScaleMilli(for: scale),
                         antiAlias: antiAlias
                     ),
                     originX: x0,
@@ -241,29 +241,30 @@ enum TerminalOverlayBuilder {
             return
         }
 
-        let baselinePx = Float(layout.cellMetrics.baselinePoints * scale)
+        let scaleMilli = TerminalLogicalGlyphKey.quantizedScaleMilli(for: scale)
+        let glyphScale = TerminalLogicalGlyphKey.scale(fromScaleMilli: scaleMilli)
+        let baselinePx = Float(layout.cellMetrics.baselinePoints * glyphScale)
         let totalGlyphs = shaped.runs.reduce(0) { $0 + $1.glyphs.count }
 
         for run in shaped.runs {
-            let scaledSizeMilli = max(1, Int((run.fontPointSize * max(1.0, scale) * 1000.0).rounded()))
+            let isColorHint = run.font.isColorHint
             let baseFirstX = run.positionsX.first ?? 0.0
             for i in 0..<run.glyphs.count {
-                let originX = x0 + (i == 0 ? 0 : Float((run.positionsX[i] - baseFirstX) * scale))
-                let originY = y0 + baselinePx + Float(run.positionsY[i] * scale)
-                let fitBox: TerminalGPUClipRect? = (totalGlyphs == 1 && (colSpan > 1 || run.isColorHint)) ? clip : nil
+                let originX = x0 + (i == 0 ? 0 : Float((run.positionsX[i] - baseFirstX) * glyphScale))
+                let originY = y0 + baselinePx + Float(run.positionsY[i] * glyphScale)
+                let fitBox: TerminalGPUClipRect? = (totalGlyphs == 1 && (colSpan > 1 || isColorHint)) ? clip : nil
                 output.append(
                     TerminalPreparedGlyph(
                         key: .fontGlyph(
-                            fontPostScriptName: run.fontPostScriptName,
-                            scaledPointSizeMilli: scaledSizeMilli,
-                            glyphID: run.glyphs[i],
-                            isColorHint: run.isColorHint
+                            font: run.font,
+                            scaleMilli: scaleMilli,
+                            glyphID: run.glyphs[i]
                         ),
                         originX: originX,
                         originY: originY,
                         explicitWidth: 0,
                         explicitHeight: 0,
-                        color: run.isColorHint ? .white : textColor,
+                        color: isColorHint ? .white : textColor,
                         backgroundLuminance: bgLum,
                         bypassStemWeight: false,
                         fitBox: fitBox,

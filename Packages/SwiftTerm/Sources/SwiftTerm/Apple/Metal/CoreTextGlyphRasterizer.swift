@@ -9,19 +9,20 @@ final class CoreTextGlyphRasterizer: Sendable {
 
     init() {}
 
-    func rasterize(font: CTFont, glyph: CGGlyph) -> GlyphBitmap? {
+    func rasterize(font: CTFont, glyph: CGGlyph, scale: CGFloat) -> GlyphBitmap? {
+        let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0
         var glyphVar = glyph
         let rect = CTFontGetBoundingRectsForGlyphs(font, .default, &glyphVar, nil, 1)
         if rect.width <= 0 || rect.height <= 0 {
             return nil
         }
 
-        let minX = floor(rect.origin.x) - 1
-        let minY = floor(rect.origin.y) - 1
-        let maxX = ceil(rect.origin.x + rect.size.width) + 1
-        let maxY = ceil(rect.origin.y + rect.size.height) + 1
-        let width = Int(maxX - minX)
-        let height = Int(maxY - minY)
+        let left = floor(rect.minX * safeScale) - 1
+        let bottom = floor(rect.minY * safeScale) - 1
+        let right = ceil(rect.maxX * safeScale) + 1
+        let top = ceil(rect.maxY * safeScale) + 1
+        let width = Int(right - left)
+        let height = Int(top - bottom)
         if width <= 0 || height <= 0 {
             return nil
         }
@@ -56,7 +57,10 @@ final class CoreTextGlyphRasterizer: Sendable {
             context.setFillColor(Self.whiteColor)
             context.setStrokeColor(Self.whiteColor)
 
-            var position = CGPoint(x: -minX, y: -minY)
+            // Unflipped bottom-origin CGContext: map glyph point p to device pixel p * s - (left, bottom).
+            context.translateBy(x: -left, y: -bottom)
+            context.scaleBy(x: safeScale, y: safeScale)
+            var position = CGPoint.zero
             CTFontDrawGlyphs(font, &glyphVar, &position, 1, context)
             return true
         }
@@ -79,7 +83,7 @@ final class CoreTextGlyphRasterizer: Sendable {
 
         return GlyphBitmap(width: width,
                            height: height,
-                           bearing: CGPoint(x: minX, y: minY),
+                           bearing: CGPoint(x: left, y: bottom),
                            pixels: pixels,
                            isColor: isColor)
     }

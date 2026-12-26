@@ -1,19 +1,55 @@
 import Foundation
+#if canImport(CoreText)
+import CoreText
+#endif
 
 // MARK: - Atlas-Independent Logical Scene Primitives
+
+#if canImport(CoreText)
+/// Immutable, reference-shared wrapper retaining the exact CoreText run `CTFont`.
+///
+/// Preserves full CoreText font identity (hidden UI fonts, cascade lists, optical variants,
+/// variation axes, and font matrices) across shaping, row caches, and glyph atlas lookup
+/// without reconstructing fonts by PostScript name.
+///
+/// Thread safety: `CTFont` is an immutable CoreFoundation type and every stored field is
+/// initialized once as `let`.
+/// Lock discipline: `==` calls `CFEqual`; callers must not compare or look up keys holding
+/// `TerminalGlyphFont` while holding a lock that could invert with CoreText/system locks.
+public final class TerminalGlyphFont: Hashable, @unchecked Sendable {
+    let ctFont: CTFont
+    private let cachedCFHash: CFHashCode
+    public let isColorHint: Bool
+
+    init(ctFont: CTFont) {
+        self.ctFont = ctFont
+        self.cachedCFHash = CFHash(ctFont)
+        self.isColorHint = CTFontGetSymbolicTraits(ctFont).contains(.traitColorGlyphs)
+    }
+
+    public static func == (lhs: TerminalGlyphFont, rhs: TerminalGlyphFont) -> Bool {
+        lhs === rhs || CFEqual(lhs.ctFont, rhs.ctFont)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(cachedCFHash)
+    }
+}
+#endif
 
 /// Logical glyph identifier stored in long-lived `TerminalRowModel` caches.
 ///
 /// Strictly forbids storing raw `MTLTexture` handles or absolute atlas UV coordinates so
 /// atlas growth, atlas reset, and Metal device rebuilds never require re-shaping cached rows (§5.2.1).
 public enum TerminalLogicalGlyphKey: Equatable, Hashable, Sendable {
-    /// CoreText glyph rasterized at `scaledPointSizeMilli / 1000.0` pixels.
+    #if canImport(CoreText)
+    /// CoreText glyph rasterized from the exact run `CTFont` at device scale `scaleMilli / 1000.0`.
     case fontGlyph(
-        fontPostScriptName: String,
-        scaledPointSizeMilli: Int,
-        glyphID: UInt16,
-        isColorHint: Bool
+        font: TerminalGlyphFont,
+        scaleMilli: Int,
+        glyphID: UInt16
     )
+    #endif
     /// Procedurally rasterized box-drawing, block-element, Powerline, or geometric symbol.
     case procedural(
         codePoint: UInt32,
@@ -23,6 +59,17 @@ public enum TerminalLogicalGlyphKey: Equatable, Hashable, Sendable {
         scaleMilli: Int,
         antiAlias: Bool
     )
+
+    /// Single shared scale-to-milli quantization used across shaping, overlays, IME, and atlas rasterization.
+    public static func quantizedScaleMilli(for scale: Double) -> Int {
+        let clamped = scale.isFinite ? max(1.0, scale) : 1.0
+        return max(1000, Int((clamped * 1000.0).rounded()))
+    }
+
+    /// Converts a quantized `scaleMilli` key component back to a display scale factor (`>= 1.0`).
+    public static func scale(fromScaleMilli scaleMilli: Int) -> Double {
+        Double(max(1000, scaleMilli)) / 1000.0
+    }
 }
 
 /// Solid-color rectangle primitive in bottom-left pixel space (row-local for rows, drawable-local for overlays).
@@ -56,8 +103,9 @@ public struct TerminalPreparedQuad: Equatable, Hashable, Sendable {
 /// Coordinate & bearing convention (strictly shared by RowModel & Metal):
 /// - For `.fontGlyph`: BOTH `originX` and `originY` are pre-bearing pen/baseline pixel coordinates
 ///   (row-local bottom-left pixels for row glyphs; drawable bottom-left pixels for overlays).
-///   The Metal resource layer quantizes `(originX, originY)` (respecting `allowSubpixel`) and adds
-///   `bitmap.bearing.x` / `bitmap.bearing.y` after CoreText rasterization.
+///   The Metal resource layer rasterizes the unscaled run `CTFont` at `scaleMilli / 1000.0`,
+///   quantizes `(originX, originY)` (respecting `allowSubpixel`), and adds pixel-space
+///   `bitmap.bearing.x` / `bitmap.bearing.y` without re-scaling origins or fit boxes.
 /// - For `.procedural`: `originX` and `originY` are the cell box's bottom-left pixel coordinates and
 ///   `(explicitWidth, explicitHeight)` give the exact pixel box size (no bearing added).
 /// - For DEC double-height modes (`renderMode == .doubledTop` / `.doubledDown`), the Metal layer

@@ -23,7 +23,8 @@ final class TerminalMetalRendererTests: XCTestCase {
         let renderer = try TerminalMetalRenderer(device: device)
         let presentation = TerminalRenderFixtureBuilder.makePresentation(cols: 12, rows: 4, scale: 2.0)
         let layout = presentation.layout.layout
-        let font = CTFontCreateWithName("Menlo-Regular" as CFString, 26.0, nil)
+        let font = CTFontCreateWithName("Menlo-Regular" as CFString, 13.0, nil)
+        let glyphFont = TerminalGlyphFont(ctFont: font)
         var uniChar: UniChar = 0x0041 // 'A'
         var glyphID: CGGlyph = 0
         XCTAssertTrue(CTFontGetGlyphsForCharacters(font, &uniChar, &glyphID, 1))
@@ -39,7 +40,7 @@ final class TerminalMetalRendererTests: XCTestCase {
             ],
             glyphs: [
                 TerminalPreparedGlyph(
-                    key: .fontGlyph(fontPostScriptName: "Menlo-Regular", scaledPointSizeMilli: 26_000, glyphID: glyphID, isColorHint: false),
+                    key: .fontGlyph(font: glyphFont, scaleMilli: 2000, glyphID: glyphID),
                     originX: 4, originY: 8, color: .white, backgroundLuminance: 0.1
                 ),
                 TerminalPreparedGlyph(
@@ -239,8 +240,9 @@ final class TerminalMetalRendererTests: XCTestCase {
             pageIndex: 0, isColor: false, isProcedural: false, region: AtlasRegion(x: 0, y: 0, width: 64, height: 64),
             atlasSize: 256, atlasGeneration: 1, width: 64, height: 64, bearingX: 0, bearingY: 0
         )
+        let fitGlyphFont = TerminalGlyphFont(ctFont: CTFontCreateWithName("Menlo-Regular" as CFString, 13.0, nil))
         let fitGlyph = TerminalPreparedGlyph(
-            key: .fontGlyph(fontPostScriptName: "Menlo-Regular", scaledPointSizeMilli: 26_000, glyphID: 1, isColorHint: false),
+            key: .fontGlyph(font: fitGlyphFont, scaleMilli: 2000, glyphID: 1),
             originX: 0, originY: 4, color: .white, fitBox: TerminalGPUClipRect(minX: 0, minY: 0, maxX: 16, maxY: 32)
         )
         let fitted = try XCTUnwrap(TerminalGlyphAtlasManager.placementGeometry(for: fitGlyph, resolved: resolvedLarge, cellHeightPx: 32))

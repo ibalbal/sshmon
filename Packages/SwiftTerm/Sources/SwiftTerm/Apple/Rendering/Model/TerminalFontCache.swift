@@ -3,19 +3,13 @@ import Foundation
 import CoreGraphics
 import CoreText
 
-/// Render-thread-owned CoreText font resolver & identity cache (macOS + iOS, zero AppKit/UIKit).
+/// Render-thread-owned CoreText font resolver & interned wrapper cache (macOS + iOS, zero AppKit/UIKit).
 ///
 /// Retains every cached `CTFont` alongside its `ObjectIdentifier` so freed pointers can never
 /// ABA-collide across font or scale changes.
 final class TerminalFontCache {
     static let maxVariantEntries = 64
     static let maxIdentityEntries = 256
-
-    struct FontIdentity: Equatable, Sendable {
-        let postScriptName: String
-        let pointSize: Double
-        let isColorHint: Bool
-    }
 
     struct FontMetrics: Equatable, Sendable {
         let underlinePosition: Double
@@ -29,13 +23,8 @@ final class TerminalFontCache {
         let isItalic: Bool
     }
 
-    private struct IdentityEntry {
-        let sourceFont: CTFont
-        let identity: FontIdentity
-    }
-
     private var variantCache: [VariantKey: CTFont] = [:]
-    private var identityCache: [ObjectIdentifier: IdentityEntry] = [:]
+    private var glyphFontCache: [ObjectIdentifier: TerminalGlyphFont] = [:]
     private var metricsCache: [ObjectIdentifier: (sourceFont: CTFont, metrics: FontMetrics)] = [:]
 
     func font(
@@ -55,27 +44,17 @@ final class TerminalFontCache {
         return built
     }
 
-    func identity(for font: CTFont) -> FontIdentity {
+    func glyphFont(for font: CTFont) -> TerminalGlyphFont {
         let id = ObjectIdentifier(font)
-        if let cached = identityCache[id], cached.sourceFont === font {
-            return cached.identity
+        if let cached = glyphFontCache[id], cached.ctFont === font {
+            return cached
         }
-        if identityCache.count >= Self.maxIdentityEntries {
-            identityCache.removeAll(keepingCapacity: true)
+        if glyphFontCache.count >= Self.maxIdentityEntries {
+            glyphFontCache.removeAll(keepingCapacity: true)
         }
-        let traits = CTFontGetSymbolicTraits(font)
-        let info = FontIdentity(
-            postScriptName: CTFontCopyPostScriptName(font) as String,
-            pointSize: Double(CTFontGetSize(font)),
-            isColorHint: traits.contains(.traitColorGlyphs)
-        )
-        identityCache[id] = IdentityEntry(sourceFont: font, identity: info)
-        return info
-    }
-
-    func scaledPointSizeMilli(for font: CTFont, scale: Double) -> Int {
-        let info = identity(for: font)
-        return max(1, Int((info.pointSize * max(1.0, scale) * 1000.0).rounded()))
+        let wrapped = TerminalGlyphFont(ctFont: font)
+        glyphFontCache[id] = wrapped
+        return wrapped
     }
 
     func metrics(for font: CTFont) -> FontMetrics {
@@ -97,7 +76,7 @@ final class TerminalFontCache {
 
     func reset() {
         variantCache.removeAll(keepingCapacity: true)
-        identityCache.removeAll(keepingCapacity: true)
+        glyphFontCache.removeAll(keepingCapacity: true)
         metricsCache.removeAll(keepingCapacity: true)
     }
 
@@ -109,27 +88,18 @@ final class TerminalFontCache {
         isItalic: Bool
     ) -> CTFont {
         let size = CGFloat(description.pointSize)
-        var base = resolveBaseFont(description: description, size: size)
+        let base = resolveBaseFont(description: description, size: size)
+        let styled = resolveStyledVariant(of: base, isBold: isBold, isItalic: isItalic)
+        return attachCascade(
+            to: styled,
+            fallbackFamilies: description.fallbackFamilies,
+            size: size,
+            isBold: isBold,
+            isItalic: isItalic
+        )
+    }
 
-        if !description.fallbackFamilies.isEmpty {
-            let cascadeDescriptors: [CTFontDescriptor] = description.fallbackFamilies.compactMap { family in
-                let trimmed = family.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { return nil }
-                let attrs: [CFString: Any] = [
-                    kCTFontFamilyNameAttribute: trimmed as CFString,
-                    kCTFontSizeAttribute: size
-                ]
-                return CTFontDescriptorCreateWithAttributes(attrs as CFDictionary)
-            }
-            if !cascadeDescriptors.isEmpty {
-                let cascadeAttrs: [CFString: Any] = [
-                    kCTFontCascadeListAttribute: cascadeDescriptors as CFArray
-                ]
-                let cascadeDescriptor = CTFontDescriptorCreateWithAttributes(cascadeAttrs as CFDictionary)
-                base = CTFontCreateCopyWithAttributes(base, 0.0, nil, cascadeDescriptor)
-            }
-        }
-
+    private func resolveStyledVariant(of base: CTFont, isBold: Bool, isItalic: Bool) -> CTFont {
         var desiredTraits: CTFontSymbolicTraits = []
         if isBold { desiredTraits.insert(.traitBold) }
         if isItalic { desiredTraits.insert(.traitItalic) }
@@ -147,6 +117,69 @@ final class TerminalFontCache {
             }
         }
         return base
+    }
+
+    private func attachCascade(
+        to font: CTFont,
+        fallbackFamilies: [String],
+        size: CGFloat,
+        isBold: Bool,
+        isItalic: Bool
+    ) -> CTFont {
+        guard !fallbackFamilies.isEmpty else { return font }
+
+        var desiredTraits = CTFontGetSymbolicTraits(font).intersection([.traitBold, .traitItalic])
+        if isBold { desiredTraits.insert(.traitBold) }
+        if isItalic { desiredTraits.insert(.traitItalic) }
+
+        let cascadeDescriptors: [CTFontDescriptor] = fallbackFamilies.compactMap { family in
+            let trimmed = family.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            return resolveFallbackDescriptor(family: trimmed, size: size, desiredTraits: desiredTraits)
+        }
+        guard !cascadeDescriptors.isEmpty else { return font }
+
+        let cascadeAttrs: [CFString: Any] = [
+            kCTFontCascadeListAttribute: cascadeDescriptors as CFArray
+        ]
+        let cascadeDescriptor = CTFontDescriptorCreateWithAttributes(cascadeAttrs as CFDictionary)
+        return CTFontCreateCopyWithAttributes(font, 0.0, nil, cascadeDescriptor)
+    }
+
+    private func resolveFallbackDescriptor(
+        family: String,
+        size: CGFloat,
+        desiredTraits: CTFontSymbolicTraits
+    ) -> CTFontDescriptor {
+        let baseDescriptor = CTFontDescriptorCreateWithAttributes([
+            kCTFontFamilyNameAttribute: family as CFString,
+            kCTFontSizeAttribute: size
+        ] as CFDictionary)
+        guard !desiredTraits.isEmpty else { return baseDescriptor }
+
+        if let matched = matchFallbackDescriptor(baseDescriptor, traits: desiredTraits) {
+            return matched
+        }
+        if desiredTraits.contains(.traitBold) && desiredTraits.contains(.traitItalic) {
+            if let boldOnly = matchFallbackDescriptor(baseDescriptor, traits: .traitBold) {
+                return boldOnly
+            }
+            if let italicOnly = matchFallbackDescriptor(baseDescriptor, traits: .traitItalic) {
+                return italicOnly
+            }
+        }
+        return baseDescriptor
+    }
+
+    private func matchFallbackDescriptor(
+        _ baseDescriptor: CTFontDescriptor,
+        traits: CTFontSymbolicTraits
+    ) -> CTFontDescriptor? {
+        guard let styled = CTFontDescriptorCreateCopyWithSymbolicTraits(baseDescriptor, traits, traits) else {
+            return nil
+        }
+        let mandatoryAttributes = Set([kCTFontFamilyNameAttribute, kCTFontTraitsAttribute]) as CFSet
+        return CTFontDescriptorCreateMatchingFontDescriptor(styled, mandatoryAttributes)
     }
 
     private func resolveBaseFont(description: TerminalFontDescription, size: CGFloat) -> CTFont {

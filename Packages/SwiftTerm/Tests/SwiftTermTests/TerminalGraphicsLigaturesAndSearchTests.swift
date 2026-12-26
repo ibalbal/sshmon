@@ -50,13 +50,14 @@ final class TerminalGraphicsLigaturesAndSearchTests: XCTestCase {
     }
 
     func testGlyphQuantizationRasterizerPaddingAndIsolatedPUAAspectFit() throws {
-        let font = NSFont.monospacedSystemFont(ofSize: 26, weight: .regular) as CTFont
+        let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular) as CTFont
+        let glyphFont = TerminalGlyphFont(ctFont: font)
         var ch: UniChar = 0x004D // 'M'
         var glyph: CGGlyph = 0
         XCTAssertTrue(CTFontGetGlyphsForCharacters(font, &ch, &glyph, 1))
 
         let rasterizer = CoreTextGlyphRasterizer()
-        let bitmap = try XCTUnwrap(rasterizer.rasterize(font: font, glyph: glyph))
+        let bitmap = try XCTUnwrap(rasterizer.rasterize(font: font, glyph: glyph, scale: 2.0))
         XCTAssertGreaterThan(bitmap.width, 4)
         XCTAssertGreaterThan(bitmap.height, 8)
         XCTAssertFalse(bitmap.isColor)
@@ -68,7 +69,7 @@ final class TerminalGraphicsLigaturesAndSearchTests: XCTestCase {
             atlasSize: 256, atlasGeneration: 1, width: 14, height: 20, bearingX: -1, bearingY: -3
         )
         let normalGlyph = TerminalPreparedGlyph(
-            key: .fontGlyph(fontPostScriptName: "Menlo-Regular", scaledPointSizeMilli: 26_000, glyphID: glyph, isColorHint: false),
+            key: .fontGlyph(font: glyphFont, scaleMilli: 2000, glyphID: glyph),
             originX: 17.37, originY: 22.61, color: .white, allowSubpixel: false
         )
         let normalQuad = try XCTUnwrap(TerminalGlyphPlacementGeometry.compute(for: normalGlyph, resolved: normalResolved, cellHeightPx: 34))
@@ -82,7 +83,7 @@ final class TerminalGraphicsLigaturesAndSearchTests: XCTestCase {
             atlasSize: 256, atlasGeneration: 1, width: 42, height: 36, bearingX: 0, bearingY: 0
         )
         let fittedGlyph = TerminalPreparedGlyph(
-            key: .fontGlyph(fontPostScriptName: "Menlo-Regular", scaledPointSizeMilli: 26_000, glyphID: glyph, isColorHint: false),
+            key: .fontGlyph(font: glyphFont, scaleMilli: 2000, glyphID: glyph),
             originX: 32.0, originY: 8.0, color: .white,
             fitBox: TerminalGPUClipRect(minX: 32, minY: 0, maxX: 48, maxY: 34),
             allowSubpixel: false
