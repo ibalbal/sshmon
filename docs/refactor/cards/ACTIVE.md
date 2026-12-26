@@ -36,3 +36,4 @@
 | DAEMON-handoff-timing + NETD-signal-early | — | — | ✅ 合入 c6d49f63（direct 20261224-152125-1134 / mas 20261224-153035-19736 PASS；测试替身对齐真实 netd；netd 在任何阶段收到 SIGTERM 都能干净退出） | 2026-12-24 |
 | P2-08a 性能复测 / P2-08b 故障矩阵 | — | — | ✅ P2-08a 合入 dbf19973（门禁归档 1bcfea8e）；P2-08b 合入 7b334488（08c 端到端由 Claude 做，08d 连接场景等用户安排设备） | 2026-12-24 |
 | MAC-restore-control 存档控制租约与终态提交边界 | — | — | ✅ 合入 61ed4eac（direct 20261225-193017-73046 / mas 20261225-194028-15137 PASS；Codex R3 + verifier #11 APPROVE） | 2026-12-25 |
+| TERM-size-A/B/C 宿主权威有序 PTY 尺寸、GPU 视口缩放平移与 Mac/iOS 横幅 | — | — | ✅ 合入 d1864808（A `b79f3165` Codex R3–R5 + verifier #22 APPROVE；B `4eb30fc9` Codex R6 + verifier #40 APPROVE；C `90cc14b3` Codex R6 + verifier #47 APPROVE；direct 20261226-080644-88944 / mas 20261226-081601-8015 PASS） | 2026-12-26 |

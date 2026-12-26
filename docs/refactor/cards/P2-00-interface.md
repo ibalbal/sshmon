@@ -855,6 +855,7 @@ type PTYSessionOpener struct {
 - `pty.control.session.replay.json`
 - `pty.control.shellReplaced.json`
 - （卡片审阅后补，2026-12-12，P2-02b-1a 增加）`pty.control.session.replay.json` 补 `replayUntil`；新增 `pty.control.session.emptyReplay.json`（`replayFrom == replayUntil`）、`pty.control.replayBoundary.json`。Go 的文件集断言与 Swift 的总数、分类断言同步更新，不得删除既有断言。
+- （TERM-size 并入，2026-12-26）新增第 20 份 `p2` golden：`pty.control.outputSize.json`（`{"type":"outputSize","cols":94,"rows":37,"atOffset":8693}`），同步登记必需能力 `pty.outputSize`（见文末「TERM-size · PTY 尺寸随输出有序传递」）。
 
 Go 与 Swift 的契约测试读同一批文件（做法同 P1-00 §5）。WIRE.md 补上对应章节。
 
@@ -2029,3 +2030,36 @@ public func removeAll(
 2. 批准：transport 启动许可由实际 attachment actor 消费，闭合跨 actor 窗口。
 3. 批准 Q3：SwiftTerm 撤权覆盖 guard、Surface 与 GPU 展示资格；`removeAll` 返回前同步封读；撤权后强制失效更新（非返回 false）。
 4. 实施卡 `dispatch/P2-02b1b-ii-F-agy.md` 视为契约重定后的新实施（非收尾 2），在现有 worktree 上继续，保留存档格式、解析快照、冷恢复、关闭裁定与真实 netd 验收链路。
+
+---
+
+## TERM-size · PTY 尺寸随输出有序传递（2026-12-24 裁定，2026-12-26 并入）
+
+> 来源：`docs/refactor/cards/TERM-size-contract.md`（由 Codex 审卡 `dispatch/TERM-observer-size-card-codex.last.md`、`dispatch/TERM-size-A-card-codex.last.md` 与 Claude 裁定定稿；随 `TERM-size-A/B/C` 合入 `d1864808` 并入本契约，增补 §2、§8.4、§13.4）。
+
+### 产品行为与终点线
+- 任何附着端（控制者、旁观者、shared 写入者、冷恢复、iPhone）都使用**宿主提交的同一串尺寸边界**解析输出，彼此一致、与宿主一致，画面不持续错位。窗口大小只决定显示（等比缩放 / 平移），不改远端托管会话的终端网格。
+- **保证强度 = 本机终端**：调整尺寸瞬间已产生、尚在途中的字节按旧尺寸解析，由程序收到 SIGWINCH 后重绘收敛——本机终端模拟器同样如此。不追求「逐字节按产生时尺寸」：标准 SSH 的 `window-change` 无远端确认，无法做到。
+
+### 权威尺寸所有权
+- **唯一主人**：netd 托管会话（`ptyhost.Session` 唯一提交入口）。只有可写附着（`controller`，或 `shared` 写模式下的任何附着）可以**提出**尺寸（`PTYFrameResize` = 意图）；只读旁观者的 resize 只作信息，不修改宿主 PTY 尺寸。
+- **提交后发布**：netd 将意图串行提交到 PTY，**提交成功后**才成为权威尺寸并发布；失败不发布、不吞错（记日志并保持旧值）。权威值是**实际应用的值**（例如 Windows ConPTY 截断后的值），不是请求值。
+- **SSH 托管 PTY**：以 `window-change` 发送成功为提交（与 OpenSSH 相同）；断线期间的意图延迟保留，在重连后提交并发布。
+- **App 端网格与本地窗口分离**：远端托管会话的网格尺寸 = 收到的最近一次权威 `outputSize`，所有角色一致（仅 `.historyOnly` 历史只读会话允许本地重排；远端托管会话禁用 DECCOLM 远端单方改列）。本地窗口尺寸只作为「意图」在可写时上送。
+
+### 线上格式、严格校验与能力协商
+PTY 流控制帧（JSON，与 `outputGeneration` 同一带内机制；Golden：`mesh/conn/testdata/contract/p2/pty.control.outputSize.json`）：
+
+```json
+{"type":"outputSize","cols":94,"rows":37,"atOffset":8693}
+```
+
+- **严格解码**：`cols` 必填且 `2 ≤ cols ≤ 65535`（SwiftTerm 下限）、`rows` 必填且 `1 ≤ rows ≤ 65535`、`atOffset` 必填（含显式 `0`，局部显式编码）；字段缺失或越界、在收到任何合成恢复字节或真实输出字节前缺少当前 leg / 当前 `overflow_reset` 之后的 `outputSize`、或同一 leg 内 `atOffset` 倒退，均为不可重试协议错误。
+- **边界语义**：
+  - `atOffset`：从该输出偏移起（含）字节按此尺寸解析。
+  - 每个附着在**第一个数据字节之前**（含静默冷恢复、空闲旁观者与零输出会话）收到一次，值为其起始游标处生效的尺寸（回放从旧偏移开始时给旧尺寸）；同偏移与 `outputGeneration` 共存时，顺序为 `outputSize` → `outputGeneration` → 随后字节。
+  - 之后每次权威尺寸变化，在提交时刻的输出偏移处插入，**即使没有新输出也立即宣告**；尺寸未变不发。同一偏移多次变化只保留最后一个（回到前一条边界尺寸时弹出冗余末项）。
+  - 宿主按偏移记录尺寸边界（与 shell 代次边界同一结构，随环形缓冲淘汰）；`overflow_reset` 时，重置点生效的尺寸排在恢复字节之前；流内 `replayBoundary` 与冷恢复从存档偏移续接时，宿主宣告该偏移处生效的尺寸。
+  - shell 替换不重置尺寸。
+- **`presence_update` 尺寸降级**：`presence_update` 中的 `cols` / `rows` 降为「信息」（列表显示用），不构成权威网格尺寸，客户端不得据此改网格。
+- **必需能力（P2-11）**：netd 在本机控制面（`GET /v1/conn/hello`）与对端（`PEER_HELLO` / `PEER_PTY`）必需能力表中登记 `pty.outputSize`（紧随 `pty.outputGeneration`），客户端强制校验，缺失返回 `upgradeRequired`。项目无已发布用户，不做版本兼容。

@@ -146,5 +146,16 @@
 
 ## 7. 未完成项 / 后续协调
 
-- 完整双轨验收门禁（`./scripts/test-all.sh` 全量 `--track direct` 与 `--track mas`，含解锁屏幕后的 `macos-app` 全量测试与 Go 测试）待协调者合并 `TERM-size-A` + `TERM-size-B` + `TERM-size-C` 后统一执行。
-- 本分支保留于独立 `share` worktree，未合并至主分支、未推送远端。
+- 完整双轨验收门禁（`./scripts/test-all.sh` 全量 `--track direct` 与 `--track mas`，含解锁屏幕后的 `macos-app` 全量测试与 Go 测试）已完成（见下节）。
+- `TERM-size-A` + `TERM-size-B` + `TERM-size-C` 已合入 `refactor/p1-03`（合并提交 `d1864808`），未推送远端。
+
+---
+
+## Full Dual-Track Gate Evidence
+
+在合入 `refactor/p1-03`（`d1864808`）前，于 `90cc14b30120d023c26ce52a3f724684f384c9f8`（完整 `TERM-size-A` + `TERM-size-B` + `TERM-size-C`）串行执行全量双轨门禁，均全新从当前源码构建 `netd-fixture`，未设置 `TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR`，源码一致性均为 `一致`：
+
+- **`--track direct`（`./scripts/test-all.sh`）**: **PASS**（`14/14` 步骤 PASS，`9/9` direct 必跑真实进程用例 PASS，耗时 `8m43s`）— **5,779 通过 / 0 失败**（`go-test` 2,156/0、`go-race` 1,253/0、`swift-sshmonkit` 1,256/0、`swift-swiftterm` 312/0、`macos-app` 623/0、`ios-tests` 179/0）。
+  - 归档摘要：`docs/refactor/phase-2-evidence/p2-08/gates/term-size-direct-20261226-080644-88944.summary.txt`
+- **`--track mas`（`./scripts/test-all.sh --track mas`）**: **PASS**（`14/14` 步骤 PASS，`6/6` mas 必跑真实进程用例 PASS，耗时 `9m05s`）— **5,737 通过 / 0 失败**（`go-test` 2,156/0、`go-race` 1,253/0、`swift-sshmonkit` 1,256/0、`swift-swiftterm` 312/0、`macos-app` 581/0、`ios-tests` 179/0）。
+  - 归档摘要：`docs/refactor/phase-2-evidence/p2-08/gates/term-size-mas-20261226-081601-8015.summary.txt`
