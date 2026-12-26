@@ -75,17 +75,21 @@ func TestBuildArgumentsAndEnvironment(t *testing.T) {
 	opts.Target.Host = "-oDangerous"
 	opts.Target.Username = "-lnot-an-option"
 	opts.Target.IdentityFiles = []string{"/tmp/private key", "/tmp/private key"}
+	opts.Command = "uname -s"
 	t.Setenv("SSHMON_CONTROL_TOKEN", "control")
 	t.Setenv("AIRTTY_CONTROL_TOKEN", "control")
 	t.Setenv("LC_ALL", "local")
+	t.Setenv("COLORTERM", "local-only")
 
 	for _, indiv := range []struct {
 		mode   Mode
 		suffix []string
 	}{
 		{Script, []string{"-T", "--", opts.Target.Host, "LC_ALL=C sh -s"}},
-		{PTY, []string{"-tt", "-o", "SetEnv=COLORTERM=truecolor", "--", opts.Target.Host}},
+		{PTY, []string{"-tt", "-o", "SendEnv=COLORTERM", "--", opts.Target.Host}},
 		{SFTP, []string{"-T", "-s", "--", opts.Target.Host, "sftp"}},
+		{Command, []string{"-T", "--", opts.Target.Host, opts.Command}},
+		{MasterOnly, []string{"-fN", "--", opts.Target.Host}},
 	} {
 		opts.Mode = indiv.mode
 		inv, err := m.Prepare(context.Background(), opts)
@@ -97,14 +101,17 @@ func TestBuildArgumentsAndEnvironment(t *testing.T) {
 			t.Fatalf("arguments end with %q, want %q", got, indiv.suffix)
 		}
 		if !slices.Contains(inv.Args, "-lnot-an-option") || !slices.Contains(inv.Args, "ControlMaster=auto") ||
+			!slices.Contains(inv.Args, "GSSAPIDelegateCredentials=no") ||
 			!slices.Contains(inv.Args, "ControlPersist=60") ||
 			!slices.Contains(inv.Args, "ProxyCommand='/tmp/test'\\''s %% netd' direct-dial %h %p") {
 			t.Fatalf("bad options: %q", inv.Args)
 		}
 		env := inv.Environment("xterm-256color")
 		if !slices.Contains(env, "LC_ALL=C") || !slices.Contains(env, "AIRTTY_HELPER_TOKEN=session-only") ||
+			slices.Contains(env, "COLORTERM=local-only") ||
+			slices.Contains(env, "COLORTERM=truecolor") != (indiv.mode == PTY) ||
 			slices.ContainsFunc(env, func(v string) bool { return strings.Contains(v, "CONTROL_TOKEN=") }) {
-			t.Fatal("helper or locale missing, or control credentials inherited")
+			t.Fatal("helper, locale, or COLORTERM policy invalid, or control credentials inherited")
 		}
 		inv.Cleanup()
 		if len(inv.ControlSocket)+controlSuffixBytes >= unixSocketPathBytes {

@@ -115,7 +115,7 @@ func (m *MasterManager) Prepare(ctx context.Context, opts Options) (_ Invocation
 			return Invocation{}, err
 		}
 		return Invocation{
-			Executable: m.executable, Args: args, Env: opts.Helper.env(),
+			Executable: m.executable, Args: args, Env: opts.Helper.env(opts.Mode),
 			ControlSocket: socket, DeclarationKey: declarationKey, Master: master, Reused: true,
 			CleanupAuth: func() {}, CleanupAuthErr: func() error { return nil },
 			TempFilesRemaining: func() []string { return nil },
@@ -177,7 +177,7 @@ func (m *MasterManager) Prepare(ctx context.Context, opts Options) (_ Invocation
 	master.OnAuthDone(closeJumpStderr)
 	releaseOnce := sync.OnceFunc(release)
 	return Invocation{
-		Executable: m.executable, Args: args, Env: opts.Helper.env(),
+		Executable: m.executable, Args: args, Env: opts.Helper.env(opts.Mode),
 		ControlSocket: socket, DeclarationKey: declarationKey, Master: master,
 		passwordRequired:   strings.EqualFold(strings.TrimSpace(opts.Target.AuthMethod), "password"),
 		jumpStderr:         jumpStderr,
@@ -200,10 +200,11 @@ func (m *MasterManager) prepareArguments(opts Options, socket, stage string, jum
 	config := "/dev/null"
 	needsConfig := opts.Target.SSHConfigAlias != "" || slices.ContainsFunc(opts.JumpAliases, func(s string) bool { return s != "" })
 	if needsConfig {
-		// Include the original alias settings (GSSAPI, FIDO, PKCS#11, etc.)
-		// but do not let a SendEnv glob send helper credentials to the SSH server.
+		// SetEnv is first-match-wins (no "none") and ControlMaster sends it to every
+		// mux session; reserve POSIX "_" (empty) so user SetEnv is blocked without
+		// colliding with PTY COLORTERM. SendEnv accumulates: clear it, allow COLORTERM.
 		config = filepath.Join(stage, "config")
-		contents := "Include ~/.ssh/config /etc/ssh/ssh_config\nHost *\n  SendEnv -*\n  SendEnv COLORTERM\n"
+		const contents = "SetEnv _=\nInclude ~/.ssh/config /etc/ssh/ssh_config\nHost *\n  SendEnv -*\n  SendEnv COLORTERM\n"
 		if err := os.WriteFile(config, []byte(contents), 0o600); err != nil {
 			return nil, nil, nil, err
 		}
@@ -233,23 +234,26 @@ func (m *MasterManager) prepareArguments(opts Options, socket, stage string, jum
 	}
 	args = append(args, "-o", "ControlMaster=auto", "-o", "ControlPersist=60",
 		"-o", "ControlPath="+configLiteral(strings.ReplaceAll(socket, "%", "%%")))
+	if opts.Target.SSHConfigAlias == "" && opts.Mode != PTY {
+		args = append(args, "-o", "SendEnv=COLORTERM")
+	}
 	cmdArgs, err := commandArguments(args, opts)
 	return cmdArgs, tempFiles, stagedKeys, err
 }
 
-func (h HelperEnv) env() map[string]string {
+func (h HelperEnv) env(mode Mode) map[string]string {
 	pid := h.ServerPID
 	if pid == 0 {
 		pid = os.Getpid()
 	}
-	return map[string]string{
-		helperTokenEnv:        h.Token,
-		controlSocketEnv:      h.Socket,
-		serverPIDEnv:          strconv.Itoa(pid),
-		"SSH_ASKPASS":         h.Executable,
-		"SSH_ASKPASS_REQUIRE": "force",
-		"LC_ALL":              "C",
+	env := map[string]string{
+		helperTokenEnv: h.Token, controlSocketEnv: h.Socket, serverPIDEnv: strconv.Itoa(pid),
+		"SSH_ASKPASS": h.Executable, "SSH_ASKPASS_REQUIRE": "force", "LC_ALL": "C",
 	}
+	if mode == PTY {
+		env["COLORTERM"] = "truecolor"
+	}
+	return env
 }
 
 func (i Invocation) Environment(term string) []string {
@@ -258,9 +262,10 @@ func (i Invocation) Environment(term string) []string {
 		key, _, _ := strings.Cut(entry, "=")
 		switch strings.ToUpper(key) {
 		case "SSHMON_CONTROL_TOKEN", "AIRTTY_CONTROL_TOKEN", helperTokenEnv, controlSocketEnv,
-			serverPIDEnv, jumpHopEnv, "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "SSH_ASKPASS_PROMPT", "LC_ALL":
+			serverPIDEnv, jumpHopEnv, "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "SSH_ASKPASS_PROMPT", "LC_ALL",
+			"COLORTERM":
 			continue
-		case "TERM", "COLORTERM":
+		case "TERM":
 			if term != "" {
 				continue
 			}
@@ -271,9 +276,13 @@ func (i Invocation) Environment(term string) []string {
 		env = append(env, name+"="+val)
 	}
 	if term != "" {
-		env = append(env, "TERM="+term, "COLORTERM=truecolor")
+		env = append(env, "TERM="+term)
 	}
 	return env
+}
+
+func isolatedArguments(config string) []string {
+	return []string{"-F", config, "-o", "GSSAPIDelegateCredentials=no"}
 }
 
 func endpointArguments(target conn.ConnectionTarget, ep conn.EndpointCredentials, config, knownHosts, trustAlias, proxy, stage, filePrefix string) ([]string, []string, error) {
@@ -284,18 +293,18 @@ func endpointArguments(target conn.ConnectionTarget, ep conn.EndpointCredentials
 	if target.SSHConfigAlias == "" {
 		config = "/dev/null"
 	}
-	args := []string{"-F", config, "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=ask",
-		"-o", "UserKnownHostsFile=" + knownHosts,
+	args := append(isolatedArguments(config), "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=ask",
+		"-o", "UserKnownHostsFile="+knownHosts,
 		"-o", "GlobalKnownHostsFile=/dev/null", "-o", "CheckHostIP=no", "-o", "UpdateHostKeys=no",
 		"-o", "FingerprintHash=sha256",
-		"-o", "ProxyCommand=" + proxy, "-o", "ProxyJump=none", "-o", "ProxyUseFdpass=no",
+		"-o", "ProxyCommand="+proxy, "-o", "ProxyJump=none", "-o", "ProxyUseFdpass=no",
 		"-o", "CanonicalizeHostname=no", "-o", "RemoteCommand=none", "-o", "ClearAllForwardings=yes",
 		"-o", "StdinNull=no",
 		"-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
 		"-o", "ForkAfterAuthentication=no", "-o", "NumberOfPasswordPrompts=1",
-		"-o", "ConnectTimeout=" + strconv.Itoa(min(300, max(1, connectionTimeout(target.TimeoutSeconds)))),
+		"-o", "ConnectTimeout="+strconv.Itoa(min(300, max(1, connectionTimeout(target.TimeoutSeconds)))),
 		"-e", "none", "-p", strconv.Itoa(effectivePort(target.Port)),
-	}
+	)
 	if target.SSHConfigAlias != "" {
 		args = append(args, "-o", "HostName="+strings.ReplaceAll(host, "%", "%%"))
 	}
@@ -315,7 +324,7 @@ func commandArguments(args []string, opts Options) ([]string, error) {
 	}
 	switch opts.Mode {
 	case PTY:
-		args = append(args, "-tt", "-o", "SetEnv=COLORTERM=truecolor", "--", destination)
+		args = append(args, "-tt", "-o", "SendEnv=COLORTERM", "--", destination)
 		if cmd := sshcore.BuildInteractiveShellCommand(sshcore.RemoteLocalePlan{Lang: opts.Target.PreferredLocale},
 			true, opts.Target.PersistentSessionMode, opts.Target.PersistentSessionName); cmd != "" {
 			args = append(args, cmd)
@@ -467,7 +476,7 @@ func controlExitArguments(path string) []string {
 }
 
 func controlArguments(path, action string) []string {
-	args := []string{"-F", "/dev/null", "-o", "BatchMode=yes", "-S", strings.ReplaceAll(path, "%", "%%")}
+	args := append(isolatedArguments("/dev/null"), "-o", "BatchMode=yes", "-S", strings.ReplaceAll(path, "%", "%%"))
 	if action != "" {
 		return append(args, "-O", action)
 	}
