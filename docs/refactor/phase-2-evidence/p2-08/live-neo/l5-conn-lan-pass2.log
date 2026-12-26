@@ -1,0 +1,36 @@
+2026-12-26T10:02:50.503+00:00 Pass 2 lan neo fe8aaf57-b643-5324-a144-8438921aadf7
+2026-12-26T10:02:50.504+00:00 GET /v1/conn/hello 200 protocol=2.0 client=cli/e2e instance=27fc6f82-6efb-4f43-a62b-8dd2ee09bec9
+2026-12-26T10:02:50.631+00:00 GET /v1/status 200 {"id":"fe8aaf57-b643-5324-a144-8438921aadf7","name":"ly's MacBook Neo","online":true,"allowHostPTY":true,"allowHostMetrics":true} {"kind":"lan","engine":"netd","rttMs":6,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:02:46.243Z"} SSHMonApp [40151] sshmon-netd [66934]
+2026-12-26T10:02:50.631+00:00 PASS online allowHostPTY=true target and netd PID verified
+2026-12-26T10:02:50.632+00:00 baseline local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:02:50.656+00:00 baseline neo GET pty-sessions 200 count=1 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false]]
+2026-12-26T10:02:50.656+00:00 ./scripts/e2e/conn-lan.sh control file present false
+2026-12-26T10:03:08.984+00:00 {"kind":"lan","engine":"netd","via":["fe8aaf57-b643-5324-a144-8438921aadf7"],"rttMs":6,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:02:46.243Z"}
+2026-12-26T10:03:08.984+00:00 airtty-e2e-3333a05885e64f998bc372ef12b8424c
+2026-12-26T10:03:08.984+00:00 PASS
+2026-12-26T10:03:08.984+00:00 exit 0
+2026-12-26T10:03:08.985+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:03:08.998+00:00 post neo GET pty-sessions 200 count=2 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false],["3a99877f-ce0c-4a22-9d41-5cbf1cda6e64",true]]
+2026-12-26T10:03:09.502+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:03:09.519+00:00 post neo GET pty-sessions 200 count=2 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false],["3a99877f-ce0c-4a22-9d41-5cbf1cda6e64",true]]
+2026-12-26T10:03:10.025+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:03:10.041+00:00 post neo GET pty-sessions 200 count=2 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false],["3a99877f-ce0c-4a22-9d41-5cbf1cda6e64",true]]
+2026-12-26T10:03:10.543+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:03:10.559+00:00 post neo GET pty-sessions 200 count=2 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false],["3a99877f-ce0c-4a22-9d41-5cbf1cda6e64",true]]
+2026-12-26T10:03:11.064+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:03:11.075+00:00 post neo GET pty-sessions 200 count=2 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false],["3a99877f-ce0c-4a22-9d41-5cbf1cda6e64",true]]
+2026-12-26T10:03:11.581+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:03:11.600+00:00 post neo GET pty-sessions 200 count=2 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false],["3a99877f-ce0c-4a22-9d41-5cbf1cda6e64",true]]
+2026-12-26T10:03:12.116+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:03:12.134+00:00 post neo GET pty-sessions 200 count=2 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false],["3a99877f-ce0c-4a22-9d41-5cbf1cda6e64",true]]
+2026-12-26T10:03:12.636+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:03:12.646+00:00 post neo GET pty-sessions 200 count=2 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false],["3a99877f-ce0c-4a22-9d41-5cbf1cda6e64",true]]
+2026-12-26T10:03:13.149+00:00 FAIL local + neo exact baseline IDs/count/exited restored
+2026-12-26T10:03:23.861+00:00 Pass 2 lan neo fe8aaf57-b643-5324-a144-8438921aadf7
+2026-12-26T10:03:23.862+00:00 GET /v1/conn/hello 200 protocol=2.0 client=cli/e2e instance=095b70f5-4652-48a1-ab06-8715507cc959
+2026-12-26T10:03:23.876+00:00 retained script session after exit {"createdAt":"2026-12-26T10:02:51.068521Z","cols":120,"rows":24,"exited":true,"exitCode":0}
+2026-12-26T10:03:23.899+00:00 DELETE only temporary neo PTY 3a99877f-ce0c-4a22-9d41-5cbf1cda6e64 HTTP 204
+2026-12-26T10:03:23.899+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:03:23.912+00:00 post neo GET pty-sessions 200 count=1 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false]]
+2026-12-26T10:03:23.912+00:00 PASS local + neo exact baseline IDs/count/exited restored
+L5 PASS | Lines 8-11 script PASS, exit 0. First post-exit list still included the exited PTY. Targeted DELETE 204 restored both baselines.

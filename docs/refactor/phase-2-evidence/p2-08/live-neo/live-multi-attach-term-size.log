@@ -1,0 +1,311 @@
+2026-12-26T17:45:51.963+08:00 BEGIN live-multi-attach-term-size
+2026-12-26T17:45:51.963+08:00 probe POST /v1/conn/ticket pty interactive=false {"peerService": "peer", "peerNodeId": "fe8aaf57-b643-5324-a144-8438921aadf7"} {"name": "live-e2e-neo-temp", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:45:51.984+08:00 probe HTTP 200 {}
+2026-12-26T17:45:51.985+08:00 probe Upgrade 101
+2026-12-26T17:45:52.054+08:00 probe RX 8 bytes 151 {"type": "error", "error": {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}} fields ["type", "error"]
+2026-12-26T17:45:52.054+08:00 probe POST /v1/conn/ticket pty interactive=false {"host": "lys-MacBook-Neo.local", "port": 22, "username": "y"} {"name": "live-e2e-neo-temp", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:45:52.057+08:00 probe HTTP 200 {}
+2026-12-26T17:45:52.060+08:00 probe Upgrade 101
+2026-12-26T17:45:52.154+08:00 probe RX 8 bytes 272 {"type": "error", "error": {"retryable": false, "stage": "hostIdentity", "code": "hostKeyUnknown", "message": ["handshake failed", "Host key", "unknown host"]}} fields ["type", "error"]
+2026-12-26T17:46:01.323+08:00 BEGIN live-multi-attach-term-size
+2026-12-26T17:46:01.323+08:00 probe POST /v1/conn/ticket pty interactive=false {"host": "192.168.10.144", "port": 22, "username": "y"} {"name": "live-e2e-neo-temp", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:46:01.331+08:00 probe HTTP 200 {}
+2026-12-26T17:46:01.339+08:00 probe Upgrade 101
+2026-12-26T17:46:01.548+08:00 probe RX 8 bytes 160 {"type": "error", "error": {"retryable": false, "stage": "auth", "code": "authRequired", "reason": "credentialsRequired", "message": ["authentication"]}} fields ["type", "error"]
+2026-12-26T17:46:19.554+08:00 BEGIN live-multi-attach-term-size
+2026-12-26T17:46:19.554+08:00 SSH path parameter supplied, no interactive input
+2026-12-26T17:46:19.554+08:00 probe POST /v1/conn/ticket pty interactive=false {"host": "192.168.10.144", "port": 22, "username": "y"} {"name": "live-e2e-neo-temp", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:46:19.562+08:00 probe HTTP 200 {}
+2026-12-26T17:46:19.564+08:00 probe Upgrade 101
+2026-12-26T17:46:19.683+08:00 probe RX 8 bytes 160 {"type": "error", "error": {"retryable": false, "stage": "auth", "code": "authRequired", "reason": "credentialsRequired", "message": ["authentication"]}} fields ["type", "error"]
+2026-12-26T17:46:19.683+08:00 probe POST /v1/conn/ticket pty interactive=false {"host": "", "port": 22, "username": "y", "peerService": "hostSSH", "peerNodeId": "fe8aaf57-b643-5324-a144-8438921aadf7"} {"name": "live-e2e-neo-temp", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:46:19.686+08:00 probe HTTP 200 {}
+2026-12-26T17:46:19.686+08:00 probe Upgrade 101
+2026-12-26T17:46:19.894+08:00 probe RX 8 bytes 160 {"type": "error", "error": {"retryable": false, "stage": "auth", "code": "authRequired", "reason": "credentialsRequired", "message": ["authentication"]}} fields ["type", "error"]
+2026-12-26T17:46:45.676+08:00 BEGIN live-multi-attach-term-size
+2026-12-26T17:46:45.762+08:00 after attempts GET /v1/status 200 {"pid": 66934, "running": true, "signalConnected": true, "activePTYCount": 0} {"online": true, "allowHostPTY": false, "allowHostSSH": true} {"kind": "lan", "engine": "netd", "rttMs": 6, "bypassTUN": true, "interface": "en0", "peerService": "peer", "observedAt": "2026-12-26T09:46:41.911Z"}
+2026-12-26T17:46:45.763+08:00 after attempts GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:46:45.771+08:00 after attempts GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:48:15.455+08:00 BEGIN live-multi-attach-term-size
+2026-12-26T17:48:15.455+08:00 neo BLOCKED before session; supplemental local PTY only on same live netd
+2026-12-26T17:48:15.455+08:00 target {"local": true}
+2026-12-26T17:48:15.457+08:00 before GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:48:15.475+08:00 before GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:48:15.476+08:00 C1 POST /v1/conn/ticket pty interactive=false {} {"name": "live-e2e-neo-temp", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:48:15.478+08:00 C1 HTTP 200 {}
+2026-12-26T17:48:15.481+08:00 C1 Upgrade 101
+2026-12-26T17:48:15.492+08:00 C1 RX 8 {"type": "session", "ptySessionId": "mpty-ee45092d927d0ed315723621-6b667186d5af83b9d84ee7c7", "resumed": false, "replayFrom": 0, "replayUntil": 0} {} leasePresent true {}
+2026-12-26T17:48:15.492+08:00 FAIL C1 initial controller
+2026-12-26T17:48:15.492+08:00 C1 RX 8 {"type": "route"} {} leasePresent false {"kind": "local", "rttMs": -1, "bypassTUN": false}
+2026-12-26T17:48:15.493+08:00 C1 RX 8 {"type": "outputSize", "atOffset": 0, "cols": 100, "rows": 30} {} leasePresent false {}
+2026-12-26T17:48:15.493+08:00 C1 EOF
+2026-12-26T17:48:15.900+08:00 cleanup GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-6b667186d5af83b9d84ee7c7", "exited": false, "currentOffset": 0, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:48:15.916+08:00 cleanup GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:48:16.921+08:00 recheck GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-6b667186d5af83b9d84ee7c7", "exited": false, "currentOffset": 546, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:48:16.929+08:00 recheck GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:48:16.941+08:00 DELETE own session mpty-ee45092d927d0ed315723621-6b667186d5af83b9d84ee7c7 204 {}
+2026-12-26T17:48:17.448+08:00 after DELETE GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:48:17.472+08:00 after DELETE GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:48:17.473+08:00 PASS own PTY absent
+2026-12-26T17:48:17.473+08:00 PASS accessible baseline preserved
+2026-12-26T17:48:27.322+08:00 BEGIN live-multi-attach-term-size
+2026-12-26T17:48:27.322+08:00 Harness correction: initial session.control.role per mesh/proto/pty_control.go, not session.control.yourRole. First C1 assertion invalid. presence_update uses yourRole.
+2026-12-26T17:48:27.322+08:00 BEGIN live-multi-attach-term-size
+2026-12-26T17:48:27.323+08:00 neo BLOCKED before session; supplemental local PTY only on same live netd
+2026-12-26T17:48:27.323+08:00 target {"local": true}
+2026-12-26T17:48:27.324+08:00 before GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:48:27.333+08:00 before GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:48:27.333+08:00 C1 POST /v1/conn/ticket pty interactive=false {"local": true} {"name": "live-e2e-neo-temp", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:48:27.335+08:00 C1 HTTP 200 {}
+2026-12-26T17:48:27.335+08:00 C1 Upgrade 101
+2026-12-26T17:48:27.344+08:00 C1 RX 8 {"type": "session", "ptySessionId": "mpty-ee45092d927d0ed315723621-da1351a71602bf479221e688", "resumed": false, "replayFrom": 0, "replayUntil": 0} {"role": "controller"} leasePresent true {}
+2026-12-26T17:48:27.344+08:00 C1 RX 8 {"type": "route"} {} leasePresent false {"kind": "local", "rttMs": -1, "bypassTUN": false}
+2026-12-26T17:48:27.344+08:00 PASS C1 initial controller
+2026-12-26T17:48:27.344+08:00 C1 RX 8 {"type": "outputSize", "atOffset": 0, "cols": 100, "rows": 30} {} leasePresent false {}
+2026-12-26T17:48:27.344+08:00 PASS C1 outputSize 100x30
+2026-12-26T17:48:27.344+08:00 C2 POST /v1/conn/ticket pty interactive=false {"local": true} {"cols": 60, "rows": 20, "term": "xterm-256color"} {"ptySessionId": "mpty-ee45092d927d0ed315723621-da1351a71602bf479221e688", "resumeOffset": 0, "attachIntent": "observe"}
+2026-12-26T17:48:27.350+08:00 C2 HTTP 200 {}
+2026-12-26T17:48:27.351+08:00 C2 Upgrade 101
+2026-12-26T17:48:27.354+08:00 C2 RX 8 {"type": "session", "ptySessionId": "mpty-ee45092d927d0ed315723621-da1351a71602bf479221e688", "resumed": true, "replayFrom": 0, "replayUntil": 0} {"role": "observer"} leasePresent false {}
+2026-12-26T17:48:27.354+08:00 PASS independent C2 attached to same session
+2026-12-26T17:48:27.354+08:00 C2 RX 8 {"type": "route"} {} leasePresent false {"kind": "local", "rttMs": -1, "bypassTUN": false}
+2026-12-26T17:48:27.354+08:00 C2 RX 8 {"type": "outputSize", "atOffset": 0, "cols": 100, "rows": 30} {} leasePresent false {}
+2026-12-26T17:48:27.354+08:00 C2 RX 8 {"type": "presence_update", "cols": 100, "rows": 30} {"yourRole": "observer", "yourAttachmentId": 2, "controllerId": 1} leasePresent false {}
+2026-12-26T17:48:27.358+08:00 C1 RX 8 {"type": "presence_update", "cols": 100, "rows": 30} {"yourRole": "controller", "yourAttachmentId": 1, "controllerId": 1} leasePresent true {}
+2026-12-26T17:48:27.379+08:00 PASS C2 observer authoritative 100x30
+2026-12-26T17:48:27.883+08:00 C2 TX 2 {"cols": 60, "rows": 20}
+2026-12-26T17:48:28.007+08:00 C1 RX 8 bytes 60 {"type": "outputGeneration"} fields ["type", "shellGeneration", "atOffset"]
+2026-12-26T17:48:28.007+08:00 C2 RX 8 bytes 60 {"type": "outputGeneration"} fields ["type", "shellGeneration", "atOffset"]
+2026-12-26T17:48:28.008+08:00 C1 RX 1 bytes 546 {} fields []
+2026-12-26T17:48:28.008+08:00 C2 RX 1 bytes 546 {} fields []
+2026-12-26T17:48:28.485+08:00 C1 TX 1 23
+2026-12-26T17:48:28.487+08:00 C1 RX 1 bytes 24 {} fields []
+2026-12-26T17:48:28.488+08:00 C2 RX 1 bytes 24 {} fields []
+2026-12-26T17:48:33.503+08:00 FAIL C1 stty size = 30 100
+2026-12-26T17:48:33.503+08:00 exit via C1
+2026-12-26T17:48:33.504+08:00 C1 TX 1 5
+2026-12-26T17:48:33.504+08:00 C2 RX 1 bytes 6 {} fields []
+2026-12-26T17:48:33.504+08:00 C1 RX 1 bytes 6 {} fields []
+2026-12-26T17:48:37.520+08:00 Exit frame false
+2026-12-26T17:48:37.520+08:00 C1 EOF
+2026-12-26T17:48:37.521+08:00 C2 EOF
+2026-12-26T17:48:37.922+08:00 cleanup GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-da1351a71602bf479221e688", "exited": false, "currentOffset": 576, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:48:37.932+08:00 cleanup GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:48:38.965+08:00 recheck GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-da1351a71602bf479221e688", "exited": false, "currentOffset": 576, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:48:38.975+08:00 recheck GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:48:39.034+08:00 DELETE own session mpty-ee45092d927d0ed315723621-da1351a71602bf479221e688 204 {}
+2026-12-26T17:48:39.540+08:00 after DELETE GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:48:39.548+08:00 after DELETE GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:48:39.549+08:00 PASS own PTY absent
+2026-12-26T17:48:39.549+08:00 PASS accessible baseline preserved
+2026-12-26T17:48:52.073+08:00 BEGIN live-multi-attach-term-size
+2026-12-26T17:48:52.073+08:00 Local input diagnostic for stty before L2
+2026-12-26T17:48:52.074+08:00 diagnostic GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:48:52.083+08:00 diagnostic GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:48:52.083+08:00 shell POST /v1/conn/ticket pty interactive=false {"local": true} {"name": "live-e2e-neo-temp", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:48:52.085+08:00 shell HTTP 200 {}
+2026-12-26T17:48:52.085+08:00 shell Upgrade 101
+2026-12-26T17:48:52.090+08:00 shell RX 8 {"type": "session", "ptySessionId": "mpty-ee45092d927d0ed315723621-4070cfc227b07e6149329391", "resumed": false, "replayFrom": 0, "replayUntil": 0} {"role": "controller"} leasePresent true {}
+2026-12-26T17:48:52.091+08:00 shell RX 8 {"type": "route"} {} leasePresent false {"kind": "local", "rttMs": -1, "bypassTUN": false}
+2026-12-26T17:48:52.091+08:00 shell RX 8 {"type": "outputSize", "atOffset": 0, "cols": 100, "rows": 30} {} leasePresent false {}
+2026-12-26T17:48:52.222+08:00 shell RX 8 bytes 60 {"type": "outputGeneration"} fields ["type", "shellGeneration", "atOffset"]
+2026-12-26T17:48:52.222+08:00 shell RX 1 bytes 546 {} fields []
+2026-12-26T17:48:54.097+08:00 shell TX 1 36
+2026-12-26T17:48:54.098+08:00 shell RX 1 bytes 37 {} fields []
+2026-12-26T17:48:55.102+08:00 exit via shell
+2026-12-26T17:48:55.103+08:00 shell TX 1 5
+2026-12-26T17:48:55.103+08:00 shell RX 1 bytes 6 {} fields []
+2026-12-26T17:48:59.116+08:00 Exit frame false
+2026-12-26T17:48:59.116+08:00 shell EOF
+2026-12-26T17:48:59.522+08:00 cleanup GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-4070cfc227b07e6149329391", "exited": false, "currentOffset": 589, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:48:59.538+08:00 cleanup GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:49:00.556+08:00 recheck GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-4070cfc227b07e6149329391", "exited": false, "currentOffset": 589, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:49:00.587+08:00 recheck GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:49:00.597+08:00 DELETE own session mpty-ee45092d927d0ed315723621-4070cfc227b07e6149329391 204 {}
+2026-12-26T17:49:01.106+08:00 after DELETE GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:49:01.114+08:00 after DELETE GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:49:01.116+08:00 PASS own PTY absent
+2026-12-26T17:49:01.116+08:00 PASS accessible baseline preserved
+2026-12-26T17:49:17.044+08:00 BEGIN live-multi-attach-term-size
+2026-12-26T17:49:17.045+08:00 Local shell readiness diagnostics; terminal bytes suppressed
+2026-12-26T17:49:17.045+08:00 diagnostic GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:49:17.055+08:00 diagnostic GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:49:17.055+08:00 shell POST /v1/conn/ticket pty interactive=false {"local": true} {"name": "live-e2e-neo-temp", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:49:17.057+08:00 shell HTTP 200 {}
+2026-12-26T17:49:17.057+08:00 shell Upgrade 101
+2026-12-26T17:49:17.065+08:00 shell RX 8 {"type": "session", "ptySessionId": "mpty-ee45092d927d0ed315723621-1d090a50459ad84d4a2f71f3", "resumed": false, "replayFrom": 0, "replayUntil": 0} {"role": "controller"} leasePresent true {}
+2026-12-26T17:49:17.066+08:00 shell RX 8 {"type": "route"} {} leasePresent false {"kind": "local", "rttMs": -1, "bypassTUN": false}
+2026-12-26T17:49:17.066+08:00 shell RX 8 {"type": "outputSize", "atOffset": 0, "cols": 100, "rows": 30} {} leasePresent false {}
+2026-12-26T17:49:28.415+08:00 shell RX 8 bytes 60 {"type": "outputGeneration"} fields ["type", "shellGeneration", "atOffset"]
+2026-12-26T17:49:28.416+08:00 shell RX 1 bytes 124 {} fields []
+2026-12-26T17:49:28.456+08:00 shell RX 1 bytes 30 {} fields []
+2026-12-26T17:49:28.474+08:00 shell RX 1 bytes 42 {} fields []
+2026-12-26T17:49:33.671+08:00 exit via shell
+2026-12-26T17:49:33.672+08:00 shell TX 1 5
+2026-12-26T17:49:33.691+08:00 shell RX 1 bytes 6 {} fields []
+2026-12-26T17:49:34.159+08:00 shell RX 1 bytes 29 {} fields []
+2026-12-26T17:49:34.177+08:00 shell RX 1 bytes 617 {} fields []
+2026-12-26T17:49:34.180+08:00 shell RX 1 bytes 7 {} fields []
+2026-12-26T17:49:34.189+08:00 shell RX 1 bytes 8 {} fields []
+2026-12-26T17:49:34.273+08:00 shell RX 1 bytes 1 {} fields []
+2026-12-26T17:49:34.324+08:00 shell RX 1 bytes 3 {} fields []
+2026-12-26T17:49:34.356+08:00 shell RX 1 bytes 1 {} fields []
+2026-12-26T17:49:34.392+08:00 shell RX 1 bytes 1 {} fields []
+2026-12-26T17:49:34.520+08:00 shell RX 1 bytes 48 {} fields []
+2026-12-26T17:49:34.567+08:00 shell RX 1 bytes 3 {} fields []
+2026-12-26T17:49:34.636+08:00 shell RX 1 bytes 18 {} fields []
+2026-12-26T17:49:35.229+08:00 shell RX 3 bytes 14 {"exitCode": 0} fields ["exitCode"]
+2026-12-26T17:49:35.233+08:00 Exit frame true
+2026-12-26T17:49:35.639+08:00 cleanup GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-1d090a50459ad84d4a2f71f3", "exited": true, "currentOffset": 938, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:49:35.649+08:00 cleanup GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:49:36.656+08:00 recheck GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-1d090a50459ad84d4a2f71f3", "exited": true, "currentOffset": 938, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:49:36.668+08:00 recheck GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:49:36.671+08:00 DELETE own session mpty-ee45092d927d0ed315723621-1d090a50459ad84d4a2f71f3 204 {}
+2026-12-26T17:49:37.175+08:00 after DELETE GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:49:37.192+08:00 after DELETE GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:49:37.193+08:00 PASS own PTY absent
+2026-12-26T17:49:37.193+08:00 PASS accessible baseline preserved
+2026-12-26T17:49:44.940+08:00 BEGIN live-multi-attach-term-size
+2026-12-26T17:49:44.940+08:00 Previous stty 5s timeout inconclusive: shell still initializing. Repeat with readiness gate.
+2026-12-26T17:49:44.992+08:00 re-check GET /v1/status 200 {"pid": 66934, "running": true, "signalConnected": true, "activePTYCount": 0} {"online": true, "allowHostPTY": false, "allowHostSSH": true} {"kind": "lan", "engine": "netd", "rttMs": 14, "bypassTUN": true, "interface": "en0", "peerService": "peer", "observedAt": "2026-12-26T09:49:41.92Z"}
+2026-12-26T17:49:44.992+08:00 BEGIN live-multi-attach-term-size
+2026-12-26T17:49:44.992+08:00 neo BLOCKED before session; supplemental local PTY only on same live netd
+2026-12-26T17:49:44.992+08:00 target {"local": true}
+2026-12-26T17:49:45.001+08:00 before GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:49:45.077+08:00 before GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:49:45.077+08:00 C1 POST /v1/conn/ticket pty interactive=false {"local": true} {"name": "live-e2e-neo-temp", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:49:45.108+08:00 C1 HTTP 200 {}
+2026-12-26T17:49:45.110+08:00 C1 Upgrade 101
+2026-12-26T17:49:45.191+08:00 C1 RX 8 {"type": "session", "ptySessionId": "mpty-ee45092d927d0ed315723621-0fb79bbb6663eac235d81a28", "resumed": false, "replayFrom": 0, "replayUntil": 0} {"role": "controller"} leasePresent true {}
+2026-12-26T17:49:45.191+08:00 PASS C1 initial controller
+2026-12-26T17:49:45.191+08:00 C1 RX 8 {"type": "route"} {} leasePresent false {"kind": "local", "rttMs": -1, "bypassTUN": false}
+2026-12-26T17:49:45.191+08:00 C1 RX 8 {"type": "outputSize", "atOffset": 0, "cols": 100, "rows": 30} {} leasePresent false {}
+2026-12-26T17:49:45.216+08:00 PASS C1 outputSize 100x30
+2026-12-26T17:49:45.216+08:00 C2 POST /v1/conn/ticket pty interactive=false {"local": true} {"cols": 60, "rows": 20, "term": "xterm-256color"} {"ptySessionId": "mpty-ee45092d927d0ed315723621-0fb79bbb6663eac235d81a28", "resumeOffset": 0, "attachIntent": "observe"}
+2026-12-26T17:49:45.234+08:00 C2 HTTP 200 {}
+2026-12-26T17:49:45.235+08:00 C2 Upgrade 101
+2026-12-26T17:49:45.235+08:00 C1 RX 8 {"type": "presence_update", "cols": 100, "rows": 30} {"yourRole": "controller", "yourAttachmentId": 1, "controllerId": 1} leasePresent true {}
+2026-12-26T17:49:45.235+08:00 C2 RX 8 {"type": "session", "ptySessionId": "mpty-ee45092d927d0ed315723621-0fb79bbb6663eac235d81a28", "resumed": true, "replayFrom": 0, "replayUntil": 0} {"role": "observer"} leasePresent false {}
+2026-12-26T17:49:45.235+08:00 C2 RX 8 {"type": "route"} {} leasePresent false {"kind": "local", "rttMs": -1, "bypassTUN": false}
+2026-12-26T17:49:45.235+08:00 PASS independent C2 attached to same session
+2026-12-26T17:49:45.235+08:00 C2 RX 8 {"type": "outputSize", "atOffset": 0, "cols": 100, "rows": 30} {} leasePresent false {}
+2026-12-26T17:49:45.235+08:00 PASS C2 observer authoritative 100x30
+2026-12-26T17:49:45.236+08:00 C2 RX 8 {"type": "presence_update", "cols": 100, "rows": 30} {"yourRole": "observer", "yourAttachmentId": 2, "controllerId": 1} leasePresent false {}
+2026-12-26T17:49:45.236+08:00 wait for explicit shell readiness marker before assertions; exec /bin/sh -i in own PTY only
+2026-12-26T17:49:45.236+08:00 C1 TX 1 16
+2026-12-26T17:49:45.236+08:00 C1 TX 1 27
+2026-12-26T17:49:45.241+08:00 C2 RX 8 bytes 60 {"type": "outputGeneration"} fields ["type", "shellGeneration", "atOffset"]
+2026-12-26T17:49:45.241+08:00 C1 RX 8 bytes 60 {"type": "outputGeneration"} fields ["type", "shellGeneration", "atOffset"]
+2026-12-26T17:49:45.241+08:00 C2 RX 1 bytes 45 {} fields []
+2026-12-26T17:49:45.241+08:00 C1 RX 1 bytes 45 {} fields []
+2026-12-26T17:50:25.963+08:00 C1 RX 1 bytes 124 {} fields []
+2026-12-26T17:50:25.964+08:00 C2 RX 1 bytes 124 {} fields []
+2026-12-26T17:50:25.973+08:00 C1 RX 1 bytes 30 {} fields []
+2026-12-26T17:50:25.973+08:00 C2 RX 1 bytes 30 {} fields []
+2026-12-26T17:50:25.988+08:00 C1 RX 1 bytes 42 {} fields []
+2026-12-26T17:50:25.988+08:00 C2 RX 1 bytes 42 {} fields []
+2026-12-26T17:50:31.849+08:00 C1 RX 1 bytes 29 {} fields []
+2026-12-26T17:50:31.849+08:00 C2 RX 1 bytes 29 {} fields []
+2026-12-26T17:50:31.851+08:00 C1 RX 1 bytes 271 {} fields []
+2026-12-26T17:50:31.851+08:00 C2 RX 1 bytes 271 {} fields []
+2026-12-26T17:50:31.851+08:00 C1 RX 1 bytes 346 {} fields []
+2026-12-26T17:50:31.852+08:00 C2 RX 1 bytes 346 {} fields []
+2026-12-26T17:50:31.852+08:00 C1 RX 1 bytes 7 {} fields []
+2026-12-26T17:50:31.852+08:00 C2 RX 1 bytes 7 {} fields []
+2026-12-26T17:50:31.852+08:00 C1 RX 1 bytes 8 {} fields []
+2026-12-26T17:50:31.852+08:00 C2 RX 1 bytes 8 {} fields []
+2026-12-26T17:50:31.874+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.874+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.880+08:00 C2 RX 1 bytes 3 {} fields []
+2026-12-26T17:50:31.880+08:00 C1 RX 1 bytes 3 {} fields []
+2026-12-26T17:50:31.884+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.884+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.888+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.889+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.891+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.891+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.893+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.893+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.894+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.895+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.899+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.899+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.916+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.916+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.920+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.920+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.921+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.922+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.923+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.923+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.925+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.925+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.929+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.929+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.932+08:00 C1 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.933+08:00 C2 RX 1 bytes 1 {} fields []
+2026-12-26T17:50:31.937+08:00 C2 RX 1 bytes 7 {} fields []
+2026-12-26T17:50:31.937+08:00 C1 RX 1 bytes 7 {} fields []
+2026-12-26T17:50:31.938+08:00 C2 RX 1 bytes 8 {} fields []
+2026-12-26T17:50:31.938+08:00 C1 RX 1 bytes 8 {} fields []
+2026-12-26T17:50:31.940+08:00 C1 RX 1 bytes 3 {} fields []
+2026-12-26T17:50:31.940+08:00 C2 RX 1 bytes 3 {} fields []
+2026-12-26T17:50:31.969+08:00 C1 RX 1 bytes 29 {} fields []
+2026-12-26T17:50:31.969+08:00 C2 RX 1 bytes 29 {} fields []
+2026-12-26T17:50:32.232+08:00 C1 RX 1 bytes 8 {} fields []
+2026-12-26T17:50:32.234+08:00 C2 RX 1 bytes 66 {} fields []
+2026-12-26T17:50:32.235+08:00 C1 RX 1 bytes 58 {} fields []
+2026-12-26T17:50:32.320+08:00 shell ready
+2026-12-26T17:50:32.320+08:00 C2 TX 2 {"cols": 60, "rows": 20}
+2026-12-26T17:50:32.923+08:00 C1 TX 1 23
+2026-12-26T17:50:32.924+08:00 C1 RX 1 bytes 26 {} fields []
+2026-12-26T17:50:32.925+08:00 C2 RX 1 bytes 26 {} fields []
+2026-12-26T17:50:32.937+08:00 C2 RX 1 bytes 8 {} fields []
+2026-12-26T17:50:32.937+08:00 C1 RX 1 bytes 8 {} fields []
+2026-12-26T17:50:32.937+08:00 C2 RX 1 bytes 8 {} fields []
+2026-12-26T17:50:32.937+08:00 C1 RX 1 bytes 8 {} fields []
+2026-12-26T17:50:32.947+08:00 PASS C1 stty size = 30 100
+2026-12-26T17:50:32.947+08:00 C2 TX 1 35
+2026-12-26T17:50:32.948+08:00 C2 RX 8 {"type": "control_denied", "reason": "session write control is held by another attachment"} {"yourRole": "observer", "yourAttachmentId": 2, "controllerId": 1} leasePresent false {}
+2026-12-26T17:50:32.948+08:00 PASS C2 Data control_denied
+2026-12-26T17:50:33.401+08:00 PASS neither endpoint adopted 60x20 after observer resize
+2026-12-26T17:50:33.402+08:00 PASS no observer marker
+2026-12-26T17:50:33.402+08:00 C2 TX 8 {"type": "claim_control", "cols": 60, "rows": 20}
+2026-12-26T17:50:33.404+08:00 C1 RX 8 {"type": "outputSize", "atOffset": 1074, "cols": 60, "rows": 20} {} leasePresent false {}
+2026-12-26T17:50:33.404+08:00 C2 RX 8 {"type": "outputSize", "atOffset": 1074, "cols": 60, "rows": 20} {} leasePresent false {}
+2026-12-26T17:50:33.405+08:00 C2 RX 8 {"type": "presence_update", "cols": 60, "rows": 20} {"yourRole": "controller", "yourAttachmentId": 2, "controllerId": 2} leasePresent true {}
+2026-12-26T17:50:33.405+08:00 C1 RX 8 {"type": "presence_update", "cols": 60, "rows": 20} {"yourRole": "observer", "yourAttachmentId": 1, "controllerId": 2} leasePresent false {}
+2026-12-26T17:50:33.406+08:00 C2 RX 1 bytes 12 {} fields []
+2026-12-26T17:50:33.406+08:00 C1 RX 1 bytes 12 {} fields []
+2026-12-26T17:50:33.428+08:00 PASS presence C1 observer C2 controller
+2026-12-26T17:50:33.429+08:00 PASS both outputSize 60x20
+2026-12-26T17:50:33.429+08:00 C2 TX 1 23
+2026-12-26T17:50:33.451+08:00 C1 RX 1 bytes 12 {} fields []
+2026-12-26T17:50:33.451+08:00 C2 RX 1 bytes 12 {} fields []
+2026-12-26T17:50:33.451+08:00 C1 RX 1 bytes 14 {} fields []
+2026-12-26T17:50:33.451+08:00 C2 RX 1 bytes 14 {} fields []
+2026-12-26T17:50:33.459+08:00 C1 RX 1 bytes 7 {} fields []
+2026-12-26T17:50:33.460+08:00 C2 RX 1 bytes 7 {} fields []
+2026-12-26T17:50:33.460+08:00 C1 RX 1 bytes 8 {} fields []
+2026-12-26T17:50:33.460+08:00 C2 RX 1 bytes 8 {} fields []
+2026-12-26T17:50:33.475+08:00 PASS C2 stty size = 20 60
+2026-12-26T17:50:33.475+08:00 PASS no late observer marker
+2026-12-26T17:50:33.475+08:00 exit via C2
+2026-12-26T17:50:33.476+08:00 C2 TX 1 5
+2026-12-26T17:50:33.476+08:00 C1 RX 1 bytes 6 {} fields []
+2026-12-26T17:50:33.476+08:00 C2 RX 1 bytes 6 {} fields []
+2026-12-26T17:50:33.476+08:00 C2 RX 1 bytes 6 {} fields []
+2026-12-26T17:50:33.477+08:00 C1 RX 1 bytes 6 {} fields []
+2026-12-26T17:50:33.503+08:00 C2 RX 3 bytes 14 {"exitCode": 0} fields ["exitCode"]
+2026-12-26T17:50:33.503+08:00 C1 RX 8 {"type": "presence_update", "cols": 60, "rows": 20} {"yourRole": "observer", "yourAttachmentId": 1} leasePresent false {}
+2026-12-26T17:50:33.504+08:00 C1 RX 3 bytes 14 {"exitCode": 0} fields ["exitCode"]
+2026-12-26T17:50:33.523+08:00 Exit frame true
+2026-12-26T17:50:33.931+08:00 cleanup GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-0fb79bbb6663eac235d81a28", "exited": true, "currentOffset": 1139, "attachments": [], "cols": 60, "rows": 20}]}
+2026-12-26T17:50:33.987+08:00 cleanup GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:50:34.991+08:00 recheck GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-0fb79bbb6663eac235d81a28", "exited": true, "currentOffset": 1139, "attachments": [], "cols": 60, "rows": 20}]}
+2026-12-26T17:50:35.007+08:00 recheck GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:50:35.009+08:00 DELETE own session mpty-ee45092d927d0ed315723621-0fb79bbb6663eac235d81a28 204 {}
+2026-12-26T17:50:35.514+08:00 after DELETE GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:50:35.523+08:00 after DELETE GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:50:35.523+08:00 PASS own PTY absent
+2026-12-26T17:50:35.524+08:00 PASS accessible baseline preserved

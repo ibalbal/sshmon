@@ -1,0 +1,124 @@
+2026-12-26T17:44:04.304+08:00 BEGIN l1-signed-e-health
+2026-12-26T17:44:04.582+08:00 codesign --verify --deep --strict --verbose=2 '/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app' exit 0
+2026-12-26T17:44:04.582+08:00 --prepared:/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/sshmon-netd
+2026-12-26T17:44:04.582+08:00 --validated:/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/sshmon-netd
+2026-12-26T17:44:04.582+08:00 --prepared:/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/SSHMonAskpass
+2026-12-26T17:44:04.582+08:00 --validated:/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/SSHMonAskpass
+2026-12-26T17:44:04.582+08:00 /Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app: valid on disk
+2026-12-26T17:44:04.582+08:00 /Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app: satisfies its Designated Requirement
+2026-12-26T17:44:04.599+08:00 codesign -dvv '/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app' exit 0
+2026-12-26T17:44:04.599+08:00 Executable=/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/MacOS/SSHMonApp
+2026-12-26T17:44:04.599+08:00 Identifier=com.airtty.mac
+2026-12-26T17:44:04.599+08:00 Format=app bundle with Mach-O thin (arm64)
+2026-12-26T17:44:04.599+08:00 CodeDirectory v=20500 size=285114 flags=0x10000(runtime) hashes=8903+3 location=embedded
+2026-12-26T17:44:04.599+08:00 Signature size=4762
+2026-12-26T17:44:04.599+08:00 Authority=Apple Development: y y (7BW4U89PSL)
+2026-12-26T17:44:04.599+08:00 Authority=Apple Worldwide Developer Relations Certification Authority
+2026-12-26T17:44:04.599+08:00 Authority=Apple Root CA
+2026-12-26T17:44:04.599+08:00 Signed Time=Dec 26, 2026 at 15:14:41
+2026-12-26T17:44:04.599+08:00 Info.plist entries=29
+2026-12-26T17:44:04.599+08:00 TeamIdentifier=KFP79FTT2F
+2026-12-26T17:44:04.599+08:00 Runtime Version=27.2.0
+2026-12-26T17:44:04.599+08:00 Sealed Resources version=2 rules=13 files=16
+2026-12-26T17:44:04.599+08:00 Internal requirements count=1 size=168
+2026-12-26T17:44:04.719+08:00 processes {"SSHMonApp": [{"pid": 66896, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/MacOS/SSHMonApp", "started": "Sat Dec 26 15:37:47 2026"}], "sshmon-netd": [{"pid": 66934, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/sshmon-netd", "started": "Sat Dec 26 15:37:53 2026"}]}
+2026-12-26T17:44:04.726+08:00 launchctl print gui/501/com.airtty.netd exit 0
+2026-12-26T17:44:04.726+08:00 gui/501/com.airtty.netd = {
+2026-12-26T17:44:04.726+08:00 	active count = 1
+2026-12-26T17:44:04.726+08:00 	path = (submitted by smd.41584)
+2026-12-26T17:44:04.726+08:00 	type = Submitted
+2026-12-26T17:44:04.726+08:00 	managed_by = com.apple.xpc.ServiceManagement
+2026-12-26T17:44:04.726+08:00 	state = running
+2026-12-26T17:44:04.726+08:00 
+2026-12-26T17:44:04.726+08:00 	program identifier = Contents/Helpers/sshmon-netd (mode: 2)
+2026-12-26T17:44:04.726+08:00 	parent bundle identifier = com.airtty.mac
+2026-12-26T17:44:04.727+08:00 	parent bundle version = 28
+2026-12-26T17:44:04.727+08:00 	BTM uuid = 8C2D37F8-C3EF-4647-923A-5EA1BE996EAA
+2026-12-26T17:44:04.727+08:00 	arguments = {
+2026-12-26T17:44:04.727+08:00 		Contents/Helpers/sshmon-netd
+2026-12-26T17:44:04.727+08:00 		<REDACTED>
+2026-12-26T17:44:04.727+08:00 		<REDACTED>
+2026-12-26T17:44:04.727+08:00 	}
+2026-12-26T17:44:04.727+08:00 
+2026-12-26T17:44:04.727+08:00 	inherited environment = {
+2026-12-26T17:44:04.727+08:00 		DEVECOSTUDIO_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.727+08:00 		STUDIO_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.727+08:00 		JETBRAINSCLIENT_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.727+08:00 		JETBRAINS_CLIENT_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.727+08:00 		GATEWAY_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.727+08:00 		RUSTROVER_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.727+08:00 		AQUA_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.727+08:00 		DATASPELL_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		RUBYMINE_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		DATAGRIP_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		RIDER_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		WEBIDE_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		WEBSTORM_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		PYCHARM_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		GOLAND_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		PHPSTORM_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		CLION_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		IDEA_VM_OPTIONS => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		SSH_AUTH_SOCK => <REDACTED>
+2026-12-26T17:44:04.728+08:00 	}
+2026-12-26T17:44:04.728+08:00 
+2026-12-26T17:44:04.728+08:00 	default environment = {
+2026-12-26T17:44:04.728+08:00 		PATH => <REDACTED>
+2026-12-26T17:44:04.728+08:00 	}
+2026-12-26T17:44:04.728+08:00 
+2026-12-26T17:44:04.728+08:00 	environment = {
+2026-12-26T17:44:04.728+08:00 		OSLogRateLimit => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		LANG => <REDACTED>
+2026-12-26T17:44:04.728+08:00 		XPC_SERVICE_NAME => <REDACTED>
+2026-12-26T17:44:04.729+08:00 	}
+2026-12-26T17:44:04.729+08:00 
+2026-12-26T17:44:04.729+08:00 	domain = gui/501 [100023]
+2026-12-26T17:44:04.729+08:00 	asid = 100023
+2026-12-26T17:44:04.729+08:00 	minimum runtime = 10
+2026-12-26T17:44:04.729+08:00 	exit timeout = 5
+2026-12-26T17:44:04.729+08:00 	runs = 1
+2026-12-26T17:44:04.729+08:00 	pid = 66934
+2026-12-26T17:44:04.729+08:00 	immediate reason = speculative
+2026-12-26T17:44:04.729+08:00 	forks = 4088
+2026-12-26T17:44:04.729+08:00 	execs = 1
+2026-12-26T17:44:04.729+08:00 	initialized = 1
+2026-12-26T17:44:04.729+08:00 	trampolined = 1
+2026-12-26T17:44:04.729+08:00 	started suspended = 0
+2026-12-26T17:44:04.729+08:00 	proxy started suspended = 0
+2026-12-26T17:44:04.729+08:00 	checked allocations = 0 (queried = 1)
+2026-12-26T17:44:04.729+08:00 	checked allocations reason = no host
+2026-12-26T17:44:04.729+08:00 	checked allocations flags = 0x0
+2026-12-26T17:44:04.729+08:00 	last exit code = (never exited)
+2026-12-26T17:44:04.729+08:00 
+2026-12-26T17:44:04.729+08:00 	semaphores = {
+2026-12-26T17:44:04.730+08:00 		successful exit => 0
+2026-12-26T17:44:04.730+08:00 	}
+2026-12-26T17:44:04.730+08:00 
+2026-12-26T17:44:04.730+08:00 	resource coalition = {
+2026-12-26T17:44:04.730+08:00 		ID = 218918
+2026-12-26T17:44:04.730+08:00 		type = resource
+2026-12-26T17:44:04.730+08:00 		state = active
+2026-12-26T17:44:04.730+08:00 		active count = 1
+2026-12-26T17:44:04.730+08:00 		name = com.airtty.netd
+2026-12-26T17:44:04.730+08:00 	}
+2026-12-26T17:44:04.730+08:00 
+2026-12-26T17:44:04.730+08:00 	jetsam coalition = {
+2026-12-26T17:44:04.730+08:00 		ID = 218919
+2026-12-26T17:44:04.730+08:00 		type = jetsam
+2026-12-26T17:44:04.730+08:00 		state = active
+2026-12-26T17:44:04.730+08:00 		active count = 1
+2026-12-26T17:44:04.730+08:00 		name = com.airtty.netd
+2026-12-26T17:44:04.730+08:00 	}
+2026-12-26T17:44:04.730+08:00 
+2026-12-26T17:44:04.730+08:00 	spawn type = background (5)
+2026-12-26T17:44:04.730+08:00 	jetsam priority = 40
+2026-12-26T17:44:04.730+08:00 	jetsam memory limit (active) = (unlimited)
+2026-12-26T17:44:04.731+08:00 	jetsam memory limit (inactive) = (unlimited)
+2026-12-26T17:44:04.731+08:00 	jetsamproperties category = daemon
+2026-12-26T17:44:04.731+08:00 	submitted job. ignore execute allowed
+2026-12-26T17:44:04.731+08:00 	jetsam thread limit = 32
+2026-12-26T17:44:04.731+08:00 	cpumon = default
+2026-12-26T17:44:04.731+08:00 	job state = running
+2026-12-26T17:44:04.731+08:00 
+2026-12-26T17:44:04.731+08:00 	properties = partial import | runatload | resolve program | has LWCR
+2026-12-26T17:44:04.731+08:00 }

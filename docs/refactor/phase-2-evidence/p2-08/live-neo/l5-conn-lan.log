@@ -1,0 +1,4 @@
+2026-12-26T17:45:12.564+08:00 BEGIN l5-conn-lan
+2026-12-26T17:45:12.565+08:00 ./scripts/e2e/conn-lan.sh {"peerNodeId": "fe8aaf57-b643-5324-a144-8438921aadf7", "peerService": "peer"} interactive=false
+2026-12-26T17:45:12.740+08:00 FAIL: expected initial PTY session control frame
+2026-12-26T17:45:12.740+08:00 exit 1

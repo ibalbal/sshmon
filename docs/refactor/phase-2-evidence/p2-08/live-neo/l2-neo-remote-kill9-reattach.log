@@ -1,0 +1,166 @@
+2026-12-26T10:05:01.350+00:00 Pass 2 l2 neo fe8aaf57-b643-5324-a144-8438921aadf7
+2026-12-26T10:05:01.350+00:00 GET /v1/conn/hello 200 protocol=2.0 client=cli/e2e instance=2f85c72e-c2ba-4618-b198-6db9da97b7ff
+2026-12-26T10:05:01.468+00:00 GET /v1/status 200 {"id":"fe8aaf57-b643-5324-a144-8438921aadf7","name":"ly's MacBook Neo","online":true,"allowHostPTY":true,"allowHostMetrics":true} {"kind":"lan","engine":"netd","rttMs":6,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:04:58.265Z"} SSHMonApp [40151] sshmon-netd [66934]
+2026-12-26T10:05:01.468+00:00 PASS online allowHostPTY=true target and netd PID verified
+2026-12-26T10:05:01.468+00:00 baseline local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:05:01.493+00:00 baseline neo GET pty-sessions 200 count=1 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false]]
+2026-12-26T10:05:01.493+00:00 PASS Pass 2 baseline
+2026-12-26T10:05:01.614+00:00 PASS pre-kill SSHMonApp 40151 /Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/MacOS/SSHMonApp sshmon-netd 66934
+2026-12-26T10:05:01.614+00:00 initial 2f85c72e-c2ba-4618-b198-6db9da97b7ff open {"cols":100,"rows":30,"term":"xterm-256color","name":"live-e2e-neo-l2-tick"} {} leasePresent false
+2026-12-26T10:05:01.615+00:00 pty POST /v1/conn/ticket 200 GET upgrade 101 sshmon-bridge
+2026-12-26T10:05:01.657+00:00 initial RX 8 bytes 309 {"type":"session","ptySessionId":"cc5efa85-ab36-4929-be7a-ba1cc3c19cf6","resumed":false,"replayFrom":0,"replayUntil":0,"shellGeneration":1,"role":"controller","leasePresent":true}
+2026-12-26T10:05:01.657+00:00 initial RX 8 bytes 208 {"type":"route","route":{"kind":"lan","engine":"netd","via":["fe8aaf57-b643-5324-a144-8438921aadf7"],"rttMs":6,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:04:58.265Z"}}
+2026-12-26T10:05:01.657+00:00 initial RX 8 bytes 55 {"type":"outputSize","cols":100,"rows":30,"atOffset":0}
+2026-12-26T10:05:01.657+00:00 PASS initial session -> route LAN/netd role=controller
+2026-12-26T10:05:01.657+00:00 PASS fresh 100x30 session with lease in memory
+2026-12-26T10:05:01.657+00:00 initial TX 1 bytes 35
+2026-12-26T10:05:01.686+00:00 initial RX 8 bytes 60 {"type":"outputGeneration","shellGeneration":1,"atOffset":0}
+2026-12-26T10:05:01.686+00:00 initial RX 1 bytes 36 rawTotal 36
+2026-12-26T10:05:16.950+00:00 initial RX 1 bytes 124 rawTotal 160
+2026-12-26T10:05:16.950+00:00 initial RX 1 bytes 51 rawTotal 211
+2026-12-26T10:05:16.950+00:00 initial RX 1 bytes 34 rawTotal 245
+2026-12-26T10:05:16.950+00:00 initial RX 1 bytes 13 rawTotal 258
+2026-12-26T10:05:16.950+00:00 initial RX 1 bytes 19 rawTotal 277
+2026-12-26T10:05:16.950+00:00 initial RX 1 bytes 124 rawTotal 401
+2026-12-26T10:05:16.950+00:00 initial RX 1 bytes 51 rawTotal 452
+2026-12-26T10:05:16.950+00:00 initial prompt ready: exact split marker NEO_SHELL_READY
+2026-12-26T10:05:16.950+00:00 remote 20 ticks at sleep 0.4s, split DONE marker, match complete output lines only
+2026-12-26T10:05:16.950+00:00 initial TX 1 bytes 103
+2026-12-26T10:05:20.726+00:00 initial RX 1 bytes 28 rawTotal 480
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 17 rawTotal 497
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 23 rawTotal 520
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 24 rawTotal 544
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 17 rawTotal 561
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 13 rawTotal 574
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 16 rawTotal 590
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 16 rawTotal 606
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 16 rawTotal 622
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 16 rawTotal 638
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 16 rawTotal 654
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 16 rawTotal 670
+2026-12-26T10:05:20.727+00:00 initial RX 1 bytes 16 rawTotal 686
+2026-12-26T10:05:20.727+00:00 before disconnect ["NEO_L2_TICK_01","NEO_L2_TICK_02","NEO_L2_TICK_03","NEO_L2_TICK_04","NEO_L2_TICK_05","NEO_L2_TICK_06","NEO_L2_TICK_07"]
+2026-12-26T10:05:20.727+00:00 FAIL first 3 ticks and exact kill target verified
+2026-12-26T10:05:20.728+00:00 ERROR AssertionError 35,46
+2026-12-26T10:05:20.728+00:00 initial exit temporary PTY cc5efa85-ab36-4929-be7a-ba1cc3c19cf6
+2026-12-26T10:05:20.728+00:00 initial TX 1 bytes 5
+2026-12-26T10:05:21.412+00:00 initial RX 1 bytes 16 rawTotal 702
+2026-12-26T10:05:23.830+00:00 initial RX 1 bytes 16 rawTotal 718
+2026-12-26T10:05:23.830+00:00 initial RX 1 bytes 16 rawTotal 734
+2026-12-26T10:05:23.830+00:00 initial RX 1 bytes 16 rawTotal 750
+2026-12-26T10:05:23.830+00:00 initial RX 1 bytes 16 rawTotal 766
+2026-12-26T10:05:23.830+00:00 initial RX 1 bytes 16 rawTotal 782
+2026-12-26T10:05:24.741+00:00 ERROR TimeoutError 184,171
+2026-12-26T10:05:24.741+00:00 initial socket closed
+2026-12-26T10:05:29.210+00:00 DELETE only temporary neo PTY cc5efa85-ab36-4929-be7a-ba1cc3c19cf6 HTTP 204
+2026-12-26T10:05:29.254+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:05:29.445+00:00 post neo GET pty-sessions 200 count=1 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false]]
+2026-12-26T10:05:29.445+00:00 PASS local + neo exact baseline IDs/count/exited restored
+2026-12-26T10:05:29.624+00:00 GET /v1/status 200 {"id":"fe8aaf57-b643-5324-a144-8438921aadf7","name":"ly's MacBook Neo","online":true,"allowHostPTY":true,"allowHostMetrics":true} {"kind":"lan","engine":"netd","rttMs":2381,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:05:23.102Z"} SSHMonApp [40151] sshmon-netd [66934]
+2026-12-26T10:05:29.625+00:00 PASS online allowHostPTY=true target and netd PID verified
+2026-12-26T10:05:52.676+00:00 Pass 2 l2 neo fe8aaf57-b643-5324-a144-8438921aadf7
+2026-12-26T10:05:52.678+00:00 GET /v1/conn/hello 200 protocol=2.0 client=cli/e2e instance=2cbaf50d-749f-46e3-8e98-375ccb06a1d4
+2026-12-26T10:05:52.678+00:00 Retry after first run coalesced ticks 01..07; pre-kill guard aborted without signal. Stop at Data frame containing tick 03.
+2026-12-26T10:05:52.809+00:00 GET /v1/status 200 {"id":"fe8aaf57-b643-5324-a144-8438921aadf7","name":"ly's MacBook Neo","online":true,"allowHostPTY":true,"allowHostMetrics":true} {"kind":"lan","engine":"netd","rttMs":7,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:05:46.247Z"} SSHMonApp [40151] sshmon-netd [66934]
+2026-12-26T10:05:52.809+00:00 PASS online allowHostPTY=true target and netd PID verified
+2026-12-26T10:05:52.811+00:00 baseline local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:05:52.828+00:00 baseline neo GET pty-sessions 200 count=1 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false]]
+2026-12-26T10:05:52.828+00:00 PASS Pass 2 baseline
+2026-12-26T10:05:52.954+00:00 PASS pre-kill SSHMonApp 40151 /Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/MacOS/SSHMonApp sshmon-netd 66934
+2026-12-26T10:05:52.954+00:00 initial 2cbaf50d-749f-46e3-8e98-375ccb06a1d4 open {"cols":100,"rows":30,"term":"xterm-256color","name":"live-e2e-neo-l2-tick"} {} leasePresent false
+2026-12-26T10:05:52.968+00:00 pty POST /v1/conn/ticket 200 GET upgrade 101 sshmon-bridge
+2026-12-26T10:05:53.303+00:00 initial RX 8 bytes 309 {"type":"session","ptySessionId":"fd7b2849-5f45-4440-81ee-a6647783d418","resumed":false,"replayFrom":0,"replayUntil":0,"shellGeneration":1,"role":"controller","leasePresent":true}
+2026-12-26T10:05:53.303+00:00 initial RX 8 bytes 208 {"type":"route","route":{"kind":"lan","engine":"netd","via":["fe8aaf57-b643-5324-a144-8438921aadf7"],"rttMs":7,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:05:46.247Z"}}
+2026-12-26T10:05:53.303+00:00 initial RX 8 bytes 55 {"type":"outputSize","cols":100,"rows":30,"atOffset":0}
+2026-12-26T10:05:53.303+00:00 PASS initial session -> route LAN/netd role=controller
+2026-12-26T10:05:53.303+00:00 PASS fresh 100x30 session with lease in memory
+2026-12-26T10:05:53.303+00:00 initial TX 1 bytes 35
+2026-12-26T10:05:53.317+00:00 initial RX 8 bytes 60 {"type":"outputGeneration","shellGeneration":1,"atOffset":0}
+2026-12-26T10:05:53.317+00:00 initial RX 1 bytes 36 rawTotal 36
+2026-12-26T10:06:30.423+00:00 initial RX 1 bytes 124 rawTotal 160
+2026-12-26T10:06:30.423+00:00 initial RX 1 bytes 74 rawTotal 234
+2026-12-26T10:06:30.423+00:00 initial RX 1 bytes 24 rawTotal 258
+2026-12-26T10:06:30.423+00:00 initial RX 1 bytes 19 rawTotal 277
+2026-12-26T10:06:30.423+00:00 initial RX 1 bytes 124 rawTotal 401
+2026-12-26T10:06:30.423+00:00 initial RX 1 bytes 51 rawTotal 452
+2026-12-26T10:06:30.423+00:00 initial prompt ready: exact split marker NEO_SHELL_READY
+2026-12-26T10:06:30.423+00:00 remote 20 ticks at sleep 0.4s, split DONE marker, match complete output lines only
+2026-12-26T10:06:30.423+00:00 initial TX 1 bytes 103
+2026-12-26T10:06:30.454+00:00 initial RX 1 bytes 12 rawTotal 464
+2026-12-26T10:06:30.454+00:00 initial RX 1 bytes 85 rawTotal 549
+2026-12-26T10:06:30.454+00:00 initial RX 1 bytes 11 rawTotal 560
+2026-12-26T10:06:30.454+00:00 initial RX 1 bytes 1 rawTotal 561
+2026-12-26T10:06:30.454+00:00 initial RX 1 bytes 1 rawTotal 562
+2026-12-26T10:06:30.454+00:00 initial RX 1 bytes 12 rawTotal 574
+2026-12-26T10:06:30.482+00:00 initial RX 1 bytes 16 rawTotal 590
+2026-12-26T10:06:30.990+00:00 initial RX 1 bytes 16 rawTotal 606
+2026-12-26T10:06:31.493+00:00 initial RX 1 bytes 16 rawTotal 622
+2026-12-26T10:06:31.493+00:00 before disconnect ["NEO_L2_TICK_01","NEO_L2_TICK_02","NEO_L2_TICK_03"]
+2026-12-26T10:06:31.619+00:00 PASS first 3 ticks and exact kill target verified
+2026-12-26T10:06:31.619+00:00 replayFrom 0 + all Data bytes 622 resumeOffset 622
+2026-12-26T10:06:31.619+00:00 initial socket closed
+2026-12-26T10:06:31.622+00:00 hard disconnect (no Close/Detach); kill -9 SSHMonApp 40151
+2026-12-26T10:06:31.912+00:00 App down t+ 0.29 SSHMonApp [] sshmon-netd [66934] GET status 200 pid 66934 GET neo pty-sessions 200 {"ptySessionId":"fd7b2849-5f45-4440-81ee-a6647783d418","exited":false,"currentOffset":622,"shellGeneration":1}
+2026-12-26T10:06:32.762+00:00 App down t+ 1.14 SSHMonApp [] sshmon-netd [66934] GET status 200 pid 66934 GET neo pty-sessions 200 {"ptySessionId":"fd7b2849-5f45-4440-81ee-a6647783d418","exited":false,"currentOffset":654,"shellGeneration":1}
+2026-12-26T10:06:33.610+00:00 App down t+ 1.988 SSHMonApp [] sshmon-netd [66934] GET status 200 pid 66934 GET neo pty-sessions 200 {"ptySessionId":"fd7b2849-5f45-4440-81ee-a6647783d418","exited":false,"currentOffset":686,"shellGeneration":1}
+2026-12-26T10:06:34.422+00:00 App down t+ 2.8 SSHMonApp [] sshmon-netd [66934] GET status 200 pid 66934 GET neo pty-sessions 200 {"ptySessionId":"fd7b2849-5f45-4440-81ee-a6647783d418","exited":false,"currentOffset":718,"shellGeneration":1}
+2026-12-26T10:06:34.627+00:00 open /Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app
+2026-12-26T10:06:34.724+00:00 open exit 0
+2026-12-26T10:06:35.729+00:00 PASS stable SSHMonApp 66058 /Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/MacOS/SSHMonApp sshmon-netd unchanged 66934
+2026-12-26T10:06:35.729+00:00 PASS app absent, netd unchanged, status 200, neo alive with strictly increasing currentOffset
+2026-12-26T10:06:35.729+00:00 resume 2cbaf50d-749f-46e3-8e98-375ccb06a1d4 open {"cols":100,"rows":30,"term":"xterm-256color"} {"ptySessionId":"fd7b2849-5f45-4440-81ee-a6647783d418","resumeOffset":622,"attachIntent":"auto"} leasePresent true
+2026-12-26T10:06:35.886+00:00 pty POST /v1/conn/ticket 200 GET upgrade 101 sshmon-bridge
+2026-12-26T10:06:35.900+00:00 resume RX 8 bytes 312 {"type":"session","ptySessionId":"fd7b2849-5f45-4440-81ee-a6647783d418","resumed":true,"replayFrom":622,"replayUntil":766,"shellGeneration":1,"role":"controller","leasePresent":true}
+2026-12-26T10:06:35.900+00:00 resume RX 8 bytes 208 {"type":"route","route":{"kind":"lan","engine":"netd","via":["fe8aaf57-b643-5324-a144-8438921aadf7"],"rttMs":6,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:06:33.895Z"}}
+2026-12-26T10:06:35.900+00:00 resume RX 8 bytes 57 {"type":"outputSize","cols":100,"rows":30,"atOffset":622}
+2026-12-26T10:06:35.900+00:00 resume RX 8 bytes 62 {"type":"outputGeneration","shellGeneration":1,"atOffset":622}
+2026-12-26T10:06:35.900+00:00 resume RX 1 bytes 144 rawTotal 144
+2026-12-26T10:06:35.900+00:00 PASS resume session -> route LAN/netd role=controller
+2026-12-26T10:06:35.900+00:00 PASS same instance + original lease, same PTY/generation, resumed=true controller exact offset, claim_control sent=0
+2026-12-26T10:06:36.316+00:00 resume RX 1 bytes 16 rawTotal 160
+2026-12-26T10:06:36.835+00:00 resume RX 1 bytes 16 rawTotal 176
+2026-12-26T10:06:37.257+00:00 resume RX 1 bytes 16 rawTotal 192
+2026-12-26T10:06:37.739+00:00 resume RX 1 bytes 16 rawTotal 208
+2026-12-26T10:06:38.210+00:00 resume RX 1 bytes 16 rawTotal 224
+2026-12-26T10:06:38.719+00:00 resume RX 1 bytes 16 rawTotal 240
+2026-12-26T10:06:39.211+00:00 resume RX 1 bytes 16 rawTotal 256
+2026-12-26T10:06:39.701+00:00 resume RX 1 bytes 16 rawTotal 272
+2026-12-26T10:06:40.144+00:00 resume RX 1 bytes 137 rawTotal 409
+2026-12-26T10:06:40.144+00:00 resume RX 1 bytes 51 rawTotal 460
+2026-12-26T10:06:40.145+00:00 resume TX 1 bytes 61
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 4 rawTotal 464
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 1 rawTotal 465
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 5 rawTotal 470
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 5 rawTotal 475
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 3 rawTotal 478
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 4 rawTotal 482
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 2 rawTotal 484
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 1 rawTotal 485
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 2 rawTotal 487
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 5 rawTotal 492
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 6 rawTotal 498
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 3 rawTotal 501
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 16 rawTotal 517
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 3 rawTotal 520
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 2 rawTotal 522
+2026-12-26T10:06:40.160+00:00 resume RX 1 bytes 11 rawTotal 533
+2026-12-26T10:06:40.173+00:00 resume RX 1 bytes 50 rawTotal 583
+2026-12-26T10:06:40.173+00:00 resume RX 1 bytes 124 rawTotal 707
+2026-12-26T10:06:40.173+00:00 resume RX 1 bytes 51 rawTotal 758
+2026-12-26T10:06:40.524+00:00 replay bytes 144 complete markers ["NEO_L2_TICK_04","NEO_L2_TICK_05","NEO_L2_TICK_06","NEO_L2_TICK_07","NEO_L2_TICK_08","NEO_L2_TICK_09","NEO_L2_TICK_10","NEO_L2_TICK_11","NEO_L2_TICK_12"]
+2026-12-26T10:06:40.524+00:00 post-replay bytes 614 complete markers ["NEO_L2_TICK_13","NEO_L2_TICK_14","NEO_L2_TICK_15","NEO_L2_TICK_16","NEO_L2_TICK_17","NEO_L2_TICK_18","NEO_L2_TICK_19","NEO_L2_TICK_20","NEO_L2_DONE"]
+2026-12-26T10:06:40.524+00:00 combined exact lines ["NEO_L2_TICK_01","NEO_L2_TICK_02","NEO_L2_TICK_03","NEO_L2_TICK_04","NEO_L2_TICK_05","NEO_L2_TICK_06","NEO_L2_TICK_07","NEO_L2_TICK_08","NEO_L2_TICK_09","NEO_L2_TICK_10","NEO_L2_TICK_11","NEO_L2_TICK_12","NEO_L2_TICK_13","NEO_L2_TICK_14","NEO_L2_TICK_15","NEO_L2_TICK_16","NEO_L2_TICK_17","NEO_L2_TICK_18","NEO_L2_TICK_19","NEO_L2_TICK_20","NEO_L2_DONE"]
+2026-12-26T10:06:40.524+00:00 PASS ordered 20/20 + DONE once; missing=0 duplicate=0
+2026-12-26T10:06:40.524+00:00 PASS claim_control sent=0; exact remote output NEO_L2_AFTER_RECOVERY_OK lys-MacBook-Neo.local
+2026-12-26T10:06:40.524+00:00 resume exit temporary PTY fd7b2849-5f45-4440-81ee-a6647783d418
+2026-12-26T10:06:40.524+00:00 resume TX 1 bytes 5
+2026-12-26T10:06:40.536+00:00 resume RX 1 bytes 17 rawTotal 775
+2026-12-26T10:06:40.550+00:00 resume RX 3 bytes 14 {"exitCode":0}
+2026-12-26T10:06:40.550+00:00 resume socket closed
+2026-12-26T10:06:40.583+00:00 DELETE only temporary neo PTY fd7b2849-5f45-4440-81ee-a6647783d418 HTTP 204
+2026-12-26T10:06:40.583+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:06:40.596+00:00 post neo GET pty-sessions 200 count=1 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false]]
+2026-12-26T10:06:40.596+00:00 PASS local + neo exact baseline IDs/count/exited restored
+2026-12-26T10:06:40.720+00:00 GET /v1/status 200 {"id":"fe8aaf57-b643-5324-a144-8438921aadf7","name":"ly's MacBook Neo","online":true,"allowHostPTY":true,"allowHostMetrics":true} {"kind":"lan","engine":"netd","rttMs":6,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:06:38.256Z"} SSHMonApp [66058] sshmon-netd [66934]
+2026-12-26T10:06:40.720+00:00 PASS online allowHostPTY=true target and netd PID verified
+2026-12-26T10:06:40.720+00:00 L2 PASS

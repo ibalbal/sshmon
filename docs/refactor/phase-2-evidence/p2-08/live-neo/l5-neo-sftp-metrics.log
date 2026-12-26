@@ -1,0 +1,29 @@
+2026-12-26T10:06:44.949+00:00 Pass 2 bonus neo fe8aaf57-b643-5324-a144-8438921aadf7
+2026-12-26T10:06:44.950+00:00 GET /v1/conn/hello 200 protocol=2.0 client=cli/e2e instance=67a338ca-6ef2-4382-a026-0685dc42f536
+2026-12-26T10:06:45.072+00:00 GET /v1/status 200 {"id":"fe8aaf57-b643-5324-a144-8438921aadf7","name":"ly's MacBook Neo","online":true,"allowHostPTY":true,"allowHostMetrics":true} {"kind":"lan","engine":"netd","rttMs":6,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:06:41.878Z"} SSHMonApp [66058] sshmon-netd [66934]
+2026-12-26T10:06:45.072+00:00 PASS online allowHostPTY=true target and netd PID verified
+2026-12-26T10:06:45.073+00:00 sftp POST /v1/conn/ticket 200 GET upgrade 101 sshmon-bridge
+2026-12-26T10:06:45.128+00:00 TX SSH_FXP_INIT v3 RX type 2 version 3 extension bytes 90
+2026-12-26T10:06:45.128+00:00 PASS SSH_FXP_VERSION v3
+2026-12-26T10:06:45.133+00:00 TX SSH_FXP_REALPATH . id=1 RX type 104 id 1
+2026-12-26T10:06:45.133+00:00 PASS SSH_FXP_NAME id=1
+2026-12-26T10:06:45.133+00:00 PASS absolute canonical path count=1 /Users/<REDACTED>
+2026-12-26T10:06:45.133+00:00 sftp socket closed
+2026-12-26T10:06:45.133+00:00 sftp PASS
+2026-12-26T10:06:45.137+00:00 monitor POST /v1/conn/ticket 200 GET upgrade 101 sshmon-bridge
+2026-12-26T10:06:45.145+00:00 monitor detailInitiallyActive=false SM2 initial route {"kind":"lan","engine":"netd","via":["fe8aaf57-b643-5324-a144-8438921aadf7"],"rttMs":6,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:06:41.878Z"}
+2026-12-26T10:06:45.145+00:00 PASS monitor LAN netd via neo
+2026-12-26T10:06:45.315+00:00 SM2 {"kind":"volumes","sequence":0,"uptime":80012.67245662499}
+2026-12-26T10:06:45.370+00:00 SM2 {"kind":"temperatures","sequence":0,"uptime":80012.77936624999}
+2026-12-26T10:06:45.395+00:00 SM2 {"kind":"basic","sequence":0,"uptime":80012.672870667,"coreCount":6,"cpuPercent":61.04999999999998,"memoryPressure":2,"hostnameMatches":true,"cpuRows":7,"cpuValues":["cpu  4274820 0 4920868 13016483 0 0 0 0","cpu0 1101281 0 1528479 1057919 0 0 0 0","cpu1 1004425 0 1206920 1480102 0 0 0 0"],"memoryRows":5,"memoryValues":["MemTotal: 8388608 kB","MemAvailable: 1620112 kB"],"load":["18.75","19.39","19.49"]}
+2026-12-26T10:06:45.695+00:00 SM2 {"kind":"processes","sequence":0,"uptime":80012.779428417}
+2026-12-26T10:06:45.702+00:00 SM2 {"kind":"containers","sequence":0,"uptime":80013.099693375}
+2026-12-26T10:06:46.399+00:00 SM2 {"kind":"basic","sequence":1,"uptime":80013.799173458,"coreCount":6,"cpuPercent":67.60355029585799,"memoryPressure":2,"hostnameMatches":true,"cpuRows":7,"cpuValues":["cpu  4275051 0 4921094 13016702 0 0 0 0","cpu0 1101337 0 1528536 1057919 0 0 0 0","cpu1 1004481 0 1206977 1480102 0 0 0 0"],"memoryRows":5,"memoryValues":["MemTotal: 8388608 kB","MemAvailable: 1627232 kB"],"load":["18.75","19.39","19.49"]}
+2026-12-26T10:06:46.399+00:00 PASS two distinct live CPU/load + memory samples
+2026-12-26T10:06:46.399+00:00 monitor socket closed
+2026-12-26T10:06:46.399+00:00 metrics PASS
+2026-12-26T10:06:46.539+00:00 GET /v1/status 200 {"id":"fe8aaf57-b643-5324-a144-8438921aadf7","name":"ly's MacBook Neo","online":true,"allowHostPTY":true,"allowHostMetrics":true} {"kind":"lan","engine":"netd","rttMs":11,"bypassTUN":true,"interface":"en0","peerService":"peer","observedAt":"2026-12-26T10:06:46.249Z"} SSHMonApp [66058] sshmon-netd [66934]
+2026-12-26T10:06:46.539+00:00 PASS online allowHostPTY=true target and netd PID verified
+2026-12-26T10:06:46.539+00:00 post local GET pty-sessions 200 count=0 [ptySessionId,exited] []
+2026-12-26T10:06:46.555+00:00 post neo GET pty-sessions 200 count=1 [ptySessionId,exited] [["3CB184AB-963C-4F02-ABF9-C5200E8761FA",false]]
+2026-12-26T10:06:46.555+00:00 PASS local + neo exact baseline IDs/count/exited restored

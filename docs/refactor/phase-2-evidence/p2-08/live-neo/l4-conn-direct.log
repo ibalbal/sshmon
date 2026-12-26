@@ -1,0 +1,28 @@
+2026-12-26T17:45:12.744+08:00 BEGIN l4-conn-direct
+2026-12-26T17:45:12.744+08:00 ./scripts/e2e/conn-direct.sh {"host": "lys-MacBook-Neo.local", "port": 22, "username": "y"} interactive=false
+2026-12-26T17:45:13.060+08:00 FAIL: expected initial exec RouteInfo
+2026-12-26T17:45:13.060+08:00 exit 1
+2026-12-26T17:45:51.670+08:00 BEGIN l4-conn-direct
+2026-12-26T17:45:51.671+08:00 probe POST /v1/conn/ticket exec interactive=false {"host": "lys-MacBook-Neo.local", "port": 22, "username": "y"} {} {}
+2026-12-26T17:45:51.735+08:00 probe HTTP 200 {}
+2026-12-26T17:45:51.735+08:00 probe Upgrade 101
+2026-12-26T17:45:51.961+08:00 probe RX 3 bytes 257 {"error": {"retryable": false, "stage": "hostIdentity", "code": "hostKeyUnknown", "message": ["handshake failed", "Host key", "unknown host"]}} fields ["error"]
+2026-12-26T17:46:01.038+08:00 BEGIN l4-conn-direct
+2026-12-26T17:46:01.038+08:00 ./scripts/e2e/conn-direct.sh {"host": "192.168.10.144", "port": 22, "username": "y"} interactive=false
+2026-12-26T17:46:01.322+08:00 FAIL: expected initial exec RouteInfo
+2026-12-26T17:46:01.323+08:00 exit 1
+2026-12-26T17:46:11.949+08:00 BEGIN l4-conn-direct
+2026-12-26T17:46:11.949+08:00 ./scripts/e2e/conn-direct.sh {"host": "192.168.10.144", "port": 22, "username": "y"} interactive=false
+2026-12-26T17:46:12.222+08:00 FAIL: expected initial exec RouteInfo
+2026-12-26T17:46:12.222+08:00 exit 1
+2026-12-26T17:46:19.257+08:00 BEGIN l4-conn-direct
+2026-12-26T17:46:19.257+08:00 IdentityFile path supplied to netd, noninteractive
+2026-12-26T17:46:19.257+08:00 ./scripts/e2e/conn-direct.sh {"host": "192.168.10.144", "port": 22, "username": "y"} interactive=false
+2026-12-26T17:46:19.457+08:00 FAIL: expected initial exec RouteInfo
+2026-12-26T17:46:19.458+08:00 exit 1
+2026-12-26T17:46:45.512+08:00 BEGIN l4-conn-direct
+2026-12-26T17:46:45.512+08:00 Additional exec diagnostics for direct TCP using IP, automatic credentials
+2026-12-26T17:46:45.512+08:00 probe POST /v1/conn/ticket exec interactive=false {"host": "192.168.10.144", "port": 22, "username": "y"} {} {}
+2026-12-26T17:46:45.515+08:00 probe HTTP 200 {}
+2026-12-26T17:46:45.515+08:00 probe Upgrade 101
+2026-12-26T17:46:45.675+08:00 probe RX 3 bytes 145 {"error": {"retryable": false, "stage": "auth", "code": "authRequired", "reason": "credentialsRequired", "message": ["authentication"]}} fields ["error"]

@@ -1,0 +1,153 @@
+2026-12-26T17:50:50.631+08:00 BEGIN l2-kill9-app-reattach
+2026-12-26T17:50:50.748+08:00 before processes {"SSHMonApp": [{"pid": 66896, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/MacOS/SSHMonApp", "started": "Sat Dec 26 15:37:47 2026"}], "sshmon-netd": [{"pid": 66934, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/sshmon-netd", "started": "Sat Dec 26 15:37:53 2026"}]}
+2026-12-26T17:50:50.774+08:00 GET /v1/status 200 {"running": true, "pid": 66934, "signalConnected": true, "activePTYCount": 0}
+2026-12-26T17:50:50.774+08:00 PASS verified exact app and netd identity
+2026-12-26T17:50:50.776+08:00 prekill GET /v1/status 200 {"pid": 66934, "running": true, "signalConnected": true, "activePTYCount": 0} {"online": true, "allowHostPTY": false, "allowHostSSH": true} {"kind": "lan", "engine": "netd", "rttMs": 6, "bypassTUN": true, "interface": "en0", "peerService": "peer", "observedAt": "2026-12-26T09:50:46.28Z"}
+2026-12-26T17:50:50.777+08:00 prekill GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:50:50.806+08:00 prekill GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:50:50.806+08:00 neo Mesh PTY preflight. SSH blocked per live-multi-attach-term-size.log, hostKeyUnknown and credentialsRequired.
+2026-12-26T17:50:50.806+08:00 probe POST /v1/conn/ticket pty interactive=false {"peerService": "peer", "peerNodeId": "fe8aaf57-b643-5324-a144-8438921aadf7"} {"name": "live-e2e-l2-tick", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:50:50.823+08:00 probe HTTP 200 {}
+2026-12-26T17:50:50.826+08:00 probe Upgrade 101
+2026-12-26T17:50:50.856+08:00 probe RX 8 bytes 151 {"type": "error", "error": {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}} fields ["type", "error"]
+2026-12-26T17:50:50.856+08:00 BLOCKED neo PTY continuity and lease recovery. No neo session established.
+2026-12-26T17:50:50.856+08:00 SUPPLEMENTAL local PTY on live daemon only. This does not validate neo.
+2026-12-26T17:50:50.856+08:00 L2-start POST /v1/conn/ticket pty interactive=false {"local": true} {"name": "live-e2e-l2-tick", "cols": 100, "rows": 30, "term": "xterm-256color"} {}
+2026-12-26T17:50:50.858+08:00 L2-start HTTP 200 {}
+2026-12-26T17:50:50.859+08:00 L2-start Upgrade 101
+2026-12-26T17:50:50.868+08:00 L2-start RX 8 {"type": "session", "ptySessionId": "mpty-ee45092d927d0ed315723621-2207bf17bb73aa7aa404cf14", "resumed": false, "replayFrom": 0, "replayUntil": 0} {"role": "controller"} leasePresent true {}
+2026-12-26T17:50:50.868+08:00 PASS fresh controller with lease held only in memory
+2026-12-26T17:50:50.868+08:00 L2-start RX 8 {"type": "route"} {} leasePresent false {"kind": "local", "rttMs": -1, "bypassTUN": false}
+2026-12-26T17:50:50.868+08:00 wait for explicit shell readiness marker before assertions; exec /bin/sh -i in own PTY only
+2026-12-26T17:50:50.868+08:00 L2-start TX 1 16
+2026-12-26T17:50:50.868+08:00 L2-start TX 1 27
+2026-12-26T17:50:50.877+08:00 L2-start RX 8 {"type": "outputSize", "atOffset": 0, "cols": 100, "rows": 30} {} leasePresent false {}
+2026-12-26T17:50:50.877+08:00 L2-start RX 8 bytes 60 {"type": "outputGeneration"} fields ["type", "shellGeneration", "atOffset"]
+2026-12-26T17:50:50.877+08:00 L2-start RX 1 bytes 45 {} fields []
+2026-12-26T17:51:16.860+08:00 L2-start RX 1 bytes 124 {} fields []
+2026-12-26T17:51:16.890+08:00 L2-start RX 1 bytes 30 {} fields []
+2026-12-26T17:51:16.928+08:00 L2-start RX 1 bytes 42 {} fields []
+2026-12-26T17:51:23.434+08:00 L2-start RX 1 bytes 29 {} fields []
+2026-12-26T17:51:23.438+08:00 L2-start RX 1 bytes 617 {} fields []
+2026-12-26T17:51:23.438+08:00 L2-start RX 1 bytes 7 {} fields []
+2026-12-26T17:51:23.440+08:00 L2-start RX 1 bytes 8 {} fields []
+2026-12-26T17:51:23.494+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.507+08:00 L2-start RX 1 bytes 3 {} fields []
+2026-12-26T17:51:23.509+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.512+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.517+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.522+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.524+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.525+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.527+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.531+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.545+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.551+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.552+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.554+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.557+08:00 L2-start RX 1 bytes 1 {} fields []
+2026-12-26T17:51:23.560+08:00 L2-start RX 1 bytes 15 {} fields []
+2026-12-26T17:51:23.562+08:00 L2-start RX 1 bytes 3 {} fields []
+2026-12-26T17:51:23.573+08:00 L2-start RX 1 bytes 29 {} fields []
+2026-12-26T17:51:23.896+08:00 L2-start RX 1 bytes 31 {} fields []
+2026-12-26T17:51:23.897+08:00 L2-start RX 1 bytes 35 {} fields []
+2026-12-26T17:51:23.946+08:00 shell ready
+2026-12-26T17:51:23.946+08:00 Run 20 ticks at 400ms, completion and recovery markers split in command to exclude input echo
+2026-12-26T17:51:23.947+08:00 L2-start TX 1 107
+2026-12-26T17:51:23.949+08:00 L2-start RX 1 bytes 44 {} fields []
+2026-12-26T17:51:23.950+08:00 L2-start RX 1 bytes 34 {} fields []
+2026-12-26T17:51:23.950+08:00 L2-start RX 1 bytes 10 {} fields []
+2026-12-26T17:51:23.950+08:00 L2-start RX 1 bytes 22 {} fields []
+2026-12-26T17:51:23.950+08:00 L2-start RX 1 bytes 2 {} fields []
+2026-12-26T17:51:23.975+08:00 L2-start RX 1 bytes 12 {} fields []
+2026-12-26T17:51:24.482+08:00 L2-start RX 1 bytes 12 {} fields []
+2026-12-26T17:51:24.982+08:00 L2-start RX 1 bytes 12 {} fields []
+2026-12-26T17:51:24.992+08:00 PASS initial ticks 01..03
+2026-12-26T17:51:24.992+08:00 L2-start EOF
+2026-12-26T17:51:24.993+08:00 abrupt socket shutdown; no Close/Detach; bytes_received = resumeOffset 1180 ["L2_TICK_01", "L2_TICK_02", "L2_TICK_03"]
+2026-12-26T17:51:25.141+08:00 PASS immediate PID path and start time recheck
+2026-12-26T17:51:25.141+08:00 kill -9 SSHMonApp only 66896
+2026-12-26T17:51:25.643+08:00 offline processes {"SSHMonApp": [], "sshmon-netd": [{"pid": 66934, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/sshmon-netd", "started": "Sat Dec 26 15:37:53 2026"}]}
+2026-12-26T17:51:25.644+08:00 GET /v1/status 200 {"running": true, "pid": 66934, "signalConnected": true, "activePTYCount": 1}
+2026-12-26T17:51:25.644+08:00 PASS app absent, same live daemon
+2026-12-26T17:51:25.645+08:00 offline GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-2207bf17bb73aa7aa404cf14", "exited": false, "currentOffset": 1192, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:51:25.657+08:00 offline GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:51:25.657+08:00 PASS accessible original sessions intact
+2026-12-26T17:51:25.657+08:00 PASS temporary PTY live
+2026-12-26T17:51:26.772+08:00 offline processes {"SSHMonApp": [], "sshmon-netd": [{"pid": 66934, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/sshmon-netd", "started": "Sat Dec 26 15:37:53 2026"}]}
+2026-12-26T17:51:26.773+08:00 GET /v1/status 200 {"running": true, "pid": 66934, "signalConnected": true, "activePTYCount": 1}
+2026-12-26T17:51:26.773+08:00 PASS app absent, same live daemon
+2026-12-26T17:51:26.773+08:00 offline GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-2207bf17bb73aa7aa404cf14", "exited": false, "currentOffset": 1216, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:51:26.792+08:00 offline GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:51:26.792+08:00 PASS accessible original sessions intact
+2026-12-26T17:51:26.792+08:00 PASS temporary PTY live
+2026-12-26T17:51:28.115+08:00 offline processes {"SSHMonApp": [], "sshmon-netd": [{"pid": 66934, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/sshmon-netd", "started": "Sat Dec 26 15:37:53 2026"}]}
+2026-12-26T17:51:28.124+08:00 GET /v1/status 200 {"running": true, "pid": 66934, "signalConnected": true, "activePTYCount": 1}
+2026-12-26T17:51:28.124+08:00 PASS app absent, same live daemon
+2026-12-26T17:51:28.139+08:00 offline GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-2207bf17bb73aa7aa404cf14", "exited": false, "currentOffset": 1240, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:51:28.173+08:00 offline GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:51:28.174+08:00 PASS accessible original sessions intact
+2026-12-26T17:51:28.174+08:00 PASS temporary PTY live
+2026-12-26T17:51:28.174+08:00 PASS offline offsets strictly increasing [1192, 1216, 1240]
+2026-12-26T17:51:28.854+08:00 open /Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app exit 0
+2026-12-26T17:51:28.855+08:00 elapsed through open seconds 3.713
+2026-12-26T17:51:29.188+08:00 relaunched processes {"SSHMonApp": [{"pid": 40151, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/MacOS/SSHMonApp", "started": "Sat Dec 26 17:51:28 2026"}], "sshmon-netd": [{"pid": 66934, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/sshmon-netd", "started": "Sat Dec 26 15:37:53 2026"}]}
+2026-12-26T17:51:30.566+08:00 stable processes {"SSHMonApp": [{"pid": 40151, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/MacOS/SSHMonApp", "started": "Sat Dec 26 17:51:28 2026"}], "sshmon-netd": [{"pid": 66934, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/sshmon-netd", "started": "Sat Dec 26 15:37:53 2026"}]}
+2026-12-26T17:51:31.515+08:00 GET /v1/status 200 {"running": true, "pid": 66934, "signalConnected": true, "activePTYCount": 1}
+2026-12-26T17:51:31.516+08:00 PASS new stable HandsOnSignedE app, unchanged daemon
+2026-12-26T17:51:31.732+08:00 relaunched GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-2207bf17bb73aa7aa404cf14", "exited": false, "currentOffset": 1288, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:51:31.827+08:00 relaunched GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:51:31.827+08:00 PASS original visible sessions preserved after open
+2026-12-26T17:51:31.828+08:00 L2-resume POST /v1/conn/ticket pty interactive=false {"local": true} {"cols": 100, "rows": 30, "term": "xterm-256color"} {"ptySessionId": "mpty-ee45092d927d0ed315723621-2207bf17bb73aa7aa404cf14", "resumeOffset": 1180, "attachIntent": "auto"}
+2026-12-26T17:51:31.861+08:00 L2-resume HTTP 200 {}
+2026-12-26T17:51:31.861+08:00 L2-resume Upgrade 101
+2026-12-26T17:51:31.911+08:00 L2-resume RX 8 {"type": "session", "ptySessionId": "mpty-ee45092d927d0ed315723621-2207bf17bb73aa7aa404cf14", "resumed": true, "replayFrom": 1180, "replayUntil": 1300} {"role": "controller"} leasePresent true {}
+2026-12-26T17:51:31.911+08:00 PASS reattach same instance with prior lease
+2026-12-26T17:51:31.911+08:00 L2-resume RX 8 {"type": "route"} {} leasePresent false {"kind": "local", "rttMs": -1, "bypassTUN": false}
+2026-12-26T17:51:31.911+08:00 PASS resumed=true on same PTY
+2026-12-26T17:51:31.911+08:00 PASS replay covers saved offset through pre-attach currentOffset 1288
+2026-12-26T17:51:31.912+08:00 PASS controller restored automatically
+2026-12-26T17:51:31.912+08:00 PASS overlap valid bytes=0
+2026-12-26T17:51:31.943+08:00 L2-resume RX 8 {"type": "outputSize", "atOffset": 1180, "cols": 100, "rows": 30} {} leasePresent false {}
+2026-12-26T17:51:31.943+08:00 L2-resume RX 8 bytes 63 {"type": "outputGeneration"} fields ["type", "shellGeneration", "atOffset"]
+2026-12-26T17:51:31.944+08:00 L2-resume RX 1 bytes 120 {} fields []
+2026-12-26T17:51:32.302+08:00 L2-resume RX 1 bytes 12 {} fields []
+2026-12-26T17:51:32.812+08:00 L2-resume RX 1 bytes 12 {} fields []
+2026-12-26T17:51:33.423+08:00 L2-resume RX 1 bytes 12 {} fields []
+2026-12-26T17:51:34.048+08:00 L2-resume RX 1 bytes 12 {} fields []
+2026-12-26T17:51:34.568+08:00 L2-resume RX 1 bytes 12 {} fields []
+2026-12-26T17:51:35.076+08:00 L2-resume RX 1 bytes 12 {} fields []
+2026-12-26T17:51:35.579+08:00 L2-resume RX 1 bytes 12 {} fields []
+2026-12-26T17:51:36.083+08:00 L2-resume RX 1 bytes 9 {} fields []
+2026-12-26T17:51:36.085+08:00 L2-resume RX 1 bytes 8 {} fields []
+2026-12-26T17:51:36.107+08:00 replayed+live ["L2_TICK_04", "L2_TICK_05", "L2_TICK_06", "L2_TICK_07", "L2_TICK_08", "L2_TICK_09", "L2_TICK_10", "L2_TICK_11", "L2_TICK_12", "L2_TICK_13", "L2_TICK_14", "L2_TICK_15", "L2_TICK_16", "L2_TICK_17", "L2_TICK_18", "L2_TICK_19", "L2_TICK_20", "L2_DONE"] stitched ["L2_TICK_01", "L2_TICK_02", "L2_TICK_03", "L2_TICK_04", "L2_TICK_05", "L2_TICK_06", "L2_TICK_07", "L2_TICK_08", "L2_TICK_09", "L2_TICK_10", "L2_TICK_11", "L2_TICK_12", "L2_TICK_13", "L2_TICK_14", "L2_TICK_15", "L2_TICK_16", "L2_TICK_17", "L2_TICK_18", "L2_TICK_19", "L2_TICK_20", "L2_DONE"]
+2026-12-26T17:51:36.107+08:00 PASS 20 complete ordered unique ticks and one DONE
+2026-12-26T17:51:36.107+08:00 L2-resume TX 1 37
+2026-12-26T17:51:36.108+08:00 L2-resume RX 1 bytes 8 {} fields []
+2026-12-26T17:51:36.108+08:00 L2-resume RX 1 bytes 23 {} fields []
+2026-12-26T17:51:36.108+08:00 L2-resume RX 1 bytes 5 {} fields []
+2026-12-26T17:51:36.108+08:00 L2-resume RX 1 bytes 2 {} fields []
+2026-12-26T17:51:36.108+08:00 L2-resume RX 1 bytes 24 {} fields []
+2026-12-26T17:51:36.108+08:00 L2-resume RX 1 bytes 8 {} fields []
+2026-12-26T17:51:36.132+08:00 PASS L2_AFTER_RECOVERY_OK exact output
+2026-12-26T17:51:36.132+08:00 PASS no trailing duplicates
+2026-12-26T17:51:36.132+08:00 exit via L2-resume
+2026-12-26T17:51:36.133+08:00 L2-resume TX 1 5
+2026-12-26T17:51:36.133+08:00 L2-resume RX 1 bytes 6 {} fields []
+2026-12-26T17:51:36.134+08:00 L2-resume RX 1 bytes 6 {} fields []
+2026-12-26T17:51:36.231+08:00 L2-resume RX 3 bytes 14 {"exitCode": 0} fields ["exitCode"]
+2026-12-26T17:51:36.250+08:00 Exit frame true
+2026-12-26T17:51:36.656+08:00 cleanup GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-2207bf17bb73aa7aa404cf14", "exited": true, "currentOffset": 1483, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:51:36.666+08:00 cleanup GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:51:37.673+08:00 recheck GET /v1/conn/pty-sessions 200 {"count": 1, "sessions": [{"ptySessionId": "mpty-ee45092d927d0ed315723621-2207bf17bb73aa7aa404cf14", "exited": true, "currentOffset": 1483, "attachments": [], "cols": 100, "rows": 30}]}
+2026-12-26T17:51:37.814+08:00 recheck GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:51:37.819+08:00 DELETE own session mpty-ee45092d927d0ed315723621-2207bf17bb73aa7aa404cf14 204 {}
+2026-12-26T17:51:38.336+08:00 after DELETE GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:51:38.345+08:00 after DELETE GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
+2026-12-26T17:51:38.345+08:00 PASS own PTY absent
+2026-12-26T17:51:38.345+08:00 PASS accessible baseline preserved
+2026-12-26T17:51:44.246+08:00 BEGIN l2-kill9-app-reattach
+2026-12-26T17:51:44.361+08:00 postcleanup processes {"SSHMonApp": [{"pid": 40151, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/MacOS/SSHMonApp", "started": "Sat Dec 26 17:51:28 2026"}], "sshmon-netd": [{"pid": 66934, "path": "/Users/y/data/ios/sshmon/.build/HandsOnSignedE/SSH Mon.app/Contents/Helpers/sshmon-netd", "started": "Sat Dec 26 15:37:53 2026"}]}
+2026-12-26T17:51:44.363+08:00 final GET /v1/status 200 {"pid": 66934, "running": true, "signalConnected": true, "activePTYCount": 0} {"online": true, "allowHostPTY": false, "allowHostSSH": true} {"kind": "lan", "engine": "netd", "rttMs": 36, "bypassTUN": true, "interface": "en0", "peerService": "peer", "observedAt": "2026-12-26T09:51:41.944Z"}
+2026-12-26T17:51:44.364+08:00 final GET /v1/conn/pty-sessions 200 {"count": 0, "sessions": []}
+2026-12-26T17:51:44.386+08:00 final GET /v1/conn/pty-sessions?peerNodeId=fe8aaf57-b643-5324-a144-8438921aadf7 403 {"retryable": false, "stage": "route", "code": "policyDenied", "reason": "notPermitted", "message": ["peer stream denied", "notPermitted"]}
