@@ -22,7 +22,7 @@ final class MacTerminalHostContractsTests: XCTestCase {
             defer: false
         )
         window.delegate = windowProvider
-        XCTAssertTrue(window.macWindowRenderThreadProvider === windowProvider)
+        XCTAssertTrue(window.delegate as? StubMacWindowRenderThreadProvider === windowProvider)
         XCTAssertTrue(windowProvider.windowRenderThread === renderThread)
         XCTAssertEqual(windowProvider.displayMaxRefreshRateHz, 120)
 
@@ -101,6 +101,7 @@ final class MacTerminalHostContractsTests: XCTestCase {
         presentationSink.updateIMEComposition(nil)
         presentationSink.updateInteraction(.focus(true, at: .now))
         presentationSink.updateSubrowOffset(4.5)
+        presentationSink.updateViewportScalePolicy(.naturalScale)
         presentationSink.applyLayout(presentation.layout)
         presentationSink.updateDisplayAppearance(
             appearancePresentation,
@@ -118,7 +119,7 @@ final class MacTerminalHostContractsTests: XCTestCase {
         presentationSink.updateSearchSummary(coreSearch)
         XCTAssertEqual(
             sink.recordedEvents,
-            ["ime", "ime", "interaction", "subrow", "layout", "appearance", "policy", "searchSummary"]
+            ["ime", "ime", "interaction", "subrow", "scalePolicy", "layout", "appearance", "policy", "searchSummary"]
         )
 
         XCTAssertEqual(TerminalSearchDirection(TerminalSearchStep.previous), .previous)
@@ -283,6 +284,9 @@ private final class StubMacTerminalPresentationSink: MacTerminalPresentationSink
     func adjustViewportPanOffset(deltaX: Double, deltaY: Double) -> TerminalPoint {
         recordedEvents.append("panDelta")
         return TerminalPoint(x: deltaX, y: deltaY)
+    }
+    func updateViewportScalePolicy(_ policy: TerminalViewportScalePolicy) {
+        _ = policy; recordedEvents.append("scalePolicy")
     }
     func applyLayout(_ layout: TerminalLayoutPresentation) { _ = layout; recordedEvents.append("layout") }
     func updateDisplayAppearance(_ appearance: TerminalAppearancePresentation, accessibility: TerminalAccessibilityPreferences) {

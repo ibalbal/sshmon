@@ -212,7 +212,9 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         XCTAssertTrue(viewA.superview === container)
 
         // Reparenting viewA to a second container while first container dismantles must NOT detach viewA from container2
+        window.orderOut(nil)
         let container2 = TerminalContainer(terminal: viewA)
+        container2.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
         XCTAssertTrue(viewA.superview === container2)
         container.detachIfOwned()
         XCTAssertTrue(viewA.superview === container2, "Old container dismantle must not steal terminal adopted by new container")

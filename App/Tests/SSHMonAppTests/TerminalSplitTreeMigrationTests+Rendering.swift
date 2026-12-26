@@ -29,7 +29,10 @@ extension TerminalSplitTreeMigrationTests {
         var doubleClicks = 0
         var dragStarts = 0
         grab.onDoubleClick = { doubleClicks += 1 }
-        grab.onDragStart = { dragStarts += 1 }
+        grab.onBeginDrag = {
+            dragStarts += 1
+            return SplitDividerDragSession(onDelta: { _ in }, onEnd: {})
+        }
         window.contentView = grab
 
         let doubleClick = try XCTUnwrap(NSEvent.mouseEvent(

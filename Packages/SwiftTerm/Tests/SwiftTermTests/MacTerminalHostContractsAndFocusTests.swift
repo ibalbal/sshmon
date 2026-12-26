@@ -181,6 +181,11 @@ private final class StubPresentationSink: MacTerminalPresentationSink {
         return TerminalPoint(x: deltaX, y: deltaY)
     }
 
+    func updateViewportScalePolicy(_ policy: TerminalViewportScalePolicy) {
+        _ = policy
+        recordedEvents.append("viewportScalePolicy")
+    }
+
     func applyLayout(_ layout: TerminalLayoutPresentation) {
         _ = layout
         recordedEvents.append("layout")

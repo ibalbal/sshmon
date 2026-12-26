@@ -54,6 +54,7 @@ final class StubMacTerminalSurfaceHost: NSView, MacTerminalSurfaceHosting {
     private(set) var interactionHistory: [MacTerminalInteractionChange] = []
     private(set) var subrowOffsets: [Double] = []
     private(set) var panOffsets: [TerminalPoint] = []
+    private(set) var viewportScalePolicies: [TerminalViewportScalePolicy] = []
     private(set) var appliedLayouts: [TerminalLayoutPresentation] = []
     private(set) var appearanceUpdates: [(TerminalAppearancePresentation, TerminalAccessibilityPreferences)] = []
     private(set) var policyUpdates: [TerminalSurfacePolicyState] = []
@@ -121,6 +122,10 @@ final class StubMacTerminalSurfaceHost: NSView, MacTerminalSurfaceHosting {
             updateViewportPanOffset(TerminalPoint(x: targetX, y: targetY))
         }
         return consumed
+    }
+
+    func updateViewportScalePolicy(_ policy: TerminalViewportScalePolicy) {
+        viewportScalePolicies.append(policy)
     }
 
     func applyLayout(_ layout: TerminalLayoutPresentation) {

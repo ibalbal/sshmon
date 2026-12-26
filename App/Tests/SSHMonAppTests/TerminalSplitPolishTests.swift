@@ -257,9 +257,13 @@ final class TerminalSplitPolishTests: XCTestCase {
         var dragDeltas: [CGFloat] = []
 
         divider.onHoverChanged = { hoverEvents.append($0) }
-        divider.onDragStart = { dragStarts += 1 }
-        divider.onDragEnd = { dragEnds += 1 }
-        divider.onDragDelta = { dragDeltas.append($0) }
+        divider.onBeginDrag = {
+            dragStarts += 1
+            return SplitDividerDragSession(
+                onDelta: { dragDeltas.append($0) },
+                onEnd: { dragEnds += 1 }
+            )
+        }
 
         containerView.addSubview(divider)
         window.contentView = containerView
