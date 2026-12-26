@@ -12,18 +12,18 @@ extension MeshDaemonController {
     /// points, so two of them never launch, kickstart or restart at once.
     func runExclusiveLifecycleOperation(
         coalesceWithExisting: Bool = false,
-        _ operation: @escaping @MainActor () async -> Bool
-    ) async -> Bool {
+        _ operation: @escaping @MainActor () async -> EnsureDaemonOutcome
+    ) async -> EnsureDaemonOutcome {
         if coalesceWithExisting, let existing = inFlightLifecycleTask {
             return await existing.value
         }
         while let existing = inFlightLifecycleTask {
             _ = await existing.value
         }
-        guard !isShuttingDown else { return false }
+        guard !isShuttingDown else { return .failed(feedback: nil) }
         let opID = UUID()
         // Clear inside the task body before it completes so MainActor waiters never spin on a finished task.
-        let task = Task<Bool, Never> { @MainActor [weak self] in
+        let task = Task<EnsureDaemonOutcome, Never> { @MainActor [weak self] in
             defer { self?.clearInFlightLifecycleTask(id: opID) }
             return await operation()
         }
@@ -39,9 +39,10 @@ extension MeshDaemonController {
     @discardableResult
     func ensureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
-        return await runExclusiveLifecycleOperation(coalesceWithExisting: true) { [self] in
-            await performEnsureDaemonRunningIfNeeded(silent: silent)
+        let outcome = await runExclusiveLifecycleOperation(coalesceWithExisting: true) { [self] in
+            await performEnsureDaemonRunningIfNeeded()
         }
+        return applyEnsureOutcome(outcome, silent: silent)
     }
 
     // MARK: - Daemon Log Files

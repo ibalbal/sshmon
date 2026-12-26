@@ -29,6 +29,7 @@ struct WorkbenchRootSheetsModifier: ViewModifier {
                     model.meshController.dismissAccountSheet()
                 }
             }) {
+                let accountSheetWidth: CGFloat = (!model.meshController.status.loggedIn && model.meshController.isTOTPModalPresented) ? 436 : 460
                 SidebarAccountModalSheet(
                     model: model,
                     mesh: model.meshController,
@@ -37,7 +38,7 @@ struct WorkbenchRootSheetsModifier: ViewModifier {
                         state.accountSheetPresented = false
                     }
                 )
-                .frame(width: 440)
+                .frame(width: accountSheetWidth)
                 .fixedSize(horizontal: true, vertical: true)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .presentationBackground(.clear)

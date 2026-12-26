@@ -51,6 +51,8 @@ struct MeshTwoFactorModalSheet: View {
         ) {
             identityHeaderCard
 
+            NetdNoticeCallout(mesh: mesh)
+
             if !mesh.totpModalError.isEmpty {
                 SettingsCallout(
                     text: mesh.totpModalError,

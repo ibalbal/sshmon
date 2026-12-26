@@ -89,7 +89,7 @@ struct MeshAuthFormSection: View {
             .padding(.vertical, 3)
         }
         .onChange(of: isRegisterMode) { _, _ in
-            mesh.clearBanner()
+            mesh.clearOperationBanner()
             if mesh.isTOTPModalPresented {
                 mesh.cancelTOTPChallenge()
             }

@@ -1,6 +1,7 @@
 import Darwin
 import Dispatch
 import Foundation
+import SSHMonShared
 import SSHMonSSHMac
 
 #if !SSHMON_MAS
@@ -42,16 +43,16 @@ struct AirTTYControlSocketIdentity: Equatable, Sendable {
     }
 }
 
-enum AirTTYDaemonStartupError: LocalizedError {
+enum AirTTYDaemonStartupError: LocalizedError, Equatable, Sendable {
     case exited(AirTTYDaemonExit)
     case deadline
 
     var errorDescription: String? {
         switch self {
         case .exited(.status(let code)):
-            return "进程退出码 \(code)"
+            return L10n.format("进程退出码 %d", code)
         case .deadline:
-            return "守护进程启动后一直未就绪"
+            return L10n.tr("守护进程启动后一直未就绪")
         }
     }
 }

@@ -41238,6 +41238,669 @@
           }
         }
       }
+    },
+    "允许 AirTTY 在后台运行，退出 App 后也能保留本机会话。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow AirTTY to run in the background so local sessions stay alive after you quit the app."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许 AirTTY 在后台运行，退出 App 后也能保留本机会话。"
+          }
+        }
+      }
+    },
+    "无法启用后台运行：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to enable background running: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法启用后台运行：%@"
+          }
+        }
+      }
+    },
+    "后台服务无响应。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background service is not responding."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后台服务无响应。"
+          }
+        }
+      }
+    },
+    "另一个 AirTTY 后台进程无响应。请在「活动监视器」中结束 sshmon-netd 后重试。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another AirTTY background process is not responding. Quit sshmon-netd in Activity Monitor and try again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一个 AirTTY 后台进程无响应。请在「活动监视器」中结束 sshmon-netd 后重试。"
+          }
+        }
+      }
+    },
+    "请更新 AirTTY。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Please update AirTTY."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请更新 AirTTY。"
+          }
+        }
+      }
+    },
+    "AirTTY 后台服务已更新，将在 1 个本机会话结束后自动重启。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY background service has been updated and will restart automatically after 1 local session ends."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY 后台服务已更新，将在 1 个本机会话结束后自动重启。"
+          }
+        }
+      }
+    },
+    "AirTTY 后台服务已更新，将在 %lld 个本机会话结束后自动重启。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY background service has been updated and will restart automatically after %lld local sessions end."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY 后台服务已更新，将在 %lld 个本机会话结束后自动重启。"
+          }
+        }
+      }
+    },
+    "AirTTY 后台服务已更新，将在 1 个本机会话结束后自动重启。重启前部分功能不可用。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY background service has been updated and will restart automatically after 1 local session ends. Some features are unavailable until then."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY 后台服务已更新，将在 1 个本机会话结束后自动重启。重启前部分功能不可用。"
+          }
+        }
+      }
+    },
+    "AirTTY 后台服务已更新，将在 %lld 个本机会话结束后自动重启。重启前部分功能不可用。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY background service has been updated and will restart automatically after %lld local sessions end. Some features are unavailable until then."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY 后台服务已更新，将在 %lld 个本机会话结束后自动重启。重启前部分功能不可用。"
+          }
+        }
+      }
+    },
+    "AirTTY 后台服务已更新，将在本机会话结束后自动重启。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY background service has been updated and will restart automatically after local sessions end."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY 后台服务已更新，将在本机会话结束后自动重启。"
+          }
+        }
+      }
+    },
+    "AirTTY 后台服务已更新，将在本机会话结束后自动重启。重启前部分功能不可用。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY background service has been updated and will restart automatically after local sessions end. Some features are unavailable until then."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AirTTY 后台服务已更新，将在本机会话结束后自动重启。重启前部分功能不可用。"
+          }
+        }
+      }
+    },
+    "打开登录项设置" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Login Items"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开登录项设置"
+          }
+        }
+      }
+    },
+    "重启后台服务…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart Background Service…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启后台服务…"
+          }
+        }
+      }
+    },
+    "立即重启…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart Now…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即重启…"
+          }
+        }
+      }
+    },
+    "立即重启" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart Now"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即重启"
+          }
+        }
+      }
+    },
+    "立即重启 AirTTY 后台服务？" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart AirTTY Background Service Now?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即重启 AirTTY 后台服务？"
+          }
+        }
+      }
+    },
+    "将结束全部本机会话（数量未知）。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This will end all local sessions (count unknown)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将结束全部本机会话（数量未知）。"
+          }
+        }
+      }
+    },
+    "将结束 1 个本机会话。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This will end 1 local session."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将结束 1 个本机会话。"
+          }
+        }
+      }
+    },
+    "将结束 %lld 个本机会话。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This will end %lld local sessions."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将结束 %lld 个本机会话。"
+          }
+        }
+      }
+    },
+    "将启动 AirTTY 后台服务，不会中断现有本机会话。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This will start the AirTTY background service without interrupting local sessions."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将启动 AirTTY 后台服务，不会中断现有本机会话。"
+          }
+        }
+      }
+    },
+    "后台连接服务暂不可用，请稍后重试。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The background connection service is temporarily unavailable. Please try again later."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后台连接服务暂不可用，请稍后重试。"
+          }
+        }
+      }
+    },
+    "登录项未能启用" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Login item could not be enabled"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录项未能启用"
+          }
+        }
+      }
+    },
+    "无法启动后台服务。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to start the background service."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法启动后台服务。"
+          }
+        }
+      }
+    },
+    "无法启动后台服务：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to start the background service: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法启动后台服务：%@"
+          }
+        }
+      }
+    },
+    "后台服务启动失败（%@）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background service failed to start (%@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后台服务启动失败（%@）"
+          }
+        }
+      }
+    },
+    "本地组网守护进程启动失败（%@）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local mesh daemon failed to start (%@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地组网守护进程启动失败（%@）"
+          }
+        }
+      }
+    },
+    "无法启动本地组网守护进程：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to start the local mesh daemon: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法启动本地组网守护进程：%@"
+          }
+        }
+      }
+    },
+    "无法解析组网数据：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to decode Mesh data: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法解析组网数据：%@"
+          }
+        }
+      }
+    },
+    "后台服务状态已变化，未执行重启。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background service state changed; restart was not performed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "后台服务状态已变化，未执行重启。"
+          }
+        }
+      }
+    },
+    "本机会话已变化，未执行重启。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local sessions changed; restart was not performed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本机会话已变化，未执行重启。"
+          }
+        }
+      }
+    },
+    "无法确认当前后台服务实例，未执行重启。请在「活动监视器」确认后重试。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not verify the current background service instance; restart was not performed. Check Activity Monitor and try again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法确认当前后台服务实例，未执行重启。请在「活动监视器」确认后重试。"
+          }
+        }
+      }
+    },
+    "无法重启后台服务。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to restart the background service."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法重启后台服务。"
+          }
+        }
+      }
+    },
+    "无法重启后台服务：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to restart the background service: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法重启后台服务：%@"
+          }
+        }
+      }
+    },
+    "已重启后台服务，但运行的仍是旧版本。若本机存在多个 AirTTY 副本，请在「系统设置 → 登录项」关闭旧版本后重试。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The background service restarted, but an older version is still running. If multiple copies of AirTTY exist on this Mac, disable the older copy in System Settings → Login Items and try again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已重启后台服务，但运行的仍是旧版本。若本机存在多个 AirTTY 副本，请在「系统设置 → 登录项」关闭旧版本后重试。"
+          }
+        }
+      }
+    },
+    "launchctl 退出码 %d" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "launchctl exit code %d"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "launchctl 退出码 %d"
+          }
+        }
+      }
+    },
+    "进程退出码 %d" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Process exit code %d"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "进程退出码 %d"
+          }
+        }
+      }
+    },
+    "守护进程启动后一直未就绪" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daemon did not become ready after startup"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "守护进程启动后一直未就绪"
+          }
+        }
+      }
+    },
+    "立即启动 AirTTY 后台服务？" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start AirTTY Background Service Now?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即启动 AirTTY 后台服务？"
+          }
+        }
+      }
+    },
+    "立即启动" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start Now"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即启动"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
