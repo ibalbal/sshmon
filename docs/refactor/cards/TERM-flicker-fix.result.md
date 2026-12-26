@@ -118,4 +118,52 @@ git grep -n -E 'managesOwnRenderThreadHandoff|syncWindowRenderThreadBinding|atta
 | iOS 视口缩放与双指 pinch 优先 | `TerminalViewportTransform.swift` + `MobileTerminalView+ViewportTransform.swift` | `TerminalViewportFitAndGravityTests.swift` + iOS Simulator `BUILD SUCCEEDED` |
 
 ## 7. 未完成项 / 说明
-- 按派发约束（用户正在本机活测 macOS App），未运行 macOS GUI `xcodebuild test`；全量 AppTests 均已通过 Direct & MAS `xcodebuild build-for-testing` 编译验证，核心/渲染包测试通过 `./scripts/test-all.sh --only standards,swift` 全绿。后续合入 `main` 后可由统筹安排完整 `test-all.sh` 回归验收。
+- 按派发约束（用户正在本机活测 macOS App），初版未运行 macOS GUI `xcodebuild test`；已在下方 §8 完成全部真实 AppKit GUI 回归修复与双轨验证。
+
+## 8. 真实 AppKit GUI 回归修复（`flicker-gui-fix`）
+
+- **分支 / 基线**：`swarm-flicker-gui-fix-09edebc4`（基线 `3a2dbfa6`，未 push）
+- **实现提交**：`968ec94d` — `fix(macos-terminal): unify canvas interactivity, single-commit attach/rebind, and GUI flicker tests`
+- **Codex 6.3 只读对抗审查**：`VERDICT: APPROVE (P0: 0 | P1: 0 | P2: 0)`（详见 `docs/refactor/dispatch/TERM-flicker-gui-fix-review-codex.last.md`；R1 `0/3/3` → R2 `0/0/3` → R3 `0/0/0`）
+
+### 8.1 5 项 3/3 真实 AppKit 失败的根因与结构性修复
+1. **`TerminalSplitPolishTests/testWorkspaceWindowControllerActiveConnectionsAndInputFocusAcrossSurvivingCompanion`（#5）**：
+   - 根因：`SSHShellView` 持有重复可写状态 `isCanvasInteractive` 并由 SwiftUI `TerminalEmulator` 推送 `canvasState.hasStarted`，导致 `.connected` 但未置 `hasStarted` 的 companion 被标为非交互，拒绝 `makeFirstResponder`。同时 `SSHTerminalSession.hasStarted` 与 `canvasState.hasStarted` 存在双写存储，直接写 `tabState.status` / `canvasState.setHasStarted` 也可绕过焦点收回。
+   - 结构性修复：删除重复存储 `SSHTerminalSession.hasStarted`、`SSHShellView.isCanvasInteractive` 存储与 `setCanvasInteractive(_:)`、`TerminalEmulator`/`TerminalEmulatorSurface` 的 `isCanvasInteractive` 推送参数；以 `SSHTerminalSession.isCanvasInteractive`（由唯一存储 `canvasState.hasStarted` 与 `tabState.status` 派生）作为单一真相源，由 `SSHShellView.isCanvasInteractiveProvider` 按需查询（`LocalPTYSession` 与独立 `SSHShellView` 默认 `true`）。`TerminalTabState.onStatusChanged` 与 `CanvasViewState.onHasStartedChanged` 统一驱动 `TerminalActivityAssertion` 与 `SSHShellView.resignFocusIfNonInteractive()`。
+2. **`testTerminalContainerDefersZeroBoundsInitSetsFinalFrameBeforeAddSubviewAndRespectsKeyWindowOwnership`（#2）**：
+   - 根因：`SSHShellView.handleViewDidMoveToWindow()` 先调用 `rebindSurfaceIfNeeded()` 再调用 `recomputeLayoutAndCommitIfNeeded(force: true)`，既缺少 `MacTerminalSurfaceHosting.isSurfaceBound` 判定，又在 `unbindSurface()` 后重挂或离屏显式 `rebindSurfaceIfNeeded()` 时双提交；同时 `geometrySuspended` 期间同框跨倍率变化在 `endGeometryTransition()` 后未对账。
+   - 结构性修复：新增 `MacTerminalSurfaceHosting.isSurfaceBound`（`MacTerminalSurfaceView` 查 `currentBindingIdentity != .unbound`，`StubMacTerminalSurfaceHost` 维护 `isSurfaceBound`），拆分 `rebindSurfaceBindingIfNeeded()`；离屏 `rebindSurfaceIfNeeded()` 仅重绑不提前提交，由 `handleViewDidMoveToWindow()` 按目标窗口真实 scale 单次提交；`endGeometryTransition()` 在 `geometryHolds == 0 && window != nil` 时触发 `recomputeLayoutAndCommitIfNeeded(force: false)`，并由 `recomputeLayoutAndCommitIfNeeded` 统一同步 `lastAppliedBackingScaleFactor`。
+3. **`testUnstartedSplitPaneSeparatesLogicalFocusFromResponderUntilStarted`（#4）**：
+   - 根因：默认 `NSWindow`（`initialFirstResponder == nil`）首次 `orderFront(nil)` 会通过 key-view loop 自动选中未聚焦但已启动的 `primary.terminal` 或其托管子视图 `MacTerminalSurfaceView`；此外非交互切换仅检查 `window.firstResponder === self` 遗漏子视图/查找栏字段编辑器；而 AppKit `NSWindow.makeFirstResponder(_:)` 对 `acceptsFirstResponder == false` 视图按规范回退到 `window` 并返回 `true`。
+   - 结构性修复：覆写 `SSHShellView.canBecomeKeyView`（由 `TerminalSplitContainer.bind` 注入 `isLogicallyFocusedPaneProvider`）；托管在 `eventDelegate` 下的 `MacTerminalSurfaceView` 拒绝 responder（`acceptsFirstResponder == false` / `becomeFirstResponder()` 保护，独立使用保持 `true`）；新增 `SSHShellView.resignInputResponderIfOwned()` 基于 `ownsInputResponder` 统一收回自身、子视图与 `NSTextView` 字段编辑器焦点；测试在默认 `NSWindow`（`initialFirstResponder == nil`）上校验 `ownsInputResponder`、子 `NSTextField`、托管 `surfaceView`、以及直接 `tabState.status` / `canvasState.setHasStarted` 切换。
+4. **`testUnifiedStagePreservesSurvivingContainersAcrossSplitsAndNeverResizesHiddenTabs`（#3）**：
+   - 根因：测试将非 `@Observable` 的 `OSAllocatedUnfairLock`（`resizesA`/`resizesB`）传入依赖 `withObservationTracking` 的 `waitForAirTTYTerminalState`，导致 30s 必超时。
+   - 修复：改用 `AsyncStream<TerminalSize>` + `nextAirTTYTestEvent` 事件驱动等待，并在 `waitUntilParserIdle()` 后严格断言 `resizesA.last == mountedSizeA`、`resizesB.last == mountedSizeB`、`resizesB.last == resizedSizeB`，窗口缩放改用真实 `window.setContentSize`。
+5. **`testNarrowSplitObserverMatchedVsMismatchedKeepsTerminalFrameHeightInvariant`（#1）**：
+   - 根因：local observer 分支在附着 observer 横幅前采样 `localMatched`，附着后 48pt 横幅缩小终端行数导致永不 `.matched`。
+   - 修复：与上方 remote observer 分支保持一致，先附着为 `.observer` 并等待 `local.isObserverReadOnly`，再挂载布局采样 `localMatched`、验证横幅已占位，最后验证 matched ↔ mismatched 终端 frame 零变化。
+
+### 8.2 删除符号与零命中证明
+- 已删除符号：`SSHShellView.setCanvasInteractive(_:)`、`TerminalEmulator.isCanvasInteractive`、`TerminalEmulatorSurface.isCanvasInteractive`、`SSHTerminalSession` 重复存储字段 `var hasStarted = false`（改为转发至唯一所有者 `canvasState.hasStarted`）。
+- 零命中命令：`git grep -n 'setCanvasInteractive' -- App Packages` → 0 hits。
+
+### 8.3 验证记录（全部基于最终代码提交 `968ec94d`）
+- **改动文件（18 个，全部 Swift ≤ 498 行，SwiftUI Views ≤ 295 行，未触碰 `BACKLOG.md`/ACC/`.agents/skills/emil-*`）**：
+  - `Packages/SwiftTerm/Sources/SwiftTerm/Mac/MacTerminalSurfaceView.swift` (498)
+  - `App/macOS/Fleet/TerminalTabState.swift` (26)
+  - `App/macOS/Terminal/Session/SSHTerminalSession.swift` (267), `SSHTerminalSession+Lifecycle.swift` (342), `SSHTerminalSession+StateForwarding.swift` (231), `SSHTerminalSessionTypes.swift` (176), `TerminalSplitContainer.swift` (365)
+  - `App/macOS/Terminal/TerminalView/SSHShellView.swift` (495), `SSHShellView+DisplayLifecycle.swift` (164), `SSHShellView+EventDelegate.swift` (284), `SSHShellView+LiveResize.swift` (204)
+  - `App/macOS/Terminal/Views/TerminalEmulator.swift` (21), `TerminalEmulatorSurface.swift` (21), `TerminalStageLeafHost.swift` (295), `App/macOS/Workbench/WorkbenchUnifiedSplitTreeView.swift` (206)
+  - `App/Tests/SSHMonAppTests/MacTerminalInputTestSupport.swift` (371), `MacTerminalFlickerStructuralTests.swift` (440), `MacTerminalFlickerStructuralTests+StageAndContainer.swift` (498)
+- **Direct 轨道 5 套件连续 3/3 全绿**（独立隔离 `TEST_RUNNER_AIRTTY_DATA_ROOT`，含 `MacTerminalFlickerStructuralTests`、`TerminalSplitPolishTests`、`MacTerminalViewportPanningTests`、`NetdNoticeVisibilityUITests`、`ObservationAndActivitySnapshotTests`）：
+  - Run 1/3 (`test`): **30 passed, 0 failed** (6.846s)
+  - Run 2/3 (`test-without-building`): **30 passed, 0 failed** (5.936s)
+  - Run 3/3 (`test-without-building`): **30 passed, 0 failed** (5.786s)
+- **MAS 轨道（`SSHMON_MAS_BUILD=YES`）目标套件构建并实跑通过**：
+  - `xcodebuild test`: **26 passed, 0 failed** (2.393s, `** TEST SUCCEEDED **`)
+- **`./scripts/test-all.sh --only standards,swift`**：
+  - Summary: `.build/test-all/20261226-214501-67312/summary.txt`（EXIT 0，verdict `PARTIAL`，`源码一致性: 一致`）
+  - `apple-standards` / `data-isolation` / `unwired-hooks` / `go-file-size` / `required-tests`：**PASS**
+  - `swift-sshmonkit`：**1259 passed, 0 failed, 2 skipped**（含 `testPlanPTYRoundTripAndExecAgainstRealNetd` PASS）
+  - `swift-swiftterm`：**332 passed, 0 failed, 7 skipped**
+- **`AGY-CODE-RULES.md` §2 自查**：无新增锁体、无 `Task.sleep`/`Task.yield`、无测试特例分支、无重复状态或绕过所有权。
