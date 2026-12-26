@@ -234,8 +234,18 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
             response = try await AirTTYInProcessMeshControl.request(method: method, path: path, body: bodyString) { requestJSON in
                 try await Task.detached(priority: .userInitiated) { try meshCall(requestJSON) }.value
             }
+        } catch is DecodingError {
+            throw MeshIPCError.malformedHTTPResponse
+        } catch let ipcError as MeshIPCError {
+            throw ipcError
+        } catch let connError as AirTTYConnError {
+            throw connError
         } catch {
-            throw MeshIPCError.apiError(statusCode: 500, message: SSHOutputSanitizer.clean(error.localizedDescription))
+            throw AirTTYConnError(
+                code: .daemonUnavailable,
+                message: SSHOutputSanitizer.clean(error.localizedDescription),
+                stage: .channel
+            )
         }
 
         let bodyData = Data(response.body.utf8)
@@ -247,7 +257,18 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
             }
         }
 
-        let statusCode = response.statusCode > 0 ? response.statusCode : 500
+        guard response.statusCode > 0 else {
+            let cleaned = SSHOutputSanitizer.clean(
+                response.error.isEmpty ? response.body : response.error
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            throw AirTTYConnError(
+                code: .daemonUnavailable,
+                message: cleaned.isEmpty ? "本地组网守护进程（sshmon-netd）尚未就绪。" : String(cleaned.prefix(512)),
+                stage: .channel
+            )
+        }
+
+        let statusCode = response.statusCode
         if let payload = try? JSONDecoder().decode(ControlErrorPayload.self, from: bodyData) {
             let cleanedError = SSHOutputSanitizer.clean(payload.error ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if response.totpRequired || payload.totpRequired == true {
