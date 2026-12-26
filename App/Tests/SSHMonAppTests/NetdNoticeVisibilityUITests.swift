@@ -83,8 +83,7 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         refreshLayout(hosting)
         let withBoth = NetdAccessibilitySnapshot.collect(from: hosting)
         let cancelButton = try XCTUnwrap(withBoth.buttons.first { $0.title == "取消" })
-        let axCancel = try XCTUnwrap(cancelButton.element as? NSAccessibilityProtocol)
-        XCTAssertTrue(axCancel.accessibilityPerformPress(), "Sheet Cancel button must trigger real closeSheet()")
+        XCTAssertTrue(cancelButton.performPress(), "Sheet Cancel button must trigger real closeSheet()")
         XCTAssertTrue(didClose, "Real sheet dismissal callback must execute")
         XCTAssertEqual(mesh.operationBannerMessage, "", "closeSheet() must clear operation banner")
         XCTAssertEqual(mesh.daemonLifecycleFeedback?.kind, .daemonError, "closeSheet() must preserve live daemon lifecycle feedback")
@@ -230,8 +229,7 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         XCTAssertTrue(loginItemsButton.enabled)
         XCTAssertTrue(active.buttons.contains(where: { $0.title == "立即重启…" && $0.enabled }))
 
-        let axLoginItems = try XCTUnwrap(loginItemsButton.element as? NSAccessibilityProtocol)
-        XCTAssertTrue(axLoginItems.accessibilityPerformPress(), "Login Items button must respond to accessibility press")
+        XCTAssertTrue(loginItemsButton.performPress(), "Login Items button must respond to accessibility press")
         XCTAssertEqual(agent.loginItemSettingsOpens, 1)
 
         guard case .ready(let targetForS1) = await mesh.prepareRestartConfirmation(for: restartNotice) else {
@@ -247,8 +245,7 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         let dismissButton = try XCTUnwrap(refused.buttons.first { $0.title == "关闭" })
         XCTAssertTrue(dismissButton.enabled)
 
-        let axDismiss = try XCTUnwrap(dismissButton.element as? NSAccessibilityProtocol)
-        XCTAssertTrue(axDismiss.accessibilityPerformPress(), "Dismiss button must respond to accessibility press")
+        XCTAssertTrue(dismissButton.performPress(), "Dismiss button must respond to accessibility press")
         refreshLayout(hosting)
         XCTAssertFalse(
             NetdAccessibilitySnapshot.collect(from: hosting)
@@ -430,7 +427,7 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         _ rootView: Content,
         size: NSSize
     ) -> (NSWindow, NSHostingView<Content>) {
-        let rect = NSRect(origin: .zero, size: size)
+        let rect = NSRect(x: 60, y: 60, width: size.width, height: size.height)
         let window = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .resizable],
@@ -439,9 +436,11 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         )
         window.isReleasedWhenClosed = false
         let hosting = NSHostingView(rootView: rootView)
-        hosting.frame = rect
+        hosting.frame = NSRect(origin: .zero, size: size)
         window.contentView = hosting
-        hosting.layoutSubtreeIfNeeded()
+        window.setContentSize(size)
+        window.orderBack(nil)
+        refreshLayout(hosting)
         return (window, hosting)
     }
 
@@ -452,13 +451,11 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
     ) throws -> NetdAccessibilitySnapshot {
         for _ in 0..<8 {
             refreshLayout(hosting)
-            CATransaction.flush()
             let snapshot = NetdAccessibilitySnapshot.collect(from: hosting)
             if predicate(snapshot) { return snapshot }
             RunLoop.main.run(mode: .default, before: Date())
         }
         refreshLayout(hosting)
-        CATransaction.flush()
         let final = NetdAccessibilitySnapshot.collect(from: hosting)
         XCTAssertTrue(predicate(final), "Expected accessibility elements did not converge after layout flushes: \(final.texts)")
         return final
@@ -468,6 +465,9 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
     private func refreshLayout(_ hosting: NSView) {
         hosting.needsLayout = true
         hosting.layoutSubtreeIfNeeded()
+        hosting.window?.displayIfNeeded()
+        hosting.displayIfNeeded()
+        CATransaction.flush()
     }
 
     @MainActor

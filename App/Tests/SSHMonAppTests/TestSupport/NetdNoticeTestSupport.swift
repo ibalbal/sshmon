@@ -205,29 +205,12 @@ final class ControlledAuthIPCClient: MeshIPCClientProtocol, @unchecked Sendable 
         return events
     }
 
-    func setStatusResult(_ result: Result<MeshDaemonStatus, any Error>) {
-        lock.withLock { statusResult = result }
-    }
-
-    func setCachedUpgradeError(_ error: AirTTYConnError?) {
-        lock.withLock { cachedUpgradeError = error }
-    }
-
-    func setRenegotiationResult(_ result: Result<Void, any Error>) {
-        lock.withLock { renegotiationResult = result }
-    }
-
-    func setLoginResult(_ result: Result<MeshDaemonStatus, any Error>) {
-        lock.withLock { loginResult = result }
-    }
-
-    func setLogoutResult(_ result: Result<MeshDaemonStatus, any Error>) {
-        lock.withLock { logoutResult = result }
-    }
-
-    func setRestartHandler(_ handler: (@Sendable ([String]) throws -> Void)?) {
-        lock.withLock { restartHandler = handler }
-    }
+    func setStatusResult(_ result: Result<MeshDaemonStatus, any Error>) { lock.withLock { statusResult = result } }
+    func setCachedUpgradeError(_ error: AirTTYConnError?) { lock.withLock { cachedUpgradeError = error } }
+    func setRenegotiationResult(_ result: Result<Void, any Error>) { lock.withLock { renegotiationResult = result } }
+    func setLoginResult(_ result: Result<MeshDaemonStatus, any Error>) { lock.withLock { loginResult = result } }
+    func setLogoutResult(_ result: Result<MeshDaemonStatus, any Error>) { lock.withLock { logoutResult = result } }
+    func setRestartHandler(_ handler: (@Sendable ([String]) throws -> Void)?) { lock.withLock { restartHandler = handler } }
 
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus {
         if let statusOverride { return try await statusOverride() }
@@ -402,6 +385,11 @@ struct NetdAccessibilitySnapshot {
         let enabled: Bool
         let frame: CGRect
         let element: AnyObject
+
+        @MainActor
+        func performPress() -> Bool {
+            element.accessibilityPerformPress?() ?? false
+        }
     }
 
     struct TextEntry {
@@ -418,6 +406,16 @@ struct NetdAccessibilitySnapshot {
 
     @MainActor
     static func collect(from root: NSView) -> NetdAccessibilitySnapshot {
+        // SwiftUI's macOS NSHostingView lazily builds its AccessibilityNode
+        // tree only after an AppKit/AX client probes the app or view.
+        if (root.accessibilityChildren() ?? []).isEmpty {
+            var windows: CFTypeRef?
+            _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
+            let frame = root.accessibilityFrame()
+            if frame.width > 0 && frame.height > 0 {
+                _ = root.accessibilityHitTest(NSPoint(x: frame.midX, y: frame.midY))
+            }
+        }
         var snapshot = NetdAccessibilitySnapshot()
         var visited = Set<ObjectIdentifier>()
         collectNode(root, isRoot: true, visited: &visited, into: &snapshot)
@@ -434,39 +432,33 @@ struct NetdAccessibilitySnapshot {
         let oid = ObjectIdentifier(node)
         guard visited.insert(oid).inserted else { return }
 
-        if let element = node as? NSAccessibilityProtocol {
-            if let id = element.accessibilityIdentifier(), !id.isEmpty {
-                snapshot.identifiers.append(id)
-            }
-            let frame = element.accessibilityFrame()
+        // SwiftUI's macOS AccessibilityNode implements AppKit's informal
+        // NSAccessibility selectors without adopting NSAccessibilityProtocol.
+        if let id = node.accessibilityIdentifier?(), !id.isEmpty { snapshot.identifiers.append(id) }
+        let frame = node.accessibilityFrame?() ?? .zero
+        if !isRoot && frame.width > 0 && frame.height > 0 { snapshot.descendantFrames.append(frame) }
+        let label = node.accessibilityLabel?() ?? ""
+        let title = node.accessibilityTitle?() ?? ""
+        let rawValue: Any? = node.accessibilityValue?()
+        let value = (rawValue as? String) ?? ""
+        for raw in [label, title, value] where !raw.isEmpty {
+            snapshot.texts.append(raw)
             if !isRoot && frame.width > 0 && frame.height > 0 {
-                snapshot.descendantFrames.append(frame)
+                snapshot.textEntries.append(TextEntry(text: raw, frame: frame))
             }
-            let label = element.accessibilityLabel() ?? ""
-            let title = element.accessibilityTitle() ?? ""
-            let value = element.accessibilityValue() as? String ?? ""
-            for raw in [label, title, value] where !raw.isEmpty {
-                snapshot.texts.append(raw)
-                if !isRoot && frame.width > 0 && frame.height > 0 {
-                    snapshot.textEntries.append(TextEntry(text: raw, frame: frame))
-                }
+        }
+        if node.accessibilityRole?() == .button {
+            let buttonTitle = !title.isEmpty ? title : label
+            if !buttonTitle.isEmpty {
+                snapshot.buttons.append(ButtonEntry(
+                    title: buttonTitle, enabled: node.isAccessibilityEnabled?() ?? false,
+                    frame: frame, element: node
+                ))
             }
-
-            if element.accessibilityRole() == .button {
-                let buttonTitle = !title.isEmpty ? title : label
-                if !buttonTitle.isEmpty {
-                    snapshot.buttons.append(ButtonEntry(
-                        title: buttonTitle,
-                        enabled: element.isAccessibilityEnabled(),
-                        frame: frame,
-                        element: node
-                    ))
-                }
-            }
-            if let children = element.accessibilityChildren() {
-                for case let child as AnyObject in children {
-                    collectNode(child, isRoot: false, visited: &visited, into: &snapshot)
-                }
+        }
+        if let children = node.accessibilityChildren?() ?? node.accessibilityChildrenInNavigationOrder?() {
+            for case let child as AnyObject in children {
+                collectNode(child, isRoot: false, visited: &visited, into: &snapshot)
             }
         }
         if let view = node as? NSView {
@@ -474,20 +466,16 @@ struct NetdAccessibilitySnapshot {
             if !id.isEmpty { snapshot.identifiers.append(id) }
             if let label = view.accessibilityLabel(), !label.isEmpty { snapshot.texts.append(label) }
             if let button = view as? NSButton {
-                let title = !button.title.isEmpty ? button.title : (button.accessibilityLabel() ?? "")
-                if !title.isEmpty {
-                    snapshot.texts.append(title)
+                let buttonTitle = !button.title.isEmpty ? button.title : (button.accessibilityLabel() ?? "")
+                if !buttonTitle.isEmpty {
+                    snapshot.texts.append(buttonTitle)
                     snapshot.buttons.append(ButtonEntry(
-                        title: title,
-                        enabled: button.isEnabled,
-                        frame: button.accessibilityFrame(),
-                        element: button
+                        title: buttonTitle, enabled: button.isEnabled,
+                        frame: button.accessibilityFrame(), element: button
                     ))
                 }
             }
-            for subview in view.subviews {
-                collectNode(subview, isRoot: false, visited: &visited, into: &snapshot)
-            }
+            for subview in view.subviews { collectNode(subview, isRoot: false, visited: &visited, into: &snapshot) }
         }
     }
 }
