@@ -101,6 +101,6 @@ func PeerControlCapabilities() []string {
 	return []string{
 		"pty.hosted", "pty.sessions", "pty.shellGeneration", "pty.inputDropped",
 		"pty.replayFrom", "events.ptySession", "pty.replayUntil", "pty.outputGeneration",
-		"pty.resumeIntent", "pty.closeRequest", CapabilityCredentialSplit,
+		"pty.outputSize", "pty.resumeIntent", "pty.closeRequest", CapabilityCredentialSplit,
 	}
 }

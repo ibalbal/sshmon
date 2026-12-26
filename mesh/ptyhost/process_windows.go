@@ -36,7 +36,14 @@ type windowsPTYHandle struct {
 
 	exitDone chan struct{}
 	exitCode int
+	cols     uint16
+	rows     uint16
 }
+
+var (
+	_ Handle              = (*windowsPTYHandle)(nil)
+	_ AppliedSizeReporter = (*windowsPTYHandle)(nil)
+)
 
 func Start(cols, rows uint16, termEnv string) (Handle, error) {
 	return StartWithSpec(cols, rows, LaunchSpec{Term: termEnv})
@@ -50,6 +57,7 @@ func StartWithSpec(cols, rows uint16, spec LaunchSpec) (Handle, error) {
 		return nil, err
 	}
 
+	cols, rows = conPTYSize(cols, rows)
 	hPC, ptyInWrite, ptyOutRead, err := openConPTY(cols, rows)
 	if err != nil {
 		return nil, err
@@ -97,6 +105,8 @@ func StartWithSpec(cols, rows uint16, spec LaunchSpec) (Handle, error) {
 		procHandle: pi.Process,
 		jobHandle:  jobHandle,
 		exitDone:   make(chan struct{}),
+		cols:       cols,
+		rows:       rows,
 	}
 
 	// Background process waiter: captures the exit code as soon as the shell exits and
@@ -108,19 +118,18 @@ func StartWithSpec(cols, rows uint16, spec LaunchSpec) (Handle, error) {
 }
 
 // openConPTY creates the pseudo-console and returns the caller-owned pipe ends.
-func openConPTY(cols, rows uint16) (hPC, ptyInWrite, ptyOutRead windows.Handle, err error) {
-	if cols == 0 {
+func conPTYSize(cols, rows uint16) (uint16, uint16) {
+	if cols < 2 {
 		cols = 80
 	}
-	if rows == 0 {
+	if rows < 1 {
 		rows = 24
 	}
-	if cols > 32767 {
-		cols = 32767
-	}
-	if rows > 32767 {
-		rows = 32767
-	}
+	return clampConPTYSize(cols, rows)
+}
+
+func openConPTY(cols, rows uint16) (hPC, ptyInWrite, ptyOutRead windows.Handle, err error) {
+	cols, rows = conPTYSize(cols, rows)
 
 	var ptyInRead windows.Handle
 	if err := windows.CreatePipe(&ptyInRead, &ptyInWrite, nil, 0); err != nil {
@@ -308,15 +317,10 @@ func (h *windowsPTYHandle) Write(p []byte) (int, error) {
 }
 
 func (h *windowsPTYHandle) Resize(cols, rows uint16) error {
-	if cols == 0 || rows == 0 {
-		return nil
+	if cols < 2 || rows < 1 {
+		return fmt.Errorf("pty size %dx%d is below the minimum", cols, rows)
 	}
-	if cols > 32767 {
-		cols = 32767
-	}
-	if rows > 32767 {
-		rows = 32767
-	}
+	cols, rows = clampConPTYSize(cols, rows)
 	h.mu.Lock()
 	hpc := h.hPC
 	if hpc == 0 {
@@ -324,14 +328,20 @@ func (h *windowsPTYHandle) Resize(cols, rows uint16) error {
 		return os.ErrClosed
 	}
 	err := windows.ResizePseudoConsole(hpc, windows.Coord{X: int16(cols), Y: int16(rows)})
+	if err == nil {
+		h.cols, h.rows = cols, rows
+	}
 	h.mu.Unlock()
 	return err
 }
 
+func (h *windowsPTYHandle) AppliedPTYSize() (uint16, uint16) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cols, h.rows
+}
+
 func (h *windowsPTYHandle) RefreshSize(cols, rows uint16) error {
-	if cols == 0 || rows == 0 {
-		return nil
-	}
 	return h.Resize(cols, rows)
 }
 

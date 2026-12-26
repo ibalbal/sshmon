@@ -140,11 +140,30 @@ func (c demoClient) open(t *testing.T, resume *conn.PTYResumeOptions) (io.ReadWr
 	return wire, session
 }
 
+func demoControlType(payload []byte) string {
+	var header struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(payload, &header) != nil {
+		return ""
+	}
+	return header.Type
+}
+
 func demoControl(t *testing.T, wire io.Reader, out any) {
 	t.Helper()
-	kind, data, err := frame.Read(wire)
-	if err != nil || kind != proto.PTYFrameControl || json.Unmarshal(data, out) != nil {
-		t.Fatalf("control frame: %d %q %v", kind, data, err)
+	for {
+		kind, data, err := frame.Read(wire)
+		if err != nil || kind != proto.PTYFrameControl {
+			t.Fatalf("control frame: %d %q %v", kind, data, err)
+		}
+		if demoControlType(data) == proto.PTYControlOutputSize {
+			continue
+		}
+		if json.Unmarshal(data, out) != nil {
+			t.Fatalf("control frame: %d %q %v", kind, data, err)
+		}
+		return
 	}
 }
 
@@ -157,8 +176,8 @@ func demoOutput(t *testing.T, wire io.Reader, want string) string {
 			t.Fatalf("output frame: %d %q %v", kind, data, err)
 		}
 		if kind == proto.PTYFrameControl {
-			var gen conn.PTYOutputGenerationControlMessage
-			if err := json.Unmarshal(data, &gen); err == nil {
+			switch demoControlType(data) {
+			case proto.PTYControlOutputSize, proto.PTYControlOutputGeneration:
 				continue
 			}
 		}

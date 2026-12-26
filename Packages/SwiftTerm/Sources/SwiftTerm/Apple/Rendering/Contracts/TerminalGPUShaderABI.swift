@@ -3,17 +3,28 @@ import simd
 
 // MARK: - Shared GPU Shader ABI Layout (Matches `Shaders.metal` byte-for-byte)
 
-/// Matches `struct RowTransform` in `Shaders.metal` (16 bytes).
+/// Matches `struct RowTransform` in `Shaders.metal` (32 bytes, 8-byte aligned).
 public struct TerminalGPURowTransform: Equatable, Sendable {
     public var viewport: SIMD2<Float>
     public var rowOffset: SIMD2<Float>
+    public var viewportTranslate: SIMD2<Float>
+    public var viewportScale: Float
+    public var _pad: Float
 
-    public init(viewport: SIMD2<Float>, rowOffset: SIMD2<Float>) {
+    public init(
+        viewport: SIMD2<Float>,
+        rowOffset: SIMD2<Float>,
+        viewportTranslate: SIMD2<Float> = .zero,
+        viewportScale: Float = 1.0
+    ) {
         self.viewport = viewport
         self.rowOffset = rowOffset
+        self.viewportTranslate = viewportTranslate
+        self.viewportScale = viewportScale
+        self._pad = 0
     }
 
-    public static let expectedStride = 16
+    public static let expectedStride = 32
 }
 
 /// Matches `struct GlyphVertex` in `Shaders.metal` (48 bytes).

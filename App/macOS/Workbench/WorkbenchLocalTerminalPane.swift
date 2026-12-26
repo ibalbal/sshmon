@@ -79,7 +79,7 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
         case loading(String), reconnecting(Int), reconciledExited(Int32?)
         case createFailed(AirTTYLocalPTYLaunchError), creationAbandoned
         case attachFailed(String), linkFailed(AirTTYConnError), disconnected
-        case observer(holder: String?, requesting: Bool, error: String?), historyOnly
+        case observer(holder: String?, requesting: Bool, error: String?, mismatchedSize: TerminalSize?), constrainedWritable(remoteSize: TerminalSize), historyOnly
         case lifecycle(AirTTYLocalPTYLifecycleNotice), exited(Int32)
 
         var id: String {
@@ -92,7 +92,8 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
             case .attachFailed: "attachFailed"
             case .linkFailed(let e): "linkFailed:\(e.code.rawValue)"
             case .disconnected: "disconnected"
-            case .observer(_, let r, let e): "observer:\(r):\(e != nil)"
+            case .observer(_, let r, let e, let sz): "observer:\(r):\(e != nil):\(sz?.cols ?? 0)x\(sz?.rows ?? 0)"
+            case .constrainedWritable(let sz): "constrained:\(sz.cols)x\(sz.rows)"
             case .historyOnly: "historyOnly"
             case .lifecycle: "lifecycle"
             case .exited(let c): "exited:\(c)"
@@ -116,11 +117,16 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
         if case .reconnecting(let attempt, _) = activeSession.sessionState?.link { return .reconnecting(attempt) }
         if case .daemonRestarting = activeSession.sessionState?.link { return .loading("本地后台服务正在重启…") }
         if activeSession.isObserverReadOnly {
+            let mismatched = activeSession.hasViewportSizeMismatch ? activeSession.remoteGridSize : nil
             return .observer(
                 holder: activeSession.sessionState?.controllerDeviceName,
                 requesting: activeSession.isRequestingControl,
-                error: activeSession.lastControlClaimError
+                error: activeSession.lastControlClaimError,
+                mismatchedSize: mismatched
             )
+        }
+        if activeSession.hasViewportSizeMismatch, let remote = activeSession.remoteGridSize {
+            return .constrainedWritable(remoteSize: remote)
         }
         if !activeSession.isRunning, let code = activeSession.exitCode { return .exited(code) }
         if case .ended(nil, nil) = activeSession.sessionState?.link { return .disconnected }
@@ -178,10 +184,10 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
             statusStrip(symbol: "exclamationmark.triangle", tint: MonitorColor.secondary, text: "本机终端连接已断开") {
                 resumeAction
             }
-        case .observer(let holder, let requesting, let error):
-            let text = if let error, !error.isEmpty { "未能获得控制权：\(error)" }
-                else if let holder, !holder.isEmpty { "正在旁观 · 只读（\(holder) 控制中）" }
-                else { "正在旁观 · 只读" }
+        case .observer(let holder, let requesting, let error, let mismatchedSize):
+            let text = TerminalSessionStatusBanner.observerBannerText(
+                holder: holder, error: error, mismatchedSize: mismatchedSize
+            )
             statusStrip(symbol: "eye", tint: MonitorColor.secondary, text: text) {
                 if requesting {
                     HStack(spacing: 5) {
@@ -190,11 +196,18 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
                     }
                     .foregroundStyle(MonitorColor.secondary).frame(minHeight: 28).accessibilityLabel("正在申请输入控制")
                 } else {
-                    actionButton(error == nil ? "申请控制" : "重新申请", systemImage: "hand.raised") {
+                    actionButton(error == nil ? "接管控制" : "重新申请", systemImage: "hand.raised") {
                         Task { _ = await activeSession.requestControl() }
                     }
                 }
             }
+
+        case .constrainedWritable(let remoteSize):
+            statusStrip(
+                symbol: "rectangle.arrowtriangle.2.inward",
+                tint: MonitorColor.secondary,
+                text: TerminalSessionStatusBanner.constrainedWritableBannerText(remoteSize: remoteSize)
+            ) { EmptyView() }
 
         case .historyOnly:
             statusStrip(symbol: "clock.arrow.circlepath", tint: MonitorColor.secondary, text: "上次画面 · 只读（可阅读、复制与搜索）") {

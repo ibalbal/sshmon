@@ -154,13 +154,19 @@ private final class BenchTransport: TerminalPTYTransport {
     }
 
     func write(_ data: Data, token: TerminalWriteToken) async {}
-    func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
-        sessionID == attachedInfo.sessionID && expectedGeneration == attachedInfo.shellGeneration
+    func claimControl(
+        forSessionID sessionID: String, expectedGeneration: UInt64,
+        expectedReplayLeg: UInt64, expectedArbitrationEpoch: UInt64,
+        size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool
+    ) async throws -> Bool {
+        _ = (expectedReplayLeg, expectedArbitrationEpoch)
+        return sessionID == attachedInfo.sessionID && expectedGeneration == attachedInfo.shellGeneration && isCurrent()
     }
     func writeImmediately(_ data: Data, forSessionID sessionID: String, token: TerminalWriteToken) async throws -> Bool {
         sessionID == attachedInfo.sessionID && token.generation == attachedInfo.shellGeneration
     }
-    func resize(_ size: TerminalSize) async {}
+    @discardableResult
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool { token.isCurrent() }
     func reconnectNow() async {}
     func detach() async { finishStream() }
     func close() async { finishStream() }

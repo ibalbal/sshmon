@@ -225,9 +225,10 @@ private final class GatingRecordingTransport: TerminalPTYTransport {
 
     func start(_ intent: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { return await inner.start(intent, permit: permit) }
     func write(_ data: Data, token: TerminalWriteToken) async { await inner.write(data, token: token) }
-    func claimControl(forSessionID id: String, expectedGeneration gen: UInt64, size: TerminalSize) async throws -> Bool { try await inner.claimControl(forSessionID: id, expectedGeneration: gen, size: size) }
+    func claimControl(forSessionID id: String, expectedGeneration gen: UInt64, expectedReplayLeg leg: UInt64, expectedArbitrationEpoch epoch: UInt64, size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool) async throws -> Bool { try await inner.claimControl(forSessionID: id, expectedGeneration: gen, expectedReplayLeg: leg, expectedArbitrationEpoch: epoch, size: size, isCurrent: isCurrent) }
     func writeImmediately(_ data: Data, forSessionID id: String, token: TerminalWriteToken) async throws -> Bool { try await inner.writeImmediately(data, forSessionID: id, token: token) }
-    func resize(_ size: TerminalSize) async { await inner.resize(size) }
+    @discardableResult
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool { await inner.resize(size, token: token) }
     func reconnectNow() async { await inner.reconnectNow() }
     func detach() async { await inner.detach() }
     func close() async { await inner.close() }

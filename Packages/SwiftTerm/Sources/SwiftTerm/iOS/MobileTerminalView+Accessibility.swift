@@ -7,6 +7,7 @@ struct MobileTerminalAccessibilityCacheKey: Equatable {
     let bindingGeneration: UInt64
     let textContentRevision: UInt64
     let isHistoryOnly: Bool
+    let viewportTransform: TerminalViewportTransform
 }
 
 // MARK: - VoiceOver Accessibility Projection (Strictly from TerminalPresentedSnapshot)
@@ -37,7 +38,8 @@ extension MobileTerminalView {
             sessionID: snapshot.sessionID,
             bindingGeneration: snapshot.bindingGeneration,
             textContentRevision: snapshot.textContentRevision,
-            isHistoryOnly: interactionContext.isHistoryOnly
+            isHistoryOnly: interactionContext.isHistoryOnly,
+            viewportTransform: snapshot.layout.viewportTransform
         )
         if nextKey == accessibilityCacheKey {
             // Cursor blink and pure theme/color changes keep `textContentRevision` unchanged,

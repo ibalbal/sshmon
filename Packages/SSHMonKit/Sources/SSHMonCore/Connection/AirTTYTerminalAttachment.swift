@@ -11,7 +11,7 @@ public actor AirTTYTerminalAttachment {
     private let name: String?
     private let labels: [String: String]
     private let requestContext: AirTTYConnectionRequestContext
-    private var size: TerminalSize
+    var size: TerminalSize
     #if DEBUG
     var beforeCommit: (@Sendable () async -> Void)?
     var handleBarrier: (@Sendable () async -> Void)?
@@ -80,10 +80,21 @@ public actor AirTTYTerminalAttachment {
     func setCloseOutcomeWaiter(_ waiter: (@Sendable () async -> Void)?) { closeOutcomeWaiter = waiter }
     func l1BufferMetrics() -> AirTTYStreamBufferMetrics? { (handle as? any AirTTYPTYHandshake)?.l1Metrics ?? lastL1Metrics }
 
-    public func resize(_ size: TerminalSize) async {
-        self.size = size
-        guard lifecycle?.whileLive() == true, !isDrainingOrTerminal, let handle else { return }
-        do { try await handle.resize(size) } catch { await propagateWriteFailure(error, on: handle) }
+    @discardableResult
+    public func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool {
+        guard lifecycle?.whileLive() == true, !isDrainingOrTerminal,
+              let target = handle as? any AirTTYPTYHandshake,
+              token.handleID == target.clientInstanceID,
+              token.isCurrent() else { return false }
+        do {
+            let sent = try await target.resize(size, token: token)
+            guard sent, handle?.clientInstanceID == target.clientInstanceID, token.isCurrent() else { return false }
+            self.size = size
+            return true
+        } catch {
+            await propagateWriteFailure(error, on: target)
+            return false
+        }
     }
 
     func propagateWriteFailure(_ error: any Error, on targetHandle: any PTYHandle) async {
@@ -172,9 +183,7 @@ public actor AirTTYTerminalAttachment {
                     if case .draining = phase { await completeDrainTermination() }
                     return
                 }
-                if case .attached = phase, size != requestedSize {
-                    do { try await opened.resize(size) } catch { await propagateWriteFailure(error, on: opened) }
-                }
+                _ = requestedSize
                 let exitCode = try await forwardOutput(from: handshake)
                 if case .draining = phase { await completeDrainTermination(); return }
                 guard case .attached = phase, !Task.isCancelled, !buffer.isAborted else { return }
@@ -416,6 +425,8 @@ public actor AirTTYTerminalAttachment {
             confirmedControl = state
         case .controlDenied(_, .close):
             cancelPendingClose()
+        case .outputSize, .replayLegChanged:
+            break
         default:
             break
         }

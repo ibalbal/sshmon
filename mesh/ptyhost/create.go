@@ -78,12 +78,17 @@ func (m *Host) GetOrCreate(
 	if starter == nil {
 		starter = StartWithSpec
 	}
-	ptyH, err := starter(opts.Cols, opts.Rows, cleanSpec)
+	cols, rows := opts.Cols, opts.Rows
+	ptyH, err := starter(cols, rows, cleanSpec)
 	if err != nil {
 		return nil, false, fmt.Errorf("start pty: %w", err)
 	}
+	// Start already applied a size. Learn it before the read loop so the
+	// initial bound matches the process, including ConPTY clamping or an SSH
+	// handshake resize. Later changes go through CommitSize.
+	cols, rows = appliedHandleSize(ptyH, cols, rows)
 	now := m.now()
-	sess := m.newSession(sessionID, caller, cleanSpec, cleanLabels, ptyH, res.ringCap, opts.WriteMode, opts.Cols, opts.Rows, now)
+	sess := m.newSession(sessionID, caller, cleanSpec, cleanLabels, ptyH, res.ringCap, opts.WriteMode, cols, rows, now)
 	sess.initInfo(caller, opts)
 
 	var raceExisting *Session
@@ -126,10 +131,10 @@ func normalizeCreateOptions(opts CreateOptions) (CreateOptions, error) {
 	if err != nil {
 		return CreateOptions{}, err
 	}
-	if opts.Cols == 0 {
+	if opts.Cols < 2 {
 		opts.Cols = 80
 	}
-	if opts.Rows == 0 {
+	if opts.Rows < 1 {
 		opts.Rows = 24
 	}
 	return opts, nil
@@ -228,7 +233,7 @@ func (m *Host) newSession(
 	} else if caller.UserID != "" {
 		shareScope = proto.PTYShareScopeAccount
 	}
-	return &Session{
+	sess := &Session{
 		id:              sessionID,
 		ownerUserID:     caller.UserID,
 		shareScope:      shareScope,
@@ -251,4 +256,8 @@ func (m *Host) newSession(
 		rows:            rows,
 		readLoopDone:    make(chan struct{}),
 	}
+	if cols >= 2 && rows >= 1 {
+		sess.sizeBounds = []outputSizeBound{{offset: 0, cols: cols, rows: rows}}
+	}
+	return sess
 }

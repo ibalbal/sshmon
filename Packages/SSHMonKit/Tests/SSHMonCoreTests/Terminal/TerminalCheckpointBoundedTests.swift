@@ -164,7 +164,7 @@ final class TerminalCheckpointBoundedTests: XCTestCase {
             await paused.wait(count: index + 1)
             let before = driver.checkpointController.dirtySequence
             switch index {
-            case 0: core.resize(.init(cols: 95, rows: 25))
+            case 0: await emit(.outputSize(cols: 95, rows: 25, atOffset: 0), core)
             case 1: await emit(.streamGap(resumeAt: 7), core)
             case 2: await emit(.output(makeSyntheticSegment("\u{1b}[", at: 7)), core)
             case 3: await emit(.output(makeSyntheticSegment("3", at: 7)), core)

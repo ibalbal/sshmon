@@ -6,6 +6,7 @@ public enum AirTTYPTYControlType: String, Codable, CaseIterable, Sendable {
     case shellReplaced
     case inputDropped
     case outputGeneration
+    case outputSize
     case ackShellGeneration
     case replayBoundary
     case closeDenied
@@ -65,7 +66,9 @@ public struct AirTTYPTYControlPayload: Codable, Hashable, Sendable {
     public let yourAttachmentID: UInt64?
     public let yourRole: String?
     public let controlLease: String?
+    /// Informational only on `presence_update` (for session lists); clients must never mutate grid from this.
     public let cols: UInt16?
+    /// Informational only on `presence_update` (for session lists); clients must never mutate grid from this.
     public let rows: UInt16?
     public let baseOffset: UInt64?
     public let currentOffset: UInt64?
@@ -144,6 +147,51 @@ public struct AirTTYPTYOutputGenerationControlMessage: Codable, Hashable, Sendab
         }
         type = decodedType
         shellGeneration = try fields.decode(UInt64.self, forKey: .shellGeneration)
+        atOffset = try fields.decode(UInt64.self, forKey: .atOffset)
+    }
+}
+
+/// In-band authoritative PTY grid size marker (`type == "outputSize"`, explicit 0 for `atOffset`).
+public struct AirTTYPTYOutputSizeControlMessage: Codable, Hashable, Sendable, Equatable {
+    public let type: AirTTYPTYControlType
+    public let cols: Int
+    public let rows: Int
+    public let atOffset: UInt64
+
+    public init(cols: Int, rows: Int, atOffset: UInt64) {
+        self.type = .outputSize
+        self.cols = cols
+        self.rows = rows
+        self.atOffset = atOffset
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type, cols, rows, atOffset
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedType = try fields.decode(AirTTYPTYControlType.self, forKey: .type)
+        guard decodedType == .outputSize else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: fields, debugDescription: "Expected outputSize control type"
+            )
+        }
+        let decodedCols = try fields.decode(Int.self, forKey: .cols)
+        let decodedRows = try fields.decode(Int.self, forKey: .rows)
+        guard decodedCols >= 2, decodedCols <= Int(UInt16.max) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .cols, in: fields, debugDescription: "PTY outputSize cols must be in 2...65535"
+            )
+        }
+        guard decodedRows >= 1, decodedRows <= Int(UInt16.max) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .rows, in: fields, debugDescription: "PTY outputSize rows must be in 1...65535"
+            )
+        }
+        type = decodedType
+        cols = decodedCols
+        rows = decodedRows
         atOffset = try fields.decode(UInt64.self, forKey: .atOffset)
     }
 }
@@ -261,6 +309,7 @@ public enum AirTTYPTYControlMessage: Codable, Hashable, Sendable {
     case route(AirTTYPTYRouteControlMessage)
     case replayBoundary(AirTTYPTYReplayBoundaryControlMessage)
     case outputGeneration(AirTTYPTYOutputGenerationControlMessage)
+    case outputSize(AirTTYPTYOutputSizeControlMessage)
     case ackShellGeneration(AirTTYPTYAckShellGenerationControlMessage)
     case closeDenied(AirTTYPTYCloseDeniedControlMessage)
     case managed(AirTTYPTYControlPayload)
@@ -279,6 +328,8 @@ public enum AirTTYPTYControlMessage: Codable, Hashable, Sendable {
             self = .replayBoundary(try AirTTYPTYReplayBoundaryControlMessage(from: decoder))
         case .outputGeneration:
             self = .outputGeneration(try AirTTYPTYOutputGenerationControlMessage(from: decoder))
+        case .outputSize:
+            self = .outputSize(try AirTTYPTYOutputSizeControlMessage(from: decoder))
         case .ackShellGeneration:
             self = .ackShellGeneration(try AirTTYPTYAckShellGenerationControlMessage(from: decoder))
         case .closeDenied:
@@ -327,6 +378,12 @@ public enum AirTTYPTYControlMessage: Codable, Hashable, Sendable {
                 throw AirTTYConnectionHTTP.protocolError("Invalid PTY output shell generation")
             }
             required = ["pty.outputGeneration", "pty.shellGeneration"]
+        case .outputSize(let size):
+            guard size.cols >= 2, size.cols <= Int(UInt16.max),
+                  size.rows >= 1, size.rows <= Int(UInt16.max) else {
+                throw AirTTYConnectionHTTP.protocolError("Invalid PTY output size dimensions")
+            }
+            required = ["pty.outputSize"]
         case .ackShellGeneration(let ack):
             guard ack.shellGeneration > 0 else {
                 throw AirTTYConnectionHTTP.protocolError("Invalid PTY shell generation ack")
@@ -376,6 +433,7 @@ public enum AirTTYPTYControlMessage: Codable, Hashable, Sendable {
         case .route(let payload): try payload.encode(to: encoder)
         case .replayBoundary(let payload): try payload.encode(to: encoder)
         case .outputGeneration(let payload): try payload.encode(to: encoder)
+        case .outputSize(let payload): try payload.encode(to: encoder)
         case .ackShellGeneration(let payload): try payload.encode(to: encoder)
         case .closeDenied(let payload): try payload.encode(to: encoder)
         case .managed(let payload): try payload.encode(to: encoder)

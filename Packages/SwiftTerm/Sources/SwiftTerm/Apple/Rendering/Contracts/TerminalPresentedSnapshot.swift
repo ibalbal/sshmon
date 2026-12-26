@@ -224,27 +224,24 @@ public struct TerminalPresentedSnapshot: Equatable, Sendable {
         visibleLines.first { $0.historyRow == historyRow }
     }
 
-    /// Maps a top-down point into an exact history-anchored cell hit using each line's unified
-    /// `TerminalPresentedLineTransform` (respecting DEC scaling, pixel rounding, overscan, and `clipRect`).
+    /// Maps a top-down view point into an exact history-anchored cell hit using each line's unified
+    /// `TerminalPresentedLineTransform` (respecting viewport scaling/panning, DEC scaling, pixel rounding,
+    /// overscan, and `clipRect`). Returns `nil` when `clipRect` is empty.
     public func hitTest(point: TerminalPoint) -> TerminalHitTestResult? {
-        guard !visibleLines.isEmpty else { return nil }
-        let effectivePoint: TerminalPoint
-        if !clipRect.isEmpty {
-            let maxX = max(clipRect.minX, clipRect.maxX - 1e-6)
-            let maxY = max(clipRect.minY, clipRect.maxY - 1e-6)
-            effectivePoint = TerminalPoint(
-                x: min(max(point.x, clipRect.minX), maxX),
-                y: min(max(point.y, clipRect.minY), maxY)
-            )
-        } else {
-            effectivePoint = point
-        }
+        guard !visibleLines.isEmpty, !clipRect.isEmpty else { return nil }
+        let maxX = max(clipRect.minX, clipRect.maxX - 1e-6)
+        let maxY = max(clipRect.minY, clipRect.maxY - 1e-6)
+        let effectiveViewPoint = TerminalPoint(
+            x: min(max(point.x, clipRect.minX), maxX),
+            y: min(max(point.y, clipRect.minY), maxY)
+        )
+        let gridPoint = layout.viewportTransform.viewToGrid(effectiveViewPoint)
 
         let matchedLine: TerminalPresentedLine
-        if let containing = visibleLines.first(where: { effectivePoint.y >= $0.lineRect.minY && effectivePoint.y < $0.lineRect.maxY }) {
+        if let containing = visibleLines.first(where: { effectiveViewPoint.y >= $0.lineRect.minY && effectiveViewPoint.y < $0.lineRect.maxY }) {
             matchedLine = containing
         } else {
-            let targetViewportRow = layout.viewportRow(atPointY: effectivePoint.y)
+            let targetViewportRow = layout.viewportRow(atPointY: gridPoint.y)
             if let exact = line(forViewportRow: targetViewportRow) {
                 matchedLine = exact
             } else if let first = visibleLines.first, targetViewportRow < first.viewportRow {
@@ -256,7 +253,7 @@ public struct TerminalPresentedSnapshot: Equatable, Sendable {
             }
         }
 
-        let rawCol = matchedLine.lineTransform.clampedColumn(atPointX: effectivePoint.x, layout: layout)
+        let rawCol = matchedLine.lineTransform.clampedColumn(atGridPointX: gridPoint.x, layout: layout)
         let mapping = matchedLine.mapping(forColumn: rawCol)
         let col = mapping?.column ?? rawCol
         let span = mapping?.columnSpan ?? 1
@@ -276,6 +273,27 @@ public struct TerminalPresentedSnapshot: Equatable, Sendable {
             columnSpan: span,
             logicalLineID: matchedLine.logicalLineID,
             logicalCellOffset: matchedLine.logicalCellOffset + col
+        )
+    }
+
+    /// Maps a top-down view point to authoritative cell and SGR-Pixel (DECSET 1016) coordinates.
+    /// Subtracts viewport padding and row-0 origin so the top-left of cell `(0, 0)` maps to pixel `(0, 0)`,
+    /// clamped strictly within the authoritative grid extent.
+    public func mouseCoordinates(atViewPoint point: TerminalPoint) -> (col: Int, row: Int, pixelX: Int, pixelY: Int)? {
+        guard let hit = hitTest(point: point) else { return nil }
+        let maxX = max(clipRect.minX, clipRect.maxX - 1e-6)
+        let maxY = max(clipRect.minY, clipRect.maxY - 1e-6)
+        let clampedView = TerminalPoint(
+            x: min(max(point.x, clipRect.minX), maxX),
+            y: min(max(point.y, clipRect.minY), maxY)
+        )
+        let gridPoint = layout.viewportTransform.viewToGrid(clampedView)
+        let pixels = layout.sgrPixelCoordinates(forGridPoint: gridPoint)
+        return (
+            col: max(0, min(max(0, layout.columns - 1), hit.column)),
+            row: max(0, min(max(0, layout.rows - 1), hit.viewportRow)),
+            pixelX: pixels.pixelX,
+            pixelY: pixels.pixelY
         )
     }
 

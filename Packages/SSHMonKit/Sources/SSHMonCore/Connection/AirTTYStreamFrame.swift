@@ -137,6 +137,12 @@ extension AirTTYTerminalEvent {
             return try Self.encodedJSONByteCount(StreamGapCostPayload(baseOffset: resumeAt), using: encoder)
         case .replayEnded(let at):
             return try Self.encodedJSONByteCount(ReplayEndedCostPayload(at: at), using: encoder)
+        case .replayLegChanged(let leg, let inReplay):
+            return try Self.encodedJSONByteCount(ReplayLegChangedCostPayload(leg: leg, inReplay: inReplay), using: encoder)
+        case .outputSize(let cols, let rows, let atOffset):
+            return try Self.encodedJSONByteCount(
+                AirTTYPTYOutputSizeControlMessage(cols: cols, rows: rows, atOffset: atOffset), using: encoder
+            )
         case .shellReplaced(let generation):
             return try Self.encodedJSONByteCount(ShellReplacedCostPayload(shellGeneration: generation), using: encoder)
         case .routeChanged(let route):
@@ -222,6 +228,12 @@ private struct StreamGapCostPayload: Encodable {
 private struct ReplayEndedCostPayload: Encodable {
     let type = "replayEnded"
     let at: UInt64
+}
+
+private struct ReplayLegChangedCostPayload: Encodable {
+    let type = "replayLegChanged"
+    let leg: UInt64
+    let inReplay: Bool
 }
 
 private struct ShellReplacedCostPayload: Encodable {

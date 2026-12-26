@@ -82,7 +82,34 @@ extension SSHShellView {
 
     func cancelMomentumScrolling() {
         momentumSuppressedUntilNextTrackpadBegin = true
-        activeScrollGestureTargetsRemoteMouse = nil
+        activeScrollGestureDestination = nil
+    }
+
+    /// Applies local 2D viewport panning against the surface's live requested pan offset
+    /// (`panOffset` in `[0, maxPanOffset]`), settles gesture interaction lifecycle unconditionally on
+    /// gesture end, and returns any unconsumed vertical scroll delta for scrollback continuation.
+    @discardableResult
+    func applyLocalViewportPan(
+        deltaPointsX: Double,
+        deltaPointsY: Double,
+        isTrackpadGesture: Bool,
+        ended: Bool
+    ) -> (panned: Bool, residualDeltaY: Double) {
+        let safeX = deltaPointsX.isFinite ? deltaPointsX : 0.0
+        let safeY = deltaPointsY.isFinite ? deltaPointsY : 0.0
+        // Positive scroll-wheel delta pans up/left (decreasing panOffset); negative pans down/right.
+        let consumedPan = surfaceHost?.adjustViewportPanOffset(deltaX: -safeX, deltaY: -safeY) ?? .zero
+        let moved = abs(consumedPan.x) > 1e-4 || abs(consumedPan.y) > 1e-4
+        let residualDeltaY = safeY + consumedPan.y
+        if ended {
+            surfaceHost?.updateInteraction(.interactiveGesture(false))
+        } else if isTrackpadGesture && moved {
+            surfaceHost?.updateInteraction(.interactiveGesture(true))
+        }
+        if moved {
+            notifyViewport()
+        }
+        return (moved, residualDeltaY)
     }
 
     /// 1:1 trackpad smooth scrolling maintaining zero-reshape `subrowOffset` in points and crossing
@@ -155,6 +182,10 @@ extension SSHShellView {
 
     func returnToLatest() {
         alignViewportToRows()
+        let maxPanY = currentViewportTransform.maxPanOffset.y
+        if maxPanY > 1e-4 {
+            _ = surfaceHost?.adjustViewportPanOffset(deltaX: 0, deltaY: maxPanY)
+        }
         driver?.scroll(.toBottom)
         (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
         notifyViewport()

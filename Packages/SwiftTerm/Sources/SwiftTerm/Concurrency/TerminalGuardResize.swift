@@ -30,9 +30,15 @@ public struct TerminalGuardConfigurationUpdate: Sendable, Equatable {
 
 public struct TerminalGuardConfigurationCommitResult: Sendable, Equatable {
     public let gridChanged: Bool
+    public let scrollbackChanged: Bool
     public let appliedCols: Int
     public let appliedRows: Int
     public let anythingChanged: Bool
+
+    public init(gridChanged: Bool, scrollbackChanged: Bool = false, appliedCols: Int, appliedRows: Int, anythingChanged: Bool) {
+        self.gridChanged = gridChanged; self.scrollbackChanged = scrollbackChanged
+        self.appliedCols = appliedCols; self.appliedRows = appliedRows; self.anythingChanged = anythingChanged
+    }
 }
 
 extension TerminalStateGuard {
@@ -104,7 +110,7 @@ extension TerminalStateGuard {
         gridStage: (snap: ResizeStageSnapshot, staged: StagedResizeBuffers)?,
         stagedImages: [TerminalGuardImages.StagedRelayoutEntry], hasVirtual: Bool,
         retiredBuffers: inout [Any]
-    ) -> Bool {
+    ) -> (anythingChanged: Bool, scrollbackChanged: Bool) {
         if metricsChanged, let nextMetrics = update.cellMetrics { owner.cellMetrics = nextMetrics }
         var gridChanged = false
         if let gridStage {
@@ -130,7 +136,10 @@ extension TerminalStateGuard {
             }
             if relaidOut || hasVirtual { owner.images.bumpPlacementRevision() }
         }
-        return metricsChanged || gridChanged || paletteChanged || cursorChanged || scrollbackChanged
+        return (
+            anythingChanged: metricsChanged || gridChanged || paletteChanged || cursorChanged || scrollbackChanged,
+            scrollbackChanged: scrollbackChanged
+        )
     }
 
     /// Applies an ordered engine configuration update against the actual terminal state.
@@ -157,6 +166,7 @@ extension TerminalStateGuard {
         var hasVirtual = false
         var needsStagedCommit = false
         var anythingChanged = false
+        var scrollbackChanged = false
         var shouldNotify = false
         var deferredCleanup: [Any] = []
 
@@ -184,7 +194,7 @@ extension TerminalStateGuard {
                 }
             }
 
-            anythingChanged = commitOrderedConfigLocked(
+            let outcome = commitOrderedConfigLocked(
                 update,
                 terminal: terminal,
                 metricsChanged: metricsChanged,
@@ -193,6 +203,8 @@ extension TerminalStateGuard {
                 hasVirtual: hasVirtual,
                 retiredBuffers: &deferredCleanup
             )
+            anythingChanged = outcome.anythingChanged
+            scrollbackChanged = outcome.scrollbackChanged
             if anythingChanged {
                 let publication = finishParserTransactionLocked(terminal)
                 shouldNotify = publication.shouldNotify
@@ -204,7 +216,8 @@ extension TerminalStateGuard {
             withExtendedLifetime(deferredCleanup) {}
             if shouldNotify { notifyContentInvalidated() }
             return TerminalGuardConfigurationCommitResult(
-                gridChanged: false, appliedCols: appliedCols, appliedRows: appliedRows, anythingChanged: anythingChanged
+                gridChanged: false, scrollbackChanged: scrollbackChanged,
+                appliedCols: appliedCols, appliedRows: appliedRows, anythingChanged: anythingChanged
             )
         }
 
@@ -236,7 +249,7 @@ extension TerminalStateGuard {
             defer { owner.readingContent = false }
             let gridStage: (snap: ResizeStageSnapshot, staged: StagedResizeBuffers)? =
                 if let snap = stageSnapshot, let stagedResize { (snap, stagedResize) } else { nil }
-            anythingChanged = commitOrderedConfigLocked(
+            let outcome = commitOrderedConfigLocked(
                 update,
                 terminal: terminal,
                 metricsChanged: metricsChanged,
@@ -245,6 +258,8 @@ extension TerminalStateGuard {
                 hasVirtual: hasVirtual,
                 retiredBuffers: &retiredBuffers
             )
+            anythingChanged = outcome.anythingChanged
+            scrollbackChanged = outcome.scrollbackChanged
             if anythingChanged {
                 let publication = finishParserTransactionLocked(terminal)
                 shouldNotify = publication.shouldNotify
@@ -257,6 +272,7 @@ extension TerminalStateGuard {
         if shouldNotify { notifyContentInvalidated() }
         return TerminalGuardConfigurationCommitResult(
             gridChanged: stageSnapshot != nil,
+            scrollbackChanged: scrollbackChanged,
             appliedCols: appliedCols,
             appliedRows: appliedRows,
             anythingChanged: anythingChanged

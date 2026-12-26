@@ -37,7 +37,7 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
     var layoutRevisionCounter: UInt64 = 0
     private var presentedBindingIdentity: TerminalBindingIdentity = .unbound
 
-    public private(set) var presentationState: TerminalPresentationState
+    public internal(set) var presentationState: TerminalPresentationState
     private let viewportClip: TerminalRect?
     public private(set) var surfacePolicy: TerminalSurfacePolicyState
     public internal(set) var contentInsets: TerminalEdgeInsets
@@ -114,6 +114,9 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
         initialPresentation.layout.layout = resolvedLayout
         initialPresentation.transform.drawableSize = resolvedLayout.drawableSize
         initialPresentation.transform.contentInsets = resolvedLayout.contentInsets
+        if initialPresentation.transform.minViewportScale <= 0 {
+            initialPresentation.transform.minViewportScale = Self.viewportMinScale(for: initialPresentation.layout.font)
+        }
         self.presentationState = initialPresentation
         self.layoutRevisionCounter = resolvedLayout.revision
 
@@ -411,6 +414,11 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
         }
         if presentationState.transform.contentInsets != nextLayout.layout.contentInsets {
             presentationState.transform.contentInsets = nextLayout.layout.contentInsets
+            transformChanged = true
+        }
+        let nextMinScale = Self.viewportMinScale(for: nextLayout.font)
+        if abs(presentationState.transform.minViewportScale - nextMinScale) > 1e-6 {
+            presentationState.transform.minViewportScale = nextMinScale
             transformChanged = true
         }
         if transformChanged {

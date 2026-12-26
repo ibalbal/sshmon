@@ -50,6 +50,10 @@ final class SSHShellView: NSView, FloatingDragExcluding {
             && activeSelectionSceneRevision == snapshot.sceneRevision
     }
 
+    var currentViewportTransform: TerminalViewportTransform {
+        latestPresentedSnapshot?.layout.viewportTransform ?? .identity
+    }
+
     var rowHeight: CGFloat {
         if let snap = latestPresentedSnapshot {
             return max(8, CGFloat(snap.layout.cellMetrics.heightPoints))
@@ -136,15 +140,29 @@ final class SSHShellView: NSView, FloatingDragExcluding {
         isDarkAppearance: true,
         accessibility: .default
     )
-    var currentLayout: TerminalLayoutSnapshot = .default
+    var currentLayout: TerminalLayoutSnapshot = .default {
+        didSet {
+            let previous = TerminalSize(cols: max(2, oldValue.columns), rows: max(1, oldValue.rows))
+            let next = TerminalSize(cols: max(2, currentLayout.columns), rows: max(1, currentLayout.rows))
+            if previous != next {
+                localViewportSizeChanged?(next)
+            }
+        }
+    }
     var layoutRevision: UInt64 = 0
     var appearanceRevision: UInt64 = 0
     var engineConfigRevision: UInt64 = 0
     var inputEventSequence: UInt64 = 0
+    enum ScrollGestureDestination: Equatable {
+        case remoteMouse
+        case localHorizontalPan
+        case localPanOrScroll
+    }
+
     var subrowOffset: Double = 0
     var scrollAccumulator = TerminalScrollAccumulator()
     var momentumSuppressedUntilNextTrackpadBegin = false
-    var activeScrollGestureTargetsRemoteMouse: Bool?
+    var activeScrollGestureDestination: ScrollGestureDestination?
 
     // MARK: - View-Owned Transient Interaction State
 
@@ -182,6 +200,7 @@ final class SSHShellView: NSView, FloatingDragExcluding {
     // MARK: - UI Coordination Callbacks (Wired by Session/Window Hosts)
 
     var viewportChanged: (() -> Void)?
+    var localViewportSizeChanged: ((TerminalSize) -> Void)?
     var selectionDidChange: ((Bool) -> Void)?
     var fontAdjustment: ((CGFloat) -> Void)?
     var resetFontRequested: (() -> Void)?
@@ -347,6 +366,17 @@ final class SSHShellView: NSView, FloatingDragExcluding {
             reportFocusChange(false)
         }
         return resigned
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if let hostedView = surfaceHost?.hostedSurfaceView, hostedView.frame != bounds {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            hostedView.frame = bounds
+            CATransaction.commit()
+        }
+        recomputeLayoutAndCommitIfNeeded(force: false)
     }
 
     override func layout() {

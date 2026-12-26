@@ -339,6 +339,7 @@ public enum MobileTerminalSessionControllerTests {
             replayFrom: 0, replayUntil: 0, shellGeneration: 1, replacedSession: false, accessScope: .owner
         )))
         await transport.inject(.controlChanged(.init(role: .controller, writeMode: "exclusive")))
+        await transport.inject(.outputSize(cols: ctrl.currentCols, rows: ctrl.currentRows, atOffset: 0))
         let lineBytes = Data("hello world theme test\r\n".utf8)
         await transport.inject(.output(.init(
             bytes: lineBytes, kind: .live, offsets: 0..<UInt64(lineBytes.count), shellGeneration: 1

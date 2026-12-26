@@ -3,9 +3,9 @@ package connsvc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
-	"sync/atomic"
 
 	"golang.org/x/crypto/ssh"
 
@@ -104,11 +104,15 @@ type sshCorePTY struct {
 	pipe    *sshGenPipe
 	done    chan struct{}
 	started chan struct{}
-	size    atomic.Uint32
-	leg     atomic.Pointer[sshPTYLeg]
-	session *ptyhost.Session
-	code    int
-	failure error
+	// legMu is a leaf lock protecting desired, lastApplied, and the active leg.
+	// Never perform network/SSH I/O or acquire Session locks while holding legMu.
+	legMu       sync.Mutex
+	desired     uint32
+	lastApplied uint32
+	leg         *sshPTYLeg
+	session     *ptyhost.Session
+	code        int
+	failure     error
 
 	// Service.mu serializes binding with replay of the current route and state.
 	attached map[*session]bool
@@ -120,17 +124,59 @@ type sshCorePTY struct {
 }
 
 var (
-	_ ptyhost.Handle           = (*sshCorePTY)(nil)
-	_ ptyhost.GenerationReader = (*sshCorePTY)(nil)
-	_ ptyhost.GenerationWriter = (*sshCorePTY)(nil)
+	_ ptyhost.Handle              = (*sshCorePTY)(nil)
+	_ ptyhost.AppliedSizeReporter = (*sshCorePTY)(nil)
+	_ ptyhost.GenerationReader    = (*sshCorePTY)(nil)
+	_ ptyhost.GenerationWriter    = (*sshCorePTY)(nil)
 )
+
+func (h *sshCorePTY) storeDesiredSize(cols, rows uint16) {
+	if cols < 2 || rows < 1 {
+		return
+	}
+	h.legMu.Lock()
+	h.desired = ptySize(int(cols), int(rows))
+	h.legMu.Unlock()
+}
+
+func (h *sshCorePTY) desiredSize() uint32 {
+	h.legMu.Lock()
+	defer h.legMu.Unlock()
+	return h.desired
+}
+
+func (h *sshCorePTY) currentLeg() *sshPTYLeg {
+	h.legMu.Lock()
+	defer h.legMu.Unlock()
+	return h.leg
+}
+
+func (h *sshCorePTY) installLeg(leg *sshPTYLeg) {
+	h.legMu.Lock()
+	h.leg = leg
+	if leg != nil && leg.applied != 0 {
+		h.lastApplied = leg.applied
+	}
+	h.legMu.Unlock()
+}
+
+func (h *sshCorePTY) clearLeg(expect *sshPTYLeg) *sshPTYLeg {
+	h.legMu.Lock()
+	defer h.legMu.Unlock()
+	if expect != nil && h.leg != expect {
+		return nil
+	}
+	prev := h.leg
+	h.leg = nil
+	return prev
+}
 
 func (h *sshCorePTY) matches(entry *session) bool {
 	return entry.plan.Candidates[0].Engine == proto.EngineSSHCore && sameHostedTarget(entry.target, h.plan.Target)
 }
 
 func (h *sshCorePTY) client() *sshcore.PooledClient {
-	if leg := h.leg.Load(); leg != nil {
+	if leg := h.currentLeg(); leg != nil {
 		return leg.pc
 	}
 	return nil
@@ -150,7 +196,7 @@ func (h *sshCorePTY) Read(p []byte) (int, error) {
 }
 
 func (h *sshCorePTY) Write(p []byte) (int, error) {
-	if leg := h.leg.Load(); leg != nil {
+	if leg := h.currentLeg(); leg != nil {
 		return leg.input.Write(p)
 	}
 	// Q40: never carry input across an SSH shell boundary.
@@ -158,30 +204,61 @@ func (h *sshCorePTY) Write(p []byte) (int, error) {
 }
 
 func (h *sshCorePTY) WriteGeneration(p []byte, gen uint64) (int, error) {
-	leg := h.leg.Load()
+	leg := h.currentLeg()
 	if leg == nil || leg.gen != gen {
 		return 0, io.ErrClosedPipe
 	}
 	return leg.input.Write(p)
 }
 func (h *sshCorePTY) Resize(cols, rows uint16) error {
-	if cols == 0 || rows == 0 {
-		return nil
-	}
-	if h.size.Swap(ptySize(int(cols), int(rows))) == ptySize(int(cols), int(rows)) {
-		return nil
-	}
-	return h.RefreshSize(cols, rows)
+	return h.applySize(cols, rows, false)
 }
 func (h *sshCorePTY) RefreshSize(cols, rows uint16) error {
-	if cols > 0 && rows > 0 {
-		h.size.Store(ptySize(int(cols), int(rows)))
+	return h.applySize(cols, rows, true)
+}
+
+// applySize stores the intent, then sends window-change when a leg is live.
+// A matching applied size on the current leg skips window-change unless refresh
+// is set. No live leg returns ErrPTYSizeDeferred after storing the intent so
+// the session never publishes an unapplied size.
+func (h *sshCorePTY) applySize(cols, rows uint16, refresh bool) error {
+	if cols < 2 || rows < 1 {
+		return fmt.Errorf("pty size %dx%d is below the minimum", cols, rows)
 	}
-	if leg := h.leg.Load(); leg != nil {
-		size := h.size.Load()
-		return leg.session.WindowChange(int(uint16(size)), int(size>>16))
+	desired := ptySize(int(cols), int(rows))
+	h.legMu.Lock()
+	h.desired = desired
+	leg := h.leg
+	alreadyApplied := leg != nil && leg.applied == desired
+	h.legMu.Unlock()
+	if leg == nil {
+		return ptyhost.ErrPTYSizeDeferred
 	}
+	if !refresh && alreadyApplied {
+		return nil
+	}
+	if err := leg.session.WindowChange(int(rows), int(cols)); err != nil {
+		return err
+	}
+	h.legMu.Lock()
+	if h.leg == leg {
+		leg.applied = desired
+		h.lastApplied = desired
+	}
+	h.legMu.Unlock()
 	return nil
+}
+
+func (h *sshCorePTY) AppliedPTYSize() (uint16, uint16) {
+	h.legMu.Lock()
+	defer h.legMu.Unlock()
+	size := h.lastApplied
+	if h.leg != nil && h.leg.applied != 0 {
+		size = h.leg.applied
+	} else if size == 0 {
+		size = h.desired
+	}
+	return uint16(size >> 16), uint16(size)
 }
 func (h *sshCorePTY) Wait() int  { <-h.done; return h.code }
 func (h *sshCorePTY) Terminate() { h.cancel(nil); h.pipe.close() }
@@ -266,7 +343,9 @@ func (h *sshCorePTY) run(ready <-chan *ptyhost.Session) {
 	defer stop()
 	select {
 	case <-h.ctx.Done():
-		h.leg.Swap(nil).close()
+		if leg := h.clearLeg(nil); leg != nil {
+			leg.close()
+		}
 		return
 	case h.session = <-ready:
 	}
@@ -302,9 +381,9 @@ func (h *sshCorePTY) run(ready <-chan *ptyhost.Session) {
 	close(h.started)
 	go life.RunRTTRefresh(h.ctx, h.id)
 	for {
-		leg := h.leg.Load()
+		leg := h.currentLeg()
 		code, err := h.runLeg(leg)
-		h.leg.Store(nil)
+		h.clearLeg(leg)
 		if shouldInvalidateSSHPoolOnSessionError(leg.pc, err) {
 			leg.pc.Invalidate()
 		}
@@ -314,7 +393,7 @@ func (h *sshCorePTY) run(ready <-chan *ptyhost.Session) {
 			return
 		}
 		if err = life.RunReconnect(h.ctx, h.id, conn.ToAPIError(err, ""), nil); err != nil {
-			if pending := h.leg.Swap(nil); pending != nil {
+			if pending := h.clearLeg(nil); pending != nil {
 				pending.close()
 			}
 			h.code, h.failure = 1, err

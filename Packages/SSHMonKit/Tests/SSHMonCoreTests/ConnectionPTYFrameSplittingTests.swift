@@ -22,6 +22,7 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
             let payload = streamFrame(8, session)
                 + streamFrame(8, try wireFixture("stream.pty.route.json"))
                 + streamFrame(8, try AirTTYConnectionJSON.makeEncoder().encode(AirTTYPTYOutputGenerationControlMessage(shellGeneration: 1, atOffset: 0)))
+                + (try AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0))
                 // Priority shellReplaced arrives BEFORE gen-1 backlog bytes drain.
                 + streamFrame(8, try wireFixture("p2/pty.control.shellReplaced.json"))
                 + streamFrame(1, Data("old".utf8))
@@ -40,6 +41,7 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
             _ = try await puller.next("attached")
             try await puller.expect(.controlChanged(Self.controllerState), "controlChanged")
             try await puller.expect(.replayEnded(at: 0), "replayEnded")
+            try await puller.expect(.outputSize(cols: 80, rows: 24, atOffset: 0), "outputSize")
             try await puller.expect(.shellReplaced(generation: 2), "shellReplaced 2")
             try await puller.expect(.output(.init(bytes: Data("old".utf8), kind: .live, offsets: 0..<3, shellGeneration: 1)), "old gen 1")
             try await puller.expect(.output(.init(bytes: Data("new".utf8), kind: .live, offsets: 3..<6, shellGeneration: 2)), "new gen 2")
@@ -67,6 +69,10 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
         XCTAssertEqual(gapEvents, [.streamGap(resumeAt: 100)])
         try splitter.applyOutputGeneration(.init(shellGeneration: 1, atOffset: 100))
         try splitter.applyOutputGeneration(.init(shellGeneration: 2, atOffset: 103))
+        XCTAssertEqual(
+            try splitter.applyOutputSize(.init(cols: 80, rows: 24, atOffset: 100)),
+            [.outputSize(cols: 80, rows: 24, atOffset: 100)]
+        )
 
         let events = try splitter.splitData(Data("RR1234567".utf8))
         XCTAssertEqual(events, [
@@ -95,6 +101,7 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
             + streamFrame(8, try AirTTYConnectionJSON.makeEncoder().encode(
                 AirTTYPTYOutputGenerationControlMessage(shellGeneration: 1, atOffset: 0)
             ))
+            + (try AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0))
             + streamFrame(1, bigPayload)
             + streamFrame(3, Data(#"{"exitCode":0}"#.utf8))
         await server.enqueue(scriptUpgrade("pty"), .upgrade(wirePayload))
@@ -132,10 +139,10 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
             case .replayEnded(let at):
                 XCTAssertEqual(at, expectedOffset)
                 replayEndedOffsets.append(at)
-            case .attached, .controlChanged, .ended(exitCode: 0, error: nil):
+            case .attached, .controlChanged, .outputSize, .ended(exitCode: 0, error: nil):
                 break
             case .streamGap, .shellReplaced, .routeChanged, .controlDenied,
-                 .reconnecting, .reconnected, .input, .daemonRestarting, .reconnectFailed, .ended:
+                 .reconnecting, .reconnected, .input, .daemonRestarting, .reconnectFailed, .replayLegChanged, .ended:
                 XCTFail("Unexpected event during 1 MiB split: \(event)")
             }
         }
@@ -202,6 +209,7 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
             + streamFrame(8, try AirTTYConnectionJSON.makeEncoder().encode(
                 AirTTYPTYOutputGenerationControlMessage(shellGeneration: 1, atOffset: 0)
             ))
+            + (try AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0))
             + streamFrame(1, Data("a".utf8))
             + streamFrame(8, try wireFixture("p2/pty.control.inputDropped.json"))
             + streamFrame(1, Data("b".utf8))
@@ -221,6 +229,7 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
         XCTAssertEqual(Array(events.dropFirst()), [
             .controlChanged(Self.controllerState),
             .replayEnded(at: 0),
+            .outputSize(cols: 80, rows: 24, atOffset: 0),
             .output(.init(bytes: Data("a".utf8), kind: .live, offsets: 0..<1, shellGeneration: 1)),
             .input(.discarded(bytes: 7)),
             .output(.init(bytes: Data("b".utf8), kind: .live, offsets: 1..<2, shellGeneration: 1)),
@@ -244,6 +253,7 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
                 + streamFrame(8, try AirTTYConnectionJSON.makeEncoder().encode(
                     AirTTYPTYOutputGenerationControlMessage(shellGeneration: 1, atOffset: 0)
                 ))
+                + (try AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0))
                 + streamFrame(1, Data("hello".utf8))
                 + streamFrame(3, Data(#"{"exitCode":0}"#.utf8))
             await server.enqueue(scriptUpgrade("pty"), .upgrade(frames))
@@ -264,6 +274,7 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
                 var received: [AirTTYTerminalEvent] = []
                 for await event in ordered { received.append(event) }
                 XCTAssertEqual(received, [
+                    .outputSize(cols: 80, rows: 24, atOffset: 0),
                     .output(.init(bytes: Data("hello".utf8), kind: .live, offsets: 0..<5, shellGeneration: 1))
                 ])
             } else {
@@ -341,6 +352,7 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
         )
         var splitter = try AirTTYPTYFrameSplitter(session: session)
         try splitter.applyOutputGeneration(.init(shellGeneration: 1, atOffset: 0))
+        _ = try splitter.applyOutputSize(.init(cols: 80, rows: 24, atOffset: 0))
 
         // Fill up to maxPendingGenerationBoundaries distinct future boundaries.
         let limit = AirTTYPTYFrameSplitter.maxPendingGenerationBoundaries
@@ -417,6 +429,7 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
         )
         var splitter = try AirTTYPTYFrameSplitter(session: session)
         try splitter.applyOutputGeneration(.init(shellGeneration: 1, atOffset: 0))
+        _ = try splitter.applyOutputSize(.init(cols: 80, rows: 24, atOffset: 0))
 
         // Consume 120 sequential boundaries in batches to exercise cursor advancement & compaction.
         var nextOffset: UInt64 = 0
@@ -455,10 +468,7 @@ final class ConnectionPTYFrameSplittingTests: XCTestCase {
         let initial = AirTTYPTYControlState(
             role: .controller, writeMode: "exclusive", controllerDeviceName: "Mac", controlLease: "lease-1"
         )
-        let session = AirTTYPTYSessionControlMessage(
-            ptySessionId: "pty-lease", resumed: false, replayFrom: 0, replayUntil: 0,
-            shellGeneration: 1, control: initial, accessScope: .owner
-        )
+        let session = AirTTYPTYSessionControlMessage(ptySessionId: "pty-lease", resumed: false, replayFrom: 0, replayUntil: 0, shellGeneration: 1, control: initial, accessScope: .owner)
         var splitter = try AirTTYPTYFrameSplitter(session: session)
         let decoder = AirTTYConnectionJSON.makeDecoder()
 

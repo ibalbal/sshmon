@@ -102,22 +102,41 @@ public final class TerminalRowModel: TerminalRowModeling {
         let effectiveSubrowOffset = presentation.accessibility.reduceMotion
             ? 0.0
             : presentation.transform.subrowOffset
+        let authoritativeCols = max(1, frame.cols > 0 ? frame.cols : baseLayout.columns)
+        let authoritativeRows = max(1, frame.rows > 0 ? frame.rows : baseLayout.rows)
+        let boundsPoints = TerminalRect(
+            x: 0,
+            y: 0,
+            width: Double(presentation.transform.drawableSize.width) / max(1.0, baseLayout.scale),
+            height: Double(presentation.transform.drawableSize.height) / max(1.0, baseLayout.scale)
+        )
+        let viewportTransform = TerminalViewportTransform.compute(
+            gridCols: authoritativeCols,
+            gridRows: authoritativeRows,
+            cellWidthPoints: baseLayout.cellMetrics.widthPoints,
+            cellHeightPoints: baseLayout.cellMetrics.heightPoints,
+            viewportBoundsPoints: boundsPoints,
+            contentInsets: presentation.transform.contentInsets,
+            minViewportScale: presentation.transform.minViewportScale,
+            manualViewportScale: presentation.transform.manualViewportScale,
+            requestedPanOffset: presentation.transform.panOffset
+        )
         let effectiveLayout = TerminalLayoutSnapshot(
             revision: baseLayout.revision,
             drawableSize: presentation.transform.drawableSize,
             scale: baseLayout.scale,
             cellMetrics: baseLayout.cellMetrics,
-            columns: baseLayout.columns,
-            rows: baseLayout.rows,
+            columns: authoritativeCols,
+            rows: authoritativeRows,
             contentInsets: presentation.transform.contentInsets,
-            subrowOffset: effectiveSubrowOffset
+            subrowOffset: effectiveSubrowOffset,
+            viewportTransform: viewportTransform
         )
         var effectiveLayoutPresentation = presentation.layout
         effectiveLayoutPresentation.layout = effectiveLayout
         let effectiveClipRect = effectiveLayout.effectiveClipRect(transformClip: presentation.transform.clipRect)
-        let hasCustomViewportClip = (presentation.transform.clipRect != nil)
 
-        let cols = max(1, frame.cols > 0 ? frame.cols : effectiveLayout.columns)
+        let cols = authoritativeCols
 
         let layoutKeyRevision = advanceLayoutEpochIfNeeded(effectiveLayoutPresentation)
         let appearanceKeyRevision = advanceAppearanceEpochIfNeeded(presentation.appearance)
@@ -182,19 +201,6 @@ public final class TerminalRowModel: TerminalRowModeling {
                 layout: effectiveLayout
             )
 
-            let viewportLocalClip: TerminalGPUClipRect?
-            if hasCustomViewportClip {
-                let clipPx = effectiveLayout.drawablePixelClipRect(for: effectiveClipRect)
-                viewportLocalClip = TerminalGPUClipRect(
-                    minX: clipPx.minX - lineTransform.rowOriginXPixels,
-                    minY: clipPx.minY - lineTransform.rowOriginYPixels,
-                    maxX: clipPx.maxX - lineTransform.rowOriginXPixels,
-                    maxY: clipPx.maxY - lineTransform.rowOriginYPixels
-                )
-            } else {
-                viewportLocalClip = nil
-            }
-
             // S7 Stage-1 key: ONLY text identity, columns, layout/font epoch, and logical ligature break!
             let shapeKey = TerminalRowShapeCacheKey(
                 lineIdentity: line.identity,
@@ -203,7 +209,8 @@ public final class TerminalRowModel: TerminalRowModeling {
                 ligatureBreakColumns: ligatureBreakCols
             )
 
-            // S7 Stage-2 visual overlay key: dynamic colors, selection, search, hover, clip, images.
+            // S7 Stage-2 visual overlay key: dynamic colors, selection, search, hover, images.
+            // Dynamic viewport clipping is enforced uniformly by GPU hardware scissor.
             let overlaySignature = TerminalRowVisualOverlaySignature(
                 appearanceEpoch: appearanceKeyRevision,
                 paletteEpoch: paletteKeyRevision,
@@ -216,8 +223,7 @@ public final class TerminalRowModel: TerminalRowModeling {
                 increasedContrast: presentation.accessibility.increasedContrast,
                 reduceTransparency: presentation.accessibility.reduceTransparency,
                 differentiateWithoutColor: presentation.accessibility.differentiateWithoutColor,
-                rowImageSignature: rowImages.signature,
-                rowLocalClipRect: viewportLocalClip
+                rowImageSignature: rowImages.signature
             )
 
             let preparedRow: TerminalPreparedRow

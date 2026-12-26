@@ -20,6 +20,7 @@ final class AirTTYTerminalAttachmentClosingTests: XCTestCase {
             var wire = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-exit", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             for i in 0..<count { wire.append(streamFrame(AttachmentWireFixture.dataFrame, Data([UInt8(65 + (i % 26))]))) }
             wire.append(try AttachmentWireFixture.exitControlFrame(42))
             await server.enqueue("GET /v1/conn/stream/pty?ticket=texit", .upgrade(wire))
@@ -58,6 +59,7 @@ final class AirTTYTerminalAttachmentClosingTests: XCTestCase {
             var wire = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-err", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             for i in 0..<count { wire.append(streamFrame(AttachmentWireFixture.dataFrame, Data([UInt8(97 + (i % 26))]))) }
             wire.append(try AttachmentWireFixture.errorControlFrame(upstream))
             await server.enqueue("GET /v1/conn/stream/pty?ticket=terr", .upgrade(wire))
@@ -95,6 +97,7 @@ final class AirTTYTerminalAttachmentClosingTests: XCTestCase {
             var wire = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-eof", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             for i in 0..<count { wire.append(streamFrame(AttachmentWireFixture.dataFrame, Data([UInt8(48 + (i % 10))]))) }
             await server.enqueue("GET /v1/conn/stream/pty?ticket=teof", .upgrade(wire, steps: [.sendEOF]))
 
@@ -108,7 +111,7 @@ final class AirTTYTerminalAttachmentClosingTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached"); _ = try await puller.next("control"); _ = try await puller.next("replayEnd")
+            _ = try await puller.next("attached"); _ = try await puller.next("control"); _ = try await puller.next("replayEnd"); _ = try await puller.next("outputSize")
             try await l2Full.wait("L2 full on bare EOF", timeout: .seconds(5))
 
             var receivedCount = 0
@@ -141,6 +144,7 @@ final class AirTTYTerminalAttachmentClosingTests: XCTestCase {
                 let head = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-\(epoch)", replayFrom: 0, replayUntil: 0)
                     + AttachmentWireFixture.routeFrame()
                     + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                    + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 // 300 frames > L2 (16) + L1 (256) guarantees BOTH layers are full before close/detach.
                 var burst = Data()
                 for _ in 0..<300 { burst.append(streamFrame(AttachmentWireFixture.dataFrame, Data(repeating: 0x58, count: 64))) }
@@ -163,7 +167,7 @@ final class AirTTYTerminalAttachmentClosingTests: XCTestCase {
                 let puller = TerminalEventPuller(attachment.events)
                 await attachment.start(.new)
 
-                _ = try await puller.next("attached"); _ = try await puller.next("control"); _ = try await puller.next("replayEnd")
+                _ = try await puller.next("attached"); _ = try await puller.next("control"); _ = try await puller.next("replayEnd"); _ = try await puller.next("outputSize")
                 try await l2Full.wait("L2 full (\(epoch))", timeout: .seconds(5))
                 try await l1Full.wait("L1 full (\(epoch))", timeout: .seconds(5))
                 XCTAssertEqual(attachment.l2BufferMetrics().bufferedEvents, AirTTYStreamBudget.l2MaxEvents)
@@ -321,6 +325,7 @@ final class AirTTYTerminalAttachmentClosingTests: XCTestCase {
             let head = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-cancel", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             var burst = Data()
             for _ in 0..<300 { burst.append(streamFrame(AttachmentWireFixture.dataFrame, Data(repeating: 0x43, count: 64))) }
             await server.enqueue(
@@ -347,7 +352,7 @@ final class AirTTYTerminalAttachmentClosingTests: XCTestCase {
                 var count = 0
                 for await _ in attachment.events {
                     count += 1
-                    if count == 3 {
+                    if count == 4 {
                         headerRead.release()
                         // Stay suspended inside consumer loop until external Task.cancel() cancels this task!
                         try? await holdConsumer.wait()
@@ -472,17 +477,11 @@ final class AirTTYTerminalAttachmentClosingTests: XCTestCase {
             let head = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-b7r", replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
             await server.enqueue("GET /v1/conn/stream/pty?ticket=tb7r", .upgrade(head, allowClientDisconnect: true))
-            await server.enqueue(
-                "POST /v1/conn/sessions/s-b7r/reconnect",
-                try AttachmentWireFixture.errorReply(status: "412 Precondition Failed", error: upgrade)
-            )
+            await server.enqueue("POST /v1/conn/sessions/s-b7r/reconnect", try AttachmentWireFixture.errorReply(status: "412 Precondition Failed", error: upgrade))
 
             let client = ConnectionClient(transport: server)
             try await AttachmentWireFixture.waitForLinkUp(client, epoch: epoch)
-            let attachment = AirTTYTerminalAttachment(
-                service: client, target: connectionTestTarget, size: connectionTestSize,
-                term: "xterm", requestContext: .init(source: .foreground)
-            )
+            let attachment = AirTTYTerminalAttachment(service: client, target: connectionTestTarget, size: connectionTestSize, term: "xterm", requestContext: .init(source: .foreground))
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 

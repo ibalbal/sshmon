@@ -17,6 +17,13 @@ final class TerminalRowModelReworkTests: XCTestCase {
                 subrowOffset: 3.5
             )
             presentation.transform.contentInsets = TerminalEdgeInsets(top: 5.0, leading: 7.0, bottom: 3.0, trailing: 4.0)
+            // Ensure drawable accommodates grid + insets so 12x4 renders unscaled at 1:1.
+            let paddedDrawable = TerminalPixelSize(
+                width: Int(((12.0 * 8.3 + 11.0) * scale).rounded()),
+                height: Int(((4.0 * 16.7 + 8.0) * scale).rounded())
+            )
+            presentation.layout.layout.drawableSize = paddedDrawable
+            presentation.transform.drawableSize = paddedDrawable
             // Keep custom clip wide enough to include tail col 11 (`7.0 + 12 * 8.3 = 106.6`) while testing non-zero origin & bottom clipping.
             let customClip = TerminalRect(x: 4.0, y: 2.0, width: 104.0, height: 64.0)
             presentation.transform.clipRect = customClip

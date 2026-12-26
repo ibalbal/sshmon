@@ -22,6 +22,10 @@ extension MobileTerminalSessionControllerTests {
         private(set) var clearIMECount = 0
         private(set) var customSnippets: [MobileTerminalHostSnippet] = []
         private(set) var isHostFirstResponder = false
+        private(set) var resetViewportZoomCount = 0
+        var minReadableFontPointSize: Double = MobileTerminalViewportGeometry.defaultMinReadableFontPointSize
+        var stubbedViewportTransform: TerminalViewportTransform?
+        var stubbedAllowOuterPaging: Bool?
 
         var stubbedPresentedSnapshot: TerminalPresentedSnapshot?
         var stubbedDiagnostics = TerminalRenderDiagnosticsSnapshot()
@@ -107,6 +111,51 @@ extension MobileTerminalSessionControllerTests {
             isHostFirstResponder = false
             eventReceiver?.hostView(self, didChangeFocus: false)
             return true
+        }
+
+        var viewportTransform: TerminalViewportTransform {
+            if let stubbedViewportTransform { return stubbedViewportTransform }
+            guard let last = presentations.last else { return .identity }
+            let ctx = interactionContexts.last
+            let layout = last.layout.layout
+            return TerminalViewportTransform.compute(
+                gridCols: ctx?.authoritativeColumns ?? layout.columns,
+                gridRows: ctx?.authoritativeRows ?? layout.rows,
+                cellWidthPoints: layout.cellMetrics.widthPoints,
+                cellHeightPoints: layout.cellMetrics.heightPoints,
+                viewportBoundsPoints: layout.viewportBoundsPoints,
+                contentInsets: last.transform.contentInsets,
+                minViewportScale: last.transform.minViewportScale,
+                manualViewportScale: last.transform.manualViewportScale,
+                requestedPanOffset: last.transform.panOffset
+            )
+        }
+
+        var manualViewportScale: Double? { presentations.last?.transform.manualViewportScale }
+
+        func resetViewportZoom() {
+            resetViewportZoomCount += 1
+            eventReceiver?.hostViewDidRequestResetViewportZoom(self)
+        }
+
+        @Observable @MainActor
+        final class RevealTracker {
+            var count = 0
+        }
+        private let revealTracker = RevealTracker()
+        var revealInsertionPointCount: Int { revealTracker.count }
+        func revealInsertionPointAfterAcceptedInput() {
+            revealTracker.count += 1
+        }
+
+        func shouldAllowOuterHorizontalPaging(translationX: Double, velocityX: Double) -> Bool {
+            if let stubbedAllowOuterPaging { return stubbedAllowOuterPaging }
+            return MobileTerminalViewportGeometry.shouldAllowOuterHorizontalPaging(
+                transform: viewportTransform,
+                isTwoFingerPanning: false,
+                translationX: translationX,
+                velocityX: velocityX
+            )
         }
     }
 
@@ -219,11 +268,12 @@ extension MobileTerminalSessionControllerTests {
             return ok
         }
 
-        func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, size: TerminalSize) async throws -> Bool {
-            await inner.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, size: size)
+        func claimControl(forSessionID sessionID: String, expectedGeneration: UInt64, expectedReplayLeg: UInt64, expectedArbitrationEpoch: UInt64, size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool) async throws -> Bool {
+            await inner.claimControl(forSessionID: sessionID, expectedGeneration: expectedGeneration, expectedReplayLeg: expectedReplayLeg, expectedArbitrationEpoch: expectedArbitrationEpoch, size: size, isCurrent: isCurrent)
         }
 
-        func resize(_ size: TerminalSize) async { await inner.resize(size) }
+        @discardableResult
+        func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool { await inner.resize(size, token: token) }
         func reconnectNow() async {
             await inner.reconnectNow()
             await MainActor.run { observer.recordReconnect() }

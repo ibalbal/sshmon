@@ -4562,7 +4562,9 @@ open class Terminal {
             case 3:
                 if allow80To132 {
                     // DECCOLM
-                    resize (cols: 80, rows: rows)
+                    if options.allowRemoteDECCOLMResize {
+                        resize (cols: 80, rows: rows)
+                    }
                     resetToInitialState()
                 }
             case 4: // DECSCLM - Jump scroll mode
@@ -4790,7 +4792,9 @@ open class Terminal {
                 
             case 3: // DECCOLM - go to 132 col mode
                 if allow80To132 {
-                    resize (cols: 132, rows: rows)
+                    if options.allowRemoteDECCOLMResize {
+                        resize (cols: 132, rows: rows)
+                    }
                     resetToInitialState()
                 }
             case 4: // Smooth scroll mode

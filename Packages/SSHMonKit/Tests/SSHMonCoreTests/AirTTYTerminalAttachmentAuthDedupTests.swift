@@ -50,6 +50,7 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
             await server.enqueue(scriptEvents, .stream(epoch: epoch1, try AttachmentWireFixture.sseSnapshot(epoch: epoch1)))
             await server.enqueue(scriptTicket, try AttachmentWireFixture.ticketReply(sessionID: "s-na1", ticket: "tna1"))
             let head1 = try Self.head("pty-na") + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("hello".utf8))
             await server.enqueue(Self.ptyPath("tna1"), .upgrade(head1, steps: [.close]))
 
@@ -59,6 +60,7 @@ final class AirTTYTerminalAttachmentAuthDedupTests: XCTestCase {
 
             let (_, recorder, _, puller) = try await startObservedAttachment(server: server, epoch: epoch1, owner: owner, register: register)
             _ = try await pullAttachedHead(puller, "na 1")
+            _ = try await puller.next("na size 1")
             _ = try await puller.next("na output 1")
             try await puller.expect(.daemonRestarting, "na restarting")
 

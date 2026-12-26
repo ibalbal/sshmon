@@ -278,6 +278,12 @@ private final class StubMacTerminalPresentationSink: MacTerminalPresentationSink
     func updateIMEComposition(_ composition: TerminalIMEComposition?) { _ = composition; recordedEvents.append("ime") }
     func updateInteraction(_ change: MacTerminalInteractionChange) { _ = change; recordedEvents.append("interaction") }
     func updateSubrowOffset(_ subrowOffset: Double) { _ = subrowOffset; recordedEvents.append("subrow") }
+    func updateViewportPanOffset(_ panOffset: TerminalPoint) { _ = panOffset; recordedEvents.append("pan") }
+    @discardableResult
+    func adjustViewportPanOffset(deltaX: Double, deltaY: Double) -> TerminalPoint {
+        recordedEvents.append("panDelta")
+        return TerminalPoint(x: deltaX, y: deltaY)
+    }
     func applyLayout(_ layout: TerminalLayoutPresentation) { _ = layout; recordedEvents.append("layout") }
     func updateDisplayAppearance(_ appearance: TerminalAppearancePresentation, accessibility: TerminalAccessibilityPreferences) {
         _ = (appearance, accessibility); recordedEvents.append("appearance")

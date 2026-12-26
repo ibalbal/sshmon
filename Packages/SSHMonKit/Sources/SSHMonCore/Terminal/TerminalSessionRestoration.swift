@@ -343,6 +343,7 @@ extension TerminalSessionParserDriver {
                 self.writableShellGeneration = nil
                 self.currentPTYSessionID = checkpoint.ptySessionID
                 self.currentParsedSize = restoredSize
+                self.state.gridSize = restoredSize
                 self.pendingRestoredBaseline = TerminalSessionRestoredBaseline(
                     ptySessionID: checkpoint.ptySessionID,
                     streamOffset: checkpoint.streamOffset,

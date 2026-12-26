@@ -82,6 +82,15 @@ final class ConnectionPTYContractGoldenTests: XCTestCase {
         }
         XCTAssertEqual(outputGenObj["atOffset"], .int(0))
         XCTAssertEqual(outputGenObj["shellGeneration"], .int(1))
+
+        let outputSize = AirTTYPTYControlMessage.outputSize(.init(cols: 94, rows: 37, atOffset: 0))
+        let outputSizeJSON = try ContractJSONValue.parse(try encoder.encode(outputSize))
+        guard case let .object(outputSizeObj) = outputSizeJSON else {
+            return XCTFail("Expected JSON object for outputSize")
+        }
+        XCTAssertEqual(outputSizeObj["atOffset"], .int(0))
+        XCTAssertEqual(outputSizeObj["cols"], .int(94))
+        XCTAssertEqual(outputSizeObj["rows"], .int(37))
     }
 
     func testSingleFieldCorruptionNegativeCases() throws {
@@ -124,6 +133,14 @@ final class ConnectionPTYContractGoldenTests: XCTestCase {
             ("replayBoundary invalid control.writeMode", #"{"type":"replayBoundary","currentOffset":0,"shellGeneration":1,"control":{"role":"observer","writeMode":"invalid"}}"#),
             ("outputGeneration missing atOffset", #"{"type":"outputGeneration","shellGeneration":2}"#),
             ("outputGeneration missing shellGeneration", #"{"type":"outputGeneration","atOffset":0}"#),
+            ("outputSize missing atOffset", #"{"type":"outputSize","cols":80,"rows":24}"#),
+            ("outputSize missing cols", #"{"type":"outputSize","rows":24,"atOffset":0}"#),
+            ("outputSize missing rows", #"{"type":"outputSize","cols":80,"atOffset":0}"#),
+            ("outputSize cols=1", #"{"type":"outputSize","cols":1,"rows":24,"atOffset":0}"#),
+            ("outputSize rows=0", #"{"type":"outputSize","cols":80,"rows":0,"atOffset":0}"#),
+            ("outputSize cols=65536", #"{"type":"outputSize","cols":65536,"rows":24,"atOffset":0}"#),
+            ("outputSize rows=65536", #"{"type":"outputSize","cols":80,"rows":65536,"atOffset":0}"#),
+            ("outputSize negative atOffset", #"{"type":"outputSize","cols":80,"rows":24,"atOffset":-1}"#),
             ("ackShellGeneration missing shellGeneration", #"{"type":"ackShellGeneration"}"#),
         ]
         for (label, json) in invalidControls {

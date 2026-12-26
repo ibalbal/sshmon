@@ -50,7 +50,12 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
 
     let horizontalInset: Double = 6.0
     let verticalInset: Double = 6.0
+    var _minReadableFontPointSize: Double = MobileTerminalViewportGeometry.defaultMinReadableFontPointSize
     private(set) var lastComputedCellMetrics: TerminalCellMetrics = .default
+    var lastAppliedLayout: TerminalLayoutSnapshot?
+    var lastAppliedFontPointSize: Double = 13.0
+    var lastAppliedTransform = TerminalTransformPresentation()
+    var lastReportedViewportTransform: TerminalViewportTransform?
     private var lastPublishedVisibility: MobileTerminalHostVisibilityState?
     private var isReportingFocus: Bool = false
     private(set) var interactionContext = MobileTerminalHostInteractionContext()
@@ -84,20 +89,35 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
 
     public internal(set) var subRowPixelOffset: CGFloat = 0
     var scrollVelocityPointsPerSec: CGFloat = 0
+    var viewportPanVelocityPointsPerSec: CGPoint = .zero
     var scrollDisplayLink: CADisplayLink?
     var lastDisplayLinkTimestamp: CFTimeInterval = 0
     var selectionEdgeAutoScrollVelocity: CGFloat = 0
+    var selectionEdgeAutoPanVelocityX: CGFloat = 0
     var lastEdgeAutoScrollPoint: CGPoint?
     var isTouchGestureActive: Bool = false
+    var isPinchGestureActive: Bool = false
     var isInteractiveGestureReported: Bool = false
+    var isTwoFingerViewportPanActive: Bool = false
+    var isTwoFingerViewportPanReported: Bool = false
+    var multitouchOwner: MultitouchViewportOwner = .none
+    var hasForwardedPinchToBridge: Bool = false
+    var pendingRevealAfterInput: Bool = false
+    var pendingRevealExpectsCursorMove: Bool = false
+    var revealBaselineAnchor: TerminalInputAnchor?
+    var revealBaselineSceneRevision: UInt64?
 
     weak var canvasPanGesture: UIPanGestureRecognizer?
+    weak var twoFingerPanGesture: UIPanGestureRecognizer?
+    weak var pinchGesture: UIPinchGestureRecognizer?
     var canvasPanMode: CanvasPanMode = .undecided
     var alternateScreenPanResidualPoints: CGFloat = 0
     var pinchAnchorHit: TerminalHitTestResult?
     var pinchFallbackAnchorPoint: TerminalPoint = .zero
+    var isViewportScalePinchActive: Bool = false
 
-    enum CanvasPanMode { case undecided, verticalScroll, horizontalSelection, tuiMouseDrag }
+    enum CanvasPanMode { case undecided, verticalScroll, viewportPan, horizontalSelection, tuiMouseDrag }
+    enum MultitouchViewportOwner { case none, twoFingerPan, pinch }
 
     // MARK: - Selection Handles, Drag Anchors, Edit Menu & Accessibility Cache
 
@@ -194,6 +214,15 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
             self.notifyVisibilityIfNeeded()
         }
 
+        let snapshotBox = WeakMobileViewBox(view: self)
+        renderSurface.onPresentedSnapshot = { _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { snapshotBox.view?.handlePresentedSnapshotDidUpdate() }
+            } else {
+                DispatchQueue.main.async { MainActor.assumeIsolated { snapshotBox.view?.handlePresentedSnapshotDidUpdate() } }
+            }
+        }
+
         setupSelectionHandlesAndInteractions()
         setupGestures()
         syncActiveMetalLayerGeometry()
@@ -205,6 +234,7 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
         cancelScrollInertiaAndResetSubrowOffset()
         clearIMEComposition()
         resetTransientSelectionInteraction()
+        resetSessionScopedViewportTransform()
         invalidateAccessibilityElements()
         syncActiveMetalLayerGeometry()
         if let clearColor {
@@ -213,6 +243,7 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
         renderSurface.bind(to: renderSource, clearColor: clearColor)
         syncActiveMetalLayerGeometry()
         layoutSelectionHandles()
+        notifyViewportTransformIfNeeded()
     }
 
     public func unbindRenderSource() {
@@ -220,11 +251,16 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
         cancelScrollInertiaAndResetSubrowOffset()
         clearIMEComposition()
         resetTransientSelectionInteraction()
+        resetSessionScopedViewportTransform()
         invalidateAccessibilityElements()
         layoutSelectionHandles()
+        notifyViewportTransformIfNeeded()
     }
 
     public func applyPresentation(_ presentation: TerminalPresentationState) {
+        lastAppliedLayout = presentation.layout.layout
+        lastAppliedFontPointSize = presentation.layout.font.pointSize
+        lastAppliedTransform = presentation.transform
         renderSurface.updatePresentation(presentation)
         lastComputedCellMetrics = presentation.layout.layout.cellMetrics
         let desiredKeyboard: UIKeyboardAppearance = presentation.appearance.isDarkAppearance ? .dark : .light
@@ -246,6 +282,7 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
         startSelectionHandle.setHandleTint(handleColor)
         endSelectionHandle.setHandleTint(handleColor)
         layoutSelectionHandles()
+        notifyViewportTransformIfNeeded()
     }
 
     public func applyPolicy(_ policy: TerminalSurfacePolicyState) {
@@ -266,6 +303,7 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
             if isFirstResponder { _ = resignFirstResponder() }
         }
         layoutSelectionHandles()
+        notifyViewportTransformIfNeeded()
     }
 
     public func computeLayoutSnapshot(for font: TerminalFontDescription, revision: UInt64, subrowOffset: Double) -> TerminalLayoutSnapshot? {
@@ -387,6 +425,7 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
         syncActiveMetalLayerGeometry()
         layoutSelectionHandles()
         notifyVisibilityIfNeeded()
+        notifyViewportTransformIfNeeded()
     }
 
     override open var canBecomeFirstResponder: Bool {
@@ -432,15 +471,6 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
         eventReceiver?.hostView(self, didTriggerShortcut: shortcut)
     }
 
-    func syncInteractiveGestureActiveState() {
-        let active = isTouchGestureActive
-            || abs(scrollVelocityPointsPerSec) > 1.0
-            || abs(selectionEdgeAutoScrollVelocity) > 1.0
-        guard active != isInteractiveGestureReported else { return }
-        isInteractiveGestureReported = active
-        eventReceiver?.hostView(self, didChangeInteractiveGestureActive: active)
-    }
-
     private func notifyVisibilityIfNeeded() {
         let next = visibilityState
         guard next != lastPublishedVisibility else { return }
@@ -452,17 +482,6 @@ open class MobileTerminalView: UIView, MobileTerminalHostView {
         if let winScale = window?.screen.scale, winScale > 0 { return Double(winScale) }
         let traitScale = traitCollection.displayScale
         return traitScale > 0 ? Double(traitScale) : 2.0
-    }
-
-    private func resetTransientSelectionInteraction() {
-        activeDragAnchorHit = nil
-        draggingHandleFixedHit = nil
-        draggingHandleIsStart = nil
-        pinchAnchorHit = nil
-        canvasPanMode = .undecided
-        isTouchGestureActive = false
-        dismissEditMenu()
-        syncInteractiveGestureActiveState()
     }
 }
 #endif

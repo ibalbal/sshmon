@@ -143,7 +143,9 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
         replayFrom = session.replayFrom
         replayUntil = session.replayUntil
         shellGeneration = session.shellGeneration
-        initialControl = session.control
+        var stampedInitial = session.control
+        stampedInitial.arbitrationEpoch = 1
+        initialControl = stampedInitial
         accessScope = session.accessScope
         self.route = route
         let buffer = AirTTYStreamBuffer<AirTTYTerminalEvent>(
@@ -332,6 +334,10 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
             throw AirTTYConnError(code: .invalidRequest, message: "PTY dimensions must fit in 16 bits")
         }
         try await activity.sendControl(AirTTYPTYFrame.resize, AirTTYConnectionJSON.makeEncoder().encode(size))
+    }
+
+    func resize(_ size: TerminalSize, token: TerminalWriteToken) async throws -> Bool {
+        try await activity.resize(size, token: token)
     }
 
     func waitExit() async throws -> Int32? { try await outputTask.value }

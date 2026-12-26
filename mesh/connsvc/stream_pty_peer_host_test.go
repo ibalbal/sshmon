@@ -222,6 +222,7 @@ func TestPeerPTYRealHostG1ToG2MigrationBlocksStaleInputUntilAck(t *testing.T) {
 	}
 	checkPeerPTYRoute(t, wire, proto.RouteMeshDirect)
 	_ = nextPeerOpen(t, opens)
+	checkPTYOutputSize(t, wire, 80, 24, 0)
 
 	// G1 write succeeds on real host.
 	wireFW := frame.NewWriter(wire)
@@ -271,8 +272,27 @@ func TestPeerPTYRealHostG1ToG2MigrationBlocksStaleInputUntilAck(t *testing.T) {
 		t.Fatalf("replayBoundary = %+v", boundary)
 	}
 	checkPeerPTYRoute(t, wire, proto.RouteMeshDirect)
-	if drop := nextPeerPTYControl[proto.PTYControlPayload](t, wire); drop.Type != proto.PTYControlInputDropped || drop.Bytes != len(stale) {
-		t.Fatalf("expected inputDropped(%d), got %+v", len(stale), drop)
+	// Leg 2 emits initial outputSize(80x24 at 0) while bridge sendData emits
+	// inputDropped; read both before acking G2 so neither is left on the wire.
+	sawDrop, sawSize := false, false
+	for !sawDrop || !sawSize {
+		raw := readStreamFrame(t, wire, proto.PTYFrameControl)
+		switch controlType(raw) {
+		case proto.PTYControlOutputSize:
+			size := decodeHTTPContract[conn.PTYOutputSizeControlMessage](t, raw)
+			if size.Cols != 80 || size.Rows != 24 || size.AtOffset != 0 {
+				t.Fatalf("leg2 outputSize = %+v", size)
+			}
+			sawSize = true
+		case proto.PTYControlInputDropped:
+			drop := decodeHTTPContract[proto.PTYControlPayload](t, raw)
+			if drop.Bytes != len(stale) {
+				t.Fatalf("expected inputDropped(%d), got %+v", len(stale), drop)
+			}
+			sawDrop = true
+		default:
+			t.Fatalf("unexpected control on leg2: %s", raw)
+		}
 	}
 	if got := handle.writtenFor(2); got != "" {
 		t.Fatalf("stale G1 input leaked to real host G2: %q", got)
@@ -492,4 +512,104 @@ func TestPeerPTYRealHostObserverPreservedAfterControllerLeavesAndLegRemoved(t *t
 			}
 		})
 	}
+}
+
+func TestPeerPTYCrossLegReattachPublishesSizeChangedWhileDisconnected(t *testing.T) {
+	handle := newPeerTestGenHandle()
+	host := ptyhost.NewHost(ptyhost.WithRingCapacity(4096), ptyhost.WithStarter(func(uint16, uint16, ptyhost.LaunchSpec) (ptyhost.Handle, error) {
+		return handle, nil
+	}))
+	t.Cleanup(func() {
+		handle.Terminate()
+		host.CloseAll()
+	})
+	peerCaller := ptyhost.Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "u-size", NodeID: "iphone", DeviceName: "iPhone"}
+
+	allowLeg2 := make(chan struct{})
+	allowLeg2Once := sync.OnceFunc(func() { close(allowLeg2) })
+	t.Cleanup(allowLeg2Once)
+	var mu sync.Mutex
+	var sess *ptyhost.Session
+	var leg1Cancel context.CancelFunc
+	var leg1Done <-chan struct{}
+	opens := make(chan proto.StreamOpenRequest, 2)
+	attempt := 0
+	s := newPeerPTYService(t, Hooks{
+		OpenPeerStream: func(ctx context.Context, _ string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
+			opens <- req
+			attempt++
+			if attempt == 1 {
+				created, _, err := host.GetOrCreate(req.SessionID, peerCaller, ptyhost.CreateOptions{
+					Cols: req.Cols, Rows: req.Rows, AttachMode: proto.PTYAttachCreate,
+				})
+				if err != nil {
+					return nil, proto.StreamOpenResponse{}, err
+				}
+				cli, resp, cancel, done, err := attachRealHostPeerLeg(t, created, peerCaller, req, false, proto.RouteMeshRelay)
+				if err != nil {
+					return nil, resp, err
+				}
+				mu.Lock()
+				sess = created
+				leg1Cancel = cancel
+				leg1Done = done
+				mu.Unlock()
+				return cli, resp, nil
+			}
+			select {
+			case <-allowLeg2:
+			case <-ctx.Done():
+				return nil, proto.StreamOpenResponse{}, ctx.Err()
+			}
+			mu.Lock()
+			target := sess
+			mu.Unlock()
+			// Simulate an observer reattach (or silent peer reattach) where the host
+			// was resized while the peer leg was down and zero new bytes were emitted.
+			req.AttachMode = proto.PTYAttachObserve
+			req.ControlLease = ""
+			cli, resp, _, _, err := attachRealHostPeerLeg(t, target, peerCaller, req, true, proto.RouteMeshDirect)
+			return cli, resp, err
+		},
+	})
+
+	ticket := issuePeerPTYTicket(t, s)
+	wire := openTestStream(t, s, conn.StreamKindPTY, ticket.Ticket)
+	_ = wire.SetDeadline(time.Now().Add(10 * time.Second))
+	nextPeerPTYControl[conn.PTYSessionControlMessage](t, wire)
+	checkPeerPTYRoute(t, wire, proto.RouteMeshRelay)
+	_ = nextPeerOpen(t, opens)
+
+	checkPTYOutputSize(t, wire, 80, 24, 0)
+	handle.pushOutput("hello")
+	checkPTYOutputGenExact(t, wire, 1, 0)
+	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != "hello" {
+		t.Fatalf("leg1 output = %q", got)
+	}
+
+	// Drop leg 1, then resize host to 132x43 while disconnected with zero new output.
+	mu.Lock()
+	cancel1 := leg1Cancel
+	done1 := leg1Done
+	hostSess := sess
+	mu.Unlock()
+	cancel1()
+	waitPeerMigrationSignal(t, done1, "leg1 detach")
+
+	req2 := nextPeerOpen(t, opens)
+	if req2.ResumeOffset != 5 {
+		t.Fatalf("leg2 resumeOffset = %d, want 5", req2.ResumeOffset)
+	}
+	if err := hostSess.CommitSize(132, 43, false); err != nil {
+		t.Fatal(err)
+	}
+	allowLeg2Once()
+
+	boundary := nextPeerPTYControl[conn.PTYReplayBoundaryControlMessage](t, wire)
+	if boundary.CurrentOffset != 5 || boundary.ShellGeneration != 1 {
+		t.Fatalf("replayBoundary = %+v", boundary)
+	}
+	checkPeerPTYRoute(t, wire, proto.RouteMeshDirect)
+	// Must receive the silent 132x43 outputSize at offset 5 immediately without new output.
+	checkPTYOutputSize(t, wire, 132, 43, 5)
 }

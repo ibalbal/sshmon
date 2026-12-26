@@ -32,6 +32,8 @@ public struct TerminalSessionState: Sendable, Equatable {
     public var quotaHint: TerminalQuotaHint? = nil
     public var bellCount: UInt64 = 0
     public var scroll: TerminalScrollState = TerminalRenderFrame().scroll
+    /// Authoritative remote/hosted terminal grid dimensions (single owner: host `.outputSize`).
+    public var gridSize: TerminalSize = TerminalSize(cols: 80, rows: 24)
     public var pendingInputBytes: Int = 0
     /// Fail-closed default: unconfirmed role must never be treated as `.controller`.
     public var controlRole: TerminalControlRole = .observer

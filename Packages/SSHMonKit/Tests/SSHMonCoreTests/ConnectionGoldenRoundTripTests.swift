@@ -76,9 +76,9 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             "Golden contract fixture mismatch — unmapped on disk: \(unmapped), stale in registry: \(stale)"
         )
 
-        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 149)
+        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 150)
         XCTAssertEqual(ConnectionContractHarness.expectedRootGoldenCount, 78)
-        XCTAssertEqual(ConnectionContractHarness.expectedP2GoldenCount, 19)
+        XCTAssertEqual(ConnectionContractHarness.expectedP2GoldenCount, 20)
         XCTAssertEqual(ConnectionContractHarness.expectedP209GoldenCount, 25)
         XCTAssertEqual(diskFiles.count, ConnectionContractHarness.expectedGoldenCount)
         XCTAssertEqual(diskFiles.filter { !$0.contains("/") }.count, ConnectionContractHarness.expectedRootGoldenCount)
@@ -87,7 +87,7 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         XCTAssertEqual(ConnectionContractHarness.expectedNullPlaceholderCount, 15)
         XCTAssertEqual(nullCount, ConnectionContractHarness.expectedNullPlaceholderCount)
         XCTAssertEqual(registry.filter { !$0.filename.contains("/") && !$0.isNullPlaceholder }.count, 63)
-        XCTAssertEqual(registry.count - nullCount, 134)
+        XCTAssertEqual(registry.count - nullCount, 135)
         XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2/") }.count, ConnectionContractHarness.expectedP2GoldenCount)
         XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2-11/") }.count, 10)
         XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2-09/") }.count, ConnectionContractHarness.expectedP209GoldenCount)
@@ -152,6 +152,7 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             ("p2/pty.control.shellReplaced.json", .shellReplaced),
             ("p2/pty.control.inputDropped.json", .inputDropped),
             ("p2/pty.control.outputGeneration.json", .outputGeneration),
+            ("p2/pty.control.outputSize.json", .outputSize),
             ("p2/pty.control.ackShellGeneration.json", .ackShellGeneration),
             ("p2/pty.control.replayBoundary.json", .replayBoundary),
             ("p2/pty.control.closeDenied.json", .closeDenied),
@@ -179,6 +180,11 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
                 XCTAssertEqual(generation.type, .outputGeneration)
                 XCTAssertEqual(generation.shellGeneration, 2)
                 XCTAssertEqual(generation.atOffset, 0)
+            case (.outputSize, .outputSize(let size)):
+                XCTAssertEqual(size.type, .outputSize)
+                XCTAssertEqual(size.cols, 94)
+                XCTAssertEqual(size.rows, 37)
+                XCTAssertEqual(size.atOffset, 0)
             case (.ackShellGeneration, .ackShellGeneration(let ack)):
                 XCTAssertEqual(ack.type, .ackShellGeneration)
                 XCTAssertEqual(ack.shellGeneration, 2)

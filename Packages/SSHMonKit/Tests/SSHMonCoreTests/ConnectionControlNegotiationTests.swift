@@ -29,6 +29,7 @@ final class ConnectionControlNegotiationTests: XCTestCase {
         let negotiated = await client.protocolState.hello?.protocol.capabilities ?? []
         XCTAssertTrue(negotiated.contains("pty.replayUntil"))
         XCTAssertTrue(negotiated.contains("pty.outputGeneration"))
+        XCTAssertTrue(negotiated.contains("pty.outputSize"))
         XCTAssertTrue(negotiated.contains("pty.resumeIntent"))
         XCTAssertTrue(negotiated.contains("pty.closeRequest"))
         XCTAssertTrue(negotiated.contains("conn.credentialSplit"))
@@ -68,6 +69,7 @@ final class ConnectionControlNegotiationTests: XCTestCase {
             (try .hello(instance: "missing-gen", handshake: handshakeWithout(["pty.shellGeneration"])), .localNetd, ["pty.shellGeneration"]),
             (try .hello(instance: "missing-replay", handshake: handshakeWithout(["pty.replayUntil"])), .localNetd, ["pty.replayUntil"]),
             (try .hello(instance: "missing-outgen", handshake: handshakeWithout(["pty.outputGeneration"])), .localNetd, ["pty.outputGeneration"]),
+            (try .hello(instance: "missing-outsize", handshake: handshakeWithout(["pty.outputSize"])), .localNetd, ["pty.outputSize"]),
             (try .hello(instance: "missing-resume-intent", handshake: handshakeWithout(["pty.resumeIntent"])), .localNetd, ["pty.resumeIntent"]),
             (try .hello(instance: "missing-close-req", handshake: handshakeWithout(["pty.closeRequest"])), .localNetd, ["pty.closeRequest"]),
             (try .hello(instance: "missing-cred-split", handshake: handshakeWithout(["conn.credentialSplit"])), .localNetd, ["conn.credentialSplit"]),
@@ -144,7 +146,7 @@ final class ConnectionControlNegotiationTests: XCTestCase {
     }
 
     func testInstanceChangeOnBusinessResponseRechecksCapabilitiesWithoutReplaying() async throws {
-        for dropped in ["pty.replayFrom", "pty.replayUntil", "pty.outputGeneration", "pty.resumeIntent", "pty.closeRequest", "conn.credentialSplit"] {
+        for dropped in ["pty.replayFrom", "pty.replayUntil", "pty.outputGeneration", "pty.outputSize", "pty.resumeIntent", "pty.closeRequest", "conn.credentialSplit"] {
             let server = ConnectionSocketScript()
             let http = AirTTYConnectionHTTP(transport: server)
             var response = ConnectionScriptReply.response(status: "204 No Content")

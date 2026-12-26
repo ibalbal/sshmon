@@ -7,6 +7,70 @@ import Metal
 import QuartzCore
 
 extension MacTerminalSurfaceView {
+    /// Readable minimum font floor on macOS (8.0 pt): auto-fit shrinks down to this readable floor
+    /// before enabling 2D canvas panning.
+    public static let defaultMinReadableFontPointSize: Double = 8.0
+
+    public static func viewportMinScale(for font: TerminalFontDescription) -> Double {
+        min(1.0, max(1e-4, defaultMinReadableFontPointSize / max(1.0, font.pointSize)))
+    }
+
+    public var currentViewportTransform: TerminalViewportTransform {
+        latestPresentedSnapshot?.layout.viewportTransform ?? .identity
+    }
+
+    /// Computes viewport bounds/clamping against the surface's live requested `panOffset` so
+    /// consecutive pan deltas arriving before the next Metal draw accumulate without loss.
+    private var liveViewportTransform: TerminalViewportTransform {
+        let baseLayout = latestPresentedSnapshot?.layout ?? presentationState.layout.layout
+        return TerminalViewportTransform.compute(
+            gridCols: baseLayout.columns,
+            gridRows: baseLayout.rows,
+            cellWidthPoints: baseLayout.cellMetrics.widthPoints,
+            cellHeightPoints: baseLayout.cellMetrics.heightPoints,
+            viewportBoundsPoints: baseLayout.viewportBoundsPoints,
+            contentInsets: baseLayout.contentInsets,
+            minViewportScale: presentationState.transform.minViewportScale,
+            manualViewportScale: presentationState.transform.manualViewportScale,
+            requestedPanOffset: presentationState.transform.panOffset
+        )
+    }
+
+    public func updateViewportPanOffset(_ panOffset: TerminalPoint) {
+        let maxPan = liveViewportTransform.maxPanOffset
+        let clampedX = panOffset.x.isFinite ? min(maxPan.x, max(0.0, panOffset.x)) : 0.0
+        let clampedY = panOffset.y.isFinite ? min(maxPan.y, max(0.0, panOffset.y)) : 0.0
+        let clamped = TerminalPoint(x: clampedX, y: clampedY)
+        guard abs(presentationState.transform.panOffset.x - clamped.x) > 1e-4
+            || abs(presentationState.transform.panOffset.y - clamped.y) > 1e-4 else { return }
+        presentationState.transform.panOffset = clamped
+        presentationState.transform.transformRevision &+= 1
+        renderSurface.updatePresentation(presentationState)
+    }
+
+    /// Applies an incremental pan delta in view points against the live requested pan offset and
+    /// returns the actually consumed `(dx, dy)` in pan-offset space.
+    @discardableResult
+    public func adjustViewportPanOffset(deltaX: Double, deltaY: Double) -> TerminalPoint {
+        let transform = liveViewportTransform
+        let current = transform.panOffset
+        let safeDX = deltaX.isFinite ? deltaX : 0.0
+        let safeDY = deltaY.isFinite ? deltaY : 0.0
+        let targetX = transform.canPanHorizontally
+            ? min(transform.maxPanOffset.x, max(0.0, current.x + safeDX))
+            : current.x
+        let targetY = transform.canPanVertically
+            ? min(transform.maxPanOffset.y, max(0.0, current.y + safeDY))
+            : current.y
+        let consumed = TerminalPoint(x: targetX - current.x, y: targetY - current.y)
+        updateViewportPanOffset(TerminalPoint(x: targetX, y: targetY))
+        return consumed
+    }
+
+    public func resetViewportPanOffset() {
+        updateViewportPanOffset(.zero)
+    }
+
     // MARK: - Window, Visibility & Backing-Scale Lifecycle
 
     open override func viewDidMoveToWindow() {

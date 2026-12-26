@@ -34,6 +34,20 @@ enum TerminalMetalSceneEncoder {
         allowAsyncImageDecode: Bool
     ) -> EncodedResources? {
         let viewport = viewportSize.simd
+        guard let scissorRect = resolveScissorRect(
+            clipRectPoints: scene.presentedSnapshot.clipRect,
+            backingScale: scene.layout.scale,
+            viewportSize: viewportSize
+        ) else {
+            return EncodedResources(
+                buffers: [],
+                bufferPoolGeneration: bufferPool.currentDeviceGeneration,
+                pinnedImageKeys: [],
+                retainedTextures: [],
+                hadImageBudgetBackpressure: false,
+                hadPendingAsyncImages: false
+            )
+        }
         let rowOriginX = scene.layout.rowOriginXPixels
         let cellHeightPx = Float(scene.layout.cellMetrics.cellHeightPx)
 
@@ -132,7 +146,17 @@ enum TerminalMetalSceneEncoder {
             hadImageBudgetBackpressure: hadImageBudgetBackpressure,
             hadPendingAsyncImages: hadPendingAsyncImages
         )
-        var transform = TerminalGPURowTransform(viewport: viewport, rowOffset: .zero)
+        let viewportTranslate = scene.layout.viewportTransform.metalViewportTranslate(
+            drawableHeightPixels: viewport.y,
+            backingScale: scene.layout.scale
+        )
+        var transform = TerminalGPURowTransform(
+            viewport: viewport,
+            rowOffset: .zero,
+            viewportTranslate: viewportTranslate,
+            viewportScale: Float(scene.layout.viewportTransform.scale)
+        )
+        encoder.setScissorRect(scissorRect)
 
         guard drawColorCells(backgroundCells, pipeline: pipelines.cellColorPipeline, transform: &transform, encoder: encoder, pool: bufferPool, resources: &resources),
               drawImages(underImages, pipelines: pipelines, transform: &transform, encoder: encoder, pool: bufferPool, resources: &resources),
@@ -154,6 +178,23 @@ enum TerminalMetalSceneEncoder {
     }
 
     // MARK: - Primitive Conversion Helpers
+
+    private static func resolveScissorRect(
+        clipRectPoints: TerminalRect,
+        backingScale: Double,
+        viewportSize: TerminalPixelSize
+    ) -> MTLScissorRect? {
+        guard !clipRectPoints.isEmpty, viewportSize.width > 0, viewportSize.height > 0 else {
+            return nil
+        }
+        let scale = max(1.0, backingScale)
+        let minX = max(0, min(viewportSize.width, Int(floor(clipRectPoints.minX * scale))))
+        let minY = max(0, min(viewportSize.height, Int(floor(clipRectPoints.minY * scale))))
+        let maxX = max(0, min(viewportSize.width, Int(ceil(clipRectPoints.maxX * scale))))
+        let maxY = max(0, min(viewportSize.height, Int(ceil(clipRectPoints.maxY * scale))))
+        guard maxX > minX, maxY > minY else { return nil }
+        return MTLScissorRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
 
     private static func appendQuad(
         _ quad: TerminalPreparedQuad,

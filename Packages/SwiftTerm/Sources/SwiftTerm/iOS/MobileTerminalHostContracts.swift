@@ -165,6 +165,10 @@ public struct MobileTerminalHostInteractionContext: Sendable, Equatable {
     public var isHistoryOnly: Bool
     /// Projected from `TerminalSessionCore.state.scroll`.
     public var scroll: TerminalScrollState
+    /// Projected from `TerminalSessionCore.state.gridSize.cols` (authoritative host grid width).
+    public var authoritativeColumns: Int?
+    /// Projected from `TerminalSessionCore.state.gridSize.rows` (authoritative host grid height).
+    public var authoritativeRows: Int?
 
     public init(
         isAlternateScreen: Bool = false,
@@ -173,7 +177,9 @@ public struct MobileTerminalHostInteractionContext: Sendable, Equatable {
         isMouseAnyMotionEnabled: Bool = false,
         isWritable: Bool = false,
         isHistoryOnly: Bool = false,
-        scroll: TerminalScrollState = TerminalRenderFrame().scroll
+        scroll: TerminalScrollState = TerminalRenderFrame().scroll,
+        authoritativeColumns: Int? = nil,
+        authoritativeRows: Int? = nil
     ) {
         self.isAlternateScreen = isAlternateScreen
         self.isMouseReportingEnabled = isMouseReportingEnabled
@@ -182,6 +188,8 @@ public struct MobileTerminalHostInteractionContext: Sendable, Equatable {
         self.isWritable = isWritable
         self.isHistoryOnly = isHistoryOnly
         self.scroll = scroll
+        self.authoritativeColumns = authoritativeColumns
+        self.authoritativeRows = authoritativeRows
     }
 }
 
@@ -293,6 +301,18 @@ public protocol MobileTerminalHostEventReceiver: AnyObject {
     /// - Unique implementer: `06C-B`.
     /// - Core API: `TerminalSessionCore.send(.text(_:))` (direct execution) or B -> C `.openSnippets(parameterSnippet:)` event.
     func hostView(_ view: any MobileTerminalHostView, didSelectCustomSnippet snippet: MobileTerminalHostSnippet)
+
+    /// Reports live `TerminalViewportTransform` updates (scale, pan offset, pan bounds).
+    func hostView(_ view: any MobileTerminalHostView, didChangeViewportTransform transform: TerminalViewportTransform)
+
+    /// Requests a clamped 2D viewport pan offset update in view points (zero row re-shape).
+    func hostView(_ view: any MobileTerminalHostView, didRequestViewportPan panOffset: TerminalPoint)
+
+    /// Requests resetting manual pinch display scale override and pan offset back to auto-fit.
+    func hostViewDidRequestResetViewportZoom(_ view: any MobileTerminalHostView)
+
+    /// Reports entry/exit of the dedicated two-finger viewport pan gesture for outer paging arbitration.
+    func hostView(_ view: any MobileTerminalHostView, didChangeTwoFingerViewportPanActive isActive: Bool)
 }
 
 // MARK: - Controller -> View Command & Snapshot Boundary (Unique Implementer: 06C-A)
@@ -399,6 +419,25 @@ public protocol MobileTerminalHostView: AnyObject {
     /// - Core API: none (forwards `UIView.resignFirstResponder()`).
     @discardableResult
     func resignHostFocus() -> Bool
+
+    /// Live uniform scale and 2D pan transform derived from authoritative grid and view geometry.
+    var viewportTransform: TerminalViewportTransform { get }
+
+    /// Readable minimum font floor in points for automatic viewport scaling (iOS default `9.0 pt`).
+    var minReadableFontPointSize: Double { get set }
+
+    /// Active manual pinch display scale override (`(0, 1.0]`), or `nil` when using automatic fit.
+    var manualViewportScale: Double? { get }
+
+    /// Cancels pan inertia and requests resetting manual display zoom back to automatic fit.
+    func resetViewportZoom()
+
+    /// Reveals the logical cursor after accepted user input (keyboard, paste, or IME) and arms
+    /// one-shot post-presentation reveal if the remote cursor moves outside the visible clip rect.
+    func revealInsertionPointAfterAcceptedInput()
+
+    /// Reports whether outer `TabView(.page)` horizontal paging may claim a horizontal drag.
+    func shouldAllowOuterHorizontalPaging(translationX: Double, velocityX: Double) -> Bool
 }
 
 // MARK: - Per-UIWindow Metal Render Thread Registry (iOS / visionOS, Unique Implementer: 06C-A)

@@ -34,8 +34,12 @@ extension MobileTerminalView {
             return false
         }
 
+        // Convert view-space drag points into grid-space subrow offset so touch tracks 1:1 under viewport scaling.
+        let viewScale = CGFloat(max(1e-4, viewportTransform.scale))
+        let gridDyPoints = dyPoints / viewScale
+
         let prevSub = subRowPixelOffset
-        let candidate = prevSub - dyPoints
+        let candidate = prevSub - gridDyPoints
         var deltaLines = Int(floor(candidate / cellH))
         var nextSub = candidate - CGFloat(deltaLines) * cellH
 
@@ -69,24 +73,45 @@ extension MobileTerminalView {
     }
 
     func startKineticScroll(initialVelocityPointsPerSec velocityY: CGFloat) {
-        guard !interactionContext.isAlternateScreen,
+        guard !UIAccessibility.isReduceMotionEnabled,
+              !interactionContext.isAlternateScreen,
               interactionContext.scroll.bottomLine > 0,
               window != nil else {
             stopKineticScroll()
             return
         }
+        viewportPanVelocityPointsPerSec = .zero
         scrollVelocityPointsPerSec = velocityY
         ensureScrollDisplayLinkRunning()
         syncInteractiveGestureActiveState()
     }
 
-    func updateSelectionEdgeAutoScroll(velocityPointsPerSec: CGFloat, fingerPoint: CGPoint?) {
+    func startKineticViewportPan(initialVelocityPointsPerSec velocity: CGPoint) {
+        guard !UIAccessibility.isReduceMotionEnabled,
+              viewportTransform.canPan,
+              window != nil else {
+            stopKineticScroll()
+            return
+        }
+        scrollVelocityPointsPerSec = 0
+        viewportPanVelocityPointsPerSec = velocity
+        ensureScrollDisplayLinkRunning()
+        syncInteractiveGestureActiveState()
+    }
+
+    func updateSelectionEdgeAutoScroll(
+        velocityPointsPerSec: CGFloat,
+        horizontalPanVelocityPointsPerSec: CGFloat = 0,
+        fingerPoint: CGPoint?
+    ) {
         selectionEdgeAutoScrollVelocity = velocityPointsPerSec
+        selectionEdgeAutoPanVelocityX = horizontalPanVelocityPointsPerSec
         lastEdgeAutoScrollPoint = fingerPoint
-        if abs(velocityPointsPerSec) > 1.0 {
+        if abs(velocityPointsPerSec) > 1.0 || abs(horizontalPanVelocityPointsPerSec) > 1.0 {
             ensureScrollDisplayLinkRunning()
             syncInteractiveGestureActiveState()
-        } else if abs(scrollVelocityPointsPerSec) <= 8.0 {
+        } else if abs(scrollVelocityPointsPerSec) <= 8.0
+            && hypot(viewportPanVelocityPointsPerSec.x, viewportPanVelocityPointsPerSec.y) <= 8.0 {
             stopKineticScroll()
         }
     }
@@ -94,9 +119,13 @@ extension MobileTerminalView {
     public func stopKineticScroll() {
         let hadMotion = (scrollDisplayLink != nil)
             || abs(scrollVelocityPointsPerSec) > 0
+            || hypot(viewportPanVelocityPointsPerSec.x, viewportPanVelocityPointsPerSec.y) > 0
             || abs(selectionEdgeAutoScrollVelocity) > 0
+            || abs(selectionEdgeAutoPanVelocityX) > 0
         scrollVelocityPointsPerSec = 0
+        viewportPanVelocityPointsPerSec = .zero
         selectionEdgeAutoScrollVelocity = 0
+        selectionEdgeAutoPanVelocityX = 0
         lastEdgeAutoScrollPoint = nil
         scrollDisplayLink?.invalidate()
         scrollDisplayLink = nil
@@ -120,7 +149,7 @@ extension MobileTerminalView {
     }
 
     private func handleScrollDisplayLinkTick(_ link: CADisplayLink) {
-        guard window != nil, !interactionContext.isAlternateScreen else {
+        guard window != nil else {
             stopKineticScroll()
             return
         }
@@ -135,13 +164,42 @@ extension MobileTerminalView {
         }
         lastDisplayLinkTimestamp = now
 
-        if abs(selectionEdgeAutoScrollVelocity) > 1.0 {
-            _ = scrollByPixelDelta(selectionEdgeAutoScrollVelocity * dt)
+        if abs(selectionEdgeAutoScrollVelocity) > 1.0 || abs(selectionEdgeAutoPanVelocityX) > 1.0 {
+            if abs(selectionEdgeAutoPanVelocityX) > 1.0 {
+                _ = adjustViewportPanOffset(deltaX: Double(selectionEdgeAutoPanVelocityX * dt), deltaY: 0)
+            }
+            if abs(selectionEdgeAutoScrollVelocity) > 1.0 {
+                let dy = selectionEdgeAutoScrollVelocity * dt
+                let consumedY = adjustViewportPanOffset(deltaX: 0, deltaY: Double(-dy)).y
+                let residualDy = dy + CGFloat(consumedY)
+                if !interactionContext.isAlternateScreen && abs(residualDy) > 0.05 {
+                    _ = scrollByPixelDelta(residualDy)
+                }
+            }
             extendSelectionAtCurrentAutoScrollPosition()
             return
         }
 
-        guard abs(scrollVelocityPointsPerSec) > 12.0 else {
+        let panSpeed = hypot(viewportPanVelocityPointsPerSec.x, viewportPanVelocityPointsPerSec.y)
+        if panSpeed > 12.0 {
+            let decelPerMs = Double(UIScrollView.DecelerationRate.normal.rawValue)
+            let dtMs = Double(dt) * 1000.0
+            let decayFactor = pow(decelPerMs, dtMs)
+            let integralFactor = (decayFactor - 1.0) / (1000.0 * log(decelPerMs))
+            let fingerDx = Double(viewportPanVelocityPointsPerSec.x) * integralFactor
+            let fingerDy = Double(viewportPanVelocityPointsPerSec.y) * integralFactor
+            let consumed = adjustViewportPanOffset(deltaX: -fingerDx, deltaY: -fingerDy)
+            viewportPanVelocityPointsPerSec = CGPoint(
+                x: abs(consumed.x) > 1e-4 ? viewportPanVelocityPointsPerSec.x * CGFloat(decayFactor) : 0,
+                y: abs(consumed.y) > 1e-4 ? viewportPanVelocityPointsPerSec.y * CGFloat(decayFactor) : 0
+            )
+            if hypot(viewportPanVelocityPointsPerSec.x, viewportPanVelocityPointsPerSec.y) <= 12.0 {
+                stopKineticScroll()
+            }
+            return
+        }
+
+        guard !interactionContext.isAlternateScreen, abs(scrollVelocityPointsPerSec) > 12.0 else {
             if subRowPixelOffset > 0 && subRowPixelOffset < 0.75 {
                 subRowPixelOffset = 0
                 eventReceiver?.hostView(self, didRequestScroll: nil, subrowOffsetPoints: 0)

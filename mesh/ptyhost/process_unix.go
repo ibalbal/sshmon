@@ -4,6 +4,7 @@ package ptyhost
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -19,10 +20,16 @@ type unixPTYHandle struct {
 	cmd                  *exec.Cmd
 	ptmx                 *os.File
 	ioctlMu              sync.Mutex // Serializes raw-fd ioctls with Close.
+	cols, rows           uint16
 	waitOnce             sync.Once
 	exitCode             int
 	terminateProcessOnly bool
 }
+
+var (
+	_ Handle              = (*unixPTYHandle)(nil)
+	_ AppliedSizeReporter = (*unixPTYHandle)(nil)
+)
 
 func Start(cols, rows uint16, termEnv string) (Handle, error) {
 	return StartWithSpec(cols, rows, LaunchSpec{Term: termEnv})
@@ -68,6 +75,8 @@ func StartWithSpec(cols, rows uint16, spec LaunchSpec) (Handle, error) {
 	return &unixPTYHandle{
 		cmd:                  cmd,
 		ptmx:                 ptmx,
+		cols:                 cols,
+		rows:                 rows,
 		terminateProcessOnly: cleanSpec.TerminateProcessOnly,
 	}, nil
 }
@@ -81,9 +90,22 @@ func (h *unixPTYHandle) Write(p []byte) (int, error) {
 }
 
 func (h *unixPTYHandle) Resize(cols, rows uint16) error {
+	if cols < 2 || rows < 1 {
+		return fmt.Errorf("pty size %dx%d is below the minimum", cols, rows)
+	}
 	h.ioctlMu.Lock()
 	defer h.ioctlMu.Unlock()
-	return pty.Setsize(h.ptmx, &pty.Winsize{Cols: cols, Rows: rows})
+	if err := pty.Setsize(h.ptmx, &pty.Winsize{Cols: cols, Rows: rows}); err != nil {
+		return err
+	}
+	h.cols, h.rows = cols, rows
+	return nil
+}
+
+func (h *unixPTYHandle) AppliedPTYSize() (uint16, uint16) {
+	h.ioctlMu.Lock()
+	defer h.ioctlMu.Unlock()
+	return h.cols, h.rows
 }
 
 func (h *unixPTYHandle) signalWinch() error {
@@ -105,20 +127,23 @@ func (h *unixPTYHandle) signalWinch() error {
 // foreground process group even when dimensions are unchanged (kernels suppress SIGWINCH
 // on no-op TIOCSWINSZ).
 func (h *unixPTYHandle) RefreshSize(cols, rows uint16) error {
+	if cols < 2 || rows < 1 {
+		return fmt.Errorf("pty size %dx%d is below the minimum", cols, rows)
+	}
 	h.ioctlMu.Lock()
 	defer h.ioctlMu.Unlock()
 	prev, prevErr := pty.GetsizeFull(h.ptmx)
-	var resizeErr error
-	if cols > 0 && rows > 0 {
-		resizeErr = pty.Setsize(h.ptmx, &pty.Winsize{Cols: cols, Rows: rows})
+	if err := pty.Setsize(h.ptmx, &pty.Winsize{Cols: cols, Rows: rows}); err != nil {
+		return err
 	}
-	unchanged := cols == 0 || rows == 0 || prevErr != nil || prev == nil || (prev.Cols == cols && prev.Rows == rows)
+	unchanged := prevErr != nil || prev == nil || (prev.Cols == cols && prev.Rows == rows)
 	if unchanged {
-		if sigErr := h.signalWinch(); resizeErr == nil {
+		if sigErr := h.signalWinch(); sigErr != nil {
 			return sigErr
 		}
 	}
-	return resizeErr
+	h.cols, h.rows = cols, rows
+	return nil
 }
 
 func (h *unixPTYHandle) Wait() int {

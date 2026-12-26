@@ -59,6 +59,12 @@ extension MobileIOSFeatureVerificationSuite {
 
         var currentCols = 80
         var currentRows = 24
+        var remoteGridSize: TerminalSize { state.gridSize }
+        var localViewportCapacity: TerminalSize { TerminalSize(cols: currentCols, rows: currentRows) }
+        var viewportTransform: TerminalViewportTransform = .identity
+        var isManualViewportScaleActive = false
+        var blocksOuterHorizontalPaging = false
+        private(set) var resetViewportZoomCallCount = 0
         var effectiveFontSize: CGFloat = 13.0
         var temporaryFontSizeOffset: CGFloat = 0
         var fontHUDRevision: UInt64 = 0
@@ -221,6 +227,13 @@ extension MobileIOSFeatureVerificationSuite {
         func consumeFeedbackEvents(through sequence: UInt64) { recentFeedbackEvents.removeAll { $0.sequence <= sequence } }
         func adjustFontSize(by delta: CGFloat) { temporaryFontSizeOffset += delta; effectiveFontSize += delta; fontHUDRevision &+= 1 }
         func resetFontSize() { effectiveFontSize -= temporaryFontSizeOffset; temporaryFontSizeOffset = 0; fontHUDRevision &+= 1 }
+        func resetViewportZoom() { resetViewportZoomCallCount += 1; isManualViewportScaleActive = false; viewportTransform = .identity }
+        func shouldAllowOuterHorizontalPaging(translationX: CGFloat, velocityX: CGFloat) -> Bool {
+            MobileTerminalViewportGeometry.shouldAllowOuterHorizontalPaging(
+                transform: viewportTransform, isTwoFingerPanning: false,
+                translationX: Double(translationX), velocityX: Double(velocityX)
+            )
+        }
     }
 
     static func runSessionContractChecks(

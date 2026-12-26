@@ -239,13 +239,14 @@ final class TerminalSurfaceMailbox: Sendable {
 
     func handleNonScreenCompletion(_ event: TerminalGPUNonScreenCompletionEvent, diagnostics: TerminalRenderDiagnostics) {
         let id = event.token.submissionID
-        let out = storage.withLock { box -> (eligible: Bool, presSp: SendableSignpostState?, rec: TerminalSubmissionCorrelationRecord?) in
+        let out = storage.withLock { box -> (eligible: Bool, presSp: SendableSignpostState?, rec: TerminalSubmissionCorrelationRecord?, published: TerminalPresentedSnapshot?, observer: (@Sendable (TerminalPresentedSnapshot) -> Void)?) in
             let (snapshot, presSp) = box.submissionRecords.takePresentation(id)
-            guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else { return (false, presSp, nil) }
+            guard box.boundTicket?.isCurrent != false, sessionGate.isEligible(event.token) else { return (false, presSp, nil, nil, nil) }
+            var newlyPublished: TerminalPresentedSnapshot?
             if event.succeeded {
                 box.lastNonScreenSuccessID = max(box.lastNonScreenSuccessID, id)
                 if event.kind == .simulator, let snapshot, event.token.sceneRevision >= box.publishedSceneRevision {
-                    box.publishedSnapshot = snapshot; box.publishedSceneRevision = event.token.sceneRevision
+                    box.publishedSnapshot = snapshot; box.publishedSceneRevision = event.token.sceneRevision; newlyPublished = snapshot
                 }
             }
             if var rec = box.submissionRecords[id] {
@@ -258,12 +259,13 @@ final class TerminalSurfaceMailbox: Sendable {
                 rec.correlation.gpuEndTime = event.gpuEndTime ?? rec.correlation.gpuEndTime
                 box.submissionRecords[id] = rec
             }
-            return (true, presSp, box.submissionRecords[id])
+            return (true, presSp, box.submissionRecords[id], newlyPublished, newlyPublished != nil ? box.onPresentedSnapshot : nil)
         }
         if let sp = out.presSp { diagnostics.signposter.endInterval(.presented, sp.state) }
         if out.eligible {
             diagnostics.recordNonScreenCompletion(event: event)
             if let rec = out.rec { diagnostics.recordSubmissionCorrelation(rec) }
+            if let published = out.published { out.observer?(published) }
         }
     }
 

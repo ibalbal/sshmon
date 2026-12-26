@@ -10,47 +10,21 @@ import XCTest
 final class TerminalEngineConfigurationTests: XCTestCase {
     private static let t0 = Date(timeIntervalSince1970: 1_700_000_500)
 
-    private func makeAnsi16(seed: UInt8) -> [TerminalFrameColor] {
-        (0..<16).map { i in TerminalFrameColor(red8: UInt8((Int(seed) + i * 9) % 256), green8: UInt8((Int(seed) * 2 + i * 5) % 256), blue8: UInt8((Int(seed) * 3 + i * 7) % 256)) }
+    private func makeAnsi16(seed: UInt8) -> [TerminalFrameColor] { (0..<16).map { i in TerminalFrameColor(red8: UInt8((Int(seed) + i * 9) % 256), green8: UInt8((Int(seed) * 2 + i * 5) % 256), blue8: UInt8((Int(seed) * 3 + i * 7) % 256)) } }
+    private func makePalette(seed: UInt8 = 10, fg: TerminalFrameColor = .init(red8: 0xe8, green8: 0xe9, blue8: 0xea), bg: TerminalFrameColor = .init(red8: 0x10, green8: 0x12, blue8: 0x14), cursor: TerminalFrameColor? = .init(red8: 0x00, green8: 0xaa, blue8: 0xff)) -> TerminalEnginePalette { .init(ansi16: makeAnsi16(seed: seed), foreground: fg, background: bg, cursor: cursor) }
+    private func makeLayout(revision: UInt64 = 1, cols: Int = 80, rows: Int = 24, cellMetrics: TerminalCellMetrics = .default, scale: Double = 2.0, subrowOffset: Double = 0) -> TerminalLayoutSnapshot {
+        TerminalLayoutSnapshot(revision: revision, drawableSize: TerminalPixelSize(width: max(0, cols) * cellMetrics.cellWidthPx, height: max(0, rows) * cellMetrics.cellHeightPx), scale: scale, cellMetrics: cellMetrics, columns: max(1, cols), rows: max(1, rows), contentInsets: .zero, subrowOffset: subrowOffset)
     }
-    private func makePalette(
-        seed: UInt8 = 10, fg: TerminalFrameColor = .init(red8: 0xe8, green8: 0xe9, blue8: 0xea),
-        bg: TerminalFrameColor = .init(red8: 0x10, green8: 0x12, blue8: 0x14), cursor: TerminalFrameColor? = .init(red8: 0x00, green8: 0xaa, blue8: 0xff)
-    ) -> TerminalEnginePalette { .init(ansi16: makeAnsi16(seed: seed), foreground: fg, background: bg, cursor: cursor) }
-    private func makeLayout(
-        revision: UInt64 = 1, cols: Int = 80, rows: Int = 24,
-        cellMetrics: TerminalCellMetrics = .default, scale: Double = 2.0, subrowOffset: Double = 0
-    ) -> TerminalLayoutSnapshot {
-        TerminalLayoutSnapshot(
-            revision: revision,
-            drawableSize: TerminalPixelSize(width: max(0, cols) * cellMetrics.cellWidthPx, height: max(0, rows) * cellMetrics.cellHeightPx),
-            scale: scale, cellMetrics: cellMetrics, columns: max(1, cols), rows: max(1, rows), contentInsets: .zero, subrowOffset: subrowOffset
-        )
+    private func makeConfig(revision: UInt64, cols: Int = 80, rows: Int = 24, cellMetrics: TerminalCellMetrics = .default, palette: TerminalEnginePalette? = nil, scrollbackLines: Int = 10_000, cursorStyle: TerminalCursorStyle = .blinkBar, osc52Policy: TerminalOSC52Policy = .allow, layoutRevision: UInt64? = nil, subrowOffset: Double = 0) -> TerminalEngineConfiguration {
+        TerminalEngineConfiguration(revision: revision, layout: makeLayout(revision: layoutRevision ?? revision, cols: cols, rows: rows, cellMetrics: cellMetrics, subrowOffset: subrowOffset), palette: palette ?? makePalette(), scrollbackLines: scrollbackLines, cursorStyle: cursorStyle, osc52Policy: osc52Policy)
     }
-    private func makeConfig(
-        revision: UInt64, cols: Int = 80, rows: Int = 24, cellMetrics: TerminalCellMetrics = .default,
-        palette: TerminalEnginePalette? = nil, scrollbackLines: Int = 10_000,
-        cursorStyle: TerminalCursorStyle = .blinkBar, osc52Policy: TerminalOSC52Policy = .allow,
-        layoutRevision: UInt64? = nil, subrowOffset: Double = 0
-    ) -> TerminalEngineConfiguration {
-        TerminalEngineConfiguration(
-            revision: revision,
-            layout: makeLayout(revision: layoutRevision ?? revision, cols: cols, rows: rows, cellMetrics: cellMetrics, subrowOffset: subrowOffset),
-            palette: palette ?? makePalette(), scrollbackLines: scrollbackLines, cursorStyle: cursorStyle, osc52Policy: osc52Policy
-        )
+    private func makeCheckpoint(pty: String? = "pty-cfg", offset: UInt64 = 10, gen: UInt64? = 1, ctx: TestCheckpointSpec, cols: Int = 50, rows: Int = 10, state: Data, title: String = "Restored") -> TerminalCheckpoint {
+        TerminalCheckpoint(sessionID: UUID(), ptySessionID: pty, streamOffset: offset, shellGeneration: pty == nil ? nil : gen, accountID: ctx.accountID, hostNodeID: ctx.hostNodeID, cols: cols, rows: rows, state: state, title: title, workingDirectory: "/tmp", savedAt: Self.t0)
     }
-    private func makeCheckpoint(
-        pty: String? = "pty-cfg", offset: UInt64 = 10, gen: UInt64? = 1, ctx: TestCheckpointSpec,
-        cols: Int = 50, rows: Int = 10, state: Data, title: String = "Restored"
-    ) -> TerminalCheckpoint {
-        TerminalCheckpoint(
-            sessionID: UUID(), ptySessionID: pty, streamOffset: offset, shellGeneration: pty == nil ? nil : gen,
-            accountID: ctx.accountID, hostNodeID: ctx.hostNodeID, cols: cols, rows: rows,
-            state: state, title: title, workingDirectory: "/tmp", savedAt: Self.t0
-        )
-    }
+    private static let controllerControl = AirTTYPTYControlState(role: .controller, writeMode: "exclusive", controllerDeviceName: "Mac")
+
     private func makeFixture(
-        script: [AirTTYTerminalEvent] = [.attached(makeTestAttachedInfo())],
+        script: [AirTTYTerminalEvent] = [.attached(makeTestAttachedInfo()), .controlChanged(controllerControl)],
         size: TerminalSize = .init(cols: 80, rows: 24), osc52Policy: TerminalOSC52Policy = .allow,
         restoring checkpoint: TerminalCheckpoint? = nil, restorationMode: TerminalRestorationMode = .automatic,
         context: TestCheckpointSpec? = nil, store: TerminalCheckpointStore = makeIsolatedCheckpointStore().store
@@ -58,49 +32,33 @@ final class TerminalEngineConfigurationTests: XCTestCase {
         let demand = DemandLatch(); let callbacks = RecordedPlatformCallbacks()
         let fake = FakeTerminalPTYTransport(script: script, onDemand: { demand.signal() })
         let appearance = makeIsolatedAppearance(); appearance.osc52Policy = osc52Policy
-        let core = TerminalSessionCore(
-            id: checkpoint?.sessionID ?? UUID(), transport: fake, appearance: appearance, checkpoints: store,
-            checkpointing: context?.signedIn(to: store), hostingResolver: TestHostingResolver(.localDaemon),
-            restoring: checkpoint, restorationMode: restorationMode, initialSize: size,
-            platformCallbacks: callbacks.callbacks, scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .zero
-        )
+        let core = TerminalSessionCore(id: checkpoint?.sessionID ?? UUID(), transport: fake, appearance: appearance, checkpoints: store, checkpointing: context?.signedIn(to: store), hostingResolver: TestHostingResolver(.localDaemon), restoring: checkpoint, restorationMode: restorationMode, initialSize: size, platformCallbacks: callbacks.callbacks, scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .zero)
         return (core, fake, callbacks, demand)
     }
-    private func sentResizes(_ fake: FakeTerminalPTYTransport) async -> [TerminalSize] {
-        await fake.calls.compactMap { if case .resize(let s) = $0 { return s }; return nil }
-    }
-    private func assertApply(_ core: TerminalSessionCore, _ config: TerminalEngineConfiguration, equals expected: TerminalConfigurationResult, file: StaticString = #filePath, line: UInt = #line) async {
-        let actual = await core.applyConfiguration(config); XCTAssertEqual(actual, expected, file: file, line: line)
-    }
-    private func assertResizes(_ fake: FakeTerminalPTYTransport, equals expected: [TerminalSize], file: StaticString = #filePath, line: UInt = #line) async {
-        let actual = await sentResizes(fake); XCTAssertEqual(actual, expected, file: file, line: line)
-    }
+    private func sentResizes(_ fake: FakeTerminalPTYTransport) async -> [TerminalSize] { await fake.calls.compactMap { if case .resize(let s) = $0 { return s }; return nil } }
+    private func assertApply(_ core: TerminalSessionCore, _ config: TerminalEngineConfiguration, equals expected: TerminalConfigurationResult, file: StaticString = #filePath, line: UInt = #line) async { let actual = await core.applyConfiguration(config); XCTAssertEqual(actual, expected, file: file, line: line) }
+    private func assertResizes(_ fake: FakeTerminalPTYTransport, equals expected: [TerminalSize], file: StaticString = #filePath, line: UInt = #line) async { let actual = await sentResizes(fake); XCTAssertEqual(actual, expected, file: file, line: line) }
 
     // MARK: - 1. Valid / Invalid / Unchanged / Stale / Closed
 
     func testApplyConfigurationValidInvalidUnchangedStaleAndClosed() async {
-        let f = makeFixture(); f.core.start(); await f.demand.wait(count: 2); await f.core.waitUntilParserIdle()
+        let f = makeFixture(); f.core.start(); await f.demand.wait(count: 3); await f.core.waitUntilParserIdle()
         await assertResizes(f.fake, equals: [])
         let p1 = makePalette(seed: 15)
         let cfg1 = makeConfig(revision: 1, cols: 100, rows: 30, palette: p1, scrollbackLines: 5_000, cursorStyle: .steadyBlock, osc52Policy: .confirmToast)
-        await assertApply(f.core, cfg1, equals: .applied)
-        await f.core.waitUntilParserIdle()
-        var frame = TerminalRenderFrame()
-        XCTAssertTrue(f.core.renderSource.copyFrame(into: &frame))
-        XCTAssertEqual(frame.cols, 100); XCTAssertEqual(frame.rows, 30)
-        XCTAssertEqual(frame.palette.foreground, p1.foreground)
-        XCTAssertEqual(frame.modes.cursorStyle, .steadyBlock)
-        XCTAssertEqual(frame.scroll.scrollbackLimit, 5_000)
-        XCTAssertEqual(f.core.state.scroll.scrollbackLimit, 5_000)
+        await assertApply(f.core, cfg1, equals: .applied); await f.core.waitUntilParserIdle()
+        var frame = TerminalRenderFrame(); XCTAssertTrue(f.core.renderSource.copyFrame(into: &frame))
+        XCTAssertEqual(frame.cols, 80); XCTAssertEqual(frame.rows, 24)
+        XCTAssertEqual(frame.palette.foreground, p1.foreground); XCTAssertEqual(frame.modes.cursorStyle, .steadyBlock)
+        XCTAssertEqual(frame.scroll.scrollbackLimit, 5_000); XCTAssertEqual(f.core.state.scroll.scrollbackLimit, 5_000)
         await assertResizes(f.fake, equals: [.init(cols: 100, rows: 30)])
 
-        // Identical effective values with higher revision + presentation-only diffs -> .unchanged, zero extra resize.
-        let cfg2 = makeConfig(
-            revision: 2, cols: 100, rows: 30, palette: p1, scrollbackLines: 5_000,
-            cursorStyle: .steadyBlock, osc52Policy: .confirmToast, layoutRevision: 99, subrowOffset: 3.5
-        )
-        await assertApply(f.core, cfg2, equals: .unchanged)
-        await f.core.waitUntilParserIdle()
+        await f.fake.inject(.outputSize(cols: 100, rows: 30, atOffset: 0))
+        await f.demand.wait(count: 4); await f.core.waitUntilParserIdle()
+        XCTAssertTrue(f.core.renderSource.copyFrame(into: &frame)); XCTAssertEqual(frame.cols, 100); XCTAssertEqual(frame.rows, 30)
+
+        let cfg2 = makeConfig(revision: 2, cols: 100, rows: 30, palette: p1, scrollbackLines: 5_000, cursorStyle: .steadyBlock, osc52Policy: .confirmToast, layoutRevision: 99, subrowOffset: 3.5)
+        await assertApply(f.core, cfg2, equals: .unchanged); await f.core.waitUntilParserIdle()
         await assertResizes(f.fake, equals: [.init(cols: 100, rows: 30)])
 
         // Stale revisions (<= 2) -> .superseded without modifying state.
@@ -138,7 +96,7 @@ final class TerminalEngineConfigurationTests: XCTestCase {
     // MARK: - 2. High-Concurrency Coalescing (Last Valid Wins, Earlier Superseded)
 
     func testHighConcurrencyBurstCoalescesAndAppliesLastValid() async {
-        let f = makeFixture(); f.core.start(); await f.demand.wait(count: 2); await f.core.waitUntilParserIdle()
+        let f = makeFixture(); f.core.start(); await f.demand.wait(count: 3); await f.core.waitUntilParserIdle()
         let queue = f.core.driver.parserQueue
         queue.suspend()
         var tasks: [(UInt64, Task<TerminalConfigurationResult, Never>)] = []
@@ -159,33 +117,40 @@ final class TerminalEngineConfigurationTests: XCTestCase {
         await f.core.waitUntilParserIdle()
         var frame = TerminalRenderFrame()
         XCTAssertTrue(f.core.renderSource.copyFrame(into: &frame))
-        XCTAssertEqual(frame.cols, 100); XCTAssertEqual(frame.rows, 24)
+        XCTAssertEqual(frame.cols, 80); XCTAssertEqual(frame.rows, 24)
         XCTAssertEqual(frame.modes.cursorStyle, .steadyUnderline); XCTAssertEqual(frame.scroll.scrollbackLimit, 5_000)
-        await assertResizes(f.fake, equals: [.init(cols: 100, rows: 24)])
+        // Remote resize lane records latest layout synchronously on inputGate (independent of parserQueue),
+        // so intermediate steps may dispatch while parserQueue is suspended, and the final resize converges to 100x24.
+        await f.core.driver.writer.drain()
+        let burstResizes = await sentResizes(f.fake)
+        XCTAssertEqual(burstResizes.last, .init(cols: 100, rows: 24))
+        XCTAssertLessThanOrEqual(burstResizes.count, 20)
         await f.core.detach()
     }
 
-    // MARK: - 3. Resize & Full Configuration Interleaving + Replay DECCOLM Dedupe
+    // MARK: - 3. Resize & Full Configuration Interleaving + Hosted DECCOLM Disabled
 
     func testResizeAndFullConfigurationInterleaveAndDECCOLMDedupe() async {
-        let replaySeg = makeOutputSegment("\u{1b}[?3h", kind: .replay, at: 0)
+        let replaySeg = makeOutputSegment("\u{1b}[?40h\u{1b}[?3h", kind: .replay, at: 0)
         let f = makeFixture(script: [
             .attached(makeTestAttachedInfo(replayFrom: 0, replayUntil: replaySeg.offsets.upperBound)),
+            .controlChanged(Self.controllerControl),
             .output(replaySeg), .replayEnded(at: replaySeg.offsets.upperBound)
         ])
-        f.core.start(); await f.demand.wait(count: 4); await f.core.waitUntilParserIdle()
+        f.core.start(); await f.demand.wait(count: 5); await f.core.waitUntilParserIdle()
 
         var frame = TerminalRenderFrame()
-        XCTAssertTrue(f.core.renderSource.copyFrame(into: &frame)); XCTAssertEqual(frame.cols, 132)
+        XCTAssertTrue(f.core.renderSource.copyFrame(into: &frame))
+        XCTAssertEqual(frame.cols, 80, "Hosted session disables DECCOLM unilateral resize")
         await assertResizes(f.fake, equals: [])
 
-        // resize back to 80x24 MUST NOT be swallowed after replay DECCOLM 132.
-        f.core.resize(.init(cols: 80, rows: 24)); await f.core.waitUntilParserIdle()
-        XCTAssertTrue(f.core.renderSource.copyFrame(into: &frame)); XCTAssertEqual(frame.cols, 80)
-        await assertResizes(f.fake, equals: [.init(cols: 80, rows: 24)])
+        // Local resize intent emits remote resize without unilaterally mutating local grid.
+        f.core.resize(.init(cols: 96, rows: 28)); await f.core.waitUntilParserIdle()
+        XCTAssertEqual(f.core.state.gridSize, .init(cols: 80, rows: 24))
+        await assertResizes(f.fake, equals: [.init(cols: 96, rows: 28)])
         XCTAssertTrue(f.callbacks.sizeChanges.isEmpty)
 
-        // Full config (100x30 + ThemeB + scrollback 4000) + queued resize(120x40) merges without losing fields.
+        // Full config (100x30 + ThemeB + scrollback 4000) + queued resize(120x40) merges without losing fields or regressing size.
         let themeB = makePalette(seed: 55)
         let queue = f.core.driver.parserQueue; queue.suspend()
         let fullTask = Task { @MainActor in
@@ -197,9 +162,10 @@ final class TerminalEngineConfigurationTests: XCTestCase {
         await f.core.waitUntilParserIdle()
 
         XCTAssertTrue(f.core.renderSource.copyFrame(into: &frame))
-        XCTAssertEqual(frame.cols, 120); XCTAssertEqual(frame.rows, 40)
+        XCTAssertEqual(frame.cols, 80); XCTAssertEqual(frame.rows, 24)
         XCTAssertEqual(frame.palette.foreground, themeB.foreground); XCTAssertEqual(frame.scroll.scrollbackLimit, 4_000)
-        await assertResizes(f.fake, equals: [.init(cols: 80, rows: 24), .init(cols: 120, rows: 40)])
+        let resizes = await sentResizes(f.fake)
+        XCTAssertEqual(resizes.last, .init(cols: 120, rows: 40))
         XCTAssertTrue(f.callbacks.sizeChanges.isEmpty)
         await f.core.detach()
     }
@@ -255,6 +221,7 @@ final class TerminalEngineConfigurationTests: XCTestCase {
         let f = makeFixture(
             script: [
                 .attached(makeTestAttachedInfo(ptySessionID: "pty-cfg", resumed: true, replayFrom: 100, replayUntil: replaySeg.offsets.upperBound, shellGeneration: 2)),
+                .controlChanged(Self.controllerControl),
                 .output(replaySeg), .replayEnded(at: replaySeg.offsets.upperBound)
             ],
             size: .init(cols: 80, rows: 24), restoring: cp, context: ctx
@@ -283,9 +250,9 @@ final class TerminalEngineConfigurationTests: XCTestCase {
         parserQueue.resume()
 
         let cfgRes = await cfgTask.value; XCTAssertEqual(cfgRes, .applied)
-        await f.demand.wait(count: 4); await f.core.waitUntilParserIdle()
+        await f.demand.wait(count: 5); await f.core.waitUntilParserIdle()
         var frame = TerminalRenderFrame(); XCTAssertTrue(f.core.renderSource.copyFrame(into: &frame))
-        XCTAssertEqual(frame.cols, 100); XCTAssertEqual(frame.rows, 30)
+        XCTAssertEqual(frame.cols, 60); XCTAssertEqual(frame.rows, 12, "Archived grid stays intact until host emits outputSize")
         XCTAssertEqual(frame.palette.foreground, targetPalette.foreground); XCTAssertEqual(frame.scroll.scrollbackLimit, 3_000)
         await assertResizes(f.fake, equals: [.init(cols: 100, rows: 30)])
         await f.core.detach()
@@ -340,7 +307,7 @@ final class TerminalEngineConfigurationTests: XCTestCase {
         do {
             let f = makeFixture()
             weakLiveGate = f.core.driver.inputGate; weakLiveGuard = f.core.stateGuard
-            f.core.start(); await f.demand.wait(count: 2); await f.core.waitUntilParserIdle()
+            f.core.start(); await f.demand.wait(count: 3); await f.core.waitUntilParserIdle()
             await assertApply(f.core, makeConfig(revision: 1, cols: 90, rows: 25), equals: .applied)
             await f.core.detach(); await f.core.driver.writer.drain()
         }
@@ -375,13 +342,16 @@ final class TerminalEngineConfigurationTests: XCTestCase {
         let cpBad = makeCheckpoint(pty: "pty-bad", ctx: ctx, state: Data([0xDE, 0xAD, 0xBE, 0xEF]))
         try await corruptStore.save(cpBad)
         let cf = makeFixture(
-            script: [.attached(makeTestAttachedInfo(ptySessionID: "pty-bad", resumed: true, replayFrom: 0, replayUntil: 0))],
+            script: [
+                .attached(makeTestAttachedInfo(ptySessionID: "pty-bad", resumed: true, replayFrom: 0, replayUntil: 0)),
+                .controlChanged(Self.controllerControl)
+            ],
             restoring: cpBad, context: ctx, store: corruptStore
         )
         let cfTask = Task { @MainActor in await cf.core.applyConfiguration(makeConfig(revision: 1, cols: 94, rows: 22)) }
         let cfStart = Task { @MainActor in cf.core.start() }; await cfStart.value
         let cfRes = await cfTask.value; XCTAssertEqual(cfRes, .applied)
-        await cf.demand.wait(count: 2); await cf.core.waitUntilParserIdle()
+        await cf.demand.wait(count: 3); await cf.core.waitUntilParserIdle()
         await assertResizes(cf.fake, equals: [.init(cols: 94, rows: 22)]); await cf.core.detach()
 
         // 4. Cancel / detach before restore start
@@ -400,26 +370,29 @@ final class TerminalEngineConfigurationTests: XCTestCase {
 
     func testRemoteResizeAdmissionBlocksReplayOfflineAndSyncsOnReconnect() async {
         let replaySeg = makeOutputSegment("hist\r\n", kind: .replay, at: 0)
-        let f = makeFixture(script: [.attached(makeTestAttachedInfo(sessionID: "s1", replayFrom: 0, replayUntil: replaySeg.offsets.upperBound))])
-        f.core.start(); await f.demand.wait(count: 2); await f.core.waitUntilParserIdle()
+        let f = makeFixture(script: [
+            .attached(makeTestAttachedInfo(sessionID: "s1", replayFrom: 0, replayUntil: replaySeg.offsets.upperBound)),
+            .controlChanged(Self.controllerControl)
+        ])
+        f.core.start(); await f.demand.wait(count: 3); await f.core.waitUntilParserIdle()
         await assertResizes(f.fake, equals: [])
         await assertApply(f.core, makeConfig(revision: 1, cols: 96, rows: 28), equals: .applied)
         await f.core.waitUntilParserIdle(); await assertResizes(f.fake, equals: [])
         await f.fake.inject(.output(replaySeg)); await f.fake.inject(.replayEnded(at: replaySeg.offsets.upperBound))
-        await f.demand.wait(count: 4); await f.core.waitUntilParserIdle()
+        await f.demand.wait(count: 5); await f.core.waitUntilParserIdle()
         await assertResizes(f.fake, equals: [.init(cols: 96, rows: 28)])
-        await f.fake.inject(.reconnecting(attempt: 1, retryInSeconds: 2)); await f.demand.wait(count: 5); await f.core.waitUntilParserIdle()
+        await f.fake.inject(.reconnecting(attempt: 1, retryInSeconds: 2)); await f.demand.wait(count: 6); await f.core.waitUntilParserIdle()
         await assertApply(f.core, makeConfig(revision: 2, cols: 112, rows: 34), equals: .applied)
         await f.core.waitUntilParserIdle(); await assertResizes(f.fake, equals: [.init(cols: 96, rows: 28)])
-        await f.fake.inject(.reconnected); await f.demand.wait(count: 6); await f.core.waitUntilParserIdle()
+        await f.fake.inject(.reconnected); await f.demand.wait(count: 7); await f.core.waitUntilParserIdle()
         await assertResizes(f.fake, equals: [.init(cols: 96, rows: 28), .init(cols: 112, rows: 34)])
-        // Offline config -> switch PTY (.attached advances attachEpoch): old target MUST NOT be sent to new PTY.
-        await f.fake.inject(.reconnecting(attempt: 1, retryInSeconds: 2)); await f.demand.wait(count: 7); await f.core.waitUntilParserIdle()
+        // Offline config -> switch PTY (.attached advances attachEpoch, unwritable until controlChanged): old target MUST NOT be sent to unwritable new PTY.
+        await f.fake.inject(.reconnecting(attempt: 1, retryInSeconds: 2)); await f.demand.wait(count: 8); await f.core.waitUntilParserIdle()
         await assertApply(f.core, makeConfig(revision: 3, cols: 124, rows: 38), equals: .applied); await f.core.waitUntilParserIdle()
         await f.fake.inject(.attached(makeTestAttachedInfo(sessionID: "s2", ptySessionID: "p2", replacedSession: true)))
-        await f.demand.wait(count: 8); await f.core.waitUntilParserIdle()
+        await f.demand.wait(count: 9); await f.core.waitUntilParserIdle()
         await assertResizes(f.fake, equals: [.init(cols: 96, rows: 28), .init(cols: 112, rows: 34)]); await f.core.detach()
-        // Unbound pre-attach intent binds only to first attachment; crossing past first attachment drops it.
+        // Unbound pre-attach intent binds only to first attachment; crossing past first attachment without write grant sends zero resizes.
         for suspendParser in [false, true] {
             let u = makeFixture(script: []); u.core.start(); await u.demand.wait(count: 1); await u.core.waitUntilParserIdle()
             await assertApply(u.core, makeConfig(revision: 1, cols: 91, rows: 21), equals: .applied)
@@ -441,23 +414,27 @@ final class TerminalEngineConfigurationTests: XCTestCase {
             func start(_ i: AirTTYTerminalOpenIntent, permit: AirTTYTerminalStartPermit) async -> AirTTYTerminalStartResult { await fake.start(i, permit: permit) }
             func write(_ d: Data, token: TerminalWriteToken) async { await fake.write(d, token: token) }
             func writeImmediately(_ d: Data, forSessionID s: String, token: TerminalWriteToken) async throws -> Bool { await fake.writeImmediately(d, forSessionID: s, token: token) }
-            func claimControl(forSessionID s: String, expectedGeneration g: UInt64, size: TerminalSize) async throws -> Bool { await fake.claimControl(forSessionID: s, expectedGeneration: g, size: size) }
-            func resize(_ size: TerminalSize) async {
-                let idx = count.withLock { c -> Int in c += 1; return c }; await fake.resize(size)
+            func claimControl(forSessionID s: String, expectedGeneration g: UInt64, expectedReplayLeg l: UInt64, expectedArbitrationEpoch e: UInt64, size: TerminalSize, isCurrent: @escaping @Sendable () -> Bool) async throws -> Bool { await fake.claimControl(forSessionID: s, expectedGeneration: g, expectedReplayLeg: l, expectedArbitrationEpoch: e, size: size, isCurrent: isCurrent) }
+            @discardableResult
+            func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool {
+                let idx = count.withLock { c -> Int in c += 1; return c }; let sent = await fake.resize(size, token: token)
                 if idx == 1 { enteredFirst.signal(); await releaseFirst.wait() }
+                return sent
             }
             func reconnectNow() async { await fake.reconnectNow() }; func detach() async { await fake.detach() }; func close() async { await fake.close() }
         }
-        let demand = DemandLatch(); let fake = FakeTerminalPTYTransport(script: [.attached(makeTestAttachedInfo(sessionID: "s1", ptySessionID: "p1"))], onDemand: { demand.signal() })
+        let demand = DemandLatch(); let fake = FakeTerminalPTYTransport(script: [.attached(makeTestAttachedInfo(sessionID: "s1", ptySessionID: "p1")), .controlChanged(Self.controllerControl)], onDemand: { demand.signal() })
         let blocking = BlockingFirstResizeTransport(fake)
         let core = TerminalSessionCore(transport: blocking, appearance: makeIsolatedAppearance(), checkpoints: makeIsolatedCheckpointStore().store, checkpointing: nil, hostingResolver: TestHostingResolver(.localDaemon), initialSize: .init(cols: 80, rows: 24), scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .zero)
-        core.start(); await demand.wait(count: 2); await core.waitUntilParserIdle()
+        core.start(); await demand.wait(count: 3); await core.waitUntilParserIdle()
         await assertApply(core, makeConfig(revision: 1, cols: 90, rows: 25), equals: .applied); await blocking.enteredFirst.wait()
         await assertApply(core, makeConfig(revision: 2, cols: 105, rows: 32), equals: .applied)
-        await fake.inject(.attached(makeTestAttachedInfo(sessionID: "s2", ptySessionID: "p2", replacedSession: true))); await demand.wait(count: 3)
+        await fake.inject(.attached(makeTestAttachedInfo(sessionID: "s2", ptySessionID: "p2", replacedSession: true))); await demand.wait(count: 4)
         blocking.releaseFirst.signal(); await core.waitUntilParserIdle(); await assertResizes(fake, equals: [.init(cols: 90, rows: 25)])
+        await fake.inject(.controlChanged(Self.controllerControl)); await demand.wait(count: 5); await core.waitUntilParserIdle()
         await assertApply(core, makeConfig(revision: 3, cols: 115, rows: 36), equals: .applied); await core.waitUntilParserIdle()
-        await assertResizes(fake, equals: [.init(cols: 90, rows: 25), .init(cols: 115, rows: 36)]); await core.detach()
+        let resizesAfterPromotion = await sentResizes(fake)
+        XCTAssertEqual(resizesAfterPromotion.first, .init(cols: 90, rows: 25)); XCTAssertEqual(resizesAfterPromotion.last, .init(cols: 115, rows: 36)); await core.detach()
     }
 
     // MARK: - 8. Runtime Scrollback Shrink in Core & Concurrent Parsing/Config/Copy
@@ -478,7 +455,7 @@ final class TerminalEngineConfigurationTests: XCTestCase {
     }
 
     func testConcurrentParsingConfigurationAndRenderCopyIsRaceFree() async {
-        let f = makeFixture(); f.core.start(); await f.demand.wait(count: 2); await f.core.waitUntilParserIdle()
+        let f = makeFixture(); f.core.start(); await f.demand.wait(count: 3); await f.core.waitUntilParserIdle()
         let source = f.core.renderSource
         let reader = Task.detached {
             var frame = TerminalRenderFrame()

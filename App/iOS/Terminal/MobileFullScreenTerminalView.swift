@@ -226,6 +226,7 @@ struct MobileFullScreenTerminalView: View {
                             }
                         }
                         .tabViewStyle(.page(indexDisplayMode: .never))
+                        .scrollDisabled(session.blocksOuterHorizontalPaging)
                         .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
                             terminalStore.updateWorkspaceViewport(size: newSize, isCompactWidth: true)
                         }

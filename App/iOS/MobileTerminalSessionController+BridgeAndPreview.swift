@@ -51,7 +51,9 @@ extension MobileTerminalSessionController {
             defer { self.pendingDeliveryTasks.removeValue(forKey: taskID) }
             let result = await self.deliver(.paste(text, requireBracketedForMultiline: false), to: target)
             guard !Task.isCancelled else { return }
-            if let reason = Self.deliveryFailureReason(for: result, currentLink: self.core.state.link) {
+            if case .written = result {
+                self.bridge.revealInsertionPointAfterConfirmedInput()
+            } else if let reason = Self.deliveryFailureReason(for: result, currentLink: self.core.state.link) {
                 self.emitPresentationEvent(.deliveryFailed(reason: reason))
             }
         }
@@ -84,6 +86,9 @@ extension MobileTerminalSessionController {
             )
         } else {
             paste(inspected.sanitizedText)
+            if core.state.canWrite && !core.state.isHistoryOnly {
+                bridge.revealInsertionPointAfterConfirmedInput()
+            }
         }
     }
 
@@ -241,6 +246,7 @@ extension MobileTerminalSessionController {
 
     public func scrollToBottom() {
         bridge.resetSubrowOffsetAtomically()
+        bridge.panToVerticalBottomIfNeeded()
         core.scroll(.toBottom)
     }
 
@@ -263,7 +269,7 @@ extension MobileTerminalSessionController {
 
     func captureTextSnapshot(maxScrollbackLines: Int) async -> MobileTerminalTextSnapshot {
         let scroll = core.state.scroll
-        let rows = max(1, currentRows)
+        let rows = max(1, remoteGridSize.rows)
         let visibleText: String
         if let presented = hostView.presentedSnapshot {
             visibleText = presented.visibleText()
@@ -306,6 +312,19 @@ extension MobileTerminalSessionController {
     func updateGridDimensions(cols: Int, rows: Int) {
         if currentCols != cols { currentCols = cols }
         if currentRows != rows { currentRows = rows }
+    }
+
+    func updateViewportTransform(_ transform: TerminalViewportTransform, isManualScaleActive: Bool) {
+        if viewportTransform != transform { viewportTransform = transform }
+        if isManualViewportScaleActive != isManualScaleActive {
+            isManualViewportScaleActive = isManualScaleActive
+        }
+    }
+
+    func updateTwoFingerViewportPanActive(_ isActive: Bool) {
+        if isTwoFingerViewportPanActive != isActive {
+            isTwoFingerViewportPanActive = isActive
+        }
     }
 
     func incrementFontHUDRevision() { fontHUDRevision &+= 1 }
@@ -456,9 +475,11 @@ extension MobileTerminalSessionController {
         }
         if let sampleOutput, !sampleOutput.isEmpty, case .connected = linkKind {
             let data = Data(sampleOutput.utf8)
+            script.append(.outputSize(cols: max(2, cols), rows: max(1, rows), atOffset: 0))
             script.append(.output(.init(bytes: data, kind: .live, offsets: 0..<UInt64(data.count), shellGeneration: 1)))
         } else if let sampleOutput, !sampleOutput.isEmpty, case .observer = linkKind {
             let data = Data(sampleOutput.utf8)
+            script.append(.outputSize(cols: max(2, cols), rows: max(1, rows), atOffset: 0))
             script.append(.output(.init(bytes: data, kind: .live, offsets: 0..<UInt64(data.count), shellGeneration: 1)))
         }
         let controller = MobileTerminalSessionController(

@@ -102,7 +102,7 @@ final class ConnectionControlNegotiationRecoveryTests: XCTestCase {
         let server = ConnectionSocketScript()
         var pre2b1a = AirTTYProtocolHandshake.local
         pre2b1a.capabilities = AirTTYProtocolHandshake.baseline.filter {
-            $0 != "pty.replayUntil" && $0 != "pty.outputGeneration" &&
+            $0 != "pty.replayUntil" && $0 != "pty.outputGeneration" && $0 != "pty.outputSize" &&
                 $0 != "pty.resumeIntent" && $0 != "pty.closeRequest"
         }
         await server.enqueue(scriptHello, try .hello(instance: "pre-2b1a", handshake: pre2b1a))
@@ -116,7 +116,7 @@ final class ConnectionControlNegotiationRecoveryTests: XCTestCase {
         XCTAssertEqual(failure.upgrade?.target, .localNetd)
         XCTAssertEqual(
             failure.upgrade?.missingCapabilities,
-            ["pty.replayUntil", "pty.outputGeneration", "pty.resumeIntent", "pty.closeRequest"]
+            ["pty.replayUntil", "pty.outputGeneration", "pty.outputSize", "pty.resumeIntent", "pty.closeRequest"]
         )
         _ = try await nextAirTTYTestEvent(await client.events.updates(), "SSE stopped for missing caps") {
             $0.protocolError == failure && $0.link == .down
@@ -132,6 +132,7 @@ final class ConnectionControlNegotiationRecoveryTests: XCTestCase {
         XCTAssertEqual(hello.instanceId, "post-2b1a")
         XCTAssertTrue(hello.protocol.capabilities?.contains("pty.replayUntil") == true)
         XCTAssertTrue(hello.protocol.capabilities?.contains("pty.outputGeneration") == true)
+        XCTAssertTrue(hello.protocol.capabilities?.contains("pty.outputSize") == true)
         XCTAssertTrue(hello.protocol.capabilities?.contains("pty.resumeIntent") == true)
         XCTAssertTrue(hello.protocol.capabilities?.contains("pty.closeRequest") == true)
         let live = try await nextAirTTYTestEvent(await client.events.updates(), "SSE restored after cap upgrade") {

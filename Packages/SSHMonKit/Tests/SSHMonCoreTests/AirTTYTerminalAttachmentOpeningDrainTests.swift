@@ -209,13 +209,14 @@ final class AirTTYTerminalAttachmentOpeningDrainTests: XCTestCase {
             await server.enqueue(scriptTicket, try AttachmentWireFixture.ticketReply(sessionID: "created", ticket: "created"))
             let head = try AttachmentWireFixture.sessionFrame() + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data([42]))
             await server.enqueue("GET /v1/conn/stream/pty?ticket=created", .upgrade(head, allowClientDisconnect: true))
             let entered = ConnectionScriptGate(), accepted = ConnectionScriptGate(), resume = ConnectionScriptGate()
             defer { resume.release() }
             let client = ConnectionClient(transport: server)
             client.setPTYReadHooks(.init(
-                l1BufferHooks: .init(onEnqueue: { _ in accepted.release() }),
+                l1BufferHooks: .init(onEnqueue: { if $0.enqueueCount >= 2 { accepted.release() } }),
                 onBeforeAdopt: { entered.release(); try? await resume.wait() }
             ))
             try await AttachmentWireFixture.waitForLinkUp(client, epoch: epoch)
@@ -236,7 +237,7 @@ final class AirTTYTerminalAttachmentOpeningDrainTests: XCTestCase {
                 .output(.init(bytes: Data([42]), kind: .live, offsets: 0..<1, shellGeneration: 1)),
                 .ended(exitCode: nil, error: Self.upgrade)
             ])
-            XCTAssertEqual(drained.count, 5)
+            XCTAssertEqual(drained.count, 6)
         }
     }
 
@@ -248,6 +249,7 @@ final class AirTTYTerminalAttachmentOpeningDrainTests: XCTestCase {
             }
             var first = try AttachmentWireFixture.sessionFrame() + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             for i in 0..<14 { first += streamFrame(AttachmentWireFixture.dataFrame, Data([UInt8(i)])) }
             await server.enqueue("GET /v1/conn/stream/pty?ticket=first", .upgrade(first, steps: [.sendEOF]))
             let second = try AttachmentWireFixture.sessionFrame(resumed: true, replayFrom: 14, replayUntil: 14, shellGeneration: 2)
@@ -266,13 +268,13 @@ final class AirTTYTerminalAttachmentOpeningDrainTests: XCTestCase {
             attachment.setL2BufferHooks(.init(
                 onCapacityWaitEnter: { if $0.bufferedEvents == 16 { parked.release() } },
                 onEnqueue: {
-                    if $0.enqueueCount == 18 { waiting.release() }
-                    if $0.enqueueCount == 19 && $0.bufferedEvents == 16 { full.release() }
+                    if $0.enqueueCount == 19 { waiting.release() }
+                    if $0.enqueueCount == 20 && $0.bufferedEvents == 16 { full.release() }
                 }
             ))
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
-            for _ in 0..<3 { _ = try await puller.next("initial header") }
+            for _ in 0..<4 { _ = try await puller.next("initial header") }
             try await waiting.wait("14 outputs and daemonRestarting")
             await attachment.write(Data("old".utf8), token: attachment.testToken(1))
             try await full.wait("queued input fills L2")
@@ -289,7 +291,8 @@ final class AirTTYTerminalAttachmentOpeningDrainTests: XCTestCase {
             let wire = try await server.request(path, timeout: .seconds(5))
             try await wire.waitForResponseComplete(timeout: .seconds(5))
             var burst = try AttachmentWireFixture.outputGenerationFrame(2, atOffset: 14)
-            for i in 0..<255 { burst += streamFrame(AttachmentWireFixture.dataFrame, Data([UInt8(i)])) }
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 14)
+            for i in 0..<254 { burst += streamFrame(AttachmentWireFixture.dataFrame, Data([UInt8(i)])) }
             let chunk = Data(repeating: 255, count: 65_536)
             burst += streamFrame(AttachmentWireFixture.dataFrame, chunk + Data([0]))
             try await wire.write(burst)
@@ -306,9 +309,9 @@ final class AirTTYTerminalAttachmentOpeningDrainTests: XCTestCase {
             let inputs = rest.compactMap { if case .input(let input) = $0 { return input }; return nil }
             XCTAssertEqual(inputs, [.queued(totalBytes: 4), .discarded(bytes: 4)])
             let output = rest.compactMap { if case .output(let data) = $0 { return data }; return nil }
-            XCTAssertEqual(output.count, 256)
+            XCTAssertEqual(output.count, 255)
             for (i, part) in output.enumerated() {
-                XCTAssertEqual(part.bytes, i == 255 ? chunk : Data([UInt8(truncatingIfNeeded: i)]))
+                XCTAssertEqual(part.bytes, i == 254 ? chunk : Data([UInt8(truncatingIfNeeded: i)]))
                 XCTAssertEqual(part.offsets.lowerBound, UInt64(14 + i))
                 XCTAssertEqual(part.shellGeneration, 2)
             }

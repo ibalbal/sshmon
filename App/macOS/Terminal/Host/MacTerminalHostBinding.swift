@@ -22,6 +22,9 @@ final class MacTerminalHostBinding {
     @ObservationIgnored let preferenceDefaults: AirTTYPreferences?
 
     var inputFocused = false
+    /// Single `@Observable` owner of local shell viewport cell capacity shared by `SSHTerminalSession`
+    /// and `LocalPTYSession` so SwiftUI size-mismatch banners react immediately to window/pane/font resizes.
+    private(set) var localViewportSize = TerminalSize(cols: 80, rows: 24)
     private(set) var optionAsMeta: Bool
     private(set) var confirmMultilinePaste: Bool
     private(set) var copyOnSelect: Bool
@@ -50,6 +53,7 @@ final class MacTerminalHostBinding {
     @ObservationIgnored var onSwitchTab: ((Int) -> Void)?
     @ObservationIgnored var onSelectTab: ((Int) -> Void)?
     @ObservationIgnored var onAppearanceChanged: (() -> Void)?
+    @ObservationIgnored var onLocalViewportSizeChanged: ((TerminalSize) -> Void)?
 
     @ObservationIgnored var onNewTabInDirectory: (() -> Void)? {
         didSet { shell?.newTabInCurrentDirectoryRequested = onNewTabInDirectory }
@@ -110,6 +114,10 @@ final class MacTerminalHostBinding {
         shell.allowRightClickMouseReporting = allowRightClickMouseReporting
 
         shell.viewportChanged = { [weak self] in self?.refreshStickyCommandBanner() }
+        updateLocalViewportSize(TerminalSize(cols: max(2, shell.currentLayout.columns), rows: max(1, shell.currentLayout.rows)))
+        shell.localViewportSizeChanged = { [weak self] nextSize in
+            self?.updateLocalViewportSize(nextSize)
+        }
         shell.selectionDidChange = { [weak self] selected in
             guard let self, self.overlay.canCopy != selected else { return }
             self.overlay.canCopy = selected
@@ -175,6 +183,13 @@ final class MacTerminalHostBinding {
         applyCopyOnSelect(other.copyOnSelect, persist: false, propagate: false)
         applyAllowMouseReporting(other.allowMouseReporting, persist: false, propagate: false)
         applyAllowRightClickMouseReporting(other.allowRightClickMouseReporting, persist: false, propagate: false)
+    }
+
+    private func updateLocalViewportSize(_ next: TerminalSize) {
+        let clamped = TerminalSize(cols: max(2, next.cols), rows: max(1, next.rows))
+        guard localViewportSize != clamped else { return }
+        localViewportSize = clamped
+        onLocalViewportSizeChanged?(clamped)
     }
 
     /// The one place this host forgets the core it was bound to.

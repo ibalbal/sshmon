@@ -9,6 +9,7 @@ struct TerminalSessionHeaderBar: View {
     let routeSource: AirTTYRouteBadgeSource
     var compactPane: Bool = false
     let onRequestControl: () -> Void
+    let onResetViewportZoom: () -> Void
     let onReconnectNow: () -> Void
     let onReconnectAsNew: () -> Void
     let onOpenCheckpointDetail: () -> Void
@@ -25,7 +26,10 @@ struct TerminalSessionHeaderBar: View {
     }
 
     private var hasSecondaryStatusRow: Bool {
-        presentation.showsRouteBadge || presentation.status != nil || displayedPrimaryAction != nil
+        presentation.showsRouteBadge
+            || presentation.status != nil
+            || displayedPrimaryAction != nil
+            || presentation.showsResetViewportZoom
     }
 
     private func showsArchiveButton(showArchiveLabel: Bool) -> Bool {
@@ -44,6 +48,7 @@ struct TerminalSessionHeaderBar: View {
                     singleLineLayout(showArchiveLabel: true)
                     singleLineLayout(showArchiveLabel: false)
                     compactTwoLineLayout
+                    compactWrappedLayout
                 }
             }
         }
@@ -72,6 +77,9 @@ struct TerminalSessionHeaderBar: View {
             if showsArchiveButton(showArchiveLabel: showArchiveLabel) {
                 archiveButton(showLabel: showArchiveLabel).fixedSize(horizontal: true, vertical: false)
             }
+            if presentation.showsResetViewportZoom {
+                resetViewportZoomButton.fixedSize(horizontal: true, vertical: false)
+            }
             if let action = displayedPrimaryAction {
                 primaryActionButton(action).fixedSize(horizontal: true, vertical: false)
             }
@@ -79,16 +87,20 @@ struct TerminalSessionHeaderBar: View {
         }
     }
 
+    private var compactTitleRow: some View {
+        HStack(alignment: .center, spacing: 6) {
+            titleLabel(singleLine: true)
+            Spacer(minLength: 4)
+            if showsArchiveButton(showArchiveLabel: false) {
+                archiveButton(showLabel: false).fixedSize(horizontal: true, vertical: false)
+            }
+            overflowMenu
+        }
+    }
+
     private var compactTwoLineLayout: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .center, spacing: 6) {
-                titleLabel(singleLine: true)
-                Spacer(minLength: 4)
-                if showsArchiveButton(showArchiveLabel: false) {
-                    archiveButton(showLabel: false).fixedSize(horizontal: true, vertical: false)
-                }
-                overflowMenu
-            }
+            compactTitleRow
             if hasSecondaryStatusRow {
                 HStack(alignment: .center, spacing: 8) {
                     if presentation.showsRouteBadge {
@@ -98,6 +110,38 @@ struct TerminalSessionHeaderBar: View {
                         statusLabel(status, singleLine: true).fixedSize(horizontal: true, vertical: false)
                     }
                     Spacer(minLength: 4)
+                    if presentation.showsResetViewportZoom {
+                        resetViewportZoomButton.fixedSize(horizontal: true, vertical: false)
+                    }
+                    if let action = displayedPrimaryAction {
+                        primaryActionButton(action).fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Guaranteed non-overflowing compact fallback for narrow iPhones (390pt), Split View (320pt),
+    /// and large Dynamic Type sizes: wraps status text freely and places >=44pt actions on their own row.
+    private var compactWrappedLayout: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            compactTitleRow
+            if presentation.showsRouteBadge || presentation.status != nil {
+                HStack(alignment: .top, spacing: 8) {
+                    if presentation.showsRouteBadge {
+                        routeBadge.fixedSize(horizontal: true, vertical: false)
+                    }
+                    if let status = presentation.status {
+                        statusLabel(status, singleLine: false)
+                    }
+                }
+            }
+            if presentation.showsResetViewportZoom || displayedPrimaryAction != nil {
+                HStack(alignment: .center, spacing: 8) {
+                    Spacer(minLength: 0)
+                    if presentation.showsResetViewportZoom {
+                        resetViewportZoomButton.fixedSize(horizontal: true, vertical: false)
+                    }
                     if let action = displayedPrimaryAction {
                         primaryActionButton(action).fixedSize(horizontal: true, vertical: false)
                     }
@@ -118,6 +162,7 @@ struct TerminalSessionHeaderBar: View {
             }
             if presentation.showsRouteBadge { routeBadge }
             if let status = presentation.status { statusLabel(status, singleLine: false) }
+            if presentation.showsResetViewportZoom { resetViewportZoomButton }
             if let action = displayedPrimaryAction { primaryActionButton(action) }
         }
         .padding(.vertical, 4)
@@ -187,13 +232,31 @@ struct TerminalSessionHeaderBar: View {
         .accessibilityHint("查看本地存档状态与详情")
     }
 
+    func performTakeoverAction() {
+        onRequestControl()
+    }
+
+    func performResetViewportZoomAction() {
+        onResetViewportZoom()
+    }
+
+    private var resetViewportZoomButton: some View {
+        headerActionButton(
+            title: "适应屏幕",
+            symbol: "arrow.up.left.and.arrow.down.right",
+            prominent: false,
+            action: performResetViewportZoomAction
+        )
+        .accessibilityHint("恢复终端视图至自动适应屏幕比例")
+    }
+
     @ViewBuilder
     private func primaryActionButton(_ action: TerminalSessionPrimaryAction) -> some View {
         switch action {
         case .requestControl:
-            headerActionButton(title: "申请控制", symbol: "hand.raised", prominent: false, action: onRequestControl)
+            headerActionButton(title: "接管控制", symbol: "hand.raised", prominent: false, action: performTakeoverAction)
         case .requestControlAgain:
-            headerActionButton(title: "重新申请", symbol: "hand.raised", prominent: false, action: onRequestControl)
+            headerActionButton(title: "重新申请", symbol: "hand.raised", prominent: false, action: performTakeoverAction)
         case .reconnectNow:
             headerActionButton(title: "立即重连", symbol: "arrow.clockwise", prominent: false, action: onReconnectNow)
         case .reconnectAsNew:
@@ -352,106 +415,6 @@ struct TerminalSessionNoticeStrip: View {
                 }
                 .buttonStyle(.plain)
             }
-        }
-    }
-}
-
-// MARK: - OSC 52 Clipboard Confirmation & Transient Target/Delivery Feedback Bars
-
-struct TerminalOSC52ClipboardBar: View {
-    let preview: String
-    let onConfirm: () -> Void
-    let onCancel: () -> Void
-
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "doc.on.clipboard")
-                .font(MobileType.footnoteStrong)
-                .foregroundStyle(MobilePalette.accentText)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("远端程序请求写入剪贴板")
-                    .font(MobileType.captionStrong)
-                    .foregroundStyle(MobilePalette.text)
-                Text(verbatim: preview)
-                    .font(MobileType.monoMicro)
-                    .foregroundStyle(MobilePalette.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            Spacer(minLength: 4)
-            Button(action: onCancel) {
-                Text("拒绝")
-                    .font(MobileType.captionStrong)
-                    .foregroundStyle(MobilePalette.secondary)
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            Button(action: onConfirm) {
-                Text("复制")
-                    .font(MobileType.captionStrong)
-                    .foregroundStyle(MobilePalette.ctaForeground)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(MobilePalette.ctaFill, in: Capsule())
-                    .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableButtonStyle())
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MobilePalette.surface)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(contrast == .increased ? MobilePalette.strongLine : MobilePalette.line)
-                .frame(height: contrast == .increased ? 1 : 0.5)
-        }
-    }
-}
-
-struct TerminalTransientFeedbackBar: View {
-    let message: String
-    let onDismiss: () -> Void
-
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.circle")
-                .font(MobileType.footnoteStrong)
-                .foregroundStyle(MobilePalette.amber)
-                .accessibilityHidden(true)
-            Text(verbatim: message)
-                .font(MobileType.captionStrong)
-                .foregroundStyle(MobilePalette.text)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            Button(action: onDismiss) {
-                Text("知道了")
-                    .font(MobileType.captionStrong)
-                    .foregroundStyle(MobilePalette.secondary)
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MobilePalette.attentionFill)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(contrast == .increased ? MobilePalette.strongLine : MobilePalette.line)
-                .frame(height: contrast == .increased ? 1 : 0.5)
         }
     }
 }

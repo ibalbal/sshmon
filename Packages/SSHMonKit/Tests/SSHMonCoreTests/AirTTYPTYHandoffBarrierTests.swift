@@ -124,6 +124,7 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
             await server.enqueue(scriptTicket, try AttachmentWireFixture.ticketReply(sessionID: "s-o1", ticket: "to1"))
             let head1 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-open", resumed: false, replayFrom: 0, replayUntil: 0, shellGeneration: 1)
                 + AttachmentWireFixture.routeFrame() + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             var body1 = Data()
             // 14 outputs + daemonRestarting (15) + queued(6) (16) fills L2 16/16 FULL!
             for i in 0..<14 { body1.append(streamFrame(AttachmentWireFixture.dataFrame, Data([UInt8(97 + i)]))) }
@@ -165,7 +166,7 @@ final class AirTTYPTYHandoffBarrierTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1")
+            _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1"); _ = try await puller.next("outputSize 1")
             try await l2At15.wait("L2 has 14 outputs + daemonRestarting", timeout: .seconds(5))
             await attachment.write(Data("old-g1".utf8), token: attachment.testToken(1))
             try await l2FullAt16.wait("L2 full 16/16 with queued(6)", timeout: .seconds(5))

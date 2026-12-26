@@ -192,7 +192,7 @@ func (s *Service) openPeerControl(ctx context.Context, node string, req proto.St
 		required = []string{
 			"pty.hosted", "pty.shellGeneration", "pty.inputDropped",
 			"pty.replayFrom", "pty.replayUntil", "pty.outputGeneration",
-			"pty.resumeIntent", "pty.closeRequest",
+			"pty.outputSize", "pty.resumeIntent", "pty.closeRequest",
 		}
 	}
 	var missing []string

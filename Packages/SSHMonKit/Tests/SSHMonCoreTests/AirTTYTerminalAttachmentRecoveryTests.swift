@@ -49,6 +49,7 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             let head1 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-orig", resumed: false, replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("hello".utf8))
             await server.enqueue("GET /v1/conn/stream/pty?ticket=t1", .upgrade(head1, steps: [.close]))
 
@@ -73,6 +74,7 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             XCTAssertEqual(info1.ptySessionID, "pty-orig")
             try await puller.expect(.controlChanged(.init(role: .controller, writeMode: "exclusive", controllerDeviceName: "MacBook")), "ctrl 1")
             try await puller.expect(.replayEnded(at: 0), "replayEnd 1")
+            try await puller.expect(.outputSize(cols: 80, rows: 24, atOffset: 0), "size 1")
             try await puller.expect(.output(.init(bytes: Data("hello".utf8), kind: .live, offsets: 0..<5, shellGeneration: 1)), "out 1")
             try await puller.expect(.daemonRestarting, "restarting")
 
@@ -106,8 +108,10 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             let head1 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-off", resumed: false, replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("abc".utf8))
                 + AttachmentWireFixture.overflowResetFrame(baseOffset: 5000, recoveryBytes: 4)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 5000)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("SYNC".utf8))
             await server.enqueue("GET /v1/conn/stream/pty?ticket=toff1", .upgrade(head1, steps: [.close]))
 
@@ -116,6 +120,7 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             let head2 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-off", resumed: true, replayFrom: 5000, replayUntil: 5000)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 5000)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 5000)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("next".utf8))
                 + AttachmentWireFixture.exitControlFrame(0)
             await server.enqueue("GET /v1/conn/stream/pty?ticket=toff2", .upgrade(head2))
@@ -130,8 +135,10 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             await attachment.start(.new)
 
             _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1")
+            try await puller.expect(.outputSize(cols: 80, rows: 24, atOffset: 0), "size 0")
             try await puller.expect(.output(.init(bytes: Data("abc".utf8), kind: .live, offsets: 0..<3, shellGeneration: 1)), "live abc")
             try await puller.expect(.streamGap(resumeAt: 5000), "gap 5000")
+            try await puller.expect(.outputSize(cols: 80, rows: 24, atOffset: 5000), "size 5000")
             try await puller.expect(.output(.init(bytes: Data("SYNC".utf8), kind: .synthetic, offsets: 5000..<5000, shellGeneration: 1)), "synthetic")
             try await puller.expect(.daemonRestarting, "restarting")
 
@@ -142,6 +149,7 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             XCTAssertTrue(info2.resumed); XCTAssertEqual(info2.replayFrom, 5000)
             try await puller.expect(.controlChanged(.init(role: .controller, writeMode: "exclusive", controllerDeviceName: "MacBook")), "ctrl 2")
             try await puller.expect(.replayEnded(at: 5000), "replayEnd 2")
+            try await puller.expect(.outputSize(cols: 80, rows: 24, atOffset: 5000), "size 2")
             try await puller.expect(.output(.init(bytes: Data("next".utf8), kind: .live, offsets: 5000..<5004, shellGeneration: 1)), "live next")
             try await puller.expect(.ended(exitCode: 0, error: nil), "ended")
 
@@ -165,6 +173,7 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             let head1 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-ahead", resumed: false, replayFrom: 0, replayUntil: 0)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
             var body1 = Data()
             var expected = Data()
             for i in 0..<40 {
@@ -179,13 +188,14 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             let head2 = try AttachmentWireFixture.sessionFrame(ptySessionID: "pty-ahead", resumed: true, replayFrom: 400, replayUntil: 400)
                 + AttachmentWireFixture.routeFrame()
                 + AttachmentWireFixture.outputGenerationFrame(1, atOffset: 400)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 400)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("tail".utf8))
                 + AttachmentWireFixture.exitControlFrame(0)
             await server.enqueue("GET /v1/conn/stream/pty?ticket=tah2", .upgrade(head2))
 
             let client = ConnectionClient(transport: server)
             client.setPTYReadHooks(AirTTYPTYReadHooks(l1BufferHooks: AirTTYStreamBufferHooks(
-                onEnqueue: { m in if m.enqueueCount >= 40 { l1ReadAheadAll40.release() } }
+                onEnqueue: { m in if m.enqueueCount >= 41 { l1ReadAheadAll40.release() } }
             )))
             try await AttachmentWireFixture.waitForLinkUp(client, epoch: epoch1)
             let attachment = AirTTYTerminalAttachment(
@@ -196,7 +206,7 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             let puller = TerminalEventPuller(attachment.events)
             await attachment.start(.new)
 
-            _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1")
+            _ = try await puller.next("attached 1"); _ = try await puller.next("ctrl 1"); _ = try await puller.next("replayEnd 1"); _ = try await puller.next("outputSize 1")
             // Pause consumer: L2 holds 16 frames (160 B) while L1 genuinely reads ahead the remaining 24 frames (240 B)!
             try await l2Full.wait("L2 full at 16 frames (160 B)", timeout: .seconds(5))
             try await l1ReadAheadAll40.wait("L1 read ahead all 40 frames (400 B)", timeout: .seconds(5))
@@ -226,6 +236,7 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             XCTAssertTrue(info2.resumed); XCTAssertEqual(info2.replayFrom, 400)
             _ = try await puller.next("ctrl 2")
             try await puller.expect(.replayEnded(at: 400), "replayEnd 2")
+            try await puller.expect(.outputSize(cols: 80, rows: 24, atOffset: 400), "outputSize 2")
             try await puller.expect(.output(.init(bytes: Data("tail".utf8), kind: .live, offsets: 400..<404, shellGeneration: 1)), "tail")
             try await puller.expect(.ended(exitCode: 0, error: nil), "ended")
 
@@ -284,9 +295,11 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             try await pty.write(
                 try AttachmentWireFixture.shellReplacedFrame(2)
                 + AttachmentWireFixture.outputGenerationFrame(2, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("gen2".utf8))
             )
             try await puller.expect(.shellReplaced(generation: 2), "shellReplaced 2")
+            try await puller.expect(.outputSize(cols: 80, rows: 24, atOffset: 0), "size gen2")
             try await puller.expect(.output(.init(bytes: Data("gen2".utf8), kind: .live, offsets: 0..<4, shellGeneration: 2)), "gen2 data")
             let (ackType, ackPayload) = try await pty.readFrame(timeout: .seconds(5))
             XCTAssertEqual(ackType, AttachmentWireFixture.controlFrame)
@@ -368,9 +381,11 @@ final class AirTTYTerminalAttachmentRecoveryTests: XCTestCase {
             try await puller.expect(.reconnecting(attempt: 1, retryInSeconds: 3), "only new-session reconnecting delivered")
             try await pty2.write(
                 try AttachmentWireFixture.outputGenerationFrame(1, atOffset: 0)
+                + AttachmentWireFixture.outputSizeFrame(80, 24, atOffset: 0)
                 + streamFrame(AttachmentWireFixture.dataFrame, Data("ok".utf8))
                 + AttachmentWireFixture.exitControlFrame(0)
             )
+            try await puller.expect(.outputSize(cols: 80, rows: 24, atOffset: 0), "size")
             try await puller.expect(.output(.init(bytes: Data("ok".utf8), kind: .live, offsets: 0..<2, shellGeneration: 1)), "output")
             try await puller.expect(.ended(exitCode: 0, error: nil), "ended")
         }

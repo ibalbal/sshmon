@@ -183,7 +183,7 @@ func TestAirTTYPeerCapabilityCache(t *testing.T) {
 	if !slices.Equal(api.Upgrade.MissingCapabilities, []string{
 		"pty.hosted", "pty.shellGeneration", "pty.inputDropped",
 		"pty.replayFrom", "pty.replayUntil", "pty.outputGeneration",
-		"pty.resumeIntent", "pty.closeRequest",
+		"pty.outputSize", "pty.resumeIntent", "pty.closeRequest",
 	}) {
 		t.Fatal(api)
 	}

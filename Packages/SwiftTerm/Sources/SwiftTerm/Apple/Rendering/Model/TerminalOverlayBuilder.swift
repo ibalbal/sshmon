@@ -60,14 +60,14 @@ enum TerminalOverlayBuilder {
         }
 
         let scale = layout.scale
-        // S3: derive both point rect and physical drawable pixel rect from unified `lineTransform`.
+        // S3: derive view-space point rect and unscaled grid-space pixel rect from unified `lineTransform`.
         let rectPts = resolvedTransform.cellRectPoints(
             column: anchorCol,
             columnSpan: colSpan,
             layout: layout,
             clipped: false
         )
-        let px = resolvedTransform.cellDrawablePixelRect(
+        let px = resolvedTransform.gridCellDrawablePixelRect(
             column: anchorCol,
             columnSpan: colSpan,
             layout: layout
@@ -76,9 +76,8 @@ enum TerminalOverlayBuilder {
         let x1 = px.x1
         let y0 = px.y0
         let y1 = px.y1
-        let drawableClip: TerminalGPUClipRect? = (clipRect != layout.viewportBoundsPoints)
-            ? layout.drawablePixelClipRect(for: clipRect)
-            : nil
+        // Dynamic viewport clipping is enforced by GPU hardware scissor.
+        let drawableClip: TerminalGPUClipRect? = nil
 
         let style = frame.modes.cursorStyle
         let isFocused = interaction.isFocused

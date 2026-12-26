@@ -158,12 +158,27 @@ protocol MobileTerminalSessionDriving: AnyObject, Identifiable where ID == UUID 
 
     // MARK: Display Geometry, Font HUD, Multiline Paste & Share Metadata
 
-    /// Current terminal grid column count projected from the authoritative `TerminalLayoutSnapshot`.
+    /// Current local viewport column capacity derived from view bounds and font metrics.
     /// - Unique implementer: `06C-B`. Core API: `TerminalLayoutSnapshot.columns`.
     var currentCols: Int { get }
-    /// Current terminal grid row count projected from the authoritative `TerminalLayoutSnapshot`.
+    /// Current local viewport row capacity derived from view bounds and font metrics.
     /// - Unique implementer: `06C-B`. Core API: `TerminalLayoutSnapshot.rows`.
     var currentRows: Int { get }
+    /// Authoritative remote/host PTY grid dimensions projected directly from `TerminalSessionCore.state.gridSize`.
+    /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.state.gridSize`.
+    var remoteGridSize: TerminalSize { get }
+    /// Local iOS viewport grid capacity derived from view bounds and font metrics.
+    /// - Unique implementer: `06C-B`. Core API: none (local layout capacity).
+    var localViewportCapacity: TerminalSize { get }
+    /// Live uniform scale and 2D pan transform for this session's terminal viewport.
+    /// - Unique implementer: `06C-B`. Core API: none (render transform projection).
+    var viewportTransform: TerminalViewportTransform { get }
+    /// True while a manual pinch display scale override is active (shows "适应屏幕" reset action).
+    /// - Unique implementer: `06C-B`. Core API: none (presentation transform flag).
+    var isManualViewportScaleActive: Bool { get }
+    /// True while outer `TabView(.page)` horizontal paging must yield to in-canvas panning.
+    /// - Unique implementer: `06C-B`. Core API: none (gesture arbitration projection).
+    var blocksOuterHorizontalPaging: Bool { get }
     /// Effective display font point size (base + Dynamic Type + `temporaryFontSizeOffset`).
     /// - Unique implementer: `06C-B`. Core API: `TerminalAppearanceStore.fontSize` + `TerminalLayoutPresentation.font`.
     var effectiveFontSize: CGFloat { get }
@@ -315,6 +330,12 @@ protocol MobileTerminalSessionDriving: AnyObject, Identifiable where ID == UUID 
     /// Resets per-session temporary font zoom to the shared `TerminalAppearanceStore` baseline.
     /// - Unique implementer: `06C-B`. Core API: `TerminalSessionCore.applyConfiguration(_:)`.
     func resetFontSize()
+    /// Resets manual pinch display scale override and pan offset back to automatic fit.
+    /// - Unique implementer: `06C-B`. Core API: none (presentation transform reset).
+    func resetViewportZoom()
+    /// Reports whether outer `TabView(.page)` horizontal paging may claim a horizontal drag.
+    /// - Unique implementer: `06C-B`. Core API: none (forwards `MobileTerminalHostView`).
+    func shouldAllowOuterHorizontalPaging(translationX: CGFloat, velocityX: CGFloat) -> Bool
 }
 
 // MARK: - Derived Read-Only Projections & Helpers on MobileTerminalSessionDriving
@@ -355,6 +376,12 @@ extension MobileTerminalSessionDriving {
     /// Toggles history scrollback lock strictly against Core's `state.scroll.isUserScrolling` (`TerminalTabStrip`).
     func toggleScrollbackLock() {
         if state.scroll.isUserScrolling { scrollToBottom() } else { lockScrollback() }
+    }
+
+    /// True when an attached non-history session's authoritative host grid differs from local viewport capacity.
+    var hasViewportSizeMismatch: Bool {
+        guard !state.isHistoryOnly, case .attached = state.link else { return false }
+        return remoteGridSize != localViewportCapacity
     }
 }
 
