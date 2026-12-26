@@ -48,6 +48,9 @@ extension SSHShellView {
         let gridChanged = candidate.columns != currentLayout.columns || candidate.rows != currentLayout.rows
         layoutRevision = nextRevision
         currentLayout = candidate
+        if let window {
+            lastAppliedBackingScaleFactor = window.backingScaleFactor
+        }
 
         let layoutPresentation = TerminalLayoutPresentation(
             layoutRevision: layoutRevision,

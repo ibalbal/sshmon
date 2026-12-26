@@ -82,6 +82,9 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
         let shell = pane.terminal
         let id = pane.id
         shell.didBecomeFirstResponder = { [weak self] in self?.focus(id, makeFirstResponder: false) }
+        shell.isLogicallyFocusedPaneProvider = { [weak self] in
+            self.map { !$0.contains(id) || $0.focusedSessionID == id } ?? true
+        }
         shell.splitRightRequested = { [weak self] in _ = self?.split(axis: .horizontal, from: id) }
         shell.splitDownRequested = { [weak self] in _ = self?.split(axis: .vertical, from: id) }
         shell.closeSplitPaneRequested = { [weak self] in self?.requestClosePane(id) }
@@ -260,9 +263,7 @@ final class TerminalSplitContainer<Pane: TerminalSplitPane>: TerminalSplitComman
                     target.terminal.requestFocusWhenAttached()
                 } else {
                     for pane in panes where pane.id != target.id {
-                        if let window = pane.terminal.window, window.firstResponder === pane.terminal {
-                            _ = window.makeFirstResponder(nil)
-                        }
+                        pane.terminal.resignInputResponderIfOwned()
                     }
                 }
             }

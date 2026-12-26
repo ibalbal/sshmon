@@ -112,12 +112,19 @@ extension SSHTerminalSession {
     @MainActor
     @Observable
     final class CanvasViewState {
-        var hasStarted: Bool
+        @ObservationIgnored var onHasStartedChanged: (@MainActor (Bool) -> Void)?
+        private(set) var hasStarted: Bool
         var colorTheme: TerminalColorTheme
 
         init(hasStarted: Bool = false, colorTheme: TerminalColorTheme) {
             self.hasStarted = hasStarted
             self.colorTheme = colorTheme
+        }
+
+        func setHasStarted(_ value: Bool) {
+            guard hasStarted != value else { return }
+            hasStarted = value
+            onHasStartedChanged?(value)
         }
     }
 

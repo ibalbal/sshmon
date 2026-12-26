@@ -10,15 +10,12 @@ import SwiftTerm
 struct TerminalEmulatorSurface: View, Equatable {
     let sessionID: TerminalPaneID
     let view: SSHShellView
-    var isCanvasInteractive: Bool = true
 
     nonisolated static func == (lhs: TerminalEmulatorSurface, rhs: TerminalEmulatorSurface) -> Bool {
-        lhs.sessionID == rhs.sessionID
-            && lhs.view === rhs.view
-            && lhs.isCanvasInteractive == rhs.isCanvasInteractive
+        lhs.sessionID == rhs.sessionID && lhs.view === rhs.view
     }
 
     var body: some View {
-        TerminalEmulator(view: view, isCanvasInteractive: isCanvasInteractive)
+        TerminalEmulator(view: view)
     }
 }

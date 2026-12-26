@@ -21,8 +21,7 @@ struct TerminalStageLeafHost<TopChrome: View, CanvasOverlay: View>: View {
             ZStack(alignment: .bottomTrailing) {
                 TerminalEmulatorSurface(
                     sessionID: paneID,
-                    view: terminal,
-                    isCanvasInteractive: isCanvasInteractive
+                    view: terminal
                 )
                     .equatable()
                     .allowsHitTesting(isCanvasInteractive)
@@ -64,7 +63,7 @@ struct SSHStageLeafView: View {
             paneID: paneSession.id,
             terminal: paneSession.terminal,
             canvasColor: canvasColor,
-            isCanvasInteractive: paneSession.canvasState.hasStarted,
+            isCanvasInteractive: paneSession.isCanvasInteractive,
             topChrome: {
                 SSHLeafTopChrome(
                     paneSession: paneSession,
@@ -197,7 +196,7 @@ struct SSHLeafCanvasOverlay: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            if !paneSession.canvasState.hasStarted {
+            if !paneSession.isCanvasInteractive {
                 unstartedView
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(canvasColor)

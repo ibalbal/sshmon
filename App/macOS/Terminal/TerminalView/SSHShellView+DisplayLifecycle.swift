@@ -25,6 +25,23 @@ extension SSHShellView {
         pendingFocusOnAttach = false
     }
 
+    func resignInputResponderIfOwned() {
+        pendingFocusOnAttach = false
+        if ownsInputResponder { _ = window?.makeFirstResponder(nil) }
+    }
+
+    func resignFocusIfNonInteractive() {
+        guard !isCanvasInteractive else { return }
+        resignInputResponderIfOwned()
+    }
+
+    func endGeometryTransition() {
+        geometryHolds = max(0, geometryHolds - 1)
+        if geometryHolds == 0, window != nil {
+            recomputeLayoutAndCommitIfNeeded(force: false)
+        }
+    }
+
     func reportFocusChange(_ focused: Bool) {
         surfaceHost?.updateInteraction(.focus(focused, at: .now))
         guard lastReportedFocusState != focused else { return }
@@ -43,8 +60,7 @@ extension SSHShellView {
             return
         }
         registerForDraggedTypes([.fileURL, .string])
-        lastAppliedBackingScaleFactor = window.backingScaleFactor
-        rebindSurfaceIfNeeded()
+        _ = rebindSurfaceBindingIfNeeded()
         windowAttachmentChanged?(true)
         if !geometrySuspended {
             recomputeLayoutAndCommitIfNeeded(force: true)
@@ -54,10 +70,9 @@ extension SSHShellView {
     }
 
     func handleBackingPropertiesChanged() {
-        guard let window else { return }
+        guard let window, !geometrySuspended else { return }
         let scale = window.backingScaleFactor
         guard scale > 0, abs(scale - lastAppliedBackingScaleFactor) > 0.001 else { return }
-        lastAppliedBackingScaleFactor = scale
         recomputeLayoutAndCommitIfNeeded(force: true)
     }
 

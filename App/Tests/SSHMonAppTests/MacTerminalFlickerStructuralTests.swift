@@ -382,6 +382,17 @@ final class MacTerminalFlickerStructuralTests: XCTestCase {
             isDemo: false, isDark: true, defaults: .init(), appearanceStore: makeTestAppearanceStore(),
             connectionService: nil, localPTYLauncher: nil, checkpoints: TerminalCheckpointStore(directory: tempDir)
         )
+        let fakeLocal = FakeTerminalPTYTransport(script: [
+            .attached(AirTTYTerminalAttachedInfo(
+                sessionID: "local-narrow", ptySessionID: "pty-local-narrow", route: route,
+                resumed: false, replayFrom: 0, replayUntil: 0, shellGeneration: 1, replacedSession: false, accessScope: .owner
+            )),
+            .controlChanged(AirTTYPTYControlState(role: .observer, writeMode: "exclusive", controllerDeviceName: longDeviceName)),
+            .replayEnded(at: 0)
+        ])
+        local.controller.startCustomTransport(fakeLocal)
+        try await waitForAirTTYTerminalState("local observer attached") { local.isObserverReadOnly }
+
         let localWin = NSWindow(contentRect: narrowRect, styleMask: [.titled], backing: .buffered, defer: false)
         localWin.isReleasedWhenClosed = false
         defer { localWin.close() }
@@ -391,19 +402,11 @@ final class MacTerminalFlickerStructuralTests: XCTestCase {
         localHost.layoutSubtreeIfNeeded()
         let localMatched = local.currentTerminalSize
 
-        let fakeLocal = FakeTerminalPTYTransport(script: [
-            .attached(AirTTYTerminalAttachedInfo(
-                sessionID: "local-narrow", ptySessionID: "pty-local-narrow", route: route,
-                resumed: false, replayFrom: 0, replayUntil: 0, shellGeneration: 1, replacedSession: false, accessScope: .owner
-            )),
-            .controlChanged(AirTTYPTYControlState(role: .observer, writeMode: "exclusive", controllerDeviceName: longDeviceName)),
-            .replayEnded(at: 0),
-            .outputSize(cols: localMatched.cols, rows: localMatched.rows, atOffset: 0)
-        ])
-        local.controller.startCustomTransport(fakeLocal)
+        await fakeLocal.inject(.outputSize(cols: localMatched.cols, rows: localMatched.rows, atOffset: 0))
         try await waitForAirTTYTerminalState("local observer matched") { local.viewportFit == .matched }
         localHost.layoutSubtreeIfNeeded()
         let localFrameMatched = local.terminal.frame
+        XCTAssertLessThan(localFrameMatched.height, narrowRect.height - 20, "Local observer banner must be visible in top chrome")
 
         await fakeLocal.inject(.outputSize(cols: 200, rows: 60, atOffset: 0))
         try await waitForAirTTYTerminalState("local observer mismatched") {

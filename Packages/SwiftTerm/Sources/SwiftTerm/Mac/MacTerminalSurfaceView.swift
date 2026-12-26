@@ -60,7 +60,15 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
 
     open override var isOpaque: Bool { layerConfiguration.isOpaque }
     open override var isFlipped: Bool { true }
-    open override var acceptsFirstResponder: Bool { true }
+    open override var acceptsFirstResponder: Bool {
+        if let hostView = eventDelegate as? NSView, superview === hostView {
+            return false
+        }
+        return true
+    }
+    open override func becomeFirstResponder() -> Bool {
+        acceptsFirstResponder && super.becomeFirstResponder()
+    }
 
     public init(
         frame frameRect: NSRect,

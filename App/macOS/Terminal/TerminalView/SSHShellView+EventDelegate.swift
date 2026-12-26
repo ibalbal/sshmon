@@ -10,6 +10,7 @@ import SwiftTerm
 protocol MacTerminalSurfaceHosting: MacTerminalPresentationSink {
     var hostedSurfaceView: NSView? { get }
     var hostedRenderSurface: TerminalRenderSurface? { get }
+    var isSurfaceBound: Bool { get }
     var latestPresentedSnapshot: TerminalPresentedSnapshot? { get }
     var eventDelegate: (any MacTerminalViewEventDelegate)? { get set }
 
@@ -22,6 +23,10 @@ protocol MacTerminalSurfaceHosting: MacTerminalPresentationSink {
 }
 
 extension MacTerminalSurfaceHosting {
+    var isSurfaceBound: Bool {
+        hostedRenderSurface.map { $0.currentBindingIdentity != .unbound } ?? false
+    }
+
     func captureOffscreen(
         completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void
     ) {
@@ -75,15 +80,19 @@ extension SSHShellView {
     }
 
     /// Re-binds the rendering `TerminalRenderSurface` to the live `driver` when re-presented in a window.
+    /// Offscreen rebinds (`window == nil`) attach the surface immediately and defer the single layout/config
+    /// commit to `handleViewDidMoveToWindow()` so the commit always uses the target window's backing scale.
     func rebindSurfaceIfNeeded() {
-        guard let driver, let surfaceHost else { return }
-        if let surface = surfaceHost.hostedRenderSurface,
-           surface.currentBindingIdentity != .unbound {
-            return
-        }
+        guard rebindSurfaceBindingIfNeeded(), window != nil, !geometrySuspended else { return }
+        recomputeLayoutAndCommitIfNeeded(force: true)
+    }
+
+    @discardableResult
+    func rebindSurfaceBindingIfNeeded() -> Bool {
+        guard let driver, let surfaceHost, !surfaceHost.isSurfaceBound else { return false }
         let resolvedClear = SSHTerminalAppearance.presentationBuilder.clearColor(for: appearanceInput)
         surfaceHost.bind(source: driver.renderSource, clearColor: resolvedClear)
-        recomputeLayoutAndCommitIfNeeded(force: true)
+        return true
     }
 
     private func installSurfaceHost(_ nextHost: any MacTerminalSurfaceHosting) {

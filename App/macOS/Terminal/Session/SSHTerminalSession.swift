@@ -42,7 +42,6 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     var lastLifecycleNotice: LifecycleNotice?
     var checkpointPolicyNote: String?
 
-    var hasStarted = false
     var isPinned = true
     var shellIntegrationAutoInject: Bool
     var persistentSessionMode: TerminalPersistentSessionMode
@@ -202,6 +201,21 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
         self.terminal.osc52Policy = initialOSC52Policy
         self.terminal.visualBellEnabled = initialVisualBell
         self.terminal.broadcastBarrierOwner = self
+        self.terminal.isCanvasInteractiveProvider = { [weak self] in self?.isCanvasInteractive ?? false }
+        self.canvasState.onHasStartedChanged = { [weak self] _ in
+            guard let self, !self.isCanvasInteractive else { return }
+            self.terminal.resignFocusIfNonInteractive()
+        }
+        self.tabState.onStatusChanged = { [weak self] newValue in
+            guard let self else { return }
+            TerminalActivityAssertion.shared.setActive(
+                self.id,
+                active: !self.isDemo && (newValue == .connecting || newValue == .daemonRestarting || newValue == .connected)
+            )
+            if !self.isCanvasInteractive {
+                self.terminal.resignFocusIfNonInteractive()
+            }
+        }
         self.terminal.attachSurfaceHost(surfaceView)
         MacTerminalConfigurationSync.apply(
             to: terminal,
