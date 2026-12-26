@@ -118,7 +118,7 @@ extension TerminalPerformanceBaselineBench {
                 domain: "AirTTYBench",
                 code: 8,
                 userInfo: [NSLocalizedDescriptionKey:
-                    "netd did not start (\(controller.bannerMessage)); binary=\(binary); socket=\(controller.controlSocketPath)"]
+                    "netd did not start (\(controller.daemonLifecycleFeedback?.message ?? "")); binary=\(binary); socket=\(controller.controlSocketPath)"]
             )
         }
         addTeardownBlock { @MainActor in

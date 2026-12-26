@@ -204,16 +204,16 @@ extension MacDaemonLifecycleTests {
         // The down's probe fails, so the missing netd is launched.
         ipc.failNextStatus(with: .daemonUnavailable)
         continuation.yield(ConnectionEventState(link: .down))
-        try await waitForAirTTYTerminalState("daemon ensure failure banner") { controller.bannerIsError }
+        try await waitForAirTTYTerminalState("daemon ensure failure banner") { controller.daemonLifecycleFeedback?.isError == true }
         let missingBinary = cleanLabel(POSIXError(.ENOENT).localizedDescription)
-        XCTAssertEqual(controller.bannerMessage, "无法启动本地组网守护进程：\(missingBinary)")
-        XCTAssertEqual(controller.bannerSource, .daemonLifecycle)
+        XCTAssertEqual(controller.daemonLifecycleFeedback?.message, "无法启动本地组网守护进程：\(missingBinary)")
+        XCTAssertEqual(controller.daemonLifecycleFeedback?.kind, .daemonError)
         XCTAssertEqual(controller.status, running)
         try await waitForAirTTYTerminalState("one recovery waits") { controller.daemonRecoveryTask != nil }
 
         continuation.yield(ConnectionEventState(link: .up(epoch: "restarted")))
         try await waitForAirTTYTerminalState("successful restart status refresh") {
-            controller.status == restarted && !controller.bannerIsError
+            controller.status == restarted && controller.daemonLifecycleFeedback == nil
         }
         continuation.finish()
         await observer.value
@@ -221,8 +221,8 @@ extension MacDaemonLifecycleTests {
         XCTAssertNil(controller.daemonRecoveryTask, "link up ended the recovery")
         XCTAssertEqual(pauses.pauses, [.seconds(1)])
         XCTAssertEqual(ipc.recordedStatusTimeouts, [3, 1.2, 3])
-        XCTAssertTrue(controller.bannerMessage.isEmpty)
-        XCTAssertNil(controller.bannerSource)
+        XCTAssertNil(controller.daemonLifecycleFeedback)
+        XCTAssertTrue(controller.operationBannerMessage.isEmpty)
     }
     #endif
 
@@ -235,7 +235,7 @@ extension MacDaemonLifecycleTests {
         let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, dataRoot: AirTTYDataRoot.process.paths, ipcClient: ipc, defaults: defaults)
         addTeardownBlock { @MainActor in await controller.shutdown() }
         let message = MeshIPCError.daemonUnavailable.localizedDescription
-        controller.setBanner(message, isError: true, source: .operation)
+        controller.setOperationBanner(message, isError: true)
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
         controller.startObservingDaemonLink { states }
         let observer = try XCTUnwrap(controller.daemonLinkTask)
@@ -249,9 +249,9 @@ extension MacDaemonLifecycleTests {
         try await waitForAirTTYTerminalState("restarted daemon status") { controller.status.pid == 3 }
 
         XCTAssertEqual(ipc.recordedStatusTimeouts, [3, 1.2, 3])
-        XCTAssertEqual(controller.bannerMessage, message)
-        XCTAssertTrue(controller.bannerIsError)
-        XCTAssertEqual(controller.bannerSource, .operation)
+        XCTAssertEqual(controller.operationBannerMessage, message)
+        XCTAssertTrue(controller.operationBannerIsError)
+        XCTAssertNil(controller.daemonLifecycleFeedback)
     }
 
     @MainActor

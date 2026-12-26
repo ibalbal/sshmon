@@ -94,7 +94,7 @@ final class MeshHostSSHAppTests: XCTestCase {
         await controller.updateSelfPolicy(invalidPort)
         XCTAssertEqual(authBox.prompts.count, 5)
         XCTAssertEqual(stub.policyPutCount, 3)
-        XCTAssertTrue(controller.bannerIsError)
+        XCTAssertTrue(controller.operationBannerIsError)
 
         // 8. Disabling allowHostSSH (true -> false) is an instant kill-switch without Touch ID
         authBox.approved = false
@@ -153,7 +153,7 @@ final class MeshHostSSHAppTests: XCTestCase {
             expiresInSeconds: 3_600
         )
         XCTAssertTrue(stub.createdShares.isEmpty)
-        XCTAssertTrue(controller.bannerIsError)
+        XCTAssertTrue(controller.operationBannerIsError)
 
         // allowHostSSH-only share is permitted and forwarded over IPC
         await controller.createShare(

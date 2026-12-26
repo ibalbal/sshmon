@@ -173,7 +173,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
         await controller.updateSelfPolicy(attemptPTY)
         XCTAssertEqual(controller.policyRefreshToken, 3, "IPC failure in updateSelfPolicy must increment policyRefreshToken")
         XCTAssertEqual(tokenChanges.count, 3)
-        XCTAssertTrue(controller.bannerIsError)
+        XCTAssertTrue(controller.operationBannerIsError)
         XCTAssertFalse(controller.status.selfPolicy.allowHostPTY)
 
         // 4. Daemon unavailable early return
