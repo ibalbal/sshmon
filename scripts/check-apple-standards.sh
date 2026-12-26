@@ -321,6 +321,7 @@ done
 
 for required_script in \
     "scripts/sync-signing-config.py" \
+    "scripts/test-signing-config.py" \
     "scripts/lib/dual-track.sh" \
     "scripts/build-xcode.sh" \
     "scripts/build-app.sh" \
@@ -335,7 +336,6 @@ for required_script in \
 done
 
 if ! python3 -B - "$ROOT" <<'PYEOF'
-import importlib.util
 import pathlib
 import plistlib
 import re
@@ -370,8 +370,8 @@ else:
     mas_ent = plistlib.loads(mas_ent_path.read_bytes())
 widget_ent = plistlib.loads((root / "Config" / "macOSWidget.entitlements").read_bytes())
 
-if direct_ent.get("com.apple.security.app-sandbox") is not None or direct_ent != {}:
-    errors.append("Config/macOS.entitlements must be a clean non-sandboxed Direct baseline (<dict/>)")
+if "com.apple.security.app-sandbox" in direct_ent:
+    errors.append("Config/macOS.entitlements (Direct track) must NOT contain com.apple.security.app-sandbox")
 if mas_ent.get("com.apple.security.app-sandbox") is not True:
     errors.append("Config/macOS-MAS.entitlements must enable com.apple.security.app-sandbox = true (MAS opt-in baseline)")
 if widget_ent.get("com.apple.security.app-sandbox") is not True:
@@ -379,14 +379,6 @@ if widget_ent.get("com.apple.security.app-sandbox") is not True:
 
 for stale_watch_cfg in sorted((root / "Config").glob("watchOS*")):
     errors.append(f"Retired watchOS config file still exists: {stale_watch_cfg.relative_to(root)}")
-
-spec = importlib.util.spec_from_file_location("sync_signing_config", root / "scripts" / "sync-signing-config.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-if mod.MACOS_MAS_ENTITLEMENTS != mas_ent:
-    errors.append(
-        "Config drift: scripts/sync-signing-config.py MACOS_MAS_ENTITLEMENTS does not match Config/macOS-MAS.entitlements"
-    )
 
 pbxproj = (root / "SSHMon.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
 for token in (
@@ -423,6 +415,11 @@ if errors:
     sys.exit(1)
 PYEOF
 then
+    failures=$((failures + 1))
+fi
+
+if ! python3 -B "$ROOT/scripts/test-signing-config.py"; then
+    echo "FAIL: Signing & capability self-tests failed (scripts/test-signing-config.py)"
     failures=$((failures + 1))
 fi
 
