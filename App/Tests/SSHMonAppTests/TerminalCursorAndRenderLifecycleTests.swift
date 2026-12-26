@@ -171,6 +171,9 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
     func testContainerReattachDeferredFocusAndSafeDismantle() async throws {
         let sessionA = makeSession(name: "tab-a")
         let sessionB = makeSession(name: "tab-b")
+        // This test exercises active/started tab container swapping and deferred responder focus.
+        sessionA.setHasStarted(true)
+        sessionB.setHasStarted(true)
         defer {
             sessionA.stop()
             sessionB.stop()
