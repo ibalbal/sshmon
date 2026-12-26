@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import os
 import SwiftUI
 import SSHMonCore
 import SwiftTerm
@@ -10,47 +11,58 @@ final class MultiHostStripController: NSObject, NSWindowDelegate, MacWindowRende
     let preview = DockPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false)
     let renderHost: MacWindowRenderHost
     unowned let model: AppModel
+    let environment: any MonitorDockEnvironment
     let session: MonitorDockSession
     lazy var edge = MonitorDockEdgeController(dock: self)
 
-    private final class CleanupBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var notifications: [NSObjectProtocol] = []
-        private var workspaceObserver: NSObjectProtocol?
-        private var localMouse: Any?
-        private var globalMouse: Any?
-        private var timer: Timer?
+    private final class CleanupBox: Sendable {
+        private struct State {
+            var systemEvents: MonitorDockCancellationHandle?
+            var timer: MonitorDockCancellationHandle?
+        }
 
-        var hasTimer: Bool { lock.withLock { timer != nil } }
-        func setTimer(_ next: Timer?) {
-            let old = lock.withLock { defer { timer = next }; return timer }
-            if let old, old !== next { old.invalidate() }
-        }
-        func setObservers(notifications: [NSObjectProtocol], workspace: NSObjectProtocol?, local: Any?, global: Any?) {
-            lock.withLock {
-                self.notifications = notifications
-                self.workspaceObserver = workspace
-                self.localMouse = local
-                self.globalMouse = global
+        private let state = OSAllocatedUnfairLock(initialState: State())
+
+        var hasTimer: Bool { state.withLock { $0.timer != nil } }
+
+        func setTimer(_ next: MonitorDockCancellationHandle?) {
+            let old = state.withLock { current -> MonitorDockCancellationHandle? in
+                let previous = current.timer
+                current.timer = next
+                return previous
             }
+            old?.cancel()
         }
+
+        func setSystemEvents(_ next: MonitorDockCancellationHandle?) {
+            let old = state.withLock { current -> MonitorDockCancellationHandle? in
+                let previous = current.systemEvents
+                current.systemEvents = next
+                return previous
+            }
+            old?.cancel()
+        }
+
         func tearDownAll() {
-            let (notes, ws, local, global, activeTimer) = lock.withLock {
-                defer { notifications.removeAll(); workspaceObserver = nil; localMouse = nil; globalMouse = nil; timer = nil }
-                return (notifications, workspaceObserver, localMouse, globalMouse, timer)
+            let (events, activeTimer) = state.withLock { current -> (MonitorDockCancellationHandle?, MonitorDockCancellationHandle?) in
+                defer {
+                    current.systemEvents = nil
+                    current.timer = nil
+                }
+                return (current.systemEvents, current.timer)
             }
-            for observer in notes { NotificationCenter.default.removeObserver(observer) }
-            if let ws { NSWorkspace.shared.notificationCenter.removeObserver(ws) }
-            let removeMainItems = {
-                activeTimer?.invalidate()
-                if let local { NSEvent.removeMonitor(local) }
-                if let global { NSEvent.removeMonitor(global) }
-            }
-            if Thread.isMainThread { removeMainItems() } else { DispatchQueue.main.async(execute: removeMainItems) }
+            events?.cancel()
+            activeTimer?.cancel()
         }
     }
 
+    private enum TimerSchedule: Equatable {
+        case bridgePolling
+        case transition(deadline: TimeInterval)
+    }
+
     private let cleanup = CleanupBox()
+    private var activeTimerSchedule: TimerSchedule?
     var isTrackingBridgeCorridor = false
     var suspended = false
 
@@ -70,8 +82,10 @@ final class MultiHostStripController: NSObject, NSWindowDelegate, MacWindowRende
     let presentation = ServerDetailPresentation()
     var renderedHostID: UUID?
 
-    init(model: AppModel) {
-        self.model = model; session = MonitorDockSession(model: model)
+    init(model: AppModel, environment: any MonitorDockEnvironment = LiveMonitorDockEnvironment()) {
+        self.model = model
+        self.environment = environment
+        session = MonitorDockSession(model: model, clock: { environment.currentTime })
         let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 875)
         let initial = MonitorDockEdgeLayout(edge: model.dockPreferences.edge, screen: screen).handle
         panel = DockPanel(contentRect: initial, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -112,12 +126,6 @@ final class MultiHostStripController: NSObject, NSWindowDelegate, MacWindowRende
         panel.contentView = tracking
         if !model.isDemo, let data = model.defaults.data(forKey: "dock.detail-placement.v1"),
            let saved = try? JSONDecoder().decode(FloatingDetailPlacement.self, from: data) { detailPlacement = saved }
-        let wsObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] notification in
-                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                      app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
-                MainActor.assumeIsolated { self?.applicationActivated(processIdentifier: app.processIdentifier) }
-            }
         session.changedPreview = { [weak self] in self?.renderPreview(); self?.reconcileTimerSchedule() }
         session.changedWorkspace = { [weak self] in self?.renderPreview(); self?.reconcileTimerSchedule() }
         session.didPublishInteraction = { [weak self] in self?.reconcileTimerSchedule(); self?.edge.pointerChanged() }
@@ -160,27 +168,24 @@ final class MultiHostStripController: NSObject, NSWindowDelegate, MacWindowRende
         }
         synchronizeModel()
         observeModelChanges()
-        let center = NotificationCenter.default
-        let notes: [NSObjectProtocol] = [
-            center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.resize() }
-            },
-            center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.session.setMenuOpen(true) }
-            },
-            center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.session.setMenuOpen(false) }
-            }
-        ]
-        let localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-            MainActor.assumeIsolated { self?.closeIfOutside(event: event) }
-            return event
-        }
-        let globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor in self?.closeIfOutside() }
-        }
-        cleanup.setObservers(notifications: notes, workspace: wsObserver, local: localMonitor, global: globalMonitor)
+        cleanup.setSystemEvents(environment.observeSystemEvents { [weak self] event in
+            self?.handleSystemEvent(event)
+        })
         setOpacity(model.stripOpacity); setAppearance(model.stripAppearance); resize()
+    }
+
+    private func handleSystemEvent(_ event: MonitorDockSystemEvent) {
+        guard !stopped else { return }
+        switch event {
+        case .otherApplicationActivated(let pid):
+            applicationActivated(processIdentifier: pid)
+        case .mouseDown(let window):
+            closeIfOutside(window: window)
+        case .screenParametersChanged:
+            resize()
+        case .menuTrackingChanged(let open):
+            session.setMenuOpen(open)
+        }
     }
 
     deinit {
@@ -239,26 +244,43 @@ final class MultiHostStripController: NSObject, NSWindowDelegate, MacWindowRende
         }
     }
 
-    func stopTimer() { cleanup.setTimer(nil) }
+    func stopTimer() {
+        activeTimerSchedule = nil
+        cleanup.setTimer(nil)
+    }
 
     func reconcileTimerSchedule() {
-        guard !stopped, !suspended, edge.isVisible,
-              session.interaction.hasPendingTransition || isTrackingBridgeCorridor else {
+        guard !stopped, !suspended, edge.isVisible else {
             stopTimer()
             return
         }
-        guard !cleanup.hasTimer else { return }
-        let next = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+        if isTrackingBridgeCorridor {
+            guard activeTimerSchedule != .bridgePolling || !cleanup.hasTimer else { return }
+            activeTimerSchedule = .bridgePolling
+            cleanup.setTimer(environment.scheduleRepeating(interval: 0.05, tolerance: 0.015) { [weak self] in
+                self?.tick()
+            })
+            return
         }
-        next.tolerance = 0.015
-        RunLoop.main.add(next, forMode: .common)
-        cleanup.setTimer(next)
+        if let deadline = session.interaction.nextTransitionTime {
+            let target = TimerSchedule.transition(deadline: deadline)
+            guard activeTimerSchedule != target || !cleanup.hasTimer else { return }
+            activeTimerSchedule = target
+            let delay = max(0, deadline - environment.currentTime)
+            cleanup.setTimer(environment.schedule(after: delay) { [weak self] in
+                guard let self else { return }
+                self.stopTimer()
+                self.tick()
+            })
+            return
+        }
+        stopTimer()
     }
 
     func syncPointerFromCurrentMouseLocation() {
         guard !stopped, edge.isVisible else { return }
-        let point = edge.pointerLocation()
+        let point = environment.pointerLocation()
+        let wasTrackingBridge = isTrackingBridgeCorridor
         let dockInside = edge.drawerOpen && panel.frame.contains(point) && !edge.handleFrame.contains(point)
         var previewInside = preview.isVisible && preview.frame.contains(point)
         if edge.drawerOpen && !dockInside && !previewInside && preview.isVisible && (session.interaction.overDock || session.interaction.overPreview) {
@@ -270,6 +292,8 @@ final class MultiHostStripController: NSObject, NSWindowDelegate, MacWindowRende
         }
         if dockInside != session.interaction.overDock || previewInside != session.interaction.overPreview {
             session.pointer(dock: dockInside, preview: previewInside)
+        } else if wasTrackingBridge != isTrackingBridgeCorridor {
+            reconcileTimerSchedule()
         }
         edge.pointerChanged()
     }

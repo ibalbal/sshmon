@@ -133,14 +133,31 @@ public struct MonitorDockInteraction: Equatable, Sendable {
         terminalInputFocused = focused; lastAdvance = now
         if focused { pendingHover = nil; hoverDue = nil }
     }
+    private var canFireHover: Bool {
+        pendingHover != nil && (!held || workspaceExpanded) && !terminalInputFocused && !dragging && !menuOpen
+    }
+    private var canFireClose: Bool {
+        !overDock && !overPreview && !held && !workspaceExpanded && !menuOpen
+    }
     public var paused: Bool { overDock || overPreview || held || menuOpen || dragging }
-    public var hasPendingTransition: Bool { hoverDue != nil || closeDue != nil }
+    public var hasPendingTransition: Bool { nextTransitionTime != nil }
+    public var nextTransitionTime: TimeInterval? {
+        let activeHover = canFireHover ? hoverDue : nil
+        let activeClose = canFireClose ? closeDue : nil
+        switch (activeHover, activeClose) {
+        case let (hover?, close?): return min(hover, close)
+        case let (hover?, nil): return hover
+        case let (nil, close?): return close
+        case (nil, nil): return nil
+        }
+    }
     public mutating func tick(ids: [UUID], preferences: MonitorDockPreferences, now: TimeInterval) {
         if !preferences.hoverPreview { pendingHover = nil; hoverDue = nil; if !held { previewID = nil } }
-        if let due = hoverDue, now >= due, let id = pendingHover, ids.contains(id), (!held || workspaceExpanded), !terminalInputFocused, !dragging, !menuOpen {
-            previewID = id; pendingHover = nil; hoverDue = nil
+        if canFireHover, let due = hoverDue, now >= due, let id = pendingHover {
+            if ids.contains(id) { previewID = id }
+            pendingHover = nil; hoverDue = nil
         }
-        if let due = closeDue, now >= due, !overDock, !overPreview, !held, !workspaceExpanded, !menuOpen {
+        if canFireClose, let due = closeDue, now >= due {
             dismiss(now: now)
         }
         let rotation = ids.filter { !preferences.rotationExcluded.contains($0) }

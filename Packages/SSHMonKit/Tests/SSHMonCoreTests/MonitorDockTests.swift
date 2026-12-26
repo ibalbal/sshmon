@@ -82,9 +82,17 @@ final class MonitorDockTests: XCTestCase {
     func testFastHoverSwitchDoesNotOpenWrongServer() {
         var s = MonitorDockInteraction(); s.synchronize(ids: [a,b], preferred: nil, now: 0)
         s.pointer(dock: true, now: 0); s.hover(a, entered: true, now: 0)
-        s.hover(a, entered: false, now: 0.1); s.hover(b, entered: true, now: 0.1)
+        XCTAssertEqual(s.nextTransitionTime, 0.25)
+        s.hover(a, entered: false, now: 0.1); XCTAssertNil(s.nextTransitionTime)
+        s.hover(b, entered: true, now: 0.1)
+        XCTAssertEqual(s.nextTransitionTime, 0.35)
         s.tick(ids: [a,b], preferences: rotating, now: 0.3); XCTAssertNil(s.previewID)
         s.tick(ids: [a,b], preferences: rotating, now: 0.36); XCTAssertEqual(s.previewID, b)
+        XCTAssertNil(s.nextTransitionTime)
+        s.pointer(dock: false, preview: false, now: 1.0)
+        XCTAssertEqual(s.nextTransitionTime, 1.35)
+        s.dismiss(now: 1.1)
+        XCTAssertNil(s.nextTransitionTime)
     }
     func testClickLocksCardUntilDismissedAndPreventsHoverReplacement() {
         var s = MonitorDockInteraction(); s.synchronize(ids: [a,b], preferred: nil, now: 0)
@@ -125,9 +133,15 @@ final class MonitorDockTests: XCTestCase {
     func testMenusAndDraggingPauseAndPreventAccidentalPreview() {
         var s = MonitorDockInteraction(); s.synchronize(ids: [a,b], preferred: nil, now: 0)
         s.pointer(dock: true, now: 0); s.hover(a, entered: true, now: 0)
-        s.setMenuOpen(true, now: 0.1); s.tick(ids: [a,b], preferences: rotating, now: 1)
+        XCTAssertEqual(s.nextTransitionTime, 0.25)
+        s.setMenuOpen(true, now: 0.1)
+        XCTAssertNil(s.nextTransitionTime, "Opening a menu must suspend executable transition deadlines")
+        s.tick(ids: [a,b], preferences: rotating, now: 1)
         XCTAssertNil(s.previewID); XCTAssertEqual(s.currentID, a)
-        s.setMenuOpen(false, now: 2); s.setDragging(true, now: 2)
+        s.setMenuOpen(false, now: 2)
+        XCTAssertEqual(s.nextTransitionTime, 0.25, "Closing the menu restores the pending hover deadline")
+        s.setDragging(true, now: 2)
+        XCTAssertNil(s.nextTransitionTime)
         s.tick(ids: [a,b], preferences: rotating, now: 100)
         XCTAssertNil(s.previewID); XCTAssertEqual(s.currentID, a)
     }

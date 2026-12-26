@@ -50,9 +50,16 @@ final class MonitorDockSession {
     @ObservationIgnored var changedMonitorLayout: (() -> Void)?
     @ObservationIgnored var didPublishInteraction: (() -> Void)?
     @ObservationIgnored var terminalInputIsFocused: (() -> Bool)?
-    var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    @ObservationIgnored private let clock: @MainActor () -> TimeInterval
+    var now: TimeInterval { clock() }
 
-    init(model: AppModel) { self.model = model }
+    init(
+        model: AppModel,
+        clock: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.model = model
+        self.clock = clock
+    }
 
     func configure(ids: [UUID], preferences: MonitorDockPreferences) {
         let selectedChanged = self.preferences.selectedHostID != preferences.selectedHostID
@@ -87,7 +94,7 @@ final class MonitorDockSession {
     func interactionClockReset() { interaction.resetClock(now: now); publish() }
 
     func hoverServer(_ id: UUID, entered: Bool) {
-        guard preferences.hoverPreview, !workspaceExpanded else { return }
+        guard preferences.hoverPreview, !workspaceExpanded, ids.contains(id) else { return }
         interaction.hover(id, entered: entered, now: now, delay: 0.12)
         publish()
     }
