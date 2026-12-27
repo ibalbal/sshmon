@@ -4,6 +4,8 @@ import SSHMonSSHMac
 
 /// Routes Mesh control requests to the embedded Go runtime.
 struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
+    private static let processInstanceID = "inprocess-\(UUID().uuidString.lowercased())"
+
     private let meshCall: @Sendable (String) throws -> String
 
     init(meshCall: @escaping @Sendable (String) throws -> String) {
@@ -14,6 +16,11 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
 
     func status(timeout: TimeInterval = 5) async throws -> MeshDaemonStatus {
         try await request(method: "GET", path: "/v1/status", body: Optional<EmptyBody>.none, timeout: timeout)
+    }
+
+    func readiness(timeout: TimeInterval = 5) async throws -> MeshDaemonReadiness {
+        let currentStatus = try await status(timeout: timeout)
+        return MeshDaemonReadiness(status: currentStatus, instanceID: Self.processInstanceID)
     }
 
     func renegotiateControl(timeout: TimeInterval) async throws {
@@ -27,6 +34,15 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
     func restart(confirmedSessions: [String], timeout: TimeInterval) async throws {
         // The in-process engine lives and ends with the App; there is no netd to restart.
         throw MeshIPCError.apiError(statusCode: 405, message: "进程内组网引擎随 App 运行，无法单独重启。")
+    }
+
+    func restart(
+        confirmedSessions: [String],
+        verifyingPeer: @escaping @Sendable (Int32) -> Bool,
+        timeout: TimeInterval
+    ) async throws {
+        _ = verifyingPeer
+        try await restart(confirmedSessions: confirmedSessions, timeout: timeout)
     }
 
     func login(

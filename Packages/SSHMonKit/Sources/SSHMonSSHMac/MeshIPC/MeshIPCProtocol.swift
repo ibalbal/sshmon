@@ -49,12 +49,63 @@ public enum MeshIPCError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
+/// Verified readiness snapshot returned from a single `GET /v1/status` response:
+/// `status` (decoded body) and `instanceID` (`AirTTY-Instance` header) come from
+/// the same negotiated response.
+public struct MeshDaemonReadiness: Sendable, Equatable {
+    public let status: MeshDaemonStatus
+    public let instanceID: String
+
+    public init(status: MeshDaemonStatus, instanceID: String) {
+        self.status = status
+        self.instanceID = instanceID
+    }
+}
+
+/// High-level IPC failure classification used by the macOS netd lifecycle coordinator.
+public enum MeshIPCFailure: Error, LocalizedError, Equatable, Hashable, Sendable {
+    case transient
+    case timedOut
+    case peerRejected
+    case fatal
+
+    public var ipcError: MeshIPCError? {
+        switch self {
+        case .transient: return .daemonUnavailable
+        case .timedOut: return .timedOut
+        case .peerRejected: return .peerUIDMismatch
+        case .fatal: return nil
+        }
+    }
+
+    public var errorDescription: String? { ipcError?.errorDescription }
+}
+
+/// A fresh, process-bound control hello. No cached negotiation, status
+/// inference or transport failure can authorize an incompatible restart.
+public protocol MeshIPCPeerVerifying: Sendable {
+    func verifyIncompatiblePeer(pid: Int32, timeout: TimeInterval) async throws -> Bool
+}
+
+
 public protocol MeshIPCClientProtocol: Sendable {
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus
+    /// Verified control-plane readiness probe returning status and `AirTTY-Instance`
+    /// from the same validated response within one call-wide deadline.
+    func readiness(timeout: TimeInterval) async throws -> MeshDaemonReadiness
     func shutdown(timeout: TimeInterval) async throws
     /// "Restart now" (P2-11 patch F.3): netd restarts only if its live PTY
     /// sessions are exactly `confirmedSessions`, else throws `.sessionsChanged`.
     func restart(confirmedSessions: [String], timeout: TimeInterval) async throws
+    /// Verified-peer restart: before every write (including the single allowed
+    /// 428 `helloRequired` replay), queries `LOCAL_PEERPID` on the connected Unix
+    /// socket and invokes `verifyingPeer`. Throws `MeshIPCFailure.peerRejected`
+    /// without writing any bytes if the PID cannot be read or is rejected.
+    func restart(
+        confirmedSessions: [String],
+        verifyingPeer: @escaping @Sendable (Int32) -> Bool,
+        timeout: TimeInterval
+    ) async throws
     /// Leaves a cached `upgradeRequired(localNetd)` and sends one hello (P2-11 A,
     /// `renegotiate()`). Called only after the App replaced the incompatible netd.
     func renegotiateControl(timeout: TimeInterval) async throws
