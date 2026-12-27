@@ -285,6 +285,7 @@ extension TerminalStateGuard {
         var entries: [TerminalGuardImages.IndexedRelayoutEntry] = []
         var targetCols = 0
         var targetRows = 0
+        var relayoutMetrics = TerminalCellMetrics.default
         var hasVirtual = false
         var needsStagedCommit = false
         var deferredCleanup: [Any] = []
@@ -294,7 +295,11 @@ extension TerminalStateGuard {
             guard owner.cellMetrics != metrics else { return }
             targetCols = terminal.cols
             targetRows = terminal.rows
-            entries = owner.images.collectIndexedRelayoutEntries(terminal: terminal)
+            relayoutMetrics = terminal.protocolCellMetrics(hostMetrics: metrics)
+            let previousEffective = terminal.protocolCellMetrics(hostMetrics: owner.cellMetrics)
+            if relayoutMetrics != previousEffective {
+                entries = owner.images.collectIndexedRelayoutEntries(terminal: terminal)
+            }
             hasVirtual = !owner.images.virtualNormalByImageID.isEmpty
                 || !owner.images.virtualAltByImageID.isEmpty
             if entries.isEmpty {
@@ -317,7 +322,7 @@ extension TerminalStateGuard {
             entries: entries,
             terminalCols: targetCols,
             terminalRows: targetRows,
-            metrics: metrics
+            metrics: relayoutMetrics
         )
         withStagedResizeCommitLock(onLock: {}, onUnlock: {}) { terminal in
             defer { owner.readingContent = false }
@@ -364,7 +369,7 @@ extension TerminalStateGuard {
             bytes: &bytes,
             width: width,
             height: height,
-            metrics: owner.cellMetrics
+            metrics: source.protocolCellMetrics(hostMetrics: owner.cellMetrics)
         )
     }
 
@@ -382,7 +387,7 @@ extension TerminalStateGuard {
             widthRequest: width,
             heightRequest: height,
             preserveAspectRatio: preserveAspectRatio,
-            metrics: owner.cellMetrics
+            metrics: source.protocolCellMetrics(hostMetrics: owner.cellMetrics)
         )
     }
 
@@ -398,7 +403,7 @@ extension TerminalStateGuard {
             rgbaData: rgbaData,
             width: width,
             height: height,
-            metrics: owner.cellMetrics
+            metrics: source.protocolCellMetrics(hostMetrics: owner.cellMetrics)
         )
     }
 

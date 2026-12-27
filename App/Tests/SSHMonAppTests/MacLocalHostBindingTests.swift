@@ -256,6 +256,7 @@ final class MacLocalHostBindingTests: XCTestCase {
         )
         session.terminal.handleOSC52ClipboardCopy(content: Data("old-clipboard-secret".utf8))
         XCTAssertNotNil(session.host.overlay.pendingMultilinePaste)
+        let firstOSC52ID = try XCTUnwrap(session.host.overlay.pendingOSC52Clipboard?.id)
         XCTAssertEqual(session.host.overlay.pendingOSC52Clipboard?.text, "old-clipboard-secret")
 
         session.controller.startCustomTransport(
@@ -264,7 +265,7 @@ final class MacLocalHostBindingTests: XCTestCase {
         )
         XCTAssertNil(session.host.overlay.pendingMultilinePaste, "Replacing the core drops the paste staged for the previous core")
         XCTAssertNil(session.host.overlay.pendingOSC52Clipboard, "Replacing the core drops the OSC 52 request")
-        session.host.confirmPendingOSC52Clipboard()
+        session.host.confirmPendingOSC52Clipboard(id: firstOSC52ID)
         XCTAssertNil(clipboard.string(forType: .string))
 
         try await waitForAirTTYTerminalState("replacement core writable") {
@@ -275,12 +276,12 @@ final class MacLocalHostBindingTests: XCTestCase {
             MacTerminalPastePipeline.makePendingPaste(sanitized: "echo gone\necho away", target: replacementTarget)
         )
         session.terminal.handleOSC52ClipboardCopy(content: Data("unbind-clipboard-secret".utf8))
-        XCTAssertNotNil(session.host.overlay.pendingOSC52Clipboard)
+        let secondOSC52ID = try XCTUnwrap(session.host.overlay.pendingOSC52Clipboard?.id)
 
         session.revokeRenderAccessAndUnbind()
         XCTAssertNil(session.host.overlay.pendingMultilinePaste)
         XCTAssertNil(session.host.overlay.pendingOSC52Clipboard)
-        session.host.confirmPendingOSC52Clipboard()
+        session.host.confirmPendingOSC52Clipboard(id: secondOSC52ID)
         XCTAssertNil(clipboard.string(forType: .string), "An OSC 52 request from a detached session must not reach the clipboard")
     }
 

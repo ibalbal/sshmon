@@ -429,7 +429,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
             checkpoints: checkpoints, checkpointing: checkpointing,
             hostingResolver: hostingResolver, restoring: checkpointRead,
             restorationMode: restorationMode, opening: intent,
-            initialSize: size, platformCallbacks: callbacks
+            initialSize: size, provenance: .local, platformCallbacks: callbacks
         )
         core = nextCore
         observeCore(nextCore)

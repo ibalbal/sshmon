@@ -218,7 +218,16 @@ final class TerminalAppearanceStoreMigrationTests: XCTestCase {
         XCTAssertFalse(companion.terminal.visualBellEnabled)
         XCTAssertFalse(local.terminal.visualBellEnabled)
 
-        // 8. osc52Policy (mutated via remote2 + allowOSC52Clipboard forwarding setter)
+        // 8. osc52Policy (starts at safe .confirmToast default; syncs explicit .allow -> .confirmToast -> .block)
+        XCTAssertEqual(store.osc52Policy, .confirmToast)
+        remote2.setOSC52Policy(.allow)
+        XCTAssertEqual(store.osc52Policy, .allow)
+        XCTAssertEqual(remote1.osc52Policy, .allow)
+        XCTAssertEqual(companion.osc52Policy, .allow)
+        XCTAssertEqual(remote1.terminal.osc52Policy, .allow)
+        XCTAssertEqual(companion.terminal.osc52Policy, .allow)
+        XCTAssertEqual(local.terminal.osc52Policy, .allow)
+
         remote2.setOSC52Policy(.confirmToast)
         XCTAssertEqual(store.osc52Policy, .confirmToast)
         XCTAssertEqual(remote1.osc52Policy, .confirmToast)

@@ -81,7 +81,7 @@ final class TerminalSessionParserDriver: @unchecked Sendable {
         transport: any TerminalPTYTransport,
         plugins: [any TerminalSessionPlugin],
         initialSize: TerminalSize,
-        initialOSC52Policy: TerminalOSC52Policy = .allow,
+        initialOSC52Policy: TerminalOSC52Policy = .confirmToast,
         platformCallbacks: TerminalSessionPlatformCallbacks,
         scheduler: any TerminalSessionScheduling,
         framePublishInterval: Duration,

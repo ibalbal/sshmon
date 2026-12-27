@@ -10,21 +10,16 @@ public struct TerminalGuardConfigurationUpdate: Sendable, Equatable {
     public let palette: TerminalGuardThemePalette?
     public let cursorStyle: CursorStyle?
     public let scrollbackLines: Int?
+    public let queryResponsePolicy: TerminalQueryResponsePolicy?
 
     public init(
-        cols: Int,
-        rows: Int,
-        cellMetrics: TerminalCellMetrics? = nil,
-        palette: TerminalGuardThemePalette? = nil,
-        cursorStyle: CursorStyle? = nil,
-        scrollbackLines: Int? = nil
+        cols: Int, rows: Int, cellMetrics: TerminalCellMetrics? = nil,
+        palette: TerminalGuardThemePalette? = nil, cursorStyle: CursorStyle? = nil,
+        scrollbackLines: Int? = nil, queryResponsePolicy: TerminalQueryResponsePolicy? = nil
     ) {
-        self.cols = cols
-        self.rows = rows
-        self.cellMetrics = cellMetrics
-        self.palette = palette
-        self.cursorStyle = cursorStyle
-        self.scrollbackLines = scrollbackLines
+        self.cols = cols; self.rows = rows; self.cellMetrics = cellMetrics
+        self.palette = palette; self.cursorStyle = cursorStyle
+        self.scrollbackLines = scrollbackLines; self.queryResponsePolicy = queryResponsePolicy
     }
 }
 
@@ -130,14 +125,18 @@ extension TerminalStateGuard {
         if let nextScrollback = update.scrollbackLines, terminal.normalBuffer.scrollback != nextScrollback {
             terminal.changeScrollback(nextScrollback); scrollbackChanged = true
         }
-        if metricsChanged {
+        var queryPolicyChanged = false
+        if let nextPolicy = update.queryResponsePolicy, terminal.options.queryResponsePolicy != nextPolicy {
+            terminal.queryResponsePolicy = nextPolicy; queryPolicyChanged = true
+        }
+        if metricsChanged || !stagedImages.isEmpty {
             let relaidOut = owner.images.commitStagedRelayouts(stagedImages, terminal: terminal) { [owner] in
                 owner.retiredResources.append($0)
             }
-            if relaidOut || hasVirtual { owner.images.bumpPlacementRevision() }
+            if relaidOut || (metricsChanged && hasVirtual) { owner.images.bumpPlacementRevision() }
         }
         return (
-            anythingChanged: metricsChanged || gridChanged || paletteChanged || cursorChanged || scrollbackChanged,
+            anythingChanged: metricsChanged || gridChanged || paletteChanged || cursorChanged || scrollbackChanged || queryPolicyChanged,
             scrollbackChanged: scrollbackChanged
         )
     }
@@ -160,38 +159,27 @@ extension TerminalStateGuard {
     ) -> TerminalGuardConfigurationCommitResult {
         var stageSnapshot: ResizeStageSnapshot?
         var imageEntries: [TerminalGuardImages.IndexedRelayoutEntry] = []
-        var appliedCols = update.cols
-        var appliedRows = update.rows
-        var metricsChanged = false
-        var hasVirtual = false
-        var needsStagedCommit = false
-        var anythingChanged = false
-        var scrollbackChanged = false
-        var shouldNotify = false
-        var deferredCleanup: [Any] = []
+        var appliedCols = update.cols; var appliedRows = update.rows
+        var metricsChanged = false; var relayoutMetrics: TerminalCellMetrics?
+        var hasVirtual = false; var needsStagedCommit = false
+        var anythingChanged = false; var scrollbackChanged = false
+        var shouldNotify = false; var deferredCleanup: [Any] = []
 
         withParserLock { terminal in
             appliedCols = max(update.cols, terminal.MINIMUM_COLS)
             appliedRows = max(update.rows, terminal.MINIMUM_ROWS)
-            if let nextMetrics = update.cellMetrics, owner.cellMetrics != nextMetrics {
-                metricsChanged = true
-            }
-            hasVirtual = !owner.images.virtualNormalByImageID.isEmpty
-                || !owner.images.virtualAltByImageID.isEmpty
+            if let nextMetrics = update.cellMetrics, owner.cellMetrics != nextMetrics { metricsChanged = true }
+            let nextPolicy = update.queryResponsePolicy ?? terminal.options.queryResponsePolicy
+            let nextEffective = nextPolicy.protocolCellMetrics(hostMetrics: update.cellMetrics ?? owner.cellMetrics)
+            if nextEffective != terminal.protocolCellMetrics(hostMetrics: owner.cellMetrics) { relayoutMetrics = nextEffective }
+            hasVirtual = !owner.images.virtualNormalByImageID.isEmpty || !owner.images.virtualAltByImageID.isEmpty
 
             if let snap = captureResizeStageLocked(cols: appliedCols, rows: appliedRows, terminal: terminal) {
-                stageSnapshot = snap
-                needsStagedCommit = true
-                return
+                stageSnapshot = snap; needsStagedCommit = true; return
             }
-
-            if metricsChanged {
+            if relayoutMetrics != nil {
                 imageEntries = owner.images.collectIndexedRelayoutEntries(terminal: terminal)
-                if !imageEntries.isEmpty {
-                    owner.readingContent = true
-                    needsStagedCommit = true
-                    return
-                }
+                if !imageEntries.isEmpty { owner.readingContent = true; needsStagedCommit = true; return }
             }
 
             let outcome = commitOrderedConfigLocked(
@@ -224,19 +212,19 @@ extension TerminalStateGuard {
         // Off-lock staging phase: live engine remains untouched so concurrent `copyFrame`
         // observes the consistent pre-configuration frame across all resize / image slices.
         let stagedResize = stageSnapshot.map(Self.stageOffLockResize)
-        if let stagedResize, metricsChanged {
+        if let stagedResize, relayoutMetrics != nil {
             imageEntries = TerminalGuardImages.collectIndexedRelayoutEntries(
                 normalBuffer: stagedResize.stagedNormal,
                 altBuffer: stagedResize.stagedAlt
             )
         }
         let stagedImages: [TerminalGuardImages.StagedRelayoutEntry]
-        if metricsChanged, let nextMetrics = update.cellMetrics, !imageEntries.isEmpty {
+        if let effectiveMetrics = relayoutMetrics, !imageEntries.isEmpty {
             stagedImages = TerminalGuardImages.stageRelayoutSlices(
                 entries: imageEntries,
                 terminalCols: appliedCols,
                 terminalRows: appliedRows,
-                metrics: nextMetrics,
+                metrics: effectiveMetrics,
                 sliceLimit: relayoutSliceLimit,
                 onSliceCompleted: onStageSlice
             )

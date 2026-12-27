@@ -184,7 +184,9 @@ extension MobileTerminalSessionControllerTests {
 
     static func testOSC52ClipboardConfirmationLifecycle() async throws {
         let appearance = TerminalAppearanceStore(defaults: .init())
-        appearance.osc52Policy = .confirmToast
+        guard appearance.osc52Policy == .confirmToast else {
+            throw Failure("Default TerminalAppearanceStore.osc52Policy must be .confirmToast")
+        }
         let (checkpoints, dir) = try makeTempCheckpointStore(tag: "p12")
         defer { removeTempDirectory(dir) }
 
@@ -205,6 +207,9 @@ extension MobileTerminalSessionControllerTests {
             platformAdapter: adapter
         )
         let driving: any MobileTerminalSessionDriving = ctrl
+        guard ctrl.core.provenance == .remote, ctrl.core.queryResponsePolicy == .remoteSafe else {
+            throw Failure("Mobile remote session must default to .remote provenance and .remoteSafe query policy")
+        }
         ctrl.start()
 
         func osc52Data(_ text: String) -> Data {

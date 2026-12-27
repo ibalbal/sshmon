@@ -104,7 +104,7 @@ final class SSHShellView: NSView, FloatingDragExcluding {
         get { appearanceInput.osc52Policy }
         set {
             guard newValue != appearanceInput.osc52Policy else { return }
-            appearanceInput = MacTerminalAppearanceInput(
+            let next = MacTerminalAppearanceInput(
                 fontFamily: appearanceInput.fontFamily,
                 baseFontSize: appearanceInput.baseFontSize,
                 temporaryFontSizeDelta: appearanceInput.temporaryFontSizeDelta,
@@ -118,11 +118,12 @@ final class SSHShellView: NSView, FloatingDragExcluding {
                 isDarkAppearance: appearanceInput.isDarkAppearance,
                 accessibility: appearanceInput.accessibility
             )
+            applyAppearanceInput(next)
         }
     }
     var allowOSC52ClipboardEnabled: Bool {
         get { osc52Policy != .block }
-        set { osc52Policy = newValue ? .allow : .block }
+        set { osc52Policy = newValue ? .confirmToast : .block }
     }
     var visualBellEnabled = true
     var clipboard: any TerminalClipboard = SystemTerminalClipboard()
@@ -135,7 +136,7 @@ final class SSHShellView: NSView, FloatingDragExcluding {
         themeIDDark: TerminalColorTheme.adaptive.rawValue,
         ligaturesEnabled: true,
         cursorStyle: .steadyBlock,
-        osc52Policy: .allow,
+        osc52Policy: .confirmToast,
         scrollbackLines: SSHTerminalAppearance.defaultScrollbackLimit,
         isDarkAppearance: true,
         accessibility: .default

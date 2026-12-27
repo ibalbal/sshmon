@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 @testable import SSHMonCore
+import SSHMonTestSupport
 @testable import SwiftTerm
 import XCTest
 @testable import SSHMonApp
@@ -164,8 +165,11 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         shell.handleOSC52ClipboardCopy(content: Data("SHOULD_NOT_WRITE".utf8))
         XCTAssertEqual(clipboard.string(forType: .string), "OSC52_FROM_CLAUDE")
 
-        // End-to-end real TerminalSessionCore OSC 52 callback (standard, empty target, unpadded, read query '?' rejected).
-        shell.osc52Policy = .allow
+        // End-to-end real TerminalSessionCore OSC 52 callback:
+        // Default `.confirmToast` stages confirmation without silently touching clipboard;
+        // explicit `.allow` writes clipboard while read query '?' remains unconditionally rejected.
+        let (promptStream, promptContinuation) = AsyncStream<String>.makeStream()
+        shell.osc52ConfirmRequested = { text, _ in promptContinuation.yield(text) }
         let (osc52Stream, osc52Continuation) = AsyncStream<TerminalClipboardRequest>.makeStream()
         let osc52Task = Task { @MainActor in
             for await req in osc52Stream {
@@ -173,6 +177,7 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
             }
         }
         defer {
+            promptContinuation.finish()
             osc52Continuation.finish()
             osc52Task.cancel()
         }
@@ -180,12 +185,31 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         callbacks.clipboardCopy = { req in
             osc52Continuation.yield(req)
         }
-        let (core, transport, _, _, tempDir) = try await makeRealCoreForInputTests(callbacks: callbacks)
+        let (core, transport, appearance, _, tempDir) = try await makeRealCoreForInputTests(callbacks: callbacks)
         defer {
             Task { await core.detach() }
             removeTemporaryDirectory(tempDir)
         }
+        XCTAssertEqual(appearance.osc52Policy, .confirmToast)
+        shell.osc52Policy = appearance.osc52Policy
         shell.bind(driver: core)
+
+        let b64Default = Data("NEEDS_CONFIRM_BY_DEFAULT".utf8).base64EncodedString()
+        transport.emitOutput("\u{1b}]52;c;\(b64Default)\u{07}")
+        let staged = try await nextAirTTYTestEvent(promptStream, "default OSC 52 staged confirmation")
+        XCTAssertEqual(staged, "NEEDS_CONFIRM_BY_DEFAULT")
+        XCTAssertEqual(clipboard.string(forType: .string), "OSC52_FROM_CLAUDE", "Default confirmToast must never silently overwrite clipboard")
+
+        // Explicit user opt-in to `.allow` writes directly.
+        appearance.osc52Policy = .allow
+        shell.osc52Policy = .allow
+        shell.engineConfigRevision &+= 1
+        let allowConfig = SSHTerminalAppearance.presentationBuilder.engineConfiguration(
+            revision: shell.engineConfigRevision,
+            layout: shell.currentLayout,
+            input: shell.appearanceInput
+        )
+        _ = await core.applyConfiguration(allowConfig)
 
         let b64One = Data("HELLO_OSC52_STANDARD".utf8).base64EncodedString()
         transport.emitOutput("\u{1b}]52;c;\(b64One)\u{07}")

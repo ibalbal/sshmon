@@ -162,7 +162,7 @@ final class TerminalSemanticAndModeTests: XCTestCase {
     }
 
     func testDECSET2027GraphemeClusterModeAndDECRQM() {
-        let terminal = TerminalStateGuard(options: TerminalOptions(cols: 20, rows: 6, scrollback: 10))
+        let terminal = TerminalStateGuard(options: TerminalOptions(cols: 20, rows: 6, scrollback: 10, queryResponsePolicy: .localFull))
 
         // Default is reset (2)
         XCTAssertFalse(terminal.withViewportLock { $0.isGraphemeClusterModeEnabled })

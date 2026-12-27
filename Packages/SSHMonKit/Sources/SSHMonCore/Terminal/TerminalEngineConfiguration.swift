@@ -23,6 +23,22 @@ public struct TerminalEnginePalette: Sendable, Equatable {
     }
 }
 
+/// Provenance of the terminal process bound to a `TerminalSessionCore`.
+/// Determines the default automatic escape-sequence query response policy:
+/// - `.local`: trusted host local PTY (`This Mac`) -> `.localFull`
+/// - `.remote`: remote SSH / Mesh peer PTY -> `.remoteSafe` (fail-closed)
+public enum TerminalSessionProvenance: Sendable, Equatable, Hashable {
+    case local
+    case remote
+
+    public var defaultQueryResponsePolicy: TerminalQueryResponsePolicy {
+        switch self {
+        case .local: return .localFull
+        case .remote: return .remoteSafe
+        }
+    }
+}
+
 /// Complete, monotonic engine configuration submitted by platform layers (§13.4).
 public struct TerminalEngineConfiguration: Sendable, Equatable {
     public let revision: UInt64
@@ -31,6 +47,9 @@ public struct TerminalEngineConfiguration: Sendable, Equatable {
     public let scrollbackLines: Int
     public let cursorStyle: TerminalCursorStyle
     public let osc52Policy: TerminalOSC52Policy
+    /// Optional explicit override for the session's centralized terminal query response policy.
+    /// When `nil`, the session preserves its active policy initialized from `TerminalSessionProvenance`.
+    public let queryResponsePolicy: TerminalQueryResponsePolicy?
 
     public init(
         revision: UInt64,
@@ -38,7 +57,8 @@ public struct TerminalEngineConfiguration: Sendable, Equatable {
         palette: TerminalEnginePalette,
         scrollbackLines: Int,
         cursorStyle: TerminalCursorStyle,
-        osc52Policy: TerminalOSC52Policy
+        osc52Policy: TerminalOSC52Policy,
+        queryResponsePolicy: TerminalQueryResponsePolicy? = nil
     ) {
         self.revision = revision
         self.layout = layout
@@ -46,6 +66,7 @@ public struct TerminalEngineConfiguration: Sendable, Equatable {
         self.scrollbackLines = scrollbackLines
         self.cursorStyle = cursorStyle
         self.osc52Policy = osc52Policy
+        self.queryResponsePolicy = queryResponsePolicy
     }
 }
 
@@ -123,7 +144,8 @@ extension TerminalEngineConfiguration {
                 cursor: palette.cursor
             ),
             cursorStyle: TerminalSessionCore.mapCursorStyle(cursorStyle),
-            scrollbackLines: scrollbackLines
+            scrollbackLines: scrollbackLines,
+            queryResponsePolicy: queryResponsePolicy
         )
     }
 

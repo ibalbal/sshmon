@@ -15,11 +15,11 @@ extension SSHTerminalSession {
         host.stageOSC52ClipboardRequest(text: text, byteCount: byteCount)
     }
 
-    func confirmPendingOSC52Clipboard(alwaysAllow: Bool = false) {
-        host.confirmPendingOSC52Clipboard(alwaysAllow: alwaysAllow)
+    func confirmPendingOSC52Clipboard(id: UUID, alwaysAllow: Bool = false) {
+        host.confirmPendingOSC52Clipboard(id: id, alwaysAllow: alwaysAllow)
     }
 
-    func dismissPendingOSC52Clipboard() { host.dismissPendingOSC52Clipboard() }
+    func dismissPendingOSC52Clipboard(id: UUID) { host.dismissPendingOSC52Clipboard(id: id) }
 
     func refreshStickyCommandBanner() { host.refreshStickyCommandBanner() }
 

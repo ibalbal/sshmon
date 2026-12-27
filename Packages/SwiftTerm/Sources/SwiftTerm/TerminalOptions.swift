@@ -65,6 +65,9 @@ public struct TerminalOptions: Sendable {
     /// Whether DECCOLM (`CSI ? 3 h/l`) is allowed to unilaterally resize the terminal grid.
     /// Hosted remote sessions disable this so grid dimensions remain owned solely by host `outputSize`.
     public var allowRemoteDECCOLMResize: Bool
+    /// Centralized policy governing automatic escape-sequence query replies.
+    /// Defaults to `.remoteSafe` (fail-closed) unless explicitly configured for a trusted local PTY.
+    public var queryResponsePolicy: TerminalQueryResponsePolicy
 
     /// Default options
     public static let `default` = TerminalOptions.init(cols: 80,
@@ -78,10 +81,11 @@ public struct TerminalOptions: Sendable {
                                                        enableSixelReported: true,
                                                        kittyImageCacheLimitBytes: 320 * 1024 * 1024,
                                                        ansi256PaletteStrategy: .base16Lab,
-                                                       allowRemoteDECCOLMResize: true)
+                                                       allowRemoteDECCOLMResize: true,
+                                                       queryResponsePolicy: .remoteSafe)
 
   public init(cols: Int = Self.default.cols, rows: Int = Self.default.rows, convertEol: Bool = Self.default.convertEol, termName: String = Self.default.termName, cursorStyle: CursorStyle = Self.default.cursorStyle, screenReaderMode: Bool = Self.default.screenReaderMode, scrollback: Int = Self.default.scrollback, tabStopWidth: Int = Self.default.tabStopWidth,
-              enableSixelReported: Bool = Self.default.enableSixelReported, kittyImageCacheLimitBytes: Int = Self.default.kittyImageCacheLimitBytes, ansi256PaletteStrategy: Ansi256PaletteStrategy = Self.default.ansi256PaletteStrategy, allowRemoteDECCOLMResize: Bool = Self.default.allowRemoteDECCOLMResize) {
+              enableSixelReported: Bool = Self.default.enableSixelReported, kittyImageCacheLimitBytes: Int = Self.default.kittyImageCacheLimitBytes, ansi256PaletteStrategy: Ansi256PaletteStrategy = Self.default.ansi256PaletteStrategy, allowRemoteDECCOLMResize: Bool = Self.default.allowRemoteDECCOLMResize, queryResponsePolicy: TerminalQueryResponsePolicy = Self.default.queryResponsePolicy) {
         self.cols = cols
         self.rows = rows
         self.convertEol = convertEol
@@ -94,6 +98,7 @@ public struct TerminalOptions: Sendable {
         self.kittyImageCacheLimitBytes = kittyImageCacheLimitBytes
         self.ansi256PaletteStrategy = ansi256PaletteStrategy
         self.allowRemoteDECCOLMResize = allowRemoteDECCOLMResize
+        self.queryResponsePolicy = queryResponsePolicy
     }
 }
 

@@ -220,13 +220,13 @@ extension MacLocalHostBindingTests {
             MacTerminalPastePipeline.makePendingPaste(sanitized: "echo ssh\necho old", target: firstTarget)
         )
         session.terminal.handleOSC52ClipboardCopy(content: Data("ssh-old-secret".utf8))
-        XCTAssertNotNil(session.host.overlay.pendingOSC52Clipboard)
+        let firstOSC52ID = try XCTUnwrap(session.host.overlay.pendingOSC52Clipboard?.id)
 
         session.status = .ended
         session.showPreview()
         XCTAssertNil(session.host.overlay.pendingMultilinePaste, "Replacing the SSH core drops the paste staged for the previous core")
         XCTAssertNil(session.host.overlay.pendingOSC52Clipboard, "Replacing the SSH core drops the OSC 52 request")
-        session.host.confirmPendingOSC52Clipboard()
+        session.host.confirmPendingOSC52Clipboard(id: firstOSC52ID)
         XCTAssertNil(clipboard.string(forType: .string))
 
         try await waitForAirTTYTerminalState("replacement demo core writable") { session.core?.writeTarget != nil }
@@ -235,10 +235,11 @@ extension MacLocalHostBindingTests {
             MacTerminalPastePipeline.makePendingPaste(sanitized: "echo ssh\necho gone", target: replacementTarget)
         )
         session.terminal.handleOSC52ClipboardCopy(content: Data("ssh-unbind-secret".utf8))
+        let secondOSC52ID = try XCTUnwrap(session.host.overlay.pendingOSC52Clipboard?.id)
         session.revokeRenderAccessAndUnbind()
         XCTAssertNil(session.host.overlay.pendingMultilinePaste)
         XCTAssertNil(session.host.overlay.pendingOSC52Clipboard)
-        session.host.confirmPendingOSC52Clipboard()
+        session.host.confirmPendingOSC52Clipboard(id: secondOSC52ID)
         XCTAssertNil(clipboard.string(forType: .string), "An OSC 52 request from a detached SSH session must not reach the clipboard")
     }
 

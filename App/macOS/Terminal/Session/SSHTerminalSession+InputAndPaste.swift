@@ -46,7 +46,7 @@ extension SSHTerminalSession {
     }
 
     func toggleAllowOSC52Clipboard() {
-        let next: TerminalOSC52Policy = (osc52Policy == .block) ? .allow : .block
+        let next: TerminalOSC52Policy = (osc52Policy == .block) ? .confirmToast : .block
         setOSC52Policy(next)
     }
 

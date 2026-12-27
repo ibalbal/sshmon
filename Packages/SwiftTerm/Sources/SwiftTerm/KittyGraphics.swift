@@ -1028,7 +1028,7 @@ extension Terminal {
                 if pixelOffsetX < 0 { pixelOffsetX = 0 }
                 if pixelOffsetY < 0 { pixelOffsetY = 0 }
                 if (pixelOffsetX != 0 || pixelOffsetY != 0),
-                   let cellSize = tdel.cellSizeInPixels(source: self) {
+                   let cellSize = protocolCellSizeInPixels() {
                     let maxX = max(0, cellSize.width - 1)
                     let maxY = max(0, cellSize.height - 1)
                     pixelOffsetX = min(pixelOffsetX, maxX)
@@ -1112,7 +1112,7 @@ extension Terminal {
         if pixelOffsetX < 0 { pixelOffsetX = 0 }
         if pixelOffsetY < 0 { pixelOffsetY = 0 }
         if (pixelOffsetX != 0 || pixelOffsetY != 0),
-           let cellSize = tdel.cellSizeInPixels(source: self) {
+           let cellSize = protocolCellSizeInPixels() {
             let maxX = max(0, cellSize.width - 1)
             let maxY = max(0, cellSize.height - 1)
             pixelOffsetX = min(pixelOffsetX, maxX)
@@ -1187,13 +1187,13 @@ extension Terminal {
                                                     widthRequest: widthRequest,
                                                     heightRequest: heightRequest,
                                                     preserveAspectRatio: preserveAspectRatio,
-                                                    cellSize: tdel.cellSizeInPixels(source: self),
+                                                    cellSize: protocolCellSizeInPixels(),
                                                     pixelOffsetX: pixelOffsetX,
                                                     pixelOffsetY: pixelOffsetY,
                                                     overridePixelSize: overrideCropSize) {
             let moveCols = max(1, grid.cols)
             let moveRows = max(1, grid.rows)
-            let useIndex = tdel.cellSizeInPixels(source: self) == nil
+            let useIndex = protocolCellSizeInPixels() == nil
             applyKittyCursorMovement(startCol: placementCol,
                                      startRow: placementRow,
                                      cols: moveCols,
@@ -1479,7 +1479,7 @@ extension Terminal {
     }
 
     private func sendKittyOk(control: KittyGraphicsControl, imageId: UInt32?, imageNumber: UInt32?, placementId: UInt32?) {
-        if control.suppressResponses != 0 {
+        if control.suppressResponses != 0 || !allowsQueryResponse(.kittyGraphics) {
             return
         }
         var parts: [String] = []
@@ -1496,11 +1496,11 @@ extension Terminal {
         if !parts.isEmpty {
             controlData += parts.joined(separator: ",")
         }
-        sendResponse(cc.APC, "\(controlData);OK", cc.ST)
+        sendQueryResponse(.kittyGraphics, cc.APC, "\(controlData);OK", cc.ST)
     }
 
     private func sendKittyError(control: KittyGraphicsControl, message: String) {
-        if control.suppressResponses != 0 {
+        if control.suppressResponses != 0 || !allowsQueryResponse(.kittyGraphics) {
             return
         }
         var controlData = "G"
@@ -1509,7 +1509,7 @@ extension Terminal {
         } else if let number = control.imageNumber {
             controlData += "I=\(number)"
         }
-        sendResponse(cc.APC, "\(controlData);\(message)", cc.ST)
+        sendQueryResponse(.kittyGraphics, cc.APC, "\(controlData);\(message)", cc.ST)
     }
 
     func clearAllKittyImages() {

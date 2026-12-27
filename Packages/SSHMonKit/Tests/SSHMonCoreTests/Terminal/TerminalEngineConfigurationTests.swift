@@ -26,13 +26,14 @@ final class TerminalEngineConfigurationTests: XCTestCase {
     private func makeFixture(
         script: [AirTTYTerminalEvent] = [.attached(makeTestAttachedInfo()), .controlChanged(controllerControl)],
         size: TerminalSize = .init(cols: 80, rows: 24), osc52Policy: TerminalOSC52Policy = .allow,
+        provenance: TerminalSessionProvenance = .remote,
         restoring checkpoint: TerminalCheckpoint? = nil, restorationMode: TerminalRestorationMode = .automatic,
         context: TestCheckpointSpec? = nil, store: TerminalCheckpointStore = makeIsolatedCheckpointStore().store
     ) -> (core: TerminalSessionCore, fake: FakeTerminalPTYTransport, callbacks: RecordedPlatformCallbacks, demand: DemandLatch) {
         let demand = DemandLatch(); let callbacks = RecordedPlatformCallbacks()
         let fake = FakeTerminalPTYTransport(script: script, onDemand: { demand.signal() })
         let appearance = makeIsolatedAppearance(); appearance.osc52Policy = osc52Policy
-        let core = TerminalSessionCore(id: checkpoint?.sessionID ?? UUID(), transport: fake, appearance: appearance, checkpoints: store, checkpointing: context?.signedIn(to: store), hostingResolver: TestHostingResolver(.localDaemon), restoring: checkpoint, restorationMode: restorationMode, initialSize: size, platformCallbacks: callbacks.callbacks, scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .zero)
+        let core = TerminalSessionCore(id: checkpoint?.sessionID ?? UUID(), transport: fake, appearance: appearance, checkpoints: store, checkpointing: context?.signedIn(to: store), hostingResolver: TestHostingResolver(.localDaemon), restoring: checkpoint, restorationMode: restorationMode, initialSize: size, provenance: provenance, platformCallbacks: callbacks.callbacks, scheduler: ManualTerminalSessionScheduler(), framePublishInterval: .zero)
         return (core, fake, callbacks, demand)
     }
     private func sentResizes(_ fake: FakeTerminalPTYTransport) async -> [TerminalSize] { await fake.calls.compactMap { if case .resize(let s) = $0 { return s }; return nil } }
@@ -174,7 +175,7 @@ final class TerminalEngineConfigurationTests: XCTestCase {
 
     func testMetricsOnlyChangeSkipsPTYResizeAndRelayoutsImages() async throws {
         let imgSeq = "\u{1b}_Ga=T,f=32,s=64,v=64,i=9,p=1;\(Data(repeating: 0xFF, count: 64 * 64 * 4).base64EncodedString())\u{1b}\\"
-        let f = makeFixture(script: [.attached(makeTestAttachedInfo()), .output(makeOutputSegment(imgSeq, kind: .live, at: 0))])
+        let f = makeFixture(script: [.attached(makeTestAttachedInfo()), .output(makeOutputSegment(imgSeq, kind: .live, at: 0))], provenance: .local)
         f.core.start(); await f.demand.wait(count: 3); await f.core.waitUntilParserIdle()
         let m2 = TerminalCellMetrics(widthPoints: 16, heightPoints: 32, scale: 2, baselinePoints: 8)
         await assertApply(f.core, makeConfig(revision: 1, cols: 80, rows: 24, cellMetrics: m2), equals: .applied)

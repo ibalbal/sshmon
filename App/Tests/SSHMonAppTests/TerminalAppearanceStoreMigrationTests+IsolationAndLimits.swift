@@ -218,7 +218,7 @@ extension TerminalAppearanceStoreMigrationTests {
         XCTAssertTrue(remote.fontLigaturesEnabled)
         XCTAssertEqual(remote.scrollbackLimit, 10_000)
         XCTAssertTrue(remote.visualBellEnabled)
-        XCTAssertEqual(remote.osc52Policy, .allow)
+        XCTAssertEqual(remote.osc52Policy, .confirmToast)
 
         XCTAssertEqual(local.fontSize, 13)
         XCTAssertEqual(local.fontFamily, "auto")
@@ -226,7 +226,7 @@ extension TerminalAppearanceStoreMigrationTests {
         XCTAssertTrue(local.fontLigaturesEnabled)
         XCTAssertEqual(local.terminal.appearanceInput.scrollbackLines, 10_000)
         XCTAssertTrue(local.terminal.visualBellEnabled)
-        XCTAssertEqual(local.terminal.osc52Policy, .allow)
+        XCTAssertEqual(local.terminal.osc52Policy, .confirmToast)
 
         // Mutating via remote & local persists ONLY to airtty.terminal.*, never rewriting legacy keys
         remote.selectTheme(.tokyoNight)
@@ -234,7 +234,7 @@ extension TerminalAppearanceStoreMigrationTests {
         remote.setFontLigaturesEnabled(false)
         remote.selectScrollbackLimit(25_000)
         remote.setVisualBellEnabled(false)
-        remote.setOSC52Policy(.confirmToast)
+        remote.setOSC52Policy(.allow)
         local.selectTheme(.solarizedDark)
 
         XCTAssertEqual(defaults.string(forKey: "airtty.terminal.themeIDLight"), TerminalColorTheme.solarizedDark.rawValue)
@@ -243,7 +243,8 @@ extension TerminalAppearanceStoreMigrationTests {
         XCTAssertEqual(defaults.object(forKey: "airtty.terminal.ligaturesEnabled") as? Bool, false)
         XCTAssertEqual(defaults.integer(forKey: "airtty.terminal.scrollbackLines"), 25_000)
         XCTAssertEqual(defaults.object(forKey: "airtty.terminal.visualBell") as? Bool, false)
-        XCTAssertEqual(defaults.string(forKey: "airtty.terminal.osc52Policy"), TerminalOSC52Policy.confirmToast.rawValue)
+        XCTAssertNotNil(defaults.data(forKey: TerminalAppearanceStore.osc52PolicyRecordKey))
+        XCTAssertEqual(TerminalAppearanceStore(defaults: defaults).osc52Policy, .allow)
 
         // Legacy keys remain untouched with their seeded values (never overwritten)
         XCTAssertEqual(defaults.double(forKey: "terminal.fontSize.v1"), 19.0)

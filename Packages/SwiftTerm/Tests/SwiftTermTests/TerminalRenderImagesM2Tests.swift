@@ -62,7 +62,7 @@ final class TerminalRenderImagesM2Tests: XCTestCase {
     // MARK: - Cell Metrics, CSI 16t & Relayout
 
     func testCellMetricsDefaultInstallCSI16tAndRelayout() {
-        let state = TerminalStateGuard(options: .init(cols: 40, rows: 10))
+        let state = TerminalStateGuard(options: .init(cols: 40, rows: 10, queryResponsePolicy: .localFull))
         let source = TerminalRenderSource(state: state)
         var frame = TerminalRenderFrame()
 
@@ -267,7 +267,7 @@ final class TerminalRenderImagesM2Tests: XCTestCase {
     // MARK: - Sixel, iTerm2 Inline, History Trim & Restore Invalidation
 
     func testSixelITermInlineHistoryTrimAndRestoreInvalidation() async throws {
-        let state = TerminalStateGuard(options: .init(cols: 20, rows: 4, scrollback: 4))
+        let state = TerminalStateGuard(options: .init(cols: 20, rows: 4, scrollback: 4, queryResponsePolicy: .localFull))
         state.setCellMetrics(TerminalCellMetrics(widthPoints: 8, heightPoints: 16, scale: 1.0, baselinePoints: 3))
         let source = TerminalRenderSource(state: state)
         var frame = TerminalRenderFrame()
@@ -309,7 +309,7 @@ final class TerminalRenderImagesM2Tests: XCTestCase {
         XCTAssertTrue(frame.images.resources.isEmpty)
 
         // 4) History trim: partial eviction adjusts absoluteRow/rows/UV, full eviction drops cleanly.
-        let trimState = TerminalStateGuard(options: .init(cols: 20, rows: 4, scrollback: 4)) // maxLength = 8
+        let trimState = TerminalStateGuard(options: .init(cols: 20, rows: 4, scrollback: 4, queryResponsePolicy: .localFull)) // maxLength = 8
         trimState.setCellMetrics(TerminalCellMetrics(widthPoints: 8, heightPoints: 16, scale: 1.0, baselinePoints: 3))
         let trimSource = TerminalRenderSource(state: trimState)
         var trimFrame = TerminalRenderFrame()
