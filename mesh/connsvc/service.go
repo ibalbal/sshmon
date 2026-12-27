@@ -56,18 +56,20 @@ type Hooks struct {
 // Service owns the shared connection runtime. Hosts own authentication of the
 // transport and the lifetime of resources passed in Hooks.
 type Service struct {
-	peerControl  peerControlCache
-	hooks        Hooks
-	prefs        *preferenceStore
-	pool         *sshcore.Pool
-	businesses   businessRegistry
-	forwards     *sshcore.ForwardManager
-	forwardRules forwardRegistry
-	prompts      *conn.Broker
-	trust        *conn.FileTrustStore
-	dialer       *conn.NetDialer
-	planner      *conn.RoutePlanner
-	lifecycle    *conn.SessionLifecycle
+	peerControl     peerControlCache
+	hooks           Hooks
+	prefs           *preferenceStore
+	egressPolicy    *bypass.PolicyResolver
+	stopEgressPrefs func()
+	pool            *sshcore.Pool
+	businesses      businessRegistry
+	forwards        *sshcore.ForwardManager
+	forwardRules    forwardRegistry
+	prompts         *conn.Broker
+	trust           *conn.FileTrustStore
+	dialer          *conn.NetDialer
+	planner         *conn.RoutePlanner
+	lifecycle       *conn.SessionLifecycle
 	// The SSH shell lifecycle survives any number of ticketed attachments.
 	ptyLifecycle *conn.SessionLifecycle
 	sshHost      *ptyhost.Host
@@ -103,7 +105,7 @@ func New(h Hooks) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	prefs, err := newPreferenceStore(strings.TrimSpace(h.StateDir), h.Caps.BypassTUN)
+	prefs, err := newPreferenceStore(strings.TrimSpace(h.StateDir), h.Caps)
 	if err != nil {
 		return nil, err
 	}
@@ -121,13 +123,15 @@ func New(h Hooks) (*Service, error) {
 		},
 		OnNetworkChanged: pool.TriggerProbeNow,
 	})
+	egressPolicy := bypass.NewPolicyResolver(prefs.egressSnapshot)
 	s := &Service{
 		businesses: businessRegistry{account: accountBinding{scope: "local", gen: 1}},
-		hooks:      h, prefs: prefs, pool: pool, trust: trust, lifecycle: lifecycle,
+		hooks:      h, prefs: prefs, egressPolicy: egressPolicy, pool: pool, trust: trust, lifecycle: lifecycle,
 		forwards: sshcore.NewForwardManager(pool, lifecycle.ForwardReconnectPolicy()),
 		prompts:  conn.NewPromptBroker(),
 		dialer: conn.NewNetDialer(conn.NetDialerConfig{
 			MeshSubnet: h.DialPeerSubnet, MeshHostSSH: h.DialPeerHostSSH, TCP: h.DialTCP,
+			EgressPolicy: egressPolicy,
 		}),
 		ctx: ctx, cancel: cancel, now: time.Now,
 		sessions: make(map[string]*session),
@@ -137,10 +141,45 @@ func New(h Hooks) (*Service, error) {
 	// The trust store's write entry is the single trust revision commit
 	// point; invalidate every dependent scope.
 	trust.SetRevisionObserver(func(c conn.TrustRevisionChange) { s.pool.DisconnectTrust(c.Host, c.Port) })
+	// Prune idle pooled transports and dormant OpenSSH masters ONLY for scopes whose
+	// effective egress policy actually changed; active sessions continue undisturbed and
+	// new sessions under the updated policy use a distinct ConnKey without ErrScopeInvalidated.
+	var egressPolicyInit bool
+	var prevPrefs conn.Preferences
+	s.stopEgressPrefs = s.OnPreferencesChanged(func(next conn.Preferences) {
+		if !egressPolicyInit {
+			egressPolicyInit, prevPrefs = true, clonePreferences(next)
+			return
+		}
+		prev := prevPrefs
+		prevPrefs = clonePreferences(next)
+		oldPolicy := bypass.NewPolicyResolver(func() bypass.PolicySnapshot {
+			return conn.EgressPolicySnapshot(h.Caps, prev)
+		})
+		newPolicy := bypass.NewPolicyResolver(func() bypass.PolicySnapshot {
+			return conn.EgressPolicySnapshot(h.Caps, next)
+		})
+		s.pool.PruneIdleEgress(func(info sshcore.EgressScopeInfo) bool {
+			if info.IsMesh {
+				oldDec := oldPolicy.ResolveDialPolicy(bypass.EgressMeshPeer, "")
+				newDec := newPolicy.ResolveDialPolicy(bypass.EgressMeshPeer, "")
+				return oldDec.Mode != newDec.Mode || oldDec.AllowPublicDNSFallback != newDec.AllowPublicDNSFallback
+			}
+			oldDec := bypass.ApplyDirectSSHOverride(
+				oldPolicy.ResolveDialPolicy(bypass.EgressDirectSSH, info.CanonicalHostKey),
+				h.Caps.BypassTUN, prev.StrictEgress, info.BypassOverride,
+			)
+			newDec := bypass.ApplyDirectSSHOverride(
+				newPolicy.ResolveDialPolicy(bypass.EgressDirectSSH, info.CanonicalHostKey),
+				h.Caps.BypassTUN, next.StrictEgress, info.BypassOverride,
+			)
+			return oldDec.Mode != newDec.Mode || oldDec.AllowPublicDNSFallback != newDec.AllowPublicDNSFallback
+		})
+	})
 	s.initOpenSSH()
 	s.planner = conn.NewPlanner(conn.PlannerConfig{
 		Caps: h.Caps, SSHConfig: h.SSHConfig, SelfNodeID: h.SelfNodeID,
-		PeerLookup: h.PeerLookup, Preferences: s.Preferences,
+		PeerLookup: h.PeerLookup, Preferences: s.Preferences, EgressPolicy: egressPolicy,
 	})
 	s.events = newEventHub(s.lifecycle)
 	s.ptyLifecycle = conn.NewLifecycle(conn.LifecycleConfig{})
@@ -159,6 +198,9 @@ func New(h Hooks) (*Service, error) {
 // Close stops requests, pending tickets, sessions, and connection resources.
 func (s *Service) Close() {
 	s.closeOnce.Do(func() {
+		if s.stopEgressPrefs != nil {
+			s.stopEgressPrefs()
+		}
 		s.cancel()
 		s.mu.Lock()
 		for id, entry := range s.sessions {
@@ -215,6 +257,11 @@ func (s *Service) NotifyEnvironment(event conn.EnvEvent) {
 	if s.hooks.RefreshMeshNetwork != nil && (event == conn.EnvWake || event == conn.EnvNetworkChanged) {
 		s.hooks.RefreshMeshNetwork()
 	}
+}
+
+// EgressPolicy returns the single centralized HARD-P0-5 egress policy owned by Service.
+func (s *Service) EgressPolicy() bypass.EgressPolicy {
+	return s.egressPolicy
 }
 
 func (s *Service) dialOptions(req sshcore.ConnectionRequest, sid string) sshcore.DialOptions {

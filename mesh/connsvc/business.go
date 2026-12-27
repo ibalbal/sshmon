@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"sshmon/mesh/conn"
+	"sshmon/mesh/conn/bypass"
+	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
 
@@ -129,6 +131,9 @@ type sshBusiness struct {
 	identity        sshcore.IdentityContext
 	provider        conn.ProviderKey
 	requestID       string
+	egressHostKey   string
+	egressIsMesh    bool
+	egressOverride  proto.BypassOverride
 	mu              sync.Mutex
 	original        sshcore.AuthIdentity
 	recoveryTimeout time.Duration
@@ -159,6 +164,14 @@ func (s *Service) beginSSH(r *http.Request, plan conn.RoutePlan, requestID, acti
 	}
 	step := plan.Candidates[0]
 	req := conn.BuildConnectionRequest(plan, step)
+	isMesh := strings.TrimSpace(plan.Target.PeerNodeID) != ""
+	hostKey := bypass.CanonicalDirectSSHHostKey(plan.Target.ServerID, plan.Target.Host, plan.Target.Port)
+	if !req.EgressMode.Valid() && s.egressPolicy != nil {
+		_, dec := s.resolveCurrentBusinessEgress(isMesh, hostKey, plan.Target.BypassOverride)
+		req.EgressMode = dec.Mode
+		req.AllowPublicDNSFallback = dec.AllowPublicDNSFallback
+		req.CanonicalHostKey = dec.CanonicalHostKey
+	}
 	identity := s.identityContext(account, plan.Target)
 	identity.EffectiveEngine = string(step.Engine)
 	identity.EffectiveRoutePolicy = string(step.PeerService)
@@ -190,7 +203,75 @@ func (s *Service) beginSSH(r *http.Request, plan conn.RoutePlan, requestID, acti
 		owner.Close()
 		return nil, sshcore.ErrScopeInvalidated
 	}
-	return &sshBusiness{owner: owner, pool: s.pool, req: req, identity: identity, provider: key, requestID: requestID}, nil
+	return &sshBusiness{
+		owner:          owner,
+		pool:           s.pool,
+		req:            req,
+		identity:       identity,
+		provider:       key,
+		requestID:      requestID,
+		egressHostKey:  bypass.CanonicalDirectSSHHostKey(plan.Target.ServerID, plan.Target.Host, plan.Target.Port),
+		egressIsMesh:   strings.TrimSpace(plan.Target.PeerNodeID) != "",
+		egressOverride: plan.Target.BypassOverride,
+	}, nil
+}
+
+func (s *Service) resolveCurrentBusinessEgress(isMesh bool, hostKey string, override proto.BypassOverride) (bypass.EgressPurpose, bypass.DialEgressDecision) {
+	if isMesh {
+		return bypass.EgressMeshPeer, s.egressPolicy.ResolveDialPolicy(bypass.EgressMeshPeer, "")
+	}
+	dec := s.egressPolicy.ResolveDialPolicy(bypass.EgressDirectSSH, hostKey)
+	return bypass.EgressDirectSSH, bypass.ApplyDirectSSHOverride(dec, s.hooks.Caps.BypassTUN, s.egressPolicy.StrictEgressEnabled(), override)
+}
+
+func (s *Service) checkBusinessEgressForDial(b *sshBusiness) error {
+	if b == nil || s.egressPolicy == nil {
+		return nil
+	}
+	purpose, expected := s.resolveCurrentBusinessEgress(b.egressIsMesh, b.egressHostKey, b.egressOverride)
+	if expected.Mode == bypass.EgressBypassStrict {
+		if !s.hooks.Caps.BypassTUN {
+			return bypass.RouteUnavailable(purpose, "strict TUN bypass is unsupported on this platform", nil)
+		}
+		if !b.egressIsMesh && b.req.DialCommand != "" {
+			return bypass.RouteUnavailable(bypass.EgressDirectSSH, "ProxyCommand cannot satisfy strict TUN bypass", nil)
+		}
+	}
+	if expected.Mode == b.req.EgressMode && expected.AllowPublicDNSFallback == b.req.AllowPublicDNSFallback {
+		return nil
+	}
+	if b.original.IsZero() {
+		b.owner.Close()
+		return sshBusinessError(sshcore.ErrScopeInvalidated)
+	}
+	return sshBusinessError(sshcore.ErrConfigChanged)
+}
+
+// validateOpenSSHGrantEgress verifies that the live EgressPolicy still permits the exact
+// egress decision bound to grant.plan (and its ControlMaster scopeEpoch). If the policy
+// drifted since ticket/master preparation, it fails closed instead of re-planning a
+// DirectOS dial inside a Strict master scope.
+func (s *Service) validateOpenSSHGrantEgress(plan conn.RoutePlan) error {
+	if s.egressPolicy == nil {
+		return nil
+	}
+	isMesh := strings.TrimSpace(plan.Target.PeerNodeID) != ""
+	hostKey := bypass.CanonicalDirectSSHHostKey(plan.Target.ServerID, plan.Target.Host, plan.Target.Port)
+	purpose, expected := s.resolveCurrentBusinessEgress(isMesh, hostKey, plan.Target.BypassOverride)
+	if expected.Mode == bypass.EgressBypassStrict {
+		if !s.hooks.Caps.BypassTUN {
+			return bypass.RouteUnavailable(purpose, "strict TUN bypass is unsupported on this platform", nil)
+		}
+		if !isMesh && plan.Target.DialCommand != "" {
+			return bypass.RouteUnavailable(bypass.EgressDirectSSH, "ProxyCommand cannot satisfy strict TUN bypass", nil)
+		}
+	}
+	if orig, ok := plan.EgressDecision(); ok {
+		if orig.Mode != expected.Mode || orig.AllowPublicDNSFallback != expected.AllowPublicDNSFallback {
+			return sshBusinessError(sshcore.ErrScopeInvalidated)
+		}
+	}
+	return nil
 }
 
 // Mirror demand for a pool flight only while Authenticate/Recover is running.
@@ -250,7 +331,14 @@ func (s *Service) dialBusiness(ctx context.Context, b *sshBusiness, sid string) 
 
 		if b.original.IsZero() {
 			defer leave()
+			if err := s.checkBusinessEgressForDial(b); err != nil {
+				return nil, err
+			}
 			return s.authenticateBusiness(ctx, b, opts)
+		}
+		if err := s.checkBusinessEgressForDial(b); err != nil {
+			leave()
+			return nil, err
 		}
 		dialCtx := ctx
 		var cancel context.CancelFunc

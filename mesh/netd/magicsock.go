@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,13 +126,15 @@ func (p *rxPacket) release() {
 var auxSocketSeq atomic.Uint64
 
 type auxSocket struct {
-	id       uint64
-	conn     *net.UDPConn
-	owner    *MagicSock
-	ipv4Only bool
-	closed   chan struct{}
-	once     sync.Once
-	refs     atomic.Int32
+	id          uint64
+	conn        *net.UDPConn
+	owner       *MagicSock
+	ipv4Only    bool
+	egressGen   uint64
+	strictBound bool
+	closed      chan struct{}
+	once        sync.Once
+	refs        atomic.Int32
 }
 
 func newAuxSocket(conn *net.UDPConn) *auxSocket {
@@ -222,7 +223,7 @@ func (m *MagicSock) auxSocketFromAddr(addr net.Addr) *auxSocket {
 	if aux := auxSocketFromAddr(addr); aux != nil {
 		return aux
 	}
-	aux, _ := m.resolveAuxFromAddr(addr)
+	aux, _, _ := m.resolveAuxFromAddr(addr)
 	return aux
 }
 
@@ -289,10 +290,11 @@ type peerDirectState struct {
 }
 
 type wssRelaySession struct {
-	conn     *websocket.Conn
-	stopCh   chan struct{}
-	stopOnce sync.Once
-	pongCh   chan []byte
+	conn      *websocket.Conn
+	egressGen uint64
+	stopCh    chan struct{}
+	stopOnce  sync.Once
+	pongCh    chan []byte
 }
 
 func newWSSRelaySession(conn *websocket.Conn) *wssRelaySession {
@@ -355,42 +357,48 @@ type MagicSock struct {
 	auxByIDMu    sync.RWMutex
 	auxByID      map[uint64]*auxSocket
 
-	relayMu            sync.Mutex
-	relayURL           string
-	relayToken         string
-	relaySession       *wssRelaySession
-	relayGen           uint64
-	relayDialCall      *relayDialCall
-	relayDialCancel    context.CancelFunc
-	relayNextDialAfter time.Time
-	relayDialBackoff   time.Duration
-	relayDialer        *websocket.Dialer
-	relayAuthFn        RelayAuthProvider
-	relayWakeCh        chan struct{}
-	relayTxCh          chan []byte
-	relayConfigured    atomic.Bool
-	relayConnected     atomic.Bool
-	relayTxDrops       atomic.Int64
-	lazyRelayDial      atomic.Bool
-	lastRelayRxNs      atomic.Int64
-	lastIdleWSSCheckNs atomic.Int64
-	regionCfgMu        sync.Mutex
-	regionCfgSeq       uint64
-	regionCfgPending   *relayRegionConfigReq
-	regionCfgRunning   bool
-	regionCfgCancel    context.CancelFunc
-	udpRelayMu         sync.RWMutex
-	udpRelayAddr       *net.UDPAddr
-	udpRelayToken      [udpRelayTokenSize]byte
-	udpRelayHasToken   bool
-	udpRelayRegions    []*udpRelayRegionEndpoint
-	homeRelayID        string
-	peerRelayHints     map[string]string
-	onHomeRelayChanged func(regionID string, rtt time.Duration)
-	lastUDPRelayPongNs atomic.Int64
-	fragMu             sync.Mutex
-	fragAssembler      clientFragReassembler
-	fragSeq            atomic.Uint32
+	relayMu               sync.Mutex
+	relayURL              string
+	relayToken            string
+	relaySession          *wssRelaySession
+	relayGen              uint64
+	relayDialCall         *relayDialCall
+	relayDialCancel       context.CancelFunc
+	relayNextDialAfter    time.Time
+	relayDialBackoff      time.Duration
+	lastRelayEgressErr    error
+	lastRelayEgressErrGen uint64
+	relayDialer           *websocket.Dialer
+	relayAuthFn           RelayAuthProvider
+	relayWakeCh           chan struct{}
+	relayTxCh             chan []byte
+	relayConfigured       atomic.Bool
+	relayConnected        atomic.Bool
+	relayTxDrops          atomic.Int64
+	lazyRelayDial         atomic.Bool
+	lastRelayRxNs         atomic.Int64
+	lastIdleWSSCheckNs    atomic.Int64
+	regionCfgMu           sync.Mutex
+	regionCfgSeq          uint64
+	regionCfgPending      *relayRegionConfigReq
+	lastRegionCfg         *relayRegionConfigReq
+	regionCfgRunning      bool
+	regionCfgCancel       context.CancelFunc
+	udpRelayMu            sync.RWMutex
+	udpRelayAddr          *net.UDPAddr
+	udpRelayAddrGen       uint64
+	udpRelayToken         [udpRelayTokenSize]byte
+	udpRelayHasToken      bool
+	udpRelayStrictErr     error
+	udpRelayStrictErrGen  uint64
+	udpRelayRegions       []*udpRelayRegionEndpoint
+	homeRelayID           string
+	peerRelayHints        map[string]string
+	onHomeRelayChanged    func(regionID string, rtt time.Duration)
+	lastUDPRelayPongNs    atomic.Int64
+	fragMu                sync.Mutex
+	fragAssembler         clientFragReassembler
+	fragSeq               atomic.Uint32
 
 	deadlineMu   sync.Mutex
 	readDeadline time.Time
@@ -398,18 +406,28 @@ type MagicSock struct {
 	readMu       sync.Mutex
 	readTimer    *time.Timer
 
-	keepalivePeriod  time.Duration
-	bypassTUN        atomic.Bool
-	boundIfIdx4      atomic.Int64 // last IP_BOUND_IF / IP_UNICAST_IF applied to udpConn (-1 = never applied)
-	boundIfIdx6      atomic.Int64
-	udpConnDualStack bool // true when udp4 listen failed and udpConn fell back to dual-stack AF_INET6
-	udpConnIPv4Only  bool // cached !udpConnDualStack so WriteTo avoids per-packet LocalAddr() lookups
-	dualStackSkipLog sync.Once
-	bypassBindMu     sync.Mutex
-	bypassGuard4     bypass.UDPGuard
-	bypassGuard6     bypass.UDPGuard
-	closedCh         chan struct{}
-	closeOnce        sync.Once
+	keepalivePeriod      time.Duration
+	egressPolicy         atomic.Pointer[egressPolicyHolder]
+	udpEgressState       atomic.Pointer[udpEgressSnapshot]
+	udpEgressGenSeq      atomic.Uint64
+	lastSTUNEgressErr    atomic.Pointer[error]
+	egressRoutingSnapFn  func() bypass.RoutingSnapshot
+	egressStrictCheckFn  func(bypass.RoutingSnapshot, bool) (int, bool, error)
+	egressStrictTargetFn func(netip.Addr, bypass.EgressPurpose) (int, bool, error)
+	egressBindStrictFn   func(*net.UDPConn, bool, int) error
+	egressSupportsBind   func() bool
+	egressHasPublicIPv6  func() bool
+	egressResolveUDPFn   func(context.Context, string, string, bypass.EgressPurpose, bypass.DialEgressDecision) (*net.UDPAddr, error)
+	boundIfIdx4          atomic.Int64 // last IP_BOUND_IF / IP_UNICAST_IF applied to udpConn (-1 = never applied)
+	boundIfIdx6          atomic.Int64
+	udpConnDualStack     bool // true when udp4 listen failed and udpConn fell back to dual-stack AF_INET6
+	udpConnIPv4Only      bool // cached !udpConnDualStack so WriteTo avoids per-packet LocalAddr() lookups
+	dualStackSkipLog     sync.Once
+	bypassBindMu         sync.Mutex
+	bypassGuard4         bypass.UDPGuard
+	bypassGuard6         bypass.UDPGuard
+	closedCh             chan struct{}
+	closeOnce            sync.Once
 }
 
 func (m *MagicSock) SetRelayAuthProvider(fn RelayAuthProvider) {
@@ -417,17 +435,6 @@ func (m *MagicSock) SetRelayAuthProvider(fn RelayAuthProvider) {
 	m.relayAuthFn = fn
 	m.updateRelayConfiguredLocked()
 	m.relayMu.Unlock()
-}
-
-// SetBypassTUN enables or disables per-socket physical interface binding (IP_BOUND_IF / IP_UNICAST_IF)
-// on MagicSock's UDP and WSS relay transport without touching OS routes or peer shells.
-func (m *MagicSock) SetBypassTUN(enabled bool) {
-	if !enabled {
-		m.bypassGuard4.Reset()
-		m.bypassGuard6.Reset()
-	}
-	m.bypassTUN.Store(enabled)
-	m.RefreshBypassTUNBinding()
 }
 
 // ResetBypassSuppression clears any active strict_route/firewall circuit breakers unconditionally
@@ -456,98 +463,14 @@ func (m *MagicSock) ResetBypassSuppressionIfRouteChanged() {
 	}
 }
 
-// RefreshBypassTUNBinding re-evaluates IP_BOUND_IF / IP_UNICAST_IF on MagicSock's main UDP sockets:
-// pinned to the primary physical NIC while a proxy-style TUN is present (and not suppressed by
-// strict_route/firewall fallback), cleared (normal OS routing) otherwise.
-// setsockopt is only issued when the chosen interface actually changes.
+// RefreshBypassTUNBinding re-evaluates IP_BOUND_IF / IP_UNICAST_IF on MagicSock's main UDP sockets
+// according to its active EgressPolicy (directOS, bestEffort, or fail-closed strict).
 func (m *MagicSock) RefreshBypassTUNBinding() {
-	if !bypass.SupportsPhysicalInterfaceBind() {
-		return
-	}
-	enabled := m.bypassTUN.Load()
-	var snap bypass.RoutingSnapshot
-	ifIdx4, ifIdx6 := 0, 0
-	var sig4, sig6 string
-	if enabled {
-		snap = bypass.CurrentRoutingSnapshot()
-		if !m.bypassGuard4.IsSuppressed() {
-			sig4 = bypass.RoutingFamilySignature(snap, false)
-			if m.udpConnDualStack {
-				m.dualStackSkipLog.Do(func() {
-					log.Printf("netd: magicsock using dual-stack fallback UDP socket; skipping IPv4 interface bind")
-				})
-			} else {
-				ifIdx4 = bypass.MeshUDPBindInterfaceWithSnapshot(snap, false)
-			}
-		}
-		if m.udp6Conn != nil && !m.bypassGuard6.IsSuppressed() {
-			sig6 = bypass.RoutingFamilySignature(snap, true)
-			ifIdx6 = bypass.MeshUDPBindInterfaceWithSnapshot(snap, true)
-		}
-	}
-
-	changed := false
-	m.bypassBindMu.Lock()
-	if !m.bypassTUN.Load() {
-		ifIdx4, ifIdx6 = 0, 0
-	} else {
-		if m.bypassGuard4.IsSuppressed() {
-			ifIdx4 = 0
-		} else if sig4 != "" {
-			m.bypassGuard4.SetActiveRouteSignature(sig4)
-		}
-		if m.bypassGuard6.IsSuppressed() {
-			ifIdx6 = 0
-		} else if sig6 != "" {
-			m.bypassGuard6.SetActiveRouteSignature(sig6)
-		}
-	}
-	if !m.udpConnDualStack {
-		if prev := m.boundIfIdx4.Swap(int64(ifIdx4)); prev != int64(ifIdx4) {
-			bypass.SetUDPConnBoundInterface(m.udpConn, false, ifIdx4)
-			changed = max(prev, 0) != int64(ifIdx4)
-		}
-	}
-	if m.udp6Conn != nil {
-		if prev := m.boundIfIdx6.Swap(int64(ifIdx6)); prev != int64(ifIdx6) {
-			bypass.SetUDPConnBoundInterface(m.udp6Conn, true, ifIdx6)
-			changed = changed || max(prev, 0) != int64(ifIdx6)
-		}
-	}
-	m.bypassGuard4.OnBindStateChanged(ifIdx4 > 0)
-	m.bypassGuard6.OnBindStateChanged(ifIdx6 > 0)
-	m.bypassBindMu.Unlock()
-	if changed {
-		m.notifyStatusChange()
-	}
+	m.refreshBypassTUNBindingImpl(false)
 }
 
 func (m *MagicSock) tripBypassGuard(isV6 bool, reason string) {
-	m.bypassBindMu.Lock()
-	changed := false
-	if isV6 {
-		log.Printf("netd: magicsock IPv6 TUN bypass auto-disabled for %v (%s); falling back to normal OS routing", bypass.SuppressDuration, reason)
-		if m.udp6Conn != nil {
-			if prev := m.boundIfIdx6.Swap(0); prev != 0 {
-				bypass.SetUDPConnBoundInterface(m.udp6Conn, true, 0)
-				changed = prev > 0
-			}
-		}
-	} else {
-		log.Printf("netd: magicsock IPv4 TUN bypass auto-disabled for %v (%s); falling back to normal OS routing", bypass.SuppressDuration, reason)
-		if !m.udpConnDualStack {
-			if prev := m.boundIfIdx4.Swap(0); prev != 0 {
-				bypass.SetUDPConnBoundInterface(m.udpConn, false, 0)
-				changed = prev > 0
-			}
-		}
-	}
-	m.bypassBindMu.Unlock()
-	if changed {
-		m.notifyStatusChange()
-	}
-	// Trigger an immediate UDP relay re-register over normal OS routing so UDP 3480 recovers promptly.
-	go m.sendUDPRelayRegister()
+	m.tripBypassGuardImpl(isV6, reason)
 }
 
 // BoundInterfaceName returns the active physical interface name bound for TUN bypass
@@ -603,7 +526,7 @@ func (m *MagicSock) bypassRefreshLoop() {
 			if trip, reason := m.bypassGuard6.CheckBlackhole(); trip {
 				m.tripBypassGuard(true, reason)
 			}
-			if tickCount%2 == 0 && m.bypassTUN.Load() {
+			if tickCount%2 == 0 && m.BypassTUNEnabled() {
 				m.RefreshBypassTUNBinding()
 			}
 		}
@@ -747,9 +670,12 @@ func (m *MagicSock) WriteTo(p []byte, addr net.Addr) (int, error) {
 	if m.relayOnly {
 		return 0, errDirectDisabled
 	}
-	if aux, realUDP := m.resolveAuxFromAddr(addr); aux != nil || isAuxAddrType(addr) {
+	if aux, realUDP, isAux := m.resolveAuxFromAddr(addr); isAux {
 		if aux == nil || realUDP == nil {
-			return 0, errors.New("invalid aux udp destination")
+			return 0, bypass.RouteUnavailable(bypass.EgressMeshPeer, "aux socket closed or superseded", nil)
+		}
+		if err := m.checkAuxUDPWrite(aux, realUDP, bypass.EgressMeshPeer); err != nil {
+			return 0, err
 		}
 		return aux.conn.WriteToUDP(p, normalizeUDPAddrForIPv4Socket(aux.ipv4Only, realUDP))
 	}
@@ -757,7 +683,7 @@ func (m *MagicSock) WriteTo(p []byte, addr net.Addr) (int, error) {
 	case *net.UDPAddr:
 		return m.writePrimaryUDP(p, dst)
 	default:
-		ua, err := net.ResolveUDPAddr("udp", addr.String())
+		ua, err := m.resolveMeshUDPAddr(context.Background(), addr.String())
 		if err != nil {
 			return 0, fmt.Errorf("unsupported packet addr %T (%s): %w", addr, addr.String(), err)
 		}
@@ -783,13 +709,21 @@ func (m *MagicSock) writePrimaryUDP(p []byte, dst *net.UDPAddr) (int, error) {
 }
 
 func (m *MagicSock) writePrimaryUDPTracked(p []byte, dst *net.UDPAddr, isProbe bool) (int, error) {
+	return m.writePrimaryUDPTrackedForGen(p, dst, isProbe, bypass.EgressMeshPeer, 0)
+}
+
+func (m *MagicSock) writePrimaryUDPTrackedForGen(p []byte, dst *net.UDPAddr, isProbe bool, purpose bypass.EgressPurpose, wantGen uint64) (int, error) {
 	if dst == nil {
 		return 0, errors.New("nil udp destination")
 	}
 	var n int
 	var err error
 	isV4 := len(dst.IP) == net.IPv4len || dst.IP.To4() != nil
-	if !isV4 && m.udp6Conn != nil {
+	useV6 := !isV4 && m.udp6Conn != nil
+	if err := m.checkPrimaryUDPWriteForGen(dst, useV6, purpose, wantGen); err != nil {
+		return 0, err
+	}
+	if useV6 {
 		n, err = m.udp6Conn.WriteToUDP(p, dst)
 		if m.boundIfIdx6.Load() > 0 {
 			if trip, reason := m.bypassGuard6.OnSendResult(dst, err, isProbe); trip {
@@ -1249,52 +1183,6 @@ func (m *MagicSock) handleSTUNPacket(pkt []byte) {
 	}
 }
 
-func (m *MagicSock) querySTUNOnceNetwork(ctx context.Context, network, serverAddr string, trackBypassProbe bool) (netip.AddrPort, error) {
-	ua, err := bypass.ResolveUDPAddr(ctx, network, serverAddr, m.bypassTUN.Load())
-	if err != nil {
-		return netip.AddrPort{}, err
-	}
-	var txID [12]byte
-	if _, err := rand.Read(txID[:]); err != nil {
-		return netip.AddrPort{}, err
-	}
-	ch := make(chan netip.AddrPort, 1)
-	m.stunMu.Lock()
-	m.pendingSTUN[txID] = ch
-	m.stunMu.Unlock()
-	defer func() {
-		m.stunMu.Lock()
-		delete(m.pendingSTUN, txID)
-		m.stunMu.Unlock()
-	}()
-
-	req := BuildSTUNBindingRequest(txID)
-	for attempt := 0; attempt < 2; attempt++ {
-		if network == "udp6" && m.udp6Conn == nil {
-			return netip.AddrPort{}, errors.New("ipv6 udp socket unavailable")
-		}
-		if _, err := m.writePrimaryUDPTracked(req, ua, trackBypassProbe); err != nil {
-			return netip.AddrPort{}, err
-		}
-		wait := 450 * time.Millisecond
-		timer := time.NewTimer(wait)
-		select {
-		case mapped := <-ch:
-			timer.Stop()
-			return mapped, nil
-		case <-ctx.Done():
-			timer.Stop()
-			return netip.AddrPort{}, ctx.Err()
-		case <-timer.C:
-		}
-	}
-	return netip.AddrPort{}, errors.New("stun query timed out")
-}
-
-func (m *MagicSock) querySTUNOnce(ctx context.Context, serverAddr string) (netip.AddrPort, error) {
-	return m.querySTUNOnceNetwork(ctx, "udp4", serverAddr, true)
-}
-
 // ClassifyDualSTUN classifies NAT behavior from dual-port or dual-IP STUN responses.
 func ClassifyDualSTUN(mapped1, mapped2 netip.AddrPort, hasPublicIPv6 bool) (proto.NATType, int) {
 	if mapped1.IsValid() && mapped2.IsValid() {
@@ -1496,138 +1384,6 @@ func selectDualSTUNSamples(mapped1, mapped2 netip.AddrPort, pubMapped []netip.Ad
 	return netip.AddrPort{}, netip.AddrPort{}, netip.AddrPort{}
 }
 
-// ProbeNATWithOptions runs concurrent server STUN + optional secondary-IP public STUN + IPv6 STUN + router UPnP/NAT-PMP endpoint injection.
-func (m *MagicSock) ProbeNATWithOptions(ctx context.Context, stunAddr1, stunAddr2 string, opts NATProbeOptions) (proto.NATType, []proto.CandidateEndpoint, []string) {
-	candidates, lanSubnets, hasPublicIPv6 := DiscoverLocalInterfacesDualPort(m.UDPPort(), m.UDP6Port())
-
-	// Query server STUN1, server STUN2, and (when enabled & non-loopback) up to 3 secondary-IP public STUN servers concurrently.
-	var (
-		mapped1, mapped2 netip.AddrPort
-		pubMapped        []netip.AddrPort
-		mapped6          netip.AddrPort
-		wg               sync.WaitGroup
-	)
-	if stunAddr1 != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if ap, err := m.querySTUNOnce(ctx, stunAddr1); err == nil {
-				mapped1 = ap
-			}
-		}()
-	}
-	if stunAddr2 != "" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if ap, err := m.querySTUNOnce(ctx, stunAddr2); err == nil {
-				mapped2 = ap
-			}
-		}()
-	}
-
-	allowPublic := opts.EnablePublicSTUN && !isLoopbackSTUNAddr(stunAddr1) && !isLoopbackSTUNAddr(stunAddr2)
-	if allowPublic {
-		pubServers := opts.PublicSTUNServers
-		if len(pubServers) == 0 {
-			pubServers = DefaultPublicSTUNServers
-		}
-		const maxPublicSTUNProbes = 3
-		cleanPub := make([]string, 0, maxPublicSTUNProbes)
-		for _, raw := range pubServers {
-			if s := strings.TrimSpace(raw); s != "" {
-				cleanPub = append(cleanPub, s)
-				if len(cleanPub) >= maxPublicSTUNProbes {
-					break
-				}
-			}
-		}
-		pubMapped = make([]netip.AddrPort, len(cleanPub))
-		for i, s := range cleanPub {
-			wg.Add(1)
-			go func(idx int, srv string) {
-				defer wg.Done()
-				pctx, cancel := context.WithTimeout(ctx, 1400*time.Millisecond)
-				defer cancel()
-				// Best-effort third-party public STUN probes must NOT trigger bypassGuard blackhole suppression!
-				if ap, err := m.querySTUNOnceNetwork(pctx, "udp4", srv, false); err == nil {
-					pubMapped[idx] = ap
-				}
-			}(i, s)
-		}
-		// Optional IPv6 STUN check when we have an IPv6 socket and public IPv6 address
-		if m.udp6Conn != nil && hasPublicIPv6 {
-			s6 := stunAddr1
-			if s6 == "" && len(cleanPub) > 0 {
-				s6 = cleanPub[0]
-			}
-			if s6 != "" {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					pctx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
-					defer cancel()
-					if ap, err := m.querySTUNOnceNetwork(pctx, "udp6", s6, false); err == nil && ap.Addr().Is6() && !ap.Addr().IsPrivate() {
-						mapped6 = ap
-					}
-				}()
-			}
-		}
-	}
-	wg.Wait()
-
-	sampleA, sampleB, chosenMapped := selectDualSTUNSamples(mapped1, mapped2, pubMapped)
-	natType, stride := ClassifyDualSTUN(sampleA, sampleB, hasPublicIPv6)
-	// Also compare mapped1 vs mapped2 if dual-IP returned hard_symmetric with a clean small stride on same server
-	if natType == proto.NATHardSymmetric && mapped1.IsValid() && mapped2.IsValid() {
-		if nt2, s2 := ClassifyDualSTUN(mapped1, mapped2, hasPublicIPv6); nt2 == proto.NATSequentialSymmetric && s2 != 0 {
-			natType, stride = nt2, s2
-			chosenMapped = mapped2
-		}
-	}
-
-	addUniqueCandidate := func(ep proto.CandidateEndpoint) {
-		for _, c := range candidates {
-			if c.Addr == ep.Addr {
-				return
-			}
-		}
-		candidates = append(candidates, ep)
-	}
-
-	// Inject UPnP / NAT-PMP / PCP router port-mapped endpoint (highest WAN direct reliability)
-	if opts.MappedEndpoint.IsValid() {
-		addUniqueCandidate(proto.CandidateEndpoint{
-			Addr: opts.MappedEndpoint.String(),
-			Kind: "upnp",
-		})
-		if opts.MappedIsGlobal {
-			// A globally routable static UDP router port forward behaves like Endpoint-Independent (Easy Cone / Public)
-			// for inbound peers, unlocking direct punching even behind restrictive NATs!
-			if natType == proto.NATUnknown || natType == proto.NATHardSymmetric || natType == proto.NATSequentialSymmetric {
-				natType = proto.NATEasyCone
-				stride = 0
-			}
-		}
-	}
-
-	if mapped6.IsValid() {
-		addUniqueCandidate(proto.CandidateEndpoint{
-			Addr: mapped6.String(),
-			Kind: "stun6",
-		})
-	}
-
-	if chosenMapped.IsValid() {
-		addUniqueCandidate(proto.CandidateEndpoint{
-			Addr:   chosenMapped.String(),
-			Kind:   "stun4",
-			Stride: stride,
-		})
-	}
-	return natType, candidates, lanSubnets
-}
-
 // ============================================================================
 // Signed Disco ("SMDC") Hole-Punching + Birthday-Paradox Prober + Keepalive
 // ============================================================================
@@ -1717,6 +1473,13 @@ func (m *MagicSock) handleDiscoPacket(rxConn *net.UDPConn, aux *auxSocket, src *
 
 	switch msgType {
 	case discoTypePing:
+		if aux != nil {
+			if m.checkAuxUDPWrite(aux, normSrc, bypass.EgressMeshPeer) != nil {
+				return
+			}
+		} else if m.checkPrimaryUDPWrite(normSrc, rxConn == m.udp6Conn, bypass.EgressMeshPeer) != nil {
+			return
+		}
 		pong := m.buildDiscoPacket(discoTypePong, nonce, now.UnixNano())
 		_, _ = rxConn.WriteToUDP(pong, dstNorm)
 		// Learn peer's live NAT-translated UDP source and, if we do not yet have a fresh
@@ -2013,7 +1776,7 @@ func (m *MagicSock) StartPunch(ctx context.Context, selfNAT proto.NATType, peer 
 	if m.relayOnly || peer.ID == "" || peer.ID == m.getSelfNodeID() {
 		return
 	}
-	staticTargets, stunTargets := expandPunchTargets(peer.Endpoints, peer.NATType)
+	staticTargets, stunTargets := m.expandPunchTargetsWithPolicy(ctx, peer.Endpoints, peer.NATType)
 	if learned := m.learnedCandidateAddr(peer.ID); learned != nil {
 		already := false
 		for _, t := range staticTargets {
@@ -2170,57 +1933,12 @@ func endpointKindPriority(kind string) int {
 }
 
 func expandPunchTargets(endpoints []proto.CandidateEndpoint, peerNAT proto.NATType) (all []*net.UDPAddr, stunBase []*net.UDPAddr) {
-	ordered := append([]proto.CandidateEndpoint(nil), endpoints...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return endpointKindPriority(ordered[i].Kind) < endpointKindPriority(ordered[j].Kind)
+	return expandPunchTargetsWithResolver(endpoints, peerNAT, func(raw string) (*net.UDPAddr, error) {
+		if ua, ok := parseLiteralUDPAddr(raw); ok {
+			return ua, nil
+		}
+		return nil, errors.New("non-literal punch endpoint")
 	})
-
-	seen := make(map[string]bool)
-	addAddr := func(ua *net.UDPAddr) {
-		if ua == nil || ua.Port <= 0 || ua.Port > 65535 {
-			return
-		}
-		norm := canonicalizeUDPAddr(ua)
-		key := norm.String()
-		if !seen[key] {
-			seen[key] = true
-			all = append(all, norm)
-		}
-	}
-
-	for _, ep := range ordered {
-		ua, err := net.ResolveUDPAddr("udp", ep.Addr)
-		if err != nil || ua == nil {
-			continue
-		}
-		addAddr(ua)
-		if ep.Kind == "upnp" {
-			stunBase = append(stunBase, canonicalizeUDPAddr(ua))
-		}
-		if ep.Kind == "stun4" {
-			stunBase = append(stunBase, canonicalizeUDPAddr(ua))
-			stride := ep.Stride
-			if stride == 0 && peerNAT == proto.NATSequentialSymmetric {
-				stride = 1
-			}
-			if stride != 0 {
-				// Probe forward up to +32*stride and backward up to -8*stride around observed STUN port.
-				for k := 1; k <= 32; k++ {
-					nextPort := ua.Port + k*stride
-					if nextPort > 1024 && nextPort <= 65535 {
-						addAddr(&net.UDPAddr{IP: ua.IP, Port: nextPort, Zone: ua.Zone})
-					}
-				}
-				for k := 1; k <= 8; k++ {
-					prevPort := ua.Port - k*stride
-					if prevPort > 1024 && prevPort <= 65535 {
-						addAddr(&net.UDPAddr{IP: ua.IP, Port: prevPort, Zone: ua.Zone})
-					}
-				}
-			}
-		}
-	}
-	return all, stunBase
 }
 
 func generateSmartPortSpread(base *net.UDPAddr, count int) []*net.UDPAddr {
@@ -2310,19 +2028,22 @@ func (m *MagicSock) runBirthdayAuxProbes(ctx context.Context, peerID string, tar
 			continue
 		}
 		sockopt.ApplyInteractiveUDP(c)
-		if m.bypassTUN.Load() && target != nil {
-			if tip, ok := netip.AddrFromSlice(target.IP); ok {
-				if ifIdx := bypass.InterfaceFor(tip.Unmap()); ifIdx > 0 {
-					bypass.SetUDPConnBoundInterface(c, false, ifIdx)
-				}
-			}
+		egressGen, strictBound, err := m.bindAuxSocketForEgress(c, target)
+		if err != nil {
+			_ = c.Close()
+			continue
 		}
 		aux := newAuxSocket(c)
 		aux.owner = m
+		aux.egressGen = egressGen
+		aux.strictBound = strictBound
 		m.registerAuxSocket(aux)
 		auxList = append(auxList, aux)
 		go m.readUDPLoop(c, aux)
 
+		if m.checkAuxUDPWrite(aux, targetNorm, bypass.EgressMeshPeer) != nil {
+			return
+		}
 		nonce := m.registerSentNonce(peerID)
 		ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
 		_, _ = c.WriteToUDP(ping, targetNorm)
@@ -2343,6 +2064,9 @@ func (m *MagicSock) runBirthdayAuxProbes(ctx context.Context, peerID string, tar
 			return
 		}
 		for idx, aux := range auxList {
+			if m.checkAuxUDPWrite(aux, targetNorm, bypass.EgressMeshPeer) != nil {
+				return
+			}
 			nonce := m.registerSentNonce(peerID)
 			ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
 			_, _ = aux.conn.WriteToUDP(ping, targetNorm)
@@ -2414,7 +2138,9 @@ func (m *MagicSock) sendKeepalives() {
 		nonce := m.registerSentNonce(t.peerID)
 		ping := m.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
 		if t.aux != nil {
-			_, _ = t.aux.conn.WriteToUDP(ping, normalizeUDPAddrForIPv4Socket(t.aux.ipv4Only, t.addr))
+			if m.checkAuxUDPWrite(t.aux, t.addr, bypass.EgressMeshPeer) == nil {
+				_, _ = t.aux.conn.WriteToUDP(ping, normalizeUDPAddrForIPv4Socket(t.aux.ipv4Only, t.addr))
+			}
 			t.aux.release()
 		} else {
 			_, _ = m.writePrimaryUDP(ping, t.addr)
@@ -2438,8 +2164,11 @@ func (m *MagicSock) ConfigureUDPRelay(serverURL string, port int, tokenB64 strin
 
 func (m *MagicSock) clearUDPRelayLocked() {
 	m.udpRelayAddr = nil
+	m.udpRelayAddrGen = 0
 	m.udpRelayHasToken = false
 	m.udpRelayRegions = nil
+	m.udpRelayStrictErr = nil
+	m.udpRelayStrictErrGen = 0
 	m.setHomeRelayLocked("")
 	m.lastUDPRelayPongNs.Store(0)
 }
@@ -2448,6 +2177,7 @@ func (m *MagicSock) clearUDPRelay() {
 	m.regionCfgMu.Lock()
 	m.regionCfgSeq++
 	m.regionCfgPending = nil
+	m.lastRegionCfg = nil
 	if m.regionCfgCancel != nil {
 		m.regionCfgCancel()
 	}
@@ -2468,6 +2198,7 @@ func (m *MagicSock) sendUDPRelayRegister() {
 		tok        [udpRelayTokenSize]byte
 		confirmCap uint16
 		sendPadded bool
+		egressGen  uint64
 	}
 	var targets []probeTarget
 
@@ -2505,11 +2236,12 @@ func (m *MagicSock) sendUDPRelayRegister() {
 					tok:        r.token,
 					confirmCap: confirmCap,
 					sendPadded: sendPadded,
+					egressGen:  r.egressGen,
 				})
 			}
 		}
 	} else if m.udpRelayAddr != nil && m.udpRelayHasToken {
-		targets = append(targets, probeTarget{addr: m.udpRelayAddr, tok: m.udpRelayToken})
+		targets = append(targets, probeTarget{addr: m.udpRelayAddr, tok: m.udpRelayToken, egressGen: m.udpRelayAddrGen})
 	}
 	m.udpRelayMu.Unlock()
 
@@ -2517,7 +2249,7 @@ func (m *MagicSock) sendUDPRelayRegister() {
 	const clientDataHdrLen = 6 + relayHeaderSize*2 + udpRelayTokenSize
 	for _, t := range targets {
 		if t.confirmCap > 0 {
-			m.sendUDPRelayPMTUConfirm(selfID, t.addr, t.tok, t.confirmCap)
+			m.sendUDPRelayPMTUConfirmForGen(selfID, t.addr, t.tok, t.confirmCap, t.egressGen)
 		} else {
 			var pkt [baseRegLen]byte
 			copy(pkt[0:4], udpRelayMagic)
@@ -2525,7 +2257,7 @@ func (m *MagicSock) sendUDPRelayRegister() {
 			pkt[5] = udpRelayTypeRegister
 			copy(pkt[6:6+relayHeaderSize], selfID)
 			copy(pkt[6+relayHeaderSize:], t.tok[:])
-			_, _ = m.writePrimaryUDPTracked(pkt[:], t.addr, true)
+			_, _ = m.writePrimaryUDPTrackedForGen(pkt[:], t.addr, true, bypass.EgressRelayUDP, t.egressGen)
 		}
 		if t.sendPadded {
 			var probe [clientDataHdrLen + udpRelayProbedInnerPayload]byte
@@ -2537,12 +2269,12 @@ func (m *MagicSock) sendUDPRelayRegister() {
 			copy(probe[baseRegLen:baseRegLen+4], udpRelayPMTUTag)
 			binary.BigEndian.PutUint16(probe[baseRegLen+4:baseRegLen+6], udpRelayProbedInnerPayload)
 			probe[baseRegLen+6] = udpRelayPMTUFlagProbe
-			_, _ = m.writePrimaryUDPTracked(probe[:], t.addr, true)
+			_, _ = m.writePrimaryUDPTrackedForGen(probe[:], t.addr, true, bypass.EgressRelayUDP, t.egressGen)
 		}
 	}
 }
 
-func (m *MagicSock) sendUDPRelayPMTUConfirm(selfID string, addr *net.UDPAddr, tok [udpRelayTokenSize]byte, capVal uint16) {
+func (m *MagicSock) sendUDPRelayPMTUConfirmForGen(selfID string, addr *net.UDPAddr, tok [udpRelayTokenSize]byte, capVal uint16, egressGen uint64) {
 	if selfID == "" || len(selfID) > relayHeaderSize || addr == nil {
 		return
 	}
@@ -2556,7 +2288,7 @@ func (m *MagicSock) sendUDPRelayPMTUConfirm(selfID string, addr *net.UDPAddr, to
 	copy(pkt[baseRegLen:baseRegLen+4], udpRelayPMTUTag)
 	binary.BigEndian.PutUint16(pkt[baseRegLen+4:baseRegLen+6], capVal)
 	pkt[baseRegLen+6] = udpRelayPMTUFlagConfirm
-	_, _ = m.writePrimaryUDPTracked(pkt[:], addr, true)
+	_, _ = m.writePrimaryUDPTrackedForGen(pkt[:], addr, true, bypass.EgressRelayUDP, egressGen)
 }
 
 func (m *MagicSock) handleUDPRelayPacket(src *net.UDPAddr, pkt []byte) {
@@ -2573,9 +2305,10 @@ func (m *MagicSock) handleUDPRelayPacket(src *net.UDPAddr, pkt []byte) {
 	isPong := pktType == udpRelayTypePong
 
 	type pmtuConfirm struct {
-		addr *net.UDPAddr
-		tok  [udpRelayTokenSize]byte
-		cap  uint16
+		addr      *net.UDPAddr
+		tok       [udpRelayTokenSize]byte
+		cap       uint16
+		egressGen uint64
 	}
 	var confirms []pmtuConfirm
 	matched := false
@@ -2639,7 +2372,7 @@ func (m *MagicSock) handleUDPRelayPacket(src *net.UDPAddr, pkt []byte) {
 					atomic.StoreInt32(&r.pmtuCap, int32(pmtuPongCap))
 					if pmtuPongCap > udpRelayMaxInnerPayload && prevCap != pmtuPongCap {
 						r.pendingSmallRegs++
-						confirms = append(confirms, pmtuConfirm{addr: r.udpAddr, tok: r.token, cap: uint16(pmtuPongCap)})
+						confirms = append(confirms, pmtuConfirm{addr: r.udpAddr, tok: r.token, cap: uint16(pmtuPongCap), egressGen: r.egressGen})
 					}
 				} else {
 					if r.pendingSmallRegs > 0 && r.lastProbeSentNs > 0 && nowNs >= r.lastProbeSentNs {
@@ -2695,6 +2428,7 @@ func (m *MagicSock) handleUDPRelayPacket(src *net.UDPAddr, pkt []byte) {
 		if matched && len(m.udpRelayRegions) > 0 {
 			if best := pickBestUDPRelayRegionLocked(m.udpRelayRegions, m.homeRelayID, nowNs); best != nil {
 				m.udpRelayAddr = best.udpAddr
+				m.udpRelayAddrGen = best.egressGen
 				m.udpRelayToken = best.token
 				m.udpRelayHasToken = best.hasToken
 				m.setHomeRelayLocked(best.id)
@@ -2710,7 +2444,7 @@ func (m *MagicSock) handleUDPRelayPacket(src *net.UDPAddr, pkt []byte) {
 		if len(confirms) > 0 {
 			selfID := m.getSelfNodeID()
 			for _, c := range confirms {
-				m.sendUDPRelayPMTUConfirm(selfID, c.addr, c.tok, c.cap)
+				m.sendUDPRelayPMTUConfirmForGen(selfID, c.addr, c.tok, c.cap, c.egressGen)
 			}
 		}
 		// Once stateless SMUR UDP is healthy, close any idle WSS /relay fallback socket to save battery/FDs.
@@ -2779,14 +2513,14 @@ func (m *MagicSock) deliverIncomingRelayPayload(srcNodeID string, raw []byte) {
 	m.deliverIncomingRelayOwned(srcNodeID, payload, poolBuf)
 }
 
-func (m *MagicSock) writeUDPRelayPacket(destNodeID string, payload []byte) bool {
+func (m *MagicSock) writeUDPRelayPacket(destNodeID string, payload []byte) (bool, error) {
 	selfID := m.getSelfNodeID()
 	if selfID == "" || len(selfID) > relayHeaderSize || len(destNodeID) == 0 || len(destNodeID) > relayHeaderSize || len(payload) == 0 {
-		return false
+		return false, nil
 	}
-	addr, tok, ep, maxInner, ok := m.selectUDPRelayTargetWithMTU(destNodeID)
+	addr, tok, ep, maxInner, egressGen, ok, strictErr := m.selectUDPRelayTargetForEgress(destNodeID)
 	if !ok || addr == nil {
-		return false
+		return false, strictErr
 	}
 
 	// Send single unfragmented SMUR DATA when within the endpoint's verified single-packet cap
@@ -2802,12 +2536,15 @@ func (m *MagicSock) writeUDPRelayPacket(destNodeID string, payload []byte) bool 
 		copy(frame[6+relayHeaderSize:6+relayHeaderSize*2], destNodeID)
 		copy(frame[6+relayHeaderSize*2:hdrLen], tok[:])
 		copy(frame[hdrLen:], payload)
-		_, err := m.writePrimaryUDPTracked(frame, addr, false)
+		_, err := m.writePrimaryUDPTrackedForGen(frame, addr, false, bypass.EgressRelayUDP, egressGen)
 		if err == nil {
-			return true
+			return true, nil
+		}
+		if errors.Is(err, bypass.ErrRouteUnavailable) {
+			return false, err
 		}
 		if len(payload) <= udpRelayMaxInnerPayload || !errors.Is(err, syscall.EMSGSIZE) {
-			return false
+			return false, nil
 		}
 		// Local interface MTU rejected the unfragmented packet; immediately fall back to <=1120B frags.
 		if ep != nil {
@@ -2819,7 +2556,7 @@ func (m *MagicSock) writeUDPRelayPacket(destNodeID string, payload []byte) bool 
 	// across PPPoE, cellular GTP, WireGuard, and IPsec tunnels without IP fragmentation blackholes.
 	fragCnt := (len(payload) + udpRelayMaxInnerPayload - 1) / udpRelayMaxInnerPayload
 	if fragCnt > udpRelayMaxFrags {
-		return false
+		return false, nil
 	}
 	msgID := uint16(m.fragSeq.Add(1))
 	chunkSize := (len(payload) + fragCnt - 1) / fragCnt
@@ -2844,12 +2581,15 @@ func (m *MagicSock) writeUDPRelayPacket(destNodeID string, payload []byte) bool 
 		frame[tokEnd+2] = byte(idx)
 		frame[tokEnd+3] = byte(fragCnt)
 		copy(frame[fragHdrLen:], slice)
-		if _, err := m.writePrimaryUDPTracked(frame, addr, false); err != nil {
-			return false
+		if _, err := m.writePrimaryUDPTrackedForGen(frame, addr, false, bypass.EgressRelayUDP, egressGen); err != nil {
+			if errors.Is(err, bypass.ErrRouteUnavailable) {
+				return false, err
+			}
+			return false, nil
 		}
 		offset = end
 	}
-	return true
+	return true, nil
 }
 
 // ============================================================================
@@ -2982,7 +2722,8 @@ func (m *MagicSock) ConfigureRelay(serverURL, accessToken, selfNodeID string) {
 		m.relayDialCancel = nil
 		m.relayDialCall = nil
 	}
-	if urlChanged || tokenChanged {
+	if urlChanged || tokenChanged || serverURL == "" || accessToken == "" {
+		m.clearRelayEgressErrLocked()
 		m.relayNextDialAfter = time.Time{}
 		m.relayDialBackoff = 0
 	}
@@ -3036,6 +2777,7 @@ func (m *MagicSock) ForceReconnectRelay() {
 	m.relayDialCall = nil
 	m.relayNextDialAfter = time.Time{}
 	m.relayDialBackoff = 0
+	m.clearRelayEgressErrLocked()
 	m.relayMu.Unlock()
 	if cancelDial != nil {
 		cancelDial()
@@ -3066,6 +2808,7 @@ func (m *MagicSock) DisconnectRelay() {
 	m.relayDialCall = nil
 	m.relayNextDialAfter = time.Time{}
 	m.relayDialBackoff = 0
+	m.clearRelayEgressErrLocked()
 	m.relayMu.Unlock()
 	if cancelDial != nil {
 		cancelDial()
@@ -3148,7 +2891,7 @@ func (m *MagicSock) dialRelayWithAuth(ctx context.Context, serverURL, token, sel
 	}
 	hdr := http.Header{}
 	hdr.Set("Authorization", "Bearer "+token)
-	return m.relayDialer.DialContext(ctx, wsURL, hdr)
+	return m.currentRelayDialer().DialContext(ctx, wsURL, hdr)
 }
 
 func (m *MagicSock) startRelayDialLocked(bypassCooldown bool) (*websocket.Conn, *relayDialCall, error) {
@@ -3206,7 +2949,7 @@ func (m *MagicSock) ensureRelayConnected() (*websocket.Conn, error) {
 	}
 }
 
-func (m *MagicSock) finishRelayDialError(call *relayDialCall, gen uint64, err error) {
+func (m *MagicSock) finishRelayDialError(call *relayDialCall, gen, egressGen uint64, err error) {
 	var shouldDrain bool
 	m.relayMu.Lock()
 	if m.relayDialCall == call {
@@ -3214,6 +2957,10 @@ func (m *MagicSock) finishRelayDialError(call *relayDialCall, gen uint64, err er
 		m.relayDialCancel = nil
 	}
 	if m.relayGen == gen {
+		if errors.Is(err, bypass.ErrRouteUnavailable) {
+			m.lastRelayEgressErr = err
+			m.lastRelayEgressErrGen = egressGen
+		}
 		if m.relayDialBackoff < relayMinDialCooldown {
 			m.relayDialBackoff = relayMinDialCooldown
 		} else {
@@ -3256,10 +3003,11 @@ func (m *MagicSock) runRelayDial(call *relayDialCall, dialCtx context.Context, c
 	}
 
 	if serverURL == "" || token == "" || selfID == "" {
-		m.finishRelayDialError(call, gen, errors.New("relay is not configured"))
+		m.finishRelayDialError(call, gen, 0, errors.New("relay is not configured"))
 		return
 	}
 
+	egressGen := m.currentUDPEgressSnapshot().gen
 	conn, wsResp, err := m.dialRelayWithAuth(dialCtx, serverURL, token, selfID)
 	if wsResp != nil && wsResp.Body != nil {
 		_ = wsResp.Body.Close()
@@ -3287,11 +3035,12 @@ func (m *MagicSock) runRelayDial(call *relayDialCall, dialCtx context.Context, c
 		}
 	}
 	if err != nil {
-		m.finishRelayDialError(call, gen, fmt.Errorf("dial relay %s: %w", serverURL, err))
+		m.finishRelayDialError(call, gen, egressGen, fmt.Errorf("dial relay %s: %w", serverURL, err))
 		return
 	}
 
 	sess := newWSSRelaySession(conn)
+	sess.egressGen = egressGen
 	_ = conn.SetReadDeadline(time.Now().Add(relayReadTimeout))
 	m.lastRelayRxNs.Store(time.Now().UnixNano())
 	conn.SetPongHandler(func(string) error {
@@ -3329,7 +3078,7 @@ func (m *MagicSock) runRelayDial(call *relayDialCall, dialCtx context.Context, c
 		closed = true
 	default:
 	}
-	if closed || m.relayGen != gen || m.relayURL == "" {
+	if closed || m.relayGen != gen || m.relayURL == "" || m.currentUDPEgressSnapshot().gen != egressGen {
 		m.relayMu.Unlock()
 		sess.close()
 		call.err = errors.New("relay closed")
@@ -3345,6 +3094,7 @@ func (m *MagicSock) runRelayDial(call *relayDialCall, dialCtx context.Context, c
 		return
 	}
 	m.relaySession = sess
+	m.clearRelayEgressErrLocked()
 	m.relayConnected.Store(true)
 	m.relayNextDialAfter = time.Time{}
 	m.relayDialBackoff = 0
@@ -3381,7 +3131,11 @@ func (m *MagicSock) writeRelayLoop(sess *wssRelaySession) {
 	defer m.detachRelaySession(sess)
 
 	for {
-		// Always check stop/close before dequeueing a frame so a superseded session never steals queued packets.
+		// Always check stop/close and policy generation before dequeueing a frame so a superseded
+		// session never steals or transmits queued packets under a prior egress policy.
+		if sess.egressGen != m.currentUDPEgressSnapshot().gen {
+			return
+		}
 		select {
 		case <-m.closedCh:
 			return
@@ -3413,6 +3167,9 @@ func (m *MagicSock) writeRelayLoop(sess *wssRelaySession) {
 				return
 			}
 		case frame := <-m.relayTxCh:
+			if sess.egressGen != m.currentUDPEgressSnapshot().gen {
+				return
+			}
 			select {
 			case <-m.closedCh:
 				return
@@ -3453,28 +3210,5 @@ func (m *MagicSock) readRelayLoop(sess *wssRelaySession) {
 }
 
 func (m *MagicSock) writeRelayPacket(destNodeID string, payload []byte) error {
-	if len(destNodeID) == 0 || len(destNodeID) > relayHeaderSize {
-		return fmt.Errorf("invalid relay destination nodeId length %d", len(destNodeID))
-	}
-	select {
-	case <-m.closedCh:
-		return net.ErrClosed
-	default:
-	}
-	// Fast path: stateless UDP relay (no outer TLS / no TCP-over-TCP HoL blocking!)
-	if m.writeUDPRelayPacket(destNodeID, payload) {
-		return nil
-	}
-	if !m.relayConfigured.Load() {
-		return errors.New("relay is not configured")
-	}
-
-	frame := make([]byte, relayHeaderSize+len(payload))
-	copy(frame[:relayHeaderSize], destNodeID)
-	copy(frame[relayHeaderSize:], payload)
-	m.enqueueRelayFrame(frame)
-	if !m.relayConnected.Load() {
-		m.triggerAsyncRelayDial(false)
-	}
-	return nil
+	return m.writeRelayPacketEgress(destNodeID, payload)
 }

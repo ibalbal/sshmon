@@ -3,7 +3,7 @@ package netd
 import (
 	"cmp"
 	"context"
-	"errors"
+	"fmt"
 	"log"
 	"net"
 	"runtime"
@@ -30,7 +30,7 @@ func isPeerConnLive(e *peerConnEntry) bool {
 	return e != nil && !e.draining.Load() && (e.conn == nil || e.conn.Context().Err() == nil)
 }
 
-var errDirectDisabled = errors.New("direct Mesh paths disabled by AIRTTY_DEBUG_RELAY_ONLY=1")
+var errDirectDisabled = fmt.Errorf("%w: direct Mesh paths disabled by AIRTTY_DEBUG_RELAY_ONLY=1", conn.ErrPrivacyModeConflict)
 
 func (d *Daemon) relayOnly() bool {
 	return d.magicsock != nil && d.magicsock.relayOnly

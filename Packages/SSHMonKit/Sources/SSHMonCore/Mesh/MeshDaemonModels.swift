@@ -6,8 +6,8 @@ public struct MeshNetPreferences: Codable, Equatable, Sendable {
     public var directOnly: Bool
     public var publicStunServers: [String]
 
-    public init(enablePortMap: Bool = true,
-                enablePublicStun: Bool = true,
+    public init(enablePortMap: Bool = false,
+                enablePublicStun: Bool = false,
                 directOnly: Bool = false,
                 publicStunServers: [String] = []) {
         self.enablePortMap = enablePortMap
@@ -22,8 +22,8 @@ public struct MeshNetPreferences: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        enablePortMap = try c.decodeIfPresent(Bool.self, forKey: .enablePortMap) ?? true
-        enablePublicStun = try c.decodeIfPresent(Bool.self, forKey: .enablePublicStun) ?? true
+        enablePortMap = try c.decodeIfPresent(Bool.self, forKey: .enablePortMap) ?? false
+        enablePublicStun = try c.decodeIfPresent(Bool.self, forKey: .enablePublicStun) ?? false
         directOnly = try c.decodeIfPresent(Bool.self, forKey: .directOnly) ?? false
         publicStunServers = try c.decodeIfPresent([String].self, forKey: .publicStunServers) ?? []
     }

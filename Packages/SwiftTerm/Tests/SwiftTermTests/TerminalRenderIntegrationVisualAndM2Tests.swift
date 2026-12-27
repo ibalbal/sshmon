@@ -28,7 +28,7 @@ final class TerminalRenderIntegrationVisualAndM2Tests: XCTestCase {
         }
         let renderer = try TerminalMetalRenderer(device: device)
         let rowModel = TerminalRowModel()
-        let driver = RealTerminalParserDriver(options: TerminalOptions(cols: 40, rows: 10, scrollback: 200))
+        let driver = RealTerminalParserDriver(options: TerminalOptions(cols: 40, rows: 10, scrollback: 200, queryResponsePolicy: .localFull))
         defer { driver.close() }
 
         // Single transaction with multiple OSC color changes publishes once; OSC 10/11 queries match snapshot!

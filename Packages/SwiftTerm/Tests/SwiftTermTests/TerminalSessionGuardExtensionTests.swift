@@ -47,8 +47,13 @@ final class TerminalSessionGuardExtensionTests: XCTestCase {
         }
     }
 
-    private func makeState(cols: Int, rows: Int, scrollback: Int) -> TerminalStateGuard {
-        onParserQueue { TerminalStateGuard(options: .init(cols: cols, rows: rows, scrollback: scrollback)) }
+    private func makeState(
+        cols: Int,
+        rows: Int,
+        scrollback: Int,
+        queryResponsePolicy: TerminalQueryResponsePolicy = .remoteSafe
+    ) -> TerminalStateGuard {
+        onParserQueue { TerminalStateGuard(options: .init(cols: cols, rows: rows, scrollback: scrollback, queryResponsePolicy: queryResponsePolicy)) }
     }
 
     private func feedAll(
@@ -233,7 +238,7 @@ final class TerminalSessionGuardExtensionTests: XCTestCase {
     }
 
     func testResetParserStateClearsPartialDECRQSSWithoutUnhookReply() async {
-        let state = makeState(cols: 40, rows: 6, scrollback: 10)
+        let state = makeState(cols: 40, rows: 6, scrollback: 10, queryResponsePolicy: .localFull)
         feedAll("\u{1b}[1mBOLD", into: state)
         _ = onParserQueue { state.drainEvents() }
 

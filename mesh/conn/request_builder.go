@@ -3,6 +3,7 @@ package conn
 import (
 	"strings"
 
+	"sshmon/mesh/conn/bypass"
 	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
@@ -34,6 +35,7 @@ func BuildConnectionRequest(plan RoutePlan, step RouteStep) sshcore.ConnectionRe
 		ExternalKeys:                   assembleExternalKeys(t.ExternalKeys),
 		TimeoutSeconds:                 t.TimeoutSeconds,
 		BypassTUN:                      step.BypassTUN,
+		BypassOverride:                 t.BypassOverride.Effective(),
 		PeerNodeID:                     t.PeerNodeID,
 		JumpChain:                      assembleJumpChain(t.JumpChain),
 		JumpAliases:                    plan.OpenSSHJumpAliases(),
@@ -45,6 +47,16 @@ func BuildConnectionRequest(plan RoutePlan, step RouteStep) sshcore.ConnectionRe
 		RequireInlinePrivateKey:        t.InlineIdentity != nil && t.InlineIdentity.HasPrivateKey(),
 		RequireInlineCertificate:       t.InlineIdentity != nil && t.InlineIdentity.HasCertificate,
 		ExpectedCertificateFingerprint: inlineCertificateFingerprint(t.InlineIdentity),
+	}
+	if dec, ok := plan.EgressDecision(); ok {
+		r.EgressMode = dec.Mode
+		r.AllowPublicDNSFallback = dec.AllowPublicDNSFallback
+		r.CanonicalHostKey = dec.CanonicalHostKey
+	} else if t.PeerNodeID == "" {
+		// Leave EgressMode unset when no Planner decision was stamped so NetDialer
+		// consults the single injected EgressPolicy rather than synthesizing best-effort
+		// from the legacy step.BypassTUN boolean.
+		r.CanonicalHostKey = bypass.CanonicalDirectSSHHostKey(t.ServerID, t.Host, t.Port)
 	}
 	switch step.PeerService {
 	case proto.PeerServiceHostSSH:

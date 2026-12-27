@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"sshmon/mesh/proto"
 )
 
 func TestScopeLogoutInterruptsUnansweredForward(t *testing.T) {
@@ -251,7 +253,7 @@ func TestScopeKeyDimensions(t *testing.T) {
 		}
 	}
 	for _, change := range []func(*ConnectionRequest){
-		func(r *ConnectionRequest) { r.ServerID = "other" }, func(r *ConnectionRequest) { r.CredentialRevision = "v2" }, func(r *ConnectionRequest) { r.SSHConfigAlias = "alias" }, func(r *ConnectionRequest) { r.AuthMethod = "automatic" },
+		func(r *ConnectionRequest) { r.ServerID = "other" }, func(r *ConnectionRequest) { r.CredentialRevision = "v2" }, func(r *ConnectionRequest) { r.SSHConfigAlias = "alias" }, func(r *ConnectionRequest) { r.AuthMethod = "automatic" }, func(r *ConnectionRequest) { r.EgressMode = proto.EgressBypassStrict }, func(r *ConnectionRequest) { r.AllowPublicDNSFallback = true },
 	} {
 		other := r
 		change(&other)

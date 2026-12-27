@@ -25,7 +25,6 @@ const (
 	identityFile     = "identity.json"
 	sessionFile      = "session.json"
 	knownPeersFile   = "known_peers.json"
-	netPrefsFile     = "net_prefs.json"
 	revocationsFile  = "revocations.json"
 	controlTokenFile = "control.token"
 
@@ -311,37 +310,6 @@ func saveKnownPeerKeys(stateDir string, pinned map[string]string) error {
 		return err
 	}
 	return WriteSecureFile(filepath.Join(stateDir, knownPeersFile), raw)
-}
-
-func defaultNetPreferences() proto.NetPreferences {
-	return proto.NetPreferences{
-		EnablePortMap:    true,
-		EnablePublicSTUN: true,
-		DirectOnly:       false,
-	}
-}
-
-func loadNetPreferences(stateDir string) proto.NetPreferences {
-	prefs := defaultNetPreferences()
-	path := filepath.Join(stateDir, netPrefsFile)
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return prefs
-	}
-	_ = os.Chmod(path, 0600)
-	// Missing fields in older files inherit the current Mesh defaults.
-	if err := json.Unmarshal(raw, &prefs); err != nil {
-		return defaultNetPreferences()
-	}
-	return prefs
-}
-
-func saveNetPreferences(stateDir string, prefs proto.NetPreferences) error {
-	raw, err := json.MarshalIndent(prefs, "", "  ")
-	if err != nil {
-		return err
-	}
-	return WriteSecureFile(filepath.Join(stateDir, netPrefsFile), raw)
 }
 
 func mergeRevocationEntryWithTimestampLocked(

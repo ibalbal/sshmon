@@ -11,6 +11,7 @@ struct MacTerminalOSC52PromptSlot: View {
 
     var body: some View {
         if let osc52 = host.overlay.pendingOSC52Clipboard {
+            let requestID = osc52.id
             HStack(spacing: 8) {
                 Image(systemName: "doc.on.clipboard")
                     .font(.system(size: 11, weight: .semibold))
@@ -26,25 +27,26 @@ struct MacTerminalOSC52PromptSlot: View {
                     .truncationMode(.tail)
                 Spacer(minLength: 6)
                 Button("写入剪贴板") {
-                    host.confirmPendingOSC52Clipboard(alwaysAllow: false)
+                    host.confirmPendingOSC52Clipboard(id: requestID, alwaysAllow: false)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(mint)
                 .controlSize(.mini)
 
                 Button("始终允许") {
-                    host.confirmPendingOSC52Clipboard(alwaysAllow: true)
+                    host.confirmPendingOSC52Clipboard(id: requestID, alwaysAllow: true)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
 
                 Button("拒绝") {
-                    host.dismissPendingOSC52Clipboard()
+                    host.dismissPendingOSC52Clipboard(id: requestID)
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11))
                 .foregroundStyle(secondary)
             }
+            .id(requestID)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))

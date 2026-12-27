@@ -1,0 +1,6 @@
+{
+  "code": "devicePendingApproval",
+  "message": "new device awaits approval from an existing trusted device",
+  "retryable": false,
+  "stage": "auth"
+}

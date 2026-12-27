@@ -36,8 +36,8 @@ final class TerminalSliceTests: XCTestCase {
         let events: [TerminalParseEvent]
     }
 
-    private func parse(_ text: String, maxSlice: Int) -> Result {
-        let state = TerminalStateGuard(options: .init(cols: 80, rows: 24, scrollback: 50))
+    private func parse(_ text: String, maxSlice: Int, queryResponsePolicy: TerminalQueryResponsePolicy = .remoteSafe) -> Result {
+        let state = TerminalStateGuard(options: .init(cols: 80, rows: 24, scrollback: 50, queryResponsePolicy: queryResponsePolicy))
         let input = Array(text.utf8)
         var events: [TerminalParseEvent] = []
         if maxSlice == 0 {
@@ -128,7 +128,7 @@ final class TerminalSliceTests: XCTestCase {
             + "\u{1b}[?1049h\u{1b}[?2026h\u{7}\u{1b}[?2026l\u{1b}[?1049l"
             + "\u{1b}]52;c;YWJj\u{7}\u{1b}]777;notify;title;body\u{7}\u{1b}]9;hello\u{7}"
             + "\u{1b}[?3h\u{1b}[c\u{1b}[5n\u{1b}[6n\u{1b}[?u\u{1b}P$qm\u{1b}\\"
-        let result = parse(input, maxSlice: 0)
+        let result = parse(input, maxSlice: 0, queryResponsePolicy: .localFull)
         let expected: [TerminalParseEvent] = [
             .title("终端"), .workingDirectory(try XCTUnwrap(URL(string: "file:///tmp"))),
             .semanticMark(.promptStart), .semanticMark(.commandStart),
@@ -148,7 +148,7 @@ final class TerminalSliceTests: XCTestCase {
         XCTAssertTrue(replies.first?.hasPrefix("\u{1b}[?") == true)
         XCTAssertEqual(Array(replies.dropFirst()), ["\u{1b}[0n", "\u{1b}[1;1R", "\u{1b}[?0u", "\u{1b}P1$r0m\u{1b}\\"])
         for limit in [1, 3, 17] {
-            XCTAssertEqual(parse(input, maxSlice: limit).events, result.events)
+            XCTAssertEqual(parse(input, maxSlice: limit, queryResponsePolicy: .localFull).events, result.events)
         }
     }
 

@@ -1,0 +1,6 @@
+{
+  "code": "authorizationUnavailable",
+  "message": "coordination server unreachable; authoritative snapshot unavailable",
+  "retryable": true,
+  "stage": "peer"
+}

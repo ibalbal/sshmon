@@ -148,7 +148,8 @@ extension SSHTerminalSession {
             intent: .new,
             restorationMode: .automatic,
             checkpointing: nil,
-            hostingResolver: DemoTerminalHostingResolver()
+            hostingResolver: DemoTerminalHostingResolver(),
+            provenance: .remote
         )
         status = .preview
     }
@@ -225,7 +226,8 @@ extension SSHTerminalSession {
                 intent: intent,
                 restorationMode: restorationMode,
                 checkpointing: checkpointing,
-                hostingResolver: hostingResolver
+                hostingResolver: hostingResolver,
+                provenance: target.local ? .local : .remote
             )
         } catch {
             let connErr = (error as? AirTTYConnError)
@@ -242,7 +244,8 @@ extension SSHTerminalSession {
         intent: AirTTYTerminalOpenIntent,
         restorationMode: TerminalRestorationMode,
         checkpointing: TerminalCheckpointContext?,
-        hostingResolver: any TerminalHostingResolver
+        hostingResolver: any TerminalHostingResolver,
+        provenance: TerminalSessionProvenance
     ) {
         if let previous = core {
             Task { @MainActor in await previous.detach() }
@@ -264,6 +267,7 @@ extension SSHTerminalSession {
             restorationMode: restorationMode,
             opening: intent,
             initialSize: currentPTYSize,
+            provenance: provenance,
             platformCallbacks: makePlatformCallbacks()
         )
         installCore(nextCore)

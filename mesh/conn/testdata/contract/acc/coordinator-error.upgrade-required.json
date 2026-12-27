@@ -1,0 +1,8 @@
+{
+  "code": "upgradeRequired",
+  "message": "client upgrade required for coordination protocol 2.0",
+  "upgrade": {
+    "target": "app",
+    "requiredVersion": "2.0"
+  }
+}

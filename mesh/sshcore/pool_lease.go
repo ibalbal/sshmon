@@ -60,7 +60,7 @@ func (p *Pool) leaseGeneration(ctx context.Context, gen TransportGen, meta Poole
 		return nil, err
 	}
 	s := e.scope
-	o := p.newOwnerLocked(s.epoch.key, s.epoch.decl, s.epoch.trustHost, s.epoch.trustPort)
+	o := p.newOwnerLocked(s.epoch.key, s.epoch.decl, s.epoch.trustHost, s.epoch.trustPort, s.epoch.egress)
 	p.mu.Unlock()
 	pc := &PooledClient{pool: p, entry: e, owner: o, ownsOwner: true, meta: meta}
 	if _, err := p.verifyLive(ctx, e); err != nil {

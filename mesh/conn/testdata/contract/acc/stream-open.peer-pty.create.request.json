@@ -1,0 +1,19 @@
+{
+  "kind": "PEER_PTY",
+  "controlProtocol": "2.0",
+  "accessId": "ax-7b4c00112233445566778899aabbccdd",
+  "hostOnlineSessionId": "os-3e8a00112233445566778899aabbccdd",
+  "attachMode": "create",
+  "clientInstanceId": "ci-550e8400-e29b-41d4-a716-446655440011",
+  "cols": 120,
+  "rows": 36,
+  "remoteTerminalOptions": {
+    "term": "xterm-256color",
+    "colorterm": "truecolor",
+    "lang": "en_US.UTF-8",
+    "lc_ctype": "zh_CN.UTF-8"
+  },
+  "cwd": "/Users/dev/project",
+  "resumable": true,
+  "displayHintDeviceName": "iPad Pro"
+}

@@ -56,7 +56,7 @@ func (p *Pool) RetireRecord(req ConnectionRequest, identity IdentityContext, pub
 				if !newAuthDeclaration(current.header, d.endpoints[:i+1]).Equal(transit) {
 					return true
 				}
-			} else if !d.Equal(current) || e.key.engine != key.engine || e.key.route != key.route || e.key.bypass != key.bypass {
+			} else if !d.Equal(current) || e.key.engine != key.engine || e.key.route != key.route || e.key.bypassOverride != key.bypassOverride {
 				return true
 			}
 		}

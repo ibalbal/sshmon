@@ -1,0 +1,6 @@
+{
+  "code": "totpRequired",
+  "message": "6-digit TOTP or recovery code required",
+  "retryable": false,
+  "stage": "auth"
+}

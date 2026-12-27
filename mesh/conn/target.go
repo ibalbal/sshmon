@@ -1,6 +1,7 @@
 package conn
 
 import (
+	"sshmon/mesh/conn/bypass"
 	"sshmon/mesh/proto"
 )
 
@@ -17,16 +18,34 @@ type (
 // RoutePlan holds the ordered candidate routes resolved by Planner for Target.
 // Defined concretely in conn (no generics) to avoid a proto -> conn -> proto import cycle.
 type RoutePlan struct {
-	Target        ConnectionTarget `json:"target"`
-	Candidates    []RouteStep      `json:"candidates"` // Ordered; Dialer tries sequentially.
-	Reason        string           `json:"reason"`     // Human-readable explanation for UI and logs.
-	EngineReasons []EngineReason   `json:"-"`
-	jumpAliases   []string         `json:"-"`
+	Target        ConnectionTarget           `json:"target"`
+	Candidates    []RouteStep                `json:"candidates"` // Ordered; Dialer tries sequentially.
+	Reason        string                     `json:"reason"`     // Human-readable explanation for UI and logs.
+	EngineReasons []EngineReason             `json:"-"`
+	jumpAliases   []string                   `json:"-"`
+	egress        *bypass.DialEgressDecision `json:"-"`
 }
 
 // OpenSSHJumpAliases returns the ssh_config names of resolved jump hops in
 // outermost-first order. Explicit target hops have no associated config names.
 func (p RoutePlan) OpenSSHJumpAliases() []string { return append([]string(nil), p.jumpAliases...) }
+
+// EgressDecision returns the immutable HARD-P0-5 DialEgressDecision stamped by Planner
+// for this RoutePlan, if present.
+func (p RoutePlan) EgressDecision() (bypass.DialEgressDecision, bool) {
+	if p.egress == nil {
+		return bypass.DialEgressDecision{}, false
+	}
+	return *p.egress, true
+}
+
+// WithEgressDecision returns a shallow copy of p carrying dec as its immutable egress decision.
+func (p RoutePlan) WithEgressDecision(dec bypass.DialEgressDecision) RoutePlan {
+	cp := p
+	decCopy := dec
+	cp.egress = &decCopy
+	return cp
+}
 
 // ExternalKey describes a non-exportable hardware-backed SSH public key whose
 // optional certificate is requested from the credential source at authentication.

@@ -89,7 +89,7 @@ extension AirTTYNetdLifecycle {
                     continue
                 case .localNetd, .app:
                     return .incompatible(UpgradeObservation(origin: origin, error: failure))
-                case .peerNetd, nil:
+                case .peerNetd, .server, nil:
                     return .fatal(failure)
                 }
             }

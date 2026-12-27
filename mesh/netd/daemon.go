@@ -306,7 +306,7 @@ type Daemon struct {
 	signalMetricsNs     atomic.Int64
 	signalMetricsWakeCh chan struct{}
 
-	httpTransport       *http.Transport
+	coordTransport      *egressHTTPTransport
 	httpClient          *http.Client
 	wsDialer            *websocket.Dialer
 	stateLock           *stateDirLock
@@ -1215,7 +1215,7 @@ func peerHasFastDirectCandidate(peer proto.NodeInfo) bool {
 		case "lan", "ipv6", "upnp", "natpmp", "pcp":
 			return true
 		}
-		if ua, err := net.ResolveUDPAddr("udp", ep.Addr); err == nil && ua != nil {
+		if ua, ok := parseLiteralUDPAddr(ep.Addr); ok {
 			if udpAddrTier(ua) <= 1 {
 				return true
 			}
@@ -1617,7 +1617,7 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, policy 
 		appendCandidate(punchedAddr)
 	}
 	for _, ep := range peer.Endpoints {
-		if ua, err := net.ResolveUDPAddr("udp", ep.Addr); err == nil && ua != nil {
+		if ua, err := d.magicsock.resolveMeshUDPAddr(ctx, ep.Addr); err == nil && ua != nil {
 			appendCandidate(ua)
 		}
 	}
@@ -1830,7 +1830,7 @@ func (d *Daemon) subscribePeerLinkUpgrade(peerID string, currentLink peerLinkTyp
 	ch := make(chan struct{})
 	curTier := 3
 	if currentLink == linkDirect {
-		if ua, err := net.ResolveUDPAddr("udp", currentRemoteAddr); err == nil && ua != nil {
+		if ua, ok := parseLiteralUDPAddr(currentRemoteAddr); ok {
 			curTier = pathTierForUDPAddr(ua)
 		} else {
 			curTier = 2
@@ -1862,7 +1862,7 @@ func (d *Daemon) subscribePeerLinkUpgrade(peerID string, currentLink peerLinkTyp
 
 func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType peerLinkType, remoteAddr string, remoteUDP *net.UDPAddr, retainedAux *auxSocket) *peerConnEntry {
 	if linkType == linkDirect && remoteUDP == nil && remoteAddr != "" {
-		if ua, err := net.ResolveUDPAddr("udp", remoteAddr); err == nil && ua != nil {
+		if ua, ok := parseLiteralUDPAddr(remoteAddr); ok {
 			remoteUDP = canonicalizeUDPAddr(ua)
 		}
 	}
@@ -2340,11 +2340,6 @@ func isLoopbackServerURL(serverURL string) bool {
 	return false
 }
 
-func (d *Daemon) dialServerContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	c, _, err := bypass.Dial(ctx, network, addr, bypass.DialOptions{Bypass: d.isBypassTUNEnabled()})
-	return c, err
-}
-
 // UpgradePeerToDirect actively triggers NAT refresh + hole punch + direct QUIC upgrade for a peer.
 func (d *Daemon) UpgradePeerToDirect(ctx context.Context, peerID string) (proto.PeerRuntimeStatus, error) {
 	peerID = strings.TrimSpace(peerID)
@@ -2381,8 +2376,8 @@ func (d *Daemon) HandleNetworkChanged(ctx context.Context) {
 		return
 	}
 	bypass.InvalidateCache()
-	if d.httpTransport != nil {
-		d.httpTransport.CloseIdleConnections()
+	if d.coordTransport != nil {
+		d.coordTransport.CloseIdleConnections()
 	}
 	if d.lanDiscoverer != nil {
 		d.lanDiscoverer.RefreshInterfaces()
@@ -2648,9 +2643,7 @@ func (d *Daemon) refreshNATProbe(ctx context.Context, serverURL string) (proto.N
 		return nat, cands, subnets
 	}
 
-	probeCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-	nat, cands, subnets := d.magicsock.ProbeNATWithOptions(probeCtx, s1, s2, opts)
-	cancel()
+	nat, cands, subnets := d.probeNATForDaemon(ctx, s1, s2, opts)
 
 	d.updateState(func(tx *stateTx) {
 		tx.SetSelfNAT(nat)

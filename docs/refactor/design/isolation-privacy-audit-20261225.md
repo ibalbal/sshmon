@@ -81,14 +81,14 @@
 
 ---
 
-## 5. 收敛后的结构性加固方案与目标轨道
+## 5. 收敛后的结构性加固方案与目标轨道（2026-12-26 ACC v4 拍板冻结更新）
 
 | 优先级 | 归属模块 | 对应缺口 / 阶段 | 结构性修复方案（不打补丁） | 目标轨道 |
 | --- | --- | --- | --- | --- |
-| **P0-1** | `mesh/netd`（`daemon.go`、`state.go`、`ACC` `MeshRuntime`） | 缺口 1 | 默认 `EnablePortMap: false`（显式开启），并将 `lanDiscoverer`、`PortMapper` 与公共 STUN 严格绑定到 `MeshRuntime`（仅登录 Mesh 时创建，未登录 / 仅直连 SSH 时永不启动）。 | **`ACC`** |
-| **P0-2** | `mesh/connsvc/openssh/argv.go` | 缺口 4 | 在 `endpointArguments` 中默认传入 `-o GSSAPIDelegateCredentials=no`（除非显式开启），并在 `Script`/`Command`/`SFTP`（含跳板）全路径中和继承的 `SetEnv`，不再仅限于 `PTY`。 | **独立加固卡**（OpenSSH 回退隔离） |
-| **P0-3** | `mesh/ptyhost/env.go`、`mesh/netd/pty_inbound.go` | 缺口 5 | 将 `StreamPeerPTY` 远端 `req.Env` 校验由黑名单改为严格类型化白名单（仅允许 `COLORTERM` + 经校验的 UTF-8 `LANG`/`LC_*`），彻底阻断远端注入 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY`/`SSH_AUTH_SOCK`；并从派生 PTY 基础环境中移除 `QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING`。 | **独立加固卡**（`PEER_PTY` 环境白名单） |
-| **P0-4** | `mesh/netd`、`mesh/server`（+ `ACC`） | 缺口 3 | 新增真正保护隐私的 **Relay-Only 模式**（抑制 `punch_request`/`punch_start` 且不上报 `Endpoints`/`LANSubnets`）；同步随 `ACC` 落地按 `(server, account)` 随机生成的设备 ID（废弃硬件派生 `NodeID`）与显式能力同意（取消静默默认 `AllowHostMetrics: true`）。 | **`ACC` + 独立加固卡**（Relay-Only 隐私中继） |
-| **P0-5**（若物理 IP 隐私为硬要求，由原 `P1-1` 升为 `P0-5`） | `mesh/conn/bypass`、`mesh/connsvc/preferences.go` | 缺口 2 | 统一出站策略：解耦单主机 SSH 绕过与全局 Mesh 绕过；公共 DNS 兜底（`223.5.5.5`/`119.29.29.29`/`1.1.1.1`/`8.8.8.8`）与公共 STUN 改为显式开启与披露；区分尽力绕过（best-effort）与严格出站（strict egress）。 | **独立加固卡**（出站与 TUN 绕过策略统一） |
-| **P1-1** | `Packages/SSHMonKit`、`Packages/SwiftTerm` | 缺口 6 | 将远端默认 `osc52Policy` 由 `.allow` 改为 `.confirmToast`（或 `.block`）；集中收口远端终端查询应答策略（`XTVERSION`、`OSC 10/11`、`XTWINOPS` 像素几何等）。 | **独立加固卡**（远端终端隐私默认策略） |
+| **P0-1** | `mesh/netd`（`portmapper*.go`、`state.go`、`daemon.go`、`magicsock.go`、`ACC` `MeshRuntime`） | 缺口 1 | 拆两步终态落地（PB-7）：① **`HARD-P0-1a`**（立即可派，独占 `portmapper*.go`、`state.go` 默认值与旧偏好迁移、`net_prefs_test.go`、`MeshDaemonModels.swift`）：PortMapper 单一所有者、有限租约、删除永久 UPnP 映射回退（`portmapper.go:634-648`）、Close 封闭迟到 `storeMapping`、Go/Swift 默认与缺字段解码 `EnablePortMap=false` & 第三方公共 STUN 默认关（保留协调服自带双端口 STUN `stun.go` UDP 3478/3479；`daemon.go:2631`/`magicsock.go:1529` 现已消费 `prefs.EnablePublicSTUN`，不与 `M1-I`/`HARD-P0-5`/`M2` 抢文件）；② **`P0-1b`**（`ACC M2`）：`lanDiscoverer`、`PortMapper`、STUN 完整迁入 `MeshRuntime`，Offline 零 socket / 零探测（M1 先将 Broker/Hook/ResumeScheduler 迁至 `LocalHost`）。 | **`HARD-P0-1a`（独立卡立即） + `ACC M2`（P0-1b）** |
+| **P0-2** | `mesh/connsvc/openssh/argv.go` | 缺口 4 | 已在主线合入完成（提交 `63ea8664`、`45331189`、`b2e762f5`）：默认传 `-o GSSAPIDelegateCredentials=no` 并覆盖 `Script`/`Command`/`SFTP` 全路径 `SetEnv` 中和。`ACC M3` 连接作用域迁移时将其真实 `ssh -G` 与 ControlMaster 用例列为必跑回归门。 | **✅ 已完成（M3 留回归门）** |
+| **P0-3** | `mesh/ptyhost/env.go`、`launch.go`、`process_*.go`、`sshmon-netd/main.go` | 缺口 5 | 撤销原独立卡，并入 **`ACC M1`（`ACC-01-C`）**：在 `RemoteAccess` 边界定义严格类型化 `RemoteTerminalOptions` 白名单（覆盖 `PEER_PTY` 与 `PTYCtrlCreateSession` 双入口，仅允许 `COLORTERM` + 校验过的 UTF-8 `LANG`/`LC_*`，阻断代理与 `SSH_AUTH_SOCK`），并从派生 PTY 基础环境剥离 `QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING`。 | **`ACC M1`（`ACC-01-C`）** |
+| **P0-4** | `mesh/netd`、`mesh/server`（+ `ACC`） | 缺口 3 | 拆三份按序交付：① 随机设备身份（`ACC M2`）；② 显式能力同意（`AllowHostMetrics` 默认禁止、首次引导开启，云端快照上传独立开关默认关，D3/D15，落 `ACC M1/M2`）；③ **Relay-Only 隐私模式**（`ACC M2-R`：`privacyMode + privacyRevision` 事务清服务端旧候选、独立 `relay_wake`、立即关闭存量直连并禁直连降级、**跨账号共享默认仅中继** D17）。同 OS 用户 `c.sock` 不加令牌（PB-8），统一在服务端按查看方源头裁剪投影。 | **`ACC M1 / M2 / M2-R`** |
+| **P0-5** | `mesh/conn/bypass`、`mesh/connsvc/preferences.go`、`mesh/netd/conn_preferences.go` | 缺口 2 | 独立卡 **`HARD-P0-5`（EGRESS）**，列为 **ACC 发布阻断门**（D14，不阻塞 M1 开工）：消费 ACC M0 冻结的按目的分类出站接口 `EgressPurpose`，解耦单主机 SSH 与全局 Mesh 绕过，公共 DNS 兜底与公共 STUN 改为显式开启与披露，区分 best-effort 与 strict egress；与 M2 串行交接共享接线文件，禁止两处各写 `refreshMeshBypass()`。 | **独立加固卡 `HARD-P0-5`（ACC 发布阻断门）** |
+| **P1-1** | `Packages/SSHMonKit`、`Packages/SwiftTerm` | 缺口 6 | 独立 Swift 卡 **`HARD-P1-1`**（零 ACC 依赖，立即可派）：远端默认 `osc52Policy` 由 `.allow` 改为 `.confirmToast`（或 `.block`）；集中收口远端终端查询应答策略（`XTVERSION`、`OSC 10/11`、`XTWINOPS` 等）。 | **独立加固卡 `HARD-P1-1`（立即可派）** |
 | **P1-2** | 阶段 3（`P3-03` / `P3-04`） | 阶段 3 零安装隧道 | `ReverseHookTunnel` 必须受按次生效（per-attempt）令牌、严格回环校验与 UI 显式披露 B→A hook 信道约束；保持 `peerNetd` 作为零跨宿主隧道的基线方案。 | **`P3-03` / `P3-04`** |

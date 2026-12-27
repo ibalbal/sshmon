@@ -1,0 +1,21 @@
+[
+  {"code": "offline", "retryable": false, "httpStatus": 503, "channels": ["local", "peer"]},
+  {"code": "onlineSessionClosed", "retryable": false, "httpStatus": 409, "channels": ["local", "peer", "coord"]},
+  {"code": "authorizationUnavailable", "retryable": true, "httpStatus": 503, "channels": ["local", "peer", "coord"]},
+  {"code": "authorizationStale", "retryable": false, "httpStatus": 409, "channels": ["local", "peer"]},
+  {"code": "devicePendingApproval", "retryable": false, "httpStatus": 403, "channels": ["local", "coord"]},
+  {"code": "deviceRemoved", "retryable": false, "httpStatus": 403, "channels": ["local", "coord"]},
+  {"code": "accessDenied", "retryable": false, "httpStatus": 403, "channels": ["local", "peer"]},
+  {"code": "accessRevoked", "retryable": false, "httpStatus": 403, "channels": ["local", "peer"]},
+  {"code": "grantExpired", "retryable": false, "httpStatus": 403, "channels": ["peer", "coord"]},
+  {"code": "resourceScopeMismatch", "retryable": false, "httpStatus": 403, "channels": ["peer"]},
+  {"code": "confirmationExpired", "retryable": false, "httpStatus": 408, "channels": ["local", "peer"]},
+  {"code": "interactionUnavailable", "retryable": false, "httpStatus": 503, "channels": ["local", "peer"]},
+  {"code": "accessLimitReached", "retryable": false, "httpStatus": 429, "channels": ["peer"]},
+  {"code": "resumeUnavailable", "retryable": false, "httpStatus": 410, "channels": ["peer"]},
+  {"code": "impactChanged", "retryable": false, "httpStatus": 409, "channels": ["local", "coord"]},
+  {"code": "privacyModeConflict", "retryable": false, "httpStatus": 409, "channels": ["local", "peer", "coord"]},
+  {"code": "totpRequired", "retryable": false, "httpStatus": 401, "channels": ["local", "coord"]},
+  {"code": "twoFactorRequired", "retryable": false, "httpStatus": 409, "channels": ["local", "coord"]},
+  {"code": "upgradeRequired", "retryable": false, "httpStatus": 412, "channels": ["local", "peer", "coord"]}
+]

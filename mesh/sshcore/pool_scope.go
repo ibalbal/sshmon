@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"weak"
+
+	"sshmon/mesh/proto"
 )
 
 var ErrScopeInvalidated = errors.New("SSH connection scope invalidated")
@@ -19,6 +21,9 @@ type ConnKey struct {
 	declaration                   [32]byte
 	domain, engine, route, action string
 	bypass                        bool
+	bypassOverride                proto.BypassOverride
+	egressMode                    proto.EgressMode
+	allowPublicDNS                bool
 	isolated                      string
 }
 
@@ -27,12 +32,43 @@ func connectionKey(d AuthDeclaration, req ConnectionRequest, id IdentityContext)
 	if engine == "" {
 		engine = identityEngineSSHCore
 	}
-	k := ConnKey{declaration: sha256.Sum256(d.enc), domain: id.ReuseDomain, engine: engine, route: id.EffectiveRoutePolicy, action: id.QuickConnectActionID, bypass: req.BypassTUN}
+	k := ConnKey{
+		declaration:    sha256.Sum256(d.enc),
+		domain:         id.ReuseDomain,
+		engine:         engine,
+		route:          id.EffectiveRoutePolicy,
+		action:         id.QuickConnectActionID,
+		bypass:         req.BypassTUN,
+		bypassOverride: req.BypassOverride.Effective(),
+		egressMode:     req.EgressMode,
+		allowPublicDNS: req.AllowPublicDNSFallback,
+	}
 	// Without immutable revisions there is no basis for cross-request reuse.
 	if !d.Reusable() {
 		k.isolated = newTemporaryRecordID()
 	}
 	return k
+}
+
+// EgressScopeInfo describes the immutable HARD-P0-5 egress identity bound to one pool scope.
+type EgressScopeInfo struct {
+	CanonicalHostKey       string
+	IsMesh                 bool
+	BypassTUN              bool
+	BypassOverride         proto.BypassOverride
+	EgressMode             proto.EgressMode
+	AllowPublicDNSFallback bool
+}
+
+func egressScopeInfoFromRequest(req ConnectionRequest) EgressScopeInfo {
+	return EgressScopeInfo{
+		CanonicalHostKey:       strings.TrimSpace(req.CanonicalHostKey),
+		IsMesh:                 strings.TrimSpace(req.PeerNodeID) != "",
+		BypassTUN:              req.BypassTUN,
+		BypassOverride:         req.BypassOverride.Effective(),
+		EgressMode:             req.EgressMode,
+		AllowPublicDNSFallback: req.AllowPublicDNSFallback,
+	}
 }
 
 type scopeEpoch struct {
@@ -46,6 +82,7 @@ type scopeEpoch struct {
 	decl           AuthDeclaration
 	trustHost      string
 	trustPort      int
+	egress         EgressScopeInfo
 }
 type connectionScope struct {
 	epoch     *scopeEpoch
@@ -68,12 +105,12 @@ type BusinessOwner struct {
 	resources  []*registration
 }
 
-func (p *Pool) newOwnerLocked(k ConnKey, d AuthDeclaration, host string, port int) *BusinessOwner {
+func (p *Pool) newOwnerLocked(k ConnKey, d AuthDeclaration, host string, port int, egress EgressScopeInfo) *BusinessOwner {
 	s := p.scopes[k]
 	if s == nil {
 		p.generation++
 		s = &connectionScope{
-			epoch:   &scopeEpoch{pool: p.poolID, decl: d, trustHost: host, trustPort: port, key: k, generation: p.generation},
+			epoch:   &scopeEpoch{pool: p.poolID, decl: d, trustHost: host, trustPort: port, key: k, generation: p.generation, egress: egress},
 			entries: make(map[TransportGen]*poolEntry),
 			owners:  make(map[*BusinessOwner]struct{}),
 		}
@@ -99,6 +136,7 @@ func (p *Pool) BeginBusiness(req ConnectionRequest, opts DialOptions) (*Business
 	}
 	host, port := poolTrustAddress(req, opts)
 	k := connectionKey(d, req, opts.Identity)
+	egress := egressScopeInfoFromRequest(req)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
@@ -107,7 +145,7 @@ func (p *Pool) BeginBusiness(req ConnectionRequest, opts DialOptions) (*Business
 	if s := p.scopes[k]; s != nil && s.retired {
 		return nil, ErrScopeInvalidated
 	}
-	return p.newOwnerLocked(k, d, host, port), nil
+	return p.newOwnerLocked(k, d, host, port, egress), nil
 }
 
 // ExternalScope keeps a dormant epoch reachable while an external master lives.
@@ -236,6 +274,54 @@ func (p *Pool) pruneLocked(s *connectionScope) {
 
 func (p *Pool) Invalidate(k ConnKey) int {
 	return p.invalidate(func(s *scopeEpoch) bool { return s.key == k }, false)
+}
+
+// PruneIdleEgress closes idle transports and stops dormant external (OpenSSH) masters
+// for scopes whose effective egress policy is affected by a preference update, while
+// letting active sessions finish naturally and never blocking new sessions under the
+// updated policy (distinct ConnKey).
+func (p *Pool) PruneIdleEgress(affected func(EgressScopeInfo) bool) {
+	if affected == nil {
+		return
+	}
+	var idle []*poolEntry
+	var external []*scopeEpoch
+	p.mu.Lock()
+	for k, w := range p.dormant {
+		if e := w.Value(); e != nil && affected(e.egress) {
+			e.sealed = true
+			delete(p.dormant, k)
+			if e.cancelExternal != nil {
+				external = append(external, e)
+			}
+		}
+	}
+	for _, s := range p.scopes {
+		if !affected(s.epoch.egress) {
+			continue
+		}
+		for _, e := range s.entries {
+			e.mu.Lock()
+			if e.refCount == 0 {
+				p.removeEntryLocked(e)
+				idle = append(idle, e)
+			}
+			e.mu.Unlock()
+		}
+		if len(s.owners) == 0 && s.epoch.cancelExternal != nil {
+			s.epoch.sealed = true
+			external = append(external, s.epoch)
+		}
+		p.pruneLocked(s)
+	}
+	p.mu.Unlock()
+	for _, e := range external {
+		e.cancelExternal()
+		e.pins.Wait()
+	}
+	for _, e := range idle {
+		e.closeUnderlying()
+	}
 }
 func (p *Pool) DisconnectAccount(account string, generation uint64) int {
 	return p.invalidate(func(s *scopeEpoch) bool {

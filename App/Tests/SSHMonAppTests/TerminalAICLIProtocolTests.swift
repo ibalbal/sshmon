@@ -112,12 +112,21 @@ final class TerminalAICLIProtocolTests: SSHTerminalTestCase {
         let allReplies1 = pty.writtenData.map { String(decoding: $0, as: UTF8.self) }.joined()
         XCTAssertFalse(allReplies1.contains(";\(cols + 1)R"))
 
-        // 2. XTVERSION (`CSI > 0 q`) must respond with `DCS > | SwiftTerm(1.0) ST`.
-        pty.emitOutput("\u{1b}[>0q")
-        try await nextAirTTYTestEvent(writes, "XTVERSION reply sent", timeout: .seconds(3), matching: { _ -> Void? in
+        // 2. Remote SSHTerminalSession uses `.remoteSafe`: XTVERSION (`CSI > 0 q`), DA2 (`CSI > c`),
+        //    OSC 10/11 color queries, and XTWINOPS (`CSI 16 t`) emit ZERO response bytes, while
+        //    essential DSR (`CSI 5 n`) still replies immediately.
+        XCTAssertEqual(core.provenance, .remote)
+        XCTAssertEqual(core.queryResponsePolicy, .remoteSafe)
+        pty.emitOutput("\u{1b}[>0q\u{1b}[>c\u{1b}]10;?\u{07}\u{1b}[16t\u{1b}[5n")
+        try await nextAirTTYTestEvent(writes, "DSR fence reply sent", timeout: .seconds(3), matching: { _ -> Void? in
             let joined = pty.writtenData.map { String(decoding: $0, as: UTF8.self) }.joined()
-            return joined.contains("\u{1b}P>|SwiftTerm(1.0)\u{1b}\\") ? () : nil
+            return joined.contains("\u{1b}[0n") ? () : nil
         })
+        let allReplies2 = pty.writtenData.map { String(decoding: $0, as: UTF8.self) }.joined()
+        XCTAssertFalse(allReplies2.contains("SwiftTerm"))
+        XCTAssertFalse(allReplies2.contains(">65;20;1c"))
+        XCTAssertFalse(allReplies2.contains("10;rgb:"))
+        XCTAssertFalse(allReplies2.contains("\u{1b}[6;"))
 
         // 3. `\e[?25l` and `\e[?25h` toggle cursorHidden without mutating SSHShellView subviews.
         let subviewCountBefore = session.terminal.subviews.count

@@ -76,22 +76,22 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             "Golden contract fixture mismatch — unmapped on disk: \(unmapped), stale in registry: \(stale)"
         )
 
-        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 150)
+        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 177)
         XCTAssertEqual(ConnectionContractHarness.expectedRootGoldenCount, 78)
         XCTAssertEqual(ConnectionContractHarness.expectedP2GoldenCount, 20)
         XCTAssertEqual(ConnectionContractHarness.expectedP209GoldenCount, 25)
+        XCTAssertEqual(ConnectionContractHarness.expectedACCGoldenCount, 27)
         XCTAssertEqual(diskFiles.count, ConnectionContractHarness.expectedGoldenCount)
         XCTAssertEqual(diskFiles.filter { !$0.contains("/") }.count, ConnectionContractHarness.expectedRootGoldenCount)
-
         let nullCount = registry.filter(\.isNullPlaceholder).count
         XCTAssertEqual(ConnectionContractHarness.expectedNullPlaceholderCount, 15)
         XCTAssertEqual(nullCount, ConnectionContractHarness.expectedNullPlaceholderCount)
         XCTAssertEqual(registry.filter { !$0.filename.contains("/") && !$0.isNullPlaceholder }.count, 63)
-        XCTAssertEqual(registry.count - nullCount, 135)
+        XCTAssertEqual(registry.count - nullCount, 162)
         XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2/") }.count, ConnectionContractHarness.expectedP2GoldenCount)
         XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2-11/") }.count, 10)
         XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2-09/") }.count, ConnectionContractHarness.expectedP209GoldenCount)
-
+        XCTAssertEqual(diskFiles.filter { $0.hasPrefix("acc/") }.count, ConnectionContractHarness.expectedACCGoldenCount)
         for entry in registry {
             let data = try ConnectionContractHarness.loadContractFixture(named: entry.filename)
             try entry.verifyRoundTrip(data, #filePath, #line)

@@ -113,7 +113,7 @@ final class TerminalRenderStateReworkTests: XCTestCase {
     }
 
     func testKittyCropUsesUVMetadataReusingBackingResourceAndRejectsInvalidCrop() throws {
-        let state = TerminalStateGuard(options: .init(cols: 40, rows: 10, scrollback: 200))
+        let state = TerminalStateGuard(options: .init(cols: 40, rows: 10, scrollback: 200, queryResponsePolicy: .localFull))
         state.setCellMetrics(TerminalCellMetrics(widthPoints: 8, heightPoints: 16, scale: 2.0, baselinePoints: 4))
         let source = TerminalRenderSource(state: state)
         var frame = TerminalRenderFrame()
@@ -149,7 +149,7 @@ final class TerminalRenderStateReworkTests: XCTestCase {
     }
 
     func testIndexedImageRelayoutUpdatesPlacementsWithoutFullHistoryScan() throws {
-        let state = TerminalStateGuard(options: .init(cols: 40, rows: 6, scrollback: 2_000))
+        let state = TerminalStateGuard(options: .init(cols: 40, rows: 6, scrollback: 2_000, queryResponsePolicy: .localFull))
         state.setCellMetrics(TerminalCellMetrics(widthPoints: 8, heightPoints: 16, scale: 1.0, baselinePoints: 4))
         let source = TerminalRenderSource(state: state)
         feed(String(repeating: "history\r\n", count: 1_000), into: state)
@@ -294,7 +294,7 @@ final class TerminalRenderStateReworkTests: XCTestCase {
     // MARK: - S4: Palette Explicit vs Default Source (Identical-RGB Revision Bump)
 
     func testPaletteExplicitSourceTracksIdenticalRGBAndBumpsRevisionOnReset() throws {
-        let state = TerminalStateGuard(options: .init(cols: 20, rows: 4))
+        let state = TerminalStateGuard(options: .init(cols: 20, rows: 4, queryResponsePolicy: .localFull))
         let source = TerminalRenderSource(state: state)
         var frame = TerminalRenderFrame()
         XCTAssertTrue(source.copyFrame(into: &frame))

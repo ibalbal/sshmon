@@ -2,7 +2,8 @@ import Foundation
 
 // MARK: - Frozen Error Codes & Stages (P1-00 §8 Q10 / mesh/conn/wire.go)
 
-/// Go `conn.ErrorCode` 的 22 个错误码，以及 Q44/Q45 客户端专用错误码。
+/// Go `conn.ErrorCode` 的 40 个线缆错误码（含 18 项新增 ACC 错误码与已有 `upgradeRequired`），
+/// 以及 Q44/Q45 客户端专用错误码（共 42 项，P1-00 §8 Q10 / ACC-00-interface.md §3.5 / mesh/conn/wire.go）。
 public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, Sendable, Equatable {
     case authRequired
     case authFailed
@@ -27,6 +28,27 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
     /// netd 不认识本客户端实例，请求未执行（P2-11 补丁 D）。只由协商器处理：重新握手后重放一次。
     case helloRequired
     case `internal`
+
+    // ACC wire error codes (18 new + existing `upgradeRequired` = 19 frozen ACC codes, §3.5).
+    case offline
+    case onlineSessionClosed
+    case authorizationUnavailable
+    case authorizationStale
+    case devicePendingApproval
+    case deviceRemoved
+    case accessDenied
+    case accessRevoked
+    case grantExpired
+    case resourceScopeMismatch
+    case confirmationExpired
+    case interactionUnavailable
+    case accessLimitReached
+    case resumeUnavailable
+    case impactChanged
+    case privacyModeConflict
+    case totpRequired
+    case twoFactorRequired
+
     /// App 与连接服务之间的通道中断。服务端不得发送此错误码。
     case daemonUnavailable
     /// App 的本地连接服务通道被拒。服务端不得发送此错误码。
@@ -41,7 +63,8 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
         self = code
     }
 
-    /// 默认重试分类（P1-00 §8 Q10 与 §10 Q44/Q45）。
+    /// 默认重试分类（P1-00 §8 Q10、§10 Q44/Q45 与 ACC-00-interface.md §3.5）。
+    /// 19 项 ACC 错误码中仅 `authorizationUnavailable` 为有界可重试，其余 18 项一律 `false`。
     public var isRetryableByDefault: Bool {
         switch self {
         case .authRequired,
@@ -60,6 +83,23 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
              .trustReadOnly,
              .upgradeRequired,
              .policyDenied,
+             .offline,
+             .onlineSessionClosed,
+             .authorizationStale,
+             .devicePendingApproval,
+             .deviceRemoved,
+             .accessDenied,
+             .accessRevoked,
+             .grantExpired,
+             .resourceScopeMismatch,
+             .confirmationExpired,
+             .interactionUnavailable,
+             .accessLimitReached,
+             .resumeUnavailable,
+             .impactChanged,
+             .privacyModeConflict,
+             .totpRequired,
+             .twoFactorRequired,
              .daemonRejected:
             return false
         case .timedOut,
@@ -68,6 +108,7 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
              .maxSessions,
              .helloRequired,
              .internal,
+             .authorizationUnavailable,
              .daemonUnavailable:
             return true
         }
@@ -112,11 +153,23 @@ public struct AirTTYDenyDetail: Codable, Hashable, Sendable {
         self.expiresAt = expiresAt
         self.revokedAt = revokedAt
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case expiresAt
+        case revokedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        _ = try ACCStrictCoding.rejectUnknownKeys(in: decoder, allowed: ["expiresAt", "revokedAt"])
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        expiresAt = try fields.decodeIfPresent(Date.self, forKey: .expiresAt)
+        revokedAt = try fields.decodeIfPresent(Date.self, forKey: .revokedAt)
+    }
 }
 
 public struct AirTTYUpgrade: Codable, Hashable, Sendable {
-    public enum Target: String, Codable, Sendable {
-        case app, localNetd, peerNetd
+    public enum Target: String, Codable, CaseIterable, Hashable, Sendable {
+        case app, localNetd, peerNetd, server
 
         public var localizationKey: String { "connection.upgrade.\(rawValue)" }
     }
@@ -130,26 +183,62 @@ public struct AirTTYUpgrade: Codable, Hashable, Sendable {
         self.requiredVersion = requiredVersion
         self.missingCapabilities = missingCapabilities
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case target, requiredVersion, missingCapabilities
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try ACCStrictCoding.rejectUnknownKeys(
+            in: decoder,
+            allowed: ["target", "requiredVersion", "missingCapabilities"]
+        )
+        try ACCStrictCoding.rejectNullKeys(in: raw)
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        target = try fields.decode(Target.self, forKey: .target)
+        requiredVersion = try fields.decode(String.self, forKey: .requiredVersion)
+        missingCapabilities = try fields.decodeIfPresent([String].self, forKey: .missingCapabilities)
+    }
 }
 
-/// 连接层结构化错误响应（对应 Go `conn.APIError`，P1-00 §7 #11/#15 & §8 Q10）。
+/// 连接层结构化错误响应（对应 Go `conn.APIError`，P1-00 §7 #11/#15 & §8 Q10 / ACC-00-interface.md §3.5）。
+/// 对 19 项 ACC 错误码，在构造、修改、编码与解码全路径统一维持 `ACCErrorSpec` 的冻结 `retryable` 不变量。
 public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendable, Equatable {
-    public var code: AirTTYConnectionErrorCode
+    private var _code: AirTTYConnectionErrorCode
+    public var code: AirTTYConnectionErrorCode {
+        get { _code }
+        set {
+            _code = newValue
+            if let accSpec = ACCErrorSpec.spec(for: newValue) {
+                _retryable = accSpec.retryable
+            }
+        }
+    }
     public var message: String
-    public var retryable: Bool
+    private var _retryable: Bool
+    public var retryable: Bool {
+        get { _retryable }
+        set {
+            if let accSpec = ACCErrorSpec.spec(for: _code) {
+                _retryable = accSpec.retryable
+            } else {
+                _retryable = newValue
+            }
+        }
+    }
     public var stage: AirTTYConnectionErrorStage?
     public var upgrade: AirTTYUpgrade?
     public var protocolReason: String? {
-        code == .invalidRequest ? wireReason : nil
+        _code == .invalidRequest ? wireReason : nil
     }
     private var wireReason: String?
     /// Why an `authRequired` failed (`nil` for other codes or an unknown reason — never guessed from `message`).
     public var authRequiredReason: AirTTYAuthRequiredReason? {
-        code == .authRequired ? wireReason.flatMap(AirTTYAuthRequiredReason.init(rawValue:)) : nil
+        _code == .authRequired ? wireReason.flatMap(AirTTYAuthRequiredReason.init(rawValue:)) : nil
     }
     public var reason: AirTTYDenyReason? {
         get {
-            guard code != .invalidRequest, code != .authRequired, let wireReason else { return nil }
+            guard _code != .invalidRequest, _code != .authRequired, let wireReason else { return nil }
             return AirTTYDenyReason(rawValue: wireReason) ?? .notPermitted
         }
         set { wireReason = newValue?.rawValue }
@@ -185,9 +274,13 @@ public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendabl
         engineReasons: [AirTTYEngineReason] = [],
         upgrade: AirTTYUpgrade? = nil
     ) {
-        self.code = code
+        self._code = code
         self.message = message
-        self.retryable = retryable ?? code.isRetryableByDefault
+        if let accSpec = ACCErrorSpec.spec(for: code) {
+            self._retryable = accSpec.retryable
+        } else {
+            self._retryable = retryable ?? code.isRetryableByDefault
+        }
         self.stage = stage
         wireReason = reason?.rawValue
         self.upgrade = upgrade
@@ -213,29 +306,68 @@ public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendabl
         return error
     }
 
+    private static let allowedWireKeys: Set<String> = [
+        "code", "message", "retryable", "stage", "reason", "upgrade", "detail",
+    ]
+
     public init(from decoder: Decoder) throws {
+        _ = try ACCStrictCoding.rejectUnknownKeys(in: decoder, allowed: Self.allowedWireKeys)
         let fields = try decoder.container(keyedBy: CodingKeys.self)
-        code = try fields.decode(AirTTYConnectionErrorCode.self, forKey: .code)
-        message = try fields.decode(String.self, forKey: .message)
-        retryable = try fields.decode(Bool.self, forKey: .retryable)
-        stage = try fields.decodeIfPresent(AirTTYConnectionErrorStage.self, forKey: .stage)
-        wireReason = try fields.decodeIfPresent(String.self, forKey: .wireReason)
-        detailPayload = try fields.decodeIfPresent(Detail.self, forKey: .detailPayload)
-        upgrade = try fields.decodeIfPresent(AirTTYUpgrade.self, forKey: .upgrade)
-        if code == .upgradeRequired {
-            guard let upgrade, !upgrade.requiredVersion.isEmpty, !retryable,
-                  stage == .channel || stage == .peer else {
+        let decodedCode = try fields.decode(AirTTYConnectionErrorCode.self, forKey: .code)
+        let decodedMessage = try fields.decode(String.self, forKey: .message)
+        let decodedRetryable = try fields.decode(Bool.self, forKey: .retryable)
+        let decodedStage = try fields.decodeIfPresent(AirTTYConnectionErrorStage.self, forKey: .stage)
+        let decodedReason = try fields.decodeIfPresent(String.self, forKey: .wireReason)
+        let decodedDetail = try fields.decodeIfPresent(Detail.self, forKey: .detailPayload)
+        let decodedUpgrade = try fields.decodeIfPresent(AirTTYUpgrade.self, forKey: .upgrade)
+        if let accSpec = ACCErrorSpec.spec(for: decodedCode), decodedRetryable != accSpec.retryable {
+            throw DecodingError.dataCorruptedError(
+                forKey: .retryable,
+                in: fields,
+                debugDescription: "ACC error code \"\(decodedCode.rawValue)\" requires retryable=\(accSpec.retryable)"
+            )
+        }
+        if decodedCode == .upgradeRequired {
+            guard let decodedUpgrade, !ACCGoString.isBlank(decodedUpgrade.requiredVersion), !decodedRetryable,
+                  decodedStage == .channel || decodedStage == .peer else {
                 throw DecodingError.dataCorruptedError(forKey: .upgrade, in: fields, debugDescription: "Invalid upgrade error")
             }
         } else if fields.contains(.upgrade) {
             throw DecodingError.dataCorruptedError(forKey: .upgrade, in: fields, debugDescription: "Unexpected upgrade payload")
         }
+        _code = decodedCode
+        message = decodedMessage
+        _retryable = decodedRetryable
+        stage = decodedStage
+        wireReason = decodedReason
+        detailPayload = decodedDetail
+        upgrade = decodedUpgrade
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        if let accSpec = ACCErrorSpec.spec(for: _code), _retryable != accSpec.retryable {
+            throw EncodingError.invalidValue(
+                _retryable,
+                EncodingError.Context(
+                    codingPath: encoder.codingPath,
+                    debugDescription: "ACC error code \"\(_code.rawValue)\" requires retryable=\(accSpec.retryable)"
+                )
+            )
+        }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(_code, forKey: .code)
+        try container.encode(message, forKey: .message)
+        try container.encode(_retryable, forKey: .retryable)
+        try container.encodeIfPresent(stage, forKey: .stage)
+        try container.encodeIfPresent(wireReason, forKey: .wireReason)
+        try container.encodeIfPresent(upgrade, forKey: .upgrade)
+        try container.encodeIfPresent(detailPayload, forKey: .detailPayload)
     }
 
     public var errorDescription: String? {
-        switch code {
+        switch _code {
         case .hostKeyUnknown, .hostKeyChanged, .hostKeyRevoked, .authRequired, .authFailed:
-            return AirTTYConnectionText.string("error.\(code.rawValue)")
+            return AirTTYConnectionText.string("error.\(_code.rawValue)")
         default:
             return message
         }
@@ -257,9 +389,10 @@ public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendabl
 
         init(from decoder: Decoder) throws {
             let container = try decoder.singleValueContainer()
-            if (try? decoder.unkeyedContainer()) != nil {
+            do {
+                _ = try decoder.unkeyedContainer()
                 self = .engine(try container.decode([AirTTYEngineReason].self))
-            } else {
+            } catch DecodingError.typeMismatch {
                 self = .denial(try container.decode(AirTTYDenyDetail.self))
             }
         }
@@ -337,29 +470,10 @@ public enum AirTTYConnectionJSON {
     }
 
     public static func parseRFC3339(_ raw: String) -> Date? {
-        let fractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-        if let parsed = try? fractionalStyle.parse(raw) {
-            return parsed
-        }
-        let wholeStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
-        if let parsed = try? wholeStyle.parse(raw) {
-            return parsed
-        }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let parsed = formatter.date(from: raw) {
-            return parsed
-        }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: raw)
+        ACCRFC3339Parser.parse(raw)
     }
 
     public static func formatRFC3339(_ date: Date, includeFractionalSeconds: Bool = false) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.formatOptions = includeFractionalSeconds
-            ? [.withInternetDateTime, .withFractionalSeconds]
-            : [.withInternetDateTime]
-        return formatter.string(from: date)
+        ACCRFC3339Parser.format(date, includeFractionalSeconds: includeFractionalSeconds)
     }
 }

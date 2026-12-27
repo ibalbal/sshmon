@@ -56,8 +56,10 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         XCTAssertEqual(session.scrollbackLimit, 50_000)
         XCTAssertEqual(session.terminal.appearanceInput.scrollbackLines, 50_000)
 
-        // 1C. OSC 52 Clipboard Policy (`Allow` / `Toast Confirm` / `Block` via TerminalAppearanceStore)
-        XCTAssertEqual(appearanceStore.osc52Policy, .allow)
+        // 1C. OSC 52 Clipboard Policy (`Allow` / `Toast Confirm` / `Block` via TerminalAppearanceStore; default `.confirmToast`)
+        XCTAssertEqual(appearanceStore.osc52Policy, .confirmToast)
+        appearanceStore.osc52Policy = .allow
+        XCTAssertEqual(TerminalAppearanceStore(defaults: isolatedDefaults).osc52Policy, .allow)
         appearanceStore.osc52Policy = .confirmToast
         XCTAssertEqual(TerminalAppearanceStore(defaults: isolatedDefaults).osc52Policy, .confirmToast)
 
@@ -72,16 +74,40 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         session.setOSC52Policy(.confirmToast)
         session.terminal.handleOSC52ClipboardCopy(content: Data("staged-token-42".utf8))
         XCTAssertNil(testBoard.string(forType: .string), "Toast Confirm policy must stage before touching clipboard")
-        XCTAssertEqual(session.host.overlay.pendingOSC52Clipboard?.text, "staged-token-42")
+        let firstPending = try XCTUnwrap(session.host.overlay.pendingOSC52Clipboard)
+        XCTAssertEqual(firstPending.text, "staged-token-42")
 
-        session.dismissPendingOSC52Clipboard()
+        session.dismissPendingOSC52Clipboard(id: firstPending.id)
         XCTAssertNil(session.host.overlay.pendingOSC52Clipboard)
         XCTAssertNil(testBoard.string(forType: .string))
 
-        session.terminal.handleOSC52ClipboardCopy(content: Data("approved-token-99".utf8))
-        session.confirmPendingOSC52Clipboard(alwaysAllow: false)
+        // TOCTOU protection: request A replaced by request B invalidates all stale actions targeting A.
+        session.terminal.handleOSC52ClipboardCopy(content: Data("request-A-previewed".utf8))
+        let requestA = try XCTUnwrap(session.host.overlay.pendingOSC52Clipboard)
+        session.terminal.handleOSC52ClipboardCopy(content: Data("request-B-unconfirmed".utf8))
+        let requestB = try XCTUnwrap(session.host.overlay.pendingOSC52Clipboard)
+        XCTAssertNotEqual(requestA.id, requestB.id)
+        XCTAssertEqual(requestB.text, "request-B-unconfirmed")
+
+        session.confirmPendingOSC52Clipboard(id: requestA.id, alwaysAllow: false)
+        XCTAssertNil(testBoard.string(forType: .string), "Stale confirm for A must not copy replacement B")
+        XCTAssertEqual(session.host.overlay.pendingOSC52Clipboard?.id, requestB.id)
+
+        session.confirmPendingOSC52Clipboard(id: requestA.id, alwaysAllow: true)
+        XCTAssertNil(testBoard.string(forType: .string), "Stale always-allow for A must not copy B")
+        XCTAssertEqual(session.osc52Policy, .confirmToast, "Stale always-allow for A must not persist .allow")
+        XCTAssertEqual(session.host.overlay.pendingOSC52Clipboard?.id, requestB.id)
+
+        session.dismissPendingOSC52Clipboard(id: requestA.id)
+        XCTAssertEqual(session.host.overlay.pendingOSC52Clipboard?.id, requestB.id, "Stale dismiss for A must not clear B")
+
+        session.confirmPendingOSC52Clipboard(id: requestB.id, alwaysAllow: false)
         XCTAssertNil(session.host.overlay.pendingOSC52Clipboard)
-        XCTAssertEqual(testBoard.string(forType: .string), "approved-token-99")
+        XCTAssertEqual(testBoard.string(forType: .string), "request-B-unconfirmed")
+
+        // Replaying confirm with already-consumed B id must be a no-op and never flip policy to .allow.
+        session.confirmPendingOSC52Clipboard(id: requestB.id, alwaysAllow: true)
+        XCTAssertEqual(session.osc52Policy, .confirmToast)
 
         // 1D. Visual Bell (120ms CALayer flash without subview mutation)
         let initialSubviews = session.terminal.subviews.count

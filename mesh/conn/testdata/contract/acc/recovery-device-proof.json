@@ -1,0 +1,10 @@
+{
+  "serverFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "normalizedLowercaseUsername": "alice@example.com",
+  "nodeId": "nd-8f91a2b3c4d5e6f708192a3b4c5d6e7f",
+  "publicKeyFingerprint": "sha256:65b60673d6ed884bf01c2c222d82ada0740f29ac3355d6a925c81f17f47a27b8",
+  "candidateOnlineSessionId": "os-3e8a00112233445566778899aabbccdd",
+  "operationId": "op-99999999-aaaa-4bbb-8ccc-dddddddddddd",
+  "signedAtUnix": 1798279200,
+  "signature": "inRrQP3UToJK2SoMgxfru0o31KNUrfwYAtQiRDaAbdsDNHNqMklz1AiJs4EHA90phtuwAHxjfOsPbwCZh38oAg"
+}

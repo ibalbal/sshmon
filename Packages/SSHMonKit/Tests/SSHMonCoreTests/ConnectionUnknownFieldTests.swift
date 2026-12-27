@@ -11,7 +11,7 @@ final class ConnectionUnknownFieldTests: XCTestCase {
             typedEntries.count,
             ConnectionContractHarness.expectedGoldenCount - ConnectionContractHarness.expectedNullPlaceholderCount
         )
-        XCTAssertEqual(typedEntries.count, 135)
+        XCTAssertEqual(typedEntries.count, 162)
         XCTAssertEqual(typedEntries.filter { !$0.filename.contains("/") }.count, 63)
 
         for entry in typedEntries {
@@ -53,10 +53,11 @@ final class ConnectionUnknownFieldTests: XCTestCase {
         try assertRejectsNested(AirTTYTicketRequest.self, fixture: "ticket.monitor.request.json", paths: [["monitor"]])
         try assertRejectsNested(AirTTYTicketResponse.self, fixture: "ticket.response.json", paths: [["plan"], ["plan", "candidates", "0"]])
         try assertRejectsNested(AirTTYRouteEvent.self, fixture: "events.route.json", paths: [["route"]])
-        try assertRejectsNested(AirTTYStateEvent.self, fixture: "events.state.json", paths: [["error"]])
-        try assertRejectsNested(AirTTYStateEvent.self, fixture: "events.state.reconnecting.json", paths: [["error"]])
-        try assertRejectsNested(AirTTYStateEvent.self, fixture: "q36/events.state.failed.json", paths: [["error"], ["error", "detail"]])
-        try assertRejectsNested(AirTTYConnError.self, fixture: "q36/error.response.json", paths: [["detail"]])
+        try assertProductionRejectsNested(AirTTYStateEvent.self, fixture: "events.state.json", paths: [["error"]])
+        try assertProductionRejectsNested(AirTTYStateEvent.self, fixture: "events.state.reconnecting.json", paths: [["error"]])
+        try assertProductionRejectsNested(AirTTYStateEvent.self, fixture: "q36/events.state.failed.json", paths: [["error"], ["error", "detail"]])
+        try assertProductionRejectsNested(AirTTYConnError.self, fixture: "q36/error.response.json", paths: [["detail"]])
+        try assertProductionRejectsNested(AirTTYConnError.self, fixture: "p2-11/error.upgradeRequired.app.json", paths: [["upgrade"]])
         try assertRejectsNested(AirTTYPrompt.self, fixture: "events.prompt.json", paths: [["signRequest"]])
         try assertRejectsNested(AirTTYPrompt.self, fixture: "p2-09/prompt.externalSign.cert.json", paths: [["signRequest"]])
         try assertRejectsNested(AirTTYPrompt.self, fixture: "events.prompt.challenge.json", paths: [["questions", "0"]])
@@ -75,9 +76,49 @@ final class ConnectionUnknownFieldTests: XCTestCase {
         try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "p2/pty.control.session.lease.json", paths: [["control"]])
         try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "p2/pty.control.replayBoundary.json", paths: [["control"]])
         try assertRejectsNested(AirTTYMonitorRouteMessage.self, fixture: "stream.monitor.route.json", paths: [["route"]])
-        try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "q41/pty.error.json", paths: [["error"], ["error", "detail"]])
-        try assertRejectsNested(AirTTYExecExitPayload.self, fixture: "q41/exec.timeout.json", paths: [["error"]])
-        try assertRejectsNested(AirTTYMonitorFailure.self, fixture: "q41/monitor.error.json", paths: [["error"], ["error", "detail"]])
+        try assertProductionRejectsNested(AirTTYPTYControlMessage.self, fixture: "q41/pty.error.json", paths: [["error"], ["error", "detail"]])
+        try assertProductionRejectsNested(AirTTYExecExitPayload.self, fixture: "q41/exec.timeout.json", paths: [["error"]])
+        try assertProductionRejectsNested(AirTTYMonitorFailure.self, fixture: "q41/monitor.error.json", paths: [["error"], ["error", "detail"]])
+
+        // ACC nested unknown field rejection via production JSONDecoder (including AirTTYConnError & upgrade envelopes).
+        for accErrorFixture in [
+            "acc/error.totpRequired.json",
+            "acc/error.authorizationUnavailable.json",
+            "acc/error.devicePendingApproval.json",
+        ] {
+            let errData = try ConnectionContractHarness.loadContractFixture(named: accErrorFixture)
+            GoldenFixtureEntry.assertProductionDecoderRejectsUnknownField(AirTTYConnError.self, in: errData, at: [])
+        }
+        let upgradeDeniedAccess = Data(#"{"status":"denied","requestId":"ar-550e8400-e29b-41d4-a716-446655440001","errorCode":"upgradeRequired","error":"upgrade peer","upgrade":{"target":"peerNetd","requiredVersion":"2.0"}}"#.utf8)
+        GoldenFixtureEntry.assertProductionDecoderRejectsUnknownField(AccessResponse.self, in: upgradeDeniedAccess, at: ["upgrade"])
+        let upgradeStreamResp = Data(#"{"ok":false,"errorCode":"upgradeRequired","error":"upgrade peer","upgrade":{"target":"peerNetd","requiredVersion":"2.0"}}"#.utf8)
+        GoldenFixtureEntry.assertProductionDecoderRejectsUnknownField(ACCStreamOpenResponse.self, in: upgradeStreamResp, at: ["upgrade"])
+
+        try assertProductionRejectsNested(
+            MembershipStoreSnapshot.self,
+            fixture: "acc/membership-store-snapshot.json",
+            paths: [["desiredOnline"], ["desiredOnline", "principal"], ["identities", "0"], ["identities", "0", "principal"], ["pendingOps", "0"]]
+        )
+        try assertProductionRejectsNested(
+            AuthSnapshot.self,
+            fixture: "acc/auth-snapshot.json",
+            paths: [["peers", "0"], ["peers", "0", "principal"], ["grants", "0"], ["grants", "0", "granteePrincipal"], ["grants", "0", "resource"]]
+        )
+        try assertProductionRejectsNested(
+            AccessRequest.self,
+            fixture: "acc/access-request.request.json",
+            paths: [["subject"], ["resource"], ["targets"]]
+        )
+        try assertProductionRejectsNested(
+            ACCStreamOpenRequest.self,
+            fixture: "acc/stream-open.peer-pty.create.request.json",
+            paths: [["remoteTerminalOptions"]]
+        )
+        try assertProductionRejectsNested(
+            CoordinatorErrorResponse.self,
+            fixture: "acc/coordinator-error.upgrade-required.json",
+            paths: [["upgrade"]]
+        )
     }
 
     // MARK: - Removed Legacy Contract Fields
@@ -293,6 +334,25 @@ final class ConnectionUnknownFieldTests: XCTestCase {
         let data = try ConnectionContractHarness.loadContractFixture(named: filename)
         for path in paths {
             ConnectionContractHarness.assertRejectsUnknownField(
+                type,
+                in: data,
+                at: path,
+                file: file,
+                line: line
+            )
+        }
+    }
+
+    private func assertProductionRejectsNested<T: Decodable>(
+        _ type: T.Type,
+        fixture filename: String,
+        paths: [[String]],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let data = try ConnectionContractHarness.loadContractFixture(named: filename)
+        for path in paths {
+            GoldenFixtureEntry.assertProductionDecoderRejectsUnknownField(
                 type,
                 in: data,
                 at: path,

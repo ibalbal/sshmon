@@ -50,7 +50,7 @@ final class TerminalEngineConfigurationTests: XCTestCase {
     // MARK: - Theme Palette, OSC 4/10/11/12 Preservation, OSC 104/110/111/112 Reset & Query Parity
 
     func testThemePalettePreservesOSCOverridesResetsToLatestThemeAndMatchesQueries() throws {
-        let state = TerminalStateGuard(options: .init(cols: 24, rows: 6, scrollback: 1_000))
+        let state = TerminalStateGuard(options: .init(cols: 24, rows: 6, scrollback: 1_000, queryResponsePolicy: .localFull))
         let source = TerminalRenderSource(state: state)
         var frame = TerminalRenderFrame()
         XCTAssertTrue(source.copyFrame(into: &frame))
@@ -208,7 +208,7 @@ final class TerminalEngineConfigurationTests: XCTestCase {
     // MARK: - Cell Metrics Only Updates Image Layout Without Reflow or Size Change
 
     func testMetricsOnlyConfigurationUpdatesImagesWithoutReflowOrGridChange() throws {
-        let state = TerminalStateGuard(options: .init(cols: 40, rows: 10, scrollback: 1_000))
+        let state = TerminalStateGuard(options: .init(cols: 40, rows: 10, scrollback: 1_000, queryResponsePolicy: .localFull))
         let source = TerminalRenderSource(state: state)
         var frame = TerminalRenderFrame()
 
@@ -371,7 +371,7 @@ final class TerminalEngineConfigurationTests: XCTestCase {
         let themeA = makePalette(seed: 10, fg: .init(red8: 0xe0, green8: 0xe1, blue8: 0xe2), bg: .init(red8: 0x10, green8: 0x11, blue8: 0x12), cursor: .init(red8: 0x00, green8: 0xcc, blue8: 0x66))
         let themeB = makePalette(seed: 90, fg: .init(red8: 0x20, green8: 0x22, blue8: 0x24), bg: .init(red8: 0xf8, green8: 0xf9, blue8: 0xfa), cursor: .init(red8: 0x00, green8: 0x77, blue8: 0xff))
 
-        let state = TerminalStateGuard(options: .init(cols: 40, rows: 40, scrollback: 2_000))
+        let state = TerminalStateGuard(options: .init(cols: 40, rows: 40, scrollback: 2_000, queryResponsePolicy: .localFull))
         let source = TerminalRenderSource(state: state)
         _ = state.applyConfiguration(.init(cols: 40, rows: 40, cellMetrics: m1, palette: themeA, cursorStyle: .blinkBlock, scrollbackLines: 2_000))
 

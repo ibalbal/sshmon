@@ -1,0 +1,57 @@
+{
+  "onlineSessionId": "os-3e8a00112233445566778899aabbccdd",
+  "authRevision": 42,
+  "leaseExpiresAt": "2026-12-26T10:02:00Z",
+  "peers": [
+    {
+      "principal": {
+        "serverFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "userId": "usr-01j9guest00000000000000000000"
+      },
+      "nodeId": "nd-11223344556677889900aabbccddeeff",
+      "publicKeyFingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "approved": true,
+      "online": true,
+      "onlineSessionId": "os-9a2f00112233445566778899aabbccdd",
+      "privacyMode": "standard",
+      "privacyRevision": 3,
+      "routeEndpoints": []
+    },
+    {
+      "principal": {
+        "serverFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "userId": "usr-01j9k8m7n6p5q4r3s2t1v0w9x8"
+      },
+      "nodeId": "nd-22334455667788990011aabbccddeeff",
+      "publicKeyFingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "approved": true,
+      "online": true,
+      "onlineSessionId": "os-7b4c00112233445566778899aabbccdd",
+      "privacyMode": "standard",
+      "privacyRevision": 2,
+      "routeEndpoints": ["192.168.1.24:41820"]
+    }
+  ],
+  "grants": [
+    {
+      "shareId": "sh-550e8400-e29b-41d4-a716-446655440077",
+      "grantId": "gr-550e8400-e29b-41d4-a716-446655440099",
+      "granteePrincipal": {
+        "serverFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "userId": "usr-01j9guest00000000000000000000"
+      },
+      "resource": {
+        "kind": "terminalSession",
+        "hostLocalHostId": "lh-550e8400-e29b-41d4-a716-446655440000",
+        "hostNodeId": "nd-8f91a2b3c4d5e6f708192a3b4c5d6e7f",
+        "hostSessionId": "mpty-ep7-4b1c001122334455",
+        "shellGeneration": 3
+      },
+      "capabilities": ["terminal.observe"],
+      "maxConcurrentAccess": 1,
+      "requireConfirmEachTime": false,
+      "crossAccountRelayOnly": true,
+      "grantExpiresAt": "2026-12-27T10:00:00Z"
+    }
+  ]
+}
