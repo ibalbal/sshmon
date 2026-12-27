@@ -307,6 +307,12 @@ struct AirTTYConnectionHTTP: Sendable {
     }
 
     static func connectionError(_ error: any Error) -> any Error {
+        if let posix = error as? AirTTYPOSIXSocketError {
+            return connectionError(posix.socketError)
+        }
+        if error is AirTTYHTTPPreHeaderFailure {
+            return AirTTYConnError(code: .daemonUnavailable, message: "Connection service unavailable", stage: .channel)
+        }
         switch error {
         case is AirTTYConnError, is CancellationError:
             return error

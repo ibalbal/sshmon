@@ -4,17 +4,20 @@ import Foundation
 import SSHMonCore
 import SSHMonShared
 
-public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
+public struct MeshIPCClient: MeshIPCClientProtocol, MeshIPCPeerVerifying, Sendable {
     public static let maximumResponseBytes = 4 * 1_024 * 1_024
     public let socketPath: String
     /// The state directory of the netd behind `socketPath`.
     public let stateDirectory: String?
-    private let negotiator = AirTTYControlNegotiator { _, failure in
-        AirTTYConnError(
-            code: failure.code,
-            message: String(SSHOutputSanitizer.clean(failure.message).prefix(512)),
-            stage: .channel
-        )
+    private let negotiator = makeNegotiator()
+    private static func makeNegotiator() -> AirTTYControlNegotiator {
+        AirTTYControlNegotiator { _, failure in
+            AirTTYConnError(
+                code: failure.code,
+                message: String(SSHOutputSanitizer.clean(failure.message).prefix(512)),
+                stage: .channel
+            )
+        }
     }
     private let connectionProvider: (@Sendable (TimeInterval) throws -> Int32)?
 
@@ -34,23 +37,69 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
     // MARK: - Contract Endpoints
 
     public func status(timeout: TimeInterval = 5) async throws -> MeshDaemonStatus {
-        try await request(method: "GET", path: "/v1/status", body: Optional<EmptyBody>.none, timeout: timeout)
+        try await readiness(timeout: timeout).status
+    }
+
+    public func readiness(timeout: TimeInterval = 5) async throws -> MeshDaemonReadiness {
+        let (status, instanceID): (MeshDaemonStatus, String) = try await requestWithInstance(
+            method: "GET",
+            path: "/v1/status",
+            body: Optional<EmptyBody>.none,
+            timeout: timeout
+        )
+        return MeshDaemonReadiness(status: status, instanceID: instanceID)
     }
 
     @discardableResult
     public func renegotiate(timeout: TimeInterval = 5) async throws -> AirTTYControlHello {
+        try await negotiate(using: negotiator, over: makeTransport(timeout: timeout), timeout: timeout)
+    }
+
+    private struct ProcessBoundTransport: ConnectionTransport {
+        let base: UnixSocketTransport
+        let pid: Int32
+
+        func connect() async throws -> FileDescriptorStream {
+            let stream = try await base.connect()
+            guard stream.peerProcessID() == pid else {
+                stream.close()
+                throw MeshIPCFailure.peerRejected
+            }
+            return stream
+        }
+    }
+
+    public func verifyIncompatiblePeer(pid: Int32, timeout: TimeInterval) async throws -> Bool {
+        guard pid > 0 else { throw MeshIPCFailure.peerRejected }
+        let transport = ProcessBoundTransport(base: makeTransport(timeout: timeout), pid: pid)
         do {
-            return try await negotiator.renegotiate(
-                client: AirTTYHTTPClient(transport: makeTransport(timeout: timeout)),
-                timeout: timeout
-            )
-        } catch let error as AirTTYSocketError {
-            throw Self.meshSocketError(error)
-        } catch let error as AirTTYHTTPError {
-            if case .responseTooLarge = error { throw MeshIPCError.responseTooLarge }
-            throw MeshIPCError.malformedHTTPResponse
-        } catch let error as DecodingError {
-            throw MeshIPCError.decodingFailed(SSHOutputSanitizer.clean(error.localizedDescription))
+            _ = try await negotiate(using: Self.makeNegotiator(), over: transport, timeout: timeout)
+            return false
+        } catch let error as AirTTYConnError where error.code == .upgradeRequired {
+            return error.upgrade?.target == .localNetd
+        }
+    }
+
+    private func negotiate(
+        using negotiator: AirTTYControlNegotiator, over transport: any ConnectionTransport, timeout: TimeInterval
+    ) async throws -> AirTTYControlHello {
+        let controller = try Self.makeRequestController(timeout: timeout)
+        controller.start()
+        defer { controller.finish() }
+        return try await withTaskCancellationHandler {
+            do {
+                let hello = try await negotiator.renegotiate(
+                    client: AirTTYHTTPClient(transport: transport),
+                    timeout: timeout,
+                    requestController: controller
+                )
+                try controller.checkState()
+                return hello
+            } catch {
+                throw Self.mapTransportError(controller.mapError(error))
+            }
+        } onCancel: {
+            controller.cancel()
         }
     }
 
@@ -66,6 +115,79 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         let _: MeshOKResponse = try await request(
             method: "POST", path: "/v1/restart", body: MeshRestartRequest(confirmedSessions: confirmedSessions), timeout: timeout
         )
+    }
+
+    public func restart(
+        confirmedSessions: [String],
+        verifyingPeer: @escaping @Sendable (Int32) -> Bool,
+        timeout: TimeInterval = 5
+    ) async throws {
+        let _: (MeshOKResponse, String) = try await requestWithInstance(
+            method: "POST",
+            path: "/v1/restart",
+            body: MeshRestartRequest(confirmedSessions: confirmedSessions),
+            timeout: timeout,
+            beforeSocketWrite: { socket in
+                guard let pid = socket.peerProcessID(), verifyingPeer(pid) else {
+                    throw MeshIPCFailure.peerRejected
+                }
+            }
+        )
+    }
+
+    /// Classifies an IPC error for lifecycle retry/stop decisions.
+    /// Returns `nil` for `CancellationError` (handled separately from failures).
+    /// Only `ENOENT`, `ECONNREFUSED`, and EOF/`ECONNRESET` before response headers
+    /// classify as `.transient`.
+    public static func classify(_ e: Error) -> MeshIPCFailure? {
+        if e is CancellationError { return nil }
+        if let failure = e as? MeshIPCFailure { return failure }
+        if let ipcError = e as? MeshIPCError {
+            switch ipcError {
+            case .daemonUnavailable:
+                return .transient
+            case .timedOut:
+                return .timedOut
+            case .socketPermissionDenied,
+                 .invalidSocketPath,
+                 .peerUIDMismatch,
+                 .malformedHTTPResponse,
+                 .responseTooLarge,
+                 .apiError,
+                 .totpRequired,
+                 .decodingFailed,
+                 .sessionsChanged:
+                return .fatal
+            }
+        }
+        if e is AirTTYConnError {
+            return .fatal
+        }
+        if let socketError = e as? AirTTYSocketError {
+            switch socketError {
+            case .unavailable: return .transient
+            case .timedOut: return .timedOut
+            case .invalidSocketPath, .permissionDenied, .peerUIDMismatch: return .fatal
+            }
+        }
+        if let posixSocket = e as? AirTTYPOSIXSocketError {
+            switch posixSocket.errno {
+            case ENOENT, ECONNREFUSED: return .transient
+            case EAGAIN, ETIMEDOUT: return .timedOut
+            default: return .fatal
+            }
+        }
+        if e is AirTTYHTTPPreHeaderFailure {
+            return .transient
+        }
+        if let posix = e as? POSIXError {
+            switch posix.code {
+            case .ENOENT, .ECONNREFUSED: return .transient
+            case .EAGAIN, .ETIMEDOUT: return .timedOut
+            default: return .fatal
+            }
+        }
+        return .fatal
     }
 
     public func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval = 20) async throws -> MeshDaemonStatus {
@@ -220,27 +342,92 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         body: Body?,
         timeout: TimeInterval
     ) async throws -> Response {
+        try await requestWithInstance(method: method, path: path, body: body, timeout: timeout).0
+    }
+
+    private static func makeRequestController(timeout: TimeInterval) throws -> AirTTYRequestController {
+        try Task.checkCancellation()
+        guard !timeout.isNaN, timeout > 0 else { throw MeshIPCError.timedOut }
+        let bounded = min(timeout, 365 * 24 * 3600)
+        let deadline = ContinuousClock.now + .seconds(bounded)
+        return AirTTYRequestController(deadline: deadline)
+    }
+
+    private func requestWithInstance<Body: Encodable, Response: Decodable & Sendable>(
+        method: String,
+        path: String,
+        body: Body?,
+        timeout: TimeInterval,
+        beforeSocketWrite: AirTTYSocketWriteGate? = nil
+    ) async throws -> (Response, String) {
+        let controller = try Self.makeRequestController(timeout: timeout)
         let bodyData = try body.map { try MeshJSON.makeEncoder().encode($0) }
         let transport = makeTransport(timeout: timeout)
-        let response: AirTTYHTTPResponse
-        let responseBody: Data
-        do {
-            response = try await negotiator.open(
-                client: AirTTYHTTPClient(transport: transport),
-                method: method, path: path, body: bodyData, timeout: timeout,
-                maximumWireBytes: Self.maximumResponseBytes
-            )
-            defer { response.close() }
-            responseBody = try await response.readBody(maxBytes: Self.maximumResponseBytes)
-        } catch let error as AirTTYSocketError {
-            throw Self.meshSocketError(error)
-        } catch let error as AirTTYHTTPError {
-            if case .responseTooLarge = error { throw MeshIPCError.responseTooLarge }
-            throw MeshIPCError.malformedHTTPResponse
-        } catch let error as DecodingError {
-            throw MeshIPCError.decodingFailed(SSHOutputSanitizer.clean(error.localizedDescription))
+        controller.start()
+        defer { controller.finish() }
+        return try await withTaskCancellationHandler {
+            do {
+                let statusCode: Int
+                let instanceID: String?
+                let responseBody: Data
+                do {
+                    let response = try await negotiator.open(
+                        client: AirTTYHTTPClient(transport: transport),
+                        method: method,
+                        path: path,
+                        body: bodyData,
+                        timeout: timeout,
+                        maximumWireBytes: Self.maximumResponseBytes,
+                        requestController: controller,
+                        beforeSocketWrite: beforeSocketWrite
+                    )
+                    defer { response.close() }
+                    statusCode = response.statusCode
+                    instanceID = response.headers["airtty-instance"]
+                    responseBody = try await response.readBody(maxBytes: Self.maximumResponseBytes)
+                }
+                try controller.checkState()
+                let decoded: Response = try Self.decodeResponse(statusCode: statusCode, body: responseBody)
+                guard let instanceID, !instanceID.isEmpty else {
+                    throw AirTTYConnError(code: .internal, message: "Missing AirTTY-Instance", retryable: false, stage: .channel)
+                }
+                try controller.checkState()
+                return (decoded, instanceID)
+            } catch {
+                throw Self.mapTransportError(controller.mapError(error))
+            }
+        } onCancel: {
+            controller.cancel()
         }
-        return try Self.decodeResponse(statusCode: response.statusCode, body: responseBody)
+    }
+
+    private static func mapTransportError(_ error: any Error) -> any Error {
+        switch error {
+        case is CancellationError, is MeshIPCFailure, is MeshIPCError, is AirTTYConnError:
+            return error
+        case is AirTTYHTTPPreHeaderFailure:
+            return MeshIPCError.daemonUnavailable
+        case let posix as AirTTYPOSIXSocketError:
+            switch posix.errno {
+            case ENOENT, ECONNREFUSED:
+                return MeshIPCError.daemonUnavailable
+            case EAGAIN, ETIMEDOUT:
+                return MeshIPCError.timedOut
+            case EACCES, EPERM:
+                return MeshIPCError.socketPermissionDenied
+            default:
+                return POSIXError(POSIXErrorCode(rawValue: posix.errno) ?? .EIO)
+            }
+        case let socketError as AirTTYSocketError:
+            return meshSocketError(socketError)
+        case let httpError as AirTTYHTTPError:
+            if case .responseTooLarge = httpError { return MeshIPCError.responseTooLarge }
+            return MeshIPCError.malformedHTTPResponse
+        case let decodingError as DecodingError:
+            return MeshIPCError.decodingFailed(SSHOutputSanitizer.clean(decodingError.localizedDescription))
+        default:
+            return error
+        }
     }
 
     private static func meshSocketError(_ error: AirTTYSocketError) -> MeshIPCError {

@@ -47,6 +47,13 @@ final class SpawnedDaemonHandle: Sendable {
         state.withLock { $0.result == nil }
     }
 
+    /// Atomically verifies under the exit/reap lock that this handle has not
+    /// been reaped and matches the given Unix peer PID. Used to bind handoff
+    /// restarts (`POST /v1/restart`) and service ownership to an unreaped child.
+    func matchesUnreapedPeer(pid peerPID: Int32) -> Bool {
+        state.withLock { $0.result == nil && self.pid == peerPID }
+    }
+
     /// Closes the App's end of the child's stdin pipe: netd shuts down at EOF.
     func releaseParentPipe() {
         let pipe = parentPipe.withLock { held -> FileHandle? in
@@ -104,6 +111,25 @@ final class SpawnedDaemonHandle: Sendable {
         for waiter in waiters {
             waiter.yield(result)
             waiter.finish()
+        }
+    }
+
+    func exit(before deadline: ContinuousClock.Instant) async -> AirTTYDaemonExit? {
+        await withTaskGroup(of: AirTTYDaemonExit?.self) { group in
+            group.addTask {
+                var events = self.exitEvents().makeAsyncIterator()
+                return await events.next()
+            }
+            group.addTask {
+                do {
+                    try await ContinuousClock().sleep(until: deadline)
+                } catch {
+                    return nil
+                }
+                return nil
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? nil
         }
     }
 }
