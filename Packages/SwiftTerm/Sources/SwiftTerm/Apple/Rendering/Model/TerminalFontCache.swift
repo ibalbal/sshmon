@@ -88,7 +88,7 @@ final class TerminalFontCache {
         isItalic: Bool
     ) -> CTFont {
         let size = CGFloat(description.pointSize)
-        let base = resolveBaseFont(description: description, size: size)
+        let base = Self.resolveBaseFont(description: description, size: size)
         let styled = resolveStyledVariant(of: base, isBold: isBold, isItalic: isItalic)
         return attachCascade(
             to: styled,
@@ -182,7 +182,7 @@ final class TerminalFontCache {
         return CTFontDescriptorCreateMatchingFontDescriptor(styled, mandatoryAttributes)
     }
 
-    private func resolveBaseFont(description: TerminalFontDescription, size: CGFloat) -> CTFont {
+    static func resolveBaseFont(description: TerminalFontDescription, size: CGFloat) -> CTFont {
         if let postScript = description.postScriptName?.trimmingCharacters(in: .whitespacesAndNewlines),
            !postScript.isEmpty {
             let descriptor = CTFontDescriptorCreateWithAttributes(

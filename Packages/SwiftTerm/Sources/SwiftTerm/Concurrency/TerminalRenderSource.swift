@@ -159,6 +159,11 @@ public struct TerminalRenderFrame: Sendable {
     /// Reposition reused rows by identity even if their new index isn't dirty.
     public var dirtyLines = IndexSet()
     private var synchronizedOutputRevision: UInt64 = 0
+    /// Consumer-local baseline of the cursor row's `BufferLine.contentGeneration` and parser
+    /// revision from the previously committed frame (keeps `changedRowCount` and `touchesCursorRow`
+    /// unified on one per-consumer baseline, split-packet immune, and multi-consumer safe).
+    private var lastCursorRowGeneration: UInt64 = 0
+    private var lastParserContentRevision: UInt64 = 0
 
     public init() {}
 
@@ -289,6 +294,27 @@ public struct TerminalRenderFrame: Sendable {
             || modes.altScreen != newModes.altScreen
             || cellMetricsChanged
 
+        let hadPreviousFrame = cols > 0 && rows > 0
+        let parserMutated = meta.parserContentRevision != lastParserContentRevision
+        let visibleChangedRows: Int
+        if parserMutated {
+            let prevVisibleStart = scroll.topLine - firstLineAbsoluteIndex
+            var count = 0
+            for v in 0..<terminal.rows {
+                let newLine = buffer.lines.existingLine(at: top + v)
+                let prevIndex = prevVisibleStart + v
+                if hadPreviousFrame, cols == terminal.cols, v < rows,
+                   prevIndex >= 0, prevIndex < lines.count,
+                   lines[prevIndex].matches(newLine, cols: terminal.cols) {
+                    continue
+                }
+                count += 1
+            }
+            visibleChangedRows = count
+        } else {
+            visibleChangedRows = 0
+        }
+
         let linesChanged = updateLines(
             terminal, range: visibleRange, scratch: &scratch, retiredLines: &retiredLines
         )
@@ -327,6 +353,16 @@ public struct TerminalRenderFrame: Sendable {
             || paletteChanged || imagesChanged || cellMetricsChanged || hintChanged
         else { return false }
 
+        let newCursorLineGen = buffer.lines.existingLine(at: cursorBufferRow)?.contentGeneration ?? 0
+        let cursorMoved = !hadPreviousFrame
+            || newInputAnchor.col != inputAnchor.col
+            || newInputAnchor.bufferRow != inputAnchor.bufferRow
+        let cursorRowMutated = !hadPreviousFrame || newCursorLineGen != lastCursorRowGeneration
+        let touchesCursorRow = parserMutated && (cursorMoved || cursorRowMutated)
+        let frameChangedRowCount = parserMutated
+            ? (visibleChangedRows > 0 ? visibleChangedRows : (cursorMoved ? 1 : 0))
+            : 0
+
         cols = terminal.cols
         rows = terminal.rows
         firstLineAbsoluteIndex = start
@@ -348,6 +384,8 @@ public struct TerminalRenderFrame: Sendable {
             cellMetrics = meta.cellMetrics
         }
         synchronizedOutputRevision = terminal.synchronizedOutputRevision
+        lastCursorRowGeneration = newCursorLineGen
+        lastParserContentRevision = meta.parserContentRevision
         let nextContentRevision = max(updateHint.contentRevision &+ 1, meta.contentRevision)
         updateHint = TerminalFrameUpdateHint(
             contentRevision: nextContentRevision,
@@ -358,7 +396,8 @@ public struct TerminalRenderFrame: Sendable {
             resizeInterruptedSyncRevision: terminal.resizeInterruptedSyncRevision,
             reflowGeneration: terminal.reflowGeneration,
             lastMutationTime: meta.lastMutationTime,
-            changedRowCount: meta.changedRowCount
+            changedRowCount: frameChangedRowCount,
+            touchesCursorRow: touchesCursorRow
         )
         return true
     }

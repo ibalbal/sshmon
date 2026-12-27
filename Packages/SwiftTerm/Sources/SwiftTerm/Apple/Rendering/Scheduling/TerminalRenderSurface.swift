@@ -424,11 +424,17 @@ public final class TerminalRenderSurface: @unchecked Sendable {
             onPresented: { [weak self] event in self?.handleGPUPresented(event) },
             onNonScreenComplete: { [weak self] event in self?.handleNonScreenCompletion(event) }
         )
+        let isBlinkOnlySubmission = !effective && rt.flags.pendingBlinkOnly && !frameContext.isCrossSessionClear && !isHeldPreErase
         switch outcome {
         case .submitted:
             if !isHeldPreErase {
                 rt.flags.demand.submit(submissionID)
-                scheduler.markFrameSubmitted(armWatchdog: mailbox.lastAcknowledgedID < submissionID, at: now)
+                scheduler.markFrameSubmitted(
+                    armWatchdog: mailbox.lastAcknowledgedID < submissionID,
+                    isBlinkOnly: isBlinkOnlySubmission,
+                    includesContentUpdate: effective,
+                    at: now
+                )
             }
         default:
             releaseSlot?() // No command buffer was committed, so there will be no completion.

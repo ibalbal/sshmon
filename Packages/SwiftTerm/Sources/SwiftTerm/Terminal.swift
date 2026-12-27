@@ -2763,10 +2763,7 @@ open class Terminal {
     func cmdEraseInLine (_ pars: [Int], _ collect: cstring)
     {
         let p = pars.count == 0 ? 0 : pars [0]
-        if p == 2 || (p == 0 && buffer.x == 0) {
-            pendingDestructiveErase = true
-        }
-        
+        // Single-line EL 0/1/2 edits (prompt/ZLE redraw, backspace) are NOT full-screen destructive erases.
         switch p {
         case 0:
             eraseInBufferLine (y: buffer.y, start: buffer.x, end: cols)
@@ -2792,26 +2789,41 @@ open class Terminal {
     //     Ps = 1  -> Selective Erase Above.
     //     Ps = 2  -> Selective Erase All.
     //
+    private func bufferLineChangesOnErase (_ line: BufferLine, eraseAttr: Attribute) -> Bool
+    {
+        line.wouldChangeOnErase (cols: cols, eraseAttr: eraseAttr)
+    }
+
     func cmdEraseInDisplay (_ pars: [Int], _ collect: cstring)
     {
         let p = pars.count == 0 ? 0 : pars [0]
         var j: Int
         switch p {
         case 0:
-            pendingDestructiveErase = true
             j = buffer.y
+            let attr = eraseAttr ()
             updateRange (j)
             eraseInBufferLine (y: j, start: buffer.x, end: cols, clearWrap: buffer.x == 0)
+            var lastMutatedRow = j
+            var mutatedOtherRow = false
             j += 1
             while j < rows {
-                resetBufferLine (y: j)
+                let line = buffer.lines [buffer.yBase + j]
+                if bufferLineChangesOnErase (line, eraseAttr: attr) {
+                    resetBufferLine (y: j)
+                    lastMutatedRow = j
+                    mutatedOtherRow = true
+                }
                 j += 1
             }
-            updateRange (j - 1)
+            if mutatedOtherRow {
+                pendingDestructiveErase = true
+                updateRange (lastMutatedRow)
+            }
             
         case 1:
-            pendingDestructiveErase = true
             j = buffer.y
+            let attr = eraseAttr ()
             updateRange (j)
             // Deleted front part of line and everything before. This line will no longer be wrapped.
             eraseInBufferLine (y: j, start: 0, end: buffer.x + 1, clearWrap: true)
@@ -2819,11 +2831,21 @@ open class Terminal {
                 // Deleted entire previous line. This next line can no longer be wrapped.
                 buffer.lines [buffer.yBase + j + 1].isWrapped = false
             }
+            var firstMutatedRow = j
+            var mutatedOtherRow = false
             while (j != 0) {
                 j -= 1
-                resetBufferLine (y: j)
+                let line = buffer.lines [buffer.yBase + j]
+                if bufferLineChangesOnErase (line, eraseAttr: attr) {
+                    resetBufferLine (y: j)
+                    firstMutatedRow = j
+                    mutatedOtherRow = true
+                }
             }
-            updateRange (0)
+            if mutatedOtherRow {
+                pendingDestructiveErase = true
+                updateRange (firstMutatedRow)
+            }
         case 2:
             pendingDestructiveErase = true
             j = rows

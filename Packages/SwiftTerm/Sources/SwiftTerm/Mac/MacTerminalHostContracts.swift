@@ -189,5 +189,13 @@ public protocol MacTerminalViewEventDelegate: AnyObject {
     /// - Unique Implementer: `05C-C` / `05C-D`.
     /// - Core API: `TerminalSessionCore.applyConfiguration(_:)`.
     func terminalView(_ view: NSView, didChangeLayout layout: TerminalLayoutSnapshot)
+
+    /// Reports a surface-owned overlay reservation change (such as `TerminalFindBarView` height)
+    /// when `defersLayoutToHost` is enabled so the host remains the sole layout snapshot owner.
+    func terminalView(_ view: NSView, didChangeReservedTopInset topInset: Double)
+}
+
+public extension MacTerminalViewEventDelegate {
+    func terminalView(_ view: NSView, didChangeReservedTopInset topInset: Double) {}
 }
 #endif
