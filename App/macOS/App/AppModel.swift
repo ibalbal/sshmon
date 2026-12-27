@@ -102,6 +102,7 @@ final class AppModel {
     var activeTerminalByHost: [UUID: TerminalTabID] = [:]
     let portForwards = AirTTYPortForwardStore()
     @ObservationIgnored var nextTerminalInstanceByHost: [UUID: Int] = [:]
+    @ObservationIgnored var sharedLocalPTYClient: AirTTYLocalPTYClient?
     @ObservationIgnored private var lastMeshStatusSignature: String?
     @ObservationIgnored var strip: MultiHostStripController?
     @ObservationIgnored var lastObservedHostStatus: [UUID: String] = [:]

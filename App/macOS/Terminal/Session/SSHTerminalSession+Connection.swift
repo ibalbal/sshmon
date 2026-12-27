@@ -39,19 +39,26 @@ extension SSHTerminalSession {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         }
+        if isPresented && window.isVisible {
+            startActivatedDisplayPaneIfReady(focus: focus)
+            return
+        }
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, let window, self.isPresented, window.isVisible else { return }
-            window.contentView?.layoutSubtreeIfNeeded()
-            let pane = self.splitContainer.displaySession
-            pane.refreshDimensions()
-            if pane.isAwaitingDeferredAttach {
-                pane.attachIfDeferred()
-            } else if pane.core == nil {
-                if pane.isDemo { pane.showPreview() }
-                else if pane.status == .idle { pane.start(focusOnConnect: focus) }
-            }
-            if focus { pane.terminal.requestFocusWhenAttached() }
+            self.startActivatedDisplayPaneIfReady(focus: focus)
         }
+    }
+
+    private func startActivatedDisplayPaneIfReady(focus: Bool) {
+        let pane = splitContainer.displaySession
+        pane.refreshDimensions()
+        if pane.isAwaitingDeferredAttach {
+            pane.attachIfDeferred()
+        } else if pane.core == nil, pane.status == .idle {
+            if pane.isDemo { pane.showPreview() }
+            else { pane.start(focusOnConnect: focus) }
+        }
+        if focus { pane.terminal.requestFocusWhenAttached() }
     }
 
     var canStartConnection: Bool {
@@ -269,7 +276,7 @@ extension SSHTerminalSession {
     private func observeCore(_ observedCore: TerminalSessionCore) {
         withObservationTracking {
             _ = observedCore.state
-            _ = observedCore.metrics
+            _ = observedCore.parsedShellGeneration
             _ = observedCore.isRequestingControl
             _ = observedCore.lastReconnectFailure
             _ = observedCore.hostedPTYSessionID
@@ -283,6 +290,7 @@ extension SSHTerminalSession {
     }
 
     func applyCoreStateProjection(_ observedCore: TerminalSessionCore) {
+        stateProjectionCount &+= 1
         let attachment = TerminalOpenTab.Attachment(observing: observedCore, previous: directoryAttachment)
         if attachment != directoryAttachment { directoryAttachment = attachment }
         let state = observedCore.state

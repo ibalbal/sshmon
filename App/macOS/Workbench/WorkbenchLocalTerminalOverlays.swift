@@ -23,14 +23,39 @@ struct WorkbenchLocalTerminalCanvasOverlays: View {
             Color.clear
                 .allowsHitTesting(false)
                 .overlay(alignment: .top) {
-                    TerminalStickyCommandBannerSlot(
-                        host: activeSession.host,
-                        isDark: isDark,
-                        primaryText: primaryText,
-                        secondary: secondary,
-                        mint: MonitorColor.mint,
-                        lineSeparator: lineSeparator
-                    )
+                    VStack(spacing: 6) {
+                        if !activeSession.isDemo,
+                           activeSession.isAwaitingInitialControlClaim,
+                           activeSession.isConnecting,
+                           activeSession.createFailure == nil {
+                            HStack(spacing: 6) {
+                                if reduceMotion {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundStyle(secondary)
+                                } else {
+                                    ProgressView().controlSize(.mini)
+                                }
+                                Text("正在启动本机终端…")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(primaryText.opacity(0.92))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(pillBackground, in: Capsule())
+                            .overlay { Capsule().strokeBorder(lineSeparator, lineWidth: 0.75) }
+                            .padding(.top, 10)
+                            .allowsHitTesting(false)
+                        }
+                        TerminalStickyCommandBannerSlot(
+                            host: activeSession.host,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            secondary: secondary,
+                            mint: MonitorColor.mint,
+                            lineSeparator: lineSeparator
+                        )
+                    }
                 }
 
             VStack(alignment: .trailing, spacing: 0) {

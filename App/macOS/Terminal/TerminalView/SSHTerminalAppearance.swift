@@ -1,5 +1,6 @@
 import SSHMonShared
 import AppKit
+import CoreText
 import Foundation
 import SSHMonCore
 import SwiftTerm
@@ -58,12 +59,59 @@ enum SSHTerminalAppearance {
         let fallbackFamilies: [String]
     }
 
+    @MainActor
+    private final class FontCacheBox {
+        struct InfoKey: Hashable {
+            let family: String
+            let sizeBits: UInt64
+        }
+
+        static let maxInfoEntries = 64
+        var availableFamilies: Set<String>?
+        var resolvedInfo: [InfoKey: ResolvedFontInfo] = [:]
+        var generation: UInt64 = 0
+        var syncedCalculatorGeneration: UInt64 = MacTerminalLayoutCalculator.fontRegistryGeneration
+    }
+
+    @MainActor private static let fontCache = FontCacheBox()
+
+    @MainActor static var fontRegistryGeneration: UInt64 {
+        syncWithCalculatorRegistryIfNeeded()
+        return fontCache.generation &+ MacTerminalLayoutCalculator.fontRegistryGeneration
+    }
+
+    @MainActor private static func syncWithCalculatorRegistryIfNeeded() {
+        let calcGen = MacTerminalLayoutCalculator.fontRegistryGeneration
+        guard fontCache.syncedCalculatorGeneration != calcGen else { return }
+        fontCache.syncedCalculatorGeneration = calcGen
+        fontCache.generation &+= 1
+        fontCache.availableFamilies = nil
+        fontCache.resolvedInfo.removeAll(keepingCapacity: true)
+    }
+
+    @MainActor static func invalidateFontCache() {
+        fontCache.syncedCalculatorGeneration = MacTerminalLayoutCalculator.fontRegistryGeneration
+        fontCache.generation &+= 1
+        fontCache.availableFamilies = nil
+        fontCache.resolvedInfo.removeAll(keepingCapacity: true)
+    }
+
+    @MainActor static func cachedAvailableFontFamilies() -> Set<String> {
+        syncWithCalculatorRegistryIfNeeded()
+        if let cached = fontCache.availableFamilies {
+            return cached
+        }
+        let families = Set(NSFontManager.shared.availableFontFamilies)
+        fontCache.availableFamilies = families
+        return families
+    }
+
     @MainActor static func availableFontOptions() -> [FontOption] {
         var options: [FontOption] = [
             FontOption(id: autoFontID, title: "自动适配（优先 p10k / Nerd Font）"),
             FontOption(id: systemMonoID, title: "SF Mono（系统等宽）")
         ]
-        let availableFamilies = Set(NSFontManager.shared.availableFontFamilies)
+        let availableFamilies = cachedAvailableFontFamilies()
         var seen = Set<String>()
         for candidate in preferredNerdFontCandidates where availableFamilies.contains(candidate) && seen.insert(candidate).inserted {
             options.append(FontOption(id: candidate, title: "\(candidate)（适配 p10k 图标）"))
@@ -165,24 +213,30 @@ enum SSHTerminalAppearance {
     }
 
     @MainActor static func resolveFontDescriptorInfo(family: String, size: CGFloat) -> ResolvedFontInfo {
+        syncWithCalculatorRegistryIfNeeded()
         let clampedSize = size.isFinite ? min(maxFontSize, max(minFontSize, size)) : defaultFontSize
         let normalizedFamily = normalizedFontFamily(family)
-        let availableFamilies = Set(NSFontManager.shared.availableFontFamilies)
+        let cacheKey = FontCacheBox.InfoKey(family: normalizedFamily, sizeBits: Double(clampedSize).bitPattern)
+        if let cached = fontCache.resolvedInfo[cacheKey] {
+            return cached
+        }
 
+        let availableFamilies = cachedAvailableFontFamilies()
         let baseFont: NSFont
         if normalizedFamily == systemMonoID {
             baseFont = .monospacedSystemFont(ofSize: clampedSize, weight: .regular)
         } else if normalizedFamily != autoFontID,
                   let explicit = instantiateMonospaceFont(family: normalizedFamily, size: clampedSize) {
             baseFont = explicit
-        } else if let detectedNerd = preferredNerdFontCandidates.first(where: {
-            $0 != "Symbols Nerd Font Mono"
-                && availableFamilies.contains($0)
-                && instantiateMonospaceFont(family: $0, size: clampedSize) != nil
-        }), let nerdFont = instantiateMonospaceFont(family: detectedNerd, size: clampedSize) {
-            baseFont = nerdFont
         } else {
-            baseFont = .monospacedSystemFont(ofSize: clampedSize, weight: .regular)
+            var matchedNerd: NSFont?
+            for candidate in preferredNerdFontCandidates where candidate != "Symbols Nerd Font Mono" && availableFamilies.contains(candidate) {
+                if let font = instantiateMonospaceFont(family: candidate, size: clampedSize) {
+                    matchedNerd = font
+                    break
+                }
+            }
+            baseFont = matchedNerd ?? .monospacedSystemFont(ofSize: clampedSize, weight: .regular)
         }
 
         var fallbacks: [String] = []
@@ -194,11 +248,16 @@ enum SSHTerminalAppearance {
         for cjkFamily in ["PingFang SC", "Hiragino Sans GB", "Heiti SC"] where availableFamilies.contains(cjkFamily) {
             fallbacks.append(cjkFamily)
         }
-        return ResolvedFontInfo(
+        let info = ResolvedFontInfo(
             familyName: baseFont.familyName ?? "Menlo",
             postScriptName: baseFont.fontName,
             fallbackFamilies: fallbacks
         )
+        if fontCache.resolvedInfo.count >= FontCacheBox.maxInfoEntries {
+            fontCache.resolvedInfo.removeAll(keepingCapacity: true)
+        }
+        fontCache.resolvedInfo[cacheKey] = info
+        return info
     }
 
     @MainActor static func resolvedFont(family: String, size: CGFloat) -> NSFont {

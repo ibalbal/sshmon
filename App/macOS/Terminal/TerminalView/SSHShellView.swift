@@ -150,6 +150,11 @@ final class SSHShellView: NSView, FloatingDragExcluding {
         }
     }
     var layoutRevision: UInt64 = 0
+    var baseContentInsets: TerminalEdgeInsets = .zero
+    var lastComputedLayoutKey: ShellLayoutInputKey?
+    var lastAppliedFontDescription: TerminalFontDescription?
+    var lastAppliedFontRegistryGeneration: UInt64 = 0
+    var fontRegistryObserver: NotificationObserverToken?
     var appearanceRevision: UInt64 = 0
     var engineConfigRevision: UInt64 = 0
     var inputEventSequence: UInt64 = 0
@@ -278,14 +283,8 @@ final class SSHShellView: NSView, FloatingDragExcluding {
             }
         }
     }
-    var isLiveResizeHUDVisible: Bool {
-        guard let pill = liveResizeHUDView else { return false }
-        return !pill.isHidden && pill.alphaValue > 0.01
-    }
-    var liveResizeHUDText: String? {
-        guard isLiveResizeHUDVisible else { return nil }
-        return liveResizeHUDLabel?.stringValue
-    }
+    var isLiveResizeHUDVisible: Bool { liveResizeHUDView.map { !$0.isHidden && $0.alphaValue > 0.01 } ?? false }
+    var liveResizeHUDText: String? { isLiveResizeHUDVisible ? liveResizeHUDLabel?.stringValue : nil }
 
     var pendingFocusOnAttach = false
     var lastAppliedBackingScaleFactor: CGFloat = 0
@@ -310,36 +309,28 @@ final class SSHShellView: NSView, FloatingDragExcluding {
 
     // MARK: - Initialization & Binding
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        configureViewHierarchy()
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        configureViewHierarchy()
-    }
-
-    deinit {
-        visualBellTask?.cancel()
-        resizeWorkItems.cancelAll()
-    }
+    override init(frame: CGRect) { super.init(frame: frame); configureViewHierarchy() }
+    required init?(coder: NSCoder) { super.init(coder: coder); configureViewHierarchy() }
+    deinit { visualBellTask?.cancel(); resizeWorkItems.cancelAll() }
 
     private func configureViewHierarchy() {
-        wantsLayer = true
-        layer?.isOpaque = true
-        layerContentsPlacement = .topLeft
-        layerContentsRedrawPolicy = .duringViewResize
+        wantsLayer = true; layer?.isOpaque = true
+        layerContentsPlacement = .topLeft; layerContentsRedrawPolicy = .duringViewResize
         registerForDraggedTypes([.fileURL, .string])
         let font = SSHTerminalAppearance.presentationBuilder.fontDescription(for: appearanceInput)
         currentLayout = SSHTerminalAppearance.layoutMetrics.layoutSnapshot(
-            revision: 0,
-            boundsSize: bounds.size,
+            revision: 0, boundsSize: bounds.size,
             backingScale: Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0),
-            font: font,
-            contentInsets: .zero,
-            subrowOffset: 0
+            font: font, contentInsets: baseContentInsets, subrowOffset: 0
         )
+        fontRegistryObserver = NotificationObserverToken(
+            name: MacTerminalLayoutCalculator.fontRegistryDidChangeNotification, object: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.geometrySuspended else { return }
+                self.recomputeLayoutAndCommitIfNeeded(force: false)
+            }
+        }
     }
 
     // MARK: - NSView Responder, Layout & Event Overrides

@@ -12,6 +12,7 @@ protocol MacTerminalSurfaceHosting: MacTerminalPresentationSink {
     var hostedRenderSurface: TerminalRenderSurface? { get }
     var isSurfaceBound: Bool { get }
     var latestPresentedSnapshot: TerminalPresentedSnapshot? { get }
+    var reservedTopInsetPoints: Double { get }
     var eventDelegate: (any MacTerminalViewEventDelegate)? { get set }
 
     func bind(source: TerminalRenderSource, clearColor: TerminalLinearColor)
@@ -26,6 +27,8 @@ extension MacTerminalSurfaceHosting {
     var isSurfaceBound: Bool {
         hostedRenderSurface.map { $0.currentBindingIdentity != .unbound } ?? false
     }
+
+    var reservedTopInsetPoints: Double { 0 }
 
     func captureOffscreen(
         completion: @escaping @Sendable (Result<TerminalOffscreenCaptureResult?, Error>) -> Void
@@ -101,8 +104,17 @@ extension SSHShellView {
            previousView.superview === self {
             previousView.removeFromSuperview()
         }
+        if let previousSurface = surfaceHost as? MacTerminalSurfaceView,
+           previousSurface !== (nextHost as? MacTerminalSurfaceView) {
+            previousSurface.defersLayoutToHost = false
+        }
         surfaceHost?.eventDelegate = nil
         surfaceHost = nextHost
+        lastComputedLayoutKey = nil
+        lastAppliedFontDescription = nil
+        if let nextSurface = nextHost as? MacTerminalSurfaceView {
+            nextSurface.defersLayoutToHost = true
+        }
         nextHost.eventDelegate = self
         nextHost.updateInteraction(.focus(window?.isKeyWindow == true && ownsInputResponder, at: .now))
         if let hostedView = nextHost.hostedSurfaceView, hostedView.superview !== self {
@@ -271,9 +283,24 @@ extension SSHShellView: MacTerminalViewEventDelegate {
         surfaceHost?.updateIMEComposition(composition)
     }
 
+    func terminalView(_ view: NSView, didChangeReservedTopInset topInset: Double) {
+        guard !geometrySuspended else { return }
+        recomputeLayoutAndCommitIfNeeded(force: false)
+        (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
+    }
+
     func terminalView(_ view: NSView, didChangeLayout layout: TerminalLayoutSnapshot) {
         guard !geometrySuspended else { return }
+        let geometryChanged = layout.drawableSize != currentLayout.drawableSize
+            || abs(layout.scale - currentLayout.scale) > 1e-4
+            || layout.cellMetrics != currentLayout.cellMetrics
+            || layout.columns != currentLayout.columns
+            || layout.rows != currentLayout.rows
+            || layout.contentInsets != currentLayout.contentInsets
+        guard geometryChanged else { return }
         let gridChanged = layout.columns != currentLayout.columns || layout.rows != currentLayout.rows
+        lastComputedLayoutKey = nil
+        lastAppliedFontDescription = nil
         currentLayout = layout
         commitCurrentEngineConfiguration()
         if gridChanged {

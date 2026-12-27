@@ -36,42 +36,58 @@ extension SSHShellView {
         }
     }
 
+    private static let fallbackAccessibilityAdapter = MacTerminalAccessibilityAdapter(
+        isAccessibilityActive: { false }
+    )
+
+    private var accessibilityAdapter: MacTerminalAccessibilityAdapter {
+        (surfaceHost as? MacTerminalSurfaceView)?.accessibilityAdapter ?? Self.fallbackAccessibilityAdapter
+    }
+
     override func accessibilityValue() -> Any? {
-        latestPresentedSnapshot?.visibleText() ?? ""
+        accessibilityAdapter.accessibilityValue(for: latestPresentedSnapshot)
     }
 
     override func accessibilitySelectedText() -> String? {
-        latestPresentedSnapshot?.selectedTextInVisibleLines() ?? ""
+        accessibilityAdapter.accessibilitySelectedText(for: latestPresentedSnapshot)
+    }
+
+    override func accessibilitySelectedTextRange() -> NSRange {
+        accessibilityAdapter.accessibilitySelectedTextRange(for: latestPresentedSnapshot)
     }
 
     override func accessibilityNumberOfCharacters() -> Int {
-        (latestPresentedSnapshot?.visibleText() ?? "").utf16.count
+        accessibilityAdapter.accessibilityNumberOfCharacters(for: latestPresentedSnapshot)
     }
 
     override func accessibilityVisibleCharacterRange() -> NSRange {
-        let len = (latestPresentedSnapshot?.visibleText() ?? "").utf16.count
-        return NSRange(location: 0, length: len)
+        accessibilityAdapter.accessibilityVisibleCharacterRange(for: latestPresentedSnapshot)
+    }
+
+    override func accessibilityString(for range: NSRange) -> String? {
+        accessibilityAdapter.accessibilityString(for: range, in: latestPresentedSnapshot)
+    }
+
+    override func accessibilityLine(for index: Int) -> Int {
+        accessibilityAdapter.accessibilityLine(for: index, in: latestPresentedSnapshot)
+    }
+
+    override func accessibilityRange(forLine line: Int) -> NSRange {
+        accessibilityAdapter.accessibilityRange(forLine: line, in: latestPresentedSnapshot)
     }
 
     override func accessibilityFrame(for range: NSRange) -> NSRect {
-        guard let snapshot = latestPresentedSnapshot else { return .zero }
-        var remaining = max(0, range.location)
-        for line in snapshot.visibleLines where line.viewportRow >= 0 && line.viewportRow < snapshot.layout.rows {
-            let lineLen = line.text.utf16.count
-            if remaining <= lineLen {
-                let col = line.column(forUTF16Offset: remaining)
-                let rect = line.cellRectPoints(column: col, columnSpan: 1, layout: snapshot.layout, clipped: true)
-                let local = viewRect(fromTopDown: rect)
-                let winRect = convert(local, to: nil)
-                return window?.convertToScreen(winRect) ?? winRect
-            }
-            remaining -= (lineLen + (line.isWrappedFromPrevious ? 0 : 1))
+        guard let rect = accessibilityAdapter.accessibilityTerminalRect(for: range, in: latestPresentedSnapshot) else {
+            return .zero
         }
-        return .zero
+        let local = viewRect(fromTopDown: rect)
+        let winRect = convert(local, to: nil)
+        return window?.convertToScreen(winRect) ?? winRect
     }
 
-    /// Posts `.valueChanged` ONLY when `TerminalPresentedSnapshot.textContentRevision` advances,
-    /// ensuring cursor blink phase and pure theme switches never trigger duplicate VoiceOver speech.
+    /// Posts `.valueChanged` ONLY when `TerminalPresentedSnapshot.textContentRevision` advances
+    /// and VoiceOver is enabled, ensuring cursor blink phase, pure theme switches, and normal
+    /// typing without assistive technology never incur accessibility notification overhead.
     @discardableResult
     func notifyAccessibilityIfTextContentChanged() -> Bool {
         guard let revision = latestPresentedSnapshot?.textContentRevision,
@@ -79,7 +95,9 @@ extension SSHShellView {
             return false
         }
         lastAnnouncedTextContentRevision = revision
-        NSAccessibility.post(element: self, notification: .valueChanged)
+        if NSWorkspace.shared.isVoiceOverEnabled {
+            NSAccessibility.post(element: self, notification: .valueChanged)
+        }
         return true
     }
 }

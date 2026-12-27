@@ -5,6 +5,19 @@ import SSHMonCore
 import SwiftTerm
 
 extension SSHShellView {
+    struct ShellLayoutInputKey: Equatable {
+        let widthBits: UInt64
+        let heightBits: UInt64
+        let scaleBits: UInt64
+        let fontFamily: String
+        let effectiveFontSizeBits: UInt64
+        let lineHeightMultiplierBits: UInt64
+        let ligaturesEnabled: Bool
+        let contentInsets: TerminalEdgeInsets
+        let subrowOffsetBits: UInt64
+        let fontRegistryGeneration: UInt64
+    }
+
     // MARK: - Continuous Live Resize & Monotonic Layout Publication (P2-00 §5.2.1, §13.4; Motion §4)
 
     static let liveResizeHUDAutoHideDelay: DispatchTimeInterval = .milliseconds(450)
@@ -26,6 +39,27 @@ extension SSHShellView {
     func recomputeLayoutAndCommitIfNeeded(force: Bool = false) {
         guard bounds.width > 0, bounds.height > 0 else { return }
         let scale = Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
+        var effectiveInsets = baseContentInsets
+        let reservedTop = surfaceHost?.reservedTopInsetPoints ?? 0
+        if reservedTop.isFinite && reservedTop > effectiveInsets.top {
+            effectiveInsets.top = reservedTop
+        }
+        let fontRegistryGen = SSHTerminalAppearance.fontRegistryGeneration
+        let inputKey = ShellLayoutInputKey(
+            widthBits: Double(bounds.width).bitPattern,
+            heightBits: Double(bounds.height).bitPattern,
+            scaleBits: scale.bitPattern,
+            fontFamily: appearanceInput.fontFamily,
+            effectiveFontSizeBits: appearanceInput.effectiveFontSize.bitPattern,
+            lineHeightMultiplierBits: appearanceInput.lineHeightMultiplier.bitPattern,
+            ligaturesEnabled: appearanceInput.ligaturesEnabled,
+            contentInsets: effectiveInsets,
+            subrowOffsetBits: subrowOffset.bitPattern,
+            fontRegistryGeneration: fontRegistryGen
+        )
+        if !force, lastComputedLayoutKey == inputKey {
+            return
+        }
         let font = SSHTerminalAppearance.presentationBuilder.fontDescription(for: appearanceInput)
         let nextRevision = layoutRevision &+ 1
         let candidate = SSHTerminalAppearance.layoutMetrics.layoutSnapshot(
@@ -33,9 +67,10 @@ extension SSHShellView {
             boundsSize: bounds.size,
             backingScale: scale,
             font: font,
-            contentInsets: currentLayout.contentInsets,
+            contentInsets: effectiveInsets,
             subrowOffset: subrowOffset
         )
+        lastComputedLayoutKey = inputKey
 
         let geometryChanged = candidate.drawableSize != currentLayout.drawableSize
             || abs(candidate.scale - currentLayout.scale) > 1e-4
@@ -43,11 +78,15 @@ extension SSHShellView {
             || candidate.columns != currentLayout.columns
             || candidate.rows != currentLayout.rows
             || candidate.contentInsets != currentLayout.contentInsets
-        guard force || geometryChanged else { return }
+        let fontChanged = (font != lastAppliedFontDescription)
+            || (lastAppliedFontRegistryGeneration != fontRegistryGen)
+        guard force || geometryChanged || fontChanged else { return }
 
         let gridChanged = candidate.columns != currentLayout.columns || candidate.rows != currentLayout.rows
         layoutRevision = nextRevision
         currentLayout = candidate
+        lastAppliedFontDescription = font
+        lastAppliedFontRegistryGeneration = fontRegistryGen
         if let window {
             lastAppliedBackingScaleFactor = window.backingScaleFactor
         }
@@ -61,7 +100,9 @@ extension SSHShellView {
             antiAliasCustomBlockGlyphs: false
         )
         surfaceHost?.applyLayout(layoutPresentation)
-        commitCurrentEngineConfiguration()
+        if force || geometryChanged {
+            commitCurrentEngineConfiguration()
+        }
 
         if isInInteractiveLiveResize && (gridChanged || force) {
             showLiveResizeHUD(cols: candidate.columns, rows: candidate.rows)

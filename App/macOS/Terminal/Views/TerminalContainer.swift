@@ -151,7 +151,10 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
     /// Registers `next` as this container's target terminal and mounts it when bounds and
     /// multi-window ownership permit. Never steals a terminal owned by another visible key window.
     func install(terminal next: SSHShellView) {
-        if terminal !== next {
+        let terminalChanged = (terminal !== next)
+        let wasMounted = (next.superview === self)
+        let priorFrame = next.frame
+        if terminalChanged {
             if terminal.superview === self {
                 terminal.removeFromSuperview()
             }
@@ -160,7 +163,10 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
             syncBackgroundColor()
         }
         mountTargetIfReady()
-        needsLayout = true
+        let isMountedNow = (terminal.superview === self)
+        if terminalChanged || wasMounted != isMountedNow || terminal.frame != priorFrame {
+            needsLayout = true
+        }
     }
 
     func detachIfOwned() {
@@ -302,12 +308,12 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
 
     override func layout() {
         super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         if semanticGutterView.frame != bounds {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             semanticGutterView.frame = bounds
+            CATransaction.commit()
         }
-        CATransaction.commit()
         mountTargetIfReady()
     }
 

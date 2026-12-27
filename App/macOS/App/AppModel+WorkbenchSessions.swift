@@ -70,7 +70,12 @@ extension AppModel {
         let state = workbenchApp
         guard let tab = state.localTabs[tabID],
               let idx = state.localSessions.firstIndex(where: { $0.id == tabID }) else { return }
-        state.localSessions[idx] = tab.displaySession.toSessionItem(tabID: tabID, pendingApproval: state.localSessions[idx].pendingApproval)
+        let updated = tab.displaySession.toSessionItem(
+            tabID: tabID,
+            pendingApproval: state.localSessions[idx].pendingApproval
+        )
+        guard state.localSessions[idx] != updated else { return }
+        state.localSessions[idx] = updated
         state.localPTYRevision &+= 1
     }
 
@@ -402,10 +407,19 @@ extension AppModel {
         if meshController.usesInjectedIPCClient, let injected = meshController.client as? any AirTTYLocalPTYLaunching {
             return injected
         }
-        return AirTTYLocalPTYClient(
-            socketPath: meshController.controlSocketPath,
-            stateDirectory: meshController.stateDirectory.path
+        let socketPath = meshController.controlSocketPath
+        let stateDirectory = meshController.stateDirectory.path
+        if let cached = sharedLocalPTYClient,
+           cached.socketPath == socketPath,
+           cached.stateDirectory == stateDirectory {
+            return cached
+        }
+        let client = AirTTYLocalPTYClient(
+            socketPath: socketPath,
+            stateDirectory: stateDirectory
         )
+        sharedLocalPTYClient = client
+        return client
         #endif
     }
 

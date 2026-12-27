@@ -161,6 +161,7 @@ final class LocalPTYSession: Identifiable {
     var isConnecting: Bool { !isDemo && controller.isConnecting }
     var isHistoryOnly: Bool { controller.isHistoryOnly || (attachmentTrigger == .request && isAwaitingDeferredAttach) }
     var isObserverReadOnly: Bool { !isDemo && controller.isObserverReadOnly }
+    var isAwaitingInitialControlClaim: Bool { !isDemo && controller.isAwaitingInitialControlClaim }
     var isRequestingControl: Bool { controller.isRequestingControl }
     var isCreationAbandoned: Bool { controller.isCreationAbandoned }
     var createFailure: AirTTYLocalPTYLaunchError? { controller.createFailure }
@@ -460,6 +461,9 @@ final class LocalPTYSession: Identifiable {
                 },
                 inputFollowRequested: { [weak self] in
                     self?.terminal.didFollowInput()
+                },
+                hasFractionalScrollOffset: { [weak self] in
+                    abs(self?.terminal.subrowOffset ?? 0) > 1e-4
                 },
                 commandFinished: { [weak self] completion in
                     Task { @MainActor [weak self] in self?.onCommandFinished?(completion) }

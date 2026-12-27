@@ -327,6 +327,9 @@ extension SSHTerminalSession {
             inputFollowRequested: { [weak self] in
                 self?.terminal.didFollowInput()
             },
+            hasFractionalScrollOffset: { [weak self] in
+                abs(self?.terminal.subrowOffset ?? 0) > 1e-4
+            },
             commandFinished: { [weak self] completion in
                 Task { @MainActor [weak self] in
                     guard let self else { return }

@@ -26,6 +26,9 @@ final class WorkbenchBrokerCoordinator {
     @ObservationIgnored private let pollBox = CoordinatorPollBox()
     @ObservationIgnored private var resolvingApprovalIDs: Set<String> = []
     @ObservationIgnored private var lastAuditSignature: String?
+    @ObservationIgnored private var hasAttemptedInitialAuditLoad = false
+    @ObservationIgnored private var statusError: String?
+    @ObservationIgnored private var auditError: String?
 
     init(
         client: any AgentBrokerIPCClientProtocol,
@@ -73,10 +76,15 @@ final class WorkbenchBrokerCoordinator {
             let eventsResp = try await client.agentEvents(sinceSeq: lastEventSeq, limit: 100, sessionID: nil, timeout: 2.0)
             guard !Task.isCancelled, let state else { return }
 
-            brokerStatus = status; isConnected = true; lastError = nil
-            state.brokerConnected = true; state.brokerLastError = nil
-            state.isBrokerAuthoritative = true
-            state.autoApprovedCount = Int(min(status.autoApprovedCount, UInt64(Int.max)))
+            if brokerStatus != status { brokerStatus = status }
+            if !isConnected { isConnected = true }
+            statusError = nil
+            if !state.brokerConnected { state.brokerConnected = true }
+            if !state.isBrokerAuthoritative { state.isBrokerAuthoritative = true }
+            let nextAutoApprovedCount = Int(min(status.autoApprovedCount, UInt64(Int.max)))
+            if state.autoApprovedCount != nextAutoApprovedCount {
+                state.autoApprovedCount = nextAutoApprovedCount
+            }
 
             reconcilePendingApprovals(pending, into: state)
             applyEvents(eventsResp, into: state)
@@ -84,38 +92,62 @@ final class WorkbenchBrokerCoordinator {
             let sig = "\(status.autoApprovedCount):\(status.approvedCount ?? 0):\(status.deniedCount ?? 0):\(status.expiredCount ?? 0)"
             if isAuditPresented() || sig != lastAuditSignature {
                 lastAuditSignature = sig
-                await refreshAudit(limit: 100)
+                await refreshAudit(limit: 100, showLoadingIndicator: !hasAttemptedInitialAuditLoad)
+            } else {
+                syncPublishedError()
             }
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            isConnected = false; state?.brokerConnected = false
+            if isConnected { isConnected = false }
+            if state?.brokerConnected == true { state?.brokerConnected = false }
             if case MeshIPCError.daemonUnavailable = error {
-                lastError = nil; state?.brokerLastError = nil
-                lastEventSeq = 0; lastAuditSignature = nil
+                statusError = nil
+                auditError = nil
+                syncPublishedError()
+                if lastEventSeq != 0 { lastEventSeq = 0 }
+                lastAuditSignature = nil
+                hasAttemptedInitialAuditLoad = false
             } else {
-                lastError = error.localizedDescription; state?.brokerLastError = error.localizedDescription
+                statusError = error.localizedDescription
+                syncPublishedError()
             }
         }
     }
 
-    func refreshAudit(limit: Int = 100) async {
+    private func syncPublishedError() {
+        let next = statusError ?? auditError
+        if lastError != next { lastError = next }
+        if state?.brokerLastError != next { state?.brokerLastError = next }
+    }
+
+    func refreshAudit(limit: Int = 100, showLoadingIndicator: Bool = true) async {
         guard !isDemo, !Task.isCancelled else { return }
-        isLoadingAudit = true; defer { isLoadingAudit = false }
+        if showLoadingIndicator && !isLoadingAudit { isLoadingAudit = true }
+        defer {
+            hasAttemptedInitialAuditLoad = true
+            if showLoadingIndicator && isLoadingAudit { isLoadingAudit = false }
+        }
         do {
             let resp = try await client.agentAudit(limit: limit, status: nil, timeout: 2.5)
             guard !Task.isCancelled, let state else { return }
-            auditEntries = resp.entries; state.auditEntries = resp.entries
-            state.isBrokerAuthoritative = true
-            state.autoApprovedCount = Int(min(resp.autoApprovedCount, UInt64(Int.max)))
-            lastError = nil; state.brokerLastError = nil
+            if auditEntries != resp.entries { auditEntries = resp.entries }
+            if state.auditEntries != resp.entries { state.auditEntries = resp.entries }
+            if !state.isBrokerAuthoritative { state.isBrokerAuthoritative = true }
+            let nextAutoApprovedCount = Int(min(resp.autoApprovedCount, UInt64(Int.max)))
+            if state.autoApprovedCount != nextAutoApprovedCount {
+                state.autoApprovedCount = nextAutoApprovedCount
+            }
+            auditError = nil
+            syncPublishedError()
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled else { return }
             if case MeshIPCError.daemonUnavailable = error { return }
-            lastError = error.localizedDescription; state?.brokerLastError = error.localizedDescription
+            auditError = error.localizedDescription
+            syncPublishedError()
         }
     }
 
@@ -183,7 +215,7 @@ final class WorkbenchBrokerCoordinator {
     }
 
     private func applyEvents(_ response: AgentEventsResponse, into state: WorkbenchAppState) {
-        if response.truncated == true || response.nextSeq != lastEventSeq {
+        if response.nextSeq != lastEventSeq {
             lastEventSeq = response.nextSeq
         }
         guard !response.events.isEmpty else { return }
