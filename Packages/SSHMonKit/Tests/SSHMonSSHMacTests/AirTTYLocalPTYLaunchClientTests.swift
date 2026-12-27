@@ -51,6 +51,64 @@ final class AirTTYLocalPTYLaunchClientTests: XCTestCase {
         XCTAssertEqual(json["labels"] as? [String: String], ["tabId": sessionID.uuidString, "agentKind": "claude"])
     }
 
+    func testSharedAirTTYLocalPTYClientNegotiatesConnHelloExactlyOnceAcrossMultipleCreates() async throws {
+        let helloCount = OSAllocatedUnfairLock(initialState: 0)
+        let createCount = OSAllocatedUnfairLock(initialState: 0)
+        let client = AirTTYLocalPTYClient(connectionProvider: { _ in
+            var pair: [Int32] = [-1, -1]
+            guard Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else {
+                throw AirTTYSocketError.unavailable
+            }
+            let clientFD = pair[0]
+            let serverFD = pair[1]
+            DispatchQueue.global(qos: .userInitiated).async {
+                defer { Darwin.close(serverFD) }
+                var buf = [UInt8](repeating: 0, count: 16384)
+                let n = Darwin.recv(serverFD, &buf, buf.count, 0)
+                let text = n > 0 ? String(decoding: buf[0..<n], as: UTF8.self) : ""
+                let firstLine = text.components(separatedBy: "\r\n").first ?? ""
+                let bodyData: Data
+                let statusLine: String
+                if firstLine == meshHelloRequest {
+                    helloCount.withLock { $0 += 1 }
+                    statusLine = "HTTP/1.1 200 OK"
+                    bodyData = Data(meshHelloBody.utf8)
+                } else {
+                    createCount.withLock { $0 += 1 }
+                    let parts = text.components(separatedBy: "\r\n\r\n")
+                    let rawBody = Data(parts.dropFirst().joined(separator: "\r\n\r\n").utf8)
+                    let sid: String
+                    do {
+                        let parsed = try JSONSerialization.jsonObject(with: rawBody) as? [String: Any]
+                        sid = parsed?["sessionId"] as? String ?? "missing"
+                    } catch {
+                        XCTFail("Failed to decode local-pty request JSON: \(error)")
+                        sid = "decode-error"
+                    }
+                    let payload = """
+                    {"session":{"sessionId":"\(sid)","cwd":"/tmp","command":"/bin/zsh","args":[],"cols":80,"rows":24,"ringCapacityBytes":2097152,"baseOffset":0,"currentOffset":0,"writeMode":"exclusive","attachmentCount":0,"exited":false,"createdAt":1765171200000}}
+                    """
+                    statusLine = "HTTP/1.1 201 Created"
+                    bodyData = Data(payload.utf8)
+                }
+                let head = "\(statusLine)\r\nAirTTY-Instance: mesh-fixture\r\nContent-Type: application/json\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
+                var wire = Data(head.utf8)
+                wire.append(bodyData)
+                _ = wire.withUnsafeBytes { Darwin.send(serverFD, $0.baseAddress!, $0.count, 0) }
+            }
+            return clientFD
+        })
+
+        let id1 = UUID()
+        let id2 = UUID()
+        let r1 = try await client.createLocalPTY(AirTTYLocalPTYLaunchRequest(sessionID: id1, cwd: "/tmp", command: "/bin/zsh"))
+        let r2 = try await client.createLocalPTY(AirTTYLocalPTYLaunchRequest(sessionID: id2, cwd: "/tmp", command: "/bin/zsh"))
+        XCTAssertEqual(r1.ptySessionID, id1.uuidString)
+        XCTAssertEqual(r2.ptySessionID, id2.uuidString)
+        XCTAssertEqual(createCount.withLock { $0 }, 2)
+        XCTAssertEqual(helloCount.withLock { $0 }, 1, "Reused AirTTYLocalPTYClient must negotiate /v1/conn/hello exactly once")
+    }
+
     func testCreateLocalPTYMapsErrorCodesAndRejects409AndMalformedResponsesWithoutRetry() async throws {
         let sessionID = UUID()
         let baseRequest = AirTTYLocalPTYLaunchRequest(

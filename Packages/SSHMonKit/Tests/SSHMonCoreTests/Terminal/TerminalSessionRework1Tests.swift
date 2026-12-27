@@ -433,16 +433,16 @@ final class TerminalSessionRework1Tests: XCTestCase {
 
     func testB8AlternatingControlInputTitleUpdatesCoalescePerFrameWithoutForceFlush() async {
         let scheduler = ManualTerminalSessionScheduler(); let demand = DemandLatch()
-        let fake = FakeTerminalPTYTransport(script: [.attached(makeTestAttachedInfo(sessionID: "sess-b8"))], onDemand: { demand.signal() })
+        let fake = FakeTerminalPTYTransport(script: [.attached(makeTestAttachedInfo(sessionID: "sess-b8")), .controlChanged(Self.controllerState)], onDemand: { demand.signal() })
         let session = makeCore(transport: fake, scheduler: scheduler, framePublishInterval: .milliseconds(16))
-        session.start(); await demand.wait(count: 2)
+        session.start(); await demand.wait(count: 3)
         _ = await session.screenText(range: Self.row0); await scheduler.advance(by: .milliseconds(20))
         _ = await session.screenText(range: Self.row0); await hopMainActor()
         let baseline = session.statePublishCount
         let t1 = makeOutputSegment("\u{1b}]2;T1\u{07}", kind: .live, at: 0)
         let t2 = makeOutputSegment("\u{1b}]2;T2\u{07}", kind: .live, at: t1.offsets.upperBound)
         for ev: AirTTYTerminalEvent in [.output(t1), .input(.queued(totalBytes: 12)), .controlChanged(Self.controllerState), .output(t2), .controlDenied(reason: "obs", kind: .write)] { await fake.inject(ev) }
-        await demand.wait(count: 7); _ = await session.screenText(range: Self.row0); await hopMainActor()
+        await demand.wait(count: 8); _ = await session.screenText(range: Self.row0); await hopMainActor()
         XCTAssertEqual(session.statePublishCount, baseline, "updates must coalesce until the 16ms frame tick")
         await scheduler.advance(by: .milliseconds(20)); _ = await session.screenText(range: Self.row0); await hopMainActor()
         XCTAssertEqual(session.statePublishCount, baseline + 1); XCTAssertEqual(session.state.title, "T2")
