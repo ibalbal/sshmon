@@ -482,6 +482,201 @@ struct DaemonLaunchAgentJobParsingTests {
         }
     }
 
+    // MARK: - macOS 27.2.1 Nested LWCR & Indentation-Framing Regression Coverage
+
+    @Test
+    func parsesMacOS27FullLWCRSampleAsSpawnFailed() {
+        let stdout = """
+        gui/501/com.airtty.netd = {
+        \tactive count = 0
+        \tpath = (submitted by smd.501)
+        \ttype = Bundle
+        \tstate = spawn scheduled
+        \tbundle id = com.airtty.mac
+        \tprogram = Contents/Helpers/sshmon-netd
+        \tparent bundle version = 28
+        \tBTM uuid = 00000000-0000-0000-0000-000000000001
+        \targuments = {
+        \t\tContents/Helpers/sshmon-netd
+        \t}
+        \tinherited environment = {
+        \t\tSSH_AUTH_SOCK => /private/tmp/com.apple.launchd.example/Listeners
+        \t\tTMPDIR => /var/folders/example/T/
+        \t}
+        \tdefault environment = {
+        \t\tPATH => /usr/bin:/bin:/usr/sbin:/sbin
+        \t}
+        \tenvironment = {
+        \t\tXPC_SERVICE_NAME => com.airtty.netd
+        \t}
+        \tLWCR = {
+        \t\t"reqs" => {
+        \t\t\t"cdhash" => {
+        \t\t\t\t"$in" => [
+        \t\t\t\t\t0 = \t\t\t\t]
+        \t\t\t}
+        \t\t}
+        \t\t"vers" => 1
+        \t\t"comp" => 1
+        \t\t"ccat" => 0
+        \t}
+        \tdomain = gui/501 [100003]
+        \tasid = 100003
+        \tminimum runtime = 10
+        \tbase timeout = 30
+        \truns = 5079
+        \tlast exit code = 78: EX_CONFIG
+        \tendpoints = {
+        \t\t0x10001 M A com.airtty.netd
+        \t}
+        \tresource coalition = {
+        \t\tID = 401
+        \t\tstate = active
+        \t}
+        \tjob state = spawn failed
+        \tproperties = partial import | runatload | resolve program | needs LWCR update | has LWCR
+        }
+        """
+
+        let state = SystemDaemonLaunchAgentService.parseLaunchctlPrintJobState(
+            stdout: stdout,
+            processStartTime: Self.fixedStartTime
+        )
+
+        #expect(state == .spawnFailed(runs: 5079, lastExitCode: 78))
+    }
+
+    @Test
+    func parsesMacOS27RunningLaunchAgentWithNestedLWCRBlock() {
+        let stdout = """
+        gui/501/com.airtty.netd = {
+        \tactive count = 1
+        \tpath = (submitted by smd.501)
+        \ttype = Bundle
+        \tstate = running
+        \tpid = 51234
+        \targuments = {
+        \t\tContents/Helpers/sshmon-netd
+        \t}
+        \tenvironment = {
+        \t\tTRICKY_OPEN => value = {
+        \t\tTRICKY_CLOSE => }
+        \t}
+        \tLWCR = {
+        \t\t"reqs" => {
+        \t\t\t"cdhash" => {
+        \t\t\t\t"$in" => [
+        \t\t\t\t\t0 = \t\t\t\t]
+        \t\t\t}
+        \t\t\t"$and" => {
+        \t\t\t\t"team-identifier" => "TEAMID0001"
+        \t\t\t\t"signing-identifier" => "com.airtty.mac.netd"
+        \t\t\t}
+        \t\t}
+        \t\t"vers" => 1
+        \t\t"comp" => 1
+        \t\t"ccat" => 0
+        \t}
+        \truns = 1
+        \tlast exit code = (never exited)
+        \tresource coalition = {
+        \t\tpid = 99999
+        \t\tstate = not running
+        \t\tjob state = spawn failed
+        \t}
+        \tjob state = running
+        \tproperties = runatload | has LWCR
+        }
+        """
+
+        let state = SystemDaemonLaunchAgentService.parseLaunchctlPrintJobState(
+            stdout: stdout,
+            processStartTime: Self.fixedStartTime
+        )
+
+        #expect(state == .running(DaemonLaunchAgentJobIdentity(
+            pid: 51234,
+            startSeconds: 1_735_311_234,
+            startMicroseconds: 42_000
+        )))
+    }
+
+    @Test
+    func handlesEmptyBlocksAnonymousSubBlocksAndEmbeddedOpenBraceScalars() {
+        let stdout = """
+        gui/501/com.airtty.netd = {
+        \tfoo = {}
+        \tbar = { }
+        \t{}
+        \tworking directory = /tmp/dir = {
+        \targuments = {
+        \t}
+        \t{
+        \t\t"nested" => {
+        \t\t\t"deeper" => {
+        \t\t\t\tpid = 9999
+        \t\t\t\tstate = running
+        \t\t\t}
+        \t\t}
+        \t}
+        \tstate = spawn scheduled
+        \truns = 12
+        \tlast exit code = 78: EX_CONFIG
+        \tjob state = spawn failed
+        }
+        """
+
+        let state = SystemDaemonLaunchAgentService.parseLaunchctlPrintJobState(
+            stdout: stdout,
+            processStartTime: Self.fixedStartTime
+        )
+
+        #expect(state == .spawnFailed(runs: 12, lastExitCode: 78))
+    }
+
+    @Test(arguments: [
+        // Unclosed LWCR sub-block truncated directly at 0-tab root close (even with nested closing braces).
+        "gui/501/com.airtty.netd = {\n\tstate = not running\n\tLWCR = {\n\t\t\"reqs\" => {\n\t\t}\n}",
+        // Unclosed LWCR sub-block truncated at EOF.
+        "gui/501/com.airtty.netd = {\n\tstate = not running\n\tLWCR = {\n\t\t\"reqs\" => {\n",
+        // Unclosed sub-block colliding with subsequent 1-tab scalar field.
+        "gui/501/com.airtty.netd = {\n\tLWCR = {\n\t\t\"reqs\" => {\n\tstate = not running\n}",
+        // Unclosed sub-block colliding with subsequent 1-tab sub-block that closes.
+        "gui/501/com.airtty.netd = {\n\tstate = running\n\tpid = 1234\n\tLWCR = {\n\t\t\"reqs\" => {\n\tenvironment = {\n\t\tFOO => bar\n\t}\n}",
+        // Unmatched 1-tab closing brace in root when no sub-block is open.
+        "gui/501/com.airtty.netd = {\n\tstate = not running\n\t}\n}",
+        // Indented root opener (tab or space).
+        "\tgui/501/com.airtty.netd = {\n\tstate = not running\n}",
+        " gui/501/com.airtty.netd = {\n\tstate = not running\n}",
+        // Space-indented root close or tab+space sub-block close.
+        "gui/501/com.airtty.netd = {\n\tstate = not running\n }",
+        "gui/501/com.airtty.netd = {\n\tLWCR = {\n\t\t\"vers\" => 1\n\t }\n\tstate = not running\n}",
+        // Column-0 non-closing lines inside root.
+        "gui/501/com.airtty.netd = {\nstate = not running\n}",
+        "gui/501/com.airtty.netd = {\n\tstate = not running\npid = 1234\n}",
+        // Malformed root header.
+        "= {\n\tstate = not running\n}",
+        "gui/501/com.airtty.netd => {\n\tstate = not running\n}",
+        // Malformed indentation (tab+space or leading spaces) must fail closed, never silently drop contradicting fields.
+        "gui/501/com.airtty.netd = {\n\tstate = spawn scheduled\n\t pid = 1234\n\truns = 5079\n\tlast exit code = 78: EX_CONFIG\n\tjob state = spawn failed\n}",
+        "gui/501/com.airtty.netd = {\n\tstate = spawn scheduled\n  pid = 1234\n\truns = 5079\n\tlast exit code = 78: EX_CONFIG\n\tjob state = spawn failed\n}",
+        "gui/501/com.airtty.netd = {\n\tstate = not running\n\t state = running\n}",
+        "gui/501/com.airtty.netd = {\n\tstate = spawn scheduled\n\truns = 5079\n\t last exit code = 76\n\tlast exit code = 78: EX_CONFIG\n\tjob state = spawn failed\n}",
+        "gui/501/com.airtty.netd = {\n\tstate = not running\n\t LWCR = {\n\t\t\"vers\" => 1\n}",
+        "gui/501/com.airtty.netd = {\n\tstate = not running\n  LWCR = {\n\t\t\"vers\" => 1\n}",
+        // Conservative fail-closed policy: unindented, 1-tab, or space-indented continuation lines inside a sub-block.
+        "gui/501/com.airtty.netd = {\n\tenvironment = {\n\t\tFOO => first\nsecond\n\t}\n\tstate = not running\n}",
+        "gui/501/com.airtty.netd = {\n\tenvironment = {\n\t\tFOO => first\n  second\n\t}\n\tstate = not running\n}",
+        "gui/501/com.airtty.netd = {\n\tenvironment = {\n\t\tFOO => first\n\tsecond\n\t}\n\tstate = not running\n}",
+    ])
+    func rejectsMalformedIndentationAndUnclosedSubBlocks(sample: String) {
+        let state = SystemDaemonLaunchAgentService.parseLaunchctlPrintJobState(
+            stdout: sample,
+            processStartTime: Self.fixedStartTime
+        )
+        #expect(state == .indeterminate)
+    }
+
     // MARK: - Default-Root Guard & System Service Adapter
 
     @Test
