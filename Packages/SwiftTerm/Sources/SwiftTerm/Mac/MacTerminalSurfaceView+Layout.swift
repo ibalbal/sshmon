@@ -7,6 +7,15 @@ import Metal
 import QuartzCore
 
 extension MacTerminalSurfaceView {
+    struct StandaloneLayoutGeometryKey: Equatable {
+        let widthBits: UInt64
+        let heightBits: UInt64
+        let scaleBits: UInt64
+        let font: TerminalFontDescription
+        let contentInsets: TerminalEdgeInsets
+        let fontRegistryGeneration: UInt64
+    }
+
     /// Readable minimum font floor on macOS (8.0 pt): auto-fit shrinks down to this readable floor
     /// before enabling 2D canvas panning.
     public static let defaultMinReadableFontPointSize: Double = 8.0
@@ -133,40 +142,53 @@ extension MacTerminalSurfaceView {
         for font: TerminalFontDescription,
         backingScale: Double
     ) -> TerminalCellMetrics {
-        let safeScale = max(1.0, backingScale.isFinite ? backingScale : 2.0)
-        let fontCache = TerminalFontCache()
-        let ctFont = fontCache.font(for: font, isBold: false, isItalic: false)
+        MacTerminalLayoutCalculator.cellMetrics(for: font, backingScale: backingScale)
+    }
 
-        var sampleChar: UniChar = 0x0057 // 'W'
-        var glyph: CGGlyph = 0
-        var advance = CGSize.zero
-        if CTFontGetGlyphsForCharacters(ctFont, &sampleChar, &glyph, 1) {
-            _ = CTFontGetAdvancesForGlyphs(ctFont, .horizontal, &glyph, &advance, 1)
-        }
-
-        let ascent = Double(CTFontGetAscent(ctFont))
-        let descent = Double(CTFontGetDescent(ctFont))
-        let leading = Double(max(0, CTFontGetLeading(ctFont)))
-        let rawWidth = advance.width > 0 ? Double(advance.width) : (font.pointSize * 0.6)
-        let rawHeight = max(1.0, (ascent + descent + leading) * font.lineHeightMultiplier)
-
-        // Snap logical dimensions cleanly to physical pixel grid for razor-sharp 1x and 2x cells.
-        let snappedWidthPx = max(1.0, (rawWidth * safeScale).rounded())
-        let snappedHeightPx = max(1.0, ceil(rawHeight * safeScale - 1e-4))
-        let widthPoints = snappedWidthPx / safeScale
-        let heightPoints = snappedHeightPx / safeScale
-        let baselinePoints = max(0.0, ceil((descent + leading) * safeScale) / safeScale)
-        let underlineThickness = max(0.5, Double(CTFontGetUnderlineThickness(ctFont)))
-        let underlineOffset = max(0.5, abs(Double(CTFontGetUnderlinePosition(ctFont))))
-
-        return TerminalCellMetrics(
-            widthPoints: widthPoints,
-            heightPoints: heightPoints,
-            scale: safeScale,
-            baselinePoints: baselinePoints,
-            underlineThicknessPoints: underlineThickness,
-            underlineOffsetPoints: underlineOffset
+    public static func computeLayoutSnapshot(
+        revision: UInt64,
+        boundsSize: CGSize,
+        backingScale: Double,
+        font: TerminalFontDescription,
+        contentInsets: TerminalEdgeInsets = .zero,
+        subrowOffset: Double = 0.0
+    ) -> TerminalLayoutSnapshot {
+        MacTerminalLayoutCalculator.layoutSnapshot(
+            revision: revision,
+            boundsSize: boundsSize,
+            backingScale: backingScale,
+            font: font,
+            contentInsets: contentInsets,
+            subrowOffset: subrowOffset
         )
+    }
+
+    func activeFindBarTopInset() -> Double {
+        guard let bar = findBarView, !bar.isHidden else { return 0 }
+        return ceil(Double(bar.frame.maxY)) + 6.0
+    }
+
+    func resolveLayoutWithFindBarReservation(_ layout: TerminalLayoutPresentation) -> TerminalLayoutPresentation {
+        var nextLayout = layout
+        if isFindBarVisible {
+            let barTop = activeFindBarTopInset()
+            if nextLayout.layout.contentInsets.top < barTop {
+                var adjustedInsets = nextLayout.layout.contentInsets
+                adjustedInsets.top = barTop
+                nextLayout.layout = MacTerminalLayoutCalculator.layoutSnapshot(
+                    revision: nextLayout.layout.revision,
+                    boundsSize: CGSize(width: nextLayout.layout.boundsWidthPoints, height: nextLayout.layout.boundsHeightPoints),
+                    backingScale: nextLayout.layout.scale,
+                    font: nextLayout.font,
+                    contentInsets: adjustedInsets,
+                    subrowOffset: nextLayout.layout.subrowOffset
+                )
+            }
+            lastAppliedFindBarTopInset = barTop
+        } else {
+            lastAppliedFindBarTopInset = 0
+        }
+        return nextLayout
     }
 
     /// Computes a deterministic `TerminalLayoutSnapshot` for `boundsSize` and `backingScale`.
@@ -181,32 +203,20 @@ extension MacTerminalSurfaceView {
               boundsSize.width.isFinite, boundsSize.height.isFinite else {
             return nil
         }
-        let safeScale = max(1.0, backingScale.isFinite ? backingScale : 2.0)
+        let safeScale = (backingScale.isFinite && backingScale > 0) ? max(1.0, backingScale) : 2.0
         let effectiveFont = font ?? presentationState.layout.font
         var effectiveInsets = overrideInsets ?? contentInsets
-        if let bar = findBarView, !bar.isHidden {
+        let barTop = activeFindBarTopInset()
+        if barTop > 0 {
             // Both the Metal transform and parser grid use this top-down point inset.
-            effectiveInsets.top = max(effectiveInsets.top, ceil(bar.frame.maxY) + 6)
+            effectiveInsets.top = max(effectiveInsets.top, barTop)
         }
-        let metrics = Self.computeCellMetrics(for: effectiveFont, backingScale: safeScale)
-        let drawableSize = TerminalPixelSize(
-            width: max(1, Int((boundsSize.width * safeScale).rounded())),
-            height: max(1, Int((boundsSize.height * safeScale).rounded()))
-        )
-        let grid = TerminalLayoutSnapshot.computeGridDimensions(
-            drawableSize: drawableSize,
-            scale: safeScale,
-            cellMetrics: metrics,
-            contentInsets: effectiveInsets
-        )
         layoutRevisionCounter &+= 1
-        return TerminalLayoutSnapshot(
+        return MacTerminalLayoutCalculator.layoutSnapshot(
             revision: layoutRevisionCounter,
-            drawableSize: drawableSize,
-            scale: safeScale,
-            cellMetrics: metrics,
-            columns: max(2, grid.columns),
-            rows: max(1, grid.rows),
+            boundsSize: boundsSize,
+            backingScale: safeScale,
+            font: effectiveFont,
             contentInsets: effectiveInsets,
             subrowOffset: 0
         )
@@ -257,9 +267,8 @@ extension MacTerminalSurfaceView {
         let safeScale = max(1.0, scale)
         layer.contentsScale = safeScale
         layer.frame = frame
-        let drawableW = max(1.0, (frame.width * safeScale).rounded())
-        let drawableH = max(1.0, (frame.height * safeScale).rounded())
-        layer.drawableSize = CGSize(width: drawableW, height: drawableH)
+        let px = MacTerminalLayoutCalculator.drawablePixelSize(for: frame.size, backingScale: safeScale)
+        layer.drawableSize = CGSize(width: max(1, px.width), height: max(1, px.height))
         return layer
     }
 
@@ -279,9 +288,8 @@ extension MacTerminalSurfaceView {
         layerConfiguration.apply(to: freshLayer)
         freshLayer.contentsScale = scale
         freshLayer.frame = CGRect(origin: .zero, size: bounds.size)
-        let wPx = max(1.0, (bounds.width * scale).rounded())
-        let hPx = max(1.0, (bounds.height * scale).rounded())
-        freshLayer.drawableSize = CGSize(width: wPx, height: hPx)
+        let px = MacTerminalLayoutCalculator.drawablePixelSize(for: bounds.size, backingScale: scale)
+        freshLayer.drawableSize = CGSize(width: max(1, px.width), height: max(1, px.height))
 
         let previousView = metalBackingView
         let freshView = MacTerminalDirectMetalBackingView(
@@ -316,15 +324,37 @@ extension MacTerminalSurfaceView {
 
     func syncCurrentMetalLayerGeometry(boundsSize: CGSize, backingScale: Double) {
         let safeScale = max(1.0, backingScale)
+        let targetFrame = NSRect(origin: .zero, size: boundsSize)
+        let targetLayerFrame = CGRect(origin: .zero, size: boundsSize)
+        let px = MacTerminalLayoutCalculator.drawablePixelSize(for: boundsSize, backingScale: safeScale)
+        let targetDrawableSize = CGSize(width: px.width, height: px.height)
+
+        let backingNeedsUpdate = metalBackingView.map { $0.frame != targetFrame } ?? false
+        let layerNeedsUpdate: Bool
+        if let activeLayer = currentMetalLayer {
+            layerNeedsUpdate = activeLayer.contentsScale != safeScale
+                || activeLayer.frame != targetLayerFrame
+                || activeLayer.drawableSize != targetDrawableSize
+        } else {
+            layerNeedsUpdate = false
+        }
+        guard backingNeedsUpdate || layerNeedsUpdate else { return }
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        metalBackingView?.frame = NSRect(origin: .zero, size: boundsSize)
-        if let activeLayer = currentMetalLayer {
-            activeLayer.contentsScale = safeScale
-            activeLayer.frame = CGRect(origin: .zero, size: boundsSize)
-            let drawableW = boundsSize.width >= 1 ? max(1.0, (boundsSize.width * safeScale).rounded()) : 0
-            let drawableH = boundsSize.height >= 1 ? max(1.0, (boundsSize.height * safeScale).rounded()) : 0
-            activeLayer.drawableSize = CGSize(width: drawableW, height: drawableH)
+        if backingNeedsUpdate {
+            metalBackingView?.frame = targetFrame
+        }
+        if layerNeedsUpdate, let activeLayer = currentMetalLayer {
+            if activeLayer.contentsScale != safeScale {
+                activeLayer.contentsScale = safeScale
+            }
+            if activeLayer.frame != targetLayerFrame {
+                activeLayer.frame = targetLayerFrame
+            }
+            if activeLayer.drawableSize != targetDrawableSize {
+                activeLayer.drawableSize = targetDrawableSize
+            }
         }
         CATransaction.commit()
     }
@@ -352,17 +382,61 @@ extension MacTerminalSurfaceView {
     private func handleBoundsGeometryChanged(boundsSize: CGSize) {
         let scale = currentBackingScale()
         syncCurrentMetalLayerGeometry(boundsSize: boundsSize, backingScale: scale)
-        guard let nextSnapshot = computeLayoutSnapshot(boundsSize: boundsSize, backingScale: scale) else {
-            var nextPolicy = surfacePolicy
-            nextPolicy.drawableSize = .zero
-            updateSurfacePolicy(nextPolicy)
+        guard boundsSize.width >= 1, boundsSize.height >= 1,
+              boundsSize.width.isFinite, boundsSize.height.isFinite else {
+            lastStandaloneGeometryKey = nil
+            if !surfacePolicy.drawableSize.isEmpty {
+                var nextPolicy = surfacePolicy
+                nextPolicy.drawableSize = .zero
+                updateSurfacePolicy(nextPolicy)
+            }
             return
         }
+
+        let barTop = activeFindBarTopInset()
+        if defersLayoutToHost {
+            // Host (`SSHShellView`) is the sole layout snapshot owner.
+            // 1. Recover drawable policy if returning from `.zero` bounds to valid bounds.
+            let recoveryScale = window != nil ? scale : presentationState.layout.layout.scale
+            let expectedDrawable = MacTerminalLayoutCalculator.drawablePixelSize(for: boundsSize, backingScale: recoveryScale)
+            if surfacePolicy.drawableSize.isEmpty && !expectedDrawable.isEmpty {
+                var nextPolicy = surfacePolicy
+                nextPolicy.drawableSize = expectedDrawable
+                updateSurfacePolicy(nextPolicy)
+            }
+            // 2. Report surface-owned find-bar top inset changes without recomputing layout locally.
+            if abs(barTop - lastAppliedFindBarTopInset) > 1e-4 {
+                lastAppliedFindBarTopInset = barTop
+                eventDelegate?.terminalView(self, didChangeReservedTopInset: barTop)
+            }
+            return
+        }
+
+        var effectiveInsets = contentInsets
+        if barTop > 0 {
+            effectiveInsets.top = max(effectiveInsets.top, barTop)
+        }
+        let geometryKey = StandaloneLayoutGeometryKey(
+            widthBits: Double(boundsSize.width).bitPattern,
+            heightBits: Double(boundsSize.height).bitPattern,
+            scaleBits: scale.bitPattern,
+            font: presentationState.layout.font,
+            contentInsets: effectiveInsets,
+            fontRegistryGeneration: MacTerminalLayoutCalculator.fontRegistryGeneration
+        )
+        if lastStandaloneGeometryKey == geometryKey && !surfacePolicy.drawableSize.isEmpty {
+            return
+        }
+        guard let nextSnapshot = computeLayoutSnapshot(boundsSize: boundsSize, backingScale: scale) else {
+            return
+        }
+        lastStandaloneGeometryKey = geometryKey
         guard hasGeometryChanged(for: nextSnapshot) else { return }
 
         var nextLayoutPresentation = presentationState.layout
         nextLayoutPresentation.layout = nextSnapshot
         applyLayout(nextLayoutPresentation)
+        lastStandaloneGeometryKey = geometryKey
         eventDelegate?.terminalView(self, didChangeLayout: nextSnapshot)
     }
 
@@ -393,7 +467,7 @@ extension MacTerminalSurfaceView {
 
     // MARK: - NSAccessibility Bridge (Read-Only from TerminalPresentedSnapshot)
 
-    open override func isAccessibilityElement() -> Bool { true }
+    open override func isAccessibilityElement() -> Bool { !defersLayoutToHost }
     open override func accessibilityRole() -> NSAccessibility.Role? { accessibilityAdapter.accessibilityRole() }
     open override func accessibilityLabel() -> String? { accessibilityAdapter.accessibilityLabel() }
     open override func accessibilityValue() -> Any? { accessibilityAdapter.accessibilityValue(for: latestPresentedSnapshot) }

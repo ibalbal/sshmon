@@ -145,6 +145,7 @@ public struct TerminalSessionPlatformCallbacks: Sendable {
     public var notification: (@Sendable (_ title: String, _ body: String) -> Void)?
     public var sizeChanged: (@Sendable (TerminalSize) -> Void)?
     public var inputFollowRequested: (@MainActor @Sendable () -> Void)?
+    public var hasFractionalScrollOffset: (@MainActor @Sendable () -> Bool)?
     public var reconnectFailed: (@Sendable (AirTTYConnError) -> Void)?
     public var commandFinished: (@Sendable (TerminalCommandCompletion) -> Void)?
 
@@ -154,12 +155,14 @@ public struct TerminalSessionPlatformCallbacks: Sendable {
         sizeChanged: (@Sendable (TerminalSize) -> Void)? = nil,
         reconnectFailed: (@Sendable (AirTTYConnError) -> Void)? = nil,
         inputFollowRequested: (@MainActor @Sendable () -> Void)? = nil,
+        hasFractionalScrollOffset: (@MainActor @Sendable () -> Bool)? = nil,
         commandFinished: (@Sendable (TerminalCommandCompletion) -> Void)? = nil
     ) {
         self.clipboardCopy = clipboardCopy
         self.notification = notification
         self.sizeChanged = sizeChanged
         self.inputFollowRequested = inputFollowRequested
+        self.hasFractionalScrollOffset = hasFractionalScrollOffset
         self.reconnectFailed = reconnectFailed
         self.commandFinished = commandFinished
     }

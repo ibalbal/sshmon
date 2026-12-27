@@ -72,6 +72,7 @@ final class SSHTerminalSession: Identifiable, MacTerminalBroadcastBarrierOwning 
     @ObservationIgnored var lastObservedRouteKind: AirTTYRouteKind?
     @ObservationIgnored var lastDeliveredQuotaHint: TerminalQuotaHint?
     @ObservationIgnored var coreGeneration: UInt64 = 0
+    @ObservationIgnored var stateProjectionCount: UInt64 = 0
     @ObservationIgnored var bellTask: Task<Void, Never>?
     @ObservationIgnored var bellToken = UUID()
     @ObservationIgnored private var preferencesObservation: NotificationObserverToken?

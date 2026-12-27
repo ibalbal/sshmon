@@ -1,14 +1,16 @@
 #if os(macOS)
 import AppKit
 import Foundation
+import os
 
 /// VoiceOver / `NSAccessibility` adapter driven strictly by `TerminalPresentedSnapshot`
 /// (P2-00 §5.2.1; P2-05C §3.2, §4.2 #6).
 ///
 /// Guarantees:
 /// - Zero live `Terminal` access and zero duplicate text/layout calculations.
-/// - Emits `.valueChanged` ONLY when `textContentRevision` advances or session identity / availability
-///   changes — cursor blink phase changes and pure theme color updates NEVER trigger VoiceOver spam.
+/// - Emits `.valueChanged` ONLY when VoiceOver (or an injected accessibility observer) is active AND
+///   `textContentRevision` advances or session identity / availability changes — cursor blink phase
+///   changes, pure theme color updates, and VoiceOver-off typing NEVER trigger AX spam.
 /// - Immediately clears exposed text when `snapshot` becomes `nil` (unbind or logout revocation).
 @MainActor
 public final class MacTerminalAccessibilityAdapter {
@@ -18,24 +20,56 @@ public final class MacTerminalAccessibilityAdapter {
     public var statusDescription: String?
 
     private let postNotification: NotificationPoster
+    private let activeChecker: (@Sendable () -> Bool)?
+    private let voiceOverEnabledLock = OSAllocatedUnfairLock(initialState: false)
+    private var voiceOverObservation: NSKeyValueObservation?
     private var hasSyncedSnapshot = false
     private var lastSessionID: UInt64 = 0
     private var lastTextContentRevision: UInt64 = 0
     private var lastSelection: TerminalSelectionRange?
 
-    public init(
-        postNotification: @escaping NotificationPoster = { view, notification in
-            NSAccessibility.post(element: view, notification: notification)
+    /// Thread-safe fast gate checked on the render/GPU callback thread before enqueueing a main-queue
+    /// accessibility sync hop: `false` when VoiceOver is disabled in production (zero main-queue wakeup).
+    nonisolated public var needsPresentedSnapshotSync: Bool {
+        if let activeChecker {
+            return activeChecker()
         }
+        return voiceOverEnabledLock.withLock { $0 }
+    }
+
+    public init(
+        postNotification: NotificationPoster? = nil,
+        isAccessibilityActive: (@Sendable () -> Bool)? = nil
     ) {
-        self.postNotification = postNotification
+        if let postNotification {
+            self.postNotification = postNotification
+            self.activeChecker = isAccessibilityActive ?? { true }
+        } else {
+            self.postNotification = { view, notification in
+                NSAccessibility.post(element: view, notification: notification)
+            }
+            self.activeChecker = isAccessibilityActive
+            if isAccessibilityActive == nil {
+                let lock = self.voiceOverEnabledLock
+                lock.withLock { $0 = NSWorkspace.shared.isVoiceOverEnabled }
+                self.voiceOverObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled, options: [.new]) { workspace, _ in
+                    let enabled = workspace.isVoiceOverEnabled
+                    lock.withLock { $0 = enabled }
+                }
+            }
+        }
+    }
+
+    deinit {
+        voiceOverObservation?.invalidate()
     }
 
     // MARK: - Change Notification Gate
 
     /// Compares `snapshot` against the last notified state and posts VoiceOver notifications
-    /// strictly on meaningful visible text or selection changes.
+    /// strictly on meaningful visible text or selection changes when accessibility is active.
     public func sync(snapshot: TerminalPresentedSnapshot?, view: NSView) {
+        let shouldPost = needsPresentedSnapshotSync
         guard let snapshot else {
             let hadContent = hasSyncedSnapshot
             let hadSelection = lastSelection != nil
@@ -43,6 +77,7 @@ public final class MacTerminalAccessibilityAdapter {
             lastSessionID = 0
             lastTextContentRevision = 0
             lastSelection = nil
+            guard shouldPost else { return }
             if hadContent {
                 postNotification(view, .valueChanged)
             }
@@ -52,6 +87,7 @@ public final class MacTerminalAccessibilityAdapter {
             return
         }
 
+        guard shouldPost else { return }
         let valueChanged = !hasSyncedSnapshot
             || snapshot.sessionID != lastSessionID
             || snapshot.textContentRevision != lastTextContentRevision
@@ -158,8 +194,12 @@ public final class MacTerminalAccessibilityAdapter {
         let segments = lineUTF16Segments(in: snapshot)
         guard !segments.isEmpty else { return 0 }
         for (lineIndex, seg) in segments.enumerated() {
-            let end = seg.range.location + seg.range.length
-            if index <= end {
+            let segEnd = seg.range.location + seg.range.length
+            if index < segEnd {
+                return lineIndex
+            }
+            let nextStart = (lineIndex + 1 < segments.count) ? segments[lineIndex + 1].range.location : Int.max
+            if index < nextStart {
                 return lineIndex
             }
         }
@@ -173,58 +213,81 @@ public final class MacTerminalAccessibilityAdapter {
         return segments[line].range
     }
 
+    public func accessibilityTerminalRect(
+        for range: NSRange,
+        in snapshot: TerminalPresentedSnapshot?
+    ) -> TerminalRect? {
+        guard let snapshot else { return nil }
+        let segments = lineUTF16Segments(in: snapshot)
+        guard !segments.isEmpty, range.location != NSNotFound else {
+            return snapshot.clipRect
+        }
+
+        let targetStart = max(0, range.location)
+        if range.length <= 0 {
+            let lineIndex = accessibilityLine(for: targetStart, in: snapshot)
+            let seg = segments[min(lineIndex, segments.count - 1)]
+            let localOffset = max(0, min(seg.range.length, targetStart - seg.range.location))
+            let col = min(max(0, snapshot.layout.columns - 1), seg.line.column(forUTF16Offset: localOffset))
+            let rect = seg.line.rect(forColumnRange: col..<(col + 1), layout: snapshot.layout)
+                .intersection(snapshot.clipRect)
+            if !rect.isEmpty { return rect }
+            return snapshot.insertionPointRect ?? snapshot.clipRect
+        }
+
+        let targetEnd = targetStart + range.length
+        var unionRect: TerminalRect?
+
+        for (lineIndex, seg) in segments.enumerated() {
+            let segStart = seg.range.location
+            let segEnd = seg.range.location + seg.range.length
+            let nextStart = (lineIndex + 1 < segments.count) ? segments[lineIndex + 1].range.location : segEnd
+            // 1. Half-open intersection with line text [segStart, segEnd).
+            if segEnd > segStart && targetEnd > segStart && targetStart < segEnd {
+                let localStart = max(0, targetStart - segStart)
+                let localEnd = min(seg.range.length, targetEnd - segStart)
+                if localStart < localEnd {
+                    let startCol = seg.line.column(forUTF16Offset: localStart)
+                    let endCol = max(startCol + 1, seg.line.column(forUTF16Offset: localEnd))
+                    let rect = seg.line.rect(forColumnRange: startCol..<endCol, layout: snapshot.layout)
+                        .intersection(snapshot.clipRect)
+                    if !rect.isEmpty { unionRect = Self.union(unionRect, rect) }
+                }
+            }
+            // 2. Independently, half-open intersection with hard '\n' separator [segEnd, nextStart).
+            if nextStart > segEnd && targetEnd > segEnd && targetStart < nextStart {
+                let endCol = min(
+                    max(0, snapshot.layout.columns - 1),
+                    seg.line.column(forUTF16Offset: seg.range.length)
+                )
+                let rect = seg.line.rect(forColumnRange: endCol..<(endCol + 1), layout: snapshot.layout)
+                    .intersection(snapshot.clipRect)
+                if !rect.isEmpty { unionRect = Self.union(unionRect, rect) }
+            }
+        }
+
+        if let unionRect {
+            return unionRect
+        }
+        return snapshot.insertionPointRect ?? snapshot.clipRect
+    }
+
+    private static func union(_ existing: TerminalRect?, _ next: TerminalRect) -> TerminalRect {
+        guard let existing else { return next }
+        let minX = min(existing.minX, next.minX)
+        let minY = min(existing.minY, next.minY)
+        let maxX = max(existing.maxX, next.maxX)
+        let maxY = max(existing.maxY, next.maxY)
+        return TerminalRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
     public func accessibilityFrame(
         for range: NSRange,
         in snapshot: TerminalPresentedSnapshot?,
         view: MacTerminalSurfaceView
     ) -> NSRect {
-        guard let snapshot else { return .zero }
-        let segments = lineUTF16Segments(in: snapshot)
-        guard !segments.isEmpty else {
-            return view.screenRect(fromTerminalRect: snapshot.clipRect)
-        }
-        guard range.location != NSNotFound else {
-            return view.screenRect(fromTerminalRect: snapshot.clipRect)
-        }
-
-        let targetStart = max(0, range.location)
-        let targetEnd = max(targetStart, targetStart + max(0, range.length))
-        var unionRect: TerminalRect?
-
-        for seg in segments {
-            let segStart = seg.range.location
-            let segEnd = seg.range.location + seg.range.length
-            if targetEnd < segStart || (targetStart > segEnd && range.length > 0) {
-                continue
-            }
-            if range.length == 0 && (targetStart < segStart || targetStart > segEnd) {
-                continue
-            }
-            let localStart = max(0, targetStart - segStart)
-            let localEnd = max(localStart, min(seg.range.length, targetEnd - segStart))
-            let startCol = seg.line.column(forUTF16Offset: localStart)
-            let endCol = max(startCol + 1, seg.line.column(forUTF16Offset: max(localStart, localEnd)))
-            let rect = seg.line.rect(forColumnRange: startCol..<endCol, layout: snapshot.layout)
-                .intersection(snapshot.clipRect)
-            guard !rect.isEmpty else { continue }
-            if let existing = unionRect {
-                let minX = min(existing.minX, rect.minX)
-                let minY = min(existing.minY, rect.minY)
-                let maxX = max(existing.maxX, rect.maxX)
-                let maxY = max(existing.maxY, rect.maxY)
-                unionRect = TerminalRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-            } else {
-                unionRect = rect
-            }
-        }
-
-        if let unionRect {
-            return view.screenRect(fromTerminalRect: unionRect)
-        }
-        if let insertion = snapshot.insertionPointRect {
-            return view.screenRect(fromTerminalRect: insertion)
-        }
-        return view.screenRect(fromTerminalRect: snapshot.clipRect)
+        guard let rect = accessibilityTerminalRect(for: range, in: snapshot) else { return .zero }
+        return view.screenRect(fromTerminalRect: rect)
     }
 
     public func accessibilityInsertionPointRect(

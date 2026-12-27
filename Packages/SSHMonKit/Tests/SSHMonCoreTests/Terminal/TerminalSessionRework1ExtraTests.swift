@@ -208,12 +208,12 @@ final class TerminalSessionRework1ExtraTests: XCTestCase {
         let scheduler = ManualTerminalSessionScheduler()
         let demand = DemandLatch()
         let fake = FakeTerminalPTYTransport(
-            script: [.attached(makeTestAttachedInfo(sessionID: "sess-b8-extra"))],
+            script: [.attached(makeTestAttachedInfo(sessionID: "sess-b8-extra")), .controlChanged(Self.controllerState)],
             onDemand: { demand.signal() }
         )
         let session = makeCore(transport: fake, scheduler: scheduler, framePublishInterval: .milliseconds(16))
         session.start()
-        await demand.wait(count: 2)
+        await demand.wait(count: 3)
         await session.waitUntilParserProcessed()
         await scheduler.advance(by: .milliseconds(16))
         await session.waitUntilParserProcessed()
@@ -233,7 +233,7 @@ final class TerminalSessionRework1ExtraTests: XCTestCase {
         ] {
             await fake.inject(ev)
         }
-        await demand.wait(count: 8)
+        await demand.wait(count: 9)
         await session.waitUntilParserProcessed()
 
         // Feedback and state wait for the same frame.

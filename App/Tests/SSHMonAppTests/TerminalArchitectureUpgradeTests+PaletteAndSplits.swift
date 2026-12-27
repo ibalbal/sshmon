@@ -54,7 +54,22 @@ extension TerminalArchitectureUpgradeTests {
         companionPane.terminal.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
         companionPane.refreshDimensions()
 
-        let companionPTY = try await nextAirTTYTestEvent(service.openedPTYHandles, "companion PTY open")
+        let companionPTY: FakePTYHandle
+        if let existing = service.openedPTYRequests.first(where: { $0.labels["paneId"] == companionPane.id.uuidString }),
+           let handle = service.ptyHandles[existing.sessionID] {
+            companionPTY = handle
+        } else {
+            var matched: FakePTYHandle?
+            while matched == nil {
+                let candidate = try await nextAirTTYTestEvent(service.openedPTYHandles, "companion PTY open")
+                if service.openedPTYRequests.contains(where: {
+                    $0.sessionID == candidate.sessionID && $0.labels["paneId"] == companionPane.id.uuidString
+                }) {
+                    matched = candidate
+                }
+            }
+            companionPTY = try XCTUnwrap(matched)
+        }
         await service.emitRouteUpdate(route, forSession: companionPTY.sessionID)
         await service.emitStateUpdate(.connected, forSession: companionPTY.sessionID)
         try await waitForAirTTYTerminalState("companion connected") { companionPane.status == .connected }

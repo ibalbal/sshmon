@@ -63,10 +63,12 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
         }
         if let linkError = session.linkError { return .linkFailed(linkError) }
         if session.isHistoryOnly { return .historyOnly }
-        if session.isConnecting { return .loading("正在启动本机终端…") }
+        if session.isConnecting && !session.isAwaitingInitialControlClaim {
+            return .loading("正在启动本机终端…")
+        }
         if case .reconnecting(let attempt, _) = session.sessionState?.link { return .reconnecting(attempt) }
         if case .daemonRestarting = session.sessionState?.link { return .loading("本地后台服务正在重启…") }
-        if session.isObserverReadOnly {
+        if session.isObserverReadOnly && !session.isAwaitingInitialControlClaim {
             return .observer(
                 holder: session.sessionState?.controllerDeviceName,
                 requesting: session.isRequestingControl,

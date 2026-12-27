@@ -67,7 +67,7 @@ public final class TerminalStateGuard: Sendable {
         let contentRevision: UInt64
         let eraseRevision: UInt64
         let lastMutationTime: ContinuousClock.Instant?
-        let changedRowCount: Int
+        let parserContentRevision: UInt64
     }
 
     /// Monotonic process-unique source identifier (immune to malloc/pointer ABA reuse).
@@ -95,9 +95,9 @@ public final class TerminalStateGuard: Sendable {
         let images = TerminalGuardImages()
         var cellMetrics: TerminalCellMetrics = .default
         var contentRevision: UInt64 = 1
+        var parserContentRevision: UInt64 = 0
         var eraseRevision: UInt64 = 0
         var lastMutationTime: ContinuousClock.Instant?
-        var changedRowCount: Int = 0
         var latestSearchGeneration: UInt64 = 0
         var paletteForceBump = false
         var readingContent = false
@@ -237,7 +237,6 @@ public final class TerminalStateGuard: Sendable {
             let outcome = try body(terminal)
             didChange = outcome.changed
             if didChange {
-                owner.changedRowCount = 0
                 owner.contentRevision &+= 1
             }
             deferredCleanup = owner.drainRetiredResources()
@@ -252,11 +251,8 @@ public final class TerminalStateGuard: Sendable {
             if terminal.consumePendingDestructiveErase() {
                 owner.eraseRevision &+= 1
             }
-            if let range = terminal.getUpdateRange() {
-                owner.changedRowCount = max(0, min(terminal.rows, range.endY - range.startY + 1))
+            if terminal.getUpdateRange() != nil {
                 terminal.clearUpdateRange()
-            } else {
-                owner.changedRowCount = 0
             }
         }
         let forcePalette = owner.paletteForceBump
@@ -264,6 +260,7 @@ public final class TerminalStateGuard: Sendable {
         _ = owner.palette.publishIfDirty(from: terminal, forceRevisionBump: forcePalette)
         terminal.advanceSemanticRevisionIfNeededLocked()
         owner.contentRevision &+= 1
+        owner.parserContentRevision &+= 1
         owner.lastMutationTime = ContinuousClock.now
         let cleanup = owner.drainRetiredResources()
         // Coalesce wakeups while DEC 2026 sync output is active; end/expiry/resize always wakes.
@@ -418,7 +415,7 @@ public final class TerminalStateGuard: Sendable {
             contentRevision: owner.contentRevision,
             eraseRevision: owner.eraseRevision,
             lastMutationTime: owner.lastMutationTime,
-            changedRowCount: owner.changedRowCount
+            parserContentRevision: owner.parserContentRevision
         )
     }
 

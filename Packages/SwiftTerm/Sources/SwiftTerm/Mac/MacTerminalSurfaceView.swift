@@ -35,6 +35,10 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
     let handoffCoordinator: MacRenderThreadHandoffCoordinator
     var metalBackingView: MacTerminalDirectMetalBackingView?
     var layoutRevisionCounter: UInt64 = 0
+    /// When `true`, an enclosing host view (e.g. `SSHShellView`) owns layout calculation and drives `applyLayout(_:)`.
+    public var defersLayoutToHost: Bool = false
+    var lastAppliedFindBarTopInset: Double = 0
+    var lastStandaloneGeometryKey: StandaloneLayoutGeometryKey?
     private var presentedBindingIdentity: TerminalBindingIdentity = .unbound
 
     public internal(set) var presentationState: TerminalPresentationState
@@ -53,6 +57,8 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
     public var renderDiagnostics: TerminalRenderDiagnosticsSnapshot { renderSurface.diagnostics.snapshot() }
     public var currentLayoutSnapshot: TerminalLayoutSnapshot { presentationState.layout.layout }
     public var isFindBarVisible: Bool { findBarView.map { !$0.isHidden } ?? false }
+    /// Surface-owned top inset reservation in points (e.g. visible find bar height) reported to the host.
+    public var reservedTopInsetPoints: Double { activeFindBarTopInset() }
 
     public var attachedWindowRenderThread: TerminalWindowRenderThread? {
         handoffCoordinator.currentTargetThread
@@ -91,26 +97,13 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
         )
 
         let initialScale: Double = 2.0
-        let initialMetrics = Self.computeCellMetrics(for: presentation.layout.font, backingScale: initialScale)
         let resolvedLayout: TerminalLayoutSnapshot
         if frameRect.width >= 1, frameRect.height >= 1 {
-            let drawable = TerminalPixelSize(
-                width: max(1, Int((frameRect.width * initialScale).rounded())),
-                height: max(1, Int((frameRect.height * initialScale).rounded()))
-            )
-            let grid = TerminalLayoutSnapshot.computeGridDimensions(
-                drawableSize: drawable,
-                scale: initialScale,
-                cellMetrics: initialMetrics,
-                contentInsets: presentation.layout.layout.contentInsets
-            )
-            resolvedLayout = TerminalLayoutSnapshot(
+            resolvedLayout = MacTerminalLayoutCalculator.layoutSnapshot(
                 revision: max(1, presentation.layout.layout.revision),
-                drawableSize: drawable,
-                scale: initialScale,
-                cellMetrics: initialMetrics,
-                columns: max(2, grid.columns),
-                rows: max(1, grid.rows),
+                boundsSize: frameRect.size,
+                backingScale: initialScale,
+                font: presentation.layout.font,
                 contentInsets: presentation.layout.layout.contentInsets,
                 subrowOffset: 0
             )
@@ -189,19 +182,15 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
         isolatedDrawableSource.setOnSlotAvailable {
             invalidationRef.invalidate(.retry)
         }
+        let adapterRef = self.accessibilityAdapter
         surface.onPresentedSnapshot = { _ in
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { weakBox.view?.syncPresentedSnapshotAccessibility() }
-            } else {
-                DispatchQueue.main.async { weakBox.view?.syncPresentedSnapshotAccessibility() }
-            }
+            guard adapterRef.needsPresentedSnapshotSync else { return }
+            if Thread.isMainThread { MainActor.assumeIsolated { weakBox.view?.syncPresentedSnapshotAccessibility() } }
+            else { DispatchQueue.main.async { weakBox.view?.syncPresentedSnapshotAccessibility() } }
         }
         surface.onBindingIdentityChanged = { _ in
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { weakBox.view?.syncBindingIdentity() }
-            } else {
-                DispatchQueue.main.async { weakBox.view?.syncBindingIdentity() }
-            }
+            if Thread.isMainThread { MainActor.assumeIsolated { weakBox.view?.syncBindingIdentity() } }
+            else { DispatchQueue.main.async { weakBox.view?.syncBindingIdentity() } }
         }
 
         self.layerSwapDriver = swapDriver
@@ -298,7 +287,7 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
                 status: .cleared
             )
         )
-        accessibilityAdapter.sync(snapshot: nil, view: self)
+        accessibilityAdapter.sync(snapshot: nil, view: accessibilityNotificationTarget)
     }
 
     /// Asynchronously captures the current Metal scene on the owning window's render thread
@@ -390,7 +379,7 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
     }
 
     public func applyLayout(_ layout: TerminalLayoutPresentation) {
-        var nextLayout = layout
+        var nextLayout = defersLayoutToHost ? layout : resolveLayoutWithFindBarReservation(layout)
         let layoutContentChanged = nextLayout.layout != presentationState.layout.layout
             || nextLayout.font != presentationState.layout.font
             || nextLayout.ligaturesEnabled != presentationState.layout.ligaturesEnabled
@@ -402,8 +391,9 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
             layoutRevisionCounter = max(layoutRevisionCounter, nextLayout.layout.revision)
         }
         presentationState.layout = nextLayout
-        // Keep caller-provided margins separate from the temporary find bar reservation.
-        if !isFindBarVisible { contentInsets = nextLayout.layout.contentInsets }
+        if !defersLayoutToHost { lastStandaloneGeometryKey = nil }
+        if !defersLayoutToHost, !isFindBarVisible { contentInsets = nextLayout.layout.contentInsets }
+        syncCurrentMetalLayerGeometry(boundsSize: bounds.size, backingScale: nextLayout.layout.scale)
 
         var transformChanged = false
         // The grid inset moves row zero. Clip the extra row drawn during smooth scrolling too.
@@ -491,8 +481,12 @@ open class MacTerminalSurfaceView: NSView, MacTerminalPresentationSink {
         searchTickBarView?.applyAccessibility(policy.accessibility)
     }
 
+    private var accessibilityNotificationTarget: NSView {
+        defersLayoutToHost ? (eventDelegate as? NSView ?? self) : self
+    }
+
     private func syncPresentedSnapshotAccessibility() {
-        accessibilityAdapter.sync(snapshot: latestPresentedSnapshot, view: self)
+        accessibilityAdapter.sync(snapshot: latestPresentedSnapshot, view: accessibilityNotificationTarget)
     }
 }
 #endif

@@ -18,7 +18,7 @@ public struct AirTTYLocalPTYClient: AirTTYLocalPTYLaunching, Sendable {
     public let stateDirectory: String?
     public let timeout: TimeInterval
 
-    private let negotiator = AirTTYControlNegotiator { status, failure in
+    let negotiator = AirTTYControlNegotiator { status, failure in
         MeshIPCError.apiError(
             statusCode: status,
             message: String(SSHOutputSanitizer.clean(failure.message).prefix(512))

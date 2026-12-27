@@ -221,6 +221,25 @@ public final class BufferLine: CustomDebugStringConvertible {
         return false
     }
 
+    /// True if full-row erasing this line with `eraseAttr` across `cols` columns would change any
+    /// visible cell, metadata, wrap state, image, or semantic marker.
+    func wouldChangeOnErase (cols: Int, eraseAttr: Attribute) -> Bool {
+        if images != nil || isWrapped || renderMode != .single || !(semanticMarkers?.isEmpty ?? true) {
+            return true
+        }
+        if dataSize < cols {
+            return true
+        }
+        let limit = min(cols, dataSize)
+        for i in 0..<limit {
+            let cell = data[i]
+            if cell.code != 0 || cell.attribute != eraseAttr {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Cleans up orphaned half-cells when mutating `[start..<end]` would cleave a 2-cell wide character.
     private func sanitizeWideBoundariesBeforeMutation(start: Int, end: Int) {
         guard start < end, dataSize > 0 else { return }

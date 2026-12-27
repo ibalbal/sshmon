@@ -73,10 +73,12 @@ final class TerminalSessionB1bTests: XCTestCase {
         f.core.start()
         await f.feed(.attached(makeTestAttachedInfo()), controller)
         let old = f.core.state.link
+        f.core.driver.parserQueue.suspend()
         await f.fake.inject(.attached(makeTestAttachedInfo(sessionID: "new", ptySessionID: "pty-2", replacedSession: true)))
         await f.fake.inject(controller)
         await f.demand.wait(count: f.count + 2)
-        await f.core.waitUntilParserProcessed()
+        f.core.driver.parserQueue.resume()
+        f.core.driver.parserQueue.sync {}
         XCTAssertEqual(f.core.state.link, old)
         f.core.send(.key(.init(key: .functional(.up))))
         await f.core.waitUntilParserIdle()

@@ -40,6 +40,12 @@ public final class TerminalSessionCore: Identifiable {
         access(keyPath: \.metrics)
         return scope.isLive ? publishedMetrics : .init()
     }
+    /// Low-frequency observable mirror of `metrics.parsedShellGeneration` (mutates at most once per
+    /// shell generation instead of per echoed byte).
+    public var parsedShellGeneration: UInt64? {
+        access(keyPath: \.parsedShellGeneration)
+        return scope.isLive ? publishedMetrics.parsedShellGeneration : nil
+    }
     @ObservationIgnored private var publishedHostedPTYSessionID: String?
     public var hostedPTYSessionID: String? {
         access(keyPath: \.hostedPTYSessionID)
@@ -62,6 +68,11 @@ public final class TerminalSessionCore: Identifiable {
     @ObservationIgnored var pendingControl: TerminalControlRequest?
     var waitingForControl: TerminalControlAdmission?
     @ObservationIgnored var waitingForControlDeniedSeq: UInt64 = 0
+    @ObservationIgnored var hasSubmittedInitialClaimOnWire: Bool = false
+    @ObservationIgnored var inFlightInitialClaim: (
+        expectedPTYSessionID: String,
+        task: Task<(result: TerminalControlRequestResult, startDeniedSeq: UInt64), Never>
+    )?
     var isClosePending: Bool = false
 
     let transport: any TerminalPTYTransport
@@ -203,24 +214,14 @@ public final class TerminalSessionCore: Identifiable {
         self.published = initialState
 
         let driver = TerminalSessionParserDriver(
-            id: id,
-            stateGuard: guardState,
-            transport: transport,
-            plugins: plugins,
-            initialSize: clampedSize,
-            initialOSC52Policy: appearance.osc52Policy,
-            platformCallbacks: platformCallbacks,
-            scheduler: scheduler,
-            framePublishInterval: framePublishInterval,
-            checkpoints: checkpoints,
-            checkpointing: checkpointing,
-            scope: scope,
-            hostingResolver: hostingResolver,
-            initialHostedPTYSessionID: initialHostedPTYID,
-            restorationMode: restorationMode,
+            id: id, stateGuard: guardState, transport: transport, plugins: plugins,
+            initialSize: clampedSize, initialOSC52Policy: appearance.osc52Policy,
+            platformCallbacks: platformCallbacks, scheduler: scheduler,
+            framePublishInterval: framePublishInterval, checkpoints: checkpoints,
+            checkpointing: checkpointing, scope: scope, hostingResolver: hostingResolver,
+            initialHostedPTYSessionID: initialHostedPTYID, restorationMode: restorationMode,
             hasPendingRestoreCheckpoint: checkpoint != nil,
-            dateProvider: dateProvider,
-            serializeStateOverride: serializeStateOverride
+            dateProvider: dateProvider, serializeStateOverride: serializeStateOverride
         )
         self.driver = driver
 
@@ -246,9 +247,9 @@ public final class TerminalSessionCore: Identifiable {
                 guard let self else { return }
                 self.state = self.state
                 self.receivedFeedback = .init()
-                self.lastCloseOutcome = nil
-                self.lastReconnectFailure = nil
+                self.lastCloseOutcome = nil; self.lastReconnectFailure = nil
                 self.withMutation(keyPath: \.metrics) {}
+                self.withMutation(keyPath: \.parsedShellGeneration) {}
                 self.withMutation(keyPath: \.hostedPTYSessionID) {}
             },
             onProtocolError: { _ in
@@ -287,7 +288,7 @@ public final class TerminalSessionCore: Identifiable {
         Task.detached(priority: .userInitiated) { await transport.reconnectNow() }
     }
 
-    var canQueueInput: Bool {
+    var canAcceptDirectDriverSend: Bool {
         scope.isLive && (hasStarted || (openingIntent == .new && !hasInitialRestoreCheckpoint))
     }
 
@@ -423,6 +424,7 @@ public final class TerminalSessionCore: Identifiable {
         }
         refreshControlWait()
         let metricsChanged = publishedMetrics != snapshot.metrics
+        let parsedShellGenChanged = publishedMetrics.parsedShellGeneration != snapshot.metrics.parsedShellGeneration
 
         var nextState = snapshot.state
         if shouldHideNotice(gen: snapshot.inputNoticeGen, applied: &appliedInputNoticeGen, cleared: clearedInputNoticeGen) {
@@ -465,7 +467,8 @@ public final class TerminalSessionCore: Identifiable {
         }
         let commit = { authority.lock.withLock { install() } }
         let updateHosted = { hostedPTYChanged ? self.withMutation(keyPath: \.hostedPTYSessionID, commit) : commit() }
-        let updateMetrics = { metricsChanged ? self.withMutation(keyPath: \.metrics, updateHosted) : updateHosted() }
+        let updateParsedGen = { parsedShellGenChanged ? self.withMutation(keyPath: \.parsedShellGeneration, updateHosted) : updateHosted() }
+        let updateMetrics = { metricsChanged ? self.withMutation(keyPath: \.metrics, updateParsedGen) : updateParsedGen() }
         if changed { publishState(from: published, to: nextState, install: updateMetrics) } else { updateMetrics() }
         if applied && changed { statePublishCount &+= 1 }
         if applied && snapshot.restoreToken != nil {

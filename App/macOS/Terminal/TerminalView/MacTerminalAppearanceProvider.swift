@@ -1,54 +1,20 @@
 import AppKit
 import CoreGraphics
-import CoreText
 import Foundation
 import SSHMonCore
 import SwiftTerm
 
 /// Stateless macOS terminal layout-metrics and presentation builder conforming to
 /// `MacTerminalLayoutMetrics` and `MacTerminalPresentationBuilder` (P2-00 §5.2.1, §13.4).
+/// Delegates cell-metrics and layout-snapshot calculations directly to `SwiftTerm`'s single
+/// authoritative `MacTerminalSurfaceView.computeCellMetrics` / `computeLayoutSnapshot` owner.
 @MainActor
 struct MacTerminalAppearanceProvider: MacTerminalLayoutMetrics, MacTerminalPresentationBuilder {
     func cellMetrics(
         for font: TerminalFontDescription,
         backingScale: Double
     ) -> TerminalCellMetrics {
-        let safeScale = backingScale.isFinite && backingScale > 0 ? max(1.0, backingScale) : 1.0
-        let ctFont = resolveCTFont(for: font)
-
-        let ascent = Double(CTFontGetAscent(ctFont))
-        let descent = Double(CTFontGetDescent(ctFont))
-        let leading = Double(CTFontGetLeading(ctFont))
-        let lineMult = font.lineHeightMultiplier.isFinite
-            ? min(1.5, max(1.0, font.lineHeightMultiplier))
-            : Double(SSHTerminalAppearance.lineHeight)
-
-        var glyph: CGGlyph = 0
-        var uniChar: UniChar = 0x4D // 'M'
-        let advanceWidth: Double
-        if CTFontGetGlyphsForCharacters(ctFont, &uniChar, &glyph, 1) {
-            var advance = CGSize.zero
-            CTFontGetAdvancesForGlyphs(ctFont, .horizontal, &glyph, &advance, 1)
-            advanceWidth = Double(advance.width)
-        } else {
-            advanceWidth = font.pointSize * 0.6
-        }
-
-        let snappedWidth = max(4.0, (advanceWidth * safeScale).rounded() / safeScale)
-        let rawHeight = (ascent + descent + leading) * lineMult
-        let snappedHeight = max(8.0, ceil(rawHeight * safeScale) / safeScale)
-        let baseline = max(1.0, ceil((descent + leading) * safeScale) / safeScale)
-        let underlineThickness = max(0.5, Double(CTFontGetUnderlineThickness(ctFont)))
-        let underlineOffset = abs(Double(CTFontGetUnderlinePosition(ctFont)))
-
-        return TerminalCellMetrics(
-            widthPoints: snappedWidth,
-            heightPoints: snappedHeight,
-            scale: safeScale,
-            baselinePoints: baseline,
-            underlineThicknessPoints: underlineThickness,
-            underlineOffsetPoints: max(1.0, underlineOffset)
-        )
+        MacTerminalSurfaceView.computeCellMetrics(for: font, backingScale: backingScale)
     }
 
     func layoutSnapshot(
@@ -59,29 +25,13 @@ struct MacTerminalAppearanceProvider: MacTerminalLayoutMetrics, MacTerminalPrese
         contentInsets: TerminalEdgeInsets,
         subrowOffset: Double
     ) -> TerminalLayoutSnapshot {
-        let safeScale = backingScale.isFinite && backingScale > 0 ? max(1.0, backingScale) : 1.0
-        let metrics = cellMetrics(for: font, backingScale: safeScale)
-        let widthPoints = boundsSize.width.isFinite ? max(0.0, Double(boundsSize.width)) : 0.0
-        let heightPoints = boundsSize.height.isFinite ? max(0.0, Double(boundsSize.height)) : 0.0
-        let drawableSize = TerminalPixelSize(
-            width: Int(floor(widthPoints * safeScale + 1e-6)),
-            height: Int(floor(heightPoints * safeScale + 1e-6))
-        )
-        let rawGrid = TerminalLayoutSnapshot.computeGridDimensions(
-            drawableSize: drawableSize,
-            scale: safeScale,
-            cellMetrics: metrics,
-            contentInsets: contentInsets
-        )
-        return TerminalLayoutSnapshot(
+        MacTerminalSurfaceView.computeLayoutSnapshot(
             revision: revision,
-            drawableSize: drawableSize,
-            scale: safeScale,
-            cellMetrics: metrics,
-            columns: max(2, rawGrid.columns),
-            rows: max(1, rawGrid.rows),
+            boundsSize: boundsSize,
+            backingScale: backingScale,
+            font: font,
             contentInsets: contentInsets,
-            subrowOffset: subrowOffset.isFinite ? subrowOffset : 0.0
+            subrowOffset: subrowOffset
         )
     }
 
@@ -227,28 +177,6 @@ struct MacTerminalAppearanceProvider: MacTerminalLayoutMetrics, MacTerminalPrese
         let raw = input.isDarkAppearance ? input.themeIDDark : input.themeIDLight
         let theme = TerminalColorTheme(rawValue: raw) ?? .adaptive
         return theme.palette(appIsDark: input.isDarkAppearance)
-    }
-
-    private func resolveCTFont(for font: TerminalFontDescription) -> CTFont {
-        let size = CGFloat(font.pointSize)
-        if let postScript = font.postScriptName, !postScript.isEmpty {
-            let desc = CTFontDescriptorCreateWithAttributes(
-                [kCTFontNameAttribute: postScript as CFString, kCTFontSizeAttribute: size] as CFDictionary
-            )
-            if let matched = CTFontDescriptorCreateMatchingFontDescriptor(desc, nil) {
-                return CTFontCreateWithFontDescriptor(matched, size, nil)
-            }
-        }
-        if !font.familyName.isEmpty {
-            let desc = CTFontDescriptorCreateWithAttributes(
-                [kCTFontFamilyNameAttribute: font.familyName as CFString, kCTFontSizeAttribute: size] as CFDictionary
-            )
-            if let matched = CTFontDescriptorCreateMatchingFontDescriptor(desc, nil) {
-                return CTFontCreateWithFontDescriptor(matched, size, nil)
-            }
-        }
-        return CTFontCreateUIFontForLanguage(.userFixedPitch, size, nil)
-            ?? CTFontCreateWithName("Menlo-Regular" as CFString, size, nil)
     }
 
     static func frameColor(hex: UInt32) -> TerminalFrameColor {

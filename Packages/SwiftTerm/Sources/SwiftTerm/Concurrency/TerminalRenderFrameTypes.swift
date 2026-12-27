@@ -223,6 +223,9 @@ public struct TerminalFrameUpdateHint: Equatable, Sendable {
     public var lastMutationTime: ContinuousClock.Instant?
     /// Approximate count of lines modified in the latest parser transaction (for low-volume echo detection).
     public var changedRowCount: Int
+    /// True when the latest parser transaction moved the cursor or modified the active cursor row
+    /// (distinguishes interactive echoes from off-cursor single-row background status/progress bars).
+    public var touchesCursorRow: Bool
 
     public init(
         contentRevision: UInt64 = 0,
@@ -233,7 +236,8 @@ public struct TerminalFrameUpdateHint: Equatable, Sendable {
         resizeInterruptedSyncRevision: UInt64 = 0,
         reflowGeneration: UInt64 = 0,
         lastMutationTime: ContinuousClock.Instant? = nil,
-        changedRowCount: Int = 0
+        changedRowCount: Int = 0,
+        touchesCursorRow: Bool = true
     ) {
         self.contentRevision = contentRevision
         self.bufferGeneration = bufferGeneration
@@ -244,6 +248,7 @@ public struct TerminalFrameUpdateHint: Equatable, Sendable {
         self.reflowGeneration = reflowGeneration
         self.lastMutationTime = lastMutationTime
         self.changedRowCount = changedRowCount
+        self.touchesCursorRow = touchesCursorRow
     }
 
     public static let initial = TerminalFrameUpdateHint()

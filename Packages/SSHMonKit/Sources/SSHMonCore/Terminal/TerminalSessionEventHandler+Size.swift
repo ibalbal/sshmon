@@ -55,9 +55,11 @@ extension TerminalSessionParserDriver {
 
     func handleControlChangedEvent(_ control: AirTTYPTYControlState) {
         let prevRole = previousConfirmedRole
+        let nextRole: TerminalControlRole = (control.role == .controller) ? .controller : .observer
+        let stateChanged = (state.controlState != control || state.controlRole != nextRole)
         previousConfirmedRole = control.role
         state.controlState = control
-        state.controlRole = (control.role == .controller) ? .controller : .observer
+        state.controlRole = nextRole
         if control.role == .controller {
             if prevRole == .observer {
                 // Any promotion (claim_control or auto-promotion) converges via the single resize path:
@@ -68,7 +70,9 @@ extension TerminalSessionParserDriver {
                 writer.requestControllerLayoutSync(force: false)
             }
         }
-        scheduleCoalescedPublish()
+        if stateChanged {
+            flushImmediately()
+        }
     }
 
     /// Synchronously records a remote local-window layout intent on `inputGate` (immediately visible

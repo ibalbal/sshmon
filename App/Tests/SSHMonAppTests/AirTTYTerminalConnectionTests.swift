@@ -287,7 +287,9 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         service.enqueueError(AirTTYConnError(code: .sessionNotFound, message: "Session ended"), for: .openPTY)
         await service.emitLink(.up(epoch: "after"))
         try await waitForAirTTYTerminalState("new shell connected and discard rendered") {
-            session.status == .connected && session.inputNotice == .discarded(bytes: queued.count)
+            session.status == .connected
+                && session.terminal.acceptsShellInput
+                && session.inputNotice == .discarded(bytes: queued.count)
         }
 
         XCTAssertNil(session.connectionError)

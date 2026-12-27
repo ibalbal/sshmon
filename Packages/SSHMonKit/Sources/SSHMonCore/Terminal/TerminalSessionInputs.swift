@@ -58,6 +58,12 @@ extension TerminalSessionCore {
 
     func inputFollow() -> TerminalInputFollow? {
         guard inputAppearance.scrollToBottomOnInput else { return nil }
+        if let hasFractional = driver.platformCallbacks.hasFractionalScrollOffset {
+            let scroll = stateGuard.scrollState
+            if !scroll.isUserScrolling && scroll.topLine >= scroll.bottomLine && !hasFractional() {
+                return nil
+            }
+        }
         return { [weak self, revision = scrollRevision] in
             guard let self, self.scrollRevision == revision, self.canRead,
                   !self.isDetaching, !self.isEnded, !self.driver.inputGate.isInputClosed,
@@ -68,7 +74,7 @@ extension TerminalSessionCore {
     }
 
     public func send(_ input: TerminalInput) {
-        guard !isDetaching, !isEnded, !isRestoring, canQueueInput,
+        guard !isDetaching, !isEnded, !isRestoring, canAcceptDirectDriverSend,
               !state.isHistoryOnly, restorationMode != .historyOnly else { return }
         let data: Data
         switch input {
@@ -93,7 +99,7 @@ extension TerminalSessionCore {
     }
 
     public func paste(_ text: String) {
-        guard !text.isEmpty, !isDetaching, !isEnded, !isRestoring, canQueueInput,
+        guard !text.isEmpty, !isDetaching, !isEnded, !isRestoring, canAcceptDirectDriverSend,
               !state.isHistoryOnly, restorationMode != .historyOnly else { return }
         driver.enqueueInput(.paste(text), source: inputSource, follow: inputFollow())
     }

@@ -367,16 +367,9 @@ final class TerminalSessionDeferredAndIdentityTests: XCTestCase {
         XCTAssertNil(core.hostedPTYSessionID)
         XCTAssertEqual(core.statePublishCount, 0)
 
-        // Inject .attached without advancing the 16 ms coalescing window: parser processes .attached
-        // and resolves hosting once on parserQueue while MainActor has not received a snapshot yet.
-        await transport.inject(.attached(makeTestAttachedInfo(ptySessionID: "pty-same-window", accessScope: .owner)))
-        await demand.wait(count: 2)
-        await core.waitUntilParserProcessed()
-        XCTAssertEqual(core.statePublishCount, 0, "16 ms coalescing window must still hold .attached unpublished")
-        XCTAssertEqual(core.state.link, .connecting)
-        XCTAssertNil(core.hostedPTYSessionID)
-        XCTAssertEqual(resolverCalls.withLock { $0 }, 1)
-
+        // Inject .attached immediately followed by .ended without waiting for a 16ms frame tick:
+        // .attached resolves hosting once and publishes hostedPTYSessionID immediately, and .ended
+        // preserves it without re-invoking hostingResolver.
         let observedHostedChange = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking {
             _ = core.hostedPTYSessionID
@@ -384,16 +377,20 @@ final class TerminalSessionDeferredAndIdentityTests: XCTestCase {
             observedHostedChange.withLock { $0 = true }
         }
 
-        // Inject .ended in the exact same 16 ms coalescing window so MainActor never sees .attached.
+        await transport.inject(.attached(makeTestAttachedInfo(ptySessionID: "pty-same-window", accessScope: .owner)))
+        await demand.wait(count: 2)
+        await core.waitUntilParserProcessed()
+        XCTAssertEqual(core.hostedPTYSessionID, "pty-same-window")
+        XCTAssertTrue(observedHostedChange.withLock { $0 }, "Immediate .attached publish must notify hostedPTYSessionID observers")
+        XCTAssertEqual(resolverCalls.withLock { $0 }, 1)
+
         await transport.inject(.ended(exitCode: nil, error: AirTTYConnError(code: .unreachable, message: "drop")))
         let ended = await waitUntil(core) {
             if case .ended = $0.state.link { return true }
             return false
         }
         XCTAssertTrue(ended)
-        XCTAssertEqual(core.statePublishCount, 1, ".attached and .ended must coalesce into a single MainActor publish")
         XCTAssertEqual(core.hostedPTYSessionID, "pty-same-window")
-        XCTAssertTrue(observedHostedChange.withLock { $0 }, "Coalesced snapshot must notify hostedPTYSessionID observers")
         XCTAssertEqual(resolverCalls.withLock { $0 }, 1, "hostingResolver must remain strictly single-call")
     }
 }
