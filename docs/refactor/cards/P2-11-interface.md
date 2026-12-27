@@ -1169,3 +1169,25 @@ B.10.8 的 SSE 补发完成边界、B.10.9 的冷启动与 iOS 能力
 - **注册失败**：`SMAppService.register()` 抛错时，显示横幅「无法启用后台运行：<原因>」，带「重试」，重试会再次执行注册。不再静默降级。
 - **横幅**：只有一个所有者（`netdNotices`），按优先级排列：重启和升级提示在前，待批准等在后，同时存在时都显示。
 - **删除**：`--watch-ppid` 和父进程 PID 看门狗。父进程的生命周期只剩 stdin EOF 一种机制。`go test` 下没有给出 `--state-dir` 和 `--control-socket` 时，daemon 命令拒绝运行，测试因此碰不到用户的默认路径。
+
+### 补丁 G · ACC M0 协议主版本与能力协商修订（2026-12-26 冻结，以 [`ACC-00-interface.md`](ACC-00-interface.md) 为准）
+依据：`design/mesh-membership.md` v4（D12、PB-6），用户确认无外部存量用户，采用单一主版本闸、不保留按字段猜版本的兼容降级分支。
+
+- **主版本分配、无副作用协商与提升时机**：
+  - 本机控制面协议：`ControlProtocolVersion = "3.0"`、`ControlMinProtocolVersion = "3.0"`（替代当前 `2.0`）。
+  - 对端流协议：`PeerControlProtocolVersion = "2.0"`（替代当前 `1.0`）。
+  - 协调服务端：新增无副作用 `GET /api/v1/hello` 与请求头 `AirTTY-Coordinator-Protocol: 2.0`，旧服务端或旧客户端在任何认证/注册/共享副作用前明确返回 `upgradeRequired`。
+  - **提升时机（避免主干空宣称）**：M0（`ACC-00-F/G`）仅新增 ACC 契约类型、错误码与 golden 文件，**不修改 `mesh/proto/control_protocol.go` 现行 `2.0` / `1.0` 常量**；主版本常量在 `ACC-01-I` 装配完成全部调用方迁移的同一批次中原子提升。
+- **`PEER_HELLO` / `PING_DIAG` 与业务授权拆分**：
+  - `PEER_HELLO`（传输协商）与 `PING_DIAG`（最小延迟诊断）仅需已验证对端身份、**无需 `AccessID`**，不再借用 `PEER_PTY_CTRL` 授权，不触发 60 秒确认弹窗，不占用访问配额，不泄露与当前查看方无关的主机元数据或他人会话信息。
+  - 业务流（`PEER_PTY`、`PEER_PTY_CTRL`、`PEER_SFTP`、`HOST_SSH`、`SUBNET_TCP`、`STREAM_LOCAL_PORT`、`PEER_METRICS`）在开流前必须先经 `ACCESS_REQUEST`（`RequestAccess → Pending/Wait/Cancel → Allowed(accessID)`）取得宿主签发的 `accessID` 与有效子作用域。
+- **新增必需能力按实际落地里程碑登记（不空宣称、不跨域盲目继承）**：
+  - `M1-I` 随 3.0 / 2.0 登记：控制面 `acc.remoteAccess`、`acc.accessConfirmation`；对端流 `peer.accessRequest`、`peer.accessScopedPTY`、`peer.splitCapabilities`；
+  - 后续按实现里程碑补登记：`M2` 补 `acc.membership`，`M2-R` 补 `peer.relayWake`，`M3` 补 `acc.connectionScope`；`ControlCapabilities()` 与 `PeerControlCapabilities()` 停止将仅对端/仅本机 ACC 能力跨域混装；
+  - 沿用 A.5 规则：所有影响授权边界、输入安全或隔离语义的能力均为必需，缺失即 `upgradeRequired`，绝不降级回旧 `AllowHostPTY` 布尔模型。
+- **单一主版本闸与六方向不兼容验收**：
+  - 旧 App → 新 netd（`target: app`）；新 App → 旧 netd（`target: localNetd`，复用 `NetdNotice.restartPending(featuresLimited: true)`）；
+  - 旧对端 → 新 Mac（`target: peerNetd`）；新对端 → 旧 Mac（`target: peerNetd`，在开任何业务流前提示升级对方 Mac）；
+  - 新客户端 → 旧协调服务端（`target: server`，本机工作照常，远端在副作用前失败）；
+  - 旧客户端 → 新协调服务端（`target: app`，服务端 412 拒绝，禁止借旧接口绕过审批、退役与租约）。
+- **错误语义冻结**：ACC 冻结 **19 项错误码**（18 项新增含 `totpRequired` / `twoFactorRequired`，加已有 `upgradeRequired`；`confirmationPending` 归为 `ACCESS_REQUEST` 非终态 `status: "pending"`）与全通道映射及穷举可重试分类见 `ACC-00-interface.md §3.5`；删除 `MeshDaemonController+Authentication.swift` 的 `isTOTPChallengeError` 字符串兜底。
