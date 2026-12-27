@@ -1,7 +1,6 @@
 package netd
 
 import (
-	"context"
 	"crypto/ed25519"
 	"fmt"
 	"net"
@@ -15,10 +14,14 @@ import (
 )
 
 func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, lookup PeerKeyLookup, onDirect DirectReadyHook) (*MagicSock, error) {
-	return newMagicSock(udpPort, selfNodeID, pub, priv, lookup, onDirect, nil, false)
+	return newMagicSockWithPolicy(udpPort, selfNodeID, pub, priv, lookup, onDirect, nil, false, nil)
 }
 
 func newMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, lookup PeerKeyLookup, onDirect DirectReadyHook, statusChanged func(), relayOnly bool) (*MagicSock, error) {
+	return newMagicSockWithPolicy(udpPort, selfNodeID, pub, priv, lookup, onDirect, statusChanged, relayOnly, nil)
+}
+
+func newMagicSockWithPolicy(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, lookup PeerKeyLookup, onDirect DirectReadyHook, statusChanged func(), relayOnly bool, egressPolicy bypass.EgressPolicy) (*MagicSock, error) {
 	// Bind native AF_INET (udp4) first so IPv4 LAN/STUN packets never traverse IPv4-mapped AF_INET6 [::]
 	// routes (which can fail with EHOSTUNREACH on macOS when FakeIP/TUN proxies manipulate IPv6 routing).
 	var udpConn, udp6Conn *net.UDPConn
@@ -78,15 +81,18 @@ func newMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 	}
 	m.boundIfIdx4.Store(-1)
 	m.boundIfIdx6.Store(-1)
+	m.udpEgressState.Store(defaultUDPEgressSnapshot(m.udpEgressGenSeq.Add(1)))
+	if egressPolicy != nil {
+		m.egressPolicy.Store(&egressPolicyHolder{policy: egressPolicy})
+	}
 	m.relayDialer = &websocket.Dialer{
 		HandshakeTimeout: 8 * time.Second,
 		ReadBufferSize:   32 * 1024,
 		WriteBufferSize:  32 * 1024,
-		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			c, _, err := bypass.Dial(ctx, network, addr, bypass.DialOptions{Bypass: m.bypassTUN.Load()})
-			return c, err
-		},
+		NetDialContext:   m.dialRelayWSS,
 	}
+	// Apply initial egress policy BEFORE starting any background worker loops.
+	m.RefreshBypassTUNBinding()
 
 	if statusChanged != nil {
 		m.relayStatusWake = make(chan struct{}, 1)

@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"sshmon/mesh/conn"
+	"sshmon/mesh/conn/bypass"
 	"sshmon/mesh/connsvc/openssh"
 	"sshmon/mesh/proto"
 )
@@ -53,6 +54,9 @@ func (s *Service) prepareScopedOpenSSH(ctx context.Context, entry *session, b *s
 	if b == nil {
 		return openssh.Invocation{}, nil, sshcore.ErrScopeInvalidated
 	}
+	if err := s.checkBusinessEgressForDial(b); err != nil {
+		return openssh.Invocation{}, nil, err
+	}
 	scope, generation, err := b.owner.ExternalScope()
 	if err != nil {
 		return openssh.Invocation{}, nil, err
@@ -72,6 +76,14 @@ func (s *Service) prepareScopedOpenSSH(ctx context.Context, entry *session, b *s
 	grant, token, err := newHelperGrant(scope, entry)
 	if err != nil {
 		return openssh.Invocation{}, nil, err
+	}
+	if _, ok := grant.plan.EgressDecision(); !ok && b.req.EgressMode.Valid() {
+		grant.plan = grant.plan.WithEgressDecision(bypass.DialEgressDecision{
+			Mode:                   b.req.EgressMode,
+			AllowPublicDNSFallback: b.req.AllowPublicDNSFallback,
+			AllowCoordinatorSTUN:   true,
+			CanonicalHostKey:       b.req.CanonicalHostKey,
+		})
 	}
 	cleanup = func() {
 		grant.clearAuthAll()

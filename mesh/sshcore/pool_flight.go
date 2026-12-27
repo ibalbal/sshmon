@@ -105,7 +105,7 @@ func (p *Pool) join(ctx context.Context, a dialPlan) (pc *PooledClient, err erro
 		}
 	}
 	if o != nil {
-		if o.pool != p || !o.liveLocked() {
+		if o.pool != p || !o.liveLocked() || (o.scope.retired && a.want.IsZero()) {
 			p.mu.Unlock()
 			return nil, ErrScopeInvalidated
 		}
@@ -119,7 +119,7 @@ func (p *Pool) join(ctx context.Context, a dialPlan) (pc *PooledClient, err erro
 			p.mu.Unlock()
 			return nil, ErrScopeInvalidated
 		}
-		o = p.newOwnerLocked(k, a.decl, host, port)
+		o = p.newOwnerLocked(k, a.decl, host, port, egressScopeInfoFromRequest(a.req))
 		defer func() {
 			if pc == nil {
 				o.Close()

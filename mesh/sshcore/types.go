@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"sshmon/mesh/proto"
 )
 
 // Prompt kinds emitted through PromptBroker.
@@ -177,6 +179,15 @@ type ConnectionRequest struct {
 	// DialCommand is injected by the local route planner. Only its Transport
 	// consumes it. It is outside the connection request wire format.
 	DialCommand string `json:"-"`
+	// CanonicalHostKey identifies this target for EgressPolicy lookup (ACC-00-interface.md §4.3:
+	// ServerID when present, otherwise normalized host:port). Outside wire JSON.
+	CanonicalHostKey string `json:"-"`
+	// EgressMode, AllowPublicDNSFallback, and BypassOverride carry resolved HARD-P0-5
+	// egress policy metadata outside the wire format so sshcore isolates pool keys and
+	// propagates strict semantics without duplicating policy evaluation.
+	EgressMode             proto.EgressMode     `json:"-"`
+	AllowPublicDNSFallback bool                 `json:"-"`
+	BypassOverride         proto.BypassOverride `json:"-"`
 	// ExpectedPublicKey carries declared non-secret inlineIdentity.publicKey so
 	// auth can verify legacy encrypted PEMs after passphrase decryption (B.9-3).
 	ExpectedPublicKey string `json:"-"`
