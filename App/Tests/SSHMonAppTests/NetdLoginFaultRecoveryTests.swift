@@ -109,6 +109,135 @@ final class NetdLoginFaultRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func testMacOS27LWCRSpawnFailedFallsBackToWithAppViaRealParserInsteadOfIndeterminateLoop() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let lwcrFaultOutput = """
+        gui/501/com.airtty.netd = {
+        \tactive count = 0
+        \tpath = (submitted by smd.501)
+        \ttype = Bundle
+        \tstate = spawn scheduled
+        \tbundle id = com.airtty.mac
+        \tprogram = Contents/Helpers/sshmon-netd
+        \tparent bundle version = 28
+        \targuments = {
+        \t\tContents/Helpers/sshmon-netd
+        \t}
+        \tinherited environment = {
+        \t\tSSH_AUTH_SOCK => /private/tmp/com.apple.launchd.example/Listeners
+        \t}
+        \tenvironment = {
+        \t\tTRICKY_OPEN => value = {
+        \t\tTRICKY_CLOSE => }
+        \t}
+        \tLWCR = {
+        \t\t"reqs" => {
+        \t\t\t"cdhash" => {
+        \t\t\t\t"$in" => [
+        \t\t\t\t\t0 = \t\t\t\t]
+        \t\t\t}
+        \t\t}
+        \t\t"vers" => 1
+        \t\t"comp" => 1
+        \t\t"ccat" => 0
+        \t}
+        \tdomain = gui/501 [100003]
+        \truns = 5079
+        \tlast exit code = 78: EX_CONFIG
+        \tjob state = spawn failed
+        \tproperties = partial import | runatload | resolve program | needs LWCR update | has LWCR
+        }
+        """
+        let service = LaunchctlPrintFixtureAgentService(stdout: lwcrFaultOutput)
+        let controller = MeshDaemonController(
+            isDemo: false,
+            dataRoot: netd.dataRoot,
+            ipcClient: netd.client,
+            defaults: .init(),
+            netdURLProvider: { netd.executable },
+            launchAgentController: DaemonLaunchAgentController(service: service),
+            startupTimeout: .seconds(5),
+            recoveryDelay: AirTTYRecoveryPauses(holding: true).wait
+        )
+        addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
+
+        let ready = await controller.requireDaemon(silent: false)
+
+        XCTAssertTrue(ready, controller.daemonLifecycleFeedback?.message ?? "")
+        XCTAssertEqual(controller.runMode, .withApp)
+        XCTAssertNotNil(controller.spawnedDaemon)
+        XCTAssertGreaterThanOrEqual(service.printCalls, 2, "must parse .spawnFailed and perform the corroborating 2nd launchctl print probe")
+        XCTAssertEqual(service.registerCalls, 0)
+        XCTAssertEqual(service.kickstarts, [])
+        XCTAssertEqual(try netd.launchArguments().count, 1)
+        XCTAssertFalse(controller.netdNotices.isEmpty, "managed limitation notice must remain visible in .withApp mode")
+    }
+
+    @MainActor
+    func testMacOS27LWCRRunningLaunchAgentVerifiesManagedOwnershipViaRealParser() async throws {
+        let netd = try AirTTYFakeNetd()
+        addTeardownBlock { try netd.remove() }
+        let launchdPID = Int32(AirTTYFakeNetd.launchdStatusPID)
+        let lwcrRunningOutput = """
+        gui/501/com.airtty.netd = {
+        \tactive count = 1
+        \tpath = (submitted by smd.501)
+        \ttype = Bundle
+        \tstate = running
+        \tpid = \(launchdPID)
+        \tLWCR = {
+        \t\t"reqs" => {
+        \t\t\t"cdhash" => {
+        \t\t\t\t"$in" => [
+        \t\t\t\t\t0 = \t\t\t\t]
+        \t\t\t}
+        \t\t}
+        \t\t"vers" => 1
+        \t\t"comp" => 1
+        \t\t"ccat" => 0
+        \t}
+        \truns = 1
+        \tlast exit code = (never exited)
+        \tjob state = running
+        \tproperties = runatload | has LWCR
+        }
+        """
+        let service = LaunchctlPrintFixtureAgentService(stdout: lwcrRunningOutput)
+        let ipc = ControlledAuthIPCClient()
+        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: Int(launchdPID))))
+        let controller = MeshDaemonController(
+            isDemo: false,
+            dataRoot: netd.dataRoot,
+            ipcClient: ipc,
+            defaults: .init(),
+            netdURLProvider: { netd.executable },
+            launchAgentController: DaemonLaunchAgentController(service: service),
+            startupTimeout: .seconds(5),
+            recoveryDelay: AirTTYRecoveryPauses(holding: true).wait
+        )
+        addTeardownBlock { @MainActor in await controller.shutdown() }
+
+        try FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: controller.controlSocketPath).deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let sockFD = try NetdNoticeTestFixtures.bindUnixSocket(at: controller.controlSocketPath)
+        addTeardownBlock { Darwin.close(sockFD) }
+
+        let ready = await controller.requireDaemon(silent: false)
+
+        XCTAssertTrue(ready, controller.daemonLifecycleFeedback?.message ?? "")
+        XCTAssertEqual(controller.runMode, .managed, "verifyOwnership must recognize a running macOS 27.2.1 LaunchAgent printing LWCR")
+        XCTAssertNil(controller.spawnedDaemon)
+        XCTAssertGreaterThanOrEqual(service.printCalls, 2)
+        XCTAssertEqual(service.registerCalls, 0)
+        XCTAssertEqual(service.kickstarts, [])
+        XCTAssertEqual(try netd.launchArguments(), [])
+        XCTAssertEqual(controller.netdNotices, [])
+    }
+
+    @MainActor
     func testFaultMachineHelperMissingOrRejectedTerminatesWithOriginalReasonWithoutLooping() async throws {
         // Case A: Bundled helper binary is missing.
         do {
@@ -535,5 +664,70 @@ private final class FaultScenarioIPCClient: MeshIPCClientProtocol, @unchecked Se
     func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse {
         MeshWatchTokenResponse(token: "smw_0000", createdAt: "2026-12-27T00:00:00Z")
     }
+}
+
+/// Real `SystemDaemonLaunchAgentService` backed by a sanitized `launchctl print`
+/// stdout fixture so end-to-end lifecycle tests exercise the production parser.
+private final class LaunchctlPrintFixtureAgentService: DaemonLaunchAgentServicing, @unchecked Sendable {
+    private struct Counts {
+        var printCalls = 0
+        var registerCalls = 0
+        var kickstarts: [Bool] = []
+    }
+
+    let plistName: String = DaemonLaunchAgentController.defaultPlistName
+    let isPlistBundled = true
+
+    private let status: DaemonLaunchAgentStatus
+    private let counts = OSAllocatedUnfairLock(initialState: Counts())
+    private let systemService: SystemDaemonLaunchAgentService
+
+    init(
+        status: DaemonLaunchAgentStatus = .enabled,
+        stdout: String,
+        processStartTime: @escaping @Sendable (Int32) -> (UInt64, UInt64)? = { pid in
+            (1_735_260_000 + UInt64(pid), 42_000)
+        }
+    ) {
+        self.status = status
+        let counts = self.counts
+        let payload = Data(stdout.utf8)
+        self.systemService = SystemDaemonLaunchAgentService(
+            plistName: DaemonLaunchAgentController.defaultPlistName,
+            allowsLaunchdAccess: { true },
+            isPlistBundled: { true },
+            processRunner: { args, _ in
+                if args.first == "print" {
+                    counts.withLock { $0.printCalls += 1 }
+                }
+                return LaunchctlProcessOutput(terminationReason: .exit, terminationStatus: 0, stdout: payload)
+            },
+            processStartTime: processStartTime
+        )
+    }
+
+    var printCalls: Int { counts.withLock { $0.printCalls } }
+    var registerCalls: Int { counts.withLock { $0.registerCalls } }
+    var kickstarts: [Bool] { counts.withLock { $0.kickstarts } }
+
+    func matchesPeer(_ pid: Int32, expected: DaemonLaunchAgentJobIdentity) -> Bool {
+        systemService.matchesPeer(pid, expected: expected)
+    }
+
+    func currentStatus() -> DaemonLaunchAgentStatus { status }
+
+    func currentJobState() async -> DaemonLaunchAgentJobState {
+        await systemService.currentJobState()
+    }
+
+    func register() throws {
+        counts.withLock { $0.registerCalls += 1 }
+    }
+
+    func kickstart(restarting: Bool) async throws {
+        counts.withLock { $0.kickstarts.append(restarting) }
+    }
+
+    func openLoginItemsSettings() {}
 }
 #endif
