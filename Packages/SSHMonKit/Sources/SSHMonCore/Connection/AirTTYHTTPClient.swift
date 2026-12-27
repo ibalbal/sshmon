@@ -7,9 +7,18 @@ public enum AirTTYHTTPError: Error, Sendable {
     case responseTooLarge
 }
 
+/// Transport disconnect before complete HTTP response headers were received.
+package enum AirTTYHTTPPreHeaderFailure: Error, Sendable {
+    case eof
+    case connectionReset
+}
+
 /// Synchronous check run after the socket connected and immediately before the request bytes are written
 /// (B.21 K9-4 window 2). Throwing closes the socket with nothing sent.
 package typealias AirTTYWriteGate = @Sendable () throws -> Void
+
+/// Synchronous check against the connected socket immediately before request bytes are written.
+package typealias AirTTYSocketWriteGate = @Sendable (FileDescriptorStream) throws -> Void
 
 /// One request per socket, including SSE subscriptions and upgraded streams.
 public struct AirTTYHTTPClient: Sendable {
@@ -41,18 +50,34 @@ public struct AirTTYHTTPClient: Sendable {
         timeout: TimeInterval? = nil,
         maximumWireBytes: Int? = nil,
         cancelDrain: AirTTYCancelDrainController?,
-        beforeWrite: AirTTYWriteGate? = nil
+        beforeWrite: AirTTYWriteGate? = nil,
+        requestController: AirTTYRequestController? = nil,
+        beforeSocketWrite: AirTTYSocketWriteGate? = nil
     ) async throws -> AirTTYHTTPResponse {
-        let socket = try await transport.connect()
+        let socket = try await connectSocket(requestController: requestController)
         do {
+            if let requestController { try requestController.attach(socket) }
             if let cancelDrain { try cancelDrain.attachBeforeSend(socket) }
-            if let timeout { try socket.setTimeout(timeout) }
+            if let remaining = requestController?.remainingSeconds() {
+                try socket.setTimeout(remaining)
+            } else if let timeout {
+                try socket.setTimeout(timeout)
+            }
             let request = try Self.request(method, path, headers, body, transportHeaders: socket.httpHeaders)
             try beforeWrite?()
+            try beforeSocketWrite?(socket)
+            if let requestController { try requestController.checkState() }
             if let cancelDrain { try cancelDrain.markRequestSending() }
-            try await socket.write(request)
             let input = AirTTYHTTPInput(socket: socket, maximumWireBytes: maximumWireBytes)
-            let head = try await input.readResponseHead(method: method)
+            let head: (statusCode: Int, headers: [String: String])
+            do {
+                try await socket.write(request)
+                head = try await input.readResponseHead(method: method)
+            } catch let posix as AirTTYPOSIXSocketError where posix.errno == POSIXErrorCode.ECONNRESET.rawValue {
+                throw AirTTYHTTPPreHeaderFailure.connectionReset
+            } catch AirTTYHTTPError.unexpectedEOF {
+                throw AirTTYHTTPPreHeaderFailure.eof
+            }
             if head.statusCode == 101 {
                 guard let expected = headers.first(where: { $0.key.lowercased() == "upgrade" })?.value,
                       head.headers["upgrade"]?.caseInsensitiveCompare(expected) == .orderedSame,
@@ -60,13 +85,40 @@ public struct AirTTYHTTPClient: Sendable {
                           $0.trimmingCharacters(in: .whitespaces).lowercased() == "upgrade"
                       }) == true else { throw AirTTYHTTPError.malformedResponse }
             }
+            if let requestController { try requestController.checkState() }
             if cancelDrain == nil {
                 try Task.checkCancellation()
             }
             return AirTTYHTTPResponse(statusCode: head.statusCode, headers: head.headers, socket: socket, input: input)
         } catch {
+            requestController?.detach(socket)
             socket.close()
-            throw error
+            throw requestController?.mapError(error) ?? error
+        }
+    }
+
+    private func connectSocket(requestController: AirTTYRequestController?) async throws -> FileDescriptorStream {
+        guard let requestController else { return try await transport.connect() }
+        try requestController.checkState()
+        let latch = ConnectLatch()
+        let task = Task { [transport] in
+            let result: Result<FileDescriptorStream, any Error>
+            do { result = .success(try await transport.connect()) }
+            catch { result = .failure(error) }
+            latch.complete(result)
+        }
+        let hookID = requestController.addAbortHook {
+            task.cancel()
+            latch.complete(.failure(requestController.abortError ?? CancellationError()))
+        }
+        defer { requestController.removeAbortHook(hookID) }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                latch.install(continuation)
+            }
+        } onCancel: {
+            task.cancel()
+            latch.complete(.failure(CancellationError()))
         }
     }
 

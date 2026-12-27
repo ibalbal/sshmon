@@ -13,7 +13,6 @@ import SSHMonShared
 final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked Sendable {
     enum RecordedEvent: Equatable, Sendable {
         case register
-        case unregister
         case kickstart(restarting: Bool)
     }
 
@@ -23,10 +22,11 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
     private var status: DaemonLaunchAgentStatus
     private let statusAfterRegister: DaemonLaunchAgentStatus
     private var jobState: DaemonLaunchAgentJobState
-    private var nextMockPID: Int32 = 10_000
+    private var nextMockPID: Int32
+    private let autoAdvanceJobOnKickstart: Bool
     private var registerError: (any Error)?
     private let registerHandler: (@Sendable (Int) throws -> DaemonLaunchAgentStatus)?
-    private let unregisterHandler: (@Sendable (Int) throws -> Void)?
+    private let jobStateHandler: (@Sendable (Int) async -> DaemonLaunchAgentJobState)?
     private let kickstartError: (any Error)?
     private let kickstartHandler: (@Sendable (Bool, Int) throws -> Void)?
     private var recordedEvents: [RecordedEvent] = []
@@ -34,6 +34,7 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
     /// subscriber either sees a kickstart in the log or receives it afterwards.
     private var kickstartWaiters: [UUID: AsyncStream<Bool>.Continuation] = [:]
     private var loginItemOpens = 0
+    private var jobStateQueryCount = 0
     private var calls = 0
 
     init(
@@ -41,21 +42,30 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
         status: DaemonLaunchAgentStatus,
         statusAfterRegister: DaemonLaunchAgentStatus? = nil,
         initialJobState: DaemonLaunchAgentJobState? = nil,
+        autoAdvanceJobOnKickstart: Bool = true,
         registerError: (any Error)? = nil,
         registerHandler: (@Sendable (Int) throws -> DaemonLaunchAgentStatus)? = nil,
-        unregisterHandler: (@Sendable (Int) throws -> Void)? = nil,
+        jobStateHandler: (@Sendable (Int) async -> DaemonLaunchAgentJobState)? = nil,
         kickstartError: (any Error)? = nil,
         kickstartHandler: (@Sendable (Bool, Int) throws -> Void)? = nil
     ) {
         self.bundled = bundled
         self.status = status
         self.statusAfterRegister = statusAfterRegister ?? status
-        self.jobState = initialJobState ?? (status == .enabled
-            ? .running(DaemonLaunchAgentJobIdentity(pid: 10_000, startSeconds: 1, startMicroseconds: 0))
+        let defaultPID = Int32(AirTTYFakeNetd.launchdStatusPID)
+        let resolvedJob = initialJobState ?? (status == .enabled
+            ? .running(DaemonLaunchAgentJobIdentity(pid: defaultPID, startSeconds: 1, startMicroseconds: 0))
             : .stopped)
+        self.jobState = resolvedJob
+        if case .running(let identity) = resolvedJob {
+            self.nextMockPID = max(defaultPID, identity.pid)
+        } else {
+            self.nextMockPID = defaultPID
+        }
+        self.autoAdvanceJobOnKickstart = autoAdvanceJobOnKickstart
         self.registerError = registerError
         self.registerHandler = registerHandler
-        self.unregisterHandler = unregisterHandler
+        self.jobStateHandler = jobStateHandler
         self.kickstartError = kickstartError
         self.kickstartHandler = kickstartHandler
     }
@@ -79,8 +89,16 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
     var registerCalls: Int { lock.withLock { recordedEvents.reduce(0) { $0 + ($1 == .register ? 1 : 0) } } }
     /// One entry per `kickstart`: true when it carried `-k`.
     var kickstarts: [Bool] { lock.withLock { Self.projectKickstarts(from: recordedEvents) } }
-    /// Ordered lifecycle operations (`register`, `unregister`, `kickstart`).
+    /// Ordered lifecycle operations (`register`, `kickstart`).
     var events: [RecordedEvent] { lock.withLock { recordedEvents } }
+    var jobStateCalls: Int { lock.withLock { jobStateQueryCount } }
+
+    var currentRunningPID: Int32? {
+        lock.withLock {
+            if case .running(let identity) = jobState { return identity.pid }
+            return nil
+        }
+    }
 
     /// Every kickstart, including ones that happened before the caller subscribed.
     /// `true` means the call carried `-k`. Observation cannot see `kickstarts`.
@@ -98,9 +116,8 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
         return events
     }
     var loginItemSettingsOpens: Int { lock.withLock { loginItemOpens } }
-    var unregisterCalls: Int { lock.withLock { recordedEvents.reduce(0) { $0 + ($1 == .unregister ? 1 : 0) } } }
-    /// Calls that would reach SMAppService or launchctl: status, register,
-    /// kickstart, Login Items and unregister.
+    /// Calls that would reach SMAppService or launchctl: status, job state,
+    /// register, kickstart and Login Items.
     var serviceCalls: Int { lock.withLock { calls } }
 
     /// The user approved (or revoked) the agent in Login Items.
@@ -109,7 +126,12 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
     }
 
     func setJobState(_ next: DaemonLaunchAgentJobState) {
-        lock.withLock { jobState = next }
+        lock.withLock {
+            jobState = next
+            if case .running(let identity) = next {
+                nextMockPID = max(nextMockPID, identity.pid)
+            }
+        }
     }
 
     /// Simulates launchd replacing the running job with a distinct PID/start-time instance.
@@ -136,8 +158,25 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
         }
     }
 
+    func matchesPeer(_ pid: Int32, expected: DaemonLaunchAgentJobIdentity) -> Bool {
+        lock.withLock { pid == expected.pid && jobState == .running(expected) }
+    }
     func currentJobState() async -> DaemonLaunchAgentJobState {
-        lock.withLock { jobState }
+        let (attempt, handler, current) = lock.withLock {
+            () -> (Int, (@Sendable (Int) async -> DaemonLaunchAgentJobState)?, DaemonLaunchAgentJobState) in
+            calls += 1
+            jobStateQueryCount += 1
+            return (jobStateQueryCount, jobStateHandler, jobState)
+        }
+        if let handler {
+            let next = await handler(attempt)
+            lock.withLock {
+                jobState = next
+                if case .running(let identity) = next { nextMockPID = max(nextMockPID, identity.pid) }
+            }
+            return next
+        }
+        return current
     }
 
     func register() throws {
@@ -172,8 +211,11 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
             throw error
         }
         lock.withLock {
-            if restarting || jobState == .stopped {
+            guard autoAdvanceJobOnKickstart else { return }
+            if restarting {
                 nextMockPID += 1
+                jobState = .running(DaemonLaunchAgentJobIdentity(pid: nextMockPID, startSeconds: UInt64(nextMockPID), startMicroseconds: 0))
+            } else if jobState == .stopped || jobState == .missing {
                 jobState = .running(DaemonLaunchAgentJobIdentity(pid: nextMockPID, startSeconds: UInt64(nextMockPID), startMicroseconds: 0))
             }
         }
@@ -185,26 +227,20 @@ final class AirTTYMockLaunchAgentService: DaemonLaunchAgentServicing, @unchecked
             loginItemOpens += 1
         }
     }
-
-    func unregister() async throws {
-        let (attempt, handler) = lock.withLock { () -> (Int, (@Sendable (Int) throws -> Void)?) in
-            calls += 1
-            recordedEvents.append(.unregister)
-            let count = recordedEvents.reduce(0) { $0 + ($1 == .unregister ? 1 : 0) }
-            return (count, unregisterHandler)
-        }
-        if let handler {
-            try handler(attempt)
-        }
-        lock.withLock { status = .notRegistered }
-    }
 }
 
 /// The controller's recovery waits, recorded instead of waited. With
 /// `holding`, a wait stays suspended until its task is cancelled.
 final class AirTTYRecoveryPauses: Sendable {
-    private let recorded = OSAllocatedUnfairLock<[Duration]>(initialState: [])
-    private let held = OSAllocatedUnfairLock<[AsyncStream<Void>.Continuation]>(initialState: [])
+    private struct State {
+        var pauses: [Duration] = []
+        var cancellations = 0
+        var held: [UUID: AsyncStream<Void>.Continuation] = [:]
+        var pauseWaiters: [UUID: AsyncStream<Duration>.Continuation] = [:]
+        var cancellationWaiters: [UUID: AsyncStream<Int>.Continuation] = [:]
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private let holding: Bool
 
     init(holding: Bool = false) {
@@ -212,18 +248,81 @@ final class AirTTYRecoveryPauses: Sendable {
     }
 
     deinit {
-        held.withLock { $0.forEach { $0.finish() } }
+        let (held, pauseWaiters, cancelWaiters) = state.withLock { s in
+            let result = (Array(s.held.values), Array(s.pauseWaiters.values), Array(s.cancellationWaiters.values))
+            s.held.removeAll()
+            s.pauseWaiters.removeAll()
+            s.cancellationWaiters.removeAll()
+            return result
+        }
+        held.forEach { $0.finish() }
+        pauseWaiters.forEach { $0.finish() }
+        cancelWaiters.forEach { $0.finish() }
     }
 
-    var pauses: [Duration] { recorded.withLock { $0 } }
+    var pauses: [Duration] { state.withLock { $0.pauses } }
+    var cancellationCount: Int { state.withLock { $0.cancellations } }
+
+    func pauseEvents() -> AsyncStream<Duration> {
+        let (stream, waiter) = AsyncStream<Duration>.makeStream()
+        let id = UUID()
+        let existing = state.withLock { s -> [Duration] in
+            s.pauseWaiters[id] = waiter
+            return s.pauses
+        }
+        waiter.onTermination = { [weak self] _ in
+            self?.state.withLock { _ = $0.pauseWaiters.removeValue(forKey: id) }
+        }
+        for pause in existing { waiter.yield(pause) }
+        return stream
+    }
+
+    func cancellationEvents() -> AsyncStream<Int> {
+        let (stream, waiter) = AsyncStream<Int>.makeStream()
+        let id = UUID()
+        let count = state.withLock { s -> Int in
+            s.cancellationWaiters[id] = waiter
+            return s.cancellations
+        }
+        waiter.onTermination = { [weak self] _ in
+            self?.state.withLock { _ = $0.cancellationWaiters.removeValue(forKey: id) }
+        }
+        if count > 0 { waiter.yield(count) }
+        return stream
+    }
+
+    func releaseHeld() {
+        let held = state.withLock { s -> [AsyncStream<Void>.Continuation] in
+            let current = Array(s.held.values)
+            s.held.removeAll()
+            return current
+        }
+        for continuation in held { continuation.finish() }
+    }
 
     @Sendable func wait(_ pause: Duration) async throws {
-        recorded.withLock { $0.append(pause) }
+        let waiters = state.withLock { s -> [AsyncStream<Duration>.Continuation] in
+            s.pauses.append(pause)
+            return Array(s.pauseWaiters.values)
+        }
+        for waiter in waiters { waiter.yield(pause) }
         guard holding else { return }
+        try Task.checkCancellation()
+        let id = UUID()
         let (release, continuation) = AsyncStream<Void>.makeStream()
-        held.withLock { $0.append(continuation) }
-        for await _ in release {}
-        throw CancellationError()
+        state.withLock { $0.held[id] = continuation }
+        await withTaskCancellationHandler {
+            for await _ in release {}
+        } onCancel: {
+            let (cont, count, cancelWaiters) = state.withLock { s -> (AsyncStream<Void>.Continuation?, Int, [AsyncStream<Int>.Continuation]) in
+                let pending = s.held.removeValue(forKey: id)
+                s.cancellations += 1
+                return (pending, s.cancellations, Array(s.cancellationWaiters.values))
+            }
+            cont?.finish()
+            for waiter in cancelWaiters { waiter.yield(count) }
+        }
+        if Task.isCancelled { throw CancellationError() }
     }
 }
 
@@ -274,7 +373,7 @@ struct AirTTYFakeNetd {
         printf '%s\\n' "$*" >> "\(arguments.path)"
         \(exits)
         \(preamble)
-        \(Self.serve(lock: "$3/netd.lock", socket: "$5", control: control.path, gate: publicationGate.path, parked: publicationParked.path, early: publicationExit.path))
+        \(Self.serve(lock: "$3/netd.lock", socket: "$5", control: control.path, gate: publicationGate.path, parked: publicationParked.path, early: publicationExit.path, pidFile: livePIDFile.path))
 
         """.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
@@ -283,6 +382,12 @@ struct AirTTYFakeNetd {
     private var publicationGate: URL { root.appendingPathComponent("publish-gate") }
     private var publicationParked: URL { root.appendingPathComponent("publish-parked") }
     private var publicationExit: URL { root.appendingPathComponent("publish-exit") }
+    private var livePIDFile: URL { root.appendingPathComponent("current-pid") }
+
+    func liveChildPID() -> Int32? {
+        guard let text = try? String(contentsOf: livePIDFile, encoding: .utf8) else { return nil }
+        return Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 
     /// The next launch listens on a private name and waits. `release` lets it rename
     /// onto the public socket, and that launch deletes the gate so a later start does not stop.
@@ -306,11 +411,11 @@ struct AirTTYFakeNetd {
     /// (the same order as netd's `publishControlSocket`). A gate file stops that rename once:
     /// the process writes `parked`, reads one release, then deletes the gate.
     /// `exec` keeps this process as the lock holder. Exiting before `parked` writes `early`.
-    static func serve(lock: String, socket: String, control: String, gate: String, parked: String, early: String) -> String {
+    static func serve(lock: String, socket: String, control: String, gate: String, parked: String, early: String, pidFile: String) -> String {
         """
         exec /usr/bin/perl -e '
           use Fcntl qw(:flock); use IO::Socket::UNIX; use IO::Select;
-          my ($lockpath, $sock, $ctl, $gate, $parked, $early) = @ARGV;
+          my ($lockpath, $sock, $ctl, $gate, $parked, $early, $pidfile) = @ARGV;
           my $parked_ok = 0;
           my $watch = defined $gate && -e $gate;
           END {
@@ -347,18 +452,20 @@ struct AirTTYFakeNetd {
               }
             }
           }
+          my $ptmp = $pidfile . ".tmp$$";
+          if (open(my $pf, ">", $ptmp)) { print $pf "$$\\n"; close $pf; rename($ptmp, $pidfile); }
           rename($tmp, $sock) or exit 73;
           open(my $control, "+<", $ctl) or exit 72;
           my $select = IO::Select->new(\\*STDIN, $control, $listener);
           while (1) {
             for my $ready ($select->can_read) {
               if ($ready == $listener) { my $c = $listener->accept; close $c if $c; next }
-              if ($ready == $control) { my $code = <$control>; unlink $sock; exit int($code) }
+              if ($ready == $control) { my $code = <$control>; unlink $sock; unlink $pidfile; exit int($code) }
               my $n = sysread(STDIN, my $buf, 512);
-              if (!$n) { unlink $sock; exit 0 }
+              if (!$n) { unlink $sock; unlink $pidfile; exit 0 }
             }
           }
-        ' "\(lock)" "\(socket)" "\(control)" "\(gate)" "\(parked)" "\(early)"
+        ' "\(lock)" "\(socket)" "\(control)" "\(gate)" "\(parked)" "\(early)" "\(pidFile)"
         """
     }
 
@@ -383,21 +490,39 @@ struct AirTTYFakeNetd {
         client(launchdStartsNetdFor: nil)
     }
 
-    /// The same client, where launchd's netd also answers once `agent` was
-    /// kickstarted: the fake's child exits, launchd's netd takes over.
-    func client(launchdStartsNetdFor agent: AirTTYMockLaunchAgentService?) -> MacDaemonLifecycleTests.SequencedUpgradeIPCClient {
+    /// The same client, where launchd's netd answers once `agent` is running
+    /// and the fake child no longer holds the control socket (matching netd's
+    /// `--lock-wait=forever` handoff).
+    func client(
+        launchdStartsNetdFor agent: AirTTYMockLaunchAgentService?,
+        launchdAlreadyRunning: Bool = false
+    ) -> MacDaemonLifecycleTests.SequencedUpgradeIPCClient {
         let socket = socket.path
         let reported = reported
         let fake = self
-        let client = MacDaemonLifecycleTests.SequencedUpgradeIPCClient(statuses: []) {
-            let launchdStarted = agent.map { !$0.kickstarts.isEmpty } ?? false
-            if launchdStarted {
-                var answered = reported.withLock { $0 }
-                answered.pid = Self.launchdStatusPID
-                return answered
+        let client = MacDaemonLifecycleTests.SequencedUpgradeIPCClient(
+            readinessOverride: {
+                if airTTYUnixSocketAccepts(socket) {
+                    var answered = reported.withLock { $0 }
+                    if answered.pid == 0, let pid = fake.liveChildPID() {
+                        answered.pid = Int(pid)
+                    }
+                    let id = answered.pid > 0 ? "child-\(answered.pid)" : "child-live"
+                    return MeshDaemonReadiness(status: answered, instanceID: id)
+                }
+                if let agent,
+                   launchdAlreadyRunning || !agent.kickstarts.isEmpty,
+                   let launchdPID = agent.currentRunningPID {
+                    var answered = reported.withLock { $0 }
+                    answered.pid = Int(launchdPID)
+                    return MeshDaemonReadiness(status: answered, instanceID: "launchd-\(launchdPID)")
+                }
+                throw MeshIPCError.daemonUnavailable
             }
-            guard airTTYUnixSocketAccepts(socket) else { throw MeshIPCError.daemonUnavailable }
-            return reported.withLock { $0 }
+        )
+        client.setPeerPIDProvider {
+            guard airTTYUnixSocketAccepts(socket) else { return nil }
+            return fake.liveChildPID()
         }
         client.answerRestart { confirmed in
             guard airTTYUnixSocketAccepts(socket) else { throw MeshIPCError.daemonUnavailable }

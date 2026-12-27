@@ -89,7 +89,6 @@ struct MeshTwoFactorModalSheet: View {
             HStack(spacing: 10) {
                 Button("返回", action: onCancel)
                     .buttonStyle(SettingsNeutralButtonStyle())
-                    .disabled(mesh.isBusy)
 
                 Spacer()
 

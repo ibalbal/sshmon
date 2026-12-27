@@ -401,7 +401,13 @@ private final class HostSSHStubMeshIPCClient: MeshIPCClientProtocol, @unchecked 
     private(set) var createdShares: [MeshCreateShareRequest] = []
 
     func renegotiateControl(timeout: TimeInterval) async throws {}
+    func readiness(timeout: TimeInterval) async throws -> MeshDaemonReadiness {
+        MeshDaemonReadiness(status: lock.withLock { statusToReturn }, instanceID: "host-ssh-stub-instance")
+    }
     func restart(confirmedSessions: [String], timeout: TimeInterval) async throws { throw MeshIPCError.daemonUnavailable }
+    func restart(confirmedSessions: [String], verifyingPeer: @escaping @Sendable (Int32) -> Bool, timeout: TimeInterval) async throws {
+        throw MeshIPCError.daemonUnavailable
+    }
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { statusToReturn } }
     func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { statusToReturn } }
     func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { statusToReturn } }

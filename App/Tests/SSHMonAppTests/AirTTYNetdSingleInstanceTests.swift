@@ -53,7 +53,7 @@ final class AirTTYNetdSingleInstanceTests: XCTestCase {
     }
 
     private func startChild(_ controller: MeshDaemonController) async throws -> SpawnedDaemonHandle {
-        let started = await controller.ensureDaemonRunningIfNeeded()
+        let started = await controller.requireDaemon()
         XCTAssertTrue(started, controller.daemonLifecycleFeedback?.message ?? "")
         let child = try XCTUnwrap(controller.spawnedDaemon)
         XCTAssertEqual(controller.status.pid, Int(child.pid))
@@ -70,7 +70,7 @@ final class AirTTYNetdSingleInstanceTests: XCTestCase {
 
         let second = try controller(scratch, netd: netd)
         addTeardownBlock { @MainActor in await second.shutdown() }
-        let ready = await second.ensureDaemonRunningIfNeeded()
+        let ready = await second.requireDaemon()
 
         XCTAssertTrue(ready, second.daemonLifecycleFeedback?.message ?? "")
         XCTAssertNil(second.spawnedDaemon, "a second netd was launched")
@@ -123,7 +123,7 @@ final class AirTTYNetdSingleInstanceTests: XCTestCase {
 
         let app = try controller(scratch, netd: netd, startupTimeout: .seconds(4))
         addTeardownBlock { @MainActor in await app.shutdown(stopBackgroundDaemon: true) }
-        let started = await app.ensureDaemonRunningIfNeeded()
+        let started = await app.requireDaemon()
 
         XCTAssertFalse(started)
         XCTAssertEqual(app.lifecycleNotice, .lockedByAnotherProcess)

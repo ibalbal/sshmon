@@ -1,62 +1,108 @@
 import Darwin
+import Dispatch
 import Foundation
-import Observation
 import ServiceManagement
 import SSHMonShared
+import Synchronization
 
 enum DaemonLaunchAgentStatus: String, Equatable, Sendable {
-    case enabled
-    case requiresApproval
-    case notRegistered
-    case notFound
-    case unsupportedInSandbox
-    case unknown
+    case enabled, requiresApproval, notRegistered, notFound, unsupportedInSandbox, unknown
 }
 
 /// Positive kernel identity of a running LaunchAgent job instance (`pid` plus
 /// process start timestamp so PID reuse cannot alias two instances).
-struct DaemonLaunchAgentJobIdentity: Equatable, Sendable {
-    let pid: Int32
-    let startSeconds: UInt64
-    let startMicroseconds: UInt64
+public struct DaemonLaunchAgentJobIdentity: Equatable, Sendable {
+    public let pid: Int32
+    public let startSeconds: UInt64
+    public let startMicroseconds: UInt64
+
+    public init(pid: Int32, startSeconds: UInt64, startMicroseconds: UInt64) {
+        self.pid = pid
+        self.startSeconds = startSeconds
+        self.startMicroseconds = startMicroseconds
+    }
 }
 
 /// Authoritative runtime state of the LaunchAgent job in `launchd`, queried
 /// read-only via `launchctl print` (never sends signals).
-enum DaemonLaunchAgentJobState: Equatable, Sendable {
+public enum DaemonLaunchAgentJobState: Equatable, Sendable {
     case running(DaemonLaunchAgentJobIdentity)
-    case stopped
+    case starting, stopped, missing
+    case spawnFailed(runs: Int, lastExitCode: Int32)
     case indeterminate
 }
 
-/// launchd, through the bundled LaunchAgent, is the sole owner of netd's
-/// lifecycle in managed mode (P2-11 patch F.1). The App registers the agent,
-/// inspects its runtime state read-only, asks launchd to start it, and, after
-/// verified user confirmation, asks launchd to restart it.
+/// Platform adapter for the bundled `launchd` LaunchAgent. Executes single
+/// system operations and reports typed facts without lifecycle policy or
+/// destructive unregistration.
 protocol DaemonLaunchAgentServicing: Sendable {
     var plistName: String { get }
     var isPlistBundled: Bool { get }
+    func matchesPeer(_ pid: Int32, expected: DaemonLaunchAgentJobIdentity) -> Bool
     func currentStatus() -> DaemonLaunchAgentStatus
     func currentJobState() async -> DaemonLaunchAgentJobState
     func register() throws
-    /// `launchctl kickstart`; with `restarting`, `-k` makes launchd stop the
-    /// running instance first.
+    /// `launchctl kickstart`; with `restarting`, `-k` stops the running instance first.
     func kickstart(restarting: Bool) async throws
     func openLoginItemsSettings()
-    func unregister() async throws
+}
+
+enum LaunchctlTerminationReason: Equatable, Sendable { case exit, uncaughtSignal }
+
+struct LaunchctlProcessOutput: Equatable, Sendable {
+    let terminationReason: LaunchctlTerminationReason
+    let terminationStatus: Int32
+    let stdout: Data
 }
 
 struct SystemDaemonLaunchAgentService: DaemonLaunchAgentServicing {
-    let plistName: String
+    typealias ProcessRunner = @Sendable (_ arguments: [String], _ captureStdout: Bool) async throws -> LaunchctlProcessOutput
 
-    init(plistName: String = DaemonLaunchAgentController.defaultPlistName) {
+    let plistName: String
+    private let allowsLaunchdAccess: @Sendable () -> Bool
+    private let plistBundledProvider: (@Sendable () -> Bool)?
+    private let processRunner: ProcessRunner
+    private let processStartTimeProvider: @Sendable (Int32) -> (UInt64, UInt64)?
+
+    nonisolated static let blockingQueue = DispatchQueue(
+        label: "com.airtty.launchagent.system", qos: .userInitiated, attributes: .concurrent
+    )
+
+    init(
+        plistName: String = DaemonLaunchAgentController.defaultPlistName,
+        allowsLaunchdAccess: @escaping @Sendable () -> Bool = SystemDaemonLaunchAgentService.defaultAllowsLaunchdAccess,
+        isPlistBundled: (@Sendable () -> Bool)? = nil,
+        processRunner: @escaping ProcessRunner = { args, capture in
+            try await SystemDaemonLaunchAgentService.runProcess(
+                executableURL: URL(fileURLWithPath: "/bin/launchctl"), arguments: args, captureStdout: capture
+            )
+        },
+        processStartTime: @escaping @Sendable (Int32) -> (UInt64, UInt64)? = SystemDaemonLaunchAgentService.readProcessStartTime
+    ) {
         self.plistName = plistName
+        self.allowsLaunchdAccess = allowsLaunchdAccess
+        self.plistBundledProvider = isPlistBundled
+        self.processRunner = processRunner
+        self.processStartTimeProvider = processStartTime
+    }
+
+    nonisolated static func defaultAllowsLaunchdAccess() -> Bool {
+        #if SSHMON_MAS
+        false
+        #else
+        allowsLaunchdAccess(isXCTestHost: AirTTYProcessKind.isXCTestHost) { AirTTYDataPaths.current().isOverridden }
+        #endif
+    }
+
+    nonisolated static func allowsLaunchdAccess(isXCTestHost: Bool, isDataRootOverridden: () -> Bool) -> Bool {
+        !isXCTestHost && !isDataRootOverridden()
     }
 
     var isPlistBundled: Bool {
         #if SSHMON_MAS
         return false
         #else
+        if let plistBundledProvider { return plistBundledProvider() }
         guard Bundle.main.bundlePath.hasSuffix(".app") else { return false }
         let plistURL = Bundle.main.bundleURL
             .appendingPathComponent("Contents/Library/LaunchAgents", isDirectory: true)
@@ -65,17 +111,23 @@ struct SystemDaemonLaunchAgentService: DaemonLaunchAgentServicing {
         #endif
     }
 
+    func matchesPeer(_ pid: Int32, expected: DaemonLaunchAgentJobIdentity) -> Bool {
+        guard pid == expected.pid, let (seconds, microseconds) = processStartTimeProvider(pid) else { return false }
+        return seconds == expected.startSeconds && microseconds == expected.startMicroseconds
+    }
+
     func currentStatus() -> DaemonLaunchAgentStatus {
         #if SSHMON_MAS
-        return .unsupportedInSandbox
+        .unsupportedInSandbox
         #else
+        guard allowsLaunchdAccess() else { return .unknown }
         guard isPlistBundled else { return .notFound }
-        switch SMAppService.agent(plistName: plistName).status {
-        case .enabled: return .enabled
-        case .requiresApproval: return .requiresApproval
-        case .notRegistered: return .notRegistered
-        case .notFound: return .notFound
-        @unknown default: return .unknown
+        return switch SMAppService.agent(plistName: plistName).status {
+        case .enabled: .enabled
+        case .requiresApproval: .requiresApproval
+        case .notRegistered: .notRegistered
+        case .notFound: .notFound
+        @unknown default: .unknown
         }
         #endif
     }
@@ -84,76 +136,24 @@ struct SystemDaemonLaunchAgentService: DaemonLaunchAgentServicing {
         #if SSHMON_MAS
         return .indeterminate
         #else
-        guard !Task.isCancelled else { return .indeterminate }
+        guard !Task.isCancelled, allowsLaunchdAccess(), isPlistBundled else { return .indeterminate }
         let label = (plistName as NSString).deletingPathExtension
-        let process = Process()
-        let stdout = Pipe()
-        let (events, exit) = AsyncStream<Int32>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = ["print", "gui/\(getuid())/\(label)"]
-        process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { completed in
-            exit.yield(completed.terminationStatus)
-            exit.finish()
-        }
-        do {
-            try process.run()
-        } catch {
-            return .indeterminate
-        }
-        let outputData = await Task.detached(priority: .utility) {
-            stdout.fileHandleForReading.readDataToEndOfFile()
-        }.value
-        var iterator = events.makeAsyncIterator()
-        guard let code = await iterator.next() else { return .indeterminate }
-        if code == AirTTYLaunchAgentStartError.serviceNotFoundExitCode {
-            return .stopped
-        }
-        guard code == 0 else { return .indeterminate }
-        let text = String(decoding: outputData, as: UTF8.self)
-        return Self.parseLaunchctlPrintJobState(stdout: text, processStartTime: Self.readProcessStartTime)
+        let output: LaunchctlProcessOutput
+        do { output = try await processRunner(["print", "gui/\(getuid())/\(label)"], true) }
+        catch { return .indeterminate }
+        guard !Task.isCancelled, output.terminationReason == .exit else { return .indeterminate }
+        if output.terminationStatus == AirTTYLaunchAgentStartError.serviceNotFoundExitCode { return .missing }
+        guard output.terminationStatus == 0,
+              let text = String(data: output.stdout, encoding: .utf8) else { return .indeterminate }
+        return Self.parseLaunchctlPrintJobState(stdout: text, processStartTime: processStartTimeProvider)
         #endif
     }
 
-    nonisolated static func parseLaunchctlPrintJobState(
-        stdout: String,
-        processStartTime: (Int32) -> (UInt64, UInt64)?
-    ) -> DaemonLaunchAgentJobState {
-        var parsedPID: Int32?
-        var parsedState: String?
-        for rawLine in stdout.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if parsedPID == nil, line.hasPrefix("pid = ") {
-                let value = line.dropFirst("pid = ".count).trimmingCharacters(in: .whitespaces)
-                if let pid = Int32(value), pid > 0 { parsedPID = pid }
-            } else if parsedState == nil, line.hasPrefix("state = ") {
-                parsedState = String(line.dropFirst("state = ".count)).trimmingCharacters(in: .whitespaces)
-            }
-        }
-        if let pid = parsedPID {
-            guard let (sec, usec) = processStartTime(pid) else { return .indeterminate }
-            return .running(DaemonLaunchAgentJobIdentity(pid: pid, startSeconds: sec, startMicroseconds: usec))
-        }
-        if let parsedState,
-           parsedState == "not running" || parsedState == "waiting" || parsedState == "spawn scheduled" {
-            return .stopped
-        }
-        return .indeterminate
-    }
-
-    #if !SSHMON_MAS
-    private nonisolated static func readProcessStartTime(pid: Int32) -> (UInt64, UInt64)? {
-        var bsdInfo = proc_bsdinfo()
-        let expected = Int32(MemoryLayout<proc_bsdinfo>.size)
-        let actual = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsdInfo, expected)
-        guard actual == expected else { return nil }
-        return (bsdInfo.pbi_start_tvsec, bsdInfo.pbi_start_tvusec)
-    }
-    #endif
-
     func register() throws {
-        #if !SSHMON_MAS
+        #if SSHMON_MAS
+        throw POSIXError(.ENOTSUP)
+        #else
+        guard allowsLaunchdAccess(), isPlistBundled else { throw POSIXError(.ENOTSUP) }
         try SMAppService.agent(plistName: plistName).register()
         #endif
     }
@@ -162,242 +162,339 @@ struct SystemDaemonLaunchAgentService: DaemonLaunchAgentServicing {
         #if SSHMON_MAS
         throw POSIXError(.ENOTSUP)
         #else
-        let label = (plistName as NSString).deletingPathExtension
-        let process = Process()
-        let (events, exit) = AsyncStream<Int32>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = ["kickstart"] + (restarting ? ["-k"] : []) + ["gui/\(getuid())/\(label)"]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { completed in
-            exit.yield(completed.terminationStatus)
-            exit.finish()
-        }
         try Task.checkCancellation()
-        try process.run()
-        var iterator = events.makeAsyncIterator()
-        guard let code = await iterator.next() else { throw CancellationError() }
-        guard code == 0 else { throw AirTTYLaunchAgentStartError.exitCode(code) }
+        guard allowsLaunchdAccess(), isPlistBundled else { throw POSIXError(.ENOTSUP) }
+        let label = (plistName as NSString).deletingPathExtension
+        let args = ["kickstart"] + (restarting ? ["-k"] : []) + ["gui/\(getuid())/\(label)"]
+        let output = try await processRunner(args, false)
+        try Task.checkCancellation()
+        guard output.terminationReason == .exit else { throw AirTTYLaunchAgentStartError.exitCode(128 + output.terminationStatus) }
+        guard output.terminationStatus == 0 else { throw AirTTYLaunchAgentStartError.exitCode(output.terminationStatus) }
         #endif
     }
 
     func openLoginItemsSettings() {
         #if !SSHMON_MAS
+        guard allowsLaunchdAccess() else { return }
         SMAppService.openSystemSettingsLoginItems()
         #endif
     }
 
-    func unregister() async throws {
-        #if !SSHMON_MAS
-        try await SMAppService.agent(plistName: plistName).unregister()
+    // MARK: - launchctl print Parsing
+
+    private enum ParseBlockState { case beforeRoot, inRoot(depth: Int), afterRoot }
+    private enum ParsedExitCode: Equatable { case code(Int32), neverExited }
+
+    private struct ParsedTopLevelFields {
+        var pid: Int32?; var state: String?; var jobState: String?
+        var runs: Int?; var lastExitCode: ParsedExitCode?; var hasConflict = false
+    }
+
+    /// Parses top-level fields of `launchctl print gui/<uid>/<label>` stdout.
+    /// Nested `{ ... }` dictionaries and deeper-indented entries are ignored.
+    /// Truncated, contradictory, or unrecognized output yields `.indeterminate`.
+    nonisolated static func parseLaunchctlPrintJobState(
+        stdout: String,
+        processStartTime: (Int32) -> (UInt64, UInt64)?
+    ) -> DaemonLaunchAgentJobState {
+        var blockState: ParseBlockState = .beforeRoot
+        var fields = ParsedTopLevelFields()
+
+        for rawLine in stdout.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+            switch blockState {
+            case .beforeRoot:
+                guard !trimmed.contains(" => "), trimmed.hasSuffix("= {") else { return .indeterminate }
+                blockState = .inRoot(depth: 1)
+            case .afterRoot:
+                return .indeterminate
+            case .inRoot(let depth):
+                if trimmed == "}" {
+                    blockState = depth == 1 ? .afterRoot : .inRoot(depth: depth - 1)
+                } else if !trimmed.contains(" => "), trimmed == "{" || trimmed.hasSuffix("= {") {
+                    blockState = .inRoot(depth: depth + 1)
+                } else if depth == 1, !rawLine.hasPrefix("\t\t"), !trimmed.contains(" => "),
+                          let separator = trimmed.range(of: " = ") {
+                    let key = trimmed[..<separator.lowerBound].trimmingCharacters(in: .whitespaces)
+                    let value = trimmed[separator.upperBound...].trimmingCharacters(in: .whitespaces)
+                    recordTopLevelField(key: key, value: value, into: &fields)
+                }
+            }
+        }
+
+        guard case .afterRoot = blockState, !fields.hasConflict else { return .indeterminate }
+
+        if let pid = fields.pid {
+            if let state = fields.state, state != "running" && state != "spawning" && state != "xpcproxy" { return .indeterminate }
+            if let jobState = fields.jobState,
+               ["spawn failed", "exited", "not running", "never ran"].contains(jobState) { return .indeterminate }
+            guard let (sec, usec) = processStartTime(pid) else { return .indeterminate }
+            return .running(DaemonLaunchAgentJobIdentity(pid: pid, startSeconds: sec, startMicroseconds: usec))
+        }
+
+        guard let state = fields.state, fields.jobState != "running" else { return .indeterminate }
+        if fields.jobState == "spawn failed" {
+            guard state == "spawn scheduled" || state == "not running" || state == "waiting",
+                  let runs = fields.runs, runs > 0,
+                  case .code(let code) = fields.lastExitCode, code != 0,
+                  AirTTYDaemonExit.status(code) != .binaryReplaced else { return .indeterminate }
+            return .spawnFailed(runs: runs, lastExitCode: code)
+        }
+
+        return switch state {
+        case "spawn scheduled", "spawning", "xpcproxy": .starting
+        case "not running", "waiting": .stopped
+        default: .indeterminate
+        }
+    }
+
+    private nonisolated static func recordTopLevelField(key: String, value: String, into fields: inout ParsedTopLevelFields) {
+        switch key {
+        case "pid":
+            if fields.pid == nil, let pid = Int32(value), pid > 0 { fields.pid = pid } else { fields.hasConflict = true }
+        case "state":
+            if fields.state == nil, !value.isEmpty { fields.state = value } else { fields.hasConflict = true }
+        case "job state":
+            if fields.jobState == nil, !value.isEmpty { fields.jobState = value } else { fields.hasConflict = true }
+        case "runs":
+            if fields.runs == nil, let runs = Int(value), runs >= 0 { fields.runs = runs } else { fields.hasConflict = true }
+        case "last exit code":
+            if fields.lastExitCode == nil, let parsed = parseLastExitCode(value) { fields.lastExitCode = parsed } else { fields.hasConflict = true }
+        default: break
+        }
+    }
+
+    private nonisolated static func parseLastExitCode(_ raw: String) -> ParsedExitCode? {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed == "(never exited)" { return .neverExited }
+        let numeric = trimmed.firstIndex(of: ":").map { trimmed[..<$0].trimmingCharacters(in: .whitespaces) } ?? trimmed
+        return Int32(numeric).map(ParsedExitCode.code)
+    }
+
+    // MARK: - Platform Process & Kernel Helpers
+
+    nonisolated static func runProcess(
+        executableURL: URL, arguments: [String], captureStdout: Bool, onLaunch: (@Sendable () -> Void)? = nil
+    ) async throws -> LaunchctlProcessOutput {
+        #if SSHMON_MAS
+        throw POSIXError(.ENOTSUP)
+        #else
+        return try await LaunchctlProcessExecution().run(
+            executableURL: executableURL, arguments: arguments,
+            captureStdout: captureStdout, queue: blockingQueue, onLaunch: onLaunch
+        )
+        #endif
+    }
+
+    nonisolated static func readProcessStartTime(pid: Int32) -> (UInt64, UInt64)? {
+        #if SSHMON_MAS
+        return nil
+        #else
+        var bsdInfo = proc_bsdinfo()
+        let expected = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsdInfo, expected) == expected else { return nil }
+        return (bsdInfo.pbi_start_tvsec, bsdInfo.pbi_start_tvusec)
         #endif
     }
 }
 
 enum AirTTYLaunchAgentStartError: LocalizedError, Equatable, Sendable {
     static let serviceNotFoundExitCode: Int32 = 113
-
     case exitCode(Int32)
-
-    var isServiceNotFound: Bool {
-        self == .exitCode(Self.serviceNotFoundExitCode)
-    }
-
+    var isServiceNotFound: Bool { self == .exitCode(Self.serviceNotFoundExitCode) }
     var errorDescription: String? {
-        switch self {
-        case .exitCode(let code): L10n.format("launchctl 退出码 %d", code)
-        }
+        switch self { case .exitCode(let code): L10n.format("launchctl 退出码 %d", code) }
     }
-}
-
-enum DaemonLaunchAgentKickstartResult: Equatable, Sendable {
-    case started
-    case fallbackToApp(status: DaemonLaunchAgentStatus, reason: NetdDiagnosticDetail?)
-    case failed(NetdDiagnosticDetail)
-    case cancelled
 }
 
 @MainActor
-@Observable
 final class DaemonLaunchAgentController {
     nonisolated static let defaultPlistName = "\(BrandConstants.bundleIDPrefix).netd.plist"
 
-    private(set) var status: DaemonLaunchAgentStatus
-    private(set) var lastFailure: NetdDiagnosticDetail?
-
-    @ObservationIgnored private let service: any DaemonLaunchAgentServicing
+    let plistName: String
+    private let service: any DaemonLaunchAgentServicing
 
     init(service: any DaemonLaunchAgentServicing = SystemDaemonLaunchAgentService()) {
         self.service = service
-        self.status = .unknown
+        self.plistName = service.plistName
     }
 
-    var plistName: String { service.plistName }
     var isPlistBundled: Bool { service.isPlistBundled }
+    func openLoginItemsSettings() { service.openLoginItemsSettings() }
 
-    @discardableResult
-    func refreshStatus() -> DaemonLaunchAgentStatus {
-        let latest = service.currentStatus()
-        status = latest
-        return latest
+    nonisolated func matchesPeer(_ pid: Int32, expected: DaemonLaunchAgentJobIdentity) -> Bool {
+        service.matchesPeer(pid, expected: expected)
+    }
+
+    func currentStatus() async -> DaemonLaunchAgentStatus {
+        guard !Task.isCancelled else { return .unknown }
+        let service = self.service
+        do { return try await CancellableBlockingCall<DaemonLaunchAgentStatus>().run(on: SystemDaemonLaunchAgentService.blockingQueue) { service.currentStatus() } }
+        catch { return .unknown }
     }
 
     func currentJobState() async -> DaemonLaunchAgentJobState {
-        await service.currentJobState()
+        guard !Task.isCancelled else { return .indeterminate }
+        return await service.currentJobState()
     }
 
-    func ensureRegistered() throws -> DaemonLaunchAgentStatus {
-        #if SSHMON_MAS
-        status = .unsupportedInSandbox
-        return status
-        #else
-        guard service.isPlistBundled else {
-            status = .notFound
-            return status
-        }
-        switch refreshStatus() {
-        case .enabled, .requiresApproval:
-            return status
-        case .notRegistered, .notFound, .unsupportedInSandbox, .unknown:
-            break
-        }
-        do {
-            try service.register()
-        } catch {
-            lastFailure = .from(error)
-            _ = refreshStatus()
-            throw error
-        }
-        lastFailure = nil
-        return refreshStatus()
-        #endif
+    func register() async throws {
+        try Task.checkCancellation()
+        let service = self.service
+        try await CancellableBlockingCall<Void>().run(on: SystemDaemonLaunchAgentService.blockingQueue) { try service.register() }
     }
 
-    func startDetailed() async -> DaemonLaunchAgentKickstartResult { await kickstartDetailed(restarting: false) }
-    func restartDetailed() async -> DaemonLaunchAgentKickstartResult { await kickstartDetailed(restarting: true) }
-    func openLoginItemsSettings() { service.openLoginItemsSettings() }
-
-    private func kickstartDetailed(restarting: Bool) async -> DaemonLaunchAgentKickstartResult {
-        guard !Task.isCancelled else { return .cancelled }
-        do {
-            try await service.kickstart(restarting: restarting)
-            return resolveCompletedKickstartSuccess()
-        } catch let error as AirTTYLaunchAgentStartError where error.isServiceNotFound && service.isPlistBundled {
-            return await recoverMissingServiceAndStart(originalError: error)
-        } catch {
-            return resolveCompletedKickstartFailure(error)
-        }
-    }
-
-    /// Resolves any completed kickstart success against cancellation and
-    /// current authoritative approval so approval revocation during an async
-    /// kickstart or exit-113 probe always transitions cleanly to `.withApp`.
-    private func resolveCompletedKickstartSuccess() -> DaemonLaunchAgentKickstartResult {
-        guard !Task.isCancelled else { return .cancelled }
-        let latest = refreshStatus()
-        guard latest == .enabled else {
-            lastFailure = nil
-            return .fallbackToApp(status: latest, reason: nil)
-        }
-        lastFailure = nil
-        return .started
-    }
-
-    private func resolveCompletedKickstartFailure(_ error: any Error) -> DaemonLaunchAgentKickstartResult {
-        if Task.isCancelled { return .cancelled }
-        let latest = refreshStatus()
-        let detail = NetdDiagnosticDetail.from(error)
-        lastFailure = detail
-        if latest != .enabled {
-            return .fallbackToApp(status: latest, reason: latest == .requiresApproval ? nil : detail)
-        }
-        return .failed(detail)
-    }
-
-    /// When `backgroundtaskmanagementd` reports `.enabled` but `launchd` has no
-    /// job (`exit 113`), refresh authoritative status, re-submit the bundled
-    /// plist once, and start non-destructively (`restarting: false`) so any
-    /// replacement already spawned by `RunAtLoad = true` is never terminated.
-    private func recoverMissingServiceAndStart(
-        originalError: AirTTYLaunchAgentStartError
-    ) async -> DaemonLaunchAgentKickstartResult {
-        #if SSHMON_MAS
-        let detail = NetdDiagnosticDetail.from(originalError)
-        lastFailure = detail
-        return .failed(detail)
-        #else
-        guard !Task.isCancelled else { return .cancelled }
-        let authoritative = refreshStatus()
-        guard authoritative == .enabled else {
-            lastFailure = nil
-            return .fallbackToApp(status: authoritative, reason: nil)
-        }
-
-        do {
-            try service.register()
-        } catch let registerError {
-            guard !Task.isCancelled else { return .cancelled }
-            let afterRegisterFailure = refreshStatus()
-            guard afterRegisterFailure == .enabled else {
-                let detail = NetdDiagnosticDetail.from(registerError)
-                lastFailure = detail
-                return .fallbackToApp(
-                    status: afterRegisterFailure,
-                    reason: afterRegisterFailure == .requiresApproval ? nil : detail
-                )
-            }
-            // Non-destructive probe before unregistering protects any job
-            // restored concurrently while the first kickstart was in flight.
-            do {
-                try await service.kickstart(restarting: false)
-                return resolveCompletedKickstartSuccess()
-            } catch let probeError as AirTTYLaunchAgentStartError where probeError.isServiceNotFound {
-                guard !Task.isCancelled else { return .cancelled }
-                let beforeUnregister = refreshStatus()
-                guard beforeUnregister == .enabled else {
-                    lastFailure = nil
-                    return .fallbackToApp(status: beforeUnregister, reason: nil)
-                }
-            } catch let probeError {
-                return resolveCompletedKickstartFailure(probeError)
-            }
-
-            do {
-                try await service.unregister()
-                guard !Task.isCancelled else { return .cancelled }
-                try service.register()
-            } catch let reregisterError {
-                return resolveCompletedKickstartFailure(reregisterError)
-            }
-        }
-
-        guard !Task.isCancelled else { return .cancelled }
-        let afterSubmit = refreshStatus()
-        guard afterSubmit == .enabled else {
-            lastFailure = nil
-            return .fallbackToApp(status: afterSubmit, reason: nil)
-        }
-
-        do {
-            try await service.kickstart(restarting: false)
-            return resolveCompletedKickstartSuccess()
-        } catch let retryError {
-            return resolveCompletedKickstartFailure(retryError)
-        }
-        #endif
-    }
-
-    func unregister() async {
-        #if SSHMON_MAS
-        status = .unsupportedInSandbox
-        #else
-        do {
-            try await service.unregister()
-            lastFailure = nil
-        } catch {
-            lastFailure = .from(error)
-        }
-        _ = refreshStatus()
-        #endif
+    func kickstart(restarting: Bool) async throws {
+        try Task.checkCancellation()
+        try await service.kickstart(restarting: restarting)
     }
 }
+
+// MARK: - Off-Main-Thread Cancellable Execution
+
+private final class CancellableBlockingCall<Value: Sendable>: Sendable {
+    private typealias ResultCont = CheckedContinuation<Result<Value, any Error>, Never>
+    private struct State { var cancelled = false; var continuation: ResultCont? }
+    private let state = Mutex(State())
+
+    func run(on queue: DispatchQueue, operation: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        let result: Result<Value, any Error> = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let shouldRun = state.withLock { s -> Bool in
+                    guard !s.cancelled else { return false }
+                    s.continuation = continuation; return true
+                }
+                guard shouldRun else { continuation.resume(returning: .failure(CancellationError())); return }
+                queue.async {
+                    let outcome = Result(catching: operation)
+                    let cont = self.state.withLock { s -> ResultCont? in defer { s.continuation = nil }; return s.continuation }
+                    cont?.resume(returning: outcome)
+                }
+            }
+        } onCancel: {
+            let cont = self.state.withLock { s -> ResultCont? in s.cancelled = true; defer { s.continuation = nil }; return s.continuation }
+            cont?.resume(returning: .failure(CancellationError()))
+        }
+        return try result.get()
+    }
+}
+
+#if !SSHMON_MAS
+private struct UncheckedSendableBox<Value>: @unchecked Sendable { let value: Value }
+
+private final class LaunchctlProcessExecution: Sendable {
+    private typealias OutputCont = CheckedContinuation<LaunchctlProcessOutput, any Error>
+
+    private struct State {
+        var process: UncheckedSendableBox<Process>?; var cancelled = false; var finished = false
+        var stdoutResult: Result<Data, any Error>?; var exitInfo: (LaunchctlTerminationReason, Int32)?; var continuation: OutputCont?
+    }
+
+    private let state = Mutex(State())
+
+    func run(
+        executableURL: URL, arguments: [String], captureStdout: Bool,
+        queue: DispatchQueue, onLaunch: (@Sendable () -> Void)? = nil
+    ) async throws -> LaunchctlProcessOutput {
+        try Task.checkCancellation()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let shouldStart = state.withLock { s -> Bool in
+                    guard !s.cancelled else { return false }
+                    s.continuation = continuation
+                    if !captureStdout { s.stdoutResult = .success(Data()) }
+                    return true
+                }
+                guard shouldStart else { continuation.resume(throwing: CancellationError()); return }
+                queue.async {
+                    self.startOnQueue(executableURL: executableURL, arguments: arguments, captureStdout: captureStdout, queue: queue, onLaunch: onLaunch)
+                }
+            }
+        } onCancel: { self.cancel() }
+    }
+
+    private func startOnQueue(
+        executableURL: URL, arguments: [String], captureStdout: Bool,
+        queue: DispatchQueue, onLaunch: (@Sendable () -> Void)?
+    ) {
+        guard !state.withLock({ $0.cancelled }) else { return }
+        let process = Process()
+        let stdoutPipe = captureStdout ? Pipe() : nil
+        process.executableURL = executableURL
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = stdoutPipe ?? FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { completed in
+            let reason: LaunchctlTerminationReason = completed.terminationReason == .exit ? .exit : .uncaughtSignal
+            self.completePart { s in s.process = nil; s.exitInfo = (reason, completed.terminationStatus) }
+        }
+        do {
+            try process.run()
+        } catch {
+            if let stdoutPipe { Self.closeHandle(stdoutPipe.fileHandleForReading); Self.closeHandle(stdoutPipe.fileHandleForWriting) }
+            let cont = state.withLock { s -> OutputCont? in
+                s.process = nil; guard !s.finished else { return nil }
+                s.finished = true; defer { s.continuation = nil }; return s.continuation
+            }
+            cont?.resume(throwing: error)
+            return
+        }
+        let abortAfterLaunch = state.withLock { s -> Bool in
+            if s.cancelled || s.finished { return true }
+            if s.exitInfo == nil { s.process = UncheckedSendableBox(value: process) }
+            return false
+        }
+        if abortAfterLaunch {
+            if process.isRunning { process.terminate() }
+            if let stdoutPipe { Self.closeHandle(stdoutPipe.fileHandleForReading) }
+            return
+        }
+        onLaunch?()
+        if let readHandle = stdoutPipe?.fileHandleForReading {
+            let handleBox = UncheckedSendableBox(value: readHandle)
+            queue.async {
+                defer { Self.closeHandle(handleBox.value) }
+                let outcome = Result<Data, any Error>(catching: { try handleBox.value.readToEnd() ?? Data() })
+                self.completePart { $0.stdoutResult = outcome }
+            }
+        }
+    }
+
+    private func completePart(_ mutate: (inout State) -> Void) {
+        let ready: (OutputCont, Result<LaunchctlProcessOutput, any Error>)? = state.withLock { s in
+            guard !s.finished else { return nil }
+            mutate(&s)
+            guard let exitInfo = s.exitInfo, let stdoutResult = s.stdoutResult else { return nil }
+            s.finished = true
+            guard let continuation = s.continuation else { return nil }
+            s.continuation = nil
+            return (continuation, stdoutResult.map {
+                LaunchctlProcessOutput(terminationReason: exitInfo.0, terminationStatus: exitInfo.1, stdout: $0)
+            })
+        }
+        if let (continuation, result) = ready { continuation.resume(with: result) }
+    }
+
+    private func cancel() {
+        let (box, cont) = state.withLock { s -> (UncheckedSendableBox<Process>?, OutputCont?) in
+            s.cancelled = true
+            guard !s.finished else { return (nil, nil) }
+            s.finished = true
+            let box = s.process; s.process = nil
+            defer { s.continuation = nil }; return (box, s.continuation)
+        }
+        if let process = box?.value, process.isRunning { process.terminate() }
+        cont?.resume(throwing: CancellationError())
+    }
+
+    private static func closeHandle(_ handle: FileHandle) {
+        do { try handle.close() } catch {
+            NSLog("AirTTY: closing launchctl pipe handle failed: %@", String(describing: error))
+        }
+    }
+}
+#endif

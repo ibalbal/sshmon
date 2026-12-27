@@ -327,6 +327,7 @@ actor ConnectionSocketScript: ConnectionTransport {
 
     private nonisolated static func isClientDisconnect(_ error: any Error) -> Bool {
         if case AirTTYSocketError.unavailable = error { return true }
+        if let posixSocket = error as? AirTTYPOSIXSocketError, posixSocket.socketError == .unavailable { return true }
         if let posix = error as? POSIXError {
             return posix.code == .EPIPE || posix.code == .ECONNRESET
         }

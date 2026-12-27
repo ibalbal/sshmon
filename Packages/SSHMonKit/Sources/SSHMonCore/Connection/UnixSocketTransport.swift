@@ -61,7 +61,7 @@ public struct UnixSocketTransport: ConnectionTransport {
             bytes.copyBytes(from: Array(socketPath.utf8) + [0])
         }
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw AirTTYSocketError(errno: errno) }
+        guard fd >= 0 else { throw AirTTYPOSIXSocketError(errno: errno) }
         do {
             try FileDescriptorStream.configure(fd)
         } catch {
@@ -74,9 +74,9 @@ public struct UnixSocketTransport: ConnectionTransport {
             }
         }
         guard connected == 0 else {
-            let error = AirTTYSocketError(errno: errno)
+            let code = errno
             Darwin.close(fd)
-            throw error
+            throw AirTTYPOSIXSocketError(errno: code)
         }
         return fd
     }

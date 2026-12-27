@@ -43,16 +43,24 @@ final class MacDaemonLifecycleTests: XCTestCase {
     #if !SSHMON_MAS
     @MainActor
     func testLaunchAgentControllerRegistrationStates() async throws {
-        let unbundledService = AirTTYMockLaunchAgentService(bundled: false, status: .notFound)
+        let unbundledService = AirTTYMockLaunchAgentService(bundled: false, status: .notFound, initialJobState: .missing)
         let unbundled = DaemonLaunchAgentController(service: unbundledService)
-        XCTAssertEqual(unbundled.status, .unknown, "creating the controller asks launchd nothing")
-        XCTAssertEqual(unbundledService.serviceCalls, 0)
-        XCTAssertEqual(try unbundled.ensureRegistered(), .notFound)
+        XCTAssertEqual(unbundledService.serviceCalls, 0, "creating the controller asks launchd nothing")
         XCTAssertFalse(unbundled.isPlistBundled)
+        let unbundledStatus = await unbundled.currentStatus()
+        XCTAssertEqual(unbundledStatus, .notFound)
+        let unbundledJob = await unbundled.currentJobState()
+        XCTAssertEqual(unbundledJob, .missing)
 
-        let pendingApprovalService = AirTTYMockLaunchAgentService(bundled: true, status: .notRegistered, statusAfterRegister: .requiresApproval)
+        let pendingApprovalService = AirTTYMockLaunchAgentService(
+            bundled: true, status: .notRegistered, statusAfterRegister: .requiresApproval
+        )
         let pendingApproval = DaemonLaunchAgentController(service: pendingApprovalService)
-        XCTAssertEqual(try pendingApproval.ensureRegistered(), .requiresApproval)
+        let beforePending = await pendingApproval.currentStatus()
+        XCTAssertEqual(beforePending, .notRegistered)
+        try await pendingApproval.register()
+        let afterPending = await pendingApproval.currentStatus()
+        XCTAssertEqual(afterPending, .requiresApproval)
         XCTAssertEqual(pendingApprovalService.registerCalls, 1)
 
         let failingService = AirTTYMockLaunchAgentService(
@@ -60,29 +68,33 @@ final class MacDaemonLifecycleTests: XCTestCase {
             registerError: NSError(domain: "SMAppService", code: 1, userInfo: [NSLocalizedDescriptionKey: "ad-hoc signature"])
         )
         let failing = DaemonLaunchAgentController(service: failingService)
-        XCTAssertThrowsError(try failing.ensureRegistered(), "a failed registration is not reported as a status")
-        XCTAssertEqual(failing.lastFailure, .external("ad-hoc signature"))
+        do {
+            try await failing.register()
+            XCTFail("a failed registration must throw")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "ad-hoc signature")
+        }
 
         let enabledService = AirTTYMockLaunchAgentService(bundled: true, status: .notRegistered, statusAfterRegister: .enabled)
         let enabled = DaemonLaunchAgentController(service: enabledService)
-        XCTAssertEqual(try enabled.ensureRegistered(), .enabled)
-        XCTAssertEqual(try enabled.ensureRegistered(), .enabled)
-        XCTAssertEqual(enabledService.registerCalls, 1, "an enabled agent is not registered again")
-        XCTAssertNil(enabled.lastFailure)
-        await enabled.unregister()
-        XCTAssertEqual(enabledService.unregisterCalls, 1)
-        XCTAssertEqual(enabled.status, .notRegistered)
+        try await enabled.register()
+        let enabledStatus = await enabled.currentStatus()
+        XCTAssertEqual(enabledStatus, .enabled)
+        XCTAssertEqual(enabledService.registerCalls, 1)
     }
 
     @MainActor
     func testLaunchAgentKickstartReportsFailure() async {
         let service = AirTTYMockLaunchAgentService(bundled: true, status: .enabled, kickstartError: POSIXError(.EPERM))
         let controller = DaemonLaunchAgentController(service: service)
-        let result = await controller.startDetailed()
-        guard case .failed = result else {
-            return XCTFail("Expected .failed result, got \(result)")
+        do {
+            try await controller.kickstart(restarting: false)
+            XCTFail("Expected kickstart to throw POSIXError(.EPERM)")
+        } catch let error as POSIXError {
+            XCTAssertEqual(error.code, .EPERM)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
         }
-        XCTAssertNotNil(controller.lastFailure)
         XCTAssertEqual(service.kickstarts, [false])
     }
     #endif

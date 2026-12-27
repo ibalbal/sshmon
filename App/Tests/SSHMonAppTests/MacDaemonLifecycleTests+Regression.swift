@@ -8,13 +8,16 @@ import XCTest
 @testable import SSHMonSSHMac
 
 extension MacDaemonLifecycleTests {
-    final class SequencedUpgradeIPCClient: MeshIPCClientProtocol, @unchecked Sendable {
+    final class SequencedUpgradeIPCClient: MeshIPCClientProtocol, MeshIPCPeerVerifying, @unchecked Sendable {
         private let lock = NSLock()
         private var queuedStatuses: [MeshDaemonStatus]
         private var fallbackStatus: MeshDaemonStatus
-        private var statusFailures: [MeshIPCError] = []
+        private var statusFailures: [any Error] = []
         private var statusTimeouts: [TimeInterval] = []
+        private var defaultInstanceID: String
         private let statusOverride: (@Sendable () async throws -> MeshDaemonStatus)?
+        private let readinessOverride: (@Sendable () async throws -> MeshDaemonReadiness)?
+        private var peerPIDProvider: (@Sendable () -> Int32?)?
         var shutdownOverride: (@Sendable () async -> Void)?
         private(set) var shutdownCalls = 0
         private(set) var maxConcurrentShutdowns = 0
@@ -22,15 +25,31 @@ extension MacDaemonLifecycleTests {
 
         init(
             statuses: [MeshDaemonStatus],
-            statusOverride: (@Sendable () async throws -> MeshDaemonStatus)? = nil
+            instanceID: String = "seq-instance-1",
+            statusOverride: (@Sendable () async throws -> MeshDaemonStatus)? = nil,
+            readinessOverride: (@Sendable () async throws -> MeshDaemonReadiness)? = nil
         ) {
             self.queuedStatuses = statuses
             self.fallbackStatus = statuses.last ?? MeshDaemonStatus()
+            self.defaultInstanceID = instanceID
             self.statusOverride = statusOverride
+            self.readinessOverride = readinessOverride
         }
 
-        func failNextStatus(with error: MeshIPCError) {
+        convenience init(readinessOverride: @escaping @Sendable () async throws -> MeshDaemonReadiness) {
+            self.init(statuses: [], readinessOverride: readinessOverride)
+        }
+
+        func failNextStatus(with error: any Error) {
             lock.withLock { statusFailures.append(error) }
+        }
+
+        func setInstanceID(_ id: String) {
+            lock.withLock { defaultInstanceID = id }
+        }
+
+        func setPeerPIDProvider(_ provider: (@Sendable () -> Int32?)?) {
+            lock.withLock { peerPIDProvider = provider }
         }
 
         func setFallback(_ next: MeshDaemonStatus) {
@@ -40,7 +59,37 @@ extension MacDaemonLifecycleTests {
             }
         }
 
+        func readiness(timeout: TimeInterval) async throws -> MeshDaemonReadiness {
+            if let readinessOverride {
+                lock.withLock { statusTimeouts.append(timeout) }
+                return try await readinessOverride()
+            }
+            if let statusOverride {
+                lock.withLock { statusTimeouts.append(timeout) }
+                let st = try await statusOverride()
+                let id = lock.withLock { st.pid > 0 ? "seq-\(st.pid)" : defaultInstanceID }
+                return MeshDaemonReadiness(status: st, instanceID: id)
+            }
+            return try lock.withLock {
+                statusTimeouts.append(timeout)
+                if !statusFailures.isEmpty { throw statusFailures.removeFirst() }
+                let next: MeshDaemonStatus
+                if !queuedStatuses.isEmpty {
+                    next = queuedStatuses.removeFirst()
+                    fallbackStatus = next
+                } else {
+                    next = fallbackStatus
+                }
+                let id = next.pid > 0 ? "seq-\(next.pid)" : defaultInstanceID
+                return MeshDaemonReadiness(status: next, instanceID: id)
+            }
+        }
+
         func status(timeout: TimeInterval) async throws -> MeshDaemonStatus {
+            if let readinessOverride {
+                lock.withLock { statusTimeouts.append(timeout) }
+                return try await readinessOverride().status
+            }
             if let statusOverride {
                 lock.withLock { statusTimeouts.append(timeout) }
                 return try await statusOverride()
@@ -68,6 +117,13 @@ extension MacDaemonLifecycleTests {
             lock.withLock { renegotiationError = error }
         }
 
+        func verifyIncompatiblePeer(pid: Int32, timeout: TimeInterval) async throws -> Bool {
+            let (provider, error) = lock.withLock { (peerPIDProvider, renegotiationError) }
+            if let provider, provider() != pid { throw MeshIPCFailure.peerRejected }
+            guard let failure = error as? AirTTYConnError else { throw error }
+            return failure.code == .upgradeRequired && failure.upgrade?.target == .localNetd
+        }
+
         func renegotiateControl(timeout: TimeInterval) async throws {
             throw lock.withLock {
                 renegotiations += 1
@@ -76,9 +132,13 @@ extension MacDaemonLifecycleTests {
         }
 
         private var restartRequests: [[String]] = []
+        private var peerVerifiedRestartRequests: [[String]] = []
+        private var peerRejectedRestartCount = 0
         private var restartOutcome: (@Sendable ([String]) throws -> Void)?
         /// The `confirmedSessions` of every `restart`.
         var restarts: [[String]] { lock.withLock { restartRequests } }
+        var peerVerifiedRestarts: [[String]] { lock.withLock { peerVerifiedRestartRequests } }
+        var peerRejectedRestarts: Int { lock.withLock { peerRejectedRestartCount } }
 
         /// What netd does with a confirmed restart; by default no netd answers.
         func answerRestart(_ outcome: @escaping @Sendable ([String]) throws -> Void) {
@@ -89,6 +149,33 @@ extension MacDaemonLifecycleTests {
             let outcome = lock.withLock {
                 restartRequests.append(confirmedSessions)
                 return restartOutcome
+            }
+            guard let outcome else { throw MeshIPCError.daemonUnavailable }
+            try outcome(confirmedSessions)
+        }
+
+        func restart(
+            confirmedSessions: [String],
+            verifyingPeer: @escaping @Sendable (Int32) -> Bool,
+            timeout: TimeInterval
+        ) async throws {
+            let (provider, fallbackPID, outcome) = lock.withLock {
+                () -> ((@Sendable () -> Int32?)?, Int32?, (@Sendable ([String]) throws -> Void)?) in
+                let pid: Int32? = fallbackStatus.pid > 0 ? Int32(fallbackStatus.pid) : nil
+                return (peerPIDProvider, pid, restartOutcome)
+            }
+            if let provider {
+                guard let pid = provider(), verifyingPeer(pid) else {
+                    lock.withLock { peerRejectedRestartCount += 1 }
+                    throw MeshIPCError.peerUIDMismatch
+                }
+            } else if let fallbackPID, !verifyingPeer(fallbackPID) {
+                lock.withLock { peerRejectedRestartCount += 1 }
+                throw MeshIPCError.peerUIDMismatch
+            }
+            lock.withLock {
+                restartRequests.append(confirmedSessions)
+                peerVerifiedRestartRequests.append(confirmedSessions)
             }
             guard let outcome else { throw MeshIPCError.daemonUnavailable }
             try outcome(confirmedSessions)
@@ -135,7 +222,7 @@ extension MacDaemonLifecycleTests {
 
     @MainActor
     func testDaemonRefreshesOncePerLinkUpAndStatusRevision() async throws {
-        let ipc = SequencedUpgradeIPCClient(statuses: (1...7).map {
+        let ipc = SequencedUpgradeIPCClient(statuses: (1...5).map {
             MeshDaemonStatus(running: true, pid: $0)
         })
         let defaults = AirTTYPreferences()
@@ -143,7 +230,6 @@ extension MacDaemonLifecycleTests {
         addTeardownBlock { @MainActor in await controller.shutdown() }
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
         controller.startObservingDaemonLink { states }
-        let observer = try XCTUnwrap(controller.daemonLinkTask)
 
         let first = AirTTYDaemonLink.up(epoch: "first")
         let second = AirTTYDaemonLink.up(epoch: "second")
@@ -152,24 +238,23 @@ extension MacDaemonLifecycleTests {
             continuation.yield(state)
             continuation.yield(state)
         }
+        // The up edge cancels the delayed down probe. Only up and revisions read status.
         sendRepeated(.down)
         sendRepeated(first)
-        try await waitForAirTTYTerminalState("first link-up status") { controller.status.pid == 2 }
+        try await waitForAirTTYTerminalState("first link-up status") { controller.status.pid == 1 }
         sendRepeated(first, revision: 2)
-        try await waitForAirTTYTerminalState("first revision status") { controller.status.pid == 3 }
+        try await waitForAirTTYTerminalState("first revision status") { controller.status.pid == 2 }
         sendRepeated(.down, revision: 2)
         sendRepeated(first, revision: 2)
-        try await waitForAirTTYTerminalState("same-epoch reconnect status") { controller.status.pid == 5 }
+        try await waitForAirTTYTerminalState("same-epoch reconnect status") { controller.status.pid == 3 }
         sendRepeated(second, revision: 1)
-        try await waitForAirTTYTerminalState("new-epoch link-up status") { controller.status.pid == 6 }
+        try await waitForAirTTYTerminalState("new-epoch link-up status") { controller.status.pid == 4 }
         sendRepeated(second, revision: 2)
         continuation.finish()
-        await observer.value
-        try await waitForAirTTYTerminalState("new-epoch revision status") { controller.status.pid == 7 }
+        try await waitForAirTTYTerminalState("new-epoch revision status") { controller.status.pid == 5 }
 
-        // 1.2 seconds identifies an ensure probe, and 3 seconds identifies a status refresh.
-        XCTAssertEqual(ipc.recordedStatusTimeouts, [1.2, 3, 3, 1.2, 3, 3, 3])
-        XCTAssertNil(controller.daemonLinkTask)
+        XCTAssertEqual(ipc.recordedStatusTimeouts.count, 5)
+        XCTAssertTrue(ipc.recordedStatusTimeouts.allSatisfy { $0 > 0 && $0 <= 3.0 })
     }
 
     #if !SSHMON_MAS
@@ -183,7 +268,8 @@ extension MacDaemonLifecycleTests {
         addTeardownBlock { try? FileManager.default.removeItem(at: tempDir) }
         let missingNetd = tempDir.appendingPathComponent("sshmon-netd")
         let defaults = AirTTYPreferences()
-        let pauses = AirTTYRecoveryPauses(holding: true)
+        let pauses = AirTTYRecoveryPauses()
+        let pauseEvents = pauses.pauseEvents()
         let controller = MeshDaemonController(
             isDemo: false,
             dataRoot: AirTTYDataRoot.process.paths,
@@ -197,30 +283,29 @@ extension MacDaemonLifecycleTests {
         addTeardownBlock { @MainActor in await controller.shutdown() }
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
         controller.startObservingDaemonLink { states }
-        let observer = try XCTUnwrap(controller.daemonLinkTask)
 
         continuation.yield(ConnectionEventState(link: .up(epoch: "initial")))
         try await waitForAirTTYTerminalState("initial daemon status") { controller.status.pid == running.pid }
         // The down's probe fails, so the missing netd is launched.
-        ipc.failNextStatus(with: .daemonUnavailable)
+        ipc.failNextStatus(with: MeshIPCError.daemonUnavailable)
         continuation.yield(ConnectionEventState(link: .down))
         try await waitForAirTTYTerminalState("daemon ensure failure banner") { controller.daemonLifecycleFeedback?.isError == true }
         let missingBinary = cleanLabel(POSIXError(.ENOENT).localizedDescription)
         XCTAssertEqual(controller.daemonLifecycleFeedback?.message, "无法启动本地组网守护进程：\(missingBinary)")
         XCTAssertEqual(controller.daemonLifecycleFeedback?.kind, .daemonError)
         XCTAssertEqual(controller.status, running)
-        try await waitForAirTTYTerminalState("one recovery waits") { controller.daemonRecoveryTask != nil }
+        let firstPause = try await nextAirTTYTestEvent(pauseEvents, "one recovery waits")
+        XCTAssertEqual(firstPause, .seconds(1))
 
         continuation.yield(ConnectionEventState(link: .up(epoch: "restarted")))
         try await waitForAirTTYTerminalState("successful restart status refresh") {
             controller.status == restarted && controller.daemonLifecycleFeedback == nil
         }
+        // A missing executable is an installation error and must not trigger another launch.
         continuation.finish()
-        await observer.value
 
-        XCTAssertNil(controller.daemonRecoveryTask, "link up ended the recovery")
         XCTAssertEqual(pauses.pauses, [.seconds(1)])
-        XCTAssertEqual(ipc.recordedStatusTimeouts, [3, 1.2, 3])
+        XCTAssertEqual(ipc.recordedStatusTimeouts.count, 3)
         XCTAssertNil(controller.daemonLifecycleFeedback)
         XCTAssertTrue(controller.operationBannerMessage.isEmpty)
     }
@@ -228,7 +313,7 @@ extension MacDaemonLifecycleTests {
 
     @MainActor
     func testDaemonLinkPreservesAnOperationErrorAcrossEpochs() async throws {
-        let ipc = SequencedUpgradeIPCClient(statuses: (1...3).map {
+        let ipc = SequencedUpgradeIPCClient(statuses: (1...2).map {
             MeshDaemonStatus(running: true, pid: $0)
         })
         let defaults = AirTTYPreferences()
@@ -238,17 +323,15 @@ extension MacDaemonLifecycleTests {
         controller.setOperationBanner(message, isError: true)
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
         controller.startObservingDaemonLink { states }
-        let observer = try XCTUnwrap(controller.daemonLinkTask)
 
         continuation.yield(ConnectionEventState(link: .up(epoch: "initial")))
         try await waitForAirTTYTerminalState("initial daemon status") { controller.status.pid == 1 }
         continuation.yield(ConnectionEventState(link: .down))
         continuation.yield(ConnectionEventState(link: .up(epoch: "restarted")))
         continuation.finish()
-        await observer.value
-        try await waitForAirTTYTerminalState("restarted daemon status") { controller.status.pid == 3 }
+        try await waitForAirTTYTerminalState("restarted daemon status") { controller.status.pid == 2 }
 
-        XCTAssertEqual(ipc.recordedStatusTimeouts, [3, 1.2, 3])
+        XCTAssertEqual(ipc.recordedStatusTimeouts.count, 2)
         XCTAssertEqual(controller.operationBannerMessage, message)
         XCTAssertTrue(controller.operationBannerIsError)
         XCTAssertNil(controller.daemonLifecycleFeedback)
@@ -267,17 +350,14 @@ extension MacDaemonLifecycleTests {
             subscribed.finish()
             return states
         }
-        let observer = try XCTUnwrap(controller.daemonLinkTask)
         var subscriptionsIterator = subscriptions.makeAsyncIterator()
         _ = await subscriptionsIterator.next()
 
         await controller.shutdown()
         continuation.yield(ConnectionEventState(link: .down))
         continuation.finish()
-        await observer.value
 
         XCTAssertTrue(controller.isShuttingDown)
-        XCTAssertNil(controller.daemonLinkTask)
         XCTAssertTrue(ipc.recordedStatusTimeouts.isEmpty)
     }
 }

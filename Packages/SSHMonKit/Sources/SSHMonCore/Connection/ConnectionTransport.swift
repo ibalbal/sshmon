@@ -26,6 +26,19 @@ public enum AirTTYSocketError: Error, Sendable {
     }
 }
 
+/// Preserves the exact POSIX `errno` alongside its `AirTTYSocketError` category so
+/// `MeshIPCClient` can apply the strict transient-vs-fatal boundary while
+/// `AirTTYConnectionHTTP` retains its existing `AirTTYSocketError` mapping.
+package struct AirTTYPOSIXSocketError: Error, Sendable, Equatable {
+    package let errno: Int32
+    package let socketError: AirTTYSocketError
+
+    package init(errno: Int32) {
+        self.errno = errno
+        self.socketError = AirTTYSocketError(errno: errno)
+    }
+}
+
 /// Owns a connected socket and serializes each direction independently.
 public final class FileDescriptorStream: Sendable {
     private struct State {
@@ -60,6 +73,9 @@ public final class FileDescriptorStream: Sendable {
         }
     }
 
+    // Socket setup is shared with SFTP and has no HTTP response phase.
+    // Preserve its public error type. Only connection and data transfer
+    // need the underlying errno to classify failed IPC requests.
     static func configure(_ fd: Int32) throws {
         var enabled: Int32 = 1
         guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size)) == 0,
@@ -101,11 +117,25 @@ public final class FileDescriptorStream: Sendable {
     }
 
     func setTimeout(_ seconds: TimeInterval) throws {
+        guard !seconds.isNaN, seconds > 0 else { throw AirTTYSocketError.timedOut }
         guard beginOperation() else { throw AirTTYSocketError.unavailable }
         defer { endOperation() }
-        let boundedSeconds = seconds.isNaN ? 1 : min(max(seconds.rounded(.up), 1), Double(Int32.max))
-        let wholeSeconds = Int(boundedSeconds)
-        var value = timeval(tv_sec: wholeSeconds, tv_usec: 0)
+        let clamped = min(seconds, Double(Int32.max))
+        let wholeSeconds = Int(clamped.rounded(.down))
+        let rawMicroseconds = Int32(((clamped - Double(wholeSeconds)) * 1_000_000).rounded(.up))
+        let sec: Int
+        let usec: Int32
+        if rawMicroseconds >= 1_000_000 {
+            sec = wholeSeconds + 1
+            usec = 0
+        } else if wholeSeconds == 0 && rawMicroseconds == 0 {
+            sec = 0
+            usec = 1_000
+        } else {
+            sec = wholeSeconds
+            usec = rawMicroseconds
+        }
+        var value = timeval(tv_sec: sec, tv_usec: usec)
         let size = socklen_t(MemoryLayout<timeval>.size)
         guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &value, size) == 0,
               setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &value, size) == 0 else {
@@ -113,11 +143,30 @@ public final class FileDescriptorStream: Sendable {
         }
     }
 
+    #if os(macOS)
+    /// Queries the connected Unix domain peer PID (`LOCAL_PEERPID`) while holding an active
+    /// operation refcount so the descriptor cannot be closed or reused underneath `getsockopt`.
+    package func peerProcessID() -> Int32? {
+        guard beginOperation() else { return nil }
+        defer { endOperation() }
+        var pid: pid_t = 0
+        var size = socklen_t(MemoryLayout<pid_t>.size)
+        // XNU `uipc_ctloutput` expects level 0 (`SOL_LOCAL` is not exported in macOS `<sys/un.h>`).
+        guard getsockopt(fd, 0, LOCAL_PEERPID, &pid, &size) == 0,
+              size == socklen_t(MemoryLayout<pid_t>.size),
+              pid > 0 else {
+            return nil
+        }
+        return pid
+    }
+    #endif
+
     private func run<T: Sendable>(
         on queue: DispatchQueue,
         operation: @escaping @Sendable () throws -> T
     ) async throws -> T {
-        try await withTaskCancellationHandler {
+        try Task.checkCancellation()
+        return try await withTaskCancellationHandler {
             let result = await withCheckedContinuation { continuation in
                 queue.async { continuation.resume(returning: Result(catching: operation)) }
             }
@@ -172,9 +221,9 @@ public final class FileDescriptorStream: Sendable {
             return result
         }
         if count < 0 {
-            let error = AirTTYSocketError(errno: errno)
+            let code = errno
             if state.withLock({ $0.closed }) { return Data() }
-            throw error
+            throw AirTTYPOSIXSocketError(errno: code)
         }
         data.removeLast(data.count - count)
         return data
@@ -189,7 +238,10 @@ public final class FileDescriptorStream: Sendable {
             while sent < buffer.count {
                 let count = Darwin.send(fd, base.advanced(by: sent), buffer.count - sent, 0)
                 if count < 0 && errno == EINTR { continue }
-                guard count > 0 else { throw AirTTYSocketError(errno: errno) }
+                guard count > 0 else {
+                    let code = count < 0 ? errno : ECONNRESET
+                    throw AirTTYPOSIXSocketError(errno: code)
+                }
                 sent += count
             }
         }
@@ -214,11 +266,20 @@ func connectOnBlockingQueue(
     _ connect: @escaping @Sendable () throws -> FileDescriptorStream
 ) async throws -> FileDescriptorStream {
     try Task.checkCancellation()
-    let result = await withCheckedContinuation { continuation in
-        DispatchQueue.global(qos: .userInitiated).async {
-            continuation.resume(returning: Result(catching: connect))
+    let latch = ConnectLatch()
+    let stream = try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+            latch.install(continuation)
+            DispatchQueue.global(qos: .userInitiated).async {
+                latch.complete(Result(catching: connect))
+            }
         }
+    } onCancel: {
+        latch.complete(.failure(CancellationError()))
     }
-    try Task.checkCancellation()
-    return try result.get()
+    if Task.isCancelled {
+        stream.close()
+        throw CancellationError()
+    }
+    return stream
 }

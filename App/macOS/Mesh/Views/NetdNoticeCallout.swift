@@ -19,6 +19,7 @@ struct NetdNoticeCallout: View {
     var presentation: Presentation = .callout
     @State private var confirming: NetdRestartConfirmationTarget?
     @State private var isPreparingRestart = false
+    @State private var isRetryingRegistration = false
 
     static func accessibilityIdentifier(for notice: NetdNotice) -> String {
         "airtty.netdNotice.\(notice.accessibilityTag)"
@@ -32,6 +33,11 @@ struct NetdNoticeCallout: View {
         let feedback = mesh.daemonLifecycleFeedback
         if !notices.isEmpty || feedback != nil {
             noticeList(notices: notices, feedback: feedback)
+                .onChange(of: notices) { _, latest in
+                    if let active = confirming, !latest.contains(active.notice) {
+                        confirming = nil
+                    }
+                }
                 .confirmationDialog(
                     confirming?.dialogTitle ?? AppLanguageStore.shared.tr("立即重启 AirTTY 后台服务？"),
                     isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
@@ -227,7 +233,7 @@ struct NetdNoticeCallout: View {
         case .openLoginItemsSettings:
             return false
         case .retryBackgroundRegistration:
-            return mesh.isBusy
+            return mesh.isBusy || isRetryingRegistration
         case .restartNetd:
             return mesh.isBusy || isPreparingRestart
         }
@@ -238,7 +244,12 @@ struct NetdNoticeCallout: View {
         case .openLoginItemsSettings:
             mesh.openLoginItemsSettings()
         case .retryBackgroundRegistration:
-            Task { await mesh.retryBackgroundRegistration() }
+            guard !isRetryingRegistration else { return }
+            isRetryingRegistration = true
+            Task {
+                defer { isRetryingRegistration = false }
+                await mesh.retryBackgroundRegistration()
+            }
         case .restartNetd:
             guard !isPreparingRestart else { return }
             isPreparingRestart = true
@@ -246,8 +257,10 @@ struct NetdNoticeCallout: View {
                 defer { isPreparingRestart = false }
                 switch await mesh.prepareRestartConfirmation(for: notice) {
                 case .ready(let target):
+                    guard !Task.isCancelled, mesh.netdNotices.contains(target.notice) else { return }
                     confirming = target
                 case .refused(let reason):
+                    guard !Task.isCancelled else { return }
                     mesh.setDaemonLifecycleFeedback(.restartRefused, content: reason)
                 }
             }

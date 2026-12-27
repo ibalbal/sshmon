@@ -226,11 +226,12 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     #endif
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        guard model != nil else { return }
+        guard let model else { return }
         AppLanguageStore.shared.refreshSystemLanguageIfNeeded()
         if NSApp.mainMenu?.identifier != Self.mainMenuIdentifier {
             installMainMenu()
         }
+        model.meshController.applicationDidBecomeActive()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

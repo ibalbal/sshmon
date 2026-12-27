@@ -111,7 +111,7 @@ extension TerminalPerformanceBaselineBench {
     func startBenchNetd() async throws -> MeshDaemonController {
         let root = AirTTYDataRoot.process
         let controller = MeshDaemonController(isDemo: false, dataRoot: root.paths, defaults: root.defaults)
-        let started = await controller.ensureDaemonRunningIfNeeded(silent: false)
+        let started = await controller.requireDaemon(silent: false)
         guard started else {
             let binary = SSHAppSupport.netdURL()?.path ?? "missing"
             throw NSError(

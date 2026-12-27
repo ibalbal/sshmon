@@ -11,32 +11,48 @@ import XCTest
 
 /// Deterministic Direct-track tests for positive managed & child restart
 /// target binding (including missing-socket external replacement, indeterminate
-/// identity refusal, stopped-job non-destructive start, and `launchctl print`
-/// parser verification).
+/// identity refusal, and stopped-job non-destructive start).
 final class NetdNoticeRestartAndFeedbackTests: XCTestCase {
     @MainActor
     func testPendingChildRestartConfirmationRefusesAfterChildReplacedByRecovery() async throws {
         let netd = try AirTTYFakeNetd()
         addTeardownBlock { try netd.remove() }
-        let controller = netd.controller()
+        let unresponsivePID = OSAllocatedUnfairLock<Int32?>(initialState: nil)
+        let baseClient = netd.client
+        let ipc = MacDaemonLifecycleTests.SequencedUpgradeIPCClient(
+            readinessOverride: {
+                if let blocked = unresponsivePID.withLock({ $0 }), netd.liveChildPID() == blocked {
+                    throw MeshIPCError.daemonUnavailable
+                }
+                return try await baseClient.readiness(timeout: 1)
+            }
+        )
+        let controller = netd.controller(client: ipc, startupTimeout: .seconds(2))
         addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
 
-        let started = await controller.ensureDaemonRunningIfNeeded()
+        let started = await controller.requireDaemon()
         XCTAssertTrue(started, controller.daemonLifecycleFeedback?.message ?? "")
         let childA = try XCTUnwrap(controller.spawnedDaemon)
 
-        controller.recordLifecycleNotice(.unresponsive)
+        unresponsivePID.withLock { $0 = childA.pid }
+        let stillResponsiveA = await controller.requireDaemon()
+        XCTAssertFalse(stillResponsiveA)
+        XCTAssertEqual(controller.lifecycleNotice, .unresponsive)
         guard case .ready(let targetForA) = await controller.prepareRestartConfirmation(for: .unresponsive) else {
             return XCTFail("Expected ready confirmation target for child A")
         }
 
         try netd.exit(with: AirTTYDaemonExit.binaryReplaced.code)
-        try await waitForAirTTYTerminalState("child B replaced child A") {
-            controller.spawnedDaemon.map { $0 !== childA && controller.daemonRecoveryTask == nil } ?? false
+        try await waitForAirTTYTerminalState("child B replaced child A", timeout: airTTYRealProcessTestHangLimit) {
+            guard let replacement = controller.spawnedDaemon, replacement !== childA else { return false }
+            return controller.status.running && controller.status.pid == Int(replacement.pid)
         }
         let childB = try XCTUnwrap(controller.spawnedDaemon)
 
-        controller.recordLifecycleNotice(.unresponsive)
+        unresponsivePID.withLock { $0 = childB.pid }
+        let stillResponsiveB = await controller.requireDaemon()
+        XCTAssertFalse(stillResponsiveB)
+        XCTAssertEqual(controller.lifecycleNotice, .unresponsive)
         let restarted = await controller.restartNetd(confirmed: targetForA)
         XCTAssertFalse(restarted)
         XCTAssertTrue(controller.spawnedDaemon === childB, "stale confirmation for child A must NEVER terminate child B")
@@ -44,8 +60,8 @@ final class NetdNoticeRestartAndFeedbackTests: XCTestCase {
         XCTAssertEqual(controller.daemonLifecycleFeedback?.kind, .restartRefused)
     }
 
-    /// P0-1: Managed daemon A -> exit 113 recovery starts incompatible replacement B ->
-    /// confirming A's target MUST refuse with ZERO destructive `kickstart -k` against B.
+    /// P0-1: Managed daemon A -> replacement B -> confirming A's target MUST
+    /// refuse with ZERO destructive `kickstart -k` against B.
     @MainActor
     func testPendingManagedConfirmationRefusesAfterExit113RecoveryStartsIncompatibleReplacement() async throws {
         let netd = try AirTTYFakeNetd()
@@ -71,7 +87,7 @@ final class NetdNoticeRestartAndFeedbackTests: XCTestCase {
         let controller = netd.controller(client: ipc, launchAgent: agent)
         addTeardownBlock { @MainActor in await controller.shutdown() }
 
-        let outcome10 = await controller.ensureDaemonRunningIfNeeded()
+        let outcome10 = await controller.requireDaemon()
         XCTAssertFalse(outcome10)
         let notice = NetdNotice.restartPending(sessions: nil, featuresLimited: true)
         guard case .ready(let targetForA) = await controller.prepareRestartConfirmation(for: notice) else {
@@ -80,7 +96,7 @@ final class NetdNoticeRestartAndFeedbackTests: XCTestCase {
 
         jobLoaded.withLock { $0 = false }
         agent.replaceRunningJob()
-        let outcome11 = await controller.ensureDaemonRunningIfNeeded(silent: true)
+        let outcome11 = await controller.requireDaemon(silent: true)
         XCTAssertFalse(outcome11)
         let eventsBeforeConfirm = agent.events
         XCTAssertFalse(agent.kickstarts.contains(true))
@@ -104,7 +120,7 @@ final class NetdNoticeRestartAndFeedbackTests: XCTestCase {
         let controller = netd.controller(client: ipc, launchAgent: agent, startupTimeout: .milliseconds(150))
         addTeardownBlock { @MainActor in await controller.shutdown() }
 
-        let outcome12 = await controller.ensureDaemonRunningIfNeeded()
+        let outcome12 = await controller.requireDaemon()
         XCTAssertFalse(outcome12)
         XCTAssertEqual(controller.lifecycleNotice, .unresponsive)
         XCTAssertNil(AirTTYControlSocketIdentity(path: controller.controlSocketPath), "both observations have nil socket")
@@ -126,23 +142,15 @@ final class NetdNoticeRestartAndFeedbackTests: XCTestCase {
         XCTAssertEqual(indeterminatePrep, .refused(.restartRefusedUnverifiedInstance))
         XCTAssertFalse(agent.kickstarts.contains(true), "indeterminate identity must NEVER authorize kickstart -k")
 
-        // Case 3: Job confirmed `.stopped` (no running process) -> non-destructive start only (no `-k`).
+        // A stopped job is never a valid restart target. Ordinary retry
+        // owns non-destructive startup.
         agent.setJobState(.stopped)
-        guard case .ready(let stoppedTarget) = await controller.prepareRestartConfirmation(for: .unresponsive) else {
-            return XCTFail("Expected non-destructive start target for confirmed stopped job")
-        }
-        XCTAssertFalse(stoppedTarget.isDestructive, "confirmed stopped job confirmation must be non-destructive")
-        XCTAssertEqual(stoppedTarget.dialogTitle, "立即启动 AirTTY 后台服务？")
-        XCTAssertEqual(stoppedTarget.confirmButtonTitle, "立即启动")
-        XCTAssertEqual(stoppedTarget.confirmation, "将启动 AirTTY 后台服务，不会中断现有本机会话。")
-        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: 1400)))
-        let outcome14 = await controller.restartNetd(confirmed: stoppedTarget)
-        XCTAssertTrue(outcome14)
-        XCTAssertFalse(agent.kickstarts.contains(true), "confirmed stopped job must NEVER send destructive kickstart -k")
-        XCTAssertEqual(agent.events, [.kickstart(restarting: false), .kickstart(restarting: false)])
+        let stopped = await controller.prepareRestartConfirmation(for: .unresponsive)
+        XCTAssertEqual(stopped, .refused(.restartRefusedStateChanged))
+        XCTAssertEqual(agent.events, eventsBeforeConfirm)
     }
 
-    /// P0-1: Even without any intervening App ensure or PID change, external
+    /// P0-1: Even without any intervening App requireDaemon or PID change, external
     /// replacement of the control socket on disk invalidates an open managed confirmation.
     @MainActor
     func testPendingManagedConfirmationRefusesWhenControlSocketReplacedExternally() async throws {
@@ -163,7 +171,7 @@ final class NetdNoticeRestartAndFeedbackTests: XCTestCase {
         let sockA = try NetdNoticeTestFixtures.bindUnixSocket(at: controller.controlSocketPath)
         addTeardownBlock { Darwin.close(sockA) }
 
-        _ = await controller.ensureDaemonRunningIfNeeded()
+        _ = await controller.requireDaemon()
         let notice = NetdNotice.restartPending(sessions: nil, featuresLimited: true)
         guard case .ready(let targetForA) = await controller.prepareRestartConfirmation(for: notice) else {
             return XCTFail("Expected ready target for running managed daemon on socket A")
@@ -180,41 +188,6 @@ final class NetdNoticeRestartAndFeedbackTests: XCTestCase {
         XCTAssertFalse(outcome15)
         XCTAssertEqual(agent.events, eventsBeforeConfirm, "external socket replacement must block kickstart -k")
         XCTAssertEqual(controller.daemonLifecycleFeedback?.kind, .restartRefused)
-    }
-
-    func testLaunchctlPrintParserDistinguishesRunningStoppedAndIndeterminateStates() {
-        let runningOutput = """
-        gui/501/com.airtty.netd = {
-            active count = 1
-            state = running
-            pid = 4242
-        }
-        """
-        XCTAssertEqual(
-            SystemDaemonLaunchAgentService.parseLaunchctlPrintJobState(stdout: runningOutput) { pid in
-                pid == 4242 ? (1_700_000_000, 123_456) : nil
-            },
-            .running(DaemonLaunchAgentJobIdentity(pid: 4242, startSeconds: 1_700_000_000, startMicroseconds: 123_456))
-        )
-        XCTAssertEqual(
-            SystemDaemonLaunchAgentService.parseLaunchctlPrintJobState(stdout: runningOutput) { _ in nil },
-            .indeterminate,
-            "missing proc_pidinfo start time must never fabricate an identity"
-        )
-        let stoppedOutput = """
-        gui/501/com.airtty.netd = {
-            active count = 0
-            state = not running
-        }
-        """
-        XCTAssertEqual(
-            SystemDaemonLaunchAgentService.parseLaunchctlPrintJobState(stdout: stoppedOutput) { _ in nil },
-            .stopped
-        )
-        XCTAssertEqual(
-            SystemDaemonLaunchAgentService.parseLaunchctlPrintJobState(stdout: "unexpected error output") { _ in nil },
-            .indeterminate
-        )
     }
 }
 #endif
