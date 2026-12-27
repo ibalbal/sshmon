@@ -227,7 +227,7 @@ extension TerminalSessionParserDriver {
             state.link = .reconnecting(attempt: attempt, retryIn: retryInSeconds)
             probes.cancelProbeTimer()
             _ = probes.dispatchSignals([.link(.reconnecting)], into: &state)
-            scheduleCoalescedPublish()
+            flushImmediately()
 
         case .reconnected:
             stateGuard.authorizeRenderAccess()
@@ -238,7 +238,7 @@ extension TerminalSessionParserDriver {
             if allowLiveProbes && !isDetaching && inputGate.canEmitLiveSideEffect && stateGuard.synchronizedOutputDeadline == nil {
                 scheduleSettleProbeIfNeeded()
             }
-            scheduleCoalescedPublish()
+            flushImmediately()
 
         case .input(let inputEvent):
             switch inputEvent {
@@ -262,7 +262,7 @@ extension TerminalSessionParserDriver {
             state.controlRole = .observer
             probes.cancelProbeTimer()
             _ = probes.dispatchSignals([.link(.daemonRestarting)], into: &state)
-            scheduleCoalescedPublish()
+            flushImmediately()
 
         case .reconnectFailed(let error):
             // Preserves state.link, screen, lastAttachedInfo, and pendingInputBytes without ending session.
@@ -404,7 +404,7 @@ extension TerminalSessionParserDriver {
             break
         }
 
-        scheduleCoalescedPublish()
+        flushImmediately()
     }
 
     func handleStreamEOF() {

@@ -1,12 +1,47 @@
 import Foundation
 import os
 
+enum InitialCreatorControlAdmission: Equatable, Sendable {
+    case eligible(version: UInt64, admission: TerminalControlAdmission)
+    case waiting(version: UInt64)
+    case ineligible
+}
+
 private struct InputCursor: Sendable, Equatable {
+    struct ControlStateKey: Sendable, Equatable {
+        let admission: TerminalControlAdmission
+        let handleID: String?
+        let ptySessionID: String?
+        let replacedSession: Bool
+        let writable: Bool
+        let permissionEpoch: UInt64
+    }
+
     var stamp = WriteAdmissionStamp()
+    var ptySessionID: String?
+    var replacedSession = false
     var role: AirTTYPTYControlState.Role?
     var writable = false
     var arbitrationEpoch: UInt64 = 0
     var controlDeniedSeq: UInt64 = 0
+
+    /// Authoritative control-state projection shared by `controlAdmission` and
+    /// `initialCreatorControlAdmission`. Excludes `stamp.inReplay` and `controlDeniedSeq`
+    /// because neither alters `TerminalControlAdmission` or invalidates `claimControl`.
+    var controlStateKey: ControlStateKey? {
+        guard stamp.online, let role, let sessionID = stamp.sessionID,
+              let generation = stamp.writableGeneration else { return nil }
+        let target = TerminalControlTarget(
+            sessionID: sessionID, generation: generation,
+            attachEpoch: stamp.attachEpoch, generationEpoch: stamp.generationEpoch,
+            connectionEpoch: stamp.connectionEpoch, replayLeg: stamp.replayLeg
+        )
+        return ControlStateKey(
+            admission: TerminalControlAdmission(target: target, role: role, arbitrationEpoch: arbitrationEpoch),
+            handleID: stamp.handleID, ptySessionID: ptySessionID,
+            replacedSession: replacedSession, writable: writable, permissionEpoch: stamp.permissionEpoch
+        )
+    }
 
     mutating func advance(_ event: AirTTYTerminalEvent) {
         switch event {
@@ -14,6 +49,8 @@ private struct InputCursor: Sendable, Equatable {
             stamp.attachEpoch &+= 1
             stamp.handleID = info.writeHandleID
             stamp.sessionID = info.sessionID
+            ptySessionID = info.ptySessionID
+            replacedSession = info.replacedSession
             stamp.writableGeneration = info.shellGeneration
             stamp.online = true
             stamp.inReplay = info.replayUntil > info.replayFrom
@@ -49,6 +86,8 @@ private struct InputCursor: Sendable, Equatable {
             stamp.online = true
         case .ended:
             stamp.sessionID = nil
+            ptySessionID = nil
+            replacedSession = false
             role = nil
             writable = false
             stamp.online = false
@@ -95,6 +134,9 @@ final class TerminalSessionInputGate: Sendable {
         var isRevoked = false
         var isRestoring = false
         var isHistoryOnly = false
+        var admissionVersion: UInt64 = 0
+        var admissionWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+        var cancelledWaiterIDs: Set<UUID> = []
 
         var isTerminated: Bool {
             isDetaching || isEnded || isRevoked
@@ -225,24 +267,36 @@ final class TerminalSessionInputGate: Sendable {
     // Queue operations take the gate lock. Notify and settle continuations only after
     // unlocking, and let the writer re-read the current snapshot even if notifications overlap.
     private func update<Result: Sendable>(_ change: @Sendable (inout State) -> Result) -> Result {
-        let (result, observer, droppedConfig) = lock.withLock {
-            state -> (Result, (@Sendable () -> Void)?, CheckedContinuation<TerminalConfigurationResult, Never>?) in
+        let (result, observer, droppedConfig, waiters) = lock.withLock {
+            state -> (Result, (@Sendable () -> Void)?, CheckedContinuation<TerminalConfigurationResult, Never>?, [CheckedContinuation<Void, Never>]) in
             let previous = state.snapshot()
-            let previousParsed = state.parsed.stamp
-            let previousParsedRole = state.parsed.role
-            let previousParsedArbitration = state.parsed.arbitrationEpoch
+            let previousDelivered = state.delivered
+            let previousParsed = state.parsed
             let wasTerminated = state.isTerminated
             let result = change(&state)
             let terminatedNow = !wasTerminated && state.isTerminated
             let dropped = terminatedNow ? state.configuration.close() : nil
-            let parsedControlChanged = previousParsedRole != state.parsed.role
-                || previousParsedArbitration != state.parsed.arbitrationEpoch
-            let notify = (previous != state.snapshot() || previousParsed != state.parsed.stamp || parsedControlChanged || terminatedNow)
+            let parsedControlChanged = previousParsed.role != state.parsed.role
+                || previousParsed.arbitrationEpoch != state.parsed.arbitrationEpoch
+            let stateChanged = previous != state.snapshot()
+                || previousDelivered != state.delivered
+                || previousParsed != state.parsed
+                || terminatedNow
+            let notify = (previous != state.snapshot() || previousParsed.stamp != state.parsed.stamp || parsedControlChanged || terminatedNow)
                 ? state.onAdmissionChanged
                 : nil
-            return (result, notify, dropped)
+            let readyWaiters: [CheckedContinuation<Void, Never>]
+            if stateChanged {
+                state.admissionVersion &+= 1
+                readyWaiters = Array(state.admissionWaiters.values)
+                state.admissionWaiters.removeAll(keepingCapacity: false)
+            } else {
+                readyWaiters = []
+            }
+            return (result, notify, dropped, readyWaiters)
         }
         droppedConfig?.resume(returning: .closed)
+        for waiter in waiters { waiter.resume() }
         observer?()
         return result
     }
@@ -345,77 +399,102 @@ final class TerminalSessionInputGate: Sendable {
         }
     }
 
+    /// Single authoritative gate check for one-shot initial creator claim:
+    /// eligible strictly during the initial non-replaced attachment with zero reconnects
+    /// (`connectionEpoch == 0`), zero shell replacements (`generationEpoch == 0`), and strict
+    /// non-empty `expectedPTYSessionID` equality.
+    func initialCreatorControlAdmission(
+        expectedPTYSessionID: String,
+        requireParsed: Bool = true
+    ) -> InitialCreatorControlAdmission {
+        guard scope?.isLive != false, !expectedPTYSessionID.isEmpty else { return .ineligible }
+        return lock.withLock { state in
+            guard state.isWriteOpen, !state.isTerminated, !state.isRestoring, !state.isHistoryOnly else {
+                return .ineligible
+            }
+            let version = state.admissionVersion
+            let cursor = state.delivered
+            let stamp = cursor.stamp
+            if stamp.attachEpoch > 1 || stamp.connectionEpoch > 0 || stamp.generationEpoch > 0 || cursor.replacedSession {
+                return .ineligible
+            }
+            if stamp.attachEpoch == 1, cursor.ptySessionID != expectedPTYSessionID {
+                return .ineligible
+            }
+            guard stamp.attachEpoch == 1,
+                  let key = cursor.controlStateKey,
+                  (!requireParsed || key == state.parsed.controlStateKey) else {
+                return .waiting(version: version)
+            }
+            return .eligible(version: version, admission: key.admission)
+        }
+    }
+
     func controlAdmission(requireParsed: Bool = true) -> TerminalControlAdmission? {
         guard scope?.isLive != false else { return nil }
         return lock.withLock { state in
-            let cursor = state.delivered
-            let stamp = cursor.stamp
-            guard state.isWriteOpen, (!requireParsed || cursor == state.parsed), stamp.online, let role = cursor.role,
-                  let sessionID = stamp.sessionID, let generation = stamp.writableGeneration else { return nil }
-            let target = TerminalControlTarget(sessionID: sessionID, generation: generation,
-                                               attachEpoch: stamp.attachEpoch, generationEpoch: stamp.generationEpoch,
-                                               connectionEpoch: stamp.connectionEpoch, replayLeg: stamp.replayLeg)
-            return TerminalControlAdmission(target: target, role: role, arbitrationEpoch: cursor.arbitrationEpoch)
+            guard state.isWriteOpen,
+                  let key = state.delivered.controlStateKey,
+                  (!requireParsed || key == state.parsed.controlStateKey) else {
+                return nil
+            }
+            return key.admission
         }
     }
 
-    func beginRestorePreparation() {
-        update { state in
-            state.isRestoring = true
+    var currentAdmissionVersion: UInt64 {
+        lock.withLock { $0.admissionVersion }
+    }
+
+    /// Single-lock cancellation-safe wait until `admissionVersion` advances past `version` or the
+    /// session terminates. Never hangs even if cancellation races before continuation registration.
+    func waitUntilAdmissionVersionChanges(from version: UInt64) async {
+        let waiterID = UUID()
+        defer { lock.withLock { _ = $0.cancelledWaiterIDs.remove(waiterID) } }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let resumeImmediately = lock.withLock { state -> Bool in
+                    if state.cancelledWaiterIDs.remove(waiterID) != nil
+                        || Task.isCancelled
+                        || scope?.isLive == false
+                        || state.isTerminated
+                        || state.isRestoring
+                        || state.isHistoryOnly
+                        || state.admissionVersion != version {
+                        return true
+                    }
+                    state.admissionWaiters[waiterID] = continuation
+                    return false
+                }
+                if resumeImmediately { continuation.resume() }
+            }
+        } onCancel: {
+            let cont = lock.withLock { state -> CheckedContinuation<Void, Never>? in
+                if let existing = state.admissionWaiters.removeValue(forKey: waiterID) {
+                    return existing
+                }
+                state.cancelledWaiterIDs.insert(waiterID)
+                return nil
+            }
+            cont?.resume()
         }
     }
 
-    func finishRestorePreparation() {
-        update { state in
-            state.isRestoring = false
-        }
-    }
-
+    func beginRestorePreparation() { update { $0.isRestoring = true } }
+    func finishRestorePreparation() { update { $0.isRestoring = false } }
     func enterHistoryOnlyMode() {
-        update { state in
-            state.isRestoring = false
-            state.isHistoryOnly = true
-            state.inputClosed = true
-        }
+        update { $0.isRestoring = false; $0.isHistoryOnly = true; $0.inputClosed = true }
     }
-
-    /// A delivered end fences writes immediately. Side effects follow the parser barrier
-    /// unless the user has explicitly detached.
+    /// A delivered end fences writes immediately. Side effects follow the parser barrier unless explicitly detached.
     func beginDetaching() -> Bool {
         update { state in
             guard !state.isEnded, !state.isDetaching else { return false }
-            state.inputClosed = true
-            state.isDetaching = true
+            state.inputClosed = true; state.isDetaching = true
             return true
         }
     }
-
-    func markEnded() {
-        update { state in
-            state.inputClosed = true
-            state.isEnded = true
-        }
-    }
-
-    func markRevoked() {
-        update { state in
-            state.inputClosed = true
-            state.isRevoked = true
-        }
-    }
-
-    func closeWithoutStart() {
-        update { state in
-            state.inputClosed = true
-            state.isDetaching = true
-            state.isEnded = true
-        }
-    }
-
-    func shutdownOnDeinit() {
-        update { state in
-            state.inputClosed = true
-            state.isEnded = true
-        }
-    }
+    func markEnded() { update { $0.inputClosed = true; $0.isEnded = true } }
+    func markRevoked() { update { $0.inputClosed = true; $0.isRevoked = true } }
+    func closeWithoutStart() { update { $0.inputClosed = true; $0.isDetaching = true; $0.isEnded = true } }
+    func shutdownOnDeinit() { update { $0.inputClosed = true; $0.isEnded = true } }
 }

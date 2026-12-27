@@ -88,8 +88,11 @@ public enum L10n {
     private final class Storage: @unchecked Sendable {
         let lock = NSLock()
         var language: AppLanguage
+        var languageCacheGeneration: UInt64 = 0
+        var cachedResolvedLanguageCode: String?
         var lprojBundles: [String: Bundle?] = [:]
         var loctables: [String: [String: [String: String]]] = [:]
+        var localeObserver: (any NSObjectProtocol)?
 
         init() {
             if AirTTYProcessKind.isXCTestHost {
@@ -99,6 +102,13 @@ public enum L10n {
                 language = saved
             } else {
                 language = .system
+            }
+            localeObserver = NotificationCenter.default.addObserver(
+                forName: NSLocale.currentLocaleDidChangeNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                L10n.invalidateSystemLanguageCache()
             }
         }
     }
@@ -113,13 +123,42 @@ public enum L10n {
         }
         set {
             storage.lock.lock()
-            storage.language = newValue
+            if storage.language != newValue {
+                storage.language = newValue
+                storage.languageCacheGeneration &+= 1
+                storage.cachedResolvedLanguageCode = nil
+            }
             storage.lock.unlock()
         }
     }
 
+    /// Invalidates the cached OS-level language resolution (also triggered automatically on
+    /// `NSLocale.currentLocaleDidChangeNotification`).
+    public static func invalidateSystemLanguageCache() {
+        storage.lock.lock()
+        storage.languageCacheGeneration &+= 1
+        storage.cachedResolvedLanguageCode = nil
+        storage.lock.unlock()
+    }
+
     public static var resolvedLanguageCode: String {
-        currentLanguage.resolvedLanguageCode()
+        storage.lock.lock()
+        if let cached = storage.cachedResolvedLanguageCode {
+            storage.lock.unlock()
+            return cached
+        }
+        let language = storage.language
+        let generation = storage.languageCacheGeneration
+        storage.lock.unlock()
+
+        let resolved = language.resolvedLanguageCode()
+
+        storage.lock.lock()
+        if storage.languageCacheGeneration == generation {
+            storage.cachedResolvedLanguageCode = resolved
+        }
+        storage.lock.unlock()
+        return resolved
     }
 
     public static var resolvedLocale: Locale {

@@ -14,10 +14,13 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
     public private(set) var isReconciling = false
     public private(set) var isCreationAbandoned = false
     public private(set) var createFailure: AirTTYLocalPTYLaunchError?
-    public private(set) var createdPTYSessionID: String?
+    public internal(set) var createdPTYSessionID: String?
     public private(set) var reconciledExit: AirTTYLocalPTYReconciledExit?
     public internal(set) var lastControlClaimError: String?
     public internal(set) var lastLifecycleNotice: AirTTYLocalPTYLifecycleNotice?
+    /// True while a freshly created managed local PTY is completing its creator one-shot control claim
+    /// so UI chrome does not flash a layout-shrinking observer banner before control settles.
+    public internal(set) var isAwaitingInitialControlClaim = false
 
     @ObservationIgnored private let appearanceStore: TerminalAppearanceStore
     @ObservationIgnored private let checkpoints: TerminalCheckpointStore
@@ -30,8 +33,10 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
     @ObservationIgnored private var launchTask: Task<Void, Never>?
     @ObservationIgnored private var launchGeneration: UInt64 = 0
     @ObservationIgnored private var lastRequest: AirTTYLocalPTYLaunchRequest?
-    @ObservationIgnored private var pendingInitialControlClaim = false
-    @ObservationIgnored private var hasAttemptedInitialControlClaim = false
+    @ObservationIgnored var pendingInitialControlClaim = false
+    @ObservationIgnored var initialClaimTask: Task<Void, Never>?
+    @ObservationIgnored var initialClaimDeniedSeqBaseline: UInt64?
+    @ObservationIgnored var hasAttemptedInitialControlClaim = false
     @ObservationIgnored private var lastDeliveredQuotaHint: TerminalQuotaHint?
 
     @ObservationIgnored public var onStateChanged: (@MainActor () -> Void)?
@@ -62,7 +67,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         self.requestContext = requestContext
     }
 
-    deinit { launchTask?.cancel() }
+    deinit { launchTask?.cancel(); initialClaimTask?.cancel() }
 
     // MARK: - Single-Source Read-Only Projections
 
@@ -147,13 +152,11 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
                 await self.performManagedCreate(request: request, launcher: launcher, generation: generation)
             } catch is CancellationError {
                 guard self.launchGeneration == generation else { return }
-                self.isCreating = false
-                self.onStateChanged?()
+                self.isCreating = false; self.isAwaitingInitialControlClaim = false; self.onStateChanged?()
             } catch {
                 guard self.launchGeneration == generation else { return }
-                self.isCreating = false
-                self.createFailure = Self.mapLaunchError(error, defaultInvalid: false)
-                self.onStateChanged?()
+                self.isCreating = false; self.isAwaitingInitialControlClaim = false
+                self.createFailure = Self.mapLaunchError(error, defaultInvalid: false); self.onStateChanged?()
             }
         }
     }
@@ -172,30 +175,19 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         hasAttemptedInitialControlClaim = false
         lastRequest = request
 
-        do {
-            try request.validate()
-        } catch {
-            createFailure = Self.mapLaunchError(error, defaultInvalid: true)
-            onStateChanged?()
-            return nil
+        do { try request.validate() } catch {
+            createFailure = Self.mapLaunchError(error, defaultInvalid: true); onStateChanged?(); return nil
         }
-
         guard request.requiresManagedCreate else {
             attachViaConnectionService(
-                intent: .new, term: request.term, labels: request.labels,
-                size: request.size, claimControlOnce: false
+                intent: .new, term: request.term, labels: request.labels, size: request.size, claimControlOnce: false
             )
             return nil
         }
-
         guard let launcher else {
-            createFailure = .policyDenied(message: "当前环境未配置本地宿主终端启动器。")
-            onStateChanged?()
-            return nil
+            createFailure = .policyDenied(message: "当前环境未配置本地宿主终端启动器。"); onStateChanged?(); return nil
         }
-
-        isCreating = true
-        onStateChanged?()
+        isCreating = true; isAwaitingInitialControlClaim = true; onStateChanged?()
         return (generation, launcher)
     }
 
@@ -216,13 +208,11 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
             )
         } catch is CancellationError {
             guard launchGeneration == generation else { return }
-            isCreating = false
-            onStateChanged?()
+            isCreating = false; isAwaitingInitialControlClaim = false; onStateChanged?()
         } catch {
             guard launchGeneration == generation else { return }
-            isCreating = false
-            createFailure = Self.mapLaunchError(error, defaultInvalid: false)
-            onStateChanged?()
+            isCreating = false; isAwaitingInitialControlClaim = false
+            createFailure = Self.mapLaunchError(error, defaultInvalid: false); onStateChanged?()
         }
     }
 
@@ -367,11 +357,11 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
 
     func cancelInFlightLaunch() {
         launchGeneration &+= 1
-        launchTask?.cancel()
-        launchTask = nil
-        isCreating = false
-        isReconciling = false
-        pendingInitialControlClaim = false
+        launchTask?.cancel(); launchTask = nil
+        initialClaimTask?.cancel(); initialClaimTask = nil
+        isCreating = false; isReconciling = false
+        pendingInitialControlClaim = false; initialClaimDeniedSeqBaseline = nil
+        isAwaitingInitialControlClaim = false
     }
 
     private func attachToHostedPTY(
@@ -393,10 +383,14 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
 
     private func attachViaConnectionService(
         intent: AirTTYTerminalOpenIntent, term: String, labels: [String: String], size: TerminalSize,
-        claimControlOnce: Bool, checkpointRead: AirTTYCheckpointRead? = nil,
+        claimControlOnce: Bool,
+        checkpointRead: AirTTYCheckpointRead? = nil,
         restorationMode: TerminalRestorationMode = .automatic
     ) {
         guard let connectionService else {
+            pendingInitialControlClaim = false
+            isAwaitingInitialControlClaim = false
+            initialClaimDeniedSeqBaseline = nil
             createFailure = .daemonUnavailable(message: "本地连接服务尚未就绪。")
             onStateChanged?()
             return
@@ -408,6 +402,8 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
             credentialSource: nil, requestContext: requestContext
         )
         pendingInitialControlClaim = claimControlOnce
+        initialClaimDeniedSeqBaseline = nil
+        isAwaitingInitialControlClaim = claimControlOnce
         installAndStartCore(
             transport: attachment, intent: intent, hostingResolver: hostingResolver,
             checkpointRead: checkpointRead, restorationMode: restorationMode, size: size
@@ -453,19 +449,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
     }
 
     private func handleObservedCoreUpdate(_ observedCore: TerminalSessionCore) {
-        if pendingInitialControlClaim,
-           case .attached = observedCore.state.link,
-           let controlState = observedCore.state.controlState {
-            pendingInitialControlClaim = false
-            hasAttemptedInitialControlClaim = true
-            if controlState.role != .controller {
-                Task { @MainActor [weak self, weak observedCore] in
-                    guard let self, let observedCore, self.core === observedCore else { return }
-                    let result = await observedCore.requestControl()
-                    self.handleControlClaimResult(result)
-                }
-            }
-        }
+        reconcileInitialControlClaim(for: observedCore)
         if let hint = observedCore.state.quotaHint {
             if hint != lastDeliveredQuotaHint {
                 lastDeliveredQuotaHint = hint

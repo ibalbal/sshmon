@@ -4,6 +4,75 @@ import Foundation
 /// `detach`/`close`/`forget` lifecycle for `AirTTYLocalPTYSessionController`.
 @MainActor
 extension AirTTYLocalPTYSessionController {
+    func reconcileInitialControlClaim(for observedCore: TerminalSessionCore) {
+        if pendingInitialControlClaim,
+           case .attached(let info) = observedCore.state.link,
+           let controlState = observedCore.state.controlState {
+            pendingInitialControlClaim = false
+            hasAttemptedInitialControlClaim = true
+            if info.replacedSession || observedCore.state.shellReplacedNotice || controlState.role == .controller {
+                isAwaitingInitialControlClaim = false
+                initialClaimDeniedSeqBaseline = nil
+            } else if let expectedPTY = createdPTYSessionID, !expectedPTY.isEmpty {
+                initialClaimTask?.cancel()
+                initialClaimTask = Task { @MainActor [weak self, weak observedCore] in
+                    guard let observedCore else { return }
+                    let outcome = await observedCore.claimInitialControlOnce(expectedPTYSessionID: expectedPTY)
+                    guard let self, self.core === observedCore, !Task.isCancelled else { return }
+                    self.initialClaimTask = nil
+                    switch outcome.result {
+                    case .alreadyController:
+                        self.isAwaitingInitialControlClaim = false
+                        self.initialClaimDeniedSeqBaseline = nil
+                    case .submitted:
+                        self.initialClaimDeniedSeqBaseline = outcome.startDeniedSeq
+                        self.settleInitialControlClaimIfFinished(for: observedCore)
+                    case .unavailable, .superseded, .failed:
+                        self.isAwaitingInitialControlClaim = false
+                        self.initialClaimDeniedSeqBaseline = nil
+                    }
+                    self.handleControlClaimResult(outcome.result)
+                }
+            } else {
+                isAwaitingInitialControlClaim = false
+                initialClaimDeniedSeqBaseline = nil
+            }
+            return
+        }
+        settleInitialControlClaimIfFinished(for: observedCore)
+    }
+
+    private func clearInitialControlClaimState() {
+        initialClaimTask?.cancel()
+        initialClaimTask = nil
+        pendingInitialControlClaim = false
+        isAwaitingInitialControlClaim = false
+        initialClaimDeniedSeqBaseline = nil
+    }
+
+    func settleInitialControlClaimIfFinished(for observedCore: TerminalSessionCore) {
+        guard isAwaitingInitialControlClaim || pendingInitialControlClaim else { return }
+        if observedCore.state.canWrite || observedCore.state.controlState?.role == .controller {
+            clearInitialControlClaimState()
+            return
+        }
+        switch observedCore.state.link {
+        case .ended, .reconnecting, .daemonRestarting:
+            clearInitialControlClaimState()
+        case .attached(let info):
+            if info.replacedSession || observedCore.state.shellReplacedNotice {
+                clearInitialControlClaimState()
+                return
+            }
+            if let baseline = initialClaimDeniedSeqBaseline,
+               observedCore.deliveredControlDeniedSeq != baseline || !observedCore.isRequestingControl {
+                clearInitialControlClaimState()
+            }
+        case .connecting, .restored:
+            break
+        }
+    }
+
     @discardableResult
     public func requestControl() async -> TerminalControlRequestResult {
         guard let core else { return .unavailable }
