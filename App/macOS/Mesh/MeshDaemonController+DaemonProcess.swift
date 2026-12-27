@@ -6,49 +6,24 @@ import SSHMonShared
 import SSHMonSSHMac
 
 extension MeshDaemonController {
-    // MARK: - Serialized Lifecycle Coordination
-
-    /// Serializes every netd ensure and restart across `await` suspension
-    /// points, so two of them never launch, kickstart or restart at once.
-    func runExclusiveLifecycleOperation(
-        coalesceWithExisting: Bool = false,
-        _ operation: @escaping @MainActor () async -> EnsureDaemonOutcome
-    ) async -> EnsureDaemonOutcome {
-        if coalesceWithExisting, let existing = inFlightLifecycleTask {
-            return await existing.value
-        }
-        while let existing = inFlightLifecycleTask {
-            _ = await existing.value
-        }
-        guard !isShuttingDown else { return .failed(feedback: nil) }
-        let opID = UUID()
-        // Clear inside the task body before it completes so MainActor waiters never spin on a finished task.
-        let task = Task<EnsureDaemonOutcome, Never> { @MainActor [weak self] in
-            defer { self?.clearInFlightLifecycleTask(id: opID) }
-            return await operation()
-        }
-        inFlightLifecycleTask = task
-        inFlightLifecycleTaskID = opID
-        let result = await task.value
-        clearInFlightLifecycleTask(id: opID)
-        return result
-    }
-
-    // MARK: - Daemon Process & Log Management
-
-    @discardableResult
-    func ensureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
-        guard !isDemo, !isShuttingDown else { return isDemo }
-        let outcome = await runExclusiveLifecycleOperation(coalesceWithExisting: true) { [self] in
-            await performEnsureDaemonRunningIfNeeded()
-        }
-        return applyEnsureOutcome(outcome, silent: silent)
-    }
-
-    // MARK: - Daemon Log Files
+    // MARK: - Daemon Log Files & Directories
 
     func openDaemonLogFileHandle() throws -> (handle: FileHandle, startOffset: UInt64) {
-        try prepareDirectories()
+        try Self.openDaemonLogFileHandle(
+            stateDirectory: stateDirectory,
+            controlSocketPath: controlSocketPath,
+            daemonLogURL: daemonLogURL,
+            daemonRotatedLogURL: daemonRotatedLogURL
+        )
+    }
+
+    static func openDaemonLogFileHandle(
+        stateDirectory: URL,
+        controlSocketPath: String,
+        daemonLogURL: URL,
+        daemonRotatedLogURL: URL
+    ) throws -> (handle: FileHandle, startOffset: UInt64) {
+        try prepareDirectories(stateDirectory: stateDirectory, controlSocketPath: controlSocketPath)
         let logPath = daemonLogURL.path
         let rotatedPath = daemonRotatedLogURL.path
         var existingStat = stat()
@@ -57,7 +32,7 @@ extension MeshDaemonController {
                   existingStat.st_uid == getuid() else {
                 throw POSIXError(.ELOOP)
             }
-            if Int64(existingStat.st_size) > Self.maxDaemonLogBytes {
+            if Int64(existingStat.st_size) > maxDaemonLogBytes {
                 _ = Darwin.unlink(rotatedPath)
                 if Darwin.rename(logPath, rotatedPath) == 0 {
                     _ = Darwin.chmod(rotatedPath, mode_t(0o600))
@@ -86,6 +61,14 @@ extension MeshDaemonController {
     }
 
     func readDaemonLogSnippet(fromOffset offset: UInt64, maxBytes: Int = 512) -> String? {
+        Self.readDaemonLogSnippet(at: daemonLogURL, fromOffset: offset, maxBytes: maxBytes)
+    }
+
+    static func readDaemonLogSnippet(
+        at daemonLogURL: URL,
+        fromOffset offset: UInt64,
+        maxBytes: Int = 512
+    ) -> String? {
         guard maxBytes > 0 else { return nil }
         let fd = Darwin.open(daemonLogURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return nil }
@@ -118,9 +101,11 @@ extension MeshDaemonController {
         return decoded.isEmpty ? nil : decoded
     }
 
-    // MARK: - Directories
-
     func prepareDirectories() throws {
+        try Self.prepareDirectories(stateDirectory: stateDirectory, controlSocketPath: controlSocketPath)
+    }
+
+    static func prepareDirectories(stateDirectory: URL, controlSocketPath: String) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: stateDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stateDirectory.path)
