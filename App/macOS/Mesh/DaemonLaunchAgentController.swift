@@ -182,7 +182,8 @@ struct SystemDaemonLaunchAgentService: DaemonLaunchAgentServicing {
 
     // MARK: - launchctl print Parsing
 
-    private enum ParseBlockState { case beforeRoot, inRoot(depth: Int), afterRoot }
+    private enum ParseBlockState { case beforeRoot, inRoot, inSubBlock, afterRoot }
+    private enum LineIndent { case root, topLevel, nestedTabs, malformed }
     private enum ParsedExitCode: Equatable { case code(Int32), neverExited }
 
     private struct ParsedTopLevelFields {
@@ -190,41 +191,32 @@ struct SystemDaemonLaunchAgentService: DaemonLaunchAgentServicing {
         var runs: Int?; var lastExitCode: ParsedExitCode?; var hasConflict = false
     }
 
-    /// Parses top-level fields of `launchctl print gui/<uid>/<label>` stdout.
-    /// Nested `{ ... }` dictionaries and deeper-indented entries are ignored.
-    /// Truncated, contradictory, or unrecognized output yields `.indeterminate`.
-    nonisolated static func parseLaunchctlPrintJobState(
-        stdout: String,
-        processStartTime: (Int32) -> (UInt64, UInt64)?
-    ) -> DaemonLaunchAgentJobState {
-        var blockState: ParseBlockState = .beforeRoot
-        var fields = ParsedTopLevelFields()
-
+    /// Parses top-level fields of `launchctl print gui/<uid>/<label>` stdout by tab-indentation framing
+    /// (col 0 root, 1-tab entries/sub-blocks, `>=2`-tab nested lines ignored; malformed or unindented inner lines fail closed).
+    nonisolated static func parseLaunchctlPrintJobState(stdout: String, processStartTime: (Int32) -> (UInt64, UInt64)?) -> DaemonLaunchAgentJobState {
+        var blockState: ParseBlockState = .beforeRoot, fields = ParsedTopLevelFields()
         for rawLine in stdout.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { continue }
-            switch blockState {
-            case .beforeRoot:
-                guard !trimmed.contains(" => "), trimmed.hasSuffix("= {") else { return .indeterminate }
-                blockState = .inRoot(depth: 1)
-            case .afterRoot:
-                return .indeterminate
-            case .inRoot(let depth):
-                if trimmed == "}" {
-                    blockState = depth == 1 ? .afterRoot : .inRoot(depth: depth - 1)
-                } else if !trimmed.contains(" => "), trimmed == "{" || trimmed.hasSuffix("= {") {
-                    blockState = .inRoot(depth: depth + 1)
-                } else if depth == 1, !rawLine.hasPrefix("\t\t"), !trimmed.contains(" => "),
-                          let separator = trimmed.range(of: " = ") {
-                    let key = trimmed[..<separator.lowerBound].trimmingCharacters(in: .whitespaces)
-                    let value = trimmed[separator.upperBound...].trimmingCharacters(in: .whitespaces)
-                    recordTopLevelField(key: key, value: value, into: &fields)
+            switch (blockState, lineIndent(of: rawLine)) {
+            case (.beforeRoot, .root):
+                guard !trimmed.contains(" => "), let (_, value) = splitAssignment(trimmed), value == "{" else { return .indeterminate }
+                blockState = .inRoot
+            case (.beforeRoot, _), (.afterRoot, _), (.inSubBlock, .root), (_, .malformed): return .indeterminate
+            case (.inRoot, .root):
+                guard trimmed == "}" else { return .indeterminate }; blockState = .afterRoot
+            case (.inRoot, .topLevel):
+                if trimmed == "}" { return .indeterminate }
+                if trimmed == "{" { blockState = .inSubBlock }
+                else if !trimmed.contains(" => "), let (key, value) = splitAssignment(trimmed) {
+                    if value == "{" { blockState = .inSubBlock } else { recordTopLevelField(key: key, value: value, into: &fields) }
                 }
+            case (.inSubBlock, .topLevel):
+                guard trimmed == "}" else { return .indeterminate }; blockState = .inRoot
+            case (.inRoot, .nestedTabs), (.inSubBlock, .nestedTabs): break
             }
         }
-
         guard case .afterRoot = blockState, !fields.hasConflict else { return .indeterminate }
-
         if let pid = fields.pid {
             if let state = fields.state, state != "running" && state != "spawning" && state != "xpcproxy" { return .indeterminate }
             if let jobState = fields.jobState,
@@ -249,18 +241,26 @@ struct SystemDaemonLaunchAgentService: DaemonLaunchAgentServicing {
         }
     }
 
+    private nonisolated static func lineIndent(of rawLine: Substring) -> LineIndent {
+        guard let first = rawLine.first, first.isWhitespace else { return .root }
+        guard first == "\t", let second = rawLine.dropFirst().first else { return .malformed }
+        if second == "\t" { return .nestedTabs }
+        return second.isWhitespace ? .malformed : .topLevel
+    }
+
+    private nonisolated static func splitAssignment(_ line: String) -> (key: String, value: String)? {
+        guard let sep = line.range(of: " = ") else { return nil }
+        let key = line[..<sep.lowerBound].trimmingCharacters(in: .whitespaces)
+        return key.isEmpty ? nil : (key, line[sep.upperBound...].trimmingCharacters(in: .whitespaces))
+    }
+
     private nonisolated static func recordTopLevelField(key: String, value: String, into fields: inout ParsedTopLevelFields) {
         switch key {
-        case "pid":
-            if fields.pid == nil, let pid = Int32(value), pid > 0 { fields.pid = pid } else { fields.hasConflict = true }
-        case "state":
-            if fields.state == nil, !value.isEmpty { fields.state = value } else { fields.hasConflict = true }
-        case "job state":
-            if fields.jobState == nil, !value.isEmpty { fields.jobState = value } else { fields.hasConflict = true }
-        case "runs":
-            if fields.runs == nil, let runs = Int(value), runs >= 0 { fields.runs = runs } else { fields.hasConflict = true }
-        case "last exit code":
-            if fields.lastExitCode == nil, let parsed = parseLastExitCode(value) { fields.lastExitCode = parsed } else { fields.hasConflict = true }
+        case "pid": if fields.pid == nil, let pid = Int32(value), pid > 0 { fields.pid = pid } else { fields.hasConflict = true }
+        case "state": if fields.state == nil, !value.isEmpty { fields.state = value } else { fields.hasConflict = true }
+        case "job state": if fields.jobState == nil, !value.isEmpty { fields.jobState = value } else { fields.hasConflict = true }
+        case "runs": if fields.runs == nil, let runs = Int(value), runs >= 0 { fields.runs = runs } else { fields.hasConflict = true }
+        case "last exit code": if fields.lastExitCode == nil, let parsed = parseLastExitCode(value) { fields.lastExitCode = parsed } else { fields.hasConflict = true }
         default: break
         }
     }
