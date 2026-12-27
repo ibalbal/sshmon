@@ -17,6 +17,7 @@ enum NetdRunMode: Equatable, Sendable {
 /// external system/log diagnostics remain verbatim.
 enum NetdDiagnosticDetail: Equatable, Hashable, Sendable {
     case launchctlExitCode(Int32)
+    case launchAgentJobExitCode(Int32)
     case processExitCode(Int32)
     case daemonStartupDeadline
     case ipcError(MeshIPCError)
@@ -53,6 +54,8 @@ enum NetdDiagnosticDetail: Equatable, Hashable, Sendable {
             hasher.combine(5)
         case .external(let raw):
             hasher.combine(6); hasher.combine(raw)
+        case .launchAgentJobExitCode(let code):
+            hasher.combine(7); hasher.combine(code)
         }
     }
 
@@ -60,7 +63,7 @@ enum NetdDiagnosticDetail: Equatable, Hashable, Sendable {
         switch self {
         case .launchctlExitCode(let code):
             return L10n.format("launchctl 退出码 %d", code)
-        case .processExitCode(let code):
+        case .launchAgentJobExitCode(let code), .processExitCode(let code):
             return L10n.format("进程退出码 %d", code)
         case .daemonStartupDeadline:
             return L10n.tr("守护进程启动后一直未就绪")
@@ -96,6 +99,9 @@ enum NetdDiagnosticDetail: Equatable, Hashable, Sendable {
             }
         }
         #endif
+        if let failure = error as? MeshIPCFailure {
+            return failure.ipcError.map(Self.ipcError) ?? .connectionServiceUnavailable
+        }
         if let ipcError = error as? MeshIPCError {
             return .ipcError(ipcError)
         }
@@ -250,66 +256,79 @@ struct NetdLifecycleFeedback: Equatable, Sendable {
 /// Immutable restart target captured when the user opens the confirmation
 /// dialog (AGY-CODE-RULES confirm-target binding). Sole owner of confirmation
 /// dialog title, affirmative button copy, destructive role, and message.
-/// Destructive managed restarts require a positive non-optional
-/// `DaemonLaunchAgentJobIdentity`.
+/// Every target is bound to the exact verified service instance, and
+/// destructive managed restarts require a positive non-optional
+/// `DaemonLaunchAgentJobIdentity`. Stopped jobs cannot be confirmed here and
+/// must use normal availability retry.
 struct NetdRestartConfirmationTarget: Equatable, Sendable {
     enum TargetIdentity: Equatable, Sendable {
-        /// Responsive netd atomically verifies `sessions` via `POST /v1/restart`.
-        case netdSessions([String])
         #if !SSHMON_MAS
-        /// Running managed launchd job with positive kernel `(pid, startTime)`
-        /// identity and observed socket identity.
+        /// Responsive managed launchd job with known sessions, bound to
+        /// lifecycle epoch, server instance ID, and positive kernel
+        /// `(pid, startTime)` job identity.
+        case managedSessions(
+            sessions: [String],
+            epoch: UInt64,
+            instanceID: String,
+            job: DaemonLaunchAgentJobIdentity
+        )
+        /// Running managed launchd job (unresponsive or incompatible) with
+        /// positive kernel `(pid, startTime)` identity and observed socket.
         case managedRunning(
             epoch: UInt64,
             job: DaemonLaunchAgentJobIdentity,
             socketIdentity: AirTTYControlSocketIdentity?
         )
-        /// Confirmed stopped managed launchd job: authorizes ONLY a
-        /// non-destructive `kickstart` (without `-k`).
-        case managedStopped(epoch: UInt64)
+        /// Unresponsive or incompatible App-owned child bound to instance
+        /// epoch, exact unreaped child handle identity, and observed socket.
+        case ownedChild(
+            epoch: UInt64,
+            childID: ObjectIdentifier,
+            socketIdentity: AirTTYControlSocketIdentity?
+        )
         #endif
-        /// Unresponsive or incompatible App-owned child bound to both instance
-        /// epoch and exact child handle identity.
-        case ownedChild(epoch: UInt64, childID: ObjectIdentifier)
+        /// Responsive App-owned child with known sessions, bound to lifecycle
+        /// epoch, server instance ID, and exact unreaped child handle identity.
+        case ownedChildSessions(
+            sessions: [String],
+            epoch: UInt64,
+            instanceID: String,
+            childID: ObjectIdentifier
+        )
     }
 
     let notice: NetdNotice
     let identity: TargetIdentity
 
-    var isDestructive: Bool {
-        #if !SSHMON_MAS
-        if case .managedStopped = identity { return false }
-        #endif
-        return true
-    }
+    var isDestructive: Bool { true }
 
     var dialogTitle: String {
-        isDestructive
-            ? L10n.tr("立即重启 AirTTY 后台服务？")
-            : L10n.tr("立即启动 AirTTY 后台服务？")
+        L10n.tr("立即重启 AirTTY 后台服务？")
     }
 
     var confirmButtonTitle: String {
-        isDestructive ? L10n.tr("立即重启") : L10n.tr("立即启动")
+        L10n.tr("立即重启")
     }
 
     /// Derived live against the current display language so language switches
     /// never leave stale untranslated confirmation copy.
     var confirmation: String {
         switch identity {
-        case .netdSessions(let sessions):
-            return sessions.count == 1
-                ? L10n.tr("将结束 1 个本机会话。")
-                : L10n.format("将结束 %lld 个本机会话。", Int64(sessions.count))
         #if !SSHMON_MAS
-        case .managedStopped:
-            return L10n.tr("将启动 AirTTY 后台服务，不会中断现有本机会话。")
-        case .managedRunning:
+        case .managedSessions(let sessions, _, _, _):
+            return Self.sessionsConfirmation(count: sessions.count)
+        case .managedRunning, .ownedChild:
             return NetdNotice.unknownSessionsConfirmation
         #endif
-        case .ownedChild:
-            return NetdNotice.unknownSessionsConfirmation
+        case .ownedChildSessions(let sessions, _, _, _):
+            return Self.sessionsConfirmation(count: sessions.count)
         }
+    }
+
+    private static func sessionsConfirmation(count: Int) -> String {
+        count == 1
+            ? L10n.tr("将结束 1 个本机会话。")
+            : L10n.format("将结束 %lld 个本机会话。", Int64(count))
     }
 }
 

@@ -41749,6 +41749,23 @@
         }
       }
     },
+    "未能核实登录结果" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sign-in result is unknown. Check the background service and the current account before trying again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "尚未确认认证结果。请先检查后台服务和当前账号，再决定是否重新提交。"
+          }
+        }
+      }
+    },
     "无法确认当前后台服务实例，未执行重启。请在「活动监视器」确认后重试。" : {
       "extractionState" : "manual",
       "localizations" : {

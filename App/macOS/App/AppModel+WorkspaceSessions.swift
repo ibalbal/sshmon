@@ -198,7 +198,7 @@ extension AppModel {
             useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
             connectionService: connectionService,
             ensureMeshDaemonReady: { [weak self] in
-                await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
+                await self?.meshController.requireDaemon(silent: true) ?? false
             },
             appearanceStore: terminalAppearanceStore,
             checkpoints: terminalCheckpointStore,

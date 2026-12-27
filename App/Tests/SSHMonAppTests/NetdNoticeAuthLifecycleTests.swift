@@ -60,7 +60,10 @@ final class NetdNoticeAuthLifecycleTests: XCTestCase {
         XCTAssertNil(controller.lifecycleNotice)
         XCTAssertEqual(controller.status.pid, 501)
 
-        controller.recordLifecycleNotice(.unresponsive)
+        ipc.setStatusResult(.failure(MeshIPCError.daemonUnavailable))
+        _ = await controller.requireDaemon(silent: false)
+        XCTAssertNotNil(controller.daemonLifecycleFeedback)
+        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: 501)))
         ipc.setLogoutResult(.success(MeshDaemonStatus(running: true, loggedIn: false)))
         await controller.logout()
         XCTAssertNil(controller.lifecycleNotice)
@@ -75,7 +78,7 @@ final class NetdNoticeAuthLifecycleTests: XCTestCase {
         let controller = makeAttachOnlyController(ipc: ipc)
         addTeardownBlock { @MainActor in await controller.shutdown() }
 
-        let silentEnsure = Task { await controller.ensureDaemonRunningIfNeeded(silent: true) }
+        let silentEnsure = Task { await controller.requireDaemon(silent: true) }
         let request = try await gate.nextRequest("silent ensure status probe")
 
         let loginTask = Task {
@@ -181,7 +184,8 @@ final class NetdNoticeAuthLifecycleTests: XCTestCase {
 
             await masController.submitTOTPChallenge(code: "123456")
             let counts = scenarioState.withLock { ($0.statusCalls, $0.loginCalls) }
-            XCTAssertEqual(counts.0, 1, "Scenario \(scenario) must run 1 successful status ensure")
+            XCTAssertEqual(counts.0, scenario == .genuineHTTP500Rejection ? 1 : 2,
+                           "Only an uncertain send requires an authoritative status check")
             XCTAssertEqual(counts.1, 1, "Scenario \(scenario) must dispatch 1 login request")
             XCTAssertTrue(masController.isTOTPModalPresented)
 
@@ -262,7 +266,12 @@ final class NetdNoticeAuthLifecycleTests: XCTestCase {
             armPendingTOTP(directController)
 
             await directController.submitTOTPChallenge(code: "123456")
-            XCTAssertEqual(seen.withLock { $0 }, ["GET /v1/conn/hello", "GET /v1/status", "POST /v1/auth/login"])
+            let verification: [String] = switch scenario {
+            case .corruptJSON: ["GET /v1/status"]
+            case .missingInstanceHeader: ["GET /v1/conn/hello", "GET /v1/status"]
+            case .genuineHTTP500: []
+            }
+            XCTAssertEqual(seen.withLock { $0 }, ["GET /v1/conn/hello", "GET /v1/status", "POST /v1/auth/login"] + verification)
             XCTAssertTrue(directController.isTOTPModalPresented)
             switch scenario {
             case .corruptJSON:
@@ -352,15 +361,10 @@ final class NetdNoticeAuthLifecycleTests: XCTestCase {
 
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
         controller.startObservingDaemonLink { states }
-        let observer = try XCTUnwrap(controller.daemonLinkTask)
 
         continuation.yield(ConnectionEventState(link: .up(epoch: "E1"), daemonStatusRevision: 1))
         let req1 = try await gate.nextRequest("epoch E1 initial status read")
         req1.respond(.failure(MeshIPCError.daemonUnavailable))
-        if let firstRefresh = controller.statusRefreshTask {
-            let refreshed = try await withAirTTYTestDeadline("first failed refresh settles") { await firstRefresh.value }
-            XCTAssertFalse(refreshed)
-        }
         XCTAssertEqual(ipc.refreshPeersCalls, 0, "failed first read must not run bootstrap")
 
         continuation.yield(ConnectionEventState(link: .up(epoch: "E1"), daemonStatusRevision: 2))
@@ -368,24 +372,23 @@ final class NetdNoticeAuthLifecycleTests: XCTestCase {
         req2.respond(.success(loggedInStatus))
         let peerCount = try await nextAirTTYTestEvent(peerRefreshStream, "epoch E1 bootstrap refreshPeers", timeout: airTTYRealProcessTestHangLimit)
         XCTAssertEqual(peerCount, 1)
-        if let secondRefresh = controller.statusRefreshTask {
-            let refreshed = try await withAirTTYTestDeadline("second refresh settles") { await secondRefresh.value }
-            XCTAssertTrue(refreshed)
+        try await waitForAirTTYTerminalState("epoch E1 status applied") {
+            controller.status.loggedIn && controller.status.pid == 900
         }
-        XCTAssertTrue(controller.status.loggedIn)
 
+        let updatedStatus = MeshDaemonStatus(
+            running: true,
+            pid: 901,
+            loggedIn: true,
+            user: MeshUserInfo(id: "u1", username: "ops")
+        )
         continuation.yield(ConnectionEventState(link: .up(epoch: "E1"), daemonStatusRevision: 3))
         let req3 = try await gate.nextRequest("epoch E1 third status read")
-        req3.respond(.success(loggedInStatus))
-        if let thirdRefresh = controller.statusRefreshTask {
-            let refreshed = try await withAirTTYTestDeadline("third refresh settles") { await thirdRefresh.value }
-            XCTAssertTrue(refreshed)
+        req3.respond(.success(updatedStatus))
+        try await waitForAirTTYTerminalState("epoch E1 third status applied") {
+            controller.status.pid == 901
         }
-
         continuation.finish()
-        try await withAirTTYTestDeadline("daemon link observer exits") {
-            await observer.value
-        }
 
         XCTAssertEqual(gate.requestCount, 3)
         XCTAssertEqual(ipc.refreshPeersCalls, 1, "bootstrap must run once per epoch once an authoritative read succeeds")
@@ -447,7 +450,9 @@ final class NetdNoticeAuthLifecycleTests: XCTestCase {
 
         let ipc = ControlledAuthIPCClient()
         ipc.setStatusResult(.failure(MeshIPCError.daemonUnavailable))
-        let controller = netd.controller(client: ipc, startupTimeout: .milliseconds(600))
+        // This tests the lock holder and exit 75, not a short startup budget.
+        // The real child must have time to reach flock even on a loaded host.
+        let controller = netd.controller(client: ipc)
         addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
 
         await controller.authenticate(
@@ -474,7 +479,7 @@ final class NetdNoticeAuthLifecycleTests: XCTestCase {
         controller.isTOTPModalPresented = true
         controller.totpRequiredForLogin = true
         controller.pendingTOTPUsername = "ops"
-        controller.pendingTOTPContext = .init(username: "ops", password: "ValidPassword123", deviceName: "Mac mini")
+        controller.pendingTOTPContext = .init(serverURL: controller.serverURLInput, username: "ops", password: "ValidPassword123", deviceName: "Mac mini")
     }
 
     @MainActor

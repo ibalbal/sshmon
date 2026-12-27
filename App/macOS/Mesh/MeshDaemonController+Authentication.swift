@@ -1,5 +1,6 @@
 import Foundation
 import SSHMonCore
+import SSHMonShared
 import SSHMonSSHMac
 
 extension MeshDaemonController {
@@ -13,12 +14,23 @@ extension MeshDaemonController {
         deviceName: String,
         origin: TOTPChallengeOrigin = .sidebarAccountSheet
     ) async {
+        guard !Task.isCancelled, !isShuttingDown, beginAuthenticationSubmission() else { return }
+        defer { endAuthenticationSubmission() }
         let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanPassword = PasteableSecureField.sanitize(password)
         let trimmedTOTP = totpCode.trimmingCharacters(in: .whitespacesAndNewlines)
         let inTwoFactorModal = !trimmedTOTP.isEmpty && isTOTPModalPresented
-        let boundTOTPGeneration: UInt64? = inTwoFactorModal ? totpChallengeGeneration : nil
-        guard let validServer = MeshShareLinkParser.validateServerURL(serverURLInput) else {
+        let expectedTOTPContext: PendingTOTPContext? = inTwoFactorModal ? pendingTOTPContext : nil
+
+        if let expectedTOTPContext {
+            guard let currentServer = MeshShareLinkParser.validateServerURL(serverURLInput),
+                  Self.isSameServerURL(currentServer, expectedTOTPContext.serverURL) else {
+                cancelTOTPChallenge()
+                return
+            }
+        }
+
+        guard let validatedServer = MeshShareLinkParser.validateServerURL(serverURLInput) else {
             let trimmedURL = serverURLInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if trimmedURL.hasPrefix("http://") {
                 presentAuthenticationFailure(
@@ -33,6 +45,8 @@ extension MeshDaemonController {
             }
             return
         }
+        let validServer = expectedTOTPContext?.serverURL ?? validatedServer
+
         guard !cleanUser.isEmpty else {
             presentAuthenticationFailure("请输入组网账号用户名。", inTwoFactorModal: inTwoFactorModal)
             return
@@ -49,9 +63,10 @@ extension MeshDaemonController {
             ? Self.defaultDeviceName()
             : deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if isRegister {
-            cancelTOTPChallenge()
+        if isRegister || !inTwoFactorModal {
+            clearTOTPChallengeState()
         }
+        totpChallengeGeneration &+= 1
 
         if isDemo {
             var next = Self.makeDemoStatus()
@@ -63,95 +78,136 @@ extension MeshDaemonController {
             return
         }
 
-        if inTwoFactorModal {
+        let submission = AuthenticationSubmission(
+            isRegister: isRegister,
+            serverURL: validServer,
+            username: cleanUser,
+            password: cleanPassword,
+            totpCode: trimmedTOTP,
+            deviceName: resolvedDevice,
+            origin: origin,
+            inTwoFactorModal: inTwoFactorModal,
+            expectedTOTPContext: expectedTOTPContext,
+            baselineStatus: status,
+            generation: totpChallengeGeneration
+        )
+
+        if submission.inTwoFactorModal {
             totpModalError = ""
         } else {
             clearOperationBanner()
         }
-        isBusy = true
-        defer { isBusy = false }
-        guard await ensureDaemonRunningIfNeeded(silent: false) else {
+
+        guard await requireDaemon(silent: false) else {
             return
         }
-        if let boundTOTPGeneration,
-           !isTOTPModalPresented || totpChallengeGeneration != boundTOTPGeneration {
+        guard submission.isCurrent(in: self) else {
+            return
+        }
+        guard submission.matchesBaselineAccount(status) else {
+            if isTOTPModalPresented || totpRequiredForLogin || pendingTOTPContext != nil {
+                cancelTOTPChallenge()
+            }
             return
         }
 
         do {
-            let next = isRegister
-                ? try await client.register(serverURL: validServer, username: cleanUser, password: cleanPassword, deviceName: resolvedDevice)
+            let next = submission.isRegister
+                ? try await client.register(
+                    serverURL: submission.serverURL,
+                    username: submission.username,
+                    password: submission.password,
+                    deviceName: submission.deviceName
+                )
                 : try await client.loginWithTOTP(
-                    serverURL: validServer,
-                    username: cleanUser,
-                    password: cleanPassword,
-                    totpCode: trimmedTOTP,
-                    deviceName: resolvedDevice,
+                    serverURL: submission.serverURL,
+                    username: submission.username,
+                    password: submission.password,
+                    totpCode: submission.totpCode,
+                    deviceName: submission.deviceName,
                     timeout: 20
                 )
-            serverURLInput = validServer
-            cancelTOTPChallenge()
-            markServerSyncStarted()
-            adoptDaemon(next)
-            onPeersUpdatedForSync?()
-            triggerLocalNetworkAuthorizationIfNeeded()
-            setOperationBanner(isRegister ? "注册成功并已接入组网协调服务器。" : "登录成功，本机组网节点已上线。", isError: false)
-
-            Task { [weak self] in
-                guard let self, !self.isDemo, !self.isShuttingDown, self.status.loggedIn else { return }
-                if let refreshed = try? await self.client.refreshPeers(), !self.isShuttingDown {
-                    self.applyStatus(refreshed)
-                    self.onPeersUpdatedForSync?()
+            guard submission.isCurrent(in: self),
+                  submission.matchesPostSendAccount(current: status, next: next) else {
+                let shouldClearStaleChallenge = submission.isCurrent(in: self)
+                    && (isTOTPModalPresented || totpRequiredForLogin || pendingTOTPContext != nil)
+                _ = await awaitIndependentAuthoritativeStatusRefresh()
+                if shouldClearStaleChallenge && submission.isCurrent(in: self) {
+                    cancelTOTPChallenge()
                 }
-                if self.onPeersUpdatedForSync == nil, case .syncing = self.serverSyncState {
-                    self.resetServerSyncState()
-                }
+                return
             }
+            completeAuthenticationSuccess(next: next, submission: submission)
         } catch {
+            if error is CancellationError || !submission.isCurrent(in: self) {
+                _ = await awaitIndependentAuthoritativeStatusRefresh()
+                return
+            }
             if presentIncompatibleNetd(error) {
-                if let boundTOTPGeneration,
-                   isTOTPModalPresented && totpChallengeGeneration == boundTOTPGeneration {
+                if submission.inTwoFactorModal {
                     totpModalError = ""
                 }
                 clearOperationBanner()
                 return
             }
             if Self.isDaemonTransportFailure(error) {
-                if let boundTOTPGeneration,
-                   isTOTPModalPresented && totpChallengeGeneration == boundTOTPGeneration {
+                // Request was already sent and the outcome is unknown: query authoritative
+                // status independently of UI task cancellation and never resend credentials.
+                let refreshed = await awaitIndependentAuthoritativeStatusRefresh()
+                guard submission.isCurrent(in: self) else {
+                    return
+                }
+                if refreshed && submission.matchesAuthoritativeLogin(status) {
+                    completeAuthenticationSuccess(next: nil, submission: submission)
+                    return
+                }
+                if submission.inTwoFactorModal {
                     totpModalError = ""
                 }
-                setDaemonLifecycleFeedback(.daemonError, content: Self.daemonErrorContent(for: error))
-                return
-            }
-            if let boundTOTPGeneration,
-               !isTOTPModalPresented || totpChallengeGeneration != boundTOTPGeneration {
+                let hasUpgradeNotice = netdNotices.contains(.appUpdateRequired)
+                    || netdNotices.contains(.restartPending(sessions: nil, featuresLimited: true))
+                if !hasUpgradeNotice {
+                    setDaemonLifecycleFeedback(.daemonError, content: Self.daemonErrorContent(for: error))
+                }
                 return
             }
             let rawMessage = cleanLabel(error.localizedDescription)
             let msg = rawMessage.isEmpty ? "身份验证失败，请稍后重试。" : rawMessage
-            let isTOTP = !isRegister && Self.isTOTPChallengeError(error, cleanedMessage: msg)
+            let isTOTP = !submission.isRegister && Self.isTOTPChallengeError(error, cleanedMessage: msg)
 
-            if !isRegister && trimmedTOTP.isEmpty && isTOTP {
+            if !submission.isRegister && submission.totpCode.isEmpty && isTOTP {
                 totpChallengeGeneration &+= 1
-                pendingTOTPUsername = cleanUser
-                pendingTOTPContext = PendingTOTPContext(username: cleanUser, password: cleanPassword, deviceName: resolvedDevice)
-                if origin != .unspecified {
-                    totpChallengeOrigin = origin
+                pendingTOTPUsername = submission.username
+                pendingTOTPContext = PendingTOTPContext(
+                    serverURL: submission.serverURL,
+                    username: submission.username,
+                    password: submission.password,
+                    deviceName: submission.deviceName
+                )
+                if submission.origin != .unspecified {
+                    totpChallengeOrigin = submission.origin
                 }
                 totpRequiredForLogin = true
                 isTOTPModalPresented = true
                 totpModalError = ""
                 clearOperationBanner()
-            } else if !isRegister && !trimmedTOTP.isEmpty && (isTOTP || isTOTPModalPresented) {
+            } else if !submission.isRegister && !submission.totpCode.isEmpty && (isTOTP || isTOTPModalPresented) {
                 if isTOTP {
                     totpRequiredForLogin = true
                 }
                 if pendingTOTPUsername.isEmpty {
-                    pendingTOTPUsername = cleanUser
+                    pendingTOTPUsername = submission.username
                 }
-                if origin != .unspecified {
-                    totpChallengeOrigin = origin
+                if pendingTOTPContext == nil {
+                    pendingTOTPContext = PendingTOTPContext(
+                        serverURL: submission.serverURL,
+                        username: submission.username,
+                        password: submission.password,
+                        deviceName: submission.deviceName
+                    )
+                }
+                if submission.origin != .unspecified {
+                    totpChallengeOrigin = submission.origin
                 }
                 isTOTPModalPresented = true
                 totpModalError = msg
@@ -159,6 +215,65 @@ extension MeshDaemonController {
             } else {
                 cancelTOTPChallenge()
                 setOperationBanner(msg, isError: true)
+            }
+        }
+    }
+
+    @discardableResult
+    private func awaitIndependentAuthoritativeStatusRefresh() async -> Bool {
+        guard !isDemo, !isShuttingDown else { return false }
+        let refreshTask = Task { @MainActor [weak self] in
+            guard let self, !self.isShuttingDown else { return false }
+            return await self.refreshStatusSilently()
+        }
+        let verified = await refreshTask.value
+        if !verified && !isShuttingDown {
+            setOperationBanner(L10n.tr("未能核实登录结果"), isError: true)
+        }
+        return verified
+    }
+
+    private func completeAuthenticationSuccess(
+        next: MeshDaemonStatus?,
+        submission: AuthenticationSubmission
+    ) {
+        if serverURLInput != submission.serverURL {
+            serverURLInput = submission.serverURL
+        }
+        cancelTOTPChallenge()
+        markServerSyncStarted()
+        if let next {
+            adoptDaemon(next)
+        }
+        onPeersUpdatedForSync?()
+        triggerLocalNetworkAuthorizationIfNeeded()
+        setOperationBanner(
+            submission.isRegister ? "注册成功并已接入组网协调服务器。" : "登录成功，本机组网节点已上线。",
+            isError: false
+        )
+
+        let postLoginGeneration = totpChallengeGeneration
+        Task { [weak self] in
+            guard let self, !self.isDemo, !self.isShuttingDown,
+                  self.totpChallengeGeneration == postLoginGeneration,
+                  self.status.loggedIn else { return }
+            do {
+                let refreshed = try await self.client.refreshPeers()
+                guard !self.isShuttingDown,
+                      self.totpChallengeGeneration == postLoginGeneration else { return }
+                self.applyStatus(refreshed)
+                self.onPeersUpdatedForSync?()
+            } catch {
+                guard !self.isShuttingDown,
+                      self.totpChallengeGeneration == postLoginGeneration else { return }
+                if !(error is CancellationError) {
+                    NSLog("AirTTY: post-login peer refresh failed: %@", String(describing: error))
+                }
+            }
+            if self.onPeersUpdatedForSync == nil,
+               self.totpChallengeGeneration == postLoginGeneration,
+               case .syncing = self.serverSyncState {
+                self.resetServerSyncState()
             }
         }
     }
@@ -179,6 +294,14 @@ extension MeshDaemonController {
         fallbackDeviceName: String = "",
         origin: TOTPChallengeOrigin = .sidebarAccountSheet
     ) async {
+        guard isTOTPModalPresented else { return }
+        if let context = pendingTOTPContext {
+            guard let currentServer = MeshShareLinkParser.validateServerURL(serverURLInput),
+                  Self.isSameServerURL(currentServer, context.serverURL) else {
+                cancelTOTPChallenge()
+                return
+            }
+        }
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             totpModalError = "请输入完整的两步验证码或应急恢复码。"
@@ -198,14 +321,22 @@ extension MeshDaemonController {
         )
     }
 
-    func cancelTOTPChallenge() {
-        totpChallengeGeneration &+= 1
+    private func clearTOTPChallengeState() {
         isTOTPModalPresented = false
         totpRequiredForLogin = false
         totpModalError = ""
         pendingTOTPUsername = ""
         totpChallengeOrigin = .unspecified
         pendingTOTPContext = nil
+    }
+
+    func cancelTOTPChallenge() {
+        totpChallengeGeneration &+= 1
+        clearTOTPChallengeState()
+    }
+
+    func cancelPendingAuthentication() {
+        cancelTOTPChallenge()
     }
 
     nonisolated static func isTOTPChallengeError(_ error: Error, cleanedMessage: String? = nil) -> Bool {
@@ -229,6 +360,9 @@ extension MeshDaemonController {
     /// daemon failures stay in `daemonLifecycleFeedback` and never invalidate
     /// user 2FA OTP input across Direct and MAS tracks.
     nonisolated static func isDaemonTransportFailure(_ error: any Error) -> Bool {
+        if error is MeshIPCFailure || error is POSIXError {
+            return true
+        }
         if let ipcError = error as? MeshIPCError {
             switch ipcError {
             case .daemonUnavailable, .socketPermissionDenied, .invalidSocketPath,
@@ -247,22 +381,32 @@ extension MeshDaemonController {
 
     func logout() async {
         cancelTOTPChallenge()
+        let logoutGeneration = totpChallengeGeneration
         resetServerSyncState()
         await onWillLogoutAccount?()
+        guard !Task.isCancelled, !isShuttingDown, totpChallengeGeneration == logoutGeneration else {
+            return
+        }
         if isDemo {
             status.loggedIn = false
             status.signalConnected = false
             setOperationBanner("演示模式：已退出组网预览会话。", isError: false)
             return
         }
-        isBusy = true
-        defer { isBusy = false }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
         do {
             let next = try await client.logout()
+            guard !Task.isCancelled, !isShuttingDown, totpChallengeGeneration == logoutGeneration else {
+                return
+            }
             latestCreatedShare = nil
             adoptDaemon(next)
             setOperationBanner("已退出组网账号并断开所有对端隧道。", isError: false)
         } catch {
+            if error is CancellationError || Task.isCancelled || isShuttingDown || totpChallengeGeneration != logoutGeneration {
+                return
+            }
             if presentIncompatibleNetd(error) {
                 clearOperationBanner()
             } else if Self.isDaemonTransportFailure(error) {

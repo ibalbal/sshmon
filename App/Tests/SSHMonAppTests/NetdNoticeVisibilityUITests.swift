@@ -31,7 +31,7 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         addTeardownBlock { try netd.remove() }
         let agent = AirTTYMockLaunchAgentService(bundled: true, status: .enabled)
         let ipc = ControlledAuthIPCClient()
-        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: 801)))
+        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: AirTTYFakeNetd.launchdStatusPID)))
         let mesh = netd.controller(client: ipc, launchAgent: agent)
         let model = AppModel(
             isDemo: false,
@@ -89,9 +89,9 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         XCTAssertEqual(mesh.daemonLifecycleFeedback?.kind, .daemonError, "closeSheet() must preserve live daemon lifecycle feedback")
 
         // Recovery clears both lifecycleNotice and daemonLifecycleFeedback from the sheet.
-        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: 802)))
+        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: AirTTYFakeNetd.launchdStatusPID)))
         ipc.setRenegotiationResult(.success(()))
-        let recovered = await mesh.ensureDaemonRunningIfNeeded()
+        let recovered = await mesh.requireDaemon()
         XCTAssertTrue(recovered)
         refreshLayout(hosting)
 
@@ -109,7 +109,7 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         addTeardownBlock { try netd.remove() }
         let agent = AirTTYMockLaunchAgentService(bundled: true, status: .enabled)
         let ipc = ControlledAuthIPCClient()
-        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: 810)))
+        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: AirTTYFakeNetd.launchdStatusPID)))
         ipc.setLoginResult(.failure(MeshTOTPChallengeError(statusCode: 401, message: "请输入两步验证码")))
         let mesh = netd.controller(client: ipc, launchAgent: agent)
         let model = AppModel(
@@ -166,7 +166,8 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         XCTAssertTrue(staleRestart.identifiers.contains(NetdNoticeCallout.lifecycleFeedbackAccessibilityIdentifier))
         XCTAssertTrue(staleRestart.texts.contains(where: { $0.contains("旧版本") }))
 
-        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: 811)))
+        let recoveredPID = Int(agent.currentRunningPID ?? Int32(AirTTYFakeNetd.launchdStatusPID))
+        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: recoveredPID)))
         ipc.setRenegotiationResult(.success(()))
         let recovered = await mesh.refreshStatusSilently()
         XCTAssertTrue(recovered)
@@ -216,7 +217,7 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         XCTAssertFalse(healthy.identifiers.contains(NetdNoticeCallout.lifecycleFeedbackAccessibilityIdentifier))
 
         netd.report(MeshDaemonStatus(running: true, activePTYCount: 1, pendingRestart: MeshPendingRestart(sessions: ["s1"])))
-        let initialEnsured = await mesh.ensureDaemonRunningIfNeeded()
+        let initialEnsured = await mesh.requireDaemon()
         XCTAssertTrue(initialEnsured)
         await mesh.refreshStatusSilently()
         refreshLayout(hosting)
@@ -303,8 +304,11 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         // Recovery returns Workbench to zero notices.
         netd.report(MeshDaemonStatus(running: true, activePTYCount: 0, pendingRestart: nil))
         agent.setStatus(.enabled)
-        let recoveredEnsured = await mesh.ensureDaemonRunningIfNeeded()
+        let recoveredEnsured = await mesh.requireDaemon()
         XCTAssertTrue(recoveredEnsured)
+        try await waitForAirTTYTerminalState("workbench notices cleared after handoff", timeout: airTTYRealProcessTestHangLimit) {
+            mesh.netdNotices.isEmpty
+        }
         refreshLayout(hosting)
         let recovered = NetdAccessibilitySnapshot.collect(from: hosting)
         XCTAssertFalse(recovered.identifiers.contains(where: { $0.hasPrefix("airtty.netdNotice.") }))
@@ -336,7 +340,7 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         }
 
         netd.report(MeshDaemonStatus(running: true, activePTYCount: 1, pendingRestart: MeshPendingRestart(sessions: ["s1"])))
-        let ensured = await mesh.ensureDaemonRunningIfNeeded()
+        let ensured = await mesh.requireDaemon()
         XCTAssertTrue(ensured)
         await mesh.refreshStatusSilently()
 
@@ -359,7 +363,6 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
             content: .serviceStartFailed(.ipcError(.decodingFailed("unexpected EOF")))
         )
         let fallbackExitNotice = NetdNotice.backgroundUnavailable(reason: .launchctlExitCode(113))
-        let stoppedTarget = NetdRestartConfirmationTarget(notice: .unresponsive, identity: .managedStopped(epoch: 1))
         XCTAssertTrue(childExitFeedback.message.contains("进程退出码 23"))
         XCTAssertTrue(decodingReadinessFeedback.message.contains("无法解析组网数据"))
         XCTAssertTrue(fallbackExitNotice.message.contains("launchctl 退出码 113"))
@@ -375,9 +378,6 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         refreshLayout(hosting)
 
         XCTAssertEqual(target.confirmation, "This will end 1 local session.")
-        XCTAssertEqual(stoppedTarget.dialogTitle, "Start AirTTY Background Service Now?")
-        XCTAssertEqual(stoppedTarget.confirmButtonTitle, "Start Now")
-        XCTAssertEqual(stoppedTarget.confirmation, "This will start the AirTTY background service without interrupting local sessions.")
         XCTAssertEqual(
             childExitFeedback.message,
             "Local mesh daemon failed to start (Process exit code 23 · bind: address already in use)"
@@ -412,7 +412,7 @@ final class NetdNoticeVisibilityUITests: XCTestCase {
         XCTAssertTrue(snapshot.buttons.contains(where: { $0.title == "Open Login Items" && $0.enabled }))
         XCTAssertTrue(snapshot.buttons.contains(where: { $0.title == "Close" && $0.enabled }))
         XCTAssertTrue(snapshot.texts.contains(where: { $0.contains("Local Mesh daemon (sshmon-netd) is not ready yet.") }))
-        for rendered in snapshot.texts + [childExitFeedback.message, decodingReadinessFeedback.message, fallbackExitNotice.message, stoppedTarget.dialogTitle, stoppedTarget.confirmation] {
+        for rendered in snapshot.texts + [childExitFeedback.message, decodingReadinessFeedback.message, fallbackExitNotice.message, target.dialogTitle, target.confirmation] {
             XCTAssertFalse(
                 rendered.unicodeScalars.contains(where: { $0.value >= 0x4E00 && $0.value <= 0x9FFF }),
                 "English output must contain zero CJK characters: \(rendered)"

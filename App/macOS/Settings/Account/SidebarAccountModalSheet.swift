@@ -10,6 +10,7 @@ struct SidebarAccountModalSheet: View {
     @State private var username = ""
     @State private var password = ""
     @State private var deviceName = MeshDaemonController.defaultDeviceName()
+    @State private var authTask: Task<Void, Never>?
 
     var presentsTwoFactorModal: Bool {
         !mesh.status.loggedIn && mesh.isTOTPModalPresented
@@ -25,6 +26,7 @@ struct SidebarAccountModalSheet: View {
                         submitTOTPCode(code)
                     },
                     onCancel: {
+                        cancelInFlightSubmission()
                         mesh.cancelTOTPChallenge()
                     }
                 )
@@ -44,8 +46,22 @@ struct SidebarAccountModalSheet: View {
                 isRegisterMode = nextRegisterMode
             }
         }
+        .onChange(of: isRegisterMode) { _, _ in
+            cancelPendingAuthenticationIfNeeded()
+        }
+        .onChange(of: username) { _, _ in
+            cancelPendingAuthenticationIfNeeded()
+        }
+        .onChange(of: mesh.serverURLInput) { _, _ in
+            password = ""
+            cancelPendingAuthenticationIfNeeded()
+        }
         .onChange(of: mesh.status.loggedIn) { wasLoggedIn, isLoggedIn in
             if !wasLoggedIn && isLoggedIn {
+                cancelInFlightSubmission()
+                if mesh.isTOTPModalPresented {
+                    mesh.cancelTOTPChallenge()
+                }
                 password = ""
                 mesh.clearOperationBanner()
                 mesh.dismissAccountSheet()
@@ -55,9 +71,7 @@ struct SidebarAccountModalSheet: View {
         .onDisappear {
             password = ""
             mesh.clearOperationBanner()
-            if mesh.isTOTPModalPresented {
-                mesh.cancelTOTPChallenge()
-            }
+            cancelPendingAuthenticationIfNeeded()
         }
     }
 
@@ -174,50 +188,65 @@ struct SidebarAccountModalSheet: View {
         }
     }
 
+    private func cancelInFlightSubmission() {
+        authTask?.cancel()
+        authTask = nil
+    }
+
+    private func cancelPendingAuthenticationIfNeeded() {
+        let hadInFlight = authTask != nil
+        cancelInFlightSubmission()
+        if !mesh.status.loggedIn && (hadInFlight || mesh.isTOTPModalPresented || mesh.isBusy) {
+            mesh.cancelPendingAuthentication()
+        }
+    }
+
     private func closeSheet() {
         mesh.clearOperationBanner()
-        if mesh.isTOTPModalPresented {
-            mesh.cancelTOTPChallenge()
-        }
+        cancelPendingAuthenticationIfNeeded()
         mesh.dismissAccountSheet()
         onClose()
     }
 
-    private func submitLogin() {
-        let user = username
-        let pass = password
-        let dev = deviceName
-        let register = isRegisterMode
-        Task { @MainActor in
-            await mesh.authenticate(
-                isRegister: register,
-                username: user,
-                password: pass,
-                totpCode: "",
-                deviceName: dev,
-                origin: .sidebarAccountSheet
-            )
+    private func startAuthenticationTask(_ operation: @escaping @MainActor () async -> Void) {
+        guard !mesh.isBusy else { return }
+        cancelInFlightSubmission()
+        authTask = Task { @MainActor in
+            defer {
+                if !Task.isCancelled {
+                    authTask = nil
+                }
+            }
+            guard !Task.isCancelled else { return }
+            await operation()
             if mesh.status.loggedIn {
                 password = ""
             }
         }
     }
 
-    private func submitTOTPCode(_ code: String) {
-        let user = username
-        let pass = password
-        let dev = deviceName
-        Task { @MainActor in
-            await mesh.submitTOTPChallenge(
-                code: code,
-                fallbackUsername: user,
-                fallbackPassword: pass,
-                fallbackDeviceName: dev,
+    private func submitLogin() {
+        startAuthenticationTask {
+            await mesh.authenticate(
+                isRegister: isRegisterMode,
+                username: username,
+                password: password,
+                totpCode: "",
+                deviceName: deviceName,
                 origin: .sidebarAccountSheet
             )
-            if mesh.status.loggedIn {
-                password = ""
-            }
+        }
+    }
+
+    private func submitTOTPCode(_ code: String) {
+        startAuthenticationTask {
+            await mesh.submitTOTPChallenge(
+                code: code,
+                fallbackUsername: username,
+                fallbackPassword: password,
+                fallbackDeviceName: deviceName,
+                origin: .sidebarAccountSheet
+            )
         }
     }
 }

@@ -38,9 +38,9 @@ extension MeshDaemonController {
             setOperationBanner(approved ? "演示模式：已批准该设备入网。" : "演示模式：已隔离该设备。", isError: false)
             return
         }
-        isBusy = true
-        defer { isBusy = false }
-        guard await ensureDaemonRunningIfNeeded(silent: false) else { return }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+        guard await requireDaemon(silent: false) else { return }
         do {
             let next = try await client.approveNode(nodeID: nodeID, approved: approved)
             applyStatus(next)
@@ -75,9 +75,9 @@ extension MeshDaemonController {
             return true
         }
 
-        isBusy = true
-        defer { isBusy = false }
-        guard await ensureDaemonRunningIfNeeded(silent: false) else { return false }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+        guard await requireDaemon(silent: false) else { return false }
         do {
             let next = try await client.deletePeerNode(nodeID: trimmed, timeout: 15)
             if hiddenStaleNodeIDs.remove(trimmed) != nil {
@@ -110,9 +110,9 @@ extension MeshDaemonController {
             setOperationBanner("演示模式：已重新锁定新节点公钥。", isError: false)
             return
         }
-        isBusy = true
-        defer { isBusy = false }
-        guard await ensureDaemonRunningIfNeeded(silent: false) else { return }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+        guard await requireDaemon(silent: false) else { return }
         do {
             let next = try await client.trustPeerKey(nodeID: nodeID)
             applyStatus(next)

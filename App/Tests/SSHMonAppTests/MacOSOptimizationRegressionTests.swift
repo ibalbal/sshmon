@@ -97,7 +97,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         let heavyController = heavyNetd.controller()
         addTeardownBlock { @MainActor in await heavyController.shutdown(stopBackgroundDaemon: true) }
 
-        let started = await heavyController.ensureDaemonRunningIfNeeded(silent: false)
+        let started = await heavyController.requireDaemon(silent: false)
         XCTAssertTrue(started, heavyController.daemonLifecycleFeedback?.message ?? "")
 
         let logData = try Data(contentsOf: heavyController.daemonLogURL)
@@ -140,7 +140,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         )
         addTeardownBlock { @MainActor in await failController.shutdown() }
 
-        let failStarted = await failController.ensureDaemonRunningIfNeeded(silent: false)
+        let failStarted = await failController.requireDaemon(silent: false)
         XCTAssertFalse(failStarted)
         XCTAssertEqual(failController.daemonLifecycleFeedback?.kind, .daemonError)
         XCTAssertFalse((failController.daemonLifecycleFeedback?.message ?? "").contains("OLD_STALE_LOG_LINE_MUST_NOT_APPEAR"))

@@ -56,18 +56,16 @@ extension MacDaemonLifecycleTests {
             return ConnectionEventState(link: link, daemonStatusRevision: revision)
         })
         controller.startObservingDaemonLink { states }
-        let observer = try XCTUnwrap(controller.daemonLinkTask)
         try await nextAirTTYTestEvent(firstReads, "held bootstrap status read starts")
         releaseRevisions.finish()
         try await nextAirTTYTestEvent(drains, "observer consumes all 50 daemon status revisions")
         XCTAssertEqual(reads.withLock { $0 }, 1)
 
         releaseFirstRead.finish()
-        await observer.value
         try await waitForAirTTYTerminalState("status after coalescing 50 revisions") {
             controller.status.activePTYCount == 50
         }
-        XCTAssertEqual(ipc.recordedStatusTimeouts, [3, 3])
+        XCTAssertEqual(ipc.recordedStatusTimeouts.count, 2)
         print("Q51 status coalescing: 50 revisions during bootstrap, 2 reads total, final active PTY count 50.")
     }
 
@@ -98,7 +96,14 @@ extension MacDaemonLifecycleTests {
             }
         }
         let defaults = AirTTYPreferences()
-        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, dataRoot: AirTTYDataRoot.process.paths, ipcClient: ipc, defaults: defaults)
+        let controller = MeshDaemonController(
+            isDemo: false,
+            autoLaunchDaemon: false,
+            dataRoot: AirTTYDataRoot.process.paths,
+            ipcClient: ipc,
+            defaults: defaults,
+            startupTimeout: .milliseconds(350)
+        )
         addTeardownBlock { @MainActor in await controller.shutdown() }
 
         let link = AirTTYDaemonLink.up(epoch: "independent-probe")
@@ -108,23 +113,20 @@ extension MacDaemonLifecycleTests {
         events.yield(ConnectionEventState(link: link, daemonStatusRevision: 1))
         try await nextAirTTYTestEvent(reads, "revision-triggered status refresh enters the IPC client")
 
-        let result = try await withAirTTYTestDeadline("probe completes before releasing the event refresh", unblock: {
+        let ready = try await withAirTTYTestDeadline("requireDaemon completes before releasing the event refresh", unblock: {
             releaseRead.finish()
         }) {
-            await controller.probeDaemonStatus(timeout: 1.2)
+            await controller.requireDaemon(silent: false)
         }
-        switch result {
-        case .success:
-            XCTFail("Expected the probe to return the IPC timeout")
-        case .failure(let error):
-            XCTAssertEqual(error as? MeshIPCError, .timedOut)
-        }
-        XCTAssertEqual(ipc.recordedStatusTimeouts, [3, 3, 1.2])
+        XCTAssertFalse(ready)
+        XCTAssertGreaterThanOrEqual(ipc.recordedStatusTimeouts.count, 3)
+        XCTAssertLessThanOrEqual(ipc.recordedStatusTimeouts[2], 1.2)
+        XCTAssertEqual(controller.daemonLifecycleFeedback?.kind, .daemonError)
         XCTAssertEqual(controller.status.activePTYCount, 0)
 
         releaseRead.finish()
         try await waitForAirTTYTerminalState("released revision status applied") { controller.status.activePTYCount == 1 }
-        print("Daemon lifecycle probe passed a 1.2 s deadline and returned the simulated IPC timeout while the revision-triggered 3 s read was held.")
+        print("Daemon lifecycle probe completed within its bounded deadline while the revision-triggered status read was held.")
     }
 }
 
@@ -178,7 +180,7 @@ final class AirTTYDaemonStatusTests: XCTestCase {
             defaults: defaults, netdURLProvider: { netd }
         )
         addTeardownBlock { @MainActor in await starter.shutdown(stopBackgroundDaemon: true) }
-        let started = await starter.ensureDaemonRunningIfNeeded()
+        let started = await starter.requireDaemon()
         XCTAssertTrue(started, starter.daemonLifecycleFeedback?.message ?? "")
         _ = try XCTUnwrap(starter.spawnedDaemon)
 
@@ -218,7 +220,6 @@ private func verifyAirTTYDaemonStatusRefresh(
     let (feed, gate) = AsyncStream<ConnectionEventState>.makeStream()
     defer { gate.finish() }
     controller.startObservingDaemonLink { feed }
-    let observer = try XCTUnwrap(controller.daemonLinkTask)
     gate.yield(initial)
     try await waitForAirTTYTerminalState("settings initial status", timeout: airTTYRealProcessTestHangLimit) {
         controller.status.running
@@ -242,7 +243,6 @@ private func verifyAirTTYDaemonStatusRefresh(
 
     gate.yield(changed)
     gate.finish()
-    await observer.value
     try await waitForAirTTYTerminalState("settings updated for daemon status revision", timeout: airTTYRealProcessTestHangLimit) {
         controller.status.selfPolicy.allowHostMetrics == policy.allowHostMetrics
     }

@@ -160,22 +160,31 @@ final class NetdStatusRequestGate: @unchecked Sendable {
 /// Controllable IPC double supporting cached `upgradeRequired(.localNetd)`
 /// semantics matching `AirTTYControlNegotiator`, plus deterministic
 /// `refreshPeers` event signaling without non-observable polling.
-final class ControlledAuthIPCClient: MeshIPCClientProtocol, @unchecked Sendable {
+final class ControlledAuthIPCClient: MeshIPCClientProtocol, MeshIPCPeerVerifying, @unchecked Sendable {
     private let lock = NSLock()
     private var statusResult: Result<MeshDaemonStatus, any Error> = .success(MeshDaemonStatus(running: true))
+    private var readinessInstanceID = "controlled-instance-1"
     private var cachedUpgradeError: AirTTYConnError?
     private var renegotiationResult: Result<Void, any Error> = .success(())
     private var loginResult: Result<MeshDaemonStatus, any Error> = .success(MeshDaemonStatus(running: true, loggedIn: true))
     private var logoutResult: Result<MeshDaemonStatus, any Error> = .success(MeshDaemonStatus(running: true, loggedIn: false))
     private var restartHandler: (@Sendable ([String]) throws -> Void)?
+    private var peerPIDProvider: (@Sendable () -> Int32?)?
+    private var peerVerifiedRestartCalls: [[String]] = []
+    private var peerRejectedRestartCalls = 0
     private var loginCallCount = 0
     private var renegotiateCallCount = 0
     private var refreshPeersCallCount = 0
     private var refreshPeersWaiters: [UUID: AsyncStream<Int>.Continuation] = [:]
     private let statusOverride: (@Sendable () async throws -> MeshDaemonStatus)?
+    private let readinessOverride: (@Sendable (TimeInterval) async throws -> MeshDaemonReadiness)?
 
-    init(statusOverride: (@Sendable () async throws -> MeshDaemonStatus)? = nil) {
+    init(
+        statusOverride: (@Sendable () async throws -> MeshDaemonStatus)? = nil,
+        readinessOverride: (@Sendable (TimeInterval) async throws -> MeshDaemonReadiness)? = nil
+    ) {
         self.statusOverride = statusOverride
+        self.readinessOverride = readinessOverride
     }
 
     deinit {
@@ -190,6 +199,8 @@ final class ControlledAuthIPCClient: MeshIPCClientProtocol, @unchecked Sendable 
     var loginCalls: Int { lock.withLock { loginCallCount } }
     var renegotiateCalls: Int { lock.withLock { renegotiateCallCount } }
     var refreshPeersCalls: Int { lock.withLock { refreshPeersCallCount } }
+    var peerVerifiedRestarts: [[String]] { lock.withLock { peerVerifiedRestartCalls } }
+    var peerRejectedRestarts: Int { lock.withLock { peerRejectedRestartCalls } }
 
     func refreshPeersEvents() -> AsyncStream<Int> {
         let (events, waiter) = AsyncStream<Int>.makeStream()
@@ -206,11 +217,20 @@ final class ControlledAuthIPCClient: MeshIPCClientProtocol, @unchecked Sendable 
     }
 
     func setStatusResult(_ result: Result<MeshDaemonStatus, any Error>) { lock.withLock { statusResult = result } }
+    func setInstanceID(_ id: String) { lock.withLock { readinessInstanceID = id } }
     func setCachedUpgradeError(_ error: AirTTYConnError?) { lock.withLock { cachedUpgradeError = error } }
     func setRenegotiationResult(_ result: Result<Void, any Error>) { lock.withLock { renegotiationResult = result } }
     func setLoginResult(_ result: Result<MeshDaemonStatus, any Error>) { lock.withLock { loginResult = result } }
     func setLogoutResult(_ result: Result<MeshDaemonStatus, any Error>) { lock.withLock { logoutResult = result } }
     func setRestartHandler(_ handler: (@Sendable ([String]) throws -> Void)?) { lock.withLock { restartHandler = handler } }
+    func setPeerPIDProvider(_ provider: (@Sendable () -> Int32?)?) { lock.withLock { peerPIDProvider = provider } }
+
+    func readiness(timeout: TimeInterval) async throws -> MeshDaemonReadiness {
+        if let readinessOverride { return try await readinessOverride(timeout) }
+        let current = try await status(timeout: timeout)
+        let id = lock.withLock { readinessInstanceID }
+        return MeshDaemonReadiness(status: current, instanceID: id)
+    }
 
     func status(timeout: TimeInterval) async throws -> MeshDaemonStatus {
         if let statusOverride { return try await statusOverride() }
@@ -218,6 +238,16 @@ final class ControlledAuthIPCClient: MeshIPCClientProtocol, @unchecked Sendable 
             if let cachedUpgradeError { throw cachedUpgradeError }
             return try statusResult.get()
         }
+    }
+
+    func verifyIncompatiblePeer(pid: Int32, timeout: TimeInterval) async throws -> Bool {
+        let (provider, result) = lock.withLock { (peerPIDProvider, renegotiationResult) }
+        if let provider, provider() != pid { throw MeshIPCFailure.peerRejected }
+        if case .failure(let error as AirTTYConnError) = result {
+            return error.code == .upgradeRequired && error.upgrade?.target == .localNetd
+        }
+        try result.get()
+        return false
     }
 
     func renegotiateControl(timeout: TimeInterval) async throws {
@@ -254,6 +284,29 @@ final class ControlledAuthIPCClient: MeshIPCClientProtocol, @unchecked Sendable 
 
     func restart(confirmedSessions: [String], timeout: TimeInterval) async throws {
         let handler = lock.withLock { restartHandler }
+        if let handler { try handler(confirmedSessions) }
+    }
+
+    func restart(
+        confirmedSessions: [String],
+        verifyingPeer: @escaping @Sendable (Int32) -> Bool,
+        timeout: TimeInterval
+    ) async throws {
+        let (provider, statusPID, handler) = lock.withLock {
+            () -> ((@Sendable () -> Int32?)?, Int32?, (@Sendable ([String]) throws -> Void)?) in
+            let fallbackPID: Int32? = if case .success(let st) = statusResult, st.pid > 0 { Int32(st.pid) } else { nil }
+            return (peerPIDProvider, fallbackPID, restartHandler)
+        }
+        if let provider {
+            guard let pid = provider(), verifyingPeer(pid) else {
+                lock.withLock { peerRejectedRestartCalls += 1 }
+                throw MeshIPCError.peerUIDMismatch
+            }
+        } else if let statusPID, !verifyingPeer(statusPID) {
+            lock.withLock { peerRejectedRestartCalls += 1 }
+            throw MeshIPCError.peerUIDMismatch
+        }
+        lock.withLock { peerVerifiedRestartCalls.append(confirmedSessions) }
         if let handler { try handler(confirmedSessions) }
     }
 
@@ -297,185 +350,79 @@ final class ControlledAuthIPCClient: MeshIPCClientProtocol, @unchecked Sendable 
 
 #if !SSHMON_MAS
 /// Scripted LaunchAgent double exercising approval revocation and task
-/// cancellation across failed AND successful exit-113 probe/retry transitions.
+/// cancellation across missing-job registration / kickstart transitions
+/// (with zero unregister capability).
 final class ScriptedExit113TransitionService: DaemonLaunchAgentServicing, @unchecked Sendable {
     enum Mode: Sendable {
-        case revokeOnProbeFailure
-        case revokeOnProbeSuccess
-        case holdProbeForCancel
-        case revokeOnFinalRetryFailure
-        case revokeOnFinalRetrySuccess
+        case revokeOnRegisterFailure
+        case revokeOnRegisterSuccess
+        case holdKickstartForCancel
     }
 
     let plistName = DaemonLaunchAgentController.defaultPlistName
     let isPlistBundled = true
     private let mode: Mode
     private let state = OSAllocatedUnfairLock(
-        initialState: (status: DaemonLaunchAgentStatus.enabled, events: [AirTTYMockLaunchAgentService.RecordedEvent]())
+        initialState: (
+            status: DaemonLaunchAgentStatus.enabled,
+            jobState: DaemonLaunchAgentJobState.missing,
+            events: [AirTTYMockLaunchAgentService.RecordedEvent]()
+        )
     )
-    private let probeEntered: AsyncStream<Void>
-    private let probeEnteredCont: AsyncStream<Void>.Continuation
-    private let probeRelease: AsyncStream<any Error>
-    private let probeReleaseCont: AsyncStream<any Error>.Continuation
+    private let kickstartEntered: AsyncStream<Void>
+    private let kickstartEnteredCont: AsyncStream<Void>.Continuation
+    private let kickstartRelease: AsyncStream<any Error>
+    private let kickstartReleaseCont: AsyncStream<any Error>.Continuation
 
     init(mode: Mode) {
         self.mode = mode
-        (probeEntered, probeEnteredCont) = AsyncStream.makeStream()
-        (probeRelease, probeReleaseCont) = AsyncStream.makeStream()
+        (kickstartEntered, kickstartEnteredCont) = AsyncStream.makeStream()
+        (kickstartRelease, kickstartReleaseCont) = AsyncStream.makeStream()
     }
 
     var events: [AirTTYMockLaunchAgentService.RecordedEvent] { state.withLock { $0.events } }
     func currentStatus() -> DaemonLaunchAgentStatus { state.withLock { $0.status } }
-    func currentJobState() async -> DaemonLaunchAgentJobState { .stopped }
+    func matchesPeer(_ pid: Int32, expected: DaemonLaunchAgentJobIdentity) -> Bool {
+        state.withLock { pid == expected.pid && $0.jobState == .running(expected) }
+    }
+    func currentJobState() async -> DaemonLaunchAgentJobState { state.withLock { $0.jobState } }
     func openLoginItemsSettings() {}
 
-    func waitForProbeEntry() async throws {
-        try await nextAirTTYTestEvent(probeEntered, "probe entered", timeout: airTTYRealProcessTestHangLimit)
+    func waitForKickstartEntry() async throws {
+        try await nextAirTTYTestEvent(kickstartEntered, "kickstart entered", timeout: airTTYRealProcessTestHangLimit)
     }
 
-    func releaseProbe(with error: any Error) {
-        probeReleaseCont.yield(error)
-        probeReleaseCont.finish()
+    func releaseKickstart(with error: any Error) {
+        kickstartReleaseCont.yield(error)
+        kickstartReleaseCont.finish()
     }
 
     func register() throws {
         state.withLock { $0.events.append(.register) }
         switch mode {
-        case .revokeOnProbeFailure, .revokeOnProbeSuccess, .holdProbeForCancel:
-            throw NSError(domain: "SMAppService", code: 1, userInfo: [NSLocalizedDescriptionKey: "already registered"])
-        case .revokeOnFinalRetryFailure, .revokeOnFinalRetrySuccess:
-            break
-        }
-    }
-
-    func unregister() async throws {
-        state.withLock {
-            $0.events.append(.unregister)
-            $0.status = .notRegistered
+        case .revokeOnRegisterFailure:
+            state.withLock { $0.status = .requiresApproval }
+            throw NSError(domain: "SMAppService", code: 1, userInfo: [NSLocalizedDescriptionKey: "approval revoked"])
+        case .revokeOnRegisterSuccess:
+            state.withLock { $0.status = .requiresApproval }
+        case .holdKickstartForCancel:
+            state.withLock { $0.jobState = .stopped }
         }
     }
 
     func kickstart(restarting: Bool) async throws {
-        let attempt = state.withLock { s -> Int in
-            s.events.append(.kickstart(restarting: restarting))
-            return s.events.reduce(0) { if case .kickstart = $1 { return $0 + 1 }; return $0 }
-        }
-        if attempt == 1 { throw AirTTYLaunchAgentStartError.exitCode(113) }
+        state.withLock { $0.events.append(.kickstart(restarting: restarting)) }
         switch mode {
-        case .revokeOnProbeFailure, .revokeOnFinalRetryFailure:
-            state.withLock { $0.status = .requiresApproval }
+        case .revokeOnRegisterFailure, .revokeOnRegisterSuccess:
             throw AirTTYLaunchAgentStartError.exitCode(113)
-        case .revokeOnProbeSuccess, .revokeOnFinalRetrySuccess:
-            state.withLock { $0.status = .requiresApproval }
-            return
-        case .holdProbeForCancel:
-            probeEnteredCont.yield(())
-            probeEnteredCont.finish()
-            var iterator = probeRelease.makeAsyncIterator()
+        case .holdKickstartForCancel:
+            kickstartEnteredCont.yield(())
+            kickstartEnteredCont.finish()
+            var iterator = kickstartRelease.makeAsyncIterator()
             if let error = await iterator.next() { throw error }
+            try Task.checkCancellation()
             throw AirTTYLaunchAgentStartError.exitCode(113)
         }
     }
 }
 #endif
-
-struct NetdAccessibilitySnapshot {
-    struct ButtonEntry {
-        let title: String
-        let enabled: Bool
-        let frame: CGRect
-        let element: AnyObject
-
-        @MainActor
-        func performPress() -> Bool {
-            element.accessibilityPerformPress?() ?? false
-        }
-    }
-
-    struct TextEntry {
-        let text: String
-        let frame: CGRect
-    }
-
-    var identifiers: [String] = []
-    var texts: [String] = []
-    var textEntries: [TextEntry] = []
-    var buttons: [ButtonEntry] = []
-    /// Screen-coordinate frames of strictly non-root descendant elements.
-    var descendantFrames: [CGRect] = []
-
-    @MainActor
-    static func collect(from root: NSView) -> NetdAccessibilitySnapshot {
-        // SwiftUI's macOS NSHostingView lazily builds its AccessibilityNode
-        // tree only after an AppKit/AX client probes the app or view.
-        if (root.accessibilityChildren() ?? []).isEmpty {
-            var windows: CFTypeRef?
-            _ = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
-            let frame = root.accessibilityFrame()
-            if frame.width > 0 && frame.height > 0 {
-                _ = root.accessibilityHitTest(NSPoint(x: frame.midX, y: frame.midY))
-            }
-        }
-        var snapshot = NetdAccessibilitySnapshot()
-        var visited = Set<ObjectIdentifier>()
-        collectNode(root, isRoot: true, visited: &visited, into: &snapshot)
-        return snapshot
-    }
-
-    @MainActor
-    private static func collectNode(
-        _ node: AnyObject,
-        isRoot: Bool,
-        visited: inout Set<ObjectIdentifier>,
-        into snapshot: inout NetdAccessibilitySnapshot
-    ) {
-        let oid = ObjectIdentifier(node)
-        guard visited.insert(oid).inserted else { return }
-
-        // SwiftUI's macOS AccessibilityNode implements AppKit's informal
-        // NSAccessibility selectors without adopting NSAccessibilityProtocol.
-        if let id = node.accessibilityIdentifier?(), !id.isEmpty { snapshot.identifiers.append(id) }
-        let frame = node.accessibilityFrame?() ?? .zero
-        if !isRoot && frame.width > 0 && frame.height > 0 { snapshot.descendantFrames.append(frame) }
-        let label = node.accessibilityLabel?() ?? ""
-        let title = node.accessibilityTitle?() ?? ""
-        let rawValue: Any? = node.accessibilityValue?()
-        let value = (rawValue as? String) ?? ""
-        for raw in [label, title, value] where !raw.isEmpty {
-            snapshot.texts.append(raw)
-            if !isRoot && frame.width > 0 && frame.height > 0 {
-                snapshot.textEntries.append(TextEntry(text: raw, frame: frame))
-            }
-        }
-        if node.accessibilityRole?() == .button {
-            let buttonTitle = !title.isEmpty ? title : label
-            if !buttonTitle.isEmpty {
-                snapshot.buttons.append(ButtonEntry(
-                    title: buttonTitle, enabled: node.isAccessibilityEnabled?() ?? false,
-                    frame: frame, element: node
-                ))
-            }
-        }
-        if let children = node.accessibilityChildren?() ?? node.accessibilityChildrenInNavigationOrder?() {
-            for case let child as AnyObject in children {
-                collectNode(child, isRoot: false, visited: &visited, into: &snapshot)
-            }
-        }
-        if let view = node as? NSView {
-            let id = view.accessibilityIdentifier()
-            if !id.isEmpty { snapshot.identifiers.append(id) }
-            if let label = view.accessibilityLabel(), !label.isEmpty { snapshot.texts.append(label) }
-            if let button = view as? NSButton {
-                let buttonTitle = !button.title.isEmpty ? button.title : (button.accessibilityLabel() ?? "")
-                if !buttonTitle.isEmpty {
-                    snapshot.texts.append(buttonTitle)
-                    snapshot.buttons.append(ButtonEntry(
-                        title: buttonTitle, enabled: button.isEnabled,
-                        frame: button.accessibilityFrame(), element: button
-                    ))
-                }
-            }
-            for subview in view.subviews { collectNode(subview, isRoot: false, visited: &visited, into: &snapshot) }
-        }
-    }
-}

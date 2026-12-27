@@ -14,47 +14,70 @@ import XCTest
 /// launchd after approval, managed readiness publication ordering, and typed
 /// lifecycle feedback lifetime semantics.
 final class NetdNoticeRecoveryAndFeedbackTests: XCTestCase {
-    /// P1-2: Exit-113 transition safety across failed AND successful probes/final retries.
+    /// P1-2: Missing-job / exit-113 transition safety across approval revocation
+    /// and task cancellation without any unregister capability.
     @MainActor
-    func testExit113ProbeAndFinalRetryApprovalRevocationAndCancellation() async throws {
-        // 1. Approval revoked when non-destructive probe throws 113 -> skip unregister, fallback.
-        let revokeOnProbeFail = ScriptedExit113TransitionService(mode: .revokeOnProbeFailure)
-        let probeFailResult = await DaemonLaunchAgentController(service: revokeOnProbeFail).startDetailed()
-        XCTAssertEqual(probeFailResult, .fallbackToApp(status: .requiresApproval, reason: nil))
-        XCTAssertEqual(revokeOnProbeFail.events, [.kickstart(restarting: false), .register, .kickstart(restarting: false)])
+    func testExit113ApprovalRevocationAndCancellationTransitions() async throws {
+        // 1. Approval revoked when missing-job register throws -> fallback to withApp with approval notice.
+        let netd1 = try AirTTYFakeNetd()
+        addTeardownBlock { try netd1.remove() }
+        let revokeOnFail = ScriptedExit113TransitionService(mode: .revokeOnRegisterFailure)
+        let controller1 = MeshDaemonController(
+            isDemo: false,
+            dataRoot: netd1.dataRoot,
+            ipcClient: netd1.client,
+            defaults: .init(),
+            netdURLProvider: { netd1.executable },
+            launchAgentController: DaemonLaunchAgentController(service: revokeOnFail),
+            startupTimeout: .seconds(5),
+            recoveryDelay: AirTTYRecoveryPauses(holding: true).wait
+        )
+        addTeardownBlock { @MainActor in await controller1.shutdown(stopBackgroundDaemon: true) }
+        let ready1 = await controller1.requireDaemon()
+        XCTAssertTrue(ready1, controller1.daemonLifecycleFeedback?.message ?? "")
+        XCTAssertEqual(controller1.runMode, .withApp)
+        XCTAssertEqual(controller1.netdNotices, [.needsBackgroundApproval])
+        XCTAssertEqual(revokeOnFail.events, [.register])
 
-        // 2. Approval revoked while non-destructive probe SUCCEEDS -> resolve against authoritative status, fallback.
-        let revokeOnProbeSuccess = ScriptedExit113TransitionService(mode: .revokeOnProbeSuccess)
-        let probeSuccessResult = await DaemonLaunchAgentController(service: revokeOnProbeSuccess).startDetailed()
-        XCTAssertEqual(probeSuccessResult, .fallbackToApp(status: .requiresApproval, reason: nil))
-        XCTAssertEqual(revokeOnProbeSuccess.events, [.kickstart(restarting: false), .register, .kickstart(restarting: false)])
+        // 2. Approval revoked while missing-job register succeeds -> resolve against authoritative status, fallback without kickstart.
+        let netd2 = try AirTTYFakeNetd()
+        addTeardownBlock { try netd2.remove() }
+        let revokeOnSuccess = ScriptedExit113TransitionService(mode: .revokeOnRegisterSuccess)
+        let controller2 = MeshDaemonController(
+            isDemo: false,
+            dataRoot: netd2.dataRoot,
+            ipcClient: netd2.client,
+            defaults: .init(),
+            netdURLProvider: { netd2.executable },
+            launchAgentController: DaemonLaunchAgentController(service: revokeOnSuccess),
+            startupTimeout: .seconds(5),
+            recoveryDelay: AirTTYRecoveryPauses(holding: true).wait
+        )
+        addTeardownBlock { @MainActor in await controller2.shutdown(stopBackgroundDaemon: true) }
+        let ready2 = await controller2.requireDaemon()
+        XCTAssertTrue(ready2, controller2.daemonLifecycleFeedback?.message ?? "")
+        XCTAssertEqual(controller2.runMode, .withApp)
+        XCTAssertEqual(controller2.netdNotices, [.needsBackgroundApproval])
+        XCTAssertEqual(revokeOnSuccess.events, [.register])
 
-        // 3. Task cancelled while non-destructive probe is suspended -> skip unregister, return .cancelled.
-        let cancelOnProbe = ScriptedExit113TransitionService(mode: .holdProbeForCancel)
-        let cancelController = DaemonLaunchAgentController(service: cancelOnProbe)
-        let task = Task { await cancelController.startDetailed() }
-        try await cancelOnProbe.waitForProbeEntry()
-        task.cancel()
-        cancelOnProbe.releaseProbe(with: AirTTYLaunchAgentStartError.exitCode(113))
-        let cancelResult = try await withAirTTYTestDeadline("cancelled probe completes") { await task.value }
-        XCTAssertEqual(cancelResult, .cancelled)
-        XCTAssertEqual(cancelOnProbe.events, [.kickstart(restarting: false), .register, .kickstart(restarting: false)])
-
-        // 4. Approval revoked during failing final retry -> fallback.
-        let revokeOnFinalFail = ScriptedExit113TransitionService(mode: .revokeOnFinalRetryFailure)
-        let finalFailResult = await DaemonLaunchAgentController(service: revokeOnFinalFail).startDetailed()
-        XCTAssertEqual(finalFailResult, .fallbackToApp(status: .requiresApproval, reason: nil))
-        XCTAssertEqual(revokeOnFinalFail.events, [.kickstart(restarting: false), .register, .kickstart(restarting: false)])
-
-        // 5. Approval revoked while final retry SUCCEEDS -> fallback instead of reporting `.started`.
-        let revokeOnFinalSuccess = ScriptedExit113TransitionService(mode: .revokeOnFinalRetrySuccess)
-        let finalSuccessResult = await DaemonLaunchAgentController(service: revokeOnFinalSuccess).startDetailed()
-        XCTAssertEqual(finalSuccessResult, .fallbackToApp(status: .requiresApproval, reason: nil))
-        XCTAssertEqual(revokeOnFinalSuccess.events, [.kickstart(restarting: false), .register, .kickstart(restarting: false)])
     }
 
     @MainActor
-    func testConfirmedManagedRestartThroughExit113UsesNonDestructiveStart() async throws {
+    func testSuspendedLaunchCommandIsCancellable() async throws {
+        let cancelService = ScriptedExit113TransitionService(mode: .holdKickstartForCancel)
+        let launchAgent = DaemonLaunchAgentController(service: cancelService)
+        let task = Task { try await launchAgent.kickstart(restarting: false) }
+        try await cancelService.waitForKickstartEntry()
+        task.cancel()
+        cancelService.releaseKickstart(with: CancellationError())
+        let result = await task.result
+        guard case .failure(let error) = result else { return XCTFail("Expected cancellation") }
+        XCTAssertTrue(error is CancellationError, "Got \(error)")
+        XCTAssertEqual(cancelService.events, [.kickstart(restarting: false)])
+    }
+
+    @MainActor
+    func testConfirmedManagedRestartThroughExit113IsBoundedAndNeverRepeatsDestructiveKickstart() async throws {
         let netd = try AirTTYFakeNetd()
         addTeardownBlock { try netd.remove() }
         let jobLoaded = OSAllocatedUnfairLock(initialState: true)
@@ -91,40 +114,46 @@ final class NetdNoticeRecoveryAndFeedbackTests: XCTestCase {
         }
 
         jobLoaded.withLock { $0 = false }
-        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: 1139)))
-        ipc.setRenegotiationResult(.success(()))
         let restarted = await controller.restartNetd(confirmed: target)
-        XCTAssertTrue(restarted, controller.daemonLifecycleFeedback?.message ?? "")
-        XCTAssertEqual(
-            agent.events,
-            [.kickstart(restarting: false), .kickstart(restarting: true), .register, .kickstart(restarting: false)]
-        )
-        XCTAssertNil(controller.lifecycleNotice)
-        XCTAssertNil(controller.daemonLifecycleFeedback)
-        XCTAssertEqual(controller.status.pid, 1139)
+        XCTAssertFalse(restarted)
+        XCTAssertEqual(agent.kickstarts, [true], "one confirmed attempt, no replay on exit 113")
+        XCTAssertEqual(agent.registerCalls, 0)
+        XCTAssertTrue(controller.daemonLifecycleFeedback?.isError == true)
     }
 
     /// P1-3: Confirmed restart of an unresponsive App-owned child after the user
-    /// approves background running must hand off to `.managed` via `resolveRunMode()`,
-    /// clearing `.needsBackgroundApproval` and launching NO second App child.
+    /// approves background running must hand off to `.managed`, clearing
+    /// `.needsBackgroundApproval` and launching NO second App child.
     @MainActor
     func testConfirmedChildRestartHandsOffToManagedAfterBackgroundApprovalGranted() async throws {
         let netd = try AirTTYFakeNetd()
         addTeardownBlock { try netd.remove() }
         let agent = AirTTYMockLaunchAgentService(bundled: true, status: .requiresApproval)
-        let ipc = netd.client(launchdStartsNetdFor: agent)
-        let controller = netd.controller(client: ipc, launchAgent: agent)
+        let unresponsivePID = OSAllocatedUnfairLock<Int32?>(initialState: nil)
+        let baseClient = netd.client(launchdStartsNetdFor: agent)
+        let ipc = MacDaemonLifecycleTests.SequencedUpgradeIPCClient(
+            readinessOverride: {
+                if let blocked = unresponsivePID.withLock({ $0 }), netd.liveChildPID() == blocked {
+                    throw MeshIPCError.daemonUnavailable
+                }
+                return try await baseClient.readiness(timeout: 1)
+            }
+        )
+        let controller = netd.controller(client: ipc, launchAgent: agent, startupTimeout: .seconds(2))
         addTeardownBlock { @MainActor in await controller.shutdown(stopBackgroundDaemon: true) }
 
-        let initialReady = await controller.ensureDaemonRunningIfNeeded()
+        let initialReady = await controller.requireDaemon()
         XCTAssertTrue(initialReady, controller.daemonLifecycleFeedback?.message ?? "")
         XCTAssertEqual(controller.runMode, .withApp)
         XCTAssertEqual(controller.backgroundNotice, .needsBackgroundApproval)
-        XCTAssertNotNil(controller.spawnedDaemon)
+        let childA = try XCTUnwrap(controller.spawnedDaemon)
         XCTAssertEqual(try netd.launchArguments().count, 1)
 
         // Child A becomes unresponsive; user opens restart confirmation for A, then approves Login Items.
-        controller.recordLifecycleNotice(.unresponsive)
+        unresponsivePID.withLock { $0 = childA.pid }
+        let stillResponsive = await controller.requireDaemon()
+        XCTAssertFalse(stillResponsive)
+        XCTAssertEqual(controller.lifecycleNotice, .unresponsive)
         guard case .ready(let targetForA) = await controller.prepareRestartConfirmation(for: .unresponsive) else {
             return XCTFail("Expected ready target for unresponsive child A")
         }
@@ -157,7 +186,7 @@ final class NetdNoticeRecoveryAndFeedbackTests: XCTestCase {
             at: URL(fileURLWithPath: controller.controlSocketPath).deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let ensureTask = Task { await controller.ensureDaemonRunningIfNeeded() }
+        let ensureTask = Task { await controller.requireDaemon() }
         let probe1 = try await gate.nextRequest("initial failing status probe")
 
         // Replacement publishes its ready socket BEFORE probe1 resumes with failure!
@@ -167,13 +196,13 @@ final class NetdNoticeRecoveryAndFeedbackTests: XCTestCase {
 
         // Readiness watcher MUST fire immediately on the already-published socket and send probe2!
         let probe2 = try await gate.nextRequest("readiness probe against published socket")
-        probe2.respond(.success(MeshDaemonStatus(running: true, pid: 2201)))
+        probe2.respond(.success(MeshDaemonStatus(running: true, pid: AirTTYFakeNetd.launchdStatusPID)))
 
         let ready = try await withAirTTYTestDeadline("managed readiness adopts replacement") {
             await ensureTask.value
         }
         XCTAssertTrue(ready)
-        XCTAssertEqual(controller.status.pid, 2201)
+        XCTAssertEqual(controller.status.pid, AirTTYFakeNetd.launchdStatusPID)
         XCTAssertNil(controller.lifecycleNotice)
         XCTAssertEqual(gate.requestCount, 2)
     }
@@ -207,9 +236,9 @@ final class NetdNoticeRecoveryAndFeedbackTests: XCTestCase {
         XCTAssertEqual(controller.lifecycleNotice, notice)
         XCTAssertEqual(controller.daemonLifecycleFeedback?.kind, .staleBundleGuidance)
         XCTAssertTrue(controller.daemonLifecycleFeedback?.message.contains("旧版本") == true)
-        XCTAssertEqual(agent.events, [.kickstart(restarting: false), .kickstart(restarting: true)])
+        XCTAssertEqual(agent.kickstarts.filter { $0 }.count, 1)
 
-        let outcome5 = await controller.ensureDaemonRunningIfNeeded(silent: true)
+        let outcome5 = await controller.requireDaemon(silent: true)
         XCTAssertFalse(outcome5)
         XCTAssertEqual(controller.daemonLifecycleFeedback?.kind, .staleBundleGuidance)
 
@@ -220,7 +249,8 @@ final class NetdNoticeRecoveryAndFeedbackTests: XCTestCase {
         XCTAssertEqual(controller.operationBannerMessage, "")
         XCTAssertEqual(controller.daemonLifecycleFeedback?.kind, .staleBundleGuidance)
 
-        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: 1200)))
+        let recoveredPID = Int(agent.currentRunningPID ?? Int32(AirTTYFakeNetd.launchdStatusPID))
+        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, pid: recoveredPID)))
         ipc.setRenegotiationResult(.success(()))
         let outcome6 = await controller.refreshStatusSilently()
         XCTAssertTrue(outcome6)
@@ -237,14 +267,22 @@ final class NetdNoticeRecoveryAndFeedbackTests: XCTestCase {
         let agent = AirTTYMockLaunchAgentService(bundled: true, status: .enabled)
         let ipc = ControlledAuthIPCClient()
         let liveSessions = OSAllocatedUnfairLock(initialState: ["s1"])
-        ipc.setStatusResult(.success(MeshDaemonStatus(running: true, activePTYCount: 1, pendingRestart: MeshPendingRestart(sessions: ["s1"]))))
-        ipc.setRestartHandler { confirmed in
+        ipc.setStatusResult(.success(MeshDaemonStatus(
+            running: true,
+            pid: AirTTYFakeNetd.launchdStatusPID,
+            activePTYCount: 1,
+            pendingRestart: MeshPendingRestart(sessions: ["s1"])
+        )))
+        ipc.setRestartHandler { [weak ipc] confirmed in
             guard confirmed == liveSessions.withLock({ $0 }) else { throw MeshIPCError.sessionsChanged }
+            let replacement = agent.replaceRunningJob()
+            ipc?.setInstanceID("after-confirmed-restart")
+            ipc?.setStatusResult(.success(MeshDaemonStatus(running: true, pid: Int(replacement.pid))))
         }
         let controller = netd.controller(client: ipc, launchAgent: agent)
         addTeardownBlock { @MainActor in await controller.shutdown() }
 
-        let outcome7 = await controller.ensureDaemonRunningIfNeeded()
+        let outcome7 = await controller.requireDaemon()
         XCTAssertTrue(outcome7)
         let notice = try XCTUnwrap(controller.netdNotices.first)
         guard case .ready(let target) = await controller.prepareRestartConfirmation(for: notice) else {

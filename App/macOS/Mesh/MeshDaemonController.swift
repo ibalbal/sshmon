@@ -30,13 +30,20 @@ final class MeshDaemonController {
     }
 
     struct PendingTOTPContext: Equatable {
+        let serverURL: String
         var username: String
         var password: String
         var deviceName: String
     }
 
-    private struct StatusRefresh {
-        var bootstrapEpoch: String?
+    struct OperationBanner: Equatable, Sendable {
+        let message: String
+        let isError: Bool
+    }
+
+    @MainActor
+    private final class LifecycleHost {
+        weak var controller: MeshDaemonController?
     }
 
     static let defaultServerURL = "https://api.sshmon.com"
@@ -46,6 +53,9 @@ final class MeshDaemonController {
     static let hiddenStaleNodesDefaultsKey = "mesh.hidden-stale-nodes.v1"
     static let maxDaemonLogBytes: Int64 = 2 * 1_024 * 1_024
 
+    /// Sole owner of macOS netd lifecycle, availability, recovery, handoff, and restarts.
+    let lifecycle: AirTTYNetdLifecycle
+
     @ObservationIgnored weak var sshBindings: AirTTYCredentialBindingRegistry?
     var status: MeshDaemonStatus {
         didSet {
@@ -54,17 +64,12 @@ final class MeshDaemonController {
             }
         }
     }
-    var isBusy = false
+    var isBusy: Bool { isAuthenticationSubmitting || isPerformingOperation }
+    var isPerformingOperation = false
     var pingingNodeIDs: Set<String> = []
     var upgradingNodeIDs: Set<String> = []
     var deletingNodeIDs: Set<String> = []
-    struct OperationBanner: Equatable, Sendable {
-        let message: String
-        let isError: Bool
-    }
-
     var operationBanner: OperationBanner?
-    var daemonLifecycleFeedback: NetdLifecycleFeedback?
 
     // Unified bottom-left account sheet presentation state
     var isAccountSheetPresented = false
@@ -81,6 +86,8 @@ final class MeshDaemonController {
 
     var serverURLInput: String {
         didSet {
+            guard serverURLInput != oldValue else { return }
+            cancelPendingAuthentication()
             if !isDemo {
                 defaults.set(serverURLInput, forKey: "mesh.server-url.v1")
             }
@@ -109,14 +116,15 @@ final class MeshDaemonController {
     /// Latest `GET /v1/host-ssh/probe` result for this Mac's own Remote Login (`sshd`).
     var hostSSHProbe: MeshHostSSHProbeResult?
     var isProbingHostSSH = false
-    /// What the App tells the user about netd itself (P2-11 patch F.1);
-    /// `netdNotices` adds the restart netd reports in its status.
-    var lifecycleNotice: NetdNotice?
-    /// What the App tells the user about background running: approval or a
-    /// failed registration. Set only by the run-mode decision.
-    var backgroundNotice: NetdNotice?
-    /// How the latest ensure runs netd; nil before the first one.
-    var runMode: NetdRunMode?
+
+    // Read-only lifecycle projections (single source of truth in `lifecycle.state`).
+    var lifecycleNotice: NetdNotice? { lifecycle.state.lifecycleNotice }
+    var backgroundNotice: NetdNotice? { lifecycle.state.backgroundNotice }
+    var daemonLifecycleFeedback: NetdLifecycleFeedback? { lifecycle.state.feedback }
+    var runMode: NetdRunMode? { lifecycle.state.runMode }
+    var spawnedDaemon: SpawnedDaemonHandle? { lifecycle.ownedChild }
+    var isShuttingDown: Bool { lifecycle.state.isShuttingDown }
+
     let launchAgentController: DaemonLaunchAgentController
 
     @ObservationIgnored var snapshotCollector: (@MainActor () -> [MeshScalarHostSnapshot])? {
@@ -157,27 +165,13 @@ final class MeshDaemonController {
     @ObservationIgnored let snapshotDebounceDuration: Duration
     @ObservationIgnored let syncSleepHandler: (@Sendable (Int) async throws -> Void)?
     @ObservationIgnored var ownerAuthenticator: @Sendable (String) async throws -> Bool
-    /// The App's own netd child ("with App" mode).
-    var spawnedDaemon: SpawnedDaemonHandle?
-    /// Whether `spawnedDaemon` has answered at least once.
-    @ObservationIgnored var spawnedDaemonServed = false
-    /// The one recovery loop while netd is unreachable (observable, so tests
-    /// and UI can see when recovery ends).
-    var daemonRecoveryTask: Task<Void, Never>?
-    @ObservationIgnored var inFlightLifecycleTask: Task<EnsureDaemonOutcome, Never>?
-    @ObservationIgnored var inFlightLifecycleTaskID: UUID?
-    @ObservationIgnored var daemonInstanceEpoch: UInt64 = 0
     @ObservationIgnored var totpChallengeGeneration: UInt64 = 0
-    @ObservationIgnored private var bootstrappedEpoch: String?
     @ObservationIgnored private(set) var daemonLinkTask: Task<Void, Never>?
-    @ObservationIgnored private(set) var statusRefreshTask: Task<Bool, Never>?
-    @ObservationIgnored private var pendingStatusRefresh: StatusRefresh?
     @ObservationIgnored var snapshotSyncTask: Task<Void, Never>?
     @ObservationIgnored var syncSleepTask: Task<Void, Never>?
     @ObservationIgnored var snapshotDebounceTask: Task<Void, Never>?
     @ObservationIgnored var pendingImmediateResync = false
     @ObservationIgnored var isSettingsVisible = false
-    @ObservationIgnored var isShuttingDown = false
     @ObservationIgnored var sleepAssertionID: IOPMAssertionID = IOPMAssertionID(0)
     @ObservationIgnored var pendingTOTPContext: PendingTOTPContext?
 
@@ -201,15 +195,17 @@ final class MeshDaemonController {
         self.netdURLProvider = netdURLProvider
         self.startupTimeout = startupTimeout
         self.recoveryDelay = recoveryDelay
-        self.launchAgentController = launchAgentController ?? DaemonLaunchAgentController()
+        let resolvedLaunchAgent = launchAgentController ?? DaemonLaunchAgentController()
+        self.launchAgentController = resolvedLaunchAgent
         self.defaults = defaults
         self.snapshotDebounceDuration = snapshotDebounceDuration
         self.syncSleepHandler = syncSleepHandler
 
         let resolvedSocketPath = customSocketPath ?? dataRoot.controlSocketPath
         let resolvedStateDirectory = customStateDirectory ?? dataRoot.stateDirectory
+        let resolvedCustomPaths = customSocketPath != nil || customStateDirectory != nil
         self.dataRoot = dataRoot
-        self.usesCustomPaths = customSocketPath != nil || customStateDirectory != nil
+        self.usesCustomPaths = resolvedCustomPaths
         self.controlSocketPath = resolvedSocketPath
 
         let resolvedInjected: Bool
@@ -231,8 +227,32 @@ final class MeshDaemonController {
         self.usesInjectedIPCClient = resolvedInjected
         self.usesInProcessEngine = resolvedInProcess
         self.client = resolvedClient
-
         self.stateDirectory = resolvedStateDirectory
+
+        let host = LifecycleHost()
+        self.lifecycle = AirTTYNetdLifecycle(
+            configuration: .init(
+                isDemo: isDemo,
+                autoLaunchDaemon: autoLaunchDaemon,
+                usesInProcessEngine: resolvedInProcess,
+                usesInjectedIPCClient: resolvedInjected,
+                dataRoot: dataRoot,
+                usesCustomPaths: resolvedCustomPaths,
+                stateDirectory: resolvedStateDirectory,
+                controlSocketPath: resolvedSocketPath,
+                daemonLogURL: resolvedStateDirectory.appendingPathComponent("netd.log"),
+                daemonRotatedLogURL: resolvedStateDirectory.appendingPathComponent("netd.log.1"),
+                client: resolvedClient,
+                launchAgentController: resolvedLaunchAgent,
+                netdURLProvider: netdURLProvider,
+                startupTimeout: startupTimeout,
+                recoveryDelay: recoveryDelay,
+                currentStatus: { host.controller?.status ?? MeshDaemonStatus() },
+                applyAdoptedStatus: { host.controller?.applyStatus($0) },
+                markDaemonUnreachable: { host.controller?.markDaemonUnreachableFromLifecycle() },
+                finishLinkBootstrap: { _ in await host.controller?.finishLinkBootstrap() }
+            )
+        )
 
         let savedURL = isDemo ? nil : defaults.string(forKey: "mesh.server-url.v1")?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let savedURL, !savedURL.isEmpty, savedURL.caseInsensitiveCompare(Self.legacyDefaultServerURL) != .orderedSame {
@@ -270,11 +290,12 @@ final class MeshDaemonController {
         } else {
             self.status = MeshDaemonStatus()
         }
+
+        host.controller = self
     }
 
     deinit {
         daemonLinkTask?.cancel()
-        statusRefreshTask?.cancel()
     }
 
     func presentAccountSheet(registerMode: Bool = false) {
@@ -299,7 +320,7 @@ final class MeshDaemonController {
         return status.peers.first { $0.node.id == trimmed && nodeRelation($0.node) != .exactSelf }
     }
 
-    // MARK: - Lifecycle
+    // MARK: - Daemon Link Observation
 
     func startObservingDaemonLink(
         _ updates: @escaping @Sendable () async -> AsyncStream<ConnectionEventState>
@@ -319,19 +340,11 @@ final class MeshDaemonController {
                 let statusChanged = revision != nil && revision != previousStatusRevision
                 previousLink = state.link
                 previousStatusRevision = revision
-                switch state.link {
-                case .down where linkChanged && !self.usesInProcessEngine:
-                    if !(await self.ensureDaemonRunningIfNeeded(silent: false)) {
-                        self.scheduleDaemonRecovery(from: 1)
-                    }
-                case .up(let epoch) where linkChanged:
-                    self.cancelDaemonRecovery()
-                    self.requestStatusRefresh(bootstrapEpoch: epoch)
-                case .up(let epoch) where statusChanged:
-                    self.requestStatusRefresh(bootstrapEpoch: epoch)
-                default:
-                    break
-                }
+                self.lifecycle.handleLinkUpdate(
+                    link: state.link,
+                    linkChanged: linkChanged,
+                    statusRevisionChanged: statusChanged
+                )
             }
         }
     }
@@ -339,9 +352,7 @@ final class MeshDaemonController {
     func stopObservingDaemonLink() {
         daemonLinkTask?.cancel()
         daemonLinkTask = nil
-        pendingStatusRefresh = nil
-        bootstrappedEpoch = nil
-        statusRefreshTask?.cancel()
+        lifecycle.stopObservingLinkState()
     }
 
     private func finishLinkBootstrap() async {
@@ -358,6 +369,11 @@ final class MeshDaemonController {
         }
     }
 
+    private func markDaemonUnreachableFromLifecycle() {
+        if status.running { status.running = false }
+        updateSleepAssertion()
+    }
+
     func triggerLocalNetworkAuthorizationIfNeeded() {
         guard !isDemo, !usesInjectedIPCClient else { return }
         LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded()
@@ -368,57 +384,13 @@ final class MeshDaemonController {
         isSettingsVisible = visible
         guard visible, !isDemo, !isShuttingDown else { return }
         Task { [weak self] in
-            await self?.ensureDaemonRunningIfNeeded()
+            await self?.requireDaemon()
         }
     }
 
     @discardableResult
     func refreshStatusSilently() async -> Bool {
-        guard !isDemo, !isShuttingDown, !Task.isCancelled else { return false }
-        return await requestStatusRefresh().value
-    }
-
-    @discardableResult
-    private func requestStatusRefresh(bootstrapEpoch: String? = nil) -> Task<Bool, Never> {
-        var pending = pendingStatusRefresh ?? StatusRefresh()
-        if let bootstrapEpoch { pending.bootstrapEpoch = bootstrapEpoch }
-        pendingStatusRefresh = pending
-
-        let previous = statusRefreshTask
-        if let previous, !previous.isCancelled { return previous }
-        let task = Task { [weak self] in
-            // A stopped observer can leave a cancelled IPC read winding down.
-            _ = await previous?.value
-            defer { if !Task.isCancelled { self?.statusRefreshTask = nil } }
-            var refreshed = false
-            while let self, !self.isShuttingDown, !Task.isCancelled, let pending = self.pendingStatusRefresh {
-                self.pendingStatusRefresh = nil
-                refreshed = await self.readDaemonStatus()
-                guard !self.isShuttingDown, !Task.isCancelled else { break }
-                if refreshed, let epoch = pending.bootstrapEpoch, epoch != self.bootstrappedEpoch {
-                    self.bootstrappedEpoch = epoch
-                    await self.finishLinkBootstrap()
-                }
-            }
-            return refreshed
-        }
-        statusRefreshTask = task
-        return task
-    }
-
-    private func readDaemonStatus() async -> Bool {
-        switch await probeDaemonStatus(timeout: 3) {
-        case .success(let latest):
-            guard !isShuttingDown, !Task.isCancelled else { return false }
-            adoptDaemon(latest)
-            return true
-        case .failure(let error):
-            guard !isShuttingDown, !Task.isCancelled else { return false }
-            _ = presentIncompatibleNetd(error)
-            if status.running { status.running = false }
-            updateSleepAssertion()
-            return false
-        }
+        await lifecycle.refreshStatusSilently()
     }
 
     func applyStatus(_ next: MeshDaemonStatus) {
@@ -448,17 +420,11 @@ final class MeshDaemonController {
         if !sanitized.loggedIn { resetServerSyncState() }
         updateSleepAssertion()
         updateSnapshotSyncLoop()
-        if previousSessions > 0, sanitized.activePTYCount == 0 { ensureAfterChildBecameIdle() }
+        lifecycle.observeActivePTYCount(previous: previousSessions, current: sanitized.activePTYCount)
 
         if sanitized.loggedIn && (!wasLoggedIn || prevSignalConnected != sanitized.signalConnected || prevSelfID != sanitized.selfNodeId || prevPeerSig != nextPeerSig) {
             onPeersUpdatedForSync?()
         }
-    }
-
-    func clearInFlightLifecycleTask(id: UUID) {
-        guard inFlightLifecycleTaskID == id else { return }
-        inFlightLifecycleTask = nil
-        inFlightLifecycleTaskID = nil
     }
 
     static func defaultDeviceName() -> String {

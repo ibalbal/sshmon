@@ -86,9 +86,9 @@ extension MeshDaemonController {
             return
         }
 
-        isBusy = true
-        defer { isBusy = false }
-        guard await ensureDaemonRunningIfNeeded(silent: false) else {
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+        guard await requireDaemon(silent: false) else {
             policyRefreshToken &+= 1
             return
         }
@@ -225,9 +225,9 @@ extension MeshDaemonController {
             return
         }
 
-        isBusy = true
-        defer { isBusy = false }
-        guard await ensureDaemonRunningIfNeeded(silent: false) else {
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+        guard await requireDaemon(silent: false) else {
             policyRefreshToken &+= 1
             return
         }
@@ -246,9 +246,9 @@ extension MeshDaemonController {
             setOperationBanner("演示节点状态已刷新。", isError: false)
             return
         }
-        isBusy = true
-        defer { isBusy = false }
-        guard await ensureDaemonRunningIfNeeded(silent: false) else { return }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+        guard await requireDaemon(silent: false) else { return }
         markServerSyncStarted()
         do {
             let next = try await client.refreshPeers()
@@ -308,9 +308,9 @@ extension MeshDaemonController {
             return
         }
 
-        isBusy = true
-        defer { isBusy = false }
-        guard await ensureDaemonRunningIfNeeded(silent: false) else { return }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+        guard await requireDaemon(silent: false) else { return }
         let req = MeshCreateShareRequest(
             nodeId: status.selfNodeId,
             note: note.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -341,8 +341,8 @@ extension MeshDaemonController {
             setOperationBanner("演示模式：共享码已作废。", isError: false)
             return
         }
-        isBusy = true
-        defer { isBusy = false }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
         do {
             try await client.revokeShare(shareID: shareID)
             if latestCreatedShare?.id == shareID { latestCreatedShare = nil }
@@ -360,8 +360,8 @@ extension MeshDaemonController {
             setOperationBanner("演示模式：已移除共享节点授权。", isError: false)
             return
         }
-        isBusy = true
-        defer { isBusy = false }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
         do {
             try await client.revokeGrant(grantID: grantID)
             await refreshStatusSilently()
@@ -401,9 +401,9 @@ extension MeshDaemonController {
             return
         }
 
-        isBusy = true
-        defer { isBusy = false }
-        guard await ensureDaemonRunningIfNeeded(silent: false) else { return }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+        guard await requireDaemon(silent: false) else { return }
         markServerSyncStarted()
         do {
             let grant = try await client.redeemShare(serverURL: validServer, code: parsed.code)

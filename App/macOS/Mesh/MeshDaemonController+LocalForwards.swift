@@ -44,9 +44,9 @@ extension MeshDaemonController {
             return demo
         }
 
-        isBusy = true
-        defer { isBusy = false }
-        guard await ensureDaemonRunningIfNeeded(silent: false) else { return nil }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+        guard await requireDaemon(silent: false) else { return nil }
         do {
             let req = MeshStartLocalForwardRequest(
                 peerNodeId: trimmedPeer,
@@ -78,8 +78,8 @@ extension MeshDaemonController {
             return
         }
 
-        isBusy = true
-        defer { isBusy = false }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
         do {
             let req = MeshStopLocalForwardRequest(id: id, localPort: localPort)
             let remaining = try await client.stopLocalForward(req)
@@ -102,8 +102,8 @@ extension MeshDaemonController {
             setOperationBanner(hibernate ? "演示模式：组网引擎已进入按需休眠。" : "演示模式：组网引擎已唤醒。", isError: false)
             return
         }
-        isBusy = true
-        defer { isBusy = false }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
         do {
             let next = hibernate ? try await client.hibernateDaemon() : try await client.wakeDaemon()
             applyStatus(next)
