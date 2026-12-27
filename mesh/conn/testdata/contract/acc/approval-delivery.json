@@ -1,0 +1,12 @@
+{
+  "deliveryId": "dlv-550e8400-e29b-41d4-a716-4466554400aa",
+  "brokerHostId": "lh-550e8400-e29b-41d4-a716-446655440000",
+  "brokerOnlineSessionId": "os-3e8a00112233445566778899aabbccdd",
+  "approvalId": "apr-20261226-0001",
+  "attemptId": "att-20261226-0001",
+  "actionDigest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "recipientDeviceId": "nd-22334455667788990011aabbccddeeff",
+  "recipientOnlineSessionId": "os-7b4c00112233445566778899aabbccdd",
+  "allowedDecisionScope": "once",
+  "expiresAt": "2026-12-26T10:05:00Z"
+}

@@ -1,0 +1,4 @@
+{
+  "code": "twoFactorRequired",
+  "message": "enable two-factor authentication before requiring device approval"
+}

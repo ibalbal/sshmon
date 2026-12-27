@@ -1,0 +1,12 @@
+{
+  "kind": "PEER_PTY",
+  "controlProtocol": "2.0",
+  "accessId": "ax-3e8a00112233445566778899aabbccdd",
+  "hostOnlineSessionId": "os-3e8a00112233445566778899aabbccdd",
+  "attachMode": "observe",
+  "clientInstanceId": "ci-550e8400-e29b-41d4-a716-446655440010",
+  "sessionId": "mpty-ep7-4b1c001122334455",
+  "expectedShellGeneration": 3,
+  "resumable": true,
+  "resumeOffset": 18432
+}

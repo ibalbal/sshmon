@@ -1,0 +1,10 @@
+{
+  "status": "allowed",
+  "requestId": "ar-550e8400-e29b-41d4-a716-446655440001",
+  "accessId": "ax-3e8a00112233445566778899aabbccdd",
+  "hostOnlineSessionId": "os-3e8a00112233445566778899aabbccdd",
+  "grantedCapabilities": ["terminal.observe"],
+  "visibleFromOffset": 18432,
+  "grantExpiresAt": "2026-12-27T10:00:00Z",
+  "leaseExpiresAt": "2026-12-26T10:02:00Z"
+}

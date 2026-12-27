@@ -1,0 +1,20 @@
+{
+  "action": "request",
+  "requestId": "ar-550e8400-e29b-41d4-a716-446655440001",
+  "peerOnlineSessionId": "os-9a2f00112233445566778899aabbccdd",
+  "subject": {
+    "kind": "shareGrant",
+    "grantId": "gr-550e8400-e29b-41d4-a716-446655440099"
+  },
+  "resource": {
+    "kind": "terminalSession",
+    "sessionId": "mpty-ep7-4b1c001122334455",
+    "expectedShellGeneration": 3
+  },
+  "capabilities": ["terminal.observe"],
+  "targets": {
+    "ports": [],
+    "cidrs": []
+  },
+  "displayHintDeviceName": "iPhone 17 Pro"
+}

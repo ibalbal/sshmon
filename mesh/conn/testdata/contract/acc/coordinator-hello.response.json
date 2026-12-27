@@ -1,0 +1,10 @@
+{
+  "coordinatorProtocolVersion": "2.0",
+  "minClientProtocolVersion": "2.0",
+  "capabilities": [
+    "acc.authSnapshot",
+    "acc.recoveryProof",
+    "acc.removalPlan"
+  ],
+  "serverPublicKeyFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}

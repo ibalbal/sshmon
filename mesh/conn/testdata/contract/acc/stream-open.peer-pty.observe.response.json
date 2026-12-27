@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "shellGeneration": 3,
+  "routeKind": "meshRelay",
+  "resumable": true,
+  "resumed": true,
+  "hostOnlineSessionId": "os-3e8a00112233445566778899aabbccdd",
+  "baseOffset": 18432,
+  "currentOffset": 18432,
+  "visibleFromOffset": 18432,
+  "attachmentId": 9,
+  "role": "observer",
+  "writeMode": "exclusive",
+  "controllerDeviceName": "MacBook Pro",
+  "accessScope": "guest"
+}
