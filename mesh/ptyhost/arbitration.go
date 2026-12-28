@@ -98,7 +98,10 @@ func (a *ptyAttachment) setPendingRouteLocked(raw []byte) {
 }
 
 func (s *Session) effectiveWriteModeLocked() string {
-	if s.writeMode == proto.PTYWriteModeShared {
+	// Cross-account guest-shared sessions always enforce exclusive controller
+	// write/resize semantics so observers stay read-only and host takeover
+	// immediately blocks guest input.
+	if s.grantID == "" && s.writeMode == proto.PTYWriteModeShared {
 		return proto.PTYWriteModeShared
 	}
 	return proto.PTYWriteModeExclusive
@@ -302,6 +305,11 @@ func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPa
 		}
 		if att.role != proto.PTYRoleController {
 			s.enqueueControlDeniedLocked(att, "only the active controller can change writeMode", false)
+			s.mu.Unlock()
+			return
+		}
+		if s.grantID != "" && nextMode == proto.PTYWriteModeShared {
+			s.enqueueControlDeniedLocked(att, "shared writeMode is not permitted on guest-shared sessions", false)
 			s.mu.Unlock()
 			return
 		}

@@ -37,6 +37,9 @@ func (e callerDeniedError) Error() string { return string(e) }
 func (e callerDeniedError) Unwrap() error { return ErrCallerDenied }
 
 func (c Caller) validateIdentity(now time.Time) error {
+	if c.Local && c.IsGuest {
+		return callerDeniedError("invalid local guest PTY identity")
+	}
 	if c.IsGuest != (strings.TrimSpace(c.GrantID) != "") || c.IsGuest != (strings.TrimSpace(c.ShareID) != "") {
 		return callerDeniedError("missing or invalid PTY grant identity")
 	}
@@ -71,7 +74,16 @@ func (s *Session) authorizeView(c Caller) error {
 	if !c.IsGuest {
 		// A non-guest remote identity is verified by netd against the
 		// local account. Where available, check that account again.
-		if c.Local || s.hostUserID == "" || strings.TrimSpace(c.UserID) == s.hostUserID {
+		// Shared sessions require a recorded host owner account for remote
+		// callers so an unattributed grant session fails closed.
+		if c.Local {
+			return nil
+		}
+		if s.hostUserID != "" {
+			if strings.TrimSpace(c.UserID) == s.hostUserID {
+				return nil
+			}
+		} else if s.grantID == "" {
 			return nil
 		}
 	} else if strings.TrimSpace(c.GrantID) == s.grantID &&
@@ -84,17 +96,9 @@ func (s *Session) authorizeView(c Caller) error {
 // Management rights are independent of control of a live terminal.
 func (s *Session) authorizeManage(c Caller) error { return s.authorizeView(c) }
 
-// AuthorizeCaller checks attachment rights. The owner may manage a shared
-// session but cannot read its terminal or send it input.
-func (s *Session) AuthorizeCaller(c Caller) error {
-	if err := s.authorizeView(c); err != nil {
-		return err
-	}
-	if s.grantID != "" && !c.IsGuest {
-		return callerDeniedError("only the opening guest can attach")
-	}
-	return nil
-}
+// AuthorizeCaller checks attachment rights. Both the opening guest and the
+// verified host owner may attach to a shared session.
+func (s *Session) AuthorizeCaller(c Caller) error { return s.authorizeView(c) }
 
 // callerAccessScopeLocked derives the client-visible accessScope strictly from
 // the authenticated Caller identity, never from route/device/labels/opener.
@@ -112,7 +116,7 @@ func (s *Session) callerAccessScopeLocked(c Caller) proto.PTYAccessScope {
 		return proto.PTYAccessScopeOwner
 	}
 	uid := strings.TrimSpace(c.UserID)
-	if uid != "" && (s.hostUserID == "" || uid == s.hostUserID) {
+	if uid != "" && ((s.hostUserID != "" && uid == s.hostUserID) || (s.grantID == "" && s.hostUserID == "")) {
 		return proto.PTYAccessScopeOwner
 	}
 	return ""
