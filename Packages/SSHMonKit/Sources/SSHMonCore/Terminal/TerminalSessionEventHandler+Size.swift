@@ -56,7 +56,11 @@ extension TerminalSessionParserDriver {
     func handleControlChangedEvent(_ control: AirTTYPTYControlState) {
         let prevRole = previousConfirmedRole
         let nextRole: TerminalControlRole = (control.role == .controller) ? .controller : .observer
-        let stateChanged = (state.controlState != control || state.controlRole != nextRole)
+        let stateChanged = (
+            state.controlState != control
+            || state.controlState?.hasActiveController != control.hasActiveController
+            || state.controlRole != nextRole
+        )
         previousConfirmedRole = control.role
         state.controlState = control
         state.controlRole = nextRole

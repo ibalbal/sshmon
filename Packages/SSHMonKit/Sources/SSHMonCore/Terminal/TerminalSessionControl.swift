@@ -1,23 +1,37 @@
 import Foundation
 import os
 
+struct DeliveredArbitrationSnapshot: Equatable, Sendable {
+    let role: AirTTYPTYControlState.Role?
+    let hasActiveController: Bool
+    let controlDeniedSeq: UInt64
+    let otherControllerObservedSeq: UInt64
+}
+
+struct TerminalPendingControlWait: Equatable, Sendable {
+    let admission: TerminalControlAdmission
+    let requireUncontrolled: Bool
+    let startDeniedSeq: UInt64
+    let startOtherControllerSeq: UInt64
+}
+
 @MainActor
 final class TerminalControlRequest {
     let admission: TerminalControlAdmission
+    let requireUncontrolled: Bool
     let task: Task<TerminalControlRequestResult, Never>
     let wireSubmitted: OSAllocatedUnfairLock<Bool>
-    let startDeniedSeq: UInt64
 
     init(
         admission: TerminalControlAdmission,
+        requireUncontrolled: Bool,
         task: Task<TerminalControlRequestResult, Never>,
-        wireSubmitted: OSAllocatedUnfairLock<Bool>,
-        startDeniedSeq: UInt64
+        wireSubmitted: OSAllocatedUnfairLock<Bool>
     ) {
         self.admission = admission
+        self.requireUncontrolled = requireUncontrolled
         self.task = task
         self.wireSubmitted = wireSubmitted
-        self.startDeniedSeq = startDeniedSeq
     }
 }
 
@@ -27,15 +41,36 @@ extension TerminalSessionCore {
         scope.isLive && !isDetaching && !isEnded && !isClosePending && waitingForControl != nil
     }
 
-    var deliveredControlDeniedSeq: UInt64 {
-        driver.inputGate.deliveredControlDeniedSeq
+    var deliveredArbitrationSnapshot: DeliveredArbitrationSnapshot {
+        driver.inputGate.deliveredArbitrationSnapshot
     }
 
-    func refreshControlWait() {
-        guard let waitingForControl else { return }
+    var hasObservedDeliveredControlState: Bool {
+        driver.inputGate.hasObservedDeliveredControlState
+    }
+
+    func refreshControlWait(publishedControlRole: AirTTYPTYControlState.Role? = nil) {
+        guard let wait = waitingForControl else { return }
+        let roleOnScreen = publishedControlRole ?? state.controlState?.role
+        if roleOnScreen == .controller {
+            waitingForControl = nil
+            return
+        }
         let current = driver.inputGate.controlAdmission(requireParsed: false)
-        if current != waitingForControl || driver.inputGate.deliveredControlDeniedSeq != waitingForControlDeniedSeq {
-            self.waitingForControl = nil
+        // If wire already granted `.controller` on this exact live attachment, keep waiting ONLY
+        // until the same parser snapshot publishes `roleOnScreen == .controller` (or until wire
+        // leaves `.controller` / attachment changes) so banner suppression never flashes or stalls.
+        if current?.target == wait.admission.target, current?.role == .controller {
+            return
+        }
+        let snapshot = driver.inputGate.deliveredArbitrationSnapshot
+        let preconditionLost = wait.requireUncontrolled
+            && (snapshot.hasActiveController
+                || snapshot.otherControllerObservedSeq != wait.startOtherControllerSeq)
+        if current != wait.admission
+            || preconditionLost
+            || snapshot.controlDeniedSeq != wait.startDeniedSeq {
+            waitingForControl = nil
         }
     }
 
@@ -47,27 +82,32 @@ extension TerminalSessionCore {
         waitingForControl = nil
     }
 
-    /// Strictly one-shot creator claim delegated to `TerminalSessionInputGate.initialCreatorControlAdmission`:
-    /// eligible ONLY during the initial non-replaced connection (`attachEpoch == 1`, `connectionEpoch == 0`,
+    /// Strictly one-shot initial claim delegated to `TerminalSessionInputGate.initialCreatorControlAdmission`:
+    /// eligible ONLY during the initial non-replaced owner connection (`attachEpoch == 1`, `connectionEpoch == 0`,
     /// `generationEpoch == 0`, strict `expectedPTYSessionID` match), submits at most ONE wire `claimControl`
     /// (both serially and across concurrent callers), and permanently consumes eligibility once submitted.
+    /// When `requireUncontrolled` is true, also aborts without submitting if another active controller holds or
+    /// was observed on the PTY.
     func claimInitialControlOnce(
-        expectedPTYSessionID: String
-    ) async -> (result: TerminalControlRequestResult, startDeniedSeq: UInt64) {
+        expectedPTYSessionID: String,
+        requireUncontrolled: Bool = false
+    ) async -> TerminalControlRequestResult {
         if let existing = inFlightInitialClaim {
-            guard existing.expectedPTYSessionID == expectedPTYSessionID else {
-                return (.unavailable, driver.inputGate.deliveredControlDeniedSeq)
+            guard existing.expectedPTYSessionID == expectedPTYSessionID,
+                  existing.requireUncontrolled == requireUncontrolled else {
+                return .unavailable
             }
             return await existing.task.value
         }
-        guard !hasSubmittedInitialClaimOnWire else {
-            return (.unavailable, driver.inputGate.deliveredControlDeniedSeq)
+        guard !hasSubmittedInitialClaimOnWire else { return .unavailable }
+        let claimTask = Task { @MainActor [weak self] () -> TerminalControlRequestResult in
+            guard let self else { return .unavailable }
+            return await self.runInitialCreatorClaimLoop(
+                expectedPTYSessionID: expectedPTYSessionID,
+                requireUncontrolled: requireUncontrolled
+            )
         }
-        let claimTask = Task { @MainActor [weak self] () -> (result: TerminalControlRequestResult, startDeniedSeq: UInt64) in
-            guard let self else { return (.unavailable, 0) }
-            return await self.runInitialCreatorClaimLoop(expectedPTYSessionID: expectedPTYSessionID)
-        }
-        inFlightInitialClaim = (expectedPTYSessionID, claimTask)
+        inFlightInitialClaim = (expectedPTYSessionID, requireUncontrolled, claimTask)
         defer {
             if inFlightInitialClaim?.task == claimTask {
                 inFlightInitialClaim = nil
@@ -81,35 +121,41 @@ extension TerminalSessionCore {
     }
 
     private func runInitialCreatorClaimLoop(
-        expectedPTYSessionID: String
-    ) async -> (result: TerminalControlRequestResult, startDeniedSeq: UInt64) {
+        expectedPTYSessionID: String,
+        requireUncontrolled: Bool
+    ) async -> TerminalControlRequestResult {
         while !Task.isCancelled, !hasSubmittedInitialClaimOnWire,
               canRead, hasLaunchedTransport, !isRestoring, !isClosePending, !isDetaching, !isEnded, pendingForget == nil {
-            switch driver.inputGate.initialCreatorControlAdmission(expectedPTYSessionID: expectedPTYSessionID) {
+            switch driver.inputGate.initialCreatorControlAdmission(
+                expectedPTYSessionID: expectedPTYSessionID,
+                requireUncontrolled: requireUncontrolled
+            ) {
             case .ineligible:
-                return (.unavailable, driver.inputGate.deliveredControlDeniedSeq)
+                return .unavailable
             case .waiting(let version):
                 await driver.inputGate.waitUntilAdmissionVersionChanges(from: version)
                 continue
             case .eligible(let version, let admission):
-                if admission.role == .controller {
-                    return (.alreadyController, driver.inputGate.deliveredControlDeniedSeq)
-                }
-                let outcome = await executeControlClaim(admission: admission, forInitialCreatorClaim: true)
+                if admission.role == .controller { return .alreadyController }
+                let outcome = await executeControlClaim(
+                    admission: admission,
+                    forInitialCreatorClaim: true,
+                    requireUncontrolled: requireUncontrolled
+                )
                 if outcome.wireSubmitted {
                     hasSubmittedInitialClaimOnWire = true
-                    return (outcome.result, outcome.startDeniedSeq)
+                    return outcome.result
                 }
                 // Only re-evaluate if a Gate event actually advanced admissionVersion; if transport
                 // returned false without any admission change, settle immediately so UI never stalls.
                 guard outcome.result == .superseded,
                       driver.inputGate.currentAdmissionVersion != version,
                       !Task.isCancelled, canRead, !isDetaching, !isEnded, !isClosePending else {
-                    return (outcome.result, outcome.startDeniedSeq)
+                    return outcome.result
                 }
             }
         }
-        return (.unavailable, driver.inputGate.deliveredControlDeniedSeq)
+        return .unavailable
     }
 
     public func requestControl() async -> TerminalControlRequestResult {
@@ -117,35 +163,60 @@ extension TerminalSessionCore {
               pendingForget == nil, let admission = driver.inputGate.controlAdmission() else {
             return .unavailable
         }
-        return await executeControlClaim(admission: admission, forInitialCreatorClaim: false).result
+        return await executeControlClaim(
+            admission: admission,
+            forInitialCreatorClaim: false,
+            requireUncontrolled: false
+        ).result
     }
 
     private func executeControlClaim(
         admission: TerminalControlAdmission,
-        forInitialCreatorClaim: Bool
-    ) async -> (result: TerminalControlRequestResult, wireSubmitted: Bool, startDeniedSeq: UInt64) {
-        let initialDeniedSeq = driver.inputGate.deliveredControlDeniedSeq
+        forInitialCreatorClaim: Bool,
+        requireUncontrolled: Bool
+    ) async -> (result: TerminalControlRequestResult, wireSubmitted: Bool) {
         guard canRead, hasLaunchedTransport, !isRestoring, !isClosePending, !isDetaching, !isEnded,
               pendingForget == nil else {
-            return (.unavailable, false, initialDeniedSeq)
+            return (.unavailable, false)
         }
-        guard admission.role != .controller else { return (.alreadyController, false, initialDeniedSeq) }
+        guard admission.role != .controller else { return (.alreadyController, false) }
         if forInitialCreatorClaim && hasSubmittedInitialClaimOnWire {
-            return (.unavailable, false, initialDeniedSeq)
+            return (.unavailable, false)
+        }
+        let baseline = driver.inputGate.deliveredArbitrationSnapshot
+        if requireUncontrolled && (baseline.hasActiveController || baseline.otherControllerObservedSeq > 0) {
+            return (.unavailable, false)
         }
         let target = admission.target
         if let pendingControl, pendingControl.admission == admission {
-            let result = await pendingControl.task.value
-            let submitted = pendingControl.wireSubmitted.withLock { $0 }
-            if forInitialCreatorClaim && submitted { hasSubmittedInitialClaimOnWire = true }
-            return (result, submitted, pendingControl.startDeniedSeq)
+            if pendingControl.requireUncontrolled == requireUncontrolled {
+                let result = await pendingControl.task.value
+                let submitted = pendingControl.wireSubmitted.withLock { $0 }
+                if forInitialCreatorClaim && submitted { hasSubmittedInitialClaimOnWire = true }
+                return (result, submitted)
+            }
+            // Manual/unconditional claim supersedes an in-flight conditional claim so it never
+            // inherits the conditional abort precondition; conditional claims yield to manual ones.
+            if pendingControl.requireUncontrolled && !requireUncontrolled {
+                pendingControl.task.cancel()
+                self.pendingControl = nil
+            } else {
+                return (.unavailable, false)
+            }
         }
 
         let size = driver.inputGate.latestLocalLayoutSize
-        let startDeniedSeq = driver.inputGate.deliveredControlDeniedSeq
         let inputGate = driver.inputGate
         let isCurrent: @Sendable () -> Bool = { [weak inputGate] in
-            inputGate?.controlAdmission(requireParsed: false) == admission
+            guard let inputGate else { return false }
+            guard inputGate.controlAdmission(requireParsed: false) == admission else { return false }
+            if requireUncontrolled {
+                let snapshot = inputGate.deliveredArbitrationSnapshot
+                if snapshot.hasActiveController || snapshot.otherControllerObservedSeq != baseline.otherControllerObservedSeq {
+                    return false
+                }
+            }
+            return true
         }
         let wireFlag = OSAllocatedUnfairLock(initialState: false)
         let task = Task { [weak self, transport] () -> TerminalControlRequestResult in
@@ -160,6 +231,7 @@ extension TerminalSessionCore {
                     expectedReplayLeg: target.replayLeg,
                     expectedArbitrationEpoch: admission.arbitrationEpoch,
                     size: size,
+                    requireUncontrolled: requireUncontrolled,
                     isCurrent: isCurrent
                 )
                 if sent { wireFlag.withLock { $0 = true } }
@@ -174,21 +246,33 @@ extension TerminalSessionCore {
                   current.target == target else {
                 return .superseded
             }
-            if result == .submitted, current == admission,
-               self.driver.inputGate.deliveredControlDeniedSeq == startDeniedSeq {
-                self.waitingForControl = admission
-                self.waitingForControlDeniedSeq = startDeniedSeq
+            let postSnapshot = self.driver.inputGate.deliveredArbitrationSnapshot
+            let preconditionLost = requireUncontrolled
+                && (postSnapshot.hasActiveController
+                    || postSnapshot.otherControllerObservedSeq != baseline.otherControllerObservedSeq)
+            let pendingGrantPublish = current.role == .controller
+                && self.state.controlState?.role != .controller
+            let pendingArbitration = current == admission
+                && !preconditionLost
+                && postSnapshot.controlDeniedSeq == baseline.controlDeniedSeq
+            if result == .submitted && (pendingArbitration || pendingGrantPublish) {
+                self.waitingForControl = TerminalPendingControlWait(
+                    admission: admission,
+                    requireUncontrolled: requireUncontrolled,
+                    startDeniedSeq: baseline.controlDeniedSeq,
+                    startOtherControllerSeq: baseline.otherControllerObservedSeq
+                )
             }
             return result
         }
         let request = TerminalControlRequest(
-            admission: admission, task: task, wireSubmitted: wireFlag, startDeniedSeq: startDeniedSeq
+            admission: admission, requireUncontrolled: requireUncontrolled, task: task, wireSubmitted: wireFlag
         )
         pendingControl = request
         defer { if pendingControl === request { pendingControl = nil } }
         let finalResult = await task.value
         let submitted = wireFlag.withLock { $0 }
         if forInitialCreatorClaim && submitted { hasSubmittedInitialClaimOnWire = true }
-        return (finalResult, submitted, startDeniedSeq)
+        return (finalResult, submitted)
     }
 }

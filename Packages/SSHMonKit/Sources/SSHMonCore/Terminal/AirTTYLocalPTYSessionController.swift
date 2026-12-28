@@ -18,25 +18,23 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
     public private(set) var reconciledExit: AirTTYLocalPTYReconciledExit?
     public internal(set) var lastControlClaimError: String?
     public internal(set) var lastLifecycleNotice: AirTTYLocalPTYLifecycleNotice?
-    /// True while a freshly created managed local PTY is completing its creator one-shot control claim
-    /// so UI chrome does not flash a layout-shrinking observer banner before control settles.
+    /// True while a managed local PTY or uncontrolled local restore is completing its one-shot
+    /// initial control claim so UI chrome does not flash a layout-shrinking observer banner.
     public internal(set) var isAwaitingInitialControlClaim = false
 
     @ObservationIgnored private let appearanceStore: TerminalAppearanceStore
     @ObservationIgnored private let checkpoints: TerminalCheckpointStore
     @ObservationIgnored let checkpointing: TerminalCheckpointContext?
     @ObservationIgnored private let hostingResolver: any TerminalHostingResolver
-    @ObservationIgnored private let connectionService: (any ConnectionService)?
+    @ObservationIgnored let connectionService: (any ConnectionService)?
     @ObservationIgnored private let launcher: (any AirTTYLocalPTYLaunching)?
     @ObservationIgnored private let initialSize: TerminalSize
     @ObservationIgnored private let requestContext: AirTTYConnectionRequestContext
     @ObservationIgnored private var launchTask: Task<Void, Never>?
     @ObservationIgnored private var launchGeneration: UInt64 = 0
     @ObservationIgnored private var lastRequest: AirTTYLocalPTYLaunchRequest?
-    @ObservationIgnored var pendingInitialControlClaim = false
+    @ObservationIgnored var initialClaim = LogicalPTYInitialClaimState()
     @ObservationIgnored var initialClaimTask: Task<Void, Never>?
-    @ObservationIgnored var initialClaimDeniedSeqBaseline: UInt64?
-    @ObservationIgnored var hasAttemptedInitialControlClaim = false
     @ObservationIgnored private var lastDeliveredQuotaHint: TerminalQuotaHint?
 
     @ObservationIgnored public var onStateChanged: (@MainActor () -> Void)?
@@ -172,7 +170,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         reconciledExit = nil
         lastControlClaimError = nil
         lastLifecycleNotice = nil
-        hasAttemptedInitialControlClaim = false
+        initialClaim = LogicalPTYInitialClaimState(ptySessionID: nil, phase: .consumed)
         lastRequest = request
 
         do { try request.validate() } catch {
@@ -180,13 +178,14 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         }
         guard request.requiresManagedCreate else {
             attachViaConnectionService(
-                intent: .new, term: request.term, labels: request.labels, size: request.size, claimControlOnce: false
+                intent: .new, term: request.term, labels: request.labels, size: request.size
             )
             return nil
         }
         guard let launcher else {
             createFailure = .policyDenied(message: "当前环境未配置本地宿主终端启动器。"); onStateChanged?(); return nil
         }
+        initialClaim = LogicalPTYInitialClaimState(ptySessionID: nil, phase: .armed(.creator))
         isCreating = true; isAwaitingInitialControlClaim = true; onStateChanged?()
         return (generation, launcher)
     }
@@ -201,10 +200,14 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
             guard launchGeneration == generation, !Task.isCancelled else { return }
             isCreating = false
             createdPTYSessionID = result.ptySessionID
+            if case .armed(let mode) = initialClaim.phase {
+                initialClaim = LogicalPTYInitialClaimState(ptySessionID: result.ptySessionID, phase: .armed(mode))
+            } else {
+                initialClaim = LogicalPTYInitialClaimState(ptySessionID: result.ptySessionID, phase: .consumed)
+            }
             attachToHostedPTY(
                 ptySessionID: result.ptySessionID, resumeOffset: 0,
-                term: request.term, labels: request.labels,
-                size: request.size, claimControlOnce: true
+                term: request.term, labels: request.labels, size: request.size
             )
         } catch is CancellationError {
             guard launchGeneration == generation else { return }
@@ -216,7 +219,10 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         }
     }
 
-    /// Reattaches to an already-created hosted PTY through `AirTTYPTYControlState.resume`. Never auto-claims.
+    /// Reattaches to an already-created hosted PTY through `AirTTYPTYControlState.resume`.
+    /// Defaults to `.never` (observe-only); pass `.ifUncontrolled` to auto-claim once when uncontrolled.
+    /// Strict one-shot eligibility is owned per logical PTY: reattaching the same `ptySessionID`
+    /// after it has already evaluated or forbidden its initial claim never re-claims.
     public func attachExisting(
         ptySessionID: String,
         resumeOffset: UInt64 = 0,
@@ -224,8 +230,16 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         term: String = "xterm-256color",
         size: TerminalSize? = nil,
         checkpointRead: AirTTYCheckpointRead? = nil,
-        restorationMode: TerminalRestorationMode = .automatic
+        restorationMode: TerminalRestorationMode = .automatic,
+        initialControlClaim: InitialControlClaimPolicy = .never
     ) {
+        let nextClaim = initialClaim.nextForAttachExisting(
+            ptySessionID: ptySessionID,
+            currentPTYSessionID: createdPTYSessionID,
+            alreadyObservedControlState: core.map { initialClaim.isBound(to: $0) && $0.hasObservedDeliveredControlState } == true,
+            restorationMode: restorationMode,
+            policy: initialControlClaim
+        )
         cancelInFlightLaunch()
         isCreationAbandoned = false
         createFailure = nil
@@ -233,11 +247,12 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         lastControlClaimError = nil
         lastLifecycleNotice = nil
         createdPTYSessionID = ptySessionID
-        hasAttemptedInitialControlClaim = true
+        lastRequest = nil
+        initialClaim = nextClaim
         attachToHostedPTY(
             ptySessionID: ptySessionID, resumeOffset: resumeOffset,
             term: term, labels: labels, size: size ?? initialSize,
-            claimControlOnce: false, checkpointRead: checkpointRead, restorationMode: restorationMode
+            checkpointRead: checkpointRead, restorationMode: restorationMode
         )
     }
 
@@ -254,7 +269,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         reconciledExit = nil
         lastControlClaimError = nil
         lastLifecycleNotice = nil
-        hasAttemptedInitialControlClaim = true
+        initialClaim = LogicalPTYInitialClaimState(ptySessionID: nil, phase: .consumed)
         installAndStartCore(
             transport: transport, intent: .new,
             hostingResolver: customResolver ?? hostingResolver,
@@ -263,18 +278,22 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
     }
 
     /// Retries attaching to an already-created `ptySessionID` without re-sending `POST /v1/agent/local-pty`.
+    /// Inherits the logical PTY's single-owner `initialClaim` state directly (never re-derives from `lastRequest`).
     public func retryAttach() {
         guard let ptyID = createdPTYSessionID, reconciledExit == nil, !isCreating, !isReconciling else { return }
+        clearTransientInitialClaimWait()
         createFailure = nil
         lastControlClaimError = nil
         lastLifecycleNotice = nil
-        let shouldClaimOnce = !hasAttemptedInitialControlClaim && (lastRequest?.requiresManagedCreate == true)
+        if initialClaim.ptySessionID != ptyID
+            || core.map({ initialClaim.isBound(to: $0) && $0.hasObservedDeliveredControlState }) == true {
+            initialClaim = LogicalPTYInitialClaimState(ptySessionID: ptyID, phase: .consumed)
+        }
         attachToHostedPTY(
             ptySessionID: ptyID, resumeOffset: 0,
             term: lastRequest?.term ?? "xterm-256color",
             labels: lastRequest?.labels ?? [:],
-            size: lastRequest?.size ?? initialSize,
-            claimControlOnce: shouldClaimOnce
+            size: lastRequest?.size ?? initialSize
         )
     }
 
@@ -299,6 +318,8 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
                 lastLifecycleNotice = nil
                 if existing.exited {
                     createdPTYSessionID = nil
+                    lastRequest = nil
+                    initialClaim = LogicalPTYInitialClaimState(ptySessionID: nil, phase: .consumed)
                     reconciledExit = AirTTYLocalPTYReconciledExit(
                         ptySessionID: existing.ptySessionID,
                         exitCode: existing.exitCode
@@ -308,10 +329,14 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
                 }
                 reconciledExit = nil
                 createdPTYSessionID = existing.ptySessionID
+                if existing.opener.kind == .share { lastRequest = nil }
+                initialClaim = initialClaim.reconciled(
+                    livePTYSessionID: existing.ptySessionID,
+                    isShare: existing.opener.kind == .share
+                )
                 attachToHostedPTY(
                     ptySessionID: existing.ptySessionID, resumeOffset: 0,
-                    term: request.term, labels: request.labels,
-                    size: request.size, claimControlOnce: !hasAttemptedInitialControlClaim
+                    term: request.term, labels: request.labels, size: request.size
                 )
                 return true
             }
@@ -335,6 +360,8 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         cancelInFlightLaunch()
         createFailure = nil
         createdPTYSessionID = nil
+        lastRequest = nil
+        initialClaim = LogicalPTYInitialClaimState(ptySessionID: nil, phase: .consumed)
         lastLifecycleNotice = nil
         isCreationAbandoned = true
         onStateChanged?()
@@ -360,14 +387,13 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         launchTask?.cancel(); launchTask = nil
         initialClaimTask?.cancel(); initialClaimTask = nil
         isCreating = false; isReconciling = false
-        pendingInitialControlClaim = false; initialClaimDeniedSeqBaseline = nil
         isAwaitingInitialControlClaim = false
     }
 
     private func attachToHostedPTY(
         ptySessionID: String, resumeOffset: UInt64,
         term: String, labels: [String: String], size: TerminalSize,
-        claimControlOnce: Bool, checkpointRead: AirTTYCheckpointRead? = nil,
+        checkpointRead: AirTTYCheckpointRead? = nil,
         restorationMode: TerminalRestorationMode = .automatic
     ) {
         let confirmed: AirTTYConfirmedControl? = core?.hostedPTYSessionID == ptySessionID
@@ -377,20 +403,17 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
             archive: checkpointRead?.checkpoint, confirmed: confirmed)
         attachViaConnectionService(
             intent: .restore(decision.resume), term: term, labels: labels, size: size,
-            claimControlOnce: claimControlOnce,
             checkpointRead: decision.screen == nil ? nil : checkpointRead, restorationMode: restorationMode)
     }
 
     private func attachViaConnectionService(
         intent: AirTTYTerminalOpenIntent, term: String, labels: [String: String], size: TerminalSize,
-        claimControlOnce: Bool,
         checkpointRead: AirTTYCheckpointRead? = nil,
         restorationMode: TerminalRestorationMode = .automatic
     ) {
         guard let connectionService else {
-            pendingInitialControlClaim = false
+            initialClaim = LogicalPTYInitialClaimState(ptySessionID: createdPTYSessionID, phase: .consumed)
             isAwaitingInitialControlClaim = false
-            initialClaimDeniedSeqBaseline = nil
             createFailure = .daemonUnavailable(message: "本地连接服务尚未就绪。")
             onStateChanged?()
             return
@@ -401,9 +424,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
             size: size, term: term, name: displayName, labels: labels,
             credentialSource: nil, requestContext: requestContext
         )
-        pendingInitialControlClaim = claimControlOnce
-        initialClaimDeniedSeqBaseline = nil
-        isAwaitingInitialControlClaim = claimControlOnce
+        isAwaitingInitialControlClaim = (initialClaim.isEligibleOnNextAttach && restorationMode != .deferredAttach)
         installAndStartCore(
             transport: attachment, intent: intent, hostingResolver: hostingResolver,
             checkpointRead: checkpointRead, restorationMode: restorationMode, size: size
@@ -428,6 +449,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
             initialSize: size, platformCallbacks: callbacks
         )
         core = nextCore
+        initialClaim.boundCoreID = ObjectIdentifier(nextCore)
         observeCore(nextCore)
         nextCore.start()
         onStateChanged?()
@@ -448,7 +470,7 @@ public final class AirTTYLocalPTYSessionController: Identifiable {
         }
     }
 
-    private func handleObservedCoreUpdate(_ observedCore: TerminalSessionCore) {
+    func handleObservedCoreUpdate(_ observedCore: TerminalSessionCore) {
         reconcileInitialControlClaim(for: observedCore)
         if let hint = observedCore.state.quotaHint {
             if hint != lastDeliveredQuotaHint {

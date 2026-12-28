@@ -9,6 +9,7 @@ final class AirTTYControlClaim: Sendable {
     let generation: UInt64
     let replayLeg: UInt64
     let arbitrationEpoch: UInt64
+    let requireUncontrolled: Bool
     let permit: AirTTYTerminalStartPermit
     let isCurrent: @Sendable () -> Bool
     private let active = OSAllocatedUnfairLock(initialState: true)
@@ -18,6 +19,7 @@ final class AirTTYControlClaim: Sendable {
         generation: UInt64,
         replayLeg: UInt64,
         arbitrationEpoch: UInt64,
+        requireUncontrolled: Bool = false,
         permit: AirTTYTerminalStartPermit,
         isCurrent: @escaping @Sendable () -> Bool
     ) {
@@ -26,6 +28,7 @@ final class AirTTYControlClaim: Sendable {
         self.generation = generation
         self.replayLeg = replayLeg
         self.arbitrationEpoch = arbitrationEpoch
+        self.requireUncontrolled = requireUncontrolled
         self.permit = permit
         self.isCurrent = isCurrent
     }
@@ -37,10 +40,12 @@ final class AirTTYControlClaim: Sendable {
         _ instanceID: String,
         _ generation: UInt64,
         replayLeg: UInt64,
-        arbitrationEpoch: UInt64
+        arbitrationEpoch: UInt64,
+        hasObservedOtherController: Bool = false
     ) -> Bool {
         self.sessionID == sessionID && self.instanceID == instanceID && self.generation == generation
             && self.replayLeg == replayLeg && self.arbitrationEpoch == arbitrationEpoch
+            && (!requireUncontrolled || !hasObservedOtherController)
             && permit.whileLive() && active.withLock { $0 } && isCurrent()
     }
 
@@ -98,6 +103,26 @@ extension AirTTYTerminalAttachment {
         size: TerminalSize,
         isCurrent: @escaping @Sendable () -> Bool
     ) async throws -> Bool {
+        try await claimControl(
+            forSessionID: sessionID,
+            expectedGeneration: expectedGeneration,
+            expectedReplayLeg: expectedReplayLeg,
+            expectedArbitrationEpoch: expectedArbitrationEpoch,
+            size: size,
+            requireUncontrolled: false,
+            isCurrent: isCurrent
+        )
+    }
+
+    public func claimControl(
+        forSessionID sessionID: String,
+        expectedGeneration: UInt64,
+        expectedReplayLeg: UInt64,
+        expectedArbitrationEpoch: UInt64,
+        size: TerminalSize,
+        requireUncontrolled: Bool,
+        isCurrent: @escaping @Sendable () -> Bool
+    ) async throws -> Bool {
         guard case .attached = phase, pendingClose == nil, let lifecycle, lifecycle.whileLive(),
               let target = handle as? any AirTTYPTYHandshake, target.sessionID == sessionID,
               isCurrent() else { return false }
@@ -107,10 +132,12 @@ extension AirTTYTerminalAttachment {
             if existingStillCurrent
                 && existing.generation == expectedGeneration
                 && existing.replayLeg == expectedReplayLeg
-                && existing.arbitrationEpoch == expectedArbitrationEpoch {
+                && existing.arbitrationEpoch == expectedArbitrationEpoch
+                && existing.requireUncontrolled == requireUncontrolled {
                 return try await pendingClaim.task.value
             }
             let incomingNewer = !existingStillCurrent
+                || (existing.requireUncontrolled && !requireUncontrolled)
                 || expectedGeneration > existing.generation
                 || expectedReplayLeg > existing.replayLeg
                 || expectedArbitrationEpoch > existing.arbitrationEpoch
@@ -122,6 +149,7 @@ extension AirTTYTerminalAttachment {
             generation: expectedGeneration,
             replayLeg: expectedReplayLeg,
             arbitrationEpoch: expectedArbitrationEpoch,
+            requireUncontrolled: requireUncontrolled,
             permit: lifecycle,
             isCurrent: isCurrent
         )

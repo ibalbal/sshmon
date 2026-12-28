@@ -18,6 +18,33 @@ struct MacColdRestorePlan: Sendable {
         let openIntent: AirTTYTerminalOpenIntent
         let restorationMode: TerminalRestorationMode
         let ptySessionID: String?
+        let initialControlClaim: InitialControlClaimPolicy
+
+        init(
+            sessionID: TerminalPaneID,
+            serverID: UUID,
+            isLocal: Bool,
+            instanceNumber: Int,
+            splitPaneSlot: Int,
+            localDirectory: String?,
+            checkpointRead: AirTTYCheckpointRead?,
+            openIntent: AirTTYTerminalOpenIntent,
+            restorationMode: TerminalRestorationMode,
+            ptySessionID: String?,
+            initialControlClaim: InitialControlClaimPolicy = .never
+        ) {
+            self.sessionID = sessionID
+            self.serverID = serverID
+            self.isLocal = isLocal
+            self.instanceNumber = instanceNumber
+            self.splitPaneSlot = splitPaneSlot
+            self.localDirectory = localDirectory
+            self.checkpointRead = checkpointRead
+            self.openIntent = openIntent
+            self.restorationMode = restorationMode
+            self.ptySessionID = ptySessionID
+            self.initialControlClaim = initialControlClaim
+        }
     }
 
     struct TabPlan: Sendable {
@@ -244,6 +271,14 @@ final class MacTerminalColdRestoreCoordinator {
             if read == nil && resolved.mode == .historyOnly {
                 continue
             }
+            let initialControlClaim: InitialControlClaimPolicy
+            if leaf.isLocal, resolved.mode != .historyOnly, let target = resolved.ptySessionID,
+               listSucceeded, let live = livePTYSessions[target], !live.exited,
+               live.opener.kind != .share {
+                initialControlClaim = .ifUncontrolled
+            } else {
+                initialControlClaim = .never
+            }
             leafPlans.append(MacColdRestorePlan.LeafPlan(
                 sessionID: leaf.sessionID,
                 serverID: leaf.serverID,
@@ -254,7 +289,8 @@ final class MacTerminalColdRestoreCoordinator {
                 checkpointRead: resolved.restoreScreen ? read : nil,
                 openIntent: resolved.intent,
                 restorationMode: resolved.mode,
-                ptySessionID: resolved.ptySessionID
+                ptySessionID: resolved.ptySessionID,
+                initialControlClaim: initialControlClaim
             ))
         }
         guard let host = leafPlans.first else { return nil }

@@ -25,18 +25,23 @@ public struct AirTTYPTYControlState: Codable, Hashable, Sendable, Equatable {
     public let controlLease: String?
     /// Connection-minted local arbitration epoch (not serialized on wire, excluded from wire equality).
     var arbitrationEpoch: UInt64?
+    /// Non-wire host controller attachment ID populated from `presence_update` / `control_denied`
+    /// (not serialized on wire, excluded from `Codable` and `Equatable`/`Hashable`).
+    public var controllerID: UInt64?
 
     public init(
         role: Role,
         writeMode: String,
         controllerDeviceName: String? = nil,
-        controlLease: String? = nil
+        controlLease: String? = nil,
+        controllerID: UInt64? = nil
     ) {
         self.role = role
         self.writeMode = writeMode
         self.controllerDeviceName = controllerDeviceName
         self.controlLease = controlLease
         self.arbitrationEpoch = nil
+        self.controllerID = controllerID.flatMap { $0 == 0 ? nil : $0 }
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -82,6 +87,15 @@ public struct AirTTYPTYControlState: Codable, Hashable, Sendable, Equatable {
         } else {
             controlLease = nil
         }
+        arbitrationEpoch = nil
+        controllerID = nil
+    }
+
+    /// True when this attachment or another active attachment currently holds PTY control.
+    public var hasActiveController: Bool {
+        role == .controller
+            || !(controllerDeviceName?.isEmpty ?? true)
+            || (controllerID ?? 0) != 0
     }
 
     /// Writable iff the confirmed role is controller or the session write mode is shared (§2).

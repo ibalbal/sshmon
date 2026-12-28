@@ -279,10 +279,10 @@ final class TerminalInputLatencyRegressionTests: XCTestCase {
             await core.waitUntilParserProcessed()
 
             let first = await core.claimInitialControlOnce(expectedPTYSessionID: "pty-oneshot")
-            XCTAssertEqual(first.result, .superseded)
+            XCTAssertEqual(first, .superseded)
             XCTAssertEqual(claimCount.withLock { $0 }, 1, "Initial claim must submit at most ONE wire claimControl")
             let second = await core.claimInitialControlOnce(expectedPTYSessionID: "pty-oneshot")
-            XCTAssertEqual(second.result, .unavailable, "Second invocation after wire submission must never resend")
+            XCTAssertEqual(second, .unavailable, "Second invocation after wire submission must never resend")
             XCTAssertEqual(claimCount.withLock { $0 }, 1)
             await core.detach()
         }
@@ -333,7 +333,7 @@ final class TerminalInputLatencyRegressionTests: XCTestCase {
             await core.waitUntilParserProcessed()
 
             let outcome = await claimTask.value
-            XCTAssertEqual(outcome.result, .unavailable, "Creator claim must abort cleanly when replaced PTY attaches")
+            XCTAssertEqual(outcome, .unavailable, "Creator claim must abort cleanly when replaced PTY attaches")
             XCTAssertEqual(claimCount.withLock { $0 }, 0, "Creator claim must NEVER claim a replacement PTY after daemon restart")
             await core.detach()
         }
@@ -372,7 +372,7 @@ final class TerminalInputLatencyRegressionTests: XCTestCase {
             await core.waitUntilParserProcessed()
 
             let outcome = await claimTask.value
-            XCTAssertEqual(outcome.result, .unavailable, "Reconnect advancing connectionEpoch without second .attached must revoke creator claim")
+            XCTAssertEqual(outcome, .unavailable, "Reconnect advancing connectionEpoch without second .attached must revoke creator claim")
             XCTAssertEqual(claimCount.withLock { $0 }, 0)
             await core.detach()
         }
@@ -547,7 +547,11 @@ final class TerminalInputLatencyRegressionTests: XCTestCase {
                 weakController = controller
                 controller.startCustomTransport(spy, hostingResolver: AirTTYLocalPTYHostingResolver(isDirectDaemon: true), size: .init(cols: 80, rows: 24))
                 controller.createdPTYSessionID = sessionID.uuidString
-                controller.pendingInitialControlClaim = true
+                controller.initialClaim = LogicalPTYInitialClaimState(
+                    ptySessionID: sessionID.uuidString,
+                    boundCoreID: controller.core.map(ObjectIdentifier.init),
+                    phase: .armed(.creator)
+                )
                 await demand.wait(count: 1)
                 await fake.inject(.attached(makeTestAttachedInfo(sessionID: "leak-check", ptySessionID: sessionID.uuidString)))
                 await fake.inject(.controlChanged(Self.observerState))
@@ -575,7 +579,11 @@ final class TerminalInputLatencyRegressionTests: XCTestCase {
             )
             controller.startCustomTransport(spy, hostingResolver: AirTTYLocalPTYHostingResolver(isDirectDaemon: true), size: .init(cols: 80, rows: 24))
             controller.createdPTYSessionID = sessionID.uuidString
-            controller.pendingInitialControlClaim = true
+            controller.initialClaim = LogicalPTYInitialClaimState(
+                ptySessionID: sessionID.uuidString,
+                boundCoreID: controller.core.map(ObjectIdentifier.init),
+                phase: .armed(.creator)
+            )
             controller.isAwaitingInitialControlClaim = true
             await demand.wait(count: 1)
             await fake.inject(.attached(makeTestAttachedInfo(sessionID: "no-ver-bump", ptySessionID: sessionID.uuidString)))

@@ -187,12 +187,31 @@ extension AppModel {
         leaf?.terminal.requestFocusWhenAttached()
     }
 
+    private func localInitialControlClaimPolicy(
+        for row: TerminalSessionRow,
+        action: TerminalSessionAction
+    ) -> InitialControlClaimPolicy {
+        guard action == .attach,
+              let hostInfo = row.hostInfo,
+              hostInfo.opener.kind != .share else {
+            return .never
+        }
+        return .ifUncontrolled
+    }
+
     private func openDirectorySession(_ row: TerminalSessionRow, read: AirTTYCheckpointRead?,
                                       action: TerminalSessionAction, in preferred: WorkbenchWindowController?) async throws {
         if let ref = row.openTab {
             guard let core = directoryCore(ref) else { throw MacSessionError.changed }
             if core.isAwaitingDeferredAttach {
-                guard await core.attachIfDeferred() != .revoked else { throw MacSessionError.changed }
+                if let localPane = directoryLocalPane(ref) {
+                    let policy = localInitialControlClaimPolicy(for: row, action: action)
+                    guard await localPane.attachIfDeferred(initialControlClaim: policy) != .revoked else {
+                        throw MacSessionError.changed
+                    }
+                } else {
+                    guard await core.attachIfDeferred() != .revoked else { throw MacSessionError.changed }
+                }
             } else if case .hosted(_, _, let pty) = row.id, core.directoryState == .failed || core.directoryState == .disconnected {
                 let confirmed = core.hostedPTYSessionID == pty
                     ? AirTTYConfirmedControl(delivered: core.state.controlState, latest: core.state.controlState) : nil
@@ -201,7 +220,10 @@ extension AppModel {
                 if let pane = directoryPane(ref) {
                     pane.startRestored(read: nil, intent: .restore(decision.resume), restorationMode: .automatic)
                 } else {
-                    directoryLocalPane(ref)?.attachExisting(ptySessionID: pty)
+                    directoryLocalPane(ref)?.attachExisting(
+                        ptySessionID: pty,
+                        initialControlClaim: localInitialControlClaimPolicy(for: row, action: action)
+                    )
                 }
             } else { throw MacSessionError.changed }
             try focusDirectoryTab(ref, in: preferred)
@@ -232,9 +254,13 @@ extension AppModel {
             leafRead = read
         }
         let local = server == WorkbenchNodeItem.localMacNodeID
+        let initialControlClaim: InitialControlClaimPolicy = local
+            ? localInitialControlClaimPolicy(for: row, action: action)
+            : .never
         let leaf = MacColdRestorePlan.LeafPlan(sessionID: id, serverID: server, isLocal: local, instanceNumber: 1,
             splitPaneSlot: 0, localDirectory: leafRead?.checkpoint?.workingDirectory, checkpointRead: leafRead,
-            openIntent: intent, restorationMode: mode, ptySessionID: pty)
+            openIntent: intent, restorationMode: mode, ptySessionID: pty,
+            initialControlClaim: initialControlClaim)
         let ref: TerminalOpenTabRef
         if local {
             guard let tabID = restoreLocalLeaf(leaf, trigger: .request) else { throw MacSessionError.changed }

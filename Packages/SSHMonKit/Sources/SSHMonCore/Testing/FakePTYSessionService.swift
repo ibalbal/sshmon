@@ -51,14 +51,27 @@ public actor FakePTYSessionService: PTYSessionService {
         let requested = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let base = requested.isEmpty ? (target.local ? device : target.host) : requested
         let title = defaultName(base, on: host, excluding: id)
+        let attachments: [AirTTYPTYSessionInfo.AttachedDevice]
+        if handle.initialControl.role == .controller {
+            attachments = [.init(deviceName: handle.initialControl.controllerDeviceName ?? device, isController: true)]
+        } else if handle.initialControl.hasActiveController {
+            attachments = [
+                .init(deviceName: handle.initialControl.controllerDeviceName ?? "", isController: true),
+                .init(deviceName: device, isController: false)
+            ]
+        } else {
+            attachments = [.init(deviceName: device, isController: false)]
+        }
         let info = AirTTYPTYSessionInfo(
             ptySessionID: id, shellGeneration: handle.shellGeneration, name: title, nameIsDefault: true,
             opener: .init(
-                kind: host.isEmpty ? .thisDevice : .ownDevice, deviceName: device,
-                shareID: nil, shareLabel: nil, shareExpiresAt: nil
+                kind: handle.accessScope == .guest ? .share : (host.isEmpty ? .thisDevice : .ownDevice),
+                deviceName: device,
+                shareID: handle.accessScope == .guest ? "fake-share" : nil,
+                shareLabel: nil, shareExpiresAt: nil
             ),
             route: handle.route, serverID: target.serverID, labels: labels.isEmpty ? nil : labels,
-            attachments: [.init(deviceName: device, isController: true)],
+            attachments: attachments,
             cols: UInt16(clamping: size.cols), rows: UInt16(clamping: size.rows),
             baseOffset: 0, currentOffset: 0, exited: false, exitCode: nil,
             createdAt: now, lastActivityAt: now, detachedAt: nil

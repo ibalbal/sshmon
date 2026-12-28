@@ -15,11 +15,41 @@ public protocol TerminalPTYTransport: AnyObject, Sendable {
         size: TerminalSize,
         isCurrent: @escaping @Sendable () -> Bool
     ) async throws -> Bool
+    func claimControl(
+        forSessionID sessionID: String,
+        expectedGeneration: UInt64,
+        expectedReplayLeg: UInt64,
+        expectedArbitrationEpoch: UInt64,
+        size: TerminalSize,
+        requireUncontrolled: Bool,
+        isCurrent: @escaping @Sendable () -> Bool
+    ) async throws -> Bool
     @discardableResult
     func resize(_ size: TerminalSize, token: TerminalWriteToken) async -> Bool
     func reconnectNow() async
     func detach() async
     func close() async
+}
+
+public extension TerminalPTYTransport {
+    func claimControl(
+        forSessionID sessionID: String,
+        expectedGeneration: UInt64,
+        expectedReplayLeg: UInt64,
+        expectedArbitrationEpoch: UInt64,
+        size: TerminalSize,
+        requireUncontrolled: Bool,
+        isCurrent: @escaping @Sendable () -> Bool
+    ) async throws -> Bool {
+        try await claimControl(
+            forSessionID: sessionID,
+            expectedGeneration: expectedGeneration,
+            expectedReplayLeg: expectedReplayLeg,
+            expectedArbitrationEpoch: expectedArbitrationEpoch,
+            size: size,
+            isCurrent: isCurrent
+        )
+    }
 }
 
 extension AirTTYTerminalAttachment: TerminalPTYTransport {}

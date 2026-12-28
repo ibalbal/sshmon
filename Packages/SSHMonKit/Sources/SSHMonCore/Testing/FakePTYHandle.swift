@@ -41,12 +41,14 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
     private var _detachCount = 0
     private var _isClosed = false
     private var _closeRequestCount = 0
+    private var _claimControlCount = 0
     private var closeTracker = AirTTYPTYCloseTracker()
     private var inputState = InputState.active
     private var currentControl: AirTTYPTYControlState
     private var currentShellGeneration: UInt64
     private var currentReplayLeg: UInt64 = 0
     private var currentArbitrationEpoch: UInt64 = 1
+    private var hasObservedOtherController = false
     private var emittedOffset: UInt64
     private var replayActive: Bool
     private var scriptedDetachOffset: UInt64?
@@ -62,6 +64,7 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
     public var detachCount: Int { lock.airttySync { _detachCount } }
     public var isClosed: Bool { lock.airttySync { _isClosed } }
     public var closeRequestCount: Int { lock.airttySync { _closeRequestCount } }
+    public var claimControlCount: Int { lock.airttySync { _claimControlCount } }
 
     public init(
         sessionID: String,
@@ -90,6 +93,7 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
         self.initialControl = stampedControl
         self.accessScope = accessScope
         self.currentControl = stampedControl
+        self.hasObservedOtherController = (stampedControl.role == .observer && stampedControl.hasActiveController)
         self.currentShellGeneration = shellGeneration
         self._route = route
         self._exitCode = exitCode
@@ -175,6 +179,7 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
                     currentArbitrationEpoch &+= 1
                 }
                 currentControl = state
+                if state.role == .observer && state.hasActiveController { hasObservedOtherController = true }
             case .replayLegChanged(let leg, _):
                 currentReplayLeg = leg
             case .shellReplaced(let gen):
@@ -228,23 +233,24 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
     func claimControl(_ claim: AirTTYControlClaim, size: TerminalSize) throws -> Bool {
         _ = try claim.payload(size)
         let snapshot = lock.airttySync {
-            (
-                active: inputState == .active && !_isClosed,
-                generation: currentShellGeneration,
-                replayLeg: currentReplayLeg,
-                arbitrationEpoch: currentArbitrationEpoch
-            )
+            (active: inputState == .active && !_isClosed, generation: currentShellGeneration,
+             replayLeg: currentReplayLeg, arbitrationEpoch: currentArbitrationEpoch,
+             otherController: hasObservedOtherController)
         }
         guard snapshot.active else { return false }
         guard claim.matches(
             sessionID, clientInstanceID, snapshot.generation,
-            replayLeg: snapshot.replayLeg, arbitrationEpoch: snapshot.arbitrationEpoch
+            replayLeg: snapshot.replayLeg, arbitrationEpoch: snapshot.arbitrationEpoch,
+            hasObservedOtherController: snapshot.otherController
         ) else { return false }
         return lock.airttySync {
-            inputState == .active && !_isClosed
+            let valid = inputState == .active && !_isClosed
                 && currentShellGeneration == snapshot.generation
                 && currentReplayLeg == snapshot.replayLeg
                 && currentArbitrationEpoch == snapshot.arbitrationEpoch
+                && (!claim.requireUncontrolled || !hasObservedOtherController)
+            if valid { _claimControlCount += 1 }
+            return valid
         }
     }
 

@@ -30,7 +30,13 @@ struct AirTTYPTYFrameSplitter: Sendable {
     private(set) var replayLeg: UInt64 = 0
     /// Connection-minted monotonic role arbitration counter (starts at 1 for initialControl, +1 on actual role changes).
     private(set) var arbitrationEpoch: UInt64 = 1
+    /// Connection-layer monotonic counter incremented whenever another controller is observed while `.observer`.
+    private(set) var otherControllerObservedSeq: UInt64 = 0
     private(set) var controlState: AirTTYPTYControlState
+
+    var hasObservedOtherController: Bool {
+        (controlState.role == .observer && controlState.hasActiveController) || otherControllerObservedSeq > 0
+    }
     private(set) var currentOutputGeneration: UInt64?
     private(set) var currentOutputSize: (cols: Int, rows: Int)?
     private var committedOutputGeneration: UInt64 = 0
@@ -73,10 +79,28 @@ struct AirTTYPTYFrameSplitter: Sendable {
         }
         offset = session.replayFrom
         activeReplayUntil = session.replayFrom < session.replayUntil ? session.replayUntil : nil
-        var stampedInitial = session.control
-        stampedInitial.arbitrationEpoch = 1
-        controlState = stampedInitial
+        controlState = session.control
         initialShellGeneration = session.shellGeneration
+        _ = installControlState(session.control, isInitial: true)
+    }
+
+    /// Single owner for installing any connection-layer control state so `arbitrationEpoch`
+    /// and irreversible `otherControllerObservedSeq` stay synchronized across initial attach,
+    /// replay boundaries, presence updates, and control denials.
+    private mutating func installControlState(
+        _ next: AirTTYPTYControlState,
+        isInitial: Bool = false
+    ) -> AirTTYPTYControlState {
+        if !isInitial && next.role != controlState.role {
+            arbitrationEpoch &+= 1
+        }
+        var stamped = next
+        stamped.arbitrationEpoch = isInitial ? 1 : arbitrationEpoch
+        controlState = stamped
+        if stamped.role == .observer && stamped.hasActiveController {
+            otherControllerObservedSeq &+= 1
+        }
+        return stamped
     }
 
     mutating func applyOutputSize(_ message: AirTTYPTYOutputSizeControlMessage) throws -> [AirTTYTerminalEvent] {
@@ -199,12 +223,7 @@ struct AirTTYPTYFrameSplitter: Sendable {
         pendingSizeIndex = 0
         currentOutputSize = nil
 
-        if message.control.role != controlState.role {
-            arbitrationEpoch &+= 1
-        }
-        var stampedControl = message.control
-        stampedControl.arbitrationEpoch = arbitrationEpoch
-        controlState = stampedControl
+        let stampedControl = installControlState(message.control)
 
         let hasReplay = message.currentOffset > offset
         // Emit `.replayLegChanged` BEFORE `.controlChanged` so replay gating closes before role transitions.
@@ -244,14 +263,14 @@ struct AirTTYPTYFrameSplitter: Sendable {
             lease = nil
         }
         let deviceName = payload.controllerDeviceName.flatMap { $0.isEmpty ? nil : $0 }
-        if role != controlState.role {
-            arbitrationEpoch &+= 1
-        }
-        var next = AirTTYPTYControlState(
-            role: role, writeMode: writeMode, controllerDeviceName: deviceName, controlLease: lease
-        )
-        next.arbitrationEpoch = arbitrationEpoch
-        controlState = next
+        let controllerID = payload.controllerID.flatMap { $0 == 0 ? nil : $0 }
+        let next = installControlState(AirTTYPTYControlState(
+            role: role,
+            writeMode: writeMode,
+            controllerDeviceName: deviceName,
+            controlLease: lease,
+            controllerID: controllerID
+        ))
         return [.controlChanged(next)]
     }
 
@@ -261,7 +280,8 @@ struct AirTTYPTYFrameSplitter: Sendable {
         }
         let reason = payload.reason ?? ""
         var events: [AirTTYTerminalEvent] = []
-        if payload.yourRole != nil || payload.writeMode != nil || payload.controllerDeviceName != nil {
+        if payload.yourRole != nil || payload.writeMode != nil
+            || payload.controllerDeviceName != nil || payload.controllerID != nil {
             let role: AirTTYPTYControlState.Role
             if let rawRole = payload.yourRole {
                 guard let parsed = AirTTYPTYControlState.Role(rawValue: rawRole) else {
@@ -280,25 +300,28 @@ struct AirTTYPTYFrameSplitter: Sendable {
             } else {
                 writeMode = controlState.writeMode
             }
+            let hasControllerUpdate = payload.controllerDeviceName != nil
+                || payload.controllerID != nil
+                || payload.writeMode != nil
             let deviceName: String?
-            if let rawName = payload.controllerDeviceName {
-                deviceName = rawName.isEmpty ? nil : rawName
-            } else if payload.writeMode != nil {
-                deviceName = nil
+            let controllerID: UInt64?
+            if hasControllerUpdate {
+                deviceName = payload.controllerDeviceName.flatMap { $0.isEmpty ? nil : $0 }
+                controllerID = payload.controllerID.flatMap { $0 == 0 ? nil : $0 }
             } else {
                 deviceName = controlState.controllerDeviceName
+                controllerID = controlState.controllerID
             }
             let lease: String? = role == .controller ? controlState.controlLease : nil
-            var updated = AirTTYPTYControlState(
-                role: role, writeMode: writeMode, controllerDeviceName: deviceName, controlLease: lease
+            let updated = AirTTYPTYControlState(
+                role: role,
+                writeMode: writeMode,
+                controllerDeviceName: deviceName,
+                controlLease: lease,
+                controllerID: controllerID
             )
-            if updated != controlState {
-                if updated.role != controlState.role {
-                    arbitrationEpoch &+= 1
-                }
-                updated.arbitrationEpoch = arbitrationEpoch
-                controlState = updated
-                events.append(.controlChanged(updated))
+            if updated != controlState || updated.controllerID != controlState.controllerID {
+                events.append(.controlChanged(installControlState(updated)))
             }
         }
         events.append(.controlDenied(reason: reason, kind: .write))
