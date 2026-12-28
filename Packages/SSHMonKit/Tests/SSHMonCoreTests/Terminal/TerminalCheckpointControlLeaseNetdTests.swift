@@ -109,7 +109,7 @@ final class TerminalCheckpointControlLeaseNetdTests: XCTestCase {
         let context = makeTestCheckpointContext(accountID: "acct-obs", hostNodeID: "node-obs")
         let holderClient = fixture.makeClient()
         let (holder, ptyID) = try await openController(holderClient, name: "obs-holder")
-        try await holder.sendCommand("stty -echo; PS1=\"\"; printf 'READY PID=%s\\n' \"$$\"")
+        try await holder.sendCommand("stty -echo; PS1=\"\"; printf '%s PID=%s\\n' READY \"$$\"")
         try await holder.waitForOutput(containing: "READY PID=")
         let sessionID = UUID()
         let store = TerminalCheckpointStore(directory: fixture.checkpointDirectory)

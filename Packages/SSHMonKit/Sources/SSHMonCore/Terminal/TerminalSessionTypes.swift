@@ -116,26 +116,57 @@ public enum TerminalSemanticReadError: Error, Sendable, Equatable {
     case notFound
 }
 
+/// Process-wide strictly monotonic sequence stamp assigned at `TerminalCommandCompletion` creation time
+/// so invalidation fences (`clearMemory`, disable/re-enable, teardown) order events deterministically
+/// across `parserQueue` → `@MainActor` handoffs without clocks or sleep.
+public enum TerminalCompletionSequence {
+    private static let counter = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+
+    /// Allocates the next strictly positive event sequence (`1, 2, 3, ...`).
+    public static func next() -> UInt64 {
+        counter.withLock { state in
+            state &+= 1
+            return state
+        }
+    }
+
+    /// Captures the current high-water fence: only events with `emissionSequence > fence` were emitted after this call.
+    public static func captureFence() -> UInt64 {
+        counter.withLock { $0 }
+    }
+}
+
 /// Live first-completion event delivered in parse order when an OSC 133 command enters `.finished` (§13.6.1).
 public struct TerminalCommandCompletion: Sendable, Equatable {
     public let sessionID: UUID
+    /// Immutable `TerminalSessionCore.instanceID` of the Core that produced this completion on `parserQueue`.
+    public let coreInstanceID: UUID
     public let blockID: UInt64
     public let revision: UInt64
     public let command: String?
     public let exitCode: Int?
+    /// `ptyEditMutationGeneration` frozen on `parserQueue` at the moment `133;C` (`.commandExecuted`) ran (`nil` on implicit/unstarted blocks).
+    public let frozenEditGeneration: UInt64?
+    /// Monotonic sequence stamp captured at the exact moment this completion event was created.
+    public let emissionSequence: UInt64
 
     public init(
         sessionID: UUID,
+        coreInstanceID: UUID,
         blockID: UInt64,
         revision: UInt64,
         command: String?,
-        exitCode: Int?
+        exitCode: Int?,
+        frozenEditGeneration: UInt64? = nil
     ) {
         self.sessionID = sessionID
+        self.coreInstanceID = coreInstanceID
         self.blockID = blockID
         self.revision = revision
         self.command = command
         self.exitCode = exitCode
+        self.frozenEditGeneration = frozenEditGeneration
+        self.emissionSequence = TerminalCompletionSequence.next()
     }
 }
 

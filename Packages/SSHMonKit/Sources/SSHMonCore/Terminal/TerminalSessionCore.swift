@@ -14,6 +14,8 @@ public final class TerminalSessionCore: Identifiable {
     private var receivedFeedback = TerminalFeedbackBatch()
 
     public nonisolated let id: UUID
+    /// Process-unique object identity per `TerminalSessionCore` allocation (changes even when a session reinstalls a fresh Core with the same `id` UUID).
+    public nonisolated let instanceID = UUID()
     public nonisolated let provenance: TerminalSessionProvenance
     public nonisolated var queryResponsePolicy: TerminalQueryResponsePolicy { stateGuard.queryResponsePolicy }
     @ObservationIgnored private var published: TerminalSessionState
@@ -214,7 +216,7 @@ public final class TerminalSessionCore: Identifiable {
         self.published = initialState
 
         let driver = TerminalSessionParserDriver(
-            id: id, stateGuard: guardState, transport: transport, plugins: plugins,
+            id: id, coreInstanceID: instanceID, stateGuard: guardState, transport: transport, plugins: plugins,
             initialSize: clampedSize, initialOSC52Policy: appearance.osc52Policy,
             platformCallbacks: platformCallbacks, scheduler: scheduler,
             framePublishInterval: framePublishInterval, checkpoints: checkpoints,
