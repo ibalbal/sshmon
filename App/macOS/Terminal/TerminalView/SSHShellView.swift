@@ -208,6 +208,7 @@ final class SSHShellView: NSView, FloatingDragExcluding {
     var viewportChanged: (() -> Void)?
     var localViewportSizeChanged: ((TerminalSize) -> Void)?
     var interactiveResizeStateChanged: ((Bool) -> Void)?
+    var inputActivityChanged: ((UInt64) -> Void)?
     var selectionDidChange: ((Bool) -> Void)?
     var fontAdjustment: ((CGFloat) -> Void)?
     var resetFontRequested: (() -> Void)?

@@ -27,6 +27,7 @@ extension TerminalCommandPaletteController {
         appendSnippetItems(for: activeServerID, into: &items)
         appendServerAndSplitItems(activeSession: activeSession, into: &items)
         appendTerminalActionItems(activeSession: activeSession, into: &items)
+        appendCopilotActionItems(into: &items)
         if let model = context.model {
             items.append(TerminalPaletteItem(
                 id: "action.workbench.orchestration",

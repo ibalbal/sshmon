@@ -13,6 +13,7 @@ import XCTest
 
 @MainActor
 final class MacTerminalLatencyAndReadinessRegressionTests: XCTestCase {
+    #if !SSHMON_MAS
     private static let controllerState = AirTTYPTYControlState(
         role: .controller,
         writeMode: "exclusive",
@@ -23,6 +24,7 @@ final class MacTerminalLatencyAndReadinessRegressionTests: XCTestCase {
         writeMode: "exclusive",
         controllerDeviceName: "Other Device"
     )
+    #endif
 
     // MARK: - 1. Unified Appearance/Surface Cell Metrics & Zero Layout Ping-Pong
 
@@ -230,6 +232,7 @@ final class MacTerminalLatencyAndReadinessRegressionTests: XCTestCase {
 
     // MARK: - 4. Real Mounted Pane Height & PTY Row Stability Across Creator Local PTY Lifecycle
 
+    #if !SSHMON_MAS
     func testLocalPTYCreatorClaimKeepsMountedTerminalHeightAndRowsConstantAndRevealsObserverOnDenial() async throws {
         _ = NSApplication.shared
         let tempDir = FileManager.default.temporaryDirectory
@@ -417,6 +420,7 @@ final class MacTerminalLatencyAndReadinessRegressionTests: XCTestCase {
             await session.detach()
         }
     }
+    #endif
 
     // MARK: - 5. Font Registry Refresh, FindBar Subrow Preservation, Whole-Row Follow & Full AX Delegation
 
@@ -565,6 +569,7 @@ private final class SteadyBrokerIPCClient: AgentBrokerIPCClientProtocol, @unchec
     }
 }
 
+#if !SSHMON_MAS
 private final class AppDelayedLocalPTYLauncher: AirTTYLocalPTYLaunching, Sendable {
     private let handler: @Sendable (AirTTYLocalPTYLaunchRequest) async -> Result<AirTTYLocalPTYLaunchResult, Error>
     init(handler: @escaping @Sendable (AirTTYLocalPTYLaunchRequest) async -> Result<AirTTYLocalPTYLaunchResult, Error>) {
@@ -666,3 +671,4 @@ private final class GatedOpenPTYConnectionService: ConnectionService, @unchecked
     func evictIdle(serverID: String) async throws -> Int { try await inner.evictIdle(serverID: serverID) }
     func notifyEnvironment(_ event: AirTTYEnvironmentEvent) async { await inner.notifyEnvironment(event) }
 }
+#endif

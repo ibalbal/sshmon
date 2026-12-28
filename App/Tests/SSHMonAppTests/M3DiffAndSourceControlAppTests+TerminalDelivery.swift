@@ -90,7 +90,12 @@ extension M3DiffAndSourceControlAppTests {
         immediate.start()
         let hImm = try await nextAirTTYTestEvent(service.openedPTYHandles, "immediate PTY open")
         hImm.setWriteAction { immReceipt.yield($0) }
-        let immData = try await nextAirTTYTestEvent(immWrites, "immediate diff write on didConnect")
+        let immData: Data
+        if let alreadyWritten = hImm.writtenData.first {
+            immData = alreadyWritten
+        } else {
+            immData = try await nextAirTTYTestEvent(immWrites, "immediate diff write on didConnect")
+        }
         let immediateResult = try await XCTUnwrap(immediateTask).value
         guard case .written = immediateResult else {
             return XCTFail("Expected immediate .written, got \(immediateResult)")

@@ -70,6 +70,7 @@ struct WorkbenchTopBar: View {
     let onOpenQuickLauncher: () -> Void
     let onOpenCommandPalette: () -> Void
     let onToggleCommandBar: () -> Void
+    let onToggleCopilotBar: () -> Void
     let onOpenWorktrees: () -> Void
     let onOpenOrchestration: () -> Void
     let onOpenSandboxPlanner: () -> Void

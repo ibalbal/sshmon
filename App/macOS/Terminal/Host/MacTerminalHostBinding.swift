@@ -29,6 +29,7 @@ final class MacTerminalHostBinding {
     var isInteractiveResizeActive = false
     var lastLocalLayoutChangeAt: ContinuousClock.Instant?
     var fitEvaluationTick: UInt64 = 0
+    private(set) var inputActivityTick: UInt64 = 0
     private(set) var optionAsMeta: Bool
     private(set) var confirmMultilinePaste: Bool
     private(set) var copyOnSelect: Bool
@@ -129,6 +130,7 @@ final class MacTerminalHostBinding {
         shell.allowRightClickMouseReporting = allowRightClickMouseReporting
 
         shell.viewportChanged = { [weak self] in self?.refreshStickyCommandBanner() }
+        shell.inputActivityChanged = { [weak self] seq in self?.inputActivityTick = seq }
         localViewportSize = TerminalSize(
             cols: max(2, shell.currentLayout.columns),
             rows: max(1, shell.currentLayout.rows)

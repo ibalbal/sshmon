@@ -336,11 +336,12 @@ extension SSHTerminalSession {
                 linkChrome.reconnectStartedAt = nil
                 captureSemanticBaselineIfNeeded(from: observedCore)
             case .attached(let info):
-                status = .connected
+                let handshakeSettled = state.controlState != nil
+                status = handshakeSettled ? .connected : .connecting
                 linkChrome.reconnectStartedAt = nil
                 connectionError = nil
                 streamDenial = nil
-                if sessionSnapshot?.route != info.route || sessionSnapshot?.state != .connected {
+                if handshakeSettled, sessionSnapshot?.route != info.route || sessionSnapshot?.state != .connected {
                     lastObservedRouteKind = info.route.kind
                     sessionSnapshot = AirTTYSessionSnapshot(
                         route: info.route,
@@ -354,7 +355,7 @@ extension SSHTerminalSession {
                         captureSemanticBaselineIfNeeded(from: observedCore)
                     }
                 }
-                if previousStatus != .connected {
+                if handshakeSettled && previousStatus != .connected {
                     if focusOnNextConnection && isPresented {
                         terminal.requestFocusWhenAttached()
                     }

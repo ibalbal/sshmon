@@ -384,6 +384,7 @@ extension SSHShellView {
     func recordInputActivity() {
         inputEventSequence &+= 1
         surfaceHost?.updateInteraction(.inputActivity(sequence: inputEventSequence, at: .now))
+        inputActivityChanged?(inputEventSequence)
     }
 
     func emitKeyInput(_ keyEvent: TerminalKeyEvent, from event: NSEvent?) {

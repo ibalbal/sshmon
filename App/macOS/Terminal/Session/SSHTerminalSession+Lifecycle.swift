@@ -332,7 +332,13 @@ extension SSHTerminalSession {
             },
             commandFinished: { [weak self] completion in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    #if DEBUG
+                    defer { self?.debugAfterCommandFinishedHandoff?(completion) }
+                    if let hook = self?.debugBeforeCommandFinishedHandoff {
+                        await hook(completion)
+                    }
+                    #endif
+                    guard let self, self.core?.instanceID == completion.coreInstanceID else { return }
                     if completion.blockID > self.lastSettledSemanticBlockID {
                         self.lastSettledSemanticBlockID = completion.blockID
                     }
