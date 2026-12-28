@@ -160,3 +160,59 @@ func TestPTYDetachedBeforeShareDirectoryArrives(t *testing.T) {
 		t.Fatal("late share snapshot did not end detached PTY")
 	}
 }
+
+func TestInboundSharedPTYAllowsSameAccountOwnerAndDeniesOtherGuests(t *testing.T) {
+	host, _, _, _ := newStubPTYHost(4096)
+	t.Cleanup(host.CloseAll)
+	d := &Daemon{
+		ptyManager: host,
+		session:    &persistedSession{User: &proto.UserInfo{ID: "owner-u"}, DeviceName: "OwnerMac"},
+	}
+
+	guestPub := testkit.MustGenTestPubKey(t)
+	otherGuestPub := testkit.MustGenTestPubKey(t)
+	ownerPhonePub := testkit.MustGenTestPubKey(t)
+	now := time.Now().UTC()
+	ticket := &proto.GrantTicketPayload{
+		GrantID: "g-1", ShareCodeID: "s-1", TargetNodeID: "host-node",
+		GranteeUserID: "guest-u", AllowHostPTY: true,
+		IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix(),
+	}
+	// Ticket omits OwnerUserID; resolvePTYCallerIdentity must still attribute host owner from daemon session.
+	guestCaller := d.resolvePTYCallerIdentity(guestPub, proto.StreamOpenRequest{ClientInstanceID: "g-inst", DeviceName: "GuestPad"}, ticket)
+	if guestCaller.OwnerUserID != "owner-u" {
+		t.Fatalf("resolved guest OwnerUserID = %q, want owner-u", guestCaller.OwnerUserID)
+	}
+	sess, reused, err := d.openInboundPTY("shared-inbound", guestCaller, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "shared-inbound", AttachMode: proto.PTYAttachCreate, ClientInstanceID: "g-inst",
+	})
+	if err != nil || reused {
+		t.Fatalf("openInboundPTY guest create: reused=%v err=%v", reused, err)
+	}
+
+	// Same-account owner device (e.g. owner's iPhone) can observe the guest session.
+	ownerPhone := ptyhost.Caller{Pub: ownerPhonePub, UserID: "owner-u", NodeID: "owner-ios", DeviceName: "OwnerPhone"}
+	resumedSess, resumed, err := d.openInboundPTY("shared-inbound", ownerPhone, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "shared-inbound", AttachMode: proto.PTYAttachObserve, ClientInstanceID: "ios-inst",
+	})
+	if err != nil || !resumed || resumedSess != sess {
+		t.Fatalf("owner observe openInboundPTY: resumed=%v same=%v err=%v", resumed, resumedSess == sess, err)
+	}
+
+	// Another guest on the same share and a different account remain strictly denied.
+	otherGuestTicket := *ticket
+	otherGuestTicket.GrantID = "g-2"
+	otherGuestTicket.GranteeUserID = "guest-2"
+	otherGuest := d.resolvePTYCallerIdentity(otherGuestPub, proto.StreamOpenRequest{ClientInstanceID: "g2-inst"}, &otherGuestTicket)
+	if _, _, err := d.openInboundPTY("shared-inbound", otherGuest, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "shared-inbound", AttachMode: proto.PTYAttachObserve, ClientInstanceID: "g2-inst",
+	}); err == nil {
+		t.Fatal("other guest unexpectedly allowed to observe shared session")
+	}
+	wrongAccount := ptyhost.Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "stranger-u", NodeID: "stranger"}
+	if _, _, err := d.openInboundPTY("shared-inbound", wrongAccount, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "shared-inbound", AttachMode: proto.PTYAttachObserve, ClientInstanceID: "s-inst",
+	}); err == nil {
+		t.Fatal("unrelated account unexpectedly allowed to observe shared session")
+	}
+}
