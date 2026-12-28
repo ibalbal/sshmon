@@ -13,21 +13,27 @@ private struct InputCursor: Sendable, Equatable {
         let handleID: String?
         let ptySessionID: String?
         let replacedSession: Bool
+        let accessScope: AirTTYAttachAccessScope?
         let writable: Bool
+        let hasActiveController: Bool
         let permissionEpoch: UInt64
     }
 
     var stamp = WriteAdmissionStamp()
     var ptySessionID: String?
     var replacedSession = false
+    var accessScope: AirTTYAttachAccessScope?
     var role: AirTTYPTYControlState.Role?
     var writable = false
+    var hasActiveController = false
     var arbitrationEpoch: UInt64 = 0
     var controlDeniedSeq: UInt64 = 0
+    var otherControllerObservedSeq: UInt64 = 0
+    /// Irreversible per-core fact: true once ANY `.controlChanged` event arrived on the raw stream.
+    var hasReceivedInitialControlState = false
 
     /// Authoritative control-state projection shared by `controlAdmission` and
-    /// `initialCreatorControlAdmission`. Excludes `stamp.inReplay` and `controlDeniedSeq`
-    /// because neither alters `TerminalControlAdmission` or invalidates `claimControl`.
+    /// `initialCreatorControlAdmission` (excludes `stamp.inReplay` and `controlDeniedSeq`).
     var controlStateKey: ControlStateKey? {
         guard stamp.online, let role, let sessionID = stamp.sessionID,
               let generation = stamp.writableGeneration else { return nil }
@@ -38,8 +44,9 @@ private struct InputCursor: Sendable, Equatable {
         )
         return ControlStateKey(
             admission: TerminalControlAdmission(target: target, role: role, arbitrationEpoch: arbitrationEpoch),
-            handleID: stamp.handleID, ptySessionID: ptySessionID,
-            replacedSession: replacedSession, writable: writable, permissionEpoch: stamp.permissionEpoch
+            handleID: stamp.handleID, ptySessionID: ptySessionID, replacedSession: replacedSession,
+            accessScope: accessScope, writable: writable, hasActiveController: hasActiveController,
+            permissionEpoch: stamp.permissionEpoch
         )
     }
 
@@ -51,13 +58,16 @@ private struct InputCursor: Sendable, Equatable {
             stamp.sessionID = info.sessionID
             ptySessionID = info.ptySessionID
             replacedSession = info.replacedSession
+            accessScope = info.accessScope
             stamp.writableGeneration = info.shellGeneration
             stamp.online = true
             stamp.inReplay = info.replayUntil > info.replayFrom
             stamp.replayLeg = 0
             writable = false
+            hasActiveController = false
             role = nil
             arbitrationEpoch = 0
+            otherControllerObservedSeq = 0
         case .replayLegChanged(let leg, let inReplay):
             stamp.replayLeg = leg
             stamp.inReplay = inReplay
@@ -73,6 +83,11 @@ private struct InputCursor: Sendable, Equatable {
                 arbitrationEpoch &+= 1
             }
             role = control.role
+            hasActiveController = control.hasActiveController
+            hasReceivedInitialControlState = true
+            if control.role == .observer && control.hasActiveController {
+                otherControllerObservedSeq &+= 1
+            }
             // A grant must not authorize input from an earlier read-only frame.
             if writable != control.canWrite { stamp.permissionEpoch &+= 1 }
             writable = control.canWrite
@@ -88,8 +103,10 @@ private struct InputCursor: Sendable, Equatable {
             stamp.sessionID = nil
             ptySessionID = nil
             replacedSession = false
+            accessScope = nil
             role = nil
             writable = false
+            hasActiveController = false
             stamp.online = false
             stamp.inReplay = false
         case .output, .outputSize, .streamGap, .routeChanged, .input, .reconnectFailed:
@@ -180,62 +197,35 @@ final class TerminalSessionInputGate: Sendable {
         self.lock = OSAllocatedUnfairLock(initialState: initial)
     }
 
-    var isInputClosed: Bool {
-        lock.withLock { !$0.isWriteOpen }
-    }
-
-    var isHistoryOnly: Bool {
-        lock.withLock { $0.isHistoryOnly }
-    }
-
-    var isTerminated: Bool {
-        scope?.isLive == false || lock.withLock { $0.isTerminated }
-    }
-
-    var allowsLocalResize: Bool {
-        lock.withLock { $0.allowsLocalResize }
-    }
-
-    /// Per-event atomic side-effect check (B4): must be checked before EACH individual
-    /// `.bell`, `.send`, `.clipboardCopy`, `.notification`, and remote `.sizeChanged`.
-    var canEmitLiveSideEffect: Bool {
-        scope?.isLive != false && lock.withLock { !$0.isTerminated && !$0.isRestoring && !$0.isHistoryOnly }
-    }
-
+    var isInputClosed: Bool { lock.withLock { !$0.isWriteOpen } }
+    var isHistoryOnly: Bool { lock.withLock { $0.isHistoryOnly } }
+    var isTerminated: Bool { scope?.isLive == false || lock.withLock { $0.isTerminated } }
+    var allowsLocalResize: Bool { lock.withLock { $0.allowsLocalResize } }
+    var canEmitLiveSideEffect: Bool { scope?.isLive != false && lock.withLock { !$0.isTerminated && !$0.isRestoring && !$0.isHistoryOnly } }
     func currentAdmissionSnapshot(queueClosed: Bool = false) -> WriteAdmissionSnapshot {
         let live = scope?.isLive != false
         return lock.withLock { $0.snapshot(closed: queueClosed || !live) }
     }
-
-    var latestLocalLayoutSize: TerminalSize {
-        lock.withLock { $0.latestLocalLayoutSize }
+    var latestLocalLayoutSize: TerminalSize { lock.withLock { $0.latestLocalLayoutSize } }
+    var hasUnsubmittedLocalLayout: Bool { lock.withLock { $0.localLayoutRevision != $0.lastSubmittedResizeRevision } }
+    var deliveredArbitrationSnapshot: DeliveredArbitrationSnapshot {
+        lock.withLock {
+            .init(role: $0.delivered.role, hasActiveController: $0.delivered.hasActiveController,
+                  controlDeniedSeq: $0.delivered.controlDeniedSeq, otherControllerObservedSeq: $0.delivered.otherControllerObservedSeq)
+        }
     }
-
-    var hasUnsubmittedLocalLayout: Bool {
-        lock.withLock { $0.localLayoutRevision != $0.lastSubmittedResizeRevision }
-    }
-
-    var deliveredControlDeniedSeq: UInt64 {
-        lock.withLock { $0.delivered.controlDeniedSeq }
-    }
+    var hasObservedDeliveredControlState: Bool { lock.withLock { $0.delivered.hasReceivedInitialControlState } }
 
     func recordLocalLayoutResizeIntent(_ size: TerminalSize) -> Bool {
         guard scope?.isLive != false else { markRevoked(); return false }
         return lock.withLock { state in
-            guard !state.isTerminated, !state.isHistoryOnly else { return false }
-            guard state.latestLocalLayoutSize != size else { return false }
-            state.latestLocalLayoutSize = size
-            state.localLayoutRevision &+= 1
-            return true
+            guard !state.isTerminated, !state.isHistoryOnly, state.latestLocalLayoutSize != size else { return false }
+            state.latestLocalLayoutSize = size; state.localLayoutRevision &+= 1; return true
         }
     }
 
     func markResizeSubmitted(revision: UInt64) {
-        lock.withLock { state in
-            if revision > state.lastSubmittedResizeRevision {
-                state.lastSubmittedResizeRevision = revision
-            }
-        }
+        lock.withLock { if revision > $0.lastSubmittedResizeRevision { $0.lastSubmittedResizeRevision = revision } }
     }
 
     func resizeAdmissionState() -> ResizeAdmissionState {
@@ -260,9 +250,7 @@ final class TerminalSessionInputGate: Sendable {
         }
     }
 
-    func onAdmissionChanged(_ handler: @escaping @Sendable () -> Void) {
-        lock.withLock { $0.onAdmissionChanged = handler }
-    }
+    func onAdmissionChanged(_ handler: @escaping @Sendable () -> Void) { lock.withLock { $0.onAdmissionChanged = handler } }
 
     // Queue operations take the gate lock. Notify and settle continuations only after
     // unlocking, and let the writer re-read the current snapshot even if notifications overlap.
@@ -399,12 +387,14 @@ final class TerminalSessionInputGate: Sendable {
         }
     }
 
-    /// Single authoritative gate check for one-shot initial creator claim:
-    /// eligible strictly during the initial non-replaced attachment with zero reconnects
+    /// Single authoritative gate check for one-shot initial control claim:
+    /// eligible strictly during the initial non-replaced owner attachment with zero reconnects
     /// (`connectionEpoch == 0`), zero shell replacements (`generationEpoch == 0`), and strict
-    /// non-empty `expectedPTYSessionID` equality.
+    /// non-empty `expectedPTYSessionID` equality; when `requireUncontrolled`, also rejects when
+    /// another active controller already holds the PTY.
     func initialCreatorControlAdmission(
         expectedPTYSessionID: String,
+        requireUncontrolled: Bool = false,
         requireParsed: Bool = true
     ) -> InitialCreatorControlAdmission {
         guard scope?.isLive != false, !expectedPTYSessionID.isEmpty else { return .ineligible }
@@ -418,7 +408,13 @@ final class TerminalSessionInputGate: Sendable {
             if stamp.attachEpoch > 1 || stamp.connectionEpoch > 0 || stamp.generationEpoch > 0 || cursor.replacedSession {
                 return .ineligible
             }
-            if stamp.attachEpoch == 1, cursor.ptySessionID != expectedPTYSessionID {
+            if stamp.attachEpoch == 1,
+               cursor.ptySessionID != expectedPTYSessionID || cursor.accessScope == .guest {
+                return .ineligible
+            }
+            if stamp.attachEpoch == 1, requireUncontrolled,
+               cursor.role == .observer,
+               (cursor.hasActiveController || cursor.otherControllerObservedSeq > 0) {
                 return .ineligible
             }
             guard stamp.attachEpoch == 1,
@@ -442,9 +438,7 @@ final class TerminalSessionInputGate: Sendable {
         }
     }
 
-    var currentAdmissionVersion: UInt64 {
-        lock.withLock { $0.admissionVersion }
-    }
+    var currentAdmissionVersion: UInt64 { lock.withLock { $0.admissionVersion } }
 
     /// Single-lock cancellation-safe wait until `admissionVersion` advances past `version` or the
     /// session terminates. Never hangs even if cancellation races before continuation registration.
@@ -482,15 +476,11 @@ final class TerminalSessionInputGate: Sendable {
 
     func beginRestorePreparation() { update { $0.isRestoring = true } }
     func finishRestorePreparation() { update { $0.isRestoring = false } }
-    func enterHistoryOnlyMode() {
-        update { $0.isRestoring = false; $0.isHistoryOnly = true; $0.inputClosed = true }
-    }
-    /// A delivered end fences writes immediately. Side effects follow the parser barrier unless explicitly detached.
+    func enterHistoryOnlyMode() { update { $0.isRestoring = false; $0.isHistoryOnly = true; $0.inputClosed = true } }
     func beginDetaching() -> Bool {
         update { state in
             guard !state.isEnded, !state.isDetaching else { return false }
-            state.inputClosed = true; state.isDetaching = true
-            return true
+            state.inputClosed = true; state.isDetaching = true; return true
         }
     }
     func markEnded() { update { $0.inputClosed = true; $0.isEnded = true } }

@@ -432,7 +432,8 @@ actor AirTTYPTYActivity {
     func claimControl(_ claim: AirTTYControlClaim, size: TerminalSize) async throws -> Bool {
         guard !stopped, !deliveryGate.isCancelled, deliveryGate.isHandoffDelivered,
               claim.matches(sessionID, deliveryGate.clientInstanceID, writableShellGeneration,
-                            replayLeg: splitter.replayLeg, arbitrationEpoch: splitter.arbitrationEpoch) else { return false }
+                            replayLeg: splitter.replayLeg, arbitrationEpoch: splitter.arbitrationEpoch,
+                            hasObservedOtherController: splitter.hasObservedOtherController) else { return false }
         let payload = try claim.payload(size)
         let bytes = AirTTYStreamFrame.encode(AirTTYPTYFrame.control, payload)
         return try await send(bytes, frameType: AirTTYPTYFrame.control, payload: payload, claim: claim) == .sent
@@ -463,7 +464,8 @@ actor AirTTYPTYActivity {
             if let claim {
                 guard !stopped, !deliveryGate.isCancelled,
                       claim.matches(sessionID, deliveryGate.clientInstanceID, writableShellGeneration,
-                                    replayLeg: splitter.replayLeg, arbitrationEpoch: splitter.arbitrationEpoch)
+                                    replayLeg: splitter.replayLeg, arbitrationEpoch: splitter.arbitrationEpoch,
+                                    hasObservedOtherController: splitter.hasObservedOtherController)
                 else { return SendOutcome.discarded }
             }
             if let resizeAuth {

@@ -66,12 +66,12 @@ public final class TerminalSessionCore: Identifiable {
     @ObservationIgnored var scrollRevision: UInt64 = 0
     var statePublishCount: UInt64 = 0
     @ObservationIgnored var pendingControl: TerminalControlRequest?
-    var waitingForControl: TerminalControlAdmission?
-    @ObservationIgnored var waitingForControlDeniedSeq: UInt64 = 0
+    var waitingForControl: TerminalPendingControlWait?
     @ObservationIgnored var hasSubmittedInitialClaimOnWire: Bool = false
     @ObservationIgnored var inFlightInitialClaim: (
         expectedPTYSessionID: String,
-        task: Task<(result: TerminalControlRequestResult, startDeniedSeq: UInt64), Never>
+        requireUncontrolled: Bool,
+        task: Task<TerminalControlRequestResult, Never>
     )?
     var isClosePending: Bool = false
 
@@ -422,7 +422,6 @@ public final class TerminalSessionCore: Identifiable {
         if snapshot.restoreToken != nil && (restoreCancelledLock.withLock { $0 } || isDetaching || isEnded || isForgotten) {
             return false
         }
-        refreshControlWait()
         let metricsChanged = publishedMetrics != snapshot.metrics
         let parsedShellGenChanged = publishedMetrics.parsedShellGeneration != snapshot.metrics.parsedShellGeneration
 
@@ -445,6 +444,7 @@ public final class TerminalSessionCore: Identifiable {
         nextState.scroll = scrollForPublication(stateGuard.scrollState)
         let authority = checkpoints.authority
         let changed = published != nextState
+            || published.controlState?.hasActiveController != nextState.controlState?.hasActiveController
         let hostedPTYChanged = publishedHostedPTYSessionID != snapshot.hostedPTYSessionID
         var applied = false
         var derivedStart: DeferredTransportStart?
@@ -470,6 +470,7 @@ public final class TerminalSessionCore: Identifiable {
         let updateParsedGen = { parsedShellGenChanged ? self.withMutation(keyPath: \.parsedShellGeneration, updateHosted) : updateHosted() }
         let updateMetrics = { metricsChanged ? self.withMutation(keyPath: \.metrics, updateParsedGen) : updateParsedGen() }
         if changed { publishState(from: published, to: nextState, install: updateMetrics) } else { updateMetrics() }
+        if applied { refreshControlWait(publishedControlRole: nextState.controlState?.role) }
         if applied && changed { statePublishCount &+= 1 }
         if applied && snapshot.restoreToken != nil {
             if let derivedStart {
