@@ -175,12 +175,16 @@ extension AppModel {
                 if case .restore(let r) = plan.intent { return r.resumeOffset }
                 return 0
             }()
+            let claimPolicy: InitialControlClaimPolicy = (leaf.restorationMode == .historyOnly)
+                ? .never
+                : leaf.initialControlClaim
             session.attachExisting(
                 ptySessionID: ptyID,
                 resumeOffset: offset,
                 labels: [:],
                 checkpointRead: leaf.checkpointRead,
-                restorationMode: plan.mode
+                restorationMode: plan.mode,
+                initialControlClaim: claimPolicy
             )
         } else if let read = leaf.checkpointRead {
             session.attachExisting(
@@ -188,7 +192,8 @@ extension AppModel {
                 resumeOffset: 0,
                 labels: [:],
                 checkpointRead: read,
-                restorationMode: .historyOnly
+                restorationMode: .historyOnly,
+                initialControlClaim: .never
             )
         }
         return session

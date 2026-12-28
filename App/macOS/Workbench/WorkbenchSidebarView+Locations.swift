@@ -88,12 +88,10 @@ extension WorkbenchSidebarView {
     private func sessionLine(_ row: TerminalSessionRow, items: [TerminalTabID: WorkbenchSessionItem]) -> WorkbenchSessionLine {
         let tab = row.openTab.flatMap(model.directoryTab)
         let item = tab.flatMap { items[$0.id] }
-        let core = row.openTab.flatMap(model.directoryCore)
         var display: WorkbenchSessionRowContent.Display?
         if let ref = row.openTab {
-            let role: AirTTYPTYControlState.Role? = core?.currentAttachmentIdentity == nil ? nil : core?.state.controlState?.role
             display = .init(title: model.directoryDisplayTitle(ref), directory: model.directoryWorkingDirectory(ref),
-                            role: role, activity: activityLabel(for: item))
+                            role: model.directoryDisplayRole(ref), activity: activityLabel(for: item))
         }
         let content = WorkbenchSessionRowContent(row: row, display: display)
         return WorkbenchSessionLine(content: content,

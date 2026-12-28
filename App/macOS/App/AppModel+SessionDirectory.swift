@@ -264,6 +264,14 @@ extension AppModel {
         return pane.activeCommand.isEmpty ? pane.core?.state.title : pane.activeCommand
     }
 
+    /// This Mac's visible control role in the sidebar, suppressing transient observer state
+    /// while a one-shot initial local control claim is in flight.
+    func directoryDisplayRole(_ ref: TerminalOpenTabRef) -> AirTTYPTYControlState.Role? {
+        if let local = directoryLocalPane(ref), local.isAwaitingInitialControlClaim { return nil }
+        guard let core = directoryCore(ref), core.currentAttachmentIdentity != nil else { return nil }
+        return core.state.controlState?.role
+    }
+
     /// The workbench tab showing a Directory display, and whether the display is that tab's focused pane.
     func directoryTab(_ ref: TerminalOpenTabRef) -> (id: TerminalTabID, focused: Bool)? {
         if let tab = workbenchApp.localTabs[ref.tabID] {

@@ -211,7 +211,7 @@ final class LocalPTYSession: Identifiable {
         case .reconnecting(let attempt, _): return "正在重连本机终端（第 \(attempt) 次）…"
         case .daemonRestarting: return "本地后台服务正在重启…"
         case .attached:
-            if isObserverReadOnly {
+            if isObserverReadOnly && !isAwaitingInitialControlClaim {
                 if let holder = state.controllerDeviceName, !holder.isEmpty {
                     return "正在旁观 · 只读（\(holder) 控制中）"
                 }
@@ -309,7 +309,8 @@ final class LocalPTYSession: Identifiable {
         resumeOffset: UInt64 = 0,
         labels: [String: String] = [:],
         checkpointRead: AirTTYCheckpointRead? = nil,
-        restorationMode: TerminalRestorationMode = .automatic
+        restorationMode: TerminalRestorationMode = .automatic,
+        initialControlClaim: InitialControlClaimPolicy = .never
     ) {
         guard !isDemo else { return }
         controller.attachExisting(
@@ -318,14 +319,20 @@ final class LocalPTYSession: Identifiable {
             labels: labels,
             size: currentTerminalSize,
             checkpointRead: checkpointRead,
-            restorationMode: restorationMode
+            restorationMode: restorationMode,
+            initialControlClaim: initialControlClaim
         )
         syncTerminalDriverBinding()
     }
 
     func attachIfDeferred() {
-        guard attachmentTrigger == .selection, let active = controller.core, active.isAwaitingDeferredAttach else { return }
-        Task { @MainActor [weak active] in _ = await active?.attachIfDeferred() }
+        guard attachmentTrigger == .selection, controller.core?.isAwaitingDeferredAttach == true else { return }
+        Task { @MainActor [weak self] in _ = await self?.controller.attachIfDeferred() }
+    }
+
+    @discardableResult
+    func attachIfDeferred(initialControlClaim: InitialControlClaimPolicy) async -> AirTTYTerminalStartResult {
+        await controller.attachIfDeferred(initialControlClaim: initialControlClaim)
     }
 
     func retryAttach() { controller.retryAttach(); syncTerminalDriverBinding() }
