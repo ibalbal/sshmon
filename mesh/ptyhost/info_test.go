@@ -24,6 +24,7 @@ func createSession(t *testing.T, host *Host, caller Caller, id string, opts Crea
 func TestPTYAccessByOpenerAndCaller(t *testing.T) {
 	local := Caller{Local: true, UserID: "owner", DeviceName: "Mac"}
 	own := Caller{UserID: "owner", DeviceName: "iPhone"}
+	wrongAccountOwner := Caller{UserID: "other-owner", DeviceName: "StrangerMac"}
 	shared := Caller{IsGuest: true, OwnerUserID: "owner", UserID: "guest", GrantID: "a", ShareID: "qa", DeviceName: "iPad"}
 	otherGuest := Caller{IsGuest: true, OwnerUserID: "owner", UserID: "guest2", GrantID: "b", ShareID: "qa"}
 	otherGrant, wrongAccount := shared, shared
@@ -37,16 +38,19 @@ func TestPTYAccessByOpenerAndCaller(t *testing.T) {
 	}{
 		{"thisDevice", "local", local, local, true, true, true, true},
 		{"thisDevice", "own", local, own, true, true, true, true},
+		{"thisDevice", "wrongAccountOwner", local, wrongAccountOwner, false, false, false, false},
 		{"thisDevice", "guest", local, shared, false, false, false, false},
 		{"thisDevice", "sameShareOtherGuest", local, otherGuest, false, false, false, false},
 		{"thisDevice", "other", local, other, false, false, false, false},
 		{"ownDevice", "local", own, local, true, true, true, true},
 		{"ownDevice", "own", own, own, true, true, true, true},
+		{"ownDevice", "wrongAccountOwner", own, wrongAccountOwner, false, false, false, false},
 		{"ownDevice", "guest", own, shared, false, false, false, false},
 		{"ownDevice", "sameShareOtherGuest", own, otherGuest, false, false, false, false},
 		{"ownDevice", "other", own, other, false, false, false, false},
-		{"share", "local", shared, local, true, true, true, false},
-		{"share", "own", shared, own, true, true, true, false},
+		{"share", "local", shared, local, true, true, true, true},
+		{"share", "own", shared, own, true, true, true, true},
+		{"share", "wrongAccountOwner", shared, wrongAccountOwner, false, false, false, false},
 		{"share", "guest", shared, shared, true, true, true, true},
 		{"share", "sameShareOtherGuest", shared, otherGuest, false, false, false, false},
 		{"share", "other", shared, other, false, false, false, false},

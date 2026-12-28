@@ -40,6 +40,9 @@ func (m *Host) GetOrCreate(
 	if err != nil {
 		return nil, false, err
 	}
+	if caller.IsGuest && opts.WriteMode == proto.PTYWriteModeShared {
+		return nil, false, callerDeniedError("shared writeMode is not permitted on guest-shared sessions")
+	}
 
 	if sess, reused, err, done := m.reuseForCreate(sessionID, caller, opts.AttachMode); done {
 		return sess, reused, err
@@ -230,6 +233,7 @@ func (m *Host) newSession(
 	shareScope := ""
 	if caller.IsGuest {
 		shareScope = proto.PTYShareScopeGrant
+		writeMode = proto.PTYWriteModeExclusive
 	} else if caller.UserID != "" {
 		shareScope = proto.PTYShareScopeAccount
 	}

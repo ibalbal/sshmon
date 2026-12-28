@@ -18,15 +18,16 @@ func (d *Daemon) resolvePTYCallerIdentity(
 	req proto.StreamOpenRequest,
 	ticketPayload *proto.GrantTicketPayload,
 ) ptyhost.Caller {
+	localID := d.localPTYCallerIdentity()
 	id := ptyhost.Caller{
 		Pub:              callerPub,
-		HostDeviceName:   d.localPTYCallerIdentity().DeviceName,
+		HostDeviceName:   localID.DeviceName,
 		ClientInstanceID: strings.TrimSpace(req.ClientInstanceID),
 		DeviceName:       strings.TrimSpace(req.DeviceName),
 	}
 	if ticketPayload != nil {
 		id.IsGuest = true
-		id.OwnerUserID = strings.TrimSpace(ticketPayload.OwnerUserID)
+		id.OwnerUserID = cmp.Or(strings.TrimSpace(ticketPayload.OwnerUserID), localID.UserID)
 		id.GrantID = strings.TrimSpace(ticketPayload.GrantID)
 		id.ShareID = strings.TrimSpace(ticketPayload.ShareCodeID)
 		id.UserID = strings.TrimSpace(ticketPayload.GranteeUserID)
